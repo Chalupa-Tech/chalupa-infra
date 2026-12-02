@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (news-signals phase-1f — go-event-feed telemetry and version)
+
+- **go-event-feed sends traces to the node's OTel collector** (`HOST_IP` and `OTEL_EXPORTER_OTLP_ENDPOINT`, as go-notify and the Schwab services set them).
+  Without them the exporter dialled `localhost:4317` and logged an export error about every 10 seconds.
+- **go-event-feed logs its version**: `APP_VERSION` is the chart's image tag, so the start-up line no longer says `dev`.
+
 ### Changed (strategy-research phase-6b — dashboard reads `paper_equity`)
 
 - **The Paper Trading dashboard's equity queries read `paper_equity`** instead of joining `paper_cash` to `paper_positions` (`cte.Equity` in `scripts/dashboards`; `paper-trading.json` regenerated).
