@@ -396,7 +396,7 @@ spec:
             description: "One of: no TimescaleDB base backup in 48h or WAL not reaching MinIO; an etcd server has not uploaded a snapshot in 48h; no successful OpenBao snapshot in 48h; the off-site copy to Backblaze B2 has not succeeded in 48h (`kubectl -n openbao get jobs` and the offsite-copy job logs; it needs fw1 and the internet). All three backups write to MinIO on fw1 (http://192.168.2.51:9000), so first check that fw1 is powered on. Then: `kubectl -n schwab-ddowell get backups.postgresql.cnpg.io` and the ContinuousArchiving condition on cluster/timescaledb; `kubectl get etcdsnapshotfiles.k3s.cattle.io` for s3 entries; `kubectl -n openbao get jobs` and the openbao-snapshot job logs. If fw1 will stay down, disable WAL archiving before the database volume fills. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
         - alert: EventFeedPollerStale
-          expr: time() - eventfeed_last_success_timestamp_seconds > 3 * on(poller) eventfeed_poller_interval_seconds
+          expr: (time() - eventfeed_last_success_timestamp_seconds) > 3 * eventfeed_poller_interval_seconds
           for: 15m
           labels:
             severity: warning
