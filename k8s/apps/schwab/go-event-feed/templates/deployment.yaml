@@ -30,6 +30,8 @@ spec:
               value: {{ .Values.feed.watchlist | quote }}
             - name: METRICS_PORT
               value: {{ .Values.metrics.port | quote }}
+            - name: GOMEMLIMIT
+              value: {{ .Values.goMemLimit | quote }}
             - name: FINNHUB_API_KEY
               valueFrom:
                 secretKeyRef:
