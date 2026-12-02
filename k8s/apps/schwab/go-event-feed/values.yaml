@@ -21,14 +21,16 @@ feed:
 vault:
   secretPath: "secret/data/schwab-ddowell/finnhub"
 
-# Startup peak: the Kalshi series list is a 22 MB body read whole while the
-# other pollers start (OOMKilled at 128Mi on 2026-12-02). GOMEMLIMIT keeps the
-# GC ahead of the limit.
-goMemLimit: 200MiB
+# v0.1.1 decodes the 22 MB Kalshi series list as it arrives; v0.1.0 held it whole
+# and was OOMKilled at 128Mi on 2026-12-02. Measured over the first six minutes of
+# v0.1.1: Go heap in use at most 15 MiB, RSS 33 MiB. The room above that is for
+# the 300,000-key change cache, which fills over weeks (about 70 MiB of live heap
+# when full). GOMEMLIMIT keeps the GC ahead of the limit.
+goMemLimit: 150MiB
 resources:
   requests:
     cpu: 20m
     memory: 64Mi
   limits:
     cpu: 200m
-    memory: 256Mi
+    memory: 192Mi

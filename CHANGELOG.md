@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **go-event-feed sends traces to the node's OTel collector** (`HOST_IP` and `OTEL_EXPORTER_OTLP_ENDPOINT`, as go-notify and the Schwab services set them).
   Without them the exporter dialled `localhost:4317` and logged an export error about every 10 seconds.
 - **go-event-feed logs its version**: `APP_VERSION` is the chart's image tag, so the start-up line no longer says `dev`.
+- **go-event-feed memory limit 192Mi with `GOMEMLIMIT=150MiB`** (was 256Mi and 200MiB): v0.1.1 peaked at 15 MiB of heap in use and 33 MiB RSS over its first six minutes.
 
 ### Changed (strategy-research phase-6b — dashboard reads `paper_equity`)
 
