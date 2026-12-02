@@ -22,6 +22,15 @@ spec:
         - name: go-event-feed
           image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           env:
+            - name: APP_VERSION
+              value: {{ .Values.image.tag | quote }}
+            # The node's OTel collector; HOST_IP must come before its use below.
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://$(HOST_IP):4317"
             - name: NATS_URL
               value: {{ .Values.nats.url | quote }}
             - name: NATS_REPLICAS
