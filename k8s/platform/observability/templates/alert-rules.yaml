@@ -405,13 +405,13 @@ spec:
             description: "The poller's last successful sweep (one with at least one 2xx response) is more than 3 poll intervals old. The pod may be running but recording nothing: check go-event-feed logs and eventfeed_requests_total by code (401/403 = bad Finnhub key, 429 = rate limit)."
 
         - alert: EventsConsumerBacklog
-          expr: marketstore_events_consumer_pending > 1000
+          expr: marketstore_events_consumer_pending > 1000 and deriv(marketstore_events_consumer_pending[30m]) >= 0
           for: 30m
           labels:
             severity: warning
           annotations:
             summary: "go-market-store events consumer has {{ "{{" }} $value {{ "}}" }} pending messages"
-            description: "The market-store-events durable on stream EVENTS is not keeping up or is failing writes for 30 minutes. Check go-market-store logs and marketstore_event_messages_skipped_total."
+            description: "The market-store-events durable on stream EVENTS has held more than 1,000 pending messages without draining for 30 minutes: it is not keeping up or is failing writes. Check go-market-store logs and marketstore_event_messages_skipped_total."
 
 
     # ── Info ─────────────────────────────────────────────────────────
