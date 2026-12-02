@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: go-event-feed
+  labels:
+    app: go-event-feed
+spec:
+  # One replica only: two pods would double the Finnhub calls.
+  replicas: 1
+  progressDeadlineSeconds: 120
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: go-event-feed
+  template:
+    metadata:
+      labels:
+        app: go-event-feed
+    spec:
+      containers:
+        - name: go-event-feed
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          env:
+            - name: NATS_URL
+              value: {{ .Values.nats.url | quote }}
+            - name: NATS_REPLICAS
+              value: {{ .Values.nats.replicas | quote }}
+            - name: WATCHLIST
+              value: {{ .Values.feed.watchlist | quote }}
+            - name: METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
+            - name: FINNHUB_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: go-event-feed-finnhub
+                  key: FINNHUB_API_KEY
+          ports:
+            - containerPort: {{ .Values.metrics.port }}
+              name: metrics
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

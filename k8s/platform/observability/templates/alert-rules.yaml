@@ -395,6 +395,24 @@ spec:
             summary: "A backup to MinIO on fw1, or its off-site copy, is unhealthy"
             description: "One of: no TimescaleDB base backup in 48h or WAL not reaching MinIO; an etcd server has not uploaded a snapshot in 48h; no successful OpenBao snapshot in 48h; the off-site copy to Backblaze B2 has not succeeded in 48h (`kubectl -n openbao get jobs` and the offsite-copy job logs; it needs fw1 and the internet). All three backups write to MinIO on fw1 (http://192.168.2.51:9000), so first check that fw1 is powered on. Then: `kubectl -n schwab-ddowell get backups.postgresql.cnpg.io` and the ContinuousArchiving condition on cluster/timescaledb; `kubectl get etcdsnapshotfiles.k3s.cattle.io` for s3 entries; `kubectl -n openbao get jobs` and the openbao-snapshot job logs. If fw1 will stay down, disable WAL archiving before the database volume fills. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
+        - alert: EventFeedPollerStale
+          expr: time() - eventfeed_last_success_timestamp_seconds > 3 * on(poller) eventfeed_poller_interval_seconds
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-event-feed poller {{ "{{" }} $labels.poller {{ "}}" }} has not completed a sweep in 3 intervals"
+            description: "The poller's last successful sweep (one with at least one 2xx response) is more than 3 poll intervals old. The pod may be running but recording nothing: check go-event-feed logs and eventfeed_requests_total by code (401/403 = bad Finnhub key, 429 = rate limit)."
+
+        - alert: EventsConsumerBacklog
+          expr: marketstore_events_consumer_pending > 1000
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-market-store events consumer has {{ "{{" }} $value {{ "}}" }} pending messages"
+            description: "The market-store-events durable on stream EVENTS is not keeping up or is failing writes for 30 minutes. Check go-market-store logs and marketstore_event_messages_skipped_total."
+
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info

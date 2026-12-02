@@ -1,0 +1,15 @@
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: go-event-feed
+  labels:
+    app: go-event-feed
+spec:
+  selector:
+    matchLabels:
+      app: go-event-feed
+  endpoints:
+    - port: metrics
+      interval: 30s
+      path: /metrics
