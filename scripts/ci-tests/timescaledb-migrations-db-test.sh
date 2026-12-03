@@ -71,7 +71,8 @@ segmentby() { sql "SELECT coalesce(string_agg(attname, ',' ORDER BY segmentby_co
 echo "== upgrading the live shape: quotes compression on with no segmentby and no policy"
 sql "SELECT remove_compression_policy('quotes')" >/dev/null
 sql "ALTER TABLE quotes SET (timescaledb.compress = false)"
-sql "ALTER TABLE quotes SET (timescaledb.compress)"
+# Left unnamed, 2.19.3 picks a segmentby itself; live quotes has none.
+sql "ALTER TABLE quotes SET (timescaledb.compress, timescaledb.compress_segmentby = '')"
 [ "$(policy quotes)$(segmentby quotes)" = "" ] || fail "fixture: quotes still has $(policy quotes) $(segmentby quotes)"
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) >= '006'"
 out="$(migrate)" || fail "upgrade run: $out"
