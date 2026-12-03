@@ -119,8 +119,17 @@ spec:
             summary: "{{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.pod {{ "}}" }} ImagePullBackOff"
             description: "Container {{ "{{" }} $labels.container {{ "}}" }} cannot pull its image."
 
+        # Fires for 10 minutes after a kill, from the kill's own timestamp.
+        # The previous expr, increase(last_terminated_reason[30m]), counted
+        # a gauge that stays 1 for the container's life, so it re-fired for
+        # old kills whenever the series reappeared after a data gap: on
+        # 2026-11-17 timescaledb-1 (killed 06:09) and vector-8bnbc
+        # re-notified hours later (platform phase-95).
         - alert: ContainerOOMKilled
-          expr: increase(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[30m]) > 0
+          expr: |
+            (time() - kube_pod_container_status_last_terminated_timestamp) < 600
+            and on(namespace, pod, container)
+            kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
           for: 0m
           labels:
             severity: error
@@ -345,26 +354,64 @@ spec:
           annotations:
             summary: "{{ "{{" }} $labels.job {{ "}}" }} unhealthy within 10m of a deploy"
             description: "Scrape job {{ "{{" }} $labels.job {{ "}}" }} (pod {{ "{{" }} $labels.pod {{ "}}" }} in {{ "{{" }} $labels.namespace {{ "}}" }}) has up==0 and its pod was created less than 10 minutes ago. Likely a botched deploy — inspect recent chalupa-infra merges and ArgoCD sync history."
-        # The one database-backup alert (platform phase-93). Velero failed
-        # silently for 3.5 months in 2026 because fw1 (MinIO) was powered off.
-        # Three ways to be unhealthy, one rule:
-        #   1. no successful base backup in 48h (the metric is 0 until the
-        #      first backup, so this also covers "never backed up");
-        #   2. the metric is missing, so backup age cannot be known;
-        #   3. more than 64 WAL segments (~1 GiB) are waiting to be archived.
-        #      WAL that cannot reach MinIO piles up on the 10Gi data volume
-        #      and stops Postgres when it fills, well inside 48h.
-        - alert: TimescaleDBBackupUnhealthy
+        # The one backup alert (platform phase-93, extended in phase-94).
+        # Velero failed silently for 3.5 months in 2026 because fw1 (MinIO)
+        # was powered off. Every backup lands on MinIO on fw1, so one rule
+        # covers them all; the description says where to look for each.
+        #   1. TimescaleDB: no successful base backup in 48h (the metric is
+        #      0 until the first backup, so this also covers "never backed
+        #      up"), or the metric is missing;
+        #   2. TimescaleDB: more than 64 WAL segments (~1 GiB) waiting to be
+        #      archived. WAL that cannot reach MinIO piles up on the 10Gi
+        #      data volume and stops Postgres when it fills, well inside 48h;
+        #   3. etcd: fewer than all 3 servers uploaded a snapshot to MinIO
+        #      in 48h (k3s snapshots every 12h; job="apiserver" has one
+        #      series per server). A failed upload alone is not an alert:
+        #      the next one may succeed.
+        #      The success series exists only after a k3s process's first
+        #      upload, so "never" is absent_over_time over 48h; a plain
+        #      absent() would fire after every k3s restart;
+        #   4. OpenBao: the daily openbao-snapshot CronJob has not succeeded
+        #      in 48h, or has never succeeded. A failed run also fires
+        #      CronJobFailed; this clause catches a job that stops running.
+        #   5. Off-site copy (phase-94a): the daily offsite-copy CronJob,
+        #      which copies all three buckets to Backblaze B2, has not
+        #      succeeded in 48h, or has never succeeded.
+        - alert: BackupsUnhealthy
           expr: |
             (time() - max(cnpg_collector_last_available_backup_timestamp{namespace="schwab-ddowell"}) > 48 * 3600)
             or absent(cnpg_collector_last_available_backup_timestamp{namespace="schwab-ddowell"})
             or (max(cnpg_collector_pg_wal_archive_status{namespace="schwab-ddowell",value="ready"}) > 64)
+            or ((count(increase(k3s_etcd_snapshot_save_s3_duration_seconds_count{job="apiserver",status="success"}[48h]) > 0) or vector(0)) < 3)
+            or absent_over_time(k3s_etcd_snapshot_save_s3_duration_seconds_count{job="apiserver",status="success"}[48h])
+            or (time() - max(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="openbao-snapshot"}) > 48 * 3600)
+            or absent(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="openbao-snapshot"})
+            or (time() - max(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="offsite-copy"}) > 48 * 3600)
+            or absent(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="offsite-copy"})
           for: 1h
           labels:
             severity: warning
           annotations:
-            summary: "TimescaleDB backups are unhealthy"
-            description: "No successful database backup in 48h, or WAL is not reaching MinIO on fw1 (http://192.168.2.51:9000). Check that fw1 is powered on, then `kubectl -n schwab-ddowell get backups.postgresql.cnpg.io` and the ContinuousArchiving condition on cluster/timescaledb. If fw1 will stay down, disable archiving before the data volume fills — see docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+            summary: "A backup to MinIO on fw1, or its off-site copy, is unhealthy"
+            description: "One of: no TimescaleDB base backup in 48h or WAL not reaching MinIO; an etcd server has not uploaded a snapshot in 48h; no successful OpenBao snapshot in 48h; the off-site copy to Backblaze B2 has not succeeded in 48h (`kubectl -n openbao get jobs` and the offsite-copy job logs; it needs fw1 and the internet). All three backups write to MinIO on fw1 (http://192.168.2.51:9000), so first check that fw1 is powered on. Then: `kubectl -n schwab-ddowell get backups.postgresql.cnpg.io` and the ContinuousArchiving condition on cluster/timescaledb; `kubectl get etcdsnapshotfiles.k3s.cattle.io` for s3 entries; `kubectl -n openbao get jobs` and the openbao-snapshot job logs. If fw1 will stay down, disable WAL archiving before the database volume fills. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+
+        - alert: EventFeedPollerStale
+          expr: (time() - eventfeed_last_success_timestamp_seconds) > 3 * eventfeed_poller_interval_seconds
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-event-feed poller {{ "{{" }} $labels.poller {{ "}}" }} has not completed a sweep in 3 intervals"
+            description: "The poller's last successful sweep (one with at least one 2xx response) is more than 3 poll intervals old. The pod may be running but recording nothing: check go-event-feed logs and eventfeed_requests_total by code (401/403 = bad Finnhub key, 429 = rate limit)."
+
+        - alert: EventsConsumerBacklog
+          expr: marketstore_events_consumer_pending > 1000 and deriv(marketstore_events_consumer_pending[30m]) >= 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-market-store events consumer has {{ "{{" }} $value {{ "}}" }} pending messages"
+            description: "The market-store-events durable on stream EVENTS has held more than 1,000 pending messages without draining for 30 minutes: it is not keeping up or is failing writes. Check go-market-store logs and marketstore_event_messages_skipped_total."
 
 
     # ── Info ─────────────────────────────────────────────────────────
@@ -379,11 +426,125 @@ spec:
             summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} failed"
             description: "A Job has failed."
 
-        - alert: LonghornVolumeHealth
-          expr: longhorn_volume_robustness == 2
+    # ── Storage and log pipeline (platform phase-95) ─────────────────
+    # On 2026-11-17 a longhorn-manager on tpi1 replayed an old engine log
+    # for over three hours and the volume under it ran degraded; the first
+    # alert was NodeCPUPressure. None of longhorn_*, vector_* or vl_*
+    # existed in VictoriaMetrics. The scrapes now live in
+    # k8s/platform/{longhorn,vector,victoria-logs}. Incident record:
+    # workstreams/platform/briefs/2026-11-17-tpi1-longhorn-incident.md in
+    # chalupa-brain.
+    - name: storage-and-log-pipeline
+      rules:
+        # robustness: 0 unknown (detached), 1 healthy, 2 degraded, 3 faulted.
+        # Not filtered on attached: Longhorn detaches a faulted volume, and a
+        # faulted volume is unavailable either way. Pages.
+        - alert: LonghornVolumeFaulted
+          expr: max by (volume, pvc, pvc_namespace) (longhorn_volume_robustness == 3)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} is faulted"
+            description: "Volume {{ "{{" }} $labels.volume {{ "}}" }} has no healthy replica, so its data is unavailable. Do not delete replicas or the volume. `kubectl -n longhorn-system get volumes.longhorn.io {{ "{{" }} $labels.volume {{ "}}" }}` and `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }}`; see reference_longhorn_operations in the brain memory."
+
+        # Replaces LonghornVolumeHealth (degraded for 10m, which also covered
+        # ordinary rebuilds) and stands in for a separate "replica rebuild
+        # stuck" rule: Longhorn 1.7.2 exports no per-replica metric, and a
+        # volume is degraded exactly while a replica is not healthy. A
+        # rebuild of these volumes (20Gi at most, NVMe) finishes well
+        # inside 30m.
+        - alert: LonghornVolumeDegraded
+          expr: max by (volume, pvc, pvc_namespace) (longhorn_volume_robustness == 2)
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} degraded for 30m"
+            description: "A replica of {{ "{{" }} $labels.volume {{ "}}" }} has not been healthy for 30 minutes: a rebuild is stuck or a replica's node cannot take it. `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }} -o wide`. On 2026-11-17 the dpi1 replica of nats-js-nats-1 never became healthy until the nats-1 pod was restarted."
+
+        # Line rate per node from Vector's log_to_metric counter. Baseline on
+        # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On
+        # 2026-11-17 the replay loop wrote about 2,200 lines/s.
+        - alert: LonghornManagerLogFlood
+          expr: |
+            sum by (node) (
+              rate(vector_pod_log_lines_total{log_namespace="longhorn-system", log_container="longhorn-manager"}[5m])
+            ) > 100
           for: 10m
           labels:
             severity: warning
           annotations:
-            summary: "Longhorn volume {{ "{{" }} $labels.volume {{ "}}" }} degraded"
-            description: "Volume has been in degraded state for 10 minutes."
+            summary: "longhorn-manager on {{ "{{" }} $labels.node {{ "}}" }} is logging {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} lines/s"
+            description: "Above 100 lines/s for 10 minutes. On 2026-11-17 this was printInstanceLogs replaying a month-old engine log, and it starved the node's CPU through Vector and VictoriaLogs. Look at the volume underneath, not only the log: check the inner timestamps of the lines in VictoriaLogs (namespace:longhorn-system container:longhorn-manager node:{{ "{{" }} $labels.node {{ "}}" }}) and the robustness of the volumes attached on that node."
+
+        # Total ingest against its own 1-day median, with a floor so a quiet
+        # baseline (13 lines/s on 2026-11-21) does not make a deploy's burst
+        # an alert. The 500 rows/s ceiling keeps a flood that lasts long
+        # enough to raise the median (half a day) from resolving itself.
+        - alert: LogIngestSpike
+          expr: |
+            (
+              sum(rate(vl_rows_ingested_total[5m]))
+                > 10 * quantile_over_time(0.5, sum(rate(vl_rows_ingested_total[5m]))[1d:5m])
+              and sum(rate(vl_rows_ingested_total[5m])) > 100
+            )
+            or sum(rate(vl_rows_ingested_total[5m])) > 500
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "VictoriaLogs is ingesting {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }} rows/s, over 10x its 1-day median"
+            description: >-
+              {{`{{ with query "topk(1, sum by (node, log_namespace, log_container) (rate(vector_pod_log_lines_total[15m])))" }}{{ with first . }}Top stream: {{ label "log_namespace" . }}/{{ label "log_container" . }} on {{ label "node" . }} at {{ value . | printf "%.0f" }} lines/s. {{ end }}{{ end }}`}}A log flood costs CPU on the node it comes from (Vector) and on VictoriaLogs, and filled vmsingle's node on 2026-11-17.
+              Find the stream in Grafana Explore on VictoriaLogs with `* | stats by (namespace, container) count() | sort by (count() desc)`.
+
+        # The metrics pipeline itself, as one alert with a `cause` label:
+        #   no-current-samples: vmsingle answers but holds no `up` sample
+        #     from the last 3 minutes (vmagent down, or replaying its queue
+        #     oldest-first after an outage, so "now" stays empty). Every
+        #     absent()-based rule then fires for healthy services, so
+        #     Alertmanager inhibits those for this cause only
+        #     (alertmanager-config.yaml);
+        #   vmagent-backlog: vmagent's remote-write queue above 64 MiB for
+        #     10 minutes while current samples may still arrive. Inhibits
+        #     nothing. Covers the backlog, so there is no separate queue alert.
+        # It cannot see vmsingle being down: vmalert queries vmsingle, and a
+        # failing query leaves every rule's state unchanged. That needs a
+        # dead man's switch outside the cluster (Watchdog is routed to null).
+        - alert: MetricsPipelineStale
+          expr: |
+            label_set(absent_over_time(up[3m]), "cause", "no-current-samples")
+            or label_set(max(min_over_time(vm_persistentqueue_bytes_pending[10m]) > 64 * 1024 * 1024 and vm_persistentqueue_bytes_pending > 64 * 1024 * 1024), "cause", "vmagent-backlog")
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Metrics pipeline is stale ({{ "{{" }} $labels.cause {{ "}}" }}): alerts are blind or delayed"
+            description: "no-current-samples: vmsingle has no samples from the last 3 minutes, so no rule sees current data and absent()-based alerts are inhibited. vmagent-backlog: vmagent has held more than 64 MiB for vmsingle for 10 minutes, so recent data arrives late. Check `kubectl -n observability get pods` for vmsingle-vmstack and vmagent-vmstack, and vmsingle's volume (`kubectl -n longhorn-system get volumes.longhorn.io`). A full queue replays oldest-first; vm_persistentqueue_bytes_pending shows how much is left."
+
+        # Phase-97's guard makes mkfs refuse a volume that holds data; the
+        # refusal, like any mkfs failure, is logged by mount-utils as
+        # "format of disk ... failed". Counted by Vector from the
+        # longhorn-csi-plugin log. No legitimate cause, so it pages.
+        - alert: LonghornFormatRefusedOrFailed
+          expr: sum by (node, volume) (increase(vector_longhorn_csi_format_failures_total[10m])) > 0
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Longhorn CSI refused or failed to format {{ "{{" }} $labels.volume {{ "}}" }} on {{ "{{" }} $labels.node {{ "}}" }}"
+            description: "kubelet tried to format a Longhorn volume and mkfs failed, either because the phase-97 guard refused a volume that holds data or because the device returns I/O errors. Do not retry the mount or delete the pod in a loop. Read the line in VictoriaLogs (container:longhorn-csi-plugin \"format of disk\" node:{{ "{{" }} $labels.node {{ "}}" }}) and see the 2026-11-17 incident brief and reference_longhorn_operations."
+
+        # The guard drops off the longhorn-csi-plugin DaemonSet on every
+        # Longhorn upgrade and only this 5-minute CronJob puts it back.
+        - alert: LonghornMkfsGuardNotApplied
+          expr: |
+            (time() - max(kube_cronjob_status_last_successful_time{namespace="longhorn-system", cronjob="longhorn-mkfs-guard"}) > 30 * 60)
+            or absent(kube_cronjob_status_last_successful_time{namespace="longhorn-system", cronjob="longhorn-mkfs-guard"})
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "longhorn-mkfs-guard has not succeeded in 30 minutes"
+            description: "The CronJob that keeps the mkfs guard on the longhorn-csi-plugin DaemonSet has not succeeded for 30 minutes, so a Longhorn upgrade or DaemonSet edit may have left volumes unguarded. `kubectl -n longhorn-system get jobs | grep longhorn-mkfs-guard` and the latest job's logs; k8s/platform/longhorn/templates/mkfs-guard.yaml."

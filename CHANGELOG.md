@@ -15,6 +15,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The "Working orders" dashboard row has no book feeding it until another LIMIT-using book exists.
   The strategy's missing terminal-reject handling is fixed separately in go-schwab-accounts-and-trading (brain prompt `strategy-research/phase-8b-limit-example-terminal-reject-latch`).
 
+### Fixed (news-signals phase-1f — go-event-feed telemetry and version)
+
+- **go-event-feed sends traces to the node's OTel collector** (`HOST_IP` and `OTEL_EXPORTER_OTLP_ENDPOINT`, as go-notify and the Schwab services set them).
+  Without them the exporter dialled `localhost:4317` and logged an export error about every 10 seconds.
+- **go-event-feed logs its version**: `APP_VERSION` is the chart's image tag, so the start-up line no longer says `dev`.
+- **go-event-feed memory limit 192Mi with `GOMEMLIMIT=150MiB`** (was 256Mi and 200MiB): v0.1.1 peaked at 15 MiB of heap in use and 33 MiB RSS over its first six minutes.
+
+### Changed (strategy-research phase-6b — dashboard reads `paper_equity`)
+
+- **The Paper Trading dashboard's equity queries read `paper_equity`** instead of joining `paper_cash` to `paper_positions` (`cte.Equity` in `scripts/dashboards`; `paper-trading.json` regenerated).
+  Six panels use it (equity curve, equity multiple, returns, Sharpe/Sortino and the like); `Live positions` is unchanged.
+  The trader's v0.19.0 writes one `paper_equity` row per book per minute at the last known mark, and `backfill-equity` filled the history on 2026-11-17 (about 1.46M rows, 50 sampled snapshots per book matched the old join to the cent).
+  Measured against the live table, a 30-day range at 30-minute buckets returns 1,441 points for each of 5 books in under a second with `timescaledb-1` memory unchanged.
+  The equity-curve panel description now says where the number comes from.
+- **90-day retention on `paper_positions` / `paper_cash` is not attached.**
+  `backfill-equity --attach-retention` refused: 90 minutes on 2026-04-19 for `ddowell-alt-30s` and `-alt-60s`, and 244 minutes on 2026-04-18 for `ddowell-alt-v03`, have a snapshot with a zero-mark position and no `paper_equity` row.
+  Compression (attached by v0.19.0) already took `paper_positions` from 2,598 MB to 181 MB and `paper_cash` from 328 MB to 6.9 MB.
+
+### Added (strategy-research phase-6b — database jobs)
+
+- **`go-paper-trader-equity-backfill` CronJob** (`k8s/apps/schwab/go-paper-trader/templates/equity-backfill-cronjob.yaml`, values `equityBackfill`).
+  It runs the trader image's `/backfill-equity` with the trader's own DB credentials (`papertrader-db-secrets`, `PAPER_TRADER_POSTGRES_URL`), so the backfill, `--verify` and `--attach-retention` need no password on a command line.
+  The image is `scratch` and the trader pod sets only `DATABASE_URL` (with `$(DB_PASSWORD)` unexpanded under `kubectl exec`), so the runbook's `kubectl exec ... /backfill-equity` could not connect.
+  It ships suspended (`equityBackfill.suspend: true`): run it once with `kubectl create job --from=cronjob/go-paper-trader-equity-backfill <name>`; the default args are the idempotent `--dry-run=false` gap repair.
+
 ### Changed (strategy-research phase-6 — equity summary table)
 
 - **The `grafana` database role's `statement_timeout = 30s` is now in the timescaledb chart** (`values.database.grafanaStatementTimeout`, applied in `timescaledb-init-roles`), so a rebuilt cluster has it.

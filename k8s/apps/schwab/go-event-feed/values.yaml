@@ -1,0 +1,36 @@
+---
+image:
+  registry: gitea.tailbecff0.ts.net
+  repository: chalupa-tech/go-event-feed
+  tag: v0.1.1
+
+metrics:
+  port: 9090
+
+nats:
+  url: "nats://nats.nats.svc.cluster.local:4222"
+  replicas: "3"
+
+feed:
+  # Must equal feed.watchlist in k8s/apps/schwab/go-schwab-feed/values.yaml,
+  # whose source of truth is k8s/apps/schwab/watchlists/ddowell-individual.yaml.
+  # go-event-feed polls these symbols every 5 minutes; the rest of its
+  # universe (the SPY list) is polled every 30 minutes.
+  watchlist: "AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
+
+vault:
+  secretPath: "secret/data/schwab-ddowell/finnhub"
+
+# v0.1.1 decodes the 22 MB Kalshi series list as it arrives; v0.1.0 held it whole
+# and was OOMKilled at 128Mi on 2026-12-02. Measured over the first six minutes of
+# v0.1.1: Go heap in use at most 15 MiB, RSS 33 MiB. The room above that is for
+# the 300,000-key change cache, which fills over weeks (about 70 MiB of live heap
+# when full). GOMEMLIMIT keeps the GC ahead of the limit.
+goMemLimit: 150MiB
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 192Mi

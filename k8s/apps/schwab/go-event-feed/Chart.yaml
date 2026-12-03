@@ -1,0 +1,7 @@
+---
+apiVersion: v2
+name: go-event-feed
+description: Polls Finnhub and Kalshi and publishes events to the NATS EVENTS stream
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

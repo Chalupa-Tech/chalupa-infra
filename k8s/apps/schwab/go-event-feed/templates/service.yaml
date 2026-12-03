@@ -1,0 +1,18 @@
+---
+# ClusterIP service targeting the /metrics endpoint. VMServiceScrape
+# selects this service by the `app: go-event-feed` label.
+apiVersion: v1
+kind: Service
+metadata:
+  name: go-event-feed
+  labels:
+    app: go-event-feed
+spec:
+  type: ClusterIP
+  selector:
+    app: go-event-feed
+  ports:
+    - name: metrics
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
