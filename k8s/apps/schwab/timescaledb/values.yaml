@@ -9,8 +9,10 @@ database:
   grafanaStatementTimeout: 30s
   papertraderUser: papertrader
 
+# The volume can be grown here (CloudNativePG expands it online) but never shrunk.
+# Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
 storage:
-  size: 10Gi
+  size: 50Gi
   storageClass: longhorn-database
 
 resources:
@@ -43,7 +45,7 @@ migrations:
 # that operator upgrade, not before.
 #
 # AVAILABILITY COUPLING: while fw1 is unreachable, WAL cannot be archived and
-# accumulates in pg_wal on the 10Gi data volume until the disk fills and
+# accumulates in pg_wal on the data volume until the disk fills and
 # Postgres stops. If fw1 will be down for more than a few hours, set
 # backup.enabled=false (see docs/runbooks/cluster-cold-recovery.md in the brain).
 backup:
