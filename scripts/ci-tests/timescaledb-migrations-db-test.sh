@@ -66,11 +66,12 @@ policy() { sql "SELECT coalesce(string_agg(config->>'compress_after', ','), '') 
 segmentby() { sql "SELECT coalesce(string_agg(attname, ',' ORDER BY segmentby_column_index), '') FROM timescaledb_information.compression_settings WHERE hypertable_name = '$1' AND segmentby_column_index IS NOT NULL"; }
 [ "$(policy quotes)" = "7 days" ] || fail "quotes policy: $(policy quotes)"
 [ "$(segmentby quotes)" = symbol ] || fail "quotes segmentby: $(segmentby quotes)"
-if grep -E "add_compression_policy\([^)]*candles" "$chart"/migrations/*.sql; then fail "a migration adds a candles policy"; fi
+[ "$(policy candles)" = "" ] || fail "candles has a compression policy: $(policy candles)"
 
 echo "== merge jobs write new and changed candles, and leave unchanged rows alone"
 # Two quotes in one finished 5-minute bucket, two hours back, so all three functions see it.
-bucket="date_bin('5 minutes', now() - INTERVAL '2 hours', TIMESTAMPTZ '2000-01-01')"
+# The bucket is fixed once: now() in each statement could cross a boundary between them.
+bucket="TIMESTAMPTZ '$(sql "SELECT date_bin('5 minutes', now() - INTERVAL '2 hours', TIMESTAMPTZ '2000-01-01')")'"
 sql "INSERT INTO quotes (time, symbol, price, volume, source) VALUES ($bucket + INTERVAL '10 seconds', 'TST', 10, 100, 't'), ($bucket + INTERVAL '20 seconds', 'TST', 11, 150, 't')"
 merge() { for f in merge_quote_candles merge_quote_candles_1h merge_quote_candles_1d; do sql "SELECT public.$f(0, NULL)" >/dev/null; done; }
 # A background refresh may already have materialised the bucket, so refresh after every insert.
@@ -85,7 +86,16 @@ merge
 sql "INSERT INTO quotes (time, symbol, price, volume, source) VALUES ($bucket + INTERVAL '30 seconds', 'TST', 12, 175, 't')"
 refresh
 merge
-[ "$(sql "SELECT count(*) FROM candles WHERE symbol = 'TST' AND source = 'quote' AND high = 12 AND close = 12 AND volume = 75")" = 3 ] || fail "a changed candle was not updated: $(sql "SELECT * FROM candles WHERE symbol = 'TST'")"
+matching() { sql "SELECT count(*) FROM candles WHERE symbol = 'TST' AND source = 'quote' AND open = 10 AND high = 12 AND low = 10 AND close = 12 AND volume = $1"; }
+[ "$(matching 75)" = 3 ] || fail "a changed candle was not updated: $(sql "SELECT * FROM candles WHERE symbol = 'TST'")"
+# Same prices, more volume: only the volume differs.
+sql "INSERT INTO quotes (time, symbol, price, volume, source) VALUES ($bucket + INTERVAL '40 seconds', 'TST', 12, 200, 't')"
+refresh
+merge
+[ "$(matching 100)" = 3 ] || fail "a volume-only change was not written: $(sql "SELECT * FROM candles WHERE symbol = 'TST'")"
+sql "UPDATE candles SET volume = NULL WHERE symbol = 'TST'"
+merge
+[ "$(matching 100)" = 3 ] || fail "a NULL stored value was not replaced: $(sql "SELECT * FROM candles WHERE symbol = 'TST'")"
 
 echo "== an edited applied file fails the run"
 cp -R "$chart/migrations" "$work/edited"
@@ -96,7 +106,7 @@ grep -q "edited after it was applied" <<<"$out" || fail "wrong failure: $out"
 echo "== a ledger lost with the objects still live is baselined, not re-run"
 sql "DROP SCHEMA migrations CASCADE"
 out="$(migrate)" || fail "baseline run: $out"
-# 001 is baselined. 002's fingerprint no longer matches (007 replaced its functions), so 002 runs and 007 runs after it.
+# 001 is baselined. 002's fingerprint no longer matches (006 replaced its functions), so 002 runs and 006 runs after it.
 [ "$(grep -c 'baselined, not run' <<<"$out")" -eq 1 ] || fail "expected one baseline: $out"
 [ "$(sql "SELECT string_agg(name, ',') FROM migrations.schema_migrations WHERE baseline")" = 001_candle_reconciliation_views.sql ] || fail "baseline rows"
 [ "$(sql "SELECT count(*) FROM pg_proc WHERE proname LIKE 'merge\_quote\_candles%' AND prosrc LIKE '%NOT EXISTS%'")" = 3 ] || fail "functions not back at their latest definitions"
@@ -120,10 +130,18 @@ for t in paper_equity quotes; do
 done
 # The trader's startup statement and the backfill tool's write, against a compressed chunk.
 sql "SET ROLE papertrader; CREATE UNIQUE INDEX IF NOT EXISTS idx_paper_equity_pk ON paper_equity (book_id, time);"
-sql "INSERT INTO paper_equity SELECT * FROM paper_equity WHERE book_id = 'b' ON CONFLICT (book_id, time) DO NOTHING"
+sql "SET ROLE papertrader; INSERT INTO paper_equity SELECT * FROM paper_equity WHERE book_id = 'b' ON CONFLICT (book_id, time) DO NOTHING"
 [ "$(sql "SELECT count(*) FROM paper_equity WHERE book_id = 'b'")" = 1 ] || fail "duplicate equity row in a compressed chunk"
 sql "DROP SCHEMA migrations CASCADE"
 out="$(migrate)" || fail "re-run over compressed chunks: $out"
+
+echo "== a function an application role puts in the way of add_compression_policy is refused"
+sql "SET ROLE papertrader; CREATE FUNCTION public.add_compression_policy(text, interval, if_not_exists boolean) RETURNS integer LANGUAGE sql AS 'SELECT 1'"
+sql "DROP SCHEMA migrations CASCADE"
+if out="$(migrate 2>&1)"; then fail "an overload of add_compression_policy was accepted: $out"; fi
+grep -q "no extension owns" <<<"$out" || fail "wrong failure for the overload: $out"
+sql "DROP FUNCTION public.add_compression_policy(text, interval, boolean)"
+out="$(migrate)" || fail "run after dropping the overload: $out"
 
 echo "== a drifted view is repaired by running the file instead of baselining it; a missing job is added"
 sql "DROP SCHEMA migrations CASCADE"

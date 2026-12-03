@@ -60,7 +60,8 @@ data:
         timescaledb.compress_segmentby = 'symbol, frequency',
         timescaledb.compress_orderby = 'time DESC'
     );
-    SELECT add_compression_policy('candles', INTERVAL '30 days', if_not_exists => true);
+    -- No compression policy on candles: the feed backfill upserts history back to listing date every
+    -- night, which would reopen compressed chunks.
 
     -- Intraday quote snapshots (append-only, 30-day retention)
     CREATE TABLE IF NOT EXISTS quotes (

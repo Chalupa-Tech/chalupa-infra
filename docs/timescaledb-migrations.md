@@ -30,7 +30,7 @@ The CloudNativePG bootstrap SQL (`configmap-init-sql.yaml`) runs once, when the 
 If a migration has a first line `-- baseline-if: <one-line SQL returning boolean>`, the Job records the file as applied without running it when that query is true while the file is still unrecorded.
 Migrations 001 and 002 use it with a fingerprint of the live definitions (and, for 002, the three scheduled jobs at their intervals, enabled), so a cluster whose objects differ runs the file instead of recording it.
 The live cluster matches, so it is baselined; a fresh cluster runs them.
-Migration 007 replaced the three functions, so if the ledger is ever lost on a cluster that has it, 002 runs again and 007 puts the current definitions back.
+Migration 006 replaced the three functions, so if the ledger is ever lost on a cluster that has it, 002 runs again and 006 puts the current definitions back.
 
 ## Read the result
 
@@ -72,6 +72,11 @@ kubectl -n argocd patch application schwab-ddowell-timescaledb --type merge -p '
 
 This was done on the live cluster on 2026-11-25. Rotating the Secret later needs the same `ALTER ROLE`.
 Open risk, not yet observed: `timescaledb-app` (owner `postgres`) holds a different password for the same role. Earlier instance-manager restarts did not apply it, but if a restart ever replaces this password, the Job fails with the same authentication error and the steps above fix it again.
+
+## Calling extension functions
+
+The Job is a superuser and the application roles can create in `public`.
+Before calling a function that takes an `any` argument, such as `add_compression_policy`, a migration refuses to continue if a function of that name exists that no extension owns (see `007_compress_quotes.sql`): qualifying the schema and typing the arguments is not enough there.
 
 ## What stays in the bootstrap SQL
 

@@ -5,6 +5,7 @@
 -- row even when the WHERE is false, and the lock is itself written to WAL. So unchanged rows are
 -- removed before the insert. The window bound on c.time keeps the lookup to recent chunks.
 -- The jobs, their schedules and the functions' owner are unchanged.
+-- It comes before the compression files (007, 008) so that it commits on its own.
 
 CREATE OR REPLACE FUNCTION public.merge_quote_candles(job_id integer, config jsonb)
  RETURNS void
