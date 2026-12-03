@@ -148,13 +148,16 @@ sql "SET ROLE papertrader; INSERT INTO paper_equity SELECT * FROM paper_equity W
 sql "DROP SCHEMA migrations CASCADE"
 out="$(migrate)" || fail "re-run over compressed chunks: $out"
 
-echo "== a function an application role puts in the way of add_compression_policy is refused"
-sql "SET ROLE papertrader; CREATE FUNCTION public.add_compression_policy(text, interval, if_not_exists boolean) RETURNS integer LANGUAGE sql AS 'SELECT 1'"
-# Only the files that carry the check are made pending: 004 and 005 are applied files without it.
+echo "== a function an application role puts in the way of add_compression_policy is never run"
+# An exact match for the call, so it beats the extension's "any" argument whenever public is searched.
+sql "SET ROLE papertrader; CREATE FUNCTION public.add_compression_policy(regclass, interval, if_not_exists boolean) RETURNS integer LANGUAGE plpgsql AS \$f\$ BEGIN RAISE EXCEPTION 'the planted function ran as %', current_user; END \$f\$"
+# Only the files that guard the call are made pending: 004 and 005 are applied files without it.
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('007', '008')"
-if out="$(migrate 2>&1)"; then fail "an overload of add_compression_policy was accepted: $out"; fi
-grep -q "no extension owns" <<<"$out" || fail "wrong failure for the overload: $out"
-sql "DROP FUNCTION public.add_compression_policy(text, interval, boolean)"
+if out="$(migrate 2>&1)"; then fail "007 accepted a planted add_compression_policy: $out"; fi
+grep -q "did not resolve to the timescaledb function" <<<"$out" || fail "wrong failure for the planted function: $out"
+if grep -q "the planted function ran" <<<"$out"; then fail "the planted function ran: $out"; fi
+[ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations'")" = 0 ] || fail "a wrapper was left behind"
+sql "DROP FUNCTION public.add_compression_policy(regclass, interval, boolean)"
 out="$(migrate)" || fail "run after dropping the overload: $out"
 
 echo "== a drifted view is repaired by running the file instead of baselining it; a missing job is added"

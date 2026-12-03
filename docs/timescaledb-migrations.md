@@ -76,7 +76,9 @@ Open risk, not yet observed: `timescaledb-app` (owner `postgres`) holds a differ
 ## Calling extension functions
 
 The Job is a superuser and the application roles can create in `public`.
-Before calling a function that takes an `any` argument, such as `add_compression_policy`, a migration refuses to continue if a function of that name exists that no extension owns (see `007_compress_quotes.sql`): qualifying the schema and typing the arguments is not enough there.
+A call resolved by name can therefore land on a function one of them made, and for a function that takes an `any` argument, such as `add_compression_policy`, qualifying the schema and typing the arguments does not prevent it.
+Checking `pg_proc` first leaves a race.
+`007_compress_quotes.sql` shows the pattern that holds: drop `public` from the search path, bind the call in a temporary function in `migrations` with a `BEGIN ATOMIC` body, check through `pg_depend` that it bound to the extension's function, run it and drop it.
 
 ## What stays in the bootstrap SQL
 

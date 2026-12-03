@@ -10,13 +10,32 @@
 -- quickly: the sync then fails with nothing recorded for this file, and a new sync retries it.
 SET LOCAL lock_timeout = '3s';
 
--- This session is a superuser, and the application roles can create in public, where the extension
--- lives. add_compression_policy takes an "any" argument, so a function of theirs with the same name
--- and a more exact signature would win even a fully typed call and run as this superuser.
--- The lock on pg_proc stops one being created between the check and the call.
+-- This session is a superuser and the application roles can create in public, where the extension
+-- lives. add_compression_policy takes an "any" argument, so a function of theirs with a more exact
+-- signature would win a call resolved by name, whatever was checked just before. So: leave public
+-- out of the search path, bind the call once in a function whose SQL body is parsed as it is
+-- created, check which function it bound to, and only then run it. The wrapper is created and
+-- dropped inside this file's transaction, so no other session ever sees it.
+SET LOCAL search_path = pg_catalog, pg_temp;
+
+CREATE FUNCTION migrations.add_policy_7d(target regclass) RETURNS integer
+  LANGUAGE sql
+BEGIN ATOMIC
+  SELECT public.add_compression_policy(target, '7 days'::interval, if_not_exists => true);
+END;
+
 DO $$
 BEGIN
-  IF pg_catalog.to_regclass('public.paper_equity') IS NULL THEN
+  -- Exactly one function is bound, and the timescaledb extension owns it.
+  IF (SELECT count(*) FILTER (WHERE x.extname = 'timescaledb') || '/' || count(*)
+        FROM pg_depend d
+        LEFT JOIN pg_depend m ON m.classid = d.refclassid AND m.objid = d.refobjid AND m.deptype = 'e'
+        LEFT JOIN pg_extension x ON m.refclassid = 'pg_extension'::regclass AND x.oid = m.refobjid
+       WHERE d.classid = 'pg_proc'::regclass AND d.objid = 'migrations.add_policy_7d(regclass)'::regprocedure
+         AND d.refclassid = 'pg_proc'::regclass) IS DISTINCT FROM '1/1' THEN
+    RAISE EXCEPTION 'add_compression_policy did not resolve to the timescaledb function: refusing to run it';
+  END IF;
+  IF to_regclass('public.paper_equity') IS NULL THEN
     RAISE NOTICE 'paper_equity does not exist yet: not compressed';
     RETURN;
   END IF;
@@ -28,13 +47,7 @@ BEGIN
       timescaledb.compress_orderby = 'time DESC'
     );
   END IF;
-  LOCK TABLE pg_catalog.pg_proc IN SHARE MODE;
-  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
-              WHERE p.proname = 'add_compression_policy'
-                AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
-                                 WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass
-                                   AND d.objid = p.oid AND d.deptype = 'e')) THEN
-    RAISE EXCEPTION 'a function named add_compression_policy that no extension owns exists: refusing to call that name';
-  END IF;
-  PERFORM public.add_compression_policy('public.paper_equity', INTERVAL '7 days', if_not_exists => true);
+  PERFORM migrations.add_policy_7d('public.paper_equity'::regclass);
 END $$;
+
+DROP FUNCTION migrations.add_policy_7d(regclass);
