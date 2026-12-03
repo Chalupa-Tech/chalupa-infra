@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`quotes` and `paper_equity` compress chunks older than 7 days** (migration 006). `quotes` had compression on with no `segmentby`; it now segments by `symbol`, `paper_equity` by `book_id`.
   `candles` gets no policy until the feed backfill's upsert stops reaching unchanged history.
+- **The market database volume grows from 10 GiB to 50 GiB.** It also holds the WAL that piles up while the backup server is unreachable, about 4.7 GB a day with a forced segment every 5 minutes, which 6 GiB free covered for little more than a day.
 - **The `merge_quote_candles*` jobs write only new or changed candles** (migration 007). They rewrote their whole 1, 3 and 7 day windows on every run, which was the main source of the database's WAL.
 
 ### Fixed (news-signals phase-1f — go-event-feed telemetry and version)
