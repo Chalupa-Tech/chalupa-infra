@@ -30,6 +30,7 @@ The CloudNativePG bootstrap SQL (`configmap-init-sql.yaml`) runs once, when the 
 If a migration has a first line `-- baseline-if: <one-line SQL returning boolean>`, the Job records the file as applied without running it when that query is true while the file is still unrecorded.
 Migrations 001 and 002 use it with a fingerprint of the live definitions (and, for 002, the three scheduled jobs at their intervals, enabled), so a cluster whose objects differ runs the file instead of recording it.
 The live cluster matches, so it is baselined; a fresh cluster runs them.
+Migration 007 replaced the three functions, so if the ledger is ever lost on a cluster that has it, 002 runs again and 007 puts the current definitions back.
 
 ## Read the result
 

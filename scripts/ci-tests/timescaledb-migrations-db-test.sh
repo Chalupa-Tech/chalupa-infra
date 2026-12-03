@@ -61,6 +61,32 @@ out="$(migrate)" || fail "second run: $out"
 [ "$(grep -c 'already applied' <<<"$out")" -eq "$all" ] || fail "expected $all skips: $out"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name LIKE 'merge\_quote\_candles%'")" = 3 ] || fail "jobs duplicated"
 
+echo "== quotes compresses after 7 days; candles gets no policy from a migration"
+policy() { sql "SELECT coalesce(string_agg(config->>'compress_after', ','), '') FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression' AND hypertable_name = '$1'"; }
+segmentby() { sql "SELECT coalesce(string_agg(attname, ',' ORDER BY segmentby_column_index), '') FROM timescaledb_information.compression_settings WHERE hypertable_name = '$1' AND segmentby_column_index IS NOT NULL"; }
+[ "$(policy quotes)" = "7 days" ] || fail "quotes policy: $(policy quotes)"
+[ "$(segmentby quotes)" = symbol ] || fail "quotes segmentby: $(segmentby quotes)"
+if grep -E "add_compression_policy\([^)]*candles" "$chart"/migrations/*.sql; then fail "a migration adds a candles policy"; fi
+
+echo "== merge jobs write new and changed candles, and leave unchanged rows alone"
+# Two quotes in one finished 5-minute bucket, two hours back, so all three functions see it.
+bucket="date_bin('5 minutes', now() - INTERVAL '2 hours', TIMESTAMPTZ '2000-01-01')"
+sql "INSERT INTO quotes (time, symbol, price, volume, source) VALUES ($bucket + INTERVAL '10 seconds', 'TST', 10, 100, 't'), ($bucket + INTERVAL '20 seconds', 'TST', 11, 150, 't')"
+merge() { for f in merge_quote_candles merge_quote_candles_1h merge_quote_candles_1d; do sql "SELECT public.$f(0, NULL)" >/dev/null; done; }
+# A background refresh may already have materialised the bucket, so refresh after every insert.
+refresh() { for v in candles_from_quotes candles_1h candles_1d; do sql "CALL refresh_continuous_aggregate('$v', now() - INTERVAL '10 days', now())" >/dev/null; done; }
+versions() { sql "SELECT string_agg(frequency || ':' || xmin::text || ':' || xmax::text, ' ' ORDER BY frequency, time) FROM candles WHERE symbol = 'TST'"; }
+refresh
+merge
+[ "$(sql "SELECT string_agg(frequency, ',' ORDER BY frequency) FROM candles WHERE symbol = 'TST' AND source = 'quote' AND high = 11 AND volume = 50")" = "1d,1h,5m" ] || fail "first merge: $(sql "SELECT * FROM candles WHERE symbol = 'TST'")"
+before="$(versions)"
+merge
+[ "$(versions)" = "$before" ] || fail "an unchanged candle was rewritten or locked: $before -> $(versions)"
+sql "INSERT INTO quotes (time, symbol, price, volume, source) VALUES ($bucket + INTERVAL '30 seconds', 'TST', 12, 175, 't')"
+refresh
+merge
+[ "$(sql "SELECT count(*) FROM candles WHERE symbol = 'TST' AND source = 'quote' AND high = 12 AND close = 12 AND volume = 75")" = 3 ] || fail "a changed candle was not updated: $(sql "SELECT * FROM candles WHERE symbol = 'TST'")"
+
 echo "== an edited applied file fails the run"
 cp -R "$chart/migrations" "$work/edited"
 echo "-- edited" >>"$work/edited/001_candle_reconciliation_views.sql"
@@ -70,8 +96,34 @@ grep -q "edited after it was applied" <<<"$out" || fail "wrong failure: $out"
 echo "== a ledger lost with the objects still live is baselined, not re-run"
 sql "DROP SCHEMA migrations CASCADE"
 out="$(migrate)" || fail "baseline run: $out"
-[ "$(grep -c 'baselined, not run' <<<"$out")" -eq 2 ] || fail "expected two baselines: $out"
-[ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE baseline")" = 2 ] || fail "baseline rows"
+# 001 is baselined. 002's fingerprint no longer matches (007 replaced its functions), so 002 runs and 007 runs after it.
+[ "$(grep -c 'baselined, not run' <<<"$out")" -eq 1 ] || fail "expected one baseline: $out"
+[ "$(sql "SELECT string_agg(name, ',') FROM migrations.schema_migrations WHERE baseline")" = 001_candle_reconciliation_views.sql ] || fail "baseline rows"
+[ "$(sql "SELECT count(*) FROM pg_proc WHERE proname LIKE 'merge\_quote\_candles%' AND prosrc LIKE '%NOT EXISTS%'")" = 3 ] || fail "functions not back at their latest definitions"
+
+echo "== paper_equity, once the trader has created it, is compressed; a re-run over compressed chunks succeeds"
+# As go-paper-trader's schema creates it, owned by the application role.
+sql "SET ROLE papertrader;
+     CREATE TABLE paper_equity (time timestamptz NOT NULL, book_id text NOT NULL, cash float8 NOT NULL, positions_value float8 NOT NULL, equity float8 NOT NULL);"
+sql "SELECT create_hypertable('paper_equity', 'time')" >/dev/null
+sql "ALTER TABLE paper_equity OWNER TO papertrader; CREATE UNIQUE INDEX idx_paper_equity_pk ON paper_equity (book_id, time)"
+sql "DROP SCHEMA migrations CASCADE"
+out="$(migrate)" || fail "run with paper_equity present: $out"
+[ "$(policy paper_equity)" = "7 days" ] || fail "paper_equity policy: $(policy paper_equity)"
+[ "$(segmentby paper_equity)" = book_id ] || fail "paper_equity segmentby: $(segmentby paper_equity)"
+old="now() - INTERVAL '20 days'"   # inside the 30-day quote retention a fresh cluster bootstraps
+sql "INSERT INTO paper_equity VALUES (date_trunc('minute', $old), 'b', 1, 2, 3)"
+sql "INSERT INTO quotes (time, symbol, price, source) VALUES ($old, 'TST', 1, 't')"
+for t in paper_equity quotes; do
+  sql "SELECT compress_chunk(c) FROM show_chunks('$t', older_than => INTERVAL '7 days') c" >/dev/null
+  [ "$(sql "SELECT count(*) > 0 FROM timescaledb_information.chunks WHERE hypertable_name = '$t' AND is_compressed")" = t ] || fail "no compressed chunk in $t"
+done
+# The trader's startup statement and the backfill tool's write, against a compressed chunk.
+sql "SET ROLE papertrader; CREATE UNIQUE INDEX IF NOT EXISTS idx_paper_equity_pk ON paper_equity (book_id, time);"
+sql "INSERT INTO paper_equity SELECT * FROM paper_equity WHERE book_id = 'b' ON CONFLICT (book_id, time) DO NOTHING"
+[ "$(sql "SELECT count(*) FROM paper_equity WHERE book_id = 'b'")" = 1 ] || fail "duplicate equity row in a compressed chunk"
+sql "DROP SCHEMA migrations CASCADE"
+out="$(migrate)" || fail "re-run over compressed chunks: $out"
 
 echo "== a drifted view is repaired by running the file instead of baselining it; a missing job is added"
 sql "DROP SCHEMA migrations CASCADE"
