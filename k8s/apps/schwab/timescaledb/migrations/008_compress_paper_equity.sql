@@ -6,20 +6,14 @@
 -- when this runs. There it is skipped, and this file is still recorded as applied: the trader's
 -- schema has to add the policy for a fresh cluster.
 
+-- A waiting ACCESS EXCLUSIVE lock makes every later reader and writer queue behind it, so give up
+-- quickly: the sync then fails with nothing recorded for this file, and a new sync retries it.
+SET LOCAL lock_timeout = '3s';
+
 -- This session is a superuser, and the application roles can create in public, where the extension
 -- lives. add_compression_policy takes an "any" argument, so a function of theirs with the same name
 -- and a more exact signature would win even a fully typed call and run as this superuser.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
-              WHERE p.proname = 'add_compression_policy'
-                AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
-                                 WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass
-                                   AND d.objid = p.oid AND d.deptype = 'e')) THEN
-    RAISE EXCEPTION 'a function named add_compression_policy that no extension owns exists: refusing to call that name';
-  END IF;
-END $$;
-
+-- The lock on pg_proc stops one being created between the check and the call.
 DO $$
 BEGIN
   IF pg_catalog.to_regclass('public.paper_equity') IS NULL THEN
@@ -33,6 +27,14 @@ BEGIN
       timescaledb.compress_segmentby = 'book_id',
       timescaledb.compress_orderby = 'time DESC'
     );
+  END IF;
+  LOCK TABLE pg_catalog.pg_proc IN SHARE MODE;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
+              WHERE p.proname = 'add_compression_policy'
+                AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+                                 WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass
+                                   AND d.objid = p.oid AND d.deptype = 'e')) THEN
+    RAISE EXCEPTION 'a function named add_compression_policy that no extension owns exists: refusing to call that name';
   END IF;
   PERFORM public.add_compression_policy('public.paper_equity', INTERVAL '7 days', if_not_exists => true);
 END $$;

@@ -68,6 +68,18 @@ segmentby() { sql "SELECT coalesce(string_agg(attname, ',' ORDER BY segmentby_co
 [ "$(segmentby quotes)" = symbol ] || fail "quotes segmentby: $(segmentby quotes)"
 [ "$(policy candles)" = "" ] || fail "candles has a compression policy: $(policy candles)"
 
+echo "== upgrading the live shape: quotes compression on with no segmentby and no policy"
+sql "SELECT remove_compression_policy('quotes')" >/dev/null
+sql "ALTER TABLE quotes SET (timescaledb.compress = false)"
+sql "ALTER TABLE quotes SET (timescaledb.compress)"
+[ "$(policy quotes)$(segmentby quotes)" = "" ] || fail "fixture: quotes still has $(policy quotes) $(segmentby quotes)"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) >= '006'"
+out="$(migrate)" || fail "upgrade run: $out"
+[ "$(grep -c '^applied$' <<<"$out")" -eq 3 ] || fail "expected 006 to 008 to apply: $out"
+[ "$(policy quotes)" = "7 days" ] || fail "upgraded quotes policy: $(policy quotes)"
+[ "$(segmentby quotes)" = symbol ] || fail "upgraded quotes segmentby: $(segmentby quotes)"
+[ "$(sql "SELECT attname || ':' || orderby_asc FROM timescaledb_information.compression_settings WHERE hypertable_name = 'quotes' AND orderby_column_index IS NOT NULL")" = "time:false" ] || fail "upgraded quotes orderby"
+
 echo "== merge jobs write new and changed candles, and leave unchanged rows alone"
 # Two quotes in one finished 5-minute bucket, two hours back, so all three functions see it.
 # The bucket is fixed once: now() in each statement could cross a boundary between them.
@@ -137,7 +149,8 @@ out="$(migrate)" || fail "re-run over compressed chunks: $out"
 
 echo "== a function an application role puts in the way of add_compression_policy is refused"
 sql "SET ROLE papertrader; CREATE FUNCTION public.add_compression_policy(text, interval, if_not_exists boolean) RETURNS integer LANGUAGE sql AS 'SELECT 1'"
-sql "DROP SCHEMA migrations CASCADE"
+# Only the files that carry the check are made pending: 004 and 005 are applied files without it.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('007', '008')"
 if out="$(migrate 2>&1)"; then fail "an overload of add_compression_policy was accepted: $out"; fi
 grep -q "no extension owns" <<<"$out" || fail "wrong failure for the overload: $out"
 sql "DROP FUNCTION public.add_compression_policy(text, interval, boolean)"
