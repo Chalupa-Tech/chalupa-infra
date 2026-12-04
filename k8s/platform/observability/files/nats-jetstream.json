@@ -310,7 +310,7 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "rate((max by (stream_name) (nats_stream_last_seq{is_stream_leader=\"true\"}))[5m:30s])",
+          "expr": "max by (stream_name) (rate(nats_stream_last_seq{is_stream_leader=\"true\"}[5m]))",
           "legendFormat": "{{stream_name}}",
           "refId": "A"
         }
@@ -409,7 +409,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a new consumer leader is a new series whose first sample counts as one change, for up to 10m. Panel 207 and the leader labels tell the two apart.",
+      "description": "How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a change of consumer, stream or meta leader relabels the series, and a new series' first sample counts as one change for up to 10m. Panel 207 shows real deliveries; consumer_leader, stream_leader and meta_leader on the raw series show an election.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -685,7 +685,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a new consumer leader counts as one change for up to 10m, with the floor flat.",
+      "description": "How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a change of consumer, stream or meta leader counts as one change for up to 10m, with the floor flat.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -752,7 +752,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Deliveries per second, redeliveries included.",
+      "description": "Deliveries per second, redeliveries included. Rated inside each leader's own series, so a handoff between two leaders at different sequences is not counted.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -805,7 +805,7 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "rate((max by (stream_name, consumer_name) (nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}))[5m:30s])",
+          "expr": "max by (stream_name, consumer_name) (rate(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[5m]))",
           "legendFormat": "{{stream_name}}/{{consumer_name}}",
           "refId": "A"
         }
@@ -891,7 +891,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog. Empty means none was pending or firing in the range.",
+      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each step shows whether the alert was active at any time in it.",
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -944,8 +944,8 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (alertname, alertstate, consumer_name, consumer) (ALERTS{alertname=~\"NatsConsume.*\"})",
-          "legendFormat": "{{alertname}} {{consumer_name}}{{consumer}} {{alertstate}}",
+          "expr": "max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer) (max_over_time(ALERTS{alertname=~\"NatsConsume.*\"}[$__interval]))",
+          "legendFormat": "{{alertname}} {{alertstate}} {{namespace}} {{pod}} {{stream_name}} {{consumer_name}}{{consumer}}",
           "refId": "A"
         }
       ],

@@ -106,7 +106,7 @@ func streamSeqRate(y int) *timeseries.PanelBuilder {
 		layout.Pos(18, y, 6, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A",
-			`rate((`+byStream+`(nats_stream_last_seq`+streamLeader+`))[5m:30s])`,
+			byStream+`(rate(nats_stream_last_seq`+streamLeader+`[5m]))`,
 			"{{stream_name}}"))
 }
 
@@ -126,7 +126,7 @@ func waitingPulls(y int) *timeseries.PanelBuilder {
 
 func deliveredChanges(y int) *timeseries.PanelBuilder {
 	return series(202, "NotPulling term: delivered changes (10m)",
-		"How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a new consumer leader is a new series whose first sample counts as one change, for up to 10m. Panel 207 and the leader labels tell the two apart.",
+		"How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a change of consumer, stream or meta leader relabels the series, and a new series' first sample counts as one change for up to 10m. Panel 207 shows real deliveries; consumer_leader, stream_leader and meta_leader on the raw series show an election.",
 		layout.Pos(12, y, 12, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(changes(nats_consumer_delivered_consumer_seq`+consumerLeader+`[10m]))`, consumerLegend))
@@ -161,7 +161,7 @@ func ackPending(y int) *timeseries.PanelBuilder {
 
 func ackFloorChanges(y int) *timeseries.PanelBuilder {
 	return series(206, "Backlog term: ack floor changes (10m)",
-		"How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a new consumer leader counts as one change for up to 10m, with the floor flat.",
+		"How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a change of consumer, stream or meta leader counts as one change for up to 10m, with the floor flat.",
 		layout.Pos(8, y, 8, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(changes(nats_consumer_ack_floor_stream_seq`+consumerLeader+`[10m]))`, consumerLegend))
@@ -169,11 +169,11 @@ func ackFloorChanges(y int) *timeseries.PanelBuilder {
 
 func deliveryRate(y int) *timeseries.PanelBuilder {
 	return series(207, "Delivery rate (msg/s)",
-		"Deliveries per second, redeliveries included.",
+		"Deliveries per second, redeliveries included. Rated inside each leader's own series, so a handoff between two leaders at different sequences is not counted.",
 		layout.Pos(16, y, 8, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A",
-			`rate((`+byConsumer+`(nats_consumer_delivered_consumer_seq`+consumerLeader+`))[5m:30s])`,
+			byConsumer+`(rate(nats_consumer_delivered_consumer_seq`+consumerLeader+`[5m]))`,
 			consumerLegend))
 }
 
@@ -213,12 +213,12 @@ func alertState(y int) *statetimeline.PanelBuilder {
 	return statetimeline.NewPanelBuilder().
 		Id(209).
 		Title("Nats* alerts: pending and firing").
-		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog. Empty means none was pending or firing in the range.").
+		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each step shows whether the alert was active at any time in it.").
 		GridPos(layout.Pos(8, y, 16, 6)).
 		Datasource(datasources.Victoria()).
 		WithTarget(query("A",
-			`max by (alertname, alertstate, consumer_name, consumer) (ALERTS{alertname=~"NatsConsume.*"})`,
-			"{{alertname}} {{consumer_name}}{{consumer}} {{alertstate}}")).
+			`max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer) (max_over_time(ALERTS{alertname=~"NatsConsume.*"}[$__interval]))`,
+			"{{alertname}} {{alertstate}} {{namespace}} {{pod}} {{stream_name}} {{consumer_name}}{{consumer}}")).
 		Mappings([]dashboard.ValueMapping{valueMapping("1", "active", "red")}).
 		Thresholds(thresholds.Build([]thresholds.Step{
 			{Color: "transparent", Value: nil},
