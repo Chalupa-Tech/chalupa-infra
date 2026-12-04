@@ -57,11 +57,14 @@ env:
     value: {{ .Values.database.user | quote }}
   - name: PGSSLMODE
     value: {{ .Values.database.sslMode | quote }}
+  # Optional: without the Secret the close summary still starts and goes out
+  # without its database lines; the morning job then fails to connect.
   - name: PGPASSWORD
     valueFrom:
       secretKeyRef:
         name: notify-db-secrets
         key: password
+        optional: true
 envFrom:
   - secretRef:
       name: schwab-secrets

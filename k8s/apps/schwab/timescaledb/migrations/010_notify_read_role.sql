@@ -10,10 +10,13 @@
 -- CloudNativePG's managed role `notify` (cluster.yaml) sets LOGIN and the password. This file may run
 -- before or after that reconcile, so it creates the role without LOGIN if it is missing; CloudNativePG
 -- then adopts it.
+-- CloudNativePG can create it between the check and the CREATE; that is the role this file wants.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'notify') THEN
     CREATE ROLE notify NOLOGIN;
   END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN
+  NULL;
 END $$;
 
 GRANT SELECT ON public.events, public.orders, public.position_snapshots, public.account_snapshots, public.quotes TO notify;
