@@ -28,6 +28,7 @@ jobs:
       ansible: ${{ steps.filter.outputs.ansible }}
       release: ${{ steps.filter.outputs.release }}
       timescaledb: ${{ steps.filter.outputs.timescaledb }}
+      alertrules: ${{ steps.filter.outputs.alertrules }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -47,6 +48,10 @@ jobs:
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
+            alertrules:
+              - 'k8s/platform/observability/templates/alert-rules.yaml'
+              - 'scripts/ci-tests/nats-alert-rules*'
+              - '.github/workflows/validate-infra.yml'
 
   release-workflow-test:
     name: Release Workflow Test
@@ -76,6 +81,34 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-test.sh
+
+  nats-alert-rules-test:
+    name: NATS Alert Rules Test
+    needs: changes
+    if: needs.changes.outputs.alertrules == 'true'
+    runs-on: ubuntu-latest
+    env:
+      PROMETHEUS_VERSION: '3.16.0'
+      # From sha256sums.txt of that release; change both together.
+      PROMETHEUS_SHA256: 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install promtool
+        run: |
+          set -euo pipefail
+          name="prometheus-${PROMETHEUS_VERSION}.linux-amd64"
+          url="https://github.com/prometheus/prometheus/releases/download"
+          curl -fsSL -o "$RUNNER_TEMP/$name.tar.gz" "$url/v${PROMETHEUS_VERSION}/$name.tar.gz"
+          echo "${PROMETHEUS_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP" "$name/promtool"
+          echo "PROMTOOL=$RUNNER_TEMP/$name/promtool" >> "$GITHUB_ENV"
+
+      - name: Test the nats-consumers alert rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/nats-alert-rules-test.sh
 
   timescaledb-migrations-db-test:
     name: TimescaleDB Migrations DB Test

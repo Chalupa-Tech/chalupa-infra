@@ -51,6 +51,21 @@ nats:
   reloader:
     enabled: true
 
+  # Per-stream and per-consumer JetStream metrics (nats_consumer_*,
+  # nats_stream_*), the server's view of a consumer: it shows a durable with no
+  # waiting pull even when the client's own metrics are missing, as during the
+  # 2026-11-16 tpi1 partition. Scraped by templates/vmpodscrape.yaml; read by
+  # the nats-consumers alert group in the observability chart.
+  promExporter:
+    enabled: true
+    merge:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 128Mi
+
   # Disable nats-box in production; use for debugging only.
   natsBox:
     enabled: false
