@@ -1,0 +1,221 @@
+# promtool unit tests for the nats-consumers alert group, run by
+# nats-alert-rules-test.sh, which writes rules.yaml next to this file.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 30s
+
+tests:
+
+  # A NATS pod roll: a few errors at once, then none.
+  - name: a recovery that works stays quiet
+    interval: 30s
+    input_series:
+      - series: 'natsconn_consume_errors_total{namespace="schwab", pod="svc-1", consumer="market-store", class="terminal"}'
+        values: '0x10 3 8x60'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: NatsConsumeFailing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NatsConsumeFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: NatsConsumeFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: NatsConsumeFailing
+        exp_alerts: []
+
+  # About 20 errors, exit at 2 minutes, and the restarted container does
+  # the same: the counter resets with each restart.
+  - name: a runner that cannot recover fires
+    interval: 30s
+    input_series:
+      - series: 'natsconn_consume_errors_total{namespace="schwab", pod="svc-1", consumer="market-store", class="terminal"}'
+        values: '0 8 13 17 20 0 8 13 17 20 0 8 13 17 20 0 8 13 17 20 0 8 13 17 20 0 8 13 17 20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NatsConsumeFailing
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: svc-1
+              consumer: market-store
+              severity: warning
+      - eval_time: 14m
+        alertname: NatsConsumeFailing
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: svc-1
+              consumer: market-store
+              severity: warning
+
+  # Missed heartbeats give about 8 errors per container life.
+  - name: a slow failure adds up across restarts
+    interval: 30s
+    input_series:
+      - series: 'natsconn_consume_errors_total{namespace="schwab", pod="svc-1", consumer="go-notify", class="terminal"}'
+        values: '0 2 4 6 8 8 0 2 4 6 8 8 0 2 4 6 8 8 0 2 4 6 8 8 0 2 4 6 8 8 0 2 4 6 8 8 0 2 4 6 8 8 0 2 4 6 8 8'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NatsConsumeFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: NatsConsumeFailing
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: svc-1
+              consumer: go-notify
+              severity: warning
+
+  # go-notify: the pull disappears at 10m and nothing is delivered (2026-11-16).
+  # market-store: never caught waiting, but busy delivering.
+  # market-store-options: a follower reports 0, the leader 1.
+  # market-store-events: its leader moves from nats-0 to nats-1 at 15m.
+  - name: not pulling fires only where nothing pulls
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x20 0x60'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '5x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '0x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '0+50x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="false", pod="nats-1"}'
+        values: '0x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="false", pod="nats-1"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x30'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '9x30'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-1"}'
+        values: '_x31 1x49'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-1"}'
+        values: '_x31 9x49'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+      - eval_time: 28m
+        alertname: NatsConsumerNotPulling
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+      - eval_time: 39m
+        alertname: NatsConsumerNotPulling
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+
+  # market-store-options is gone from 10m.
+  - name: a durable that disappears fires
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x20'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x20'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+      - eval_time: 28m
+        alertname: NatsConsumerNotPulling
+        exp_alerts:
+          - exp_labels:
+              consumer_name: market-store-options
+              is_consumer_leader: "true"
+              severity: warning
+
+  # No samples from 10m to 13m.
+  - name: a NATS roll with a 3 minute metrics gap stays quiet
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x20 _x6 1x53'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x20 _x6 7x53'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x20 _x6 1x53'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x20 _x6 7x53'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x20 _x6 1x53'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x20 _x6 7x53'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x20 _x6 1x53'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x20 _x6 7x53'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+      - eval_time: 39m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+
+  - name: backlog fires only when it is large and not draining
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_pending{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '0+100x120'
+      - series: 'nats_consumer_num_pending{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '100000-500x120'
+      - series: 'nats_consumer_num_pending{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '900x120'
+      - series: 'nats_consumer_num_pending{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="false", pod="nats-0"}'
+        values: '5000x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: NatsConsumerBacklog
+        exp_alerts:
+          - exp_labels:
+              stream_name: EVENTS
+              consumer_name: market-store-events
+              severity: warning
+      - eval_time: 59m
+        alertname: NatsConsumerBacklog
+        exp_alerts:
+          - exp_labels:
+              stream_name: EVENTS
+              consumer_name: market-store-events
+              severity: warning
