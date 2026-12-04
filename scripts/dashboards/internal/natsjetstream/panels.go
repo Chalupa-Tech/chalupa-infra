@@ -1,5 +1,5 @@
 // panels.go — row 100 (streams) is panels 101-104, row 200 (consumers)
-// 201-207, row 300 (service connections) 301-307.
+// 201-209, row 300 (service connections) 301-307.
 //
 // Every server reports every stream and consumer it holds a replica of,
 // so each query keeps only the leader's series. `max by` the stream and
@@ -7,9 +7,12 @@
 package natsjetstream
 
 import (
+	"strings"
+
 	"github.com/grafana/grafana-foundation-sdk/go/common"
 	"github.com/grafana/grafana-foundation-sdk/go/dashboard"
 	"github.com/grafana/grafana-foundation-sdk/go/prometheus"
+	"github.com/grafana/grafana-foundation-sdk/go/stat"
 	"github.com/grafana/grafana-foundation-sdk/go/statetimeline"
 	"github.com/grafana/grafana-foundation-sdk/go/timeseries"
 
@@ -114,7 +117,7 @@ func streamSeqRate(y int) *timeseries.PanelBuilder {
 // durable no leader reports.
 func waitingPulls(y int) *timeseries.PanelBuilder {
 	return series(201, "Waiting pulls",
-		"Pull requests waiting on the consumer leader: now, and the 10m maximum the alert reads. NatsConsumerNotPulling fires (for 5m) when the 10m maximum is 0 AND panel 202 is 0 for the same consumer, or when go-notify, market-store, market-store-options or market-store-events has had no series here for 10m.",
+		"Pull requests waiting on the consumer leader: now, and the 10m maximum the alert reads. NatsConsumerNotPulling fires when the 10m maximum is 0 AND panel 202 is 0 for the same consumer, or when panel 208 names a durable; either must hold for a further 5m.",
 		layout.Pos(0, y, 12, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(nats_consumer_num_waiting`+consumerLeader+`)`, consumerLegend)).
@@ -122,8 +125,8 @@ func waitingPulls(y int) *timeseries.PanelBuilder {
 }
 
 func deliveredChanges(y int) *timeseries.PanelBuilder {
-	return series(202, "Delivered sequence changes (10m)",
-		"How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer.",
+	return series(202, "NotPulling term: delivered changes (10m)",
+		"How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a new consumer leader is a new series whose first sample counts as one change, for up to 10m. Panel 207 and the leader labels tell the two apart.",
 		layout.Pos(12, y, 12, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(changes(nats_consumer_delivered_consumer_seq`+consumerLeader+`[10m]))`, consumerLegend))
@@ -140,7 +143,7 @@ func pending(y int) *timeseries.PanelBuilder {
 // pendingSlope — id 204. No Min: a draining backlog is negative.
 func pendingSlope(y int) *timeseries.PanelBuilder {
 	return series(204, "Pending slope (30m)",
-		"Change in pending per second over 30 minutes. Below 0 the backlog is draining, which holds NatsConsumerBacklog off.",
+		"Change in pending per second over 30 minutes. Below 0 the backlog is draining, which holds off the pending-count branch of NatsConsumerBacklog only. The stalled-acknowledgement branch (panels 205 and 206) can fire while pending drains.",
 		layout.Pos(12, y, 12, 8), "short", nil).
 		WithTarget(query("A",
 			`deriv((`+byConsumer+`(nats_consumer_num_pending`+consumerLeader+`))[30m:1m])`,
@@ -157,8 +160,8 @@ func ackPending(y int) *timeseries.PanelBuilder {
 }
 
 func ackFloorChanges(y int) *timeseries.PanelBuilder {
-	return series(206, "Ack floor changes (10m)",
-		"How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed.",
+	return series(206, "Backlog term: ack floor changes (10m)",
+		"How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a new consumer leader counts as one change for up to 10m, with the floor flat.",
 		layout.Pos(8, y, 8, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(changes(nats_consumer_ack_floor_stream_seq`+consumerLeader+`[10m]))`, consumerLegend))
@@ -172,6 +175,67 @@ func deliveryRate(y int) *timeseries.PanelBuilder {
 		WithTarget(query("A",
 			`rate((`+byConsumer+`(nats_consumer_delivered_consumer_seq`+consumerLeader+`))[5m:30s])`,
 			consumerLegend))
+}
+
+// monitoredDurables are the durables NatsConsumerNotPulling watches for
+// absence. Keep in step with alert-rules.yaml.
+var monitoredDurables = []string{"go-notify", "market-store", "market-store-options", "market-store-events"}
+
+// missingDurables — id 208. The alert's absent_over_time clauses: a
+// durable gone for the whole range draws nothing on panel 201.
+func missingDurables(y int) *stat.PanelBuilder {
+	clauses := make([]string, 0, len(monitoredDurables))
+	for _, d := range monitoredDurables {
+		clauses = append(clauses, `absent_over_time(nats_consumer_num_waiting{consumer_name="`+d+`",is_consumer_leader="true"}[10m])`)
+	}
+	return stat.NewPanelBuilder().
+		Id(208).
+		Title("Durables no leader reports (10m)").
+		Description("The absent_over_time clauses of NatsConsumerNotPulling, at the end of the selected range. A named durable was deleted and not recreated, has no leader, or the exporter stopped.").
+		GridPos(layout.Pos(0, y, 8, 6)).
+		Datasource(datasources.Victoria()).
+		WithTarget(query("A", strings.Join(clauses, " or "), "{{consumer_name}}").Instant()).
+		NoValue("all reported").
+		Mappings([]dashboard.ValueMapping{valueMapping("1", "missing", "red")}).
+		Thresholds(thresholds.Build([]thresholds.Step{
+			{Color: "green", Value: nil},
+			{Color: "red", Value: pp(1)},
+		})).
+		ColorMode(common.BigValueColorModeBackground).
+		GraphMode(common.BigValueGraphModeNone).
+		TextMode(common.BigValueTextModeValueAndName).
+		ReduceOptions(common.NewReduceDataOptionsBuilder().
+			Calcs([]string{"lastNotNull"}))
+}
+
+// alertState — id 209. vmalert's own record of the three rules.
+func alertState(y int) *statetimeline.PanelBuilder {
+	return statetimeline.NewPanelBuilder().
+		Id(209).
+		Title("Nats* alerts: pending and firing").
+		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog. Empty means none was pending or firing in the range.").
+		GridPos(layout.Pos(8, y, 16, 6)).
+		Datasource(datasources.Victoria()).
+		WithTarget(query("A",
+			`max by (alertname, alertstate, consumer_name, consumer) (ALERTS{alertname=~"NatsConsume.*"})`,
+			"{{alertname}} {{consumer_name}}{{consumer}} {{alertstate}}")).
+		Mappings([]dashboard.ValueMapping{valueMapping("1", "active", "red")}).
+		Thresholds(thresholds.Build([]thresholds.Step{
+			{Color: "transparent", Value: nil},
+		})).
+		ShowValue(common.VisibilityModeNever).
+		MergeValues(true).
+		RowHeight(0.8)
+}
+
+func valueMapping(value, text, color string) dashboard.ValueMapping {
+	vm := dashboard.ValueMap{
+		Type: dashboard.MappingTypeValueToText,
+		Options: map[string]dashboard.ValueMappingResult{
+			value: {Text: stringPtr(text), Color: stringPtr(color)},
+		},
+	}
+	return dashboard.ValueMapping{ValueMap: &vm}
 }
 
 // ---- Service connections ----
@@ -215,15 +279,6 @@ func recreations(y int) *timeseries.PanelBuilder {
 }
 
 func connected(y int) *statetimeline.PanelBuilder {
-	mapping := func(value, text, color string) dashboard.ValueMapping {
-		vm := dashboard.ValueMap{
-			Type: dashboard.MappingTypeValueToText,
-			Options: map[string]dashboard.ValueMappingResult{
-				value: {Text: stringPtr(text), Color: stringPtr(color)},
-			},
-		}
-		return dashboard.ValueMapping{ValueMap: &vm}
-	}
 	return statetimeline.NewPanelBuilder().
 		Id(305).
 		Title("Connected").
@@ -232,8 +287,8 @@ func connected(y int) *statetimeline.PanelBuilder {
 		Datasource(datasources.Victoria()).
 		WithTarget(query("A", `min by (conn) (natsconn_connected)`, "{{conn}}")).
 		Mappings([]dashboard.ValueMapping{
-			mapping("0", "Disconnected", "red"),
-			mapping("1", "Connected", "green"),
+			valueMapping("0", "Disconnected", "red"),
+			valueMapping("1", "Connected", "green"),
 		}).
 		Thresholds(thresholds.Build([]thresholds.Step{
 			{Color: "transparent", Value: nil},

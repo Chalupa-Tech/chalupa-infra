@@ -25,7 +25,7 @@ const (
 	clientRowID   = 300
 	streamRowY    = 0
 	consumerRowY  = 9
-	clientRowY    = 34
+	clientRowY    = 40
 )
 
 func crossDashLinks() []*dashboard.DashboardLinkBuilder {
@@ -69,6 +69,8 @@ func compose() (dashboard.Dashboard, error) {
 	db.WithPanel(ackPending(consumerRowY + 17))
 	db.WithPanel(ackFloorChanges(consumerRowY + 17))
 	db.WithPanel(deliveryRate(consumerRowY + 17))
+	db.WithPanel(missingDurables(consumerRowY + 25))
+	db.WithPanel(alertState(consumerRowY + 25))
 
 	db.WithRow(layout.Row(clientRowID, clientRowY, "Service connections (NatsConsumeFailing)"))
 	db.WithPanel(consumeErrors(clientRowY + 1))

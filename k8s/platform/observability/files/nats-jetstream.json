@@ -337,7 +337,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Pull requests waiting on the consumer leader: now, and the 10m maximum the alert reads. NatsConsumerNotPulling fires (for 5m) when the 10m maximum is 0 AND panel 202 is 0 for the same consumer, or when go-notify, market-store, market-store-options or market-store-events has had no series here for 10m.",
+      "description": "Pull requests waiting on the consumer leader: now, and the 10m maximum the alert reads. NatsConsumerNotPulling fires when the 10m maximum is 0 AND panel 202 is 0 for the same consumer, or when panel 208 names a durable; either must hold for a further 5m.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -409,7 +409,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer.",
+      "description": "How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a new consumer leader is a new series whose first sample counts as one change, for up to 10m. Panel 207 and the leader labels tell the two apart.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -467,7 +467,7 @@
           "refId": "A"
         }
       ],
-      "title": "Delivered sequence changes (10m)",
+      "title": "NotPulling term: delivered changes (10m)",
       "transparent": false,
       "type": "timeseries"
     },
@@ -547,7 +547,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Change in pending per second over 30 minutes. Below 0 the backlog is draining, which holds NatsConsumerBacklog off.",
+      "description": "Change in pending per second over 30 minutes. Below 0 the backlog is draining, which holds off the pending-count branch of NatsConsumerBacklog only. The stalled-acknowledgement branch (panels 205 and 206) can fire while pending drains.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -685,7 +685,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed.",
+      "description": "How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a new consumer leader counts as one change for up to 10m, with the floor flat.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -743,7 +743,7 @@
           "refId": "A"
         }
       ],
-      "title": "Ack floor changes (10m)",
+      "title": "Backlog term: ack floor changes (10m)",
       "transparent": false,
       "type": "timeseries"
     },
@@ -815,12 +815,151 @@
       "type": "timeseries"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "VictoriaMetrics"
+      },
+      "description": "The absent_over_time clauses of NatsConsumerNotPulling, at the end of the selected range. A named durable was deleted and not recreated, has no leader, or the exporter stopped.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "1": {
+                  "color": "red",
+                  "text": "missing"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "noValue": "all reported",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 34
+      },
+      "id": 208,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "expr": "absent_over_time(nats_consumer_num_waiting{consumer_name=\"go-notify\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-options\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-events\",is_consumer_leader=\"true\"}[10m])",
+          "instant": true,
+          "legendFormat": "{{consumer_name}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Durables no leader reports (10m)",
+      "transparent": false,
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "VictoriaMetrics"
+      },
+      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog. Empty means none was pending or firing in the range.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "options": {
+                "1": {
+                  "color": "red",
+                  "text": "active"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 16,
+        "x": 8,
+        "y": 34
+      },
+      "id": 209,
+      "options": {
+        "alignValue": "left",
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "mergeValues": true,
+        "perPage": 20,
+        "rowHeight": 0.8,
+        "showValue": "never",
+        "tooltip": {
+          "mode": "",
+          "sort": ""
+        }
+      },
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "expr": "max by (alertname, alertstate, consumer_name, consumer) (ALERTS{alertname=~\"NatsConsume.*\"})",
+          "legendFormat": "{{alertname}} {{consumer_name}}{{consumer}} {{alertstate}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Nats* alerts: pending and firing",
+      "transparent": false,
+      "type": "state-timeline"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 34
+        "y": 40
       },
       "id": 300,
       "panels": [],
@@ -868,7 +1007,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 35
+        "y": 41
       },
       "id": 301,
       "options": {
@@ -935,7 +1074,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 35
+        "y": 41
       },
       "id": 302,
       "options": {
@@ -1002,7 +1141,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 43
+        "y": 49
       },
       "id": 303,
       "options": {
@@ -1069,7 +1208,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 43
+        "y": 49
       },
       "id": 304,
       "options": {
@@ -1143,7 +1282,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 51
+        "y": 57
       },
       "id": 305,
       "options": {
@@ -1212,7 +1351,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 51
+        "y": 57
       },
       "id": 306,
       "options": {
@@ -1279,7 +1418,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 51
+        "y": 57
       },
       "id": 307,
       "options": {
