@@ -257,7 +257,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How fast each stream's last sequence advances: the publish rate into the stream. The exporter has no per-subject rate; Schwab Market Feed shows publishes by type.",
+      "description": "How fast each stream's last sequence advances: the publish rate into the stream. For 5m after leadership returns to an earlier leader it can include older traffic. The exporter has no per-subject rate; Schwab Market Feed shows publishes by type.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -752,7 +752,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Deliveries per second, redeliveries included. Rated inside each leader's own series, so a handoff between two leaders at different sequences is not counted.",
+      "description": "Deliveries per second, redeliveries included. Rated inside each leader's own series, so a handoff between two leaders at different sequences is not counted. If leadership returns to an earlier leader within 5m, its older samples can show traffic that has stopped.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -891,7 +891,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each step shows whether the alert was active at any time in it.",
+      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.",
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -1244,7 +1244,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Each service pod's NATS connections. A gap means the pod reported nothing.",
+      "description": "Each service pod's NATS connections; red means a disconnect was scraped in the step ending there. A gap means the pod reported nothing.",
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -1286,6 +1286,7 @@
         "y": 57
       },
       "id": 305,
+      "interval": "1m",
       "options": {
         "alignValue": "left",
         "legend": {
@@ -1306,7 +1307,7 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "min by (namespace, pod, conn) (natsconn_connected)",
+          "expr": "min by (namespace, pod, conn) (min_over_time(natsconn_connected[$__interval]))",
           "legendFormat": "{{conn}} ({{namespace}}/{{pod}})",
           "refId": "A"
         }

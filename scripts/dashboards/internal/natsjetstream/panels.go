@@ -102,7 +102,7 @@ func streamByteLimit(y int) *timeseries.PanelBuilder {
 
 func streamSeqRate(y int) *timeseries.PanelBuilder {
 	return series(104, "Last sequence rate (msg/s)",
-		"How fast each stream's last sequence advances: the publish rate into the stream. The exporter has no per-subject rate; Schwab Market Feed shows publishes by type.",
+		"How fast each stream's last sequence advances: the publish rate into the stream. For 5m after leadership returns to an earlier leader it can include older traffic. The exporter has no per-subject rate; Schwab Market Feed shows publishes by type.",
 		layout.Pos(18, y, 6, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A",
@@ -169,7 +169,7 @@ func ackFloorChanges(y int) *timeseries.PanelBuilder {
 
 func deliveryRate(y int) *timeseries.PanelBuilder {
 	return series(207, "Delivery rate (msg/s)",
-		"Deliveries per second, redeliveries included. Rated inside each leader's own series, so a handoff between two leaders at different sequences is not counted.",
+		"Deliveries per second, redeliveries included. Rated inside each leader's own series, so a handoff between two leaders at different sequences is not counted. If leadership returns to an earlier leader within 5m, its older samples can show traffic that has stopped.",
 		layout.Pos(16, y, 8, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A",
@@ -213,7 +213,7 @@ func alertState(y int) *statetimeline.PanelBuilder {
 	return statetimeline.NewPanelBuilder().
 		Id(209).
 		Title("Nats* alerts: pending and firing").
-		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each step shows whether the alert was active at any time in it.").
+		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.").
 		GridPos(layout.Pos(8, y, 16, 6)).
 		Interval("1m"). // at least vmalert's 20s evaluation, or zooming in draws gaps
 		Datasource(datasources.Victoria()).
@@ -283,10 +283,11 @@ func connected(y int) *statetimeline.PanelBuilder {
 	return statetimeline.NewPanelBuilder().
 		Id(305).
 		Title("Connected").
-		Description("Each service pod's NATS connections. A gap means the pod reported nothing.").
+		Description("Each service pod's NATS connections; red means a disconnect was scraped in the step ending there. A gap means the pod reported nothing.").
 		GridPos(layout.Pos(0, y, 8, 8)).
 		Datasource(datasources.Victoria()).
-		WithTarget(query("A", `min by (namespace, pod, conn) (natsconn_connected)`, "{{conn}} ({{namespace}}/{{pod}})")).
+		Interval("1m").
+		WithTarget(query("A", `min by (namespace, pod, conn) (min_over_time(natsconn_connected[$__interval]))`, "{{conn}} ({{namespace}}/{{pod}})")).
 		Mappings([]dashboard.ValueMapping{
 			valueMapping("0", "Disconnected", "red"),
 			valueMapping("1", "Connected", "green"),
