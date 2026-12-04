@@ -58,7 +58,7 @@ stringData:
           - alertname = MetricsPipelineStale
           - cause = no-current-samples
         target_matchers:
-          - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied"
+          - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied|NatsConsumerNotPulling"
       - source_matchers:
           - severity = critical
         target_matchers:

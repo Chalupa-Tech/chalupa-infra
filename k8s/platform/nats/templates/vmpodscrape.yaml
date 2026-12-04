@@ -1,0 +1,19 @@
+# Scrape the prometheus-nats-exporter sidecar on every NATS pod
+# (alert-triage phase-19). The chart runs it with -prefix=nats, so JetStream
+# series are nats_consumer_* and nats_stream_*. Every server reports every
+# consumer it holds a replica of; only the series with
+# is_consumer_leader="true" has a meaningful nats_consumer_num_waiting.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: nats
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nats
+      app.kubernetes.io/component: nats
+  podMetricsEndpoints:
+    - port: prom-metrics
+      path: /metrics
+      interval: 30s

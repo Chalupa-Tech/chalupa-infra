@@ -404,14 +404,76 @@ spec:
             summary: "go-event-feed poller {{ "{{" }} $labels.poller {{ "}}" }} has not completed a sweep in 3 intervals"
             description: "The poller's last successful sweep (one with at least one 2xx response) is more than 3 poll intervals old. The pod may be running but recording nothing: check go-event-feed logs and eventfeed_requests_total by code (401/403 = bad Finnhub key, 429 = rate limit)."
 
-        - alert: EventsConsumerBacklog
-          expr: marketstore_events_consumer_pending > 1000 and deriv(marketstore_events_consumer_pending[30m]) >= 0
+
+    # ── NATS consumers (alert-triage phase-19) ───────────────────────
+    # On 2026-11-16 a partition of tpi1 left go-market-store and go-notify
+    # spinning on a dead consume loop; the only alerts were node CPU. The
+    # loops are now go-platform's natsconn.Run. NatsConsumeFailing is the
+    # service's own view; the other two are the NATS server's view, from the
+    # exporter sidecar (k8s/platform/nats), which still reports when the
+    # service cannot. Tests: scripts/ci-tests/nats-alert-rules-test.sh.
+    - name: nats-consumers
+      rules:
+        # A recovery that works (a NATS pod roll, a deleted consumer) costs a
+        # handful of errors. A runner that cannot recover makes about 20 before
+        # it exits at 2 minutes, and the restarted process does it again. A lost
+        # connection counts only one error per outage: NatsConsumerNotPulling
+        # covers that, about 15 minutes in.
+        - alert: NatsConsumeFailing
+          expr: sum by (namespace, pod, consumer) (increase(natsconn_consume_errors_total[15m])) > 15
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS consumer {{ "{{" }} $labels.consumer {{ "}}" }} is failing to consume ({{ "{{" }} $labels.pod {{ "}}" }})"
+            description: "More than 15 consume errors in 15 minutes: the consume runner is not recovering. Check the pod's logs for 'consume failing' and 'consume did not recover', natsconn_consume_errors_total by class, natsconn_consumer_recreations_total and natsconn_connected."
+
+        # A healthy durable has a pull waiting on its leader, or is busy and
+        # advancing its delivered sequence. Neither for 10 minutes means nobody
+        # is pulling. Both are read from the raw samples: a subquery step longer
+        # than the scrape interval would skip some. The absent clauses cover a durable that was deleted and
+        # not recreated, and an exporter that stopped reporting.
+        - alert: NatsConsumerNotPulling
+          expr: |
+            (
+              max by (stream_name, consumer_name) (max_over_time(nats_consumer_num_waiting{is_consumer_leader="true"}[10m])) == 0
+              and
+              max by (stream_name, consumer_name) (changes(nats_consumer_delivered_consumer_seq{is_consumer_leader="true"}[10m])) == 0
+            )
+            or absent_over_time(nats_consumer_num_waiting{consumer_name="go-notify",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store-options",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store-events",is_consumer_leader="true"}[10m])
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Nothing is pulling from NATS consumer {{ "{{" }} $labels.consumer_name {{ "}}" }}"
+            description: "The durable has had no waiting pull and delivered nothing for 10 minutes, or the NATS exporter has not reported it from a leader. Check the owning service (go-notify, or go-market-store for market-store*) and its CPU, then the NATS pods and the prom-exporter sidecar."
+
+        # Two ways of falling behind. A large backlog that is not draining; or
+        # work delivered and never completed: a message Nak'd and redelivered
+        # for ever advances the delivered sequence, so only the ack floor shows
+        # it. Replaces EventsConsumerBacklog, which covered the first for
+        # market-store-events only.
+        - alert: NatsConsumerBacklog
+          expr: |
+            (
+              max by (stream_name, consumer_name) (nats_consumer_num_pending{is_consumer_leader="true"}) > 1000
+              and
+              deriv((max by (stream_name, consumer_name) (nats_consumer_num_pending{is_consumer_leader="true"}))[30m:1m]) >= 0
+            )
+            or
+            (
+              min by (stream_name, consumer_name) (min_over_time(nats_consumer_num_ack_pending{is_consumer_leader="true"}[10m])) > 0
+              and
+              max by (stream_name, consumer_name) (changes(nats_consumer_ack_floor_stream_seq{is_consumer_leader="true"}[10m])) == 0
+            )
           for: 30m
           labels:
             severity: warning
           annotations:
-            summary: "go-market-store events consumer has {{ "{{" }} $value {{ "}}" }} pending messages"
-            description: "The market-store-events durable on stream EVENTS has held more than 1,000 pending messages without draining for 30 minutes: it is not keeping up or is failing writes. Check go-market-store logs and marketstore_event_messages_skipped_total."
+            summary: "NATS consumer {{ "{{" }} $labels.consumer_name {{ "}}" }} is not keeping up"
+            description: "For 30 minutes the durable on stream {{ "{{" }} $labels.stream_name {{ "}}" }} has either held more than 1,000 pending messages without draining, or had unacknowledged messages while its ack floor did not move (a message being redelivered for ever). Check the owning service's logs for handler errors and nats_consumer_num_pending, nats_consumer_num_ack_pending and nats_consumer_num_redelivered; for market-store-events also marketstore_event_messages_skipped_total."
 
 
     # ── Info ─────────────────────────────────────────────────────────
