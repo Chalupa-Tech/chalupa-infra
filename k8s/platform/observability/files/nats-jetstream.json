@@ -476,7 +476,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog fires when this is above 1,000 AND panel 204 is 0 or more, for 30m.",
+      "description": "Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog's pending branch is this above 1,000 AND panel 204 at 0 or more. It fires after 30m in which one consumer met this branch or the stalled-ack branch (panels 205, 206); passing from one to the other keeps the timer.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -613,7 +613,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Messages delivered and not yet acknowledged: now, and the 10m minimum. NatsConsumerBacklog also fires when the 10m minimum is above 0 AND panel 206 is 0, for 30m.",
+      "description": "Messages delivered and not yet acknowledged: now, and the 10m minimum. NatsConsumerBacklog's stalled-ack branch is the 10m minimum above 0 AND panel 206 at 0. It shares one 30m timer with the pending branch (panels 203, 204).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1096,8 +1096,8 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "sum by (consumer, class) (increase(natsconn_consume_errors_total[15m]))",
-          "legendFormat": "{{consumer}} {{class}}",
+          "expr": "sum by (namespace, pod, consumer, class) (increase(natsconn_consume_errors_total[15m]))",
+          "legendFormat": "{{consumer}} {{class}} ({{pod}})",
           "refId": "A"
         }
       ],
@@ -1177,7 +1177,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Times a service recreated its durable.",
+      "description": "Times a consume runner recovered from a terminal error by reapplying the consumer config and opening a new iterator. The durable and its ack state may have survived.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1235,7 +1235,7 @@
           "refId": "A"
         }
       ],
-      "title": "Consumer recreations (15m)",
+      "title": "Consume iterator recoveries (15m)",
       "transparent": false,
       "type": "timeseries"
     },

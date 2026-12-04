@@ -134,7 +134,7 @@ func deliveredChanges(y int) *timeseries.PanelBuilder {
 
 func pending(y int) *timeseries.PanelBuilder {
 	return series(203, "Pending",
-		"Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog fires when this is above 1,000 AND panel 204 is 0 or more, for 30m.",
+		"Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog's pending branch is this above 1,000 AND panel 204 at 0 or more. It fires after 30m in which one consumer met this branch or the stalled-ack branch (panels 205, 206); passing from one to the other keeps the timer.",
 		layout.Pos(0, y, 12, 8), "short", pp(1000)).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(nats_consumer_num_pending`+consumerLeader+`)`, consumerLegend))
@@ -152,7 +152,7 @@ func pendingSlope(y int) *timeseries.PanelBuilder {
 
 func ackPending(y int) *timeseries.PanelBuilder {
 	return series(205, "Ack pending",
-		"Messages delivered and not yet acknowledged: now, and the 10m minimum. NatsConsumerBacklog also fires when the 10m minimum is above 0 AND panel 206 is 0, for 30m.",
+		"Messages delivered and not yet acknowledged: now, and the 10m minimum. NatsConsumerBacklog's stalled-ack branch is the 10m minimum above 0 AND panel 206 at 0. It shares one 30m timer with the pending branch (panels 203, 204).",
 		layout.Pos(0, y, 8, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(nats_consumer_num_ack_pending`+consumerLeader+`)`, consumerLegend)).
@@ -257,8 +257,8 @@ func consumeErrorsByClass(y int) *timeseries.PanelBuilder {
 		layout.Pos(12, y, 12, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A",
-			`sum by (consumer, class) (increase(natsconn_consume_errors_total[15m]))`,
-			"{{consumer}} {{class}}"))
+			`sum by (namespace, pod, consumer, class) (increase(natsconn_consume_errors_total[15m]))`,
+			"{{consumer}} {{class}} ({{pod}})"))
 }
 
 func redeliveries(y int) *timeseries.PanelBuilder {
@@ -270,8 +270,8 @@ func redeliveries(y int) *timeseries.PanelBuilder {
 }
 
 func recreations(y int) *timeseries.PanelBuilder {
-	return series(304, "Consumer recreations (15m)",
-		"Times a service recreated its durable.",
+	return series(304, "Consume iterator recoveries (15m)",
+		"Times a consume runner recovered from a terminal error by reapplying the consumer config and opening a new iterator. The durable and its ack state may have survived.",
 		layout.Pos(12, y, 12, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A",
