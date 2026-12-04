@@ -8,6 +8,8 @@ database:
   grafanaUser: grafana
   grafanaStatementTimeout: 30s
   papertraderUser: papertrader
+  # go-notify's read-only role: SELECT on five tables, granted in migration 010.
+  notifyUser: notify
 
 # The volume can be grown here (CloudNativePG expands it online) but never shrunk.
 # Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
@@ -28,6 +30,7 @@ monitoring:
 vault:
   secretPath: "secret/data/schwab-ddowell/timescaledb"
   papertraderSecretPath: "secret/data/schwab-ddowell/timescaledb/papertrader"
+  notifySecretPath: "secret/data/schwab-ddowell/timescaledb/notify"
 
 # PostSync Job that applies migrations/*.sql (docs/timescaledb-migrations.md).
 migrations:
