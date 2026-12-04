@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (notifications phase-1 — go-notify message routing)
+
+- **go-notify chart values set a level and an optional thread per message kind** (`notifications.*`, all `ping`, no thread), and `metrics.pushUrl`, where the report CronJob writes its sent-message counts.
+  Images up to v0.9.x ignore the new variables.
+
 ### Added (alert-triage phase-19 — alerts for a consumer that stops consuming)
 
 - **NATS pods run the prometheus-nats-exporter sidecar**, scraped by a new VMPodScrape, so per-consumer waiting pulls, pending and delivered counts are in VictoriaMetrics. Enabling it rolls the three NATS pods once.
