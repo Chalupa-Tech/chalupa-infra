@@ -128,9 +128,12 @@ done
 echo "== a lost ledger re-runs 009 beside a writer holding an open insert"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -c "BEGIN; SET ROLE marketstore; INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol) VALUES (now(), 'w', 'stream', now(), 0, 'TST'); SELECT pg_sleep(20); COMMIT" >/dev/null &
 writer=$!
-sleep 3
+asleep() { sql "SELECT count(*) FROM pg_stat_activity WHERE datname = '$db' AND wait_event = 'PgSleep' AND query LIKE '%INSERT INTO position_snapshots%'"; }
+for _ in $(seq 50); do [ "$(asleep)" = 1 ] && break; sleep 0.2; done
+[ "$(asleep)" = 1 ] || fail "the writer never held its insert open"
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '009'"
 out="$(migrate 2>&1)" || fail "re-run of 009 beside a writer: $out"
+[ "$(asleep)" = 1 ] || fail "the writer ended before 009 did, so nothing was shown"
 wait "$writer" || fail "the writer failed"
 
 echo "== a table an application role made first is not adopted"
