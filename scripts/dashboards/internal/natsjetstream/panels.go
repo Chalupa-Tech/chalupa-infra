@@ -106,7 +106,7 @@ func streamSeqRate(y int) *timeseries.PanelBuilder {
 		layout.Pos(18, y, 6, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A",
-			byStream+`(rate(nats_stream_last_seq`+streamLeader+`[5m]))`,
+			byStream+`(rate(nats_stream_last_seq`+streamLeader+`[5m]) and nats_stream_last_seq`+streamLeader+`)`,
 			"{{stream_name}}"))
 }
 
@@ -173,7 +173,7 @@ func deliveryRate(y int) *timeseries.PanelBuilder {
 		layout.Pos(16, y, 8, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A",
-			byConsumer+`(rate(nats_consumer_delivered_consumer_seq`+consumerLeader+`[5m]))`,
+			byConsumer+`(rate(nats_consumer_delivered_consumer_seq`+consumerLeader+`[5m]) and nats_consumer_delivered_consumer_seq`+consumerLeader+`)`,
 			consumerLegend))
 }
 
@@ -215,6 +215,7 @@ func alertState(y int) *statetimeline.PanelBuilder {
 		Title("Nats* alerts: pending and firing").
 		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each step shows whether the alert was active at any time in it.").
 		GridPos(layout.Pos(8, y, 16, 6)).
+		Interval("1m"). // at least vmalert's 20s evaluation, or zooming in draws gaps
 		Datasource(datasources.Victoria()).
 		WithTarget(query("A",
 			`max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer) (max_over_time(ALERTS{alertname=~"NatsConsume.*"}[$__interval]))`,
@@ -282,10 +283,10 @@ func connected(y int) *statetimeline.PanelBuilder {
 	return statetimeline.NewPanelBuilder().
 		Id(305).
 		Title("Connected").
-		Description("Each service's NATS connections. A gap means the pod reported nothing.").
+		Description("Each service pod's NATS connections. A gap means the pod reported nothing.").
 		GridPos(layout.Pos(0, y, 8, 8)).
 		Datasource(datasources.Victoria()).
-		WithTarget(query("A", `min by (conn) (natsconn_connected)`, "{{conn}}")).
+		WithTarget(query("A", `min by (namespace, pod, conn) (natsconn_connected)`, "{{conn}} ({{namespace}}/{{pod}})")).
 		Mappings([]dashboard.ValueMapping{
 			valueMapping("0", "Disconnected", "red"),
 			valueMapping("1", "Connected", "green"),

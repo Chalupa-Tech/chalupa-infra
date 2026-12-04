@@ -310,7 +310,7 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (stream_name) (rate(nats_stream_last_seq{is_stream_leader=\"true\"}[5m]))",
+          "expr": "max by (stream_name) (rate(nats_stream_last_seq{is_stream_leader=\"true\"}[5m]) and nats_stream_last_seq{is_stream_leader=\"true\"})",
           "legendFormat": "{{stream_name}}",
           "refId": "A"
         }
@@ -805,7 +805,7 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (stream_name, consumer_name) (rate(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[5m]))",
+          "expr": "max by (stream_name, consumer_name) (rate(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[5m]) and nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"})",
           "legendFormat": "{{stream_name}}/{{consumer_name}}",
           "refId": "A"
         }
@@ -924,6 +924,7 @@
         "y": 34
       },
       "id": 209,
+      "interval": "1m",
       "options": {
         "alignValue": "left",
         "legend": {
@@ -1243,7 +1244,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Each service's NATS connections. A gap means the pod reported nothing.",
+      "description": "Each service pod's NATS connections. A gap means the pod reported nothing.",
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -1305,8 +1306,8 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "min by (conn) (natsconn_connected)",
-          "legendFormat": "{{conn}}",
+          "expr": "min by (namespace, pod, conn) (natsconn_connected)",
+          "legendFormat": "{{conn}} ({{namespace}}/{{pod}})",
           "refId": "A"
         }
       ],

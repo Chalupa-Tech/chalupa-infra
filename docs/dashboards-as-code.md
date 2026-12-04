@@ -323,7 +323,7 @@ is wrong or the redirect chain hits the OAuth login page.
 | Schwab auth lifecycle | `k8s/apps/schwab/go-schwab-auth/files/schwab-auth-lifecycle.json` | 329 | TBD (`phase-5-port-schwab-auth-lifecycle` queued) |
 | Telemetry mesh | `k8s/apps/telemetry-mesh/files/telemetry-mesh-dashboard.json` | 972 | TBD (`phase-6-port-telemetry-mesh` queued) |
 | Storage & log pipeline | `k8s/platform/observability/files/storage-logs.json` | 648 | Born in the SDK (**platform phase-95**): Longhorn volume health, log pipeline, vmagent queue |
-| NATS JetStream | `k8s/platform/observability/files/nats-jetstream.json` | 1467 | Born in the SDK (**alert-triage phase-21**): streams, durable consumers, service connections |
+| NATS JetStream | `k8s/platform/observability/files/nats-jetstream.json` | 1468 | Born in the SDK (**alert-triage phase-21**): streams, durable consumers, service connections |
 
 Each migration gets its own phase informed by phase-7e's lessons. The
 package layout (`internal/<dashboard>/`) is designed to absorb new
