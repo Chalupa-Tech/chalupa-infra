@@ -91,7 +91,7 @@ func streamBytes(y int) *timeseries.PanelBuilder {
 
 func streamByteLimit(y int) *timeseries.PanelBuilder {
 	return series(103, "Bytes against the limit",
-		"Share of the byte limit in use. At 100% the stream's discard policy applies; with discard old, messages go before their max age. A stream with no byte limit is not drawn.",
+		"Sampled bytes after the limit was enforced. A publish larger than the headroom evicts (discard old) or is rejected, so this can sit below 100% while messages go before their max age. A stream with no byte limit is not drawn.",
 		layout.Pos(12, y, 6, 8), "percentunit", nil).
 		Min(0).
 		Max(1).
@@ -302,7 +302,7 @@ func connected(y int) *statetimeline.PanelBuilder {
 
 func disconnects(y int) *timeseries.PanelBuilder {
 	return series(306, "Disconnects (15m)",
-		"Lost connections per client. A lost connection counts one consume error at most, so NatsConsumerNotPulling is what pages for a long outage.",
+		"Lost connections per client. A lost connection counts one consume error at most, so NatsConsumerNotPulling pages only if the outage stops a durable's pulls and deliveries. Nothing there watches publishers: use panel 305.",
 		layout.Pos(8, y, 8, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", `sum by (conn) (increase(natsconn_disconnects_total[15m]))`, "{{conn}}"))

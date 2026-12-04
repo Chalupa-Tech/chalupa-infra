@@ -189,7 +189,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Share of the byte limit in use. At 100% the stream's discard policy applies; with discard old, messages go before their max age. A stream with no byte limit is not drawn.",
+      "description": "Sampled bytes after the limit was enforced. A publish larger than the headroom evicts (discard old) or is rejected, so this can sit below 100% while messages go before their max age. A stream with no byte limit is not drawn.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1321,7 +1321,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Lost connections per client. A lost connection counts one consume error at most, so NatsConsumerNotPulling is what pages for a long outage.",
+      "description": "Lost connections per client. A lost connection counts one consume error at most, so NatsConsumerNotPulling pages only if the outage stops a durable's pulls and deliveries. Nothing there watches publishers: use panel 305.",
       "fieldConfig": {
         "defaults": {
           "color": {
