@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS public.account_snapshots (
   source          text        NOT NULL,
   origin          text        NOT NULL,
   received_at     timestamptz NOT NULL,
-  account_number  text,
+  account_number_last4 text,       -- the full number is not kept here
   total_value     double precision,
   day_gain_loss   double precision,
   buying_power    double precision,
