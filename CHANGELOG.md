@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (notifications phase-1 — go-notify message routing)
+
+- **go-notify chart values set a level and an optional thread per message kind** (`notifications.*`, all `ping`, no thread), and `metrics.pushUrl`, where the report CronJob writes its sent-message counts.
+  Images up to v0.9.x ignore the new variables.
+
 ### Changed (market-data phase-17 — market DB compression and WAL)
 
 - **`quotes` and `paper_equity` compress chunks older than 7 days** (migrations 007 and 008). `quotes` had compression on with no `segmentby`; it now segments by `symbol`, `paper_equity` by `book_id`.

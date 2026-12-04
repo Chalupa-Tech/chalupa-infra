@@ -54,6 +54,10 @@ spec:
               value: {{ .Values.nats.url | quote }}
             - name: NATS_STREAM_REPLICAS
               value: {{ .Values.nats.streamReplicas | quote }}
+            - name: NOTIFY_TOKEN_ALERT_LEVEL
+              value: {{ .Values.notifications.tokenAlert.level | quote }}
+            - name: NOTIFY_TOKEN_ALERT_THREAD_ID
+              value: {{ .Values.notifications.tokenAlert.threadId | quote }}
             - name: SCHWAB_REGISTRATION
               value: {{ .Values.schwab.registration | quote }}
             - name: SCHWAB_AUTH_URL
