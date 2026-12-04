@@ -76,7 +76,7 @@ sql "ALTER TABLE quotes SET (timescaledb.compress, timescaledb.compress_segmentb
 [ "$(policy quotes)$(segmentby quotes)" = "" ] || fail "fixture: quotes still has $(policy quotes) $(segmentby quotes)"
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) >= '006'"
 out="$(migrate)" || fail "upgrade run: $out"
-[ "$(grep -c '^applied$' <<<"$out")" -eq 3 ] || fail "expected 006 to 008 to apply: $out"
+[ "$(grep -c '^applied$' <<<"$out")" -eq "$((all - 5))" ] || fail "expected 006 onwards to apply: $out"
 [ "$(policy quotes)" = "7 days" ] || fail "upgraded quotes policy: $(policy quotes)"
 [ "$(segmentby quotes)" = symbol ] || fail "upgraded quotes segmentby: $(segmentby quotes)"
 [ "$(sql "SELECT attname || ':' || orderby_asc FROM timescaledb_information.compression_settings WHERE hypertable_name = 'quotes' AND orderby_column_index IS NOT NULL")" = "time:false" ] || fail "upgraded quotes orderby"
@@ -109,6 +109,20 @@ merge
 sql "UPDATE candles SET volume = NULL WHERE symbol = 'TST'"
 merge
 [ "$(matching 100)" = 3 ] || fail "a NULL stored value was not replaced: $(sql "SELECT * FROM candles WHERE symbol = 'TST'")"
+
+echo "== the live-account tables: key, compression, grants, and a redelivered row inserts nothing"
+[ "$(policy position_snapshots)" = "7 days" ] || fail "position_snapshots policy: $(policy position_snapshots)"
+[ "$(segmentby position_snapshots)" = "source,symbol" ] || fail "position_snapshots segmentby: $(segmentby position_snapshots)"
+[ "$(sql "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_name IN ('account_snapshots', 'order_status_history')")" = 0 ] || fail "plain tables became hypertables"
+pos="INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol) VALUES (date_trunc('day', now()) - INTERVAL '40 days', 's', 'stream', now(), 0, 'TST') ON CONFLICT (source, time, item) DO NOTHING"
+sql "SET ROLE marketstore; $pos"
+sql "SELECT compress_chunk(c) FROM show_chunks('position_snapshots') c" >/dev/null
+sql "SET ROLE marketstore; $pos"
+[ "$(sql "SELECT count(*) FROM position_snapshots")" = 1 ] || fail "a redelivered position row was duplicated in a compressed chunk"
+sql "SET ROLE marketstore; INSERT INTO account_snapshots (time, source, origin, received_at) VALUES (now(), 's', 'stream', now()); INSERT INTO order_status_history (source, order_id, observed_at, origin, received_at) VALUES ('s', 1, now(), 'stream', now())"
+for t in account_snapshots position_snapshots order_status_history; do
+  [ "$(sql "SET ROLE grafana; SELECT count(*) FROM $t" | tail -n 1)" = 1 ] || fail "grafana cannot read $t"
+done
 
 echo "== an edited applied file fails the run"
 cp -R "$chart/migrations" "$work/edited"

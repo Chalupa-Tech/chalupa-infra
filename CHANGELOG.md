@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase-19 — live account history)
+
+- **Three tables keep the live account's history** (migration 009), written by go-market-store: `account_snapshots` and `position_snapshots` (one row per registration, and per position, for every `market.account` message) and `order_status_history` (one row per change of an order's status or filled quantity). `position_snapshots` is a hypertable compressed after 7 days. No retention policy.
+
 ### Changed (market-data phase-17 — market DB compression and WAL)
 
 - **`quotes` and `paper_equity` compress chunks older than 7 days** (migrations 007 and 008). `quotes` had compression on with no `segmentby`; it now segments by `symbol`, `paper_equity` by `book_id`.
