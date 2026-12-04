@@ -66,9 +66,15 @@ CREATE TABLE IF NOT EXISTS public.order_status_history (
   PRIMARY KEY (source, order_id, observed_at)
 );
 
--- This session is a superuser and the application roles can create in public, where the extension
--- lives. Both TimescaleDB calls below take "any" arguments, so they are bound once with public out
--- of the search path, checked, run and dropped, as in 007.
+-- This session is a superuser and the application roles can create in public. Two things follow.
+-- A role could have made a relation of one of these names first, which IF NOT EXISTS would silently
+-- adopt: so each table must be a plain table owned by this role, and each index must be ours.
+-- And both TimescaleDB calls below take "any" arguments, so they are bound once with public out of
+-- the search path, checked, run and dropped, as in 007.
+--
+-- A re-run (a lost ledger) finds everything present and issues no DDL on it, so it takes no lock
+-- that would stall the writer. The timeout covers a repair that does need one.
+SET LOCAL lock_timeout = '3s';
 SET LOCAL search_path = pg_catalog, pg_temp;
 
 CREATE FUNCTION migrations.make_hypertable_30d(target regclass) RETURNS void
@@ -86,7 +92,15 @@ END;
 DO $$
 DECLARE
   wrapper text;
+  tbl text;
 BEGIN
+  FOREACH tbl IN ARRAY ARRAY['public.account_snapshots', 'public.position_snapshots', 'public.order_status_history'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+                    WHERE c.oid = tbl::regclass AND c.relkind = 'r' AND r.rolname = current_user) THEN
+      RAISE EXCEPTION '% is not a table owned by %: refusing to use it', tbl, current_user;
+    END IF;
+  END LOOP;
+
   FOREACH wrapper IN ARRAY ARRAY['migrations.make_hypertable_30d(regclass)', 'migrations.add_policy_7d(regclass)'] LOOP
     -- Exactly one function is bound, and the timescaledb extension owns it.
     IF (SELECT count(*) FILTER (WHERE x.extname = 'timescaledb') || '/' || count(*)
@@ -98,16 +112,27 @@ BEGIN
       RAISE EXCEPTION '% did not resolve to the timescaledb function: refusing to run it', wrapper;
     END IF;
   END LOOP;
-  PERFORM migrations.make_hypertable_30d('public.position_snapshots'::regclass);
-END $$;
 
--- The unique key includes the partition column, as a hypertable requires.
-CREATE UNIQUE INDEX IF NOT EXISTS position_snapshots_key ON public.position_snapshots (source, time, item);
-CREATE INDEX IF NOT EXISTS position_snapshots_symbol_time ON public.position_snapshots (source, symbol, time DESC);
+  IF NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables
+                  WHERE hypertable_schema = 'public' AND hypertable_name = 'position_snapshots') THEN
+    PERFORM migrations.make_hypertable_30d('public.position_snapshots'::regclass);
+  END IF;
 
-DO $$
-BEGIN
-  -- A re-run (a lost ledger) must not try to change settings under compressed chunks.
+  -- The unique key includes the partition column, as a hypertable requires.
+  IF to_regclass('public.position_snapshots_key') IS NULL THEN
+    CREATE UNIQUE INDEX position_snapshots_key ON public.position_snapshots (source, time, item);
+  END IF;
+  IF to_regclass('public.position_snapshots_symbol_time') IS NULL THEN
+    CREATE INDEX position_snapshots_symbol_time ON public.position_snapshots (source, symbol, time DESC);
+  END IF;
+  IF (SELECT count(*) FILTER (WHERE i.indisunique OR c.relname = 'position_snapshots_symbol_time')
+        FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+       WHERE i.indrelid = 'public.position_snapshots'::regclass
+         AND c.relname IN ('position_snapshots_key', 'position_snapshots_symbol_time')) <> 2 THEN
+    RAISE EXCEPTION 'the position_snapshots indexes are not as this migration makes them';
+  END IF;
+
+  -- A re-run must not try to change settings under compressed chunks.
   IF NOT (SELECT compression_enabled FROM timescaledb_information.hypertables
            WHERE hypertable_schema = 'public' AND hypertable_name = 'position_snapshots') THEN
     ALTER TABLE public.position_snapshots SET (

@@ -124,6 +124,23 @@ for t in account_snapshots position_snapshots order_status_history; do
   [ "$(sql "SET ROLE grafana; SELECT count(*) FROM $t" | tail -n 1)" = 1 ] || fail "grafana cannot read $t"
 done
 
+echo "== a lost ledger re-runs 009 beside a writer holding an open insert"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -c "BEGIN; SET ROLE marketstore; INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol) VALUES (now(), 'w', 'stream', now(), 0, 'TST'); SELECT pg_sleep(20); COMMIT" >/dev/null &
+writer=$!
+sleep 3
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '009'"
+out="$(migrate 2>&1)" || fail "re-run of 009 beside a writer: $out"
+wait "$writer" || fail "the writer failed"
+
+echo "== a table an application role made first is not adopted"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '009'"
+sql "DROP TABLE account_snapshots"
+sql "SET ROLE papertrader; CREATE TABLE public.account_snapshots (time timestamptz NOT NULL, source text NOT NULL, PRIMARY KEY (source, time))"
+if out="$(migrate 2>&1)"; then fail "009 adopted a planted table: $out"; fi
+grep -q "is not a table owned by" <<<"$out" || fail "wrong failure for the planted table: $out"
+sql "DROP TABLE account_snapshots"
+out="$(migrate)" || fail "run after dropping the planted table: $out"
+
 echo "== an edited applied file fails the run"
 cp -R "$chart/migrations" "$work/edited"
 echo "-- edited" >>"$work/edited/001_candle_reconciliation_views.sql"
