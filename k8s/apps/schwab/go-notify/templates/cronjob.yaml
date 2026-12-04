@@ -36,6 +36,20 @@ spec:
                       fieldPath: status.hostIP
                 - name: OTEL_EXPORTER_OTLP_ENDPOINT
                   value: "http://$(HOST_IP):4317"
+                - name: NOTIFY_CLOSE_SUMMARY_LEVEL
+                  value: {{ .Values.notifications.closeSummary.level | quote }}
+                - name: NOTIFY_CLOSE_SUMMARY_THREAD_ID
+                  value: {{ .Values.notifications.closeSummary.threadId | quote }}
+                - name: NOTIFY_CLOSE_FAILURE_LEVEL
+                  value: {{ .Values.notifications.closeFailure.level | quote }}
+                - name: NOTIFY_CLOSE_FAILURE_THREAD_ID
+                  value: {{ .Values.notifications.closeFailure.threadId | quote }}
+                - name: NOTIFY_TOKEN_ALERT_LEVEL
+                  value: {{ .Values.notifications.tokenAlert.level | quote }}
+                - name: NOTIFY_TOKEN_ALERT_THREAD_ID
+                  value: {{ .Values.notifications.tokenAlert.threadId | quote }}
+                - name: METRICS_PUSH_URL
+                  value: {{ .Values.metrics.pushUrl | quote }}
                 - name: SCHWAB_REGISTRATION
                   value: {{ .Values.schwab.registration | quote }}
                 - name: SCHWAB_AUTH_URL

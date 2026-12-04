@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "definitions": {
+    "route": {
+      "type": "object",
+      "required": ["level", "threadId"],
+      "additionalProperties": false,
+      "properties": {
+        "level": { "enum": ["ping", "silent"] },
+        "threadId": { "type": "string", "pattern": "^([1-9][0-9]*)?$" }
+      }
+    }
+  },
+  "properties": {
+    "notifications": {
+      "type": "object",
+      "required": ["closeSummary", "closeFailure", "tokenAlert"],
+      "additionalProperties": false,
+      "properties": {
+        "closeSummary": { "$ref": "#/definitions/route" },
+        "closeFailure": { "$ref": "#/definitions/route" },
+        "tokenAlert": { "$ref": "#/definitions/route" }
+      }
+    }
+  }
+}
