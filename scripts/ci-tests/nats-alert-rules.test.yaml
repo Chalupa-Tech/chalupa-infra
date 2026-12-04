@@ -219,3 +219,102 @@ tests:
               stream_name: EVENTS
               consumer_name: market-store-events
               severity: warning
+
+  # An idle consumer whose pull is between expiry and renewal on every
+  # other scrape is still pulling.
+  - name: an idle pull seen every other scrape stays quiet
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+      - eval_time: 39m
+        alertname: NatsConsumerNotPulling
+        exp_alerts: []
+
+  # go-notify: one message Nak'd and redelivered for ever.
+  # market-store: always something unacked, but the floor advances.
+  # market-store-options: idle, nothing unacked.
+  - name: work that never completes fires
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_ack_pending{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x120'
+      - series: 'nats_consumer_ack_floor_stream_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", pod="nats-0"}'
+        values: '4x120'
+      - series: 'nats_consumer_num_ack_pending{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '5x120'
+      - series: 'nats_consumer_ack_floor_stream_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '0+10x120'
+      - series: 'nats_consumer_num_ack_pending{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '0x120'
+      - series: 'nats_consumer_ack_floor_stream_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
+        values: '9x120'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: NatsConsumerBacklog
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+      - eval_time: 59m
+        alertname: NatsConsumerBacklog
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+
+  # A recreated durable replays the retained stream: pending jumps at 40m
+  # and drains.
+  - name: a replay that drains stays quiet
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_pending{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '0x79 40000-400x100'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
+      - eval_time: 69m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
+      - eval_time: 72m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
+      - eval_time: 89m
+        alertname: NatsConsumerBacklog
+        exp_alerts: []
