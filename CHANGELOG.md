@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase-19 — live account history)
+
+- **Tables for the live account's history** (migration 009), written by go-market-store: `account_snapshots` and `position_snapshots` (one row per registration, and per position, for every `market.account` message), `order_status_history` (one row per change of an order's status or filled quantity) and `account_message_rejects` (raw messages that could not be stored). `position_snapshots` is a hypertable compressed after 7 days. No retention policy.
+
 ### Added (notifications phase-1 — go-notify message routing)
 
 - **go-notify chart values set a level and an optional thread per message kind** (`notifications.*`, all `ping`, no thread), and `metrics.pushUrl`, where the report CronJob writes its sent-message counts.
