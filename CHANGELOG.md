@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **go-notify chart values set a level and an optional thread per message kind** (`notifications.*`, all `ping`, no thread), and `metrics.pushUrl`, where the report CronJob writes its sent-message counts.
   Images up to v0.9.x ignore the new variables.
 
+### Added (alert-triage phase-19 — alerts for a consumer that stops consuming)
+
+- **NATS pods run the prometheus-nats-exporter sidecar**, scraped by a new VMPodScrape, so per-consumer waiting pulls, pending and delivered counts are in VictoriaMetrics. Enabling it rolls the three NATS pods once.
+- **Three alerts in a new `nats-consumers` group:** `NatsConsumeFailing` (the service's `natsconn_consume_errors_total`, more than 15 in 15 minutes), `NatsConsumerNotPulling` (no waiting pull and nothing delivered for 10 minutes, or a known durable not reported) and `NatsConsumerBacklog` (for 30 minutes, more than 1,000 pending without draining, or unacknowledged messages with an ack floor that does not move).
+  `NatsConsumerBacklog` replaces `EventsConsumerBacklog` and covers every consumer.
+  `MetricsPipelineStale` inhibits `NatsConsumerNotPulling`, which has absent clauses.
+  On 2026-11-16 two dead consume loops paged only as node CPU.
+- `scripts/ci-tests/nats-alert-rules-test.sh` runs the group against simulated series with `promtool test rules`; the `NATS Alert Rules Test` job in `validate-infra.yml` runs it with a version- and checksum-pinned `promtool` when the rules or tests change.
+
 ### Changed (market-data phase-17 — market DB compression and WAL)
 
 - **`quotes` and `paper_equity` compress chunks older than 7 days** (migrations 007 and 008). `quotes` had compression on with no `segmentby`; it now segments by `symbol`, `paper_equity` by `book_id`.
