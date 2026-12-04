@@ -66,6 +66,19 @@ CREATE TABLE IF NOT EXISTS public.order_status_history (
   PRIMARY KEY (source, order_id, observed_at)
 );
 
+-- A market.account or market.orders message the writer cannot store as rows, kept byte for byte so it
+-- can be replayed after the stream has dropped it. Expected to stay empty.
+CREATE TABLE IF NOT EXISTS public.account_message_rejects (
+  stream_time timestamptz NOT NULL,   -- when the stream stored it; with stream_seq, its identity
+  stream_seq  bigint      NOT NULL,
+  subject     text        NOT NULL,
+  reason      text        NOT NULL,
+  error       text,
+  body        bytea       NOT NULL,
+  received_at timestamptz NOT NULL,
+  PRIMARY KEY (stream_time, stream_seq)
+);
+
 -- This session is a superuser and the application roles can create in public. Two things follow.
 -- A role could have made a relation of one of these names first, which IF NOT EXISTS would silently
 -- adopt: so each table must be a plain table owned by this role, and each index must be ours.
@@ -94,7 +107,7 @@ DECLARE
   wrapper text;
   tbl text;
 BEGIN
-  FOREACH tbl IN ARRAY ARRAY['public.account_snapshots', 'public.position_snapshots', 'public.order_status_history'] LOOP
+  FOREACH tbl IN ARRAY ARRAY['public.account_snapshots', 'public.position_snapshots', 'public.order_status_history', 'public.account_message_rejects'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
                     WHERE c.oid = tbl::regclass AND c.relkind = 'r' AND r.rolname = current_user) THEN
       RAISE EXCEPTION '% is not a table owned by %: refusing to use it', tbl, current_user;
