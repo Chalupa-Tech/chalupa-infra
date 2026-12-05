@@ -89,3 +89,21 @@ func TestDriftComparesIntervals(t *testing.T) {
 		t.Fatal("sameInterval")
 	}
 }
+
+func TestPolicyLabelDrift(t *testing.T) {
+	c := &contract.Contract{ID: "x", Custom: []contract.Prop{
+		{Property: "measure", Value: map[string]any{"kind": "hypertable", "target": "public.e", "timeColumn": "t"}},
+		{Property: "policy", Value: map[string]any{"retention": "none",
+			"compression": map[string]any{"declared": "7 days", "live": "7 days"}}}}}
+	jobs := []measure.Job{{Proc: "policy_compression", Hypertable: "public.e", Config: `{"compress_after":"7 days"}`}}
+	if got := PolicyLabelDrift([]*contract.Contract{c}, jobs); len(got) != 0 {
+		t.Fatalf("matching job flagged: %v", got)
+	}
+	jobs[0].Paused = "not scheduled"
+	if got := PolicyLabelDrift([]*contract.Contract{c}, jobs); len(got) != 1 || !strings.Contains(got[0], "no active job") {
+		t.Fatalf("paused job not flagged: %v", got)
+	}
+	if got := PolicyLabelDrift([]*contract.Contract{c}, nil); len(got) != 1 {
+		t.Fatalf("missing job not flagged: %v", got)
+	}
+}

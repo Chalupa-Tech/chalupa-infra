@@ -33,7 +33,7 @@ var (
 	identPart  = regexp.MustCompile(ident)
 	selectInto = regexp.MustCompile(`(?is)\bselect\b([^;]*?)\binto\s+((?:temporary|temp)\s+)?(?:unlogged\s+)?(?:table\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
 	renameRel  = regexp.MustCompile(`(?i)\balter\s+(?:table|view|materialized\s+view)\s+(?:if\s+exists\s+)?(?:only\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)\s+(rename\s+to|set\s+schema)\s+(` + ident + `)`)
-	streamName = regexp.MustCompile(`stream_name="([A-Za-z0-9_-]+)"`)
+	streamName = regexp.MustCompile(`stream_name\s*=\s*"([A-Za-z0-9_-]+)"`)
 )
 
 // Relations returns schema.name -> the first file that creates it.
@@ -65,23 +65,26 @@ func Relations(root string) (map[string]string, error) {
 // from SQL text, comments removed, as lower-case schema.name.
 func CreatedRelations(sql string) []string {
 	var names []string
-	for _, m := range createRel.FindAllStringSubmatch(StripComments(sql), -1) {
-		names = append(names, m[1])
+	text := StripComments(sql)
+	for _, ix := range createRel.FindAllStringSubmatchIndex(text, -1) {
+		names = append(names, qualify(text[ix[2]:ix[3]], defaultSchema(text, ix[0])))
 	}
 	// SELECT ... INTO name creates a table at top level; inside a function
 	// body it assigns a variable, so bodies and literals are blanked first.
-	for _, m := range selectInto.FindAllStringSubmatch(topLevel(sql), -1) {
-		before := strings.ToLower(strings.TrimSpace(m[1]))
-		if m[2] != "" || strings.HasSuffix(before, "insert") || strings.HasSuffix(before, "merge") {
+	top := topLevel(sql)
+	for _, ix := range selectInto.FindAllStringSubmatchIndex(top, -1) {
+		before := strings.ToLower(strings.TrimSpace(top[ix[2]:ix[3]]))
+		if ix[4] >= 0 || strings.HasSuffix(before, "insert") || strings.HasSuffix(before, "merge") {
 			continue
 		}
-		names = append(names, m[3])
+		names = append(names, qualify(top[ix[6]:ix[7]], defaultSchema(top, ix[0])))
 	}
 	// A rename or a schema move makes a new name to cover; the old name's
 	// contract then fails collect, which no longer finds it.
-	for _, m := range renameRel.FindAllStringSubmatch(StripComments(sql), -1) {
+	for _, ix := range renameRel.FindAllStringSubmatchIndex(text, -1) {
+		m := []string{"", text[ix[2]:ix[3]], text[ix[4]:ix[5]], text[ix[6]:ix[7]]}
 		src := identPart.FindAllString(m[1], -1)
-		schema, name := "public", src[len(src)-1]
+		schema, name := quoted(defaultSchema(text, ix[0])), src[len(src)-1]
 		if len(src) == 2 {
 			schema = src[0]
 		}
@@ -104,6 +107,37 @@ func CreatedRelations(sql string) []string {
 		out = append(out, strings.Join(parts, "."))
 	}
 	return out
+}
+
+var setSearchPath = regexp.MustCompile(`(?i)(?:^|;)\s*set\s+(?:local\s+|session\s+)?search_path\s*(?:=|to)\s*([^;]*)`)
+
+// defaultSchema is the schema an unqualified CREATE at pos goes to: the
+// first schema of the last SET search_path before it ("$user" and pg_temp
+// skipped), or public.
+func defaultSchema(text string, pos int) string {
+	schema := "public"
+	for _, ix := range setSearchPath.FindAllStringSubmatchIndex(text[:pos], -1) {
+		schema = "public"
+		for _, p := range strings.Split(text[ix[2]:ix[3]], ",") {
+			p = strings.TrimSpace(p)
+			if p == "" || p == `"$user"` || strings.EqualFold(p, "pg_temp") {
+				continue
+			}
+			schema = normIdent(p)
+			break
+		}
+	}
+	return schema
+}
+
+func quoted(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+// qualify prefixes an unqualified name with the schema, kept as written.
+func qualify(name, schema string) string {
+	if len(identPart.FindAllString(name, -1)) > 1 {
+		return name
+	}
+	return quoted(schema) + "." + name
 }
 
 // normIdent applies PostgreSQL's rule: an unquoted name folds ASCII

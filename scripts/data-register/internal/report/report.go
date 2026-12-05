@@ -138,6 +138,7 @@ func Render(in Input) string {
 	w("## Declared policy not live\n\n")
 	w("Retention and compression the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs and their intervals.\n\n")
 	drift := append(Drift(in.Declared, m.Jobs), ContractDrift(in.Contracts, m.Jobs)...)
+	drift = append(drift, PolicyLabelDrift(in.Contracts, m.Jobs)...)
 	sort.Strings(drift)
 	if len(m.Jobs) == 0 {
 		w("Not compared: no jobs in `measured.json`.\n")
@@ -197,6 +198,9 @@ func Render(in Input) string {
 		w("| Retention (contract) | %s |\n", cell(c.Retention()))
 		if ms := c.Measure(); ms.Kind == "hypertable" || ms.Kind == "table" {
 			w("| Retention (live job) | %s |\n", cell(liveRetention(m.Jobs, ms.Target)))
+			if ms.Kind == "hypertable" {
+				w("| Compression (live job) | %s |\n", cell(livePolicy(m.Jobs, ms.Target, "policy_compression", "compress_after", "compress after", "no compression job")))
+			}
 		}
 		w("| Rows | %s |\n", count(d.Rows))
 		w("| Rows a day | %s |\n", countF(d.RowsPerDay))
@@ -344,15 +348,64 @@ func ContractDrift(cs []*contract.Contract, jobs []measure.Job) []string {
 }
 
 func liveRetention(jobs []measure.Job, target string) string {
+	return livePolicy(jobs, target, "policy_retention", "drop_after", "drop after", "no retention job")
+}
+
+func livePolicy(jobs []measure.Job, target, proc, key, verb, none string) string {
 	for _, j := range jobs {
-		if j.Proc == "policy_retention" && j.Hypertable == target {
+		if j.Proc == proc && j.Hypertable == target {
 			if j.Paused != "" {
-				return "job paused (" + j.Paused + "): drops nothing"
+				return "job paused (" + j.Paused + "): does nothing"
 			}
-			return "drop after " + orUnknown(setting(j.Config, "drop_after"))
+			return verb + " " + orUnknown(setting(j.Config, key))
 		}
 	}
-	return "no retention job"
+	return none
+}
+
+// PolicyLabelDrift compares what each table contract's policy label says
+// is live (retention and compression) with the active jobs measured.
+func PolicyLabelDrift(cs []*contract.Contract, jobs []measure.Job) []string {
+	var out []string
+	for _, c := range cs {
+		ms := c.Measure()
+		if ms.Kind != "hypertable" && ms.Kind != "table" {
+			continue
+		}
+		v, _ := c.Label("policy")
+		pol, _ := v.(map[string]any)
+		for _, k := range []struct{ kind, proc, key string }{
+			{"retention", "policy_retention", "drop_after"}, {"compression", "policy_compression", "compress_after"}} {
+			said := ""
+			switch x := pol[k.kind].(type) {
+			case string:
+				said = x
+			case map[string]any:
+				said = fmt.Sprint(x["live"])
+			}
+			if said == "" || contract.IsUnknown(said) {
+				continue
+			}
+			got, has := "", false
+			for _, j := range jobs {
+				if j.Proc == k.proc && j.Hypertable == ms.Target && j.Paused == "" {
+					got, has = setting(j.Config, k.key), true
+				}
+			}
+			f := strings.Fields(said)
+			switch {
+			case strings.HasPrefix(strings.ToLower(said), "none"):
+				if has {
+					out = append(out, fmt.Sprintf("%s: contract says live %s none, active job has %s", ms.Target, k.kind, orUnknown(got)))
+				}
+			case !has:
+				out = append(out, fmt.Sprintf("%s: contract says live %s %s, no active job", ms.Target, k.kind, said))
+			case len(f) < 2 || !sameInterval(f[0]+" "+f[1], got):
+				out = append(out, fmt.Sprintf("%s: contract says live %s %s, active job has %s", ms.Target, k.kind, said, orUnknown(got)))
+			}
+		}
+	}
+	return out
 }
 
 func setting(cfg, key string) string {

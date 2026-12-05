@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/url"
 	"os/exec"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,6 +76,9 @@ type Collector struct {
 	matByCA map[string]string // cagg schema.name -> materialization hypertable name
 	compr   map[string]compression
 	vols    map[string]*Volume // namespace/name
+	// workloads holds namespace/container for every container the API
+	// server lists; only these pairs are written from log labels.
+	workloads map[string]bool
 }
 
 type compression struct {
@@ -867,7 +869,9 @@ func (c *Collector) pvcOwners() map[string]string {
 				OwnerReferences []struct{ Kind, Name string } `json:"ownerReferences"`
 			}
 			Spec struct {
-				Volumes []struct {
+				Containers     []struct{ Name string }
+				InitContainers []struct{ Name string } `json:"initContainers"`
+				Volumes        []struct {
 					PersistentVolumeClaim *struct {
 						ClaimName string `json:"claimName"`
 					} `json:"persistentVolumeClaim"`
@@ -880,7 +884,11 @@ func (c *Collector) pvcOwners() map[string]string {
 		c.warn("pods: %v", err)
 		return out
 	}
+	c.workloads = map[string]bool{}
 	for _, p := range pods.Items {
+		for _, k := range append(p.Spec.Containers, p.Spec.InitContainers...) {
+			c.workloads[p.Metadata.Namespace+"/"+k.Name] = true
+		}
 		owner := "Pod/" + p.Metadata.Name
 		if len(p.Metadata.OwnerReferences) > 0 {
 			o := p.Metadata.OwnerReferences[0]
@@ -1124,28 +1132,28 @@ func (c *Collector) vlDataset(d *Dataset) error {
 		return err
 	}
 	var top []string
+	other := int64(0)
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		var r map[string]string
-		if json.Unmarshal([]byte(line), &r) == nil {
-			top = append(top, fmt.Sprintf("%s/%s %s", k8sName(r["namespace"]), k8sName(r["container"]), r["rows"]))
+		if json.Unmarshal([]byte(line), &r) != nil {
+			continue
 		}
+		n, err := strconv.ParseInt(r["rows"], 10, 64)
+		if err != nil {
+			continue
+		}
+		w := r["namespace"] + "/" + r["container"]
+		if !c.workloads[w] {
+			other += n // a pair the API server does not list is not written
+			continue
+		}
+		top = append(top, fmt.Sprintf("%s %d", w, n))
+	}
+	if other > 0 {
+		top = append(top, fmt.Sprintf("(not a running workload) %d", other))
 	}
 	d.Details = append(d.Details, "most lines in the last day by stream: "+strings.Join(top, "; "))
 	return nil
-}
-
-var k8sNameRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,61}[a-z0-9])?$`)
-
-// k8sName passes a Kubernetes object name through and replaces anything
-// else, so an arbitrary label value is never written to a committed file.
-func k8sName(s string) string {
-	if k8sNameRE.MatchString(s) {
-		return s
-	}
-	if s == "" {
-		return "(none)"
-	}
-	return "(other)"
 }
 
 func (c *Collector) vtDataset(d *Dataset) error {
@@ -1287,8 +1295,14 @@ func (c *Collector) etcdDataset(d *Dataset) error {
 		bytes int64
 	}
 	by := map[string]*agg{}
-	var total int64
+	var total, ready int64
+	notReady := 0
 	for _, f := range fs.Items {
+		if f.Status.ReadyToUse == nil || !*f.Status.ReadyToUse {
+			notReady++ // a failed or unfinished snapshot is no recovery point
+			continue
+		}
+		ready++
 		kind := "local"
 		if strings.HasPrefix(f.Spec.Location, "s3://") {
 			kind = "s3"
@@ -1304,11 +1318,14 @@ func (c *Collector) etcdDataset(d *Dataset) error {
 			d.LastSuccess = f.Status.CreationTime
 		}
 	}
-	d.Rows, d.Bytes = ptr(int64(len(fs.Items))), ptr(total)
+	d.Rows, d.Bytes = ptr(ready), ptr(total)
 	for _, k := range []string{"local", "s3"} {
 		if a := by[k]; a != nil {
-			d.Details = append(d.Details, fmt.Sprintf("%s: %d snapshots, %s", k, a.n, human(a.bytes)))
+			d.Details = append(d.Details, fmt.Sprintf("%s: %d ready snapshots, %s", k, a.n, human(a.bytes)))
 		}
+	}
+	if notReady > 0 {
+		d.Details = append(d.Details, fmt.Sprintf("%d snapshot records not ready to use (failed or unfinished), not counted", notReady))
 	}
 	return nil
 }

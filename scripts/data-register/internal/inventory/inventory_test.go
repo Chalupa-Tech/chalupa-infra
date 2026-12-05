@@ -32,11 +32,15 @@ CREATE FUNCTION g() RETURNS int AS $$ DECLARE v int; BEGIN SELECT 1 INTO v; RETU
 ALTER TABLE public.movers RENAME TO mover_snapshots;
 ALTER TABLE IF EXISTS quotes SET SCHEMA archive;
 ALTER TABLE quotes RENAME COLUMN x TO y;
+SET LOCAL search_path = review_archive, public;
+CREATE TABLE events (x int);
+SET search_path TO "$user", public;
+CREATE TABLE back_in_public (x int);
 `
 	got := CreatedRelations(sql)
 	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations",
 		"public.staging", "public.Quotes", `Odd".Name`, "public.quotesé", "public.a--b", "public.after_string",
-		"public.after_dollar", "public.after_body", "public.quoteś", "public.select_into",
+		"public.after_dollar", "public.after_body", "public.quoteś", "review_archive.events", "public.back_in_public", "public.select_into",
 		"public.mover_snapshots", "archive.quotes"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -54,7 +58,7 @@ func TestStreamsAndPolicies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(AlertRuleSources[0], `expr: x{stream_name="EVENTS"} or y{stream_name="SCHWAB_MARKET",consumer_name="a"} or z{stream_name="EVENTS"}`)
+	put(AlertRuleSources[0], `expr: x{stream_name="EVENTS"} or y{stream_name="SCHWAB_MARKET",consumer_name="a"} or z{stream_name = "SPACED"}`)
 	put("k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml", `
     SELECT add_retention_policy('quotes', INTERVAL '30 days', if_not_exists => TRUE);
     SELECT add_compression_policy('quotes', INTERVAL '7 days');
@@ -65,7 +69,7 @@ func TestStreamsAndPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s) != 2 || s["EVENTS"] == "" || s["SCHWAB_MARKET"] == "" {
+	if len(s) != 3 || s["EVENTS"] == "" || s["SCHWAB_MARKET"] == "" || s["SPACED"] == "" {
 		t.Fatalf("streams %v", s)
 	}
 	p, err := Policies(root)

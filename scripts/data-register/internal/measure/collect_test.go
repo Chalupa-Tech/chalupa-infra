@@ -288,11 +288,36 @@ func TestHumanAndQuantity(t *testing.T) {
 	}
 }
 
-func TestK8sName(t *testing.T) {
-	for in, want := range map[string]string{"schwab-ddowell": "schwab-ddowell", "": "(none)", "acct=12345678 token": "(other)", "Upper": "(other)"} {
-		if got := k8sName(in); got != want {
-			t.Errorf("k8sName(%q) = %q, want %q", in, got, want)
-		}
+func TestLogLabelsOnlyForRunningWorkloads(t *testing.T) {
+	pods := `{"items":[{"metadata":{"namespace":"schwab-ddowell","name":"p"},"spec":{"containers":[{"name":"go-paper-trader"}]}}]}`
+	vl := `{"namespace":"schwab-ddowell","container":"go-paper-trader","rows":"874"}
+{"namespace":"12345678","container":"acct","rows":"5"}
+{"namespace":"x","container":"y","rows":"not-a-number"}`
+	f := &fake{restarts: []int64{5}, answers: []answer{{"get pods -A", pods}, {"select/logsql/query", vl}}}
+	c := collector(f, &contract.Contract{ID: "vl", Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": "victorialogs", "target": "x"}}}})
+	m, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(m.Datasets["vl"].Details, "|")
+	if strings.Contains(all, "12345678") || strings.Contains(all, "acct") || !strings.Contains(all, "schwab-ddowell/go-paper-trader 874") ||
+		!strings.Contains(all, "(not a running workload) 5") {
+		t.Fatalf("details %s", all)
+	}
+}
+
+func TestEtcdOnlyReadySnapshots(t *testing.T) {
+	snaps := `{"items":[
+ {"spec":{"location":"file:///a"},"status":{"size":"10","creationTime":"2026-12-04T00:00:00Z","readyToUse":true}},
+ {"spec":{"location":"file:///b"},"status":{"size":"10","creationTime":"2026-12-05T00:00:00Z","readyToUse":false}}]}`
+	f := &fake{restarts: []int64{5}, answers: []answer{{"etcdsnapshotfiles", snaps}}}
+	m, err := collector(f, &contract.Contract{ID: "e", Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": "etcd-snapshots", "target": "x"}}}}).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.Datasets["e"]
+	if d.LastSuccess != "2026-12-04T00:00:00Z" || *d.Rows != 1 || !strings.Contains(strings.Join(d.Details, "|"), "1 snapshot records not ready") {
+		t.Fatalf("%+v", d)
 	}
 }
 
