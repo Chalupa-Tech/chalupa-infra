@@ -46,7 +46,7 @@ customProperties:
     value: { event: snapshot creation time in the file name and the ETCDSnapshotFile, receipt: none }
   - property: policy
     value:
-      retention: { declared: local 14 (defaults/main.yml:12), S3 48 (defaults/main.yml:13), live: local 14 per node and S3 48 total, counted from kubectl get etcdsnapshotfile }
+      retention: { declared: "local 14 (defaults/main.yml:12), S3 48 (defaults/main.yml:13)", live: "local 14 per node and S3 48 total, counted from kubectl get etcdsnapshotfile" }
       compression: { declared: none, live: none set }
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: deleted, after: 7d }]

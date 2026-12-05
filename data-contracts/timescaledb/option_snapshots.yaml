@@ -55,7 +55,7 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (migrations/004_option_snapshots.sql:4), live: none }
-      compression: { declared: 7 days (migrations/004_option_snapshots.sql add_compression_policy, segmentby symbol), live: 7 days }
+      compression: { declared: "7 days (migrations/004_option_snapshots.sql add_compression_policy, segmentby symbol)", live: "7 days" }
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality

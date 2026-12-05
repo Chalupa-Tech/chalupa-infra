@@ -5,6 +5,7 @@ package report
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -165,7 +166,7 @@ func Render(in Input) string {
 	for _, c := range cs {
 		d := ds(c.ID)
 		w("### %s\n\n", c.Name)
-		w("<a id=\"%s\"></a>`%s` · `%s` · %s\n\n", anchor(c), c.ID, rel(c.Path), c.Status)
+		w("<a id=\"%s\"></a>`%s` · `%s` · %s\n\n", anchor(c), c.ID, rel(c), c.Status)
 		w("%s\n", oneLine(c.Description["purpose"]))
 		if u := c.Description["usage"]; u != "" {
 			w("%s\n", oneLine(u))
@@ -322,11 +323,11 @@ func anchor(c *contract.Contract) string {
 	return strings.ToLower(strings.NewReplacer(".", "-", "_", "-", " ", "-").Replace(c.ID))
 }
 
-func rel(p string) string {
-	if i := strings.Index(p, "data-contracts/"); i >= 0 {
-		return p[i:]
+func rel(c *contract.Contract) string {
+	if c.RelPath != "" {
+		return c.RelPath
 	}
-	return p
+	return filepath.ToSlash(filepath.Join(filepath.Base(filepath.Dir(c.Path)), filepath.Base(c.Path)))
 }
 
 func label(c *contract.Contract, l string) string {

@@ -34,6 +34,16 @@ fi
 grep -q "no contract: table or view public.uncovered_probe" <<<"$out" || fail "check did not name the table: $out"
 rm "$probe"
 
+for ddl in 'CREATE UNLOGGED TABLE public.unlogged_probe (x int);' 'CREATE TABLE public."Quotes" (x int);'; do
+  echo "$ddl" >"$probe"
+  if out="$("$work/data-register" -root "$copy" check 2>&1)"; then
+    fail "check passed with an uncontracted table from: $ddl"
+  fi
+done
+rm "$probe"
+
+(cd "$copy" && "$work/data-register" -root . check >/dev/null) || fail "check differs between a relative and an absolute root"
+
 rm "$copy/data-contracts/nats/events.yaml"
 if out="$("$work/data-register" -root "$copy" check 2>&1)"; then
   fail "check passed with stream EVENTS uncovered"

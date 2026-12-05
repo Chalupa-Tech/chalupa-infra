@@ -28,7 +28,9 @@ var AlertRuleSources = []string{
 var (
 	lineComment  = regexp.MustCompile(`--[^\n]*`)
 	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	createRel    = regexp.MustCompile(`(?i)\bcreate\s+(?:or\s+replace\s+)?(?:materialized\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?("?[a-z_][a-z0-9_]*"?(?:\."?[a-z_][a-z0-9_]*"?)?)`)
+	ident        = `(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`
+	createRel    = regexp.MustCompile(`(?i)\bcreate\s+(?:or\s+replace\s+)?(?:unlogged\s+)?(?:materialized\s+|recursive\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
+	identPart    = regexp.MustCompile(ident)
 	streamName   = regexp.MustCompile(`stream_name="([A-Za-z0-9_-]+)"`)
 )
 
@@ -64,13 +66,25 @@ func CreatedRelations(sql string) []string {
 	sql = lineComment.ReplaceAllString(sql, "")
 	var out []string
 	for _, m := range createRel.FindAllStringSubmatch(sql, -1) {
-		n := strings.ToLower(strings.ReplaceAll(m[1], `"`, ""))
-		if !strings.Contains(n, ".") {
-			n = "public." + n
+		parts := identPart.FindAllString(m[1], -1)
+		for i, p := range parts {
+			parts[i] = normIdent(p)
 		}
-		out = append(out, n)
+		if len(parts) == 1 {
+			parts = append([]string{"public"}, parts...)
+		}
+		out = append(out, strings.Join(parts, "."))
 	}
 	return out
+}
+
+// normIdent applies PostgreSQL's rule: an unquoted name folds to lower
+// case, a quoted one keeps its case.
+func normIdent(p string) string {
+	if strings.HasPrefix(p, `"`) {
+		return strings.ReplaceAll(p[1:len(p)-1], `""`, `"`)
+	}
+	return strings.ToLower(p)
 }
 
 // Streams returns stream name -> the first rule file naming it.

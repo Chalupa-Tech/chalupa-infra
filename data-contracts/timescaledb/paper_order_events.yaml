@@ -41,7 +41,7 @@ customProperties:
   - property: readers
     value:
       - "go-paper-trader reconcile, Store.LoadOrderEvents (go-schwab-accounts-and-trading internal/store/store.go:964, pkg/execution/reconcile/reconcile.go:65)"
-      - "Grafana dashboard paper-trading, generated from scripts/dashboards (chalupa-infra, panels in k8s/apps/schwab/go-paper-trader/files/paper-trading.json) (rows/simulator_health.go, rows/working_orders.go)"
+      - "scripts/repair SQL in go-schwab-accounts-and-trading, run by hand (scripts/repair/phase-11l-cash-overdraft-reset.sql)"
   - property: clock
     value: { event: time, receipt: none } # transition time on the trader's clock; two events can share a microsecond, so the key includes to_state
   - property: policy

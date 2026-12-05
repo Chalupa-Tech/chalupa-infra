@@ -41,7 +41,7 @@ schema:
     physicalType: subject
     description: Kalshi prediction-market prices; published by go-event-feed (internal/pollers/kalshi.go:158).
 slaProperties:
-  - { property: retention, value: 7, unit: d, description: max_age 168h, also capped at 134217728 bytes with discard old }
+  - { property: retention, value: 7, unit: d, description: "max_age 168h, also capped at 134217728 bytes with discard old" }
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; the events table is the store (messages past the byte cap are gone, the poll is not replayable)

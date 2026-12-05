@@ -37,7 +37,13 @@ func (f *fake) Kubectl(args ...string) ([]byte, error) {
 		return []byte(`{"status":"success","data":{"result":[]}}`), nil
 	}
 	if strings.Contains(j, " exec ") {
+		if strings.Contains(j, "pg_class") {
+			return []byte("public.t\x1ftable\x1f8192\x1f1\n"), nil
+		}
 		return []byte(""), nil
+	}
+	if strings.Contains(j, "/jsz") {
+		return []byte(`{"account_details":[{"stream_detail":[{"name":"S","config":{},"state":{}}]}]}`), nil
 	}
 	return []byte(`{"items":[]}`), nil
 }
@@ -85,6 +91,26 @@ func TestStreamAtCap(t *testing.T) {
 	}
 }
 
+func TestIncompleteInventoryNotWritten(t *testing.T) {
+	f := &fake{restarts: []int64{5}, answers: []answer{{"/jsz", `{"account_details":[]}`}}}
+	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "nothing written") {
+		t.Fatalf("want a refusal when /jsz lists no streams, got %v", err)
+	}
+}
+
+func TestCustomJobConfigDropped(t *testing.T) {
+	jobs := "1\x1fpolicy_retention\x1fpublic.t\x1f1 day\x1f{\"drop_after\": \"90 days\"}\x1f\x1fSuccess\x1f0\n" +
+		"2\x1fmy_job\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\n"
+	f := &fake{restarts: []int64{5}, answers: []answer{{"timescaledb_information.jobs j", jobs}}}
+	m, err := collector(f).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Jobs) != 2 || m.Jobs[0].Config == "" || m.Jobs[1].Config != "" {
+		t.Fatalf("jobs %+v", m.Jobs)
+	}
+}
+
 func TestRestartStopsCollection(t *testing.T) {
 	f := &fake{restarts: []int64{5, 6}}
 	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "STOP") {
@@ -103,6 +129,9 @@ func TestReadOnlyDatabaseAccess(t *testing.T) {
 			n++
 			if !strings.Contains(c, "default_transaction_read_only=on") || !strings.Contains(c, "statement_timeout=") {
 				t.Fatalf("database call without read-only and timeout: %s", c)
+			}
+			if !strings.Contains(c, "set role pg_read_all_data; set search_path = pg_catalog; ") {
+				t.Fatalf("database call without the read-only role and pinned search path: %s", c)
 			}
 		}
 		for _, verb := range []string{" apply ", " delete ", " patch ", " create ", " edit ", " scale "} {

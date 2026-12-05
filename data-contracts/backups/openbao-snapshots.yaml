@@ -42,7 +42,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: 14d }, { tier: deleted, after: 14d }]
   - property: quality
-    value: { completeness: the job lists the archive with tar -tzf before upload, timeliness: BackupsUnhealthy needs a success in 48h, uniqueness: none, validity: tar listing only, no restore test recorded }
+    value: { completeness: "the job lists the archive with tar -tzf before upload", timeliness: "BackupsUnhealthy needs a success in 48h", uniqueness: "none", validity: "tar listing only, no restore test recorded" }
   - property: backup
     value: offsite-copy CronJob to Backblaze B2 (backups/offsite-b2.yaml)
   - property: lossSignal

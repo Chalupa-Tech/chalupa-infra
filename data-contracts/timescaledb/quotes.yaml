@@ -65,7 +65,7 @@ customProperties:
   - property: alerts
     value:
       - none on the table
-      - transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)
+      - "transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
   - property: sensitivity
     value: public market data
   - property: measure

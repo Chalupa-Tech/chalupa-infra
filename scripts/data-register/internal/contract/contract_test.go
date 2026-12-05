@@ -69,6 +69,8 @@ func TestValidateCatches(t *testing.T) {
 		"unknown kind":       {"kind: hypertable,", "kind: lake,", "measure kind"},
 		"target not schema":  {"target: public.t,", "target: public.u,", "not a schema physicalName"},
 		"no time column":     {", timeColumn: time }", " }", "needs timeColumn"},
+		"comma split sla":    {"value: unlimited }", "value: unlimited, description: kept, never deleted }", "not an ODCS SLA key"},
+		"comma split label":  {"value: { event: time, receipt: none } }", "value: { event: time, receipt: none, or not } }", "has a space in it"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

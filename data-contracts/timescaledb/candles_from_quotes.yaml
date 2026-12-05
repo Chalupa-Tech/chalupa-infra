@@ -43,7 +43,7 @@ customProperties:
     value:
       - merge_quote_candles job (migrations 002 and 006) every 5 minutes into candles, then candles_1h as its source view (configmap-init-sql.yaml)
   - property: clock
-    value: { event: time (the quote's time, bucketed to 5 minutes; the quote has no receipt stamp), receipt: none }
+    value: { event: "time (the quote's time, bucketed to 5 minutes; the quote has no receipt stamp)", receipt: "none" }
   - property: policy
     value:
       retention: { declared: none, live: none }
@@ -52,7 +52,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: unknown, timeliness: unknown, uniqueness: one row per (time, symbol) by the GROUP BY, validity: price > 0 filter only }
+    value: { completeness: "unknown", timeliness: "unknown", uniqueness: "one row per (time, symbol) by the GROUP BY", validity: "price > 0 filter only" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with the rest of the database
   - property: lossSignal

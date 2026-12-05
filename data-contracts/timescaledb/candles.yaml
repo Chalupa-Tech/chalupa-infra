@@ -29,7 +29,7 @@ schema:
       - { name: low, physicalType: float8 }
       - { name: close, physicalType: float8 }
       - { name: volume, physicalType: int8 }
-      - { name: source, physicalType: text, classification: internal, description: "the Schwab registration name (ddowell-individual) for price-history bars, or `quote` for bars merged from the continuous aggregates; part of the unique key" }
+      - { name: source, physicalType: text, classification: internal, description: "the Schwab registration name for price-history bars, or `quote` for bars merged from the continuous aggregates; part of the unique key" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention job in the live database; the old cleanup_old_candles job was removed }
 customProperties:
@@ -55,11 +55,11 @@ customProperties:
       - Schwab Trading dashboard, symbol list and candlestick panels (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:38,324)
       - papertrader role holds SELECT (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml GRANT)
   - property: clock
-    value: { event: time (bar start, timestamptz; Schwab bars at the exchange bar start, quote bars on UTC bucket boundaries), receipt: none }
+    value: { event: "time (bar start, timestamptz; Schwab bars at the exchange bar start, quote bars on UTC bucket boundaries)", receipt: "none" }
   - property: policy
     value:
       retention: { declared: none (configmap-init-sql.yaml "No retention on candles"), live: none }
-      compression: { declared: columnstore enabled, segmentby symbol and frequency, orderby time DESC, and no compression policy (configmap-init-sql.yaml, so nightly backfill upserts do not reopen chunks), live: none, the setting is on and no policy job exists; 0 of 81 chunks compressed on 2026-12-03 (chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md:69) }
+      compression: { declared: "columnstore enabled, segmentby symbol and frequency, orderby time DESC, and no compression policy (configmap-init-sql.yaml, so nightly backfill upserts do not reopen chunks)", live: "none, the setting is on and no policy job exists; 0 of 81 chunks compressed on 2026-12-03 (chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md:69)" }
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
   - property: quality
@@ -71,7 +71,7 @@ customProperties:
   - property: alerts
     value:
       - CronJobFailed, kube_job_status_failed > 0, severity info, covers a failed go-schwab-feed-backfill Job (k8s/platform/observability/templates/alert-rules.yaml:517)
-      - transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)
+      - "transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
       - nothing alerts on the gap or variance views
   - property: sensitivity
     value: public market data

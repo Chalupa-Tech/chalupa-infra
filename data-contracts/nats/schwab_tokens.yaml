@@ -33,7 +33,7 @@ schema:
     physicalType: subject
     description: The token has expired; published by go-schwab-auth, Publisher.TokenExpired (internal/events/publisher.go:131).
 slaProperties:
-  - { property: retention, value: 0.25, unit: d, description: max_age 6h, no byte limit, work queue }
+  - { property: retention, value: 0.25, unit: d, description: "max_age 6h, no byte limit, work queue" }
 customProperties:
   - property: replaceability
     value: buffer # a notification queue

@@ -26,7 +26,7 @@ schema:
       - { name: applied_at, physicalType: timestamptz, required: true, description: default now() }
       - { name: baseline, physicalType: boolean, required: true, description: true when recorded without running because the objects already existed }
 slaProperties:
-  - { property: retention, value: unlimited, description: one row per migration file, never deleted }
+  - { property: retention, value: unlimited, description: "one row per migration file, never deleted" }
 customProperties:
   - property: replaceability
     value: operational # rebuildable only by re-running the migrations, whose baseline-if checks differ by file (docs/timescaledb-migrations.md)
@@ -48,7 +48,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: unknown, timeliness: none, uniqueness: primary key on name, validity: a recorded file whose checksum differs fails the run, and a number recorded under another name fails it (migrate.sh) }
+    value: { completeness: "unknown", timeliness: "none", uniqueness: "primary key on name", validity: "a recorded file whose checksum differs fails the run, and a number recorded under another name fails it (migrate.sh)" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with the rest of the database
   - property: lossSignal

@@ -44,7 +44,7 @@ customProperties:
     value: NATS stream EVENTS, subjects events.>, durable market-store-events; published by go-event-feed
   - property: readers
     value:
-      - go-notify earnings digest: scheduledQuery, movesQuery, reportedQuery (go-notify internal/store/store.go:129-190), role notify (migrations/010_notify_read_role.sql:22)
+      - "go-notify earnings digest: scheduledQuery, movesQuery, reportedQuery (go-notify internal/store/store.go:129-190), role notify (migrations/010_notify_read_role.sql:22)"
       - Grafana panel Recorded rows per source per day, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
       - go-market-store, its own head lookup per key (internal/store/events.go:60)
   - property: clock
@@ -52,7 +52,7 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (migrations/005_events.sql:3 no retention policy), live: none }
-      compression: { declared: 7 days (migrations/005_events.sql add_compression_policy, segmentby source and event_type), live: 7 days }
+      compression: { declared: "7 days (migrations/005_events.sql add_compression_policy, segmentby source and event_type)", live: "7 days" }
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
@@ -60,7 +60,7 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
-    value: { signal: "marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go)", alert: "EventsKeyCollision for same_received_at only (alert-rules.yaml); none for the other reasons" }
+    value: { signal: "marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go)", alert: "none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only" }
   - property: alerts
     value:
       - "EventsKeyCollision: two items of one poll under one key (alert-rules.yaml:415)"

@@ -34,6 +34,7 @@ var replaceabilityValues = []string{"irreplaceable", "refetchable-until", "deriv
 
 type Contract struct {
 	Path        string            `yaml:"-"`
+	RelPath     string            `yaml:"-"` // from the repository root, set by LoadAll
 	APIVersion  string            `yaml:"apiVersion"`
 	Kind        string            `yaml:"kind"`
 	ID          string            `yaml:"id"`
@@ -119,7 +120,7 @@ func (c *Contract) Relations() []string {
 		if !strings.Contains(n, ".") {
 			n = "public." + n
 		}
-		out = append(out, strings.ToLower(n))
+		out = append(out, n) // case kept: a quoted mixed-case name is a different table
 	}
 	return out
 }
@@ -158,11 +159,15 @@ func LoadAll(dir string) ([]*Contract, error) {
 	sort.Strings(paths)
 	var out []*Contract
 	var errs []error
+	root := filepath.Dir(filepath.Clean(dir))
 	for _, p := range paths {
 		c, err := Load(p)
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		if r, err := filepath.Rel(root, p); err == nil {
+			c.RelPath = filepath.ToSlash(r)
 		}
 		out = append(out, c)
 	}
@@ -195,6 +200,16 @@ func Validate(c *Contract) []string {
 	}
 	if c.Retention() == "" {
 		add("missing slaProperties retention")
+	}
+	for i, p := range c.SLA {
+		for k := range p {
+			if !slaKeys[k] {
+				add("slaProperties[%d]: key %q is not an ODCS SLA key", i, k)
+			}
+		}
+	}
+	for _, k := range strayKeys(c) {
+		add("key %q has a space in it: an unquoted comma in a flow mapping? quote the value", k)
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Custom {
@@ -247,7 +262,7 @@ func Validate(c *Contract) []string {
 		}
 		found := false
 		for _, r := range c.Relations() {
-			if r == strings.ToLower(m.Target) {
+			if r == m.Target {
 				found = true
 			}
 		}
@@ -256,6 +271,45 @@ func Validate(c *Contract) []string {
 		}
 	}
 	return probs
+}
+
+var slaKeys = map[string]bool{"id": true, "property": true, "value": true, "valueExt": true, "unit": true,
+	"element": true, "driver": true, "description": true, "scheduler": true, "schedule": true}
+
+// strayKeys finds map keys with a space in them anywhere in the labels, the
+// SLA and the schema properties: in our files that only happens when an
+// unquoted comma splits a flow-mapping value into a new key.
+func strayKeys(c *Contract) []string {
+	var out []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				if strings.Contains(k, " ") {
+					out = append(out, k)
+				}
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	for _, p := range c.Custom {
+		walk(p.Value)
+	}
+	for _, p := range c.SLA {
+		walk(map[string]any(p))
+	}
+	for _, o := range c.Schema {
+		for _, p := range o.Properties {
+			walk(map[string]any(p))
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func validReplaceability(s string) bool {

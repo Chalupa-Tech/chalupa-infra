@@ -45,7 +45,7 @@ schema:
     physicalType: subject
     description: Trade transactions of the last 30 days; published by go-schwab-feed, Publisher.PublishTransactions (internal/feed/publisher.go:155, window at internal/schwab/client.go:625).
 slaProperties:
-  - { property: retention, value: 2, unit: d, description: max_age 48h, also capped at 536870912 bytes with discard old }
+  - { property: retention, value: 2, unit: d, description: "max_age 48h, also capped at 536870912 bytes with discard old" }
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; each message is a poll of Schwab and the tables hold what is kept

@@ -49,7 +49,7 @@ customProperties:
     value: { event: object modification time, receipt: none }
   - property: policy
     value:
-      retention: { declared: Object Lock 30d, lifecycle hide 30d then delete 7d (comment at k8s/platform/openbao/values.yaml:90-93), live: unknown } # B2 was not contacted
+      retention: { declared: "Object Lock 30d, lifecycle hide 30d then delete 7d (comment at k8s/platform/openbao/values.yaml:90-93)", live: "unknown" } # B2 was not contacted
       compression: { declared: none, live: none }
   - property: aging
     value: [{ tier: hot, until: 30d }, { tier: hidden, after: 30d }, { tier: deleted, after: 37d }]

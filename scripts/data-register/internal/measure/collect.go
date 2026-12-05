@@ -104,13 +104,21 @@ func (c *Collector) Collect() (*Measured, error) {
 	}
 	c.dbPod = pod
 
+	// The stream and relation lists are what the CI coverage check compares
+	// contracts with, so a partial read must not replace the snapshot.
 	c.logf("streams")
 	if err := c.collectStreams(); err != nil {
-		c.warn("streams: %v", err)
+		return nil, fmt.Errorf("streams: %w; nothing written", err)
+	}
+	if len(c.m.Streams) == 0 {
+		return nil, fmt.Errorf("streams: /jsz listed none; nothing written")
 	}
 	c.logf("database catalog")
 	if err := c.collectCatalog(); err != nil {
-		c.warn("database catalog: %v", err)
+		return nil, fmt.Errorf("database catalog: %w; nothing written", err)
+	}
+	if len(c.m.Relations) == 0 {
+		return nil, fmt.Errorf("database catalog: no relations; nothing written")
 	}
 	c.logf("volumes and nodes")
 	if err := c.collectVolumes(); err != nil {
@@ -214,11 +222,17 @@ func (c *Collector) findDBPod() (string, int64, error) {
 	return p.Metadata.Name, n, nil
 }
 
+// sqlPrelude drops the exec'd superuser to the read-only predefined role and
+// pins the search path, so no function an application role created in
+// public can be picked up; TimescaleDB calls are schema-qualified and given
+// exact argument types.
+const sqlPrelude = "set role pg_read_all_data; set search_path = pg_catalog; "
+
 // psql runs one statement read-only with a 30 s timeout; rows split on \x1f.
 func (c *Collector) psql(sql string) ([][]string, error) {
 	out, err := c.R.Kubectl("-n", c.Cfg.DBNamespace, "exec", c.dbPod, "-c", "postgres", "--",
 		"env", "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=30000",
-		"psql", "-X", "-d", c.Cfg.DBName, "-At", "-F", "\x1f", "-v", "ON_ERROR_STOP=1", "-c", sql)
+		"psql", "-X", "-q", "-d", c.Cfg.DBName, "-At", "-F", "\x1f", "-v", "ON_ERROR_STOP=1", "-c", sqlPrelude+sql)
 	if err != nil {
 		return nil, err
 	}
@@ -436,10 +450,10 @@ select n.nspname || '.' || c.relname,
             when c.relkind = 'v' then 'view'
             when c.relkind = 'm' then 'matview'
             else 'table' end,
-       case when c.oid in (select oid from ht) then hypertable_size(c.oid)
-            when ca.mat is not null then hypertable_size(ca.mat)
+       case when c.oid in (select oid from ht) then public.hypertable_size(c.oid::regclass)
+            when ca.mat is not null then public.hypertable_size(ca.mat)
             else pg_total_relation_size(c.oid) end,
-       case when c.oid in (select oid from ht) then approximate_row_count(c.oid)
+       case when c.oid in (select oid from ht) then public.approximate_row_count(c.oid::regclass)
             when c.relkind in ('r', 'p') then greatest(c.reltuples, 0)::bigint end
 from pg_class c
 join pg_namespace n on n.oid = c.relnamespace
@@ -475,8 +489,14 @@ order by 1`)
 		if len(r) != 8 {
 			continue
 		}
+		cfg := ""
+		if strings.HasPrefix(r[1], "policy_") {
+			// A custom job's config is free-form and could hold anything;
+			// only the policies' own settings are kept.
+			cfg = r[4]
+		}
 		c.m.Jobs = append(c.m.Jobs, Job{ID: int(atoi(r[0])), Proc: r[1], Hypertable: r[2], Schedule: r[3],
-			Config: r[4], LastSuccess: r[5], LastStatus: r[6], TotalFailures: atoi(r[7])})
+			Config: cfg, LastSuccess: r[5], LastStatus: r[6], TotalFailures: atoi(r[7])})
 	}
 
 	c.matByCA = map[string]string{}
@@ -495,7 +515,7 @@ order by 1`)
 select format('%s.%s', h.hypertable_schema, h.hypertable_name), s.total_chunks, s.number_compressed_chunks,
        coalesce(s.before_compression_total_bytes, 0), coalesce(s.after_compression_total_bytes, 0)
 from timescaledb_information.hypertables h,
-     lateral hypertable_compression_stats(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) s`)
+     lateral public.hypertable_compression_stats(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) s`)
 	if err != nil {
 		return err
 	}
@@ -572,7 +592,7 @@ func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
 		if d.Rows != nil && *d.Rows > 0 {
 			d.BytesPerDay = fptr(perDay * float64(rel.Bytes) / float64(*d.Rows))
 		}
-		if d.Newest != "" && d.Newest > c.m.CollectedAt {
+		if t, err := time.Parse(time.RFC3339, d.Newest); err == nil && t.After(c.Now().Add(time.Hour)) {
 			d.Details = append(d.Details, "newest "+ms.TimeColumn+" is in the future")
 		}
 	}

@@ -43,7 +43,7 @@ customProperties:
     value:
       - merge_quote_candles_1h job (migrations 002 and 006) hourly into candles; candles_1d as its source view; view candle_source_variance_1h and candle_backfill_gaps_1h read the merged rows in candles
   - property: clock
-    value: { event: time (the 5-minute bucket time, bucketed to 1 hour; no receipt stamp), receipt: none }
+    value: { event: "time (the 5-minute bucket time, bucketed to 1 hour; no receipt stamp)", receipt: "none" }
   - property: policy
     value:
       retention: { declared: none, live: none }
@@ -52,7 +52,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: unknown, timeliness: unknown, uniqueness: one row per (time, symbol) by the GROUP BY, validity: none }
+    value: { completeness: "unknown", timeliness: "unknown", uniqueness: "one row per (time, symbol) by the GROUP BY", validity: "none" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with the rest of the database
   - property: lossSignal

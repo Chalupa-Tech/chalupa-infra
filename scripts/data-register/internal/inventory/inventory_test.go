@@ -16,9 +16,13 @@ create or replace view public.candle_gaps as select 1;
 CREATE MATERIALIZED VIEW IF NOT EXISTS candles_1h WITH (timescaledb.continuous) AS select 1;
 CREATE TABLE IF NOT EXISTS migrations.schema_migrations (name text);
 CREATE TEMP TABLE scratch (x int);
+CREATE UNLOGGED TABLE staging (x int);
+CREATE TABLE public."Quotes" (x int);
+CREATE TABLE IF NOT EXISTS "Odd"""."Name" (x int);
 `
 	got := CreatedRelations(sql)
-	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations"}
+	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations",
+		"public.staging", "public.Quotes", `Odd".Name`}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
