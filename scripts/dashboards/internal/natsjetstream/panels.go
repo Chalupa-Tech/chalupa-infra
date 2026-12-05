@@ -211,7 +211,7 @@ func missingDurables(y int) *stat.PanelBuilder {
 		Id(208).
 		Title("Durables no leader reports (10m)").
 		Description("The absent_over_time clauses of NatsConsumerNotPulling, at the end of the selected range. A named durable was deleted and not recreated, has no leader, or the exporter stopped.").
-		GridPos(layout.Pos(0, y, 8, 6)).
+		GridPos(layout.Pos(0, y, 6, 6)).
 		Datasource(datasources.Victoria()).
 		WithTarget(query("A", strings.Join(clauses, " or "), "{{consumer_name}}").Instant()).
 		NoValue("all reported").
@@ -233,12 +233,12 @@ func alertState(y int) *statetimeline.PanelBuilder {
 		Id(209).
 		Title("Nats* alerts: pending and firing").
 		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance; a NatsConsumerNotPulling lane marked missing comes from a missing-durable clause. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.").
-		GridPos(layout.Pos(8, y, 16, 6)).
+		GridPos(layout.Pos(6, y, 18, 6)).
 		Interval("1m"). // at least vmalert's 20s evaluation, or zooming in draws gaps
 		Datasource(datasources.Victoria()).
 		WithTarget(query("A",
 			`max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer, kind) (label_replace(max_over_time(ALERTS{alertname=~"NatsConsume.*"}[$__interval]), "kind", "missing", "is_consumer_leader", "true"))`,
-			"{{alertname}} {{alertstate}} {{consumer_name}}{{consumer}} {{kind}} {{pod}}")).
+			"{{alertname}} {{alertstate}} {{stream_name}} {{consumer_name}}{{consumer}} {{kind}} {{pod}}")).
 		Mappings([]dashboard.ValueMapping{valueMapping("1", "active", "red")}).
 		Thresholds(thresholds.Build([]thresholds.Step{
 			{Color: "transparent", Value: nil},

@@ -852,7 +852,7 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 51
       },
@@ -919,8 +919,8 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 16,
-        "x": 8,
+        "w": 18,
+        "x": 6,
         "y": 51
       },
       "id": 209,
@@ -946,7 +946,7 @@
       "targets": [
         {
           "expr": "max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer, kind) (label_replace(max_over_time(ALERTS{alertname=~\"NatsConsume.*\"}[$__interval]), \"kind\", \"missing\", \"is_consumer_leader\", \"true\"))",
-          "legendFormat": "{{alertname}} {{alertstate}} {{consumer_name}}{{consumer}} {{kind}} {{pod}}",
+          "legendFormat": "{{alertname}} {{alertstate}} {{stream_name}} {{consumer_name}}{{consumer}} {{kind}} {{pod}}",
           "refId": "A"
         }
       ],
