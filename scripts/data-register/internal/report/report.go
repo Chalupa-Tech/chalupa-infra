@@ -299,6 +299,10 @@ func Drift(declared []Declared, jobs []measure.Job) []string {
 	}
 	var out []string
 	for _, d := range declared {
+		if strings.HasPrefix(d.Table, "(table not a literal") {
+			out = append(out, fmt.Sprintf("`%s`: a %s call (%s) whose table is not a literal: not compared here; the contracts' live policy labels are compared with the jobs", d.File, d.Policy, d.Interval))
+			continue
+		}
 		cfg, ok := live[d.Table+"|"+d.Policy]
 		if !ok {
 			out = append(out, fmt.Sprintf("%s: %s %s declared in `%s`, no live job", d.Table, d.Policy, d.Interval, d.File))

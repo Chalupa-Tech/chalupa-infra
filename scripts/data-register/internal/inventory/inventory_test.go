@@ -90,12 +90,15 @@ func TestStreamsAndPolicies(t *testing.T) {
 SELECT remove_compression_policy('quotes');
 SELECT add_compression_policy('quotes', INTERVAL '3 days');
 SELECT remove_retention_policy('events', if_exists => true);
+SELECT add_retention_policy(relation => 'paper_fills', drop_after => INTERVAL '7 days');
+SELECT add_compression_policy(tbl, INTERVAL '1 day');
 `)
 	p, err = Policies(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p) != 2 || p[1].Kind != "compression" || p[1].Interval != "3 days" || p[0].Kind != "retention" || p[0].Table != "public.quotes" {
+	if len(p) != 4 || p[3].Kind != "compression" || p[3].Interval != "3 days" || p[2].Interval != "30 days" || p[1].Table != "public.paper_fills" || p[1].Interval != "7 days" ||
+		p[0].Table != "(table not a literal in k8s/apps/schwab/timescaledb/migrations/001_x.sql)" {
 		t.Fatalf("policies after migration %+v", p)
 	}
 }

@@ -20,6 +20,8 @@ var SQLSources = []string{
 	"k8s/apps/schwab/timescaledb/files/migrate.sh",
 	// CloudNativePG runs this one at bootstrap (postInitApplicationSQLRefs).
 	"k8s/apps/schwab/timescaledb/templates/external-secret.yaml",
+	// and the Cluster's inline bootstrap SQL (postInit*SQL).
+	"k8s/apps/schwab/timescaledb/templates/cluster.yaml",
 }
 
 // AlertRuleSources name streams through `stream_name="..."` matchers.
@@ -314,14 +316,86 @@ type Policy struct {
 	File     string
 }
 
-var policyCall = regexp.MustCompile(`(?i)\b(add|remove)_(retention|compression)_policy\s*\(\s*'([^']+)'(?:\s*(?:,\s*(?:interval\s*)?'([^']+)')?)`)
+var policyStart = regexp.MustCompile(`(?i)\b(add|remove)_(retention|compression)_policy\s*\(`)
+
+var literal = regexp.MustCompile(`(?is)^(?:interval\s*)?'((?:[^']|'')*)'(?:\s*::\s*[a-z]+)?$`)
+
+type policyCallT struct {
+	remove          bool
+	kind            string
+	table, interval string // "" when not a literal
+}
+
+// policyCalls reads each add_/remove_ policy call's arguments, positional
+// or named (relation =>, drop_after =>, compress_after =>,
+// compress_created_before =>), keeping only literal values.
+func policyCalls(sql string) []policyCallT {
+	var out []policyCallT
+	for _, ix := range policyStart.FindAllStringSubmatchIndex(sql, -1) {
+		c := policyCallT{remove: strings.EqualFold(sql[ix[2]:ix[3]], "remove"), kind: strings.ToLower(sql[ix[4]:ix[5]])}
+		args := splitArgs(sql[ix[1]:])
+		pos := 0
+		for _, a := range args {
+			name, val := "", strings.TrimSpace(a)
+			if i := strings.Index(val, "=>"); i > 0 {
+				name, val = strings.ToLower(strings.TrimSpace(val[:i])), strings.TrimSpace(val[i+2:])
+			}
+			lit := ""
+			if m := literal.FindStringSubmatch(val); m != nil {
+				lit = strings.ReplaceAll(m[1], "''", "'")
+			}
+			switch {
+			case name == "relation" || name == "hypertable" || (name == "" && pos == 0):
+				if lit != "" {
+					t := strings.ToLower(lit)
+					if !strings.Contains(t, ".") {
+						t = "public." + t
+					}
+					c.table = t
+				}
+			case name == "drop_after" || name == "compress_after" || name == "compress_created_before" || (name == "" && pos == 1):
+				c.interval = lit
+			}
+			if name == "" {
+				pos++
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// splitArgs splits the text after an opening parenthesis into its
+// top-level arguments, up to the matching closing parenthesis.
+func splitArgs(s string) []string {
+	var out []string
+	depth, start, inQ := 0, 0, false
+	for i := 0; i < len(s); i++ {
+		switch ch := s[i]; {
+		case ch == '\'':
+			inQ = !inQ
+		case inQ:
+		case ch == '(':
+			depth++
+		case ch == ',' && depth == 0:
+			out = append(out, s[start:i])
+			start = i + 1
+		case ch == ')':
+			if depth == 0 {
+				return append(out, s[start:i])
+			}
+			depth--
+		}
+	}
+	return out
+}
 
 // Policies returns the retention and compression policies the SQL sources
 // declare with a literal table name and interval.
 // PolicyOrder is the order the database applies SQLSources in: the
 // bootstrap roles SQL, the init SQL, the migration runner, then each
 // migration by name.
-var PolicyOrder = []string{SQLSources[3], SQLSources[1], SQLSources[2], SQLSources[0]}
+var PolicyOrder = []string{SQLSources[4], SQLSources[3], SQLSources[1], SQLSources[2], SQLSources[0]}
 
 // Policies replays add_ and remove_ policy calls in deployment order; the
 // last word on a table and kind stands. A call whose arguments are not
@@ -341,20 +415,23 @@ func Policies(root string) ([]Policy, error) {
 			}
 			rel, _ := filepath.Rel(root, f)
 			sql := StripComments(string(b))
-			for _, m := range policyCall.FindAllStringSubmatch(sql, -1) {
-				t := strings.ToLower(m[3])
-				if !strings.Contains(t, ".") {
-					t = "public." + t
+			for _, call := range policyCalls(sql) {
+				k := call.table + "|" + call.kind
+				if call.table == "" {
+					// The table is not a literal (a wrapper's parameter, say):
+					// shown as unresolved so the report changes with it.
+					k = "(not a literal in " + rel + ")|" + call.kind
+					call.table = "(table not a literal in " + rel + ")"
 				}
-				k := t + "|" + strings.ToLower(m[2])
-				if strings.EqualFold(m[1], "remove") {
+				if call.remove {
 					delete(cur, k)
 					continue
 				}
-				if m[4] == "" {
-					continue
+				iv := call.interval
+				if iv == "" {
+					iv = "unresolved"
 				}
-				cur[k] = Policy{Table: t, Kind: strings.ToLower(m[2]), Interval: m[4], File: rel}
+				cur[k] = Policy{Table: call.table, Kind: call.kind, Interval: iv, File: rel}
 			}
 		}
 	}

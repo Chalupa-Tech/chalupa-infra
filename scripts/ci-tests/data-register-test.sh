@@ -34,7 +34,7 @@ fi
 grep -q "no contract: table or view public.uncovered_probe" <<<"$out" || fail "check did not name the table: $out"
 rm "$probe"
 
-for ddl in 'CREATE UNLOGGED TABLE public.unlogged_probe (x int);' 'CREATE TABLE public."Quotes" (x int);' 'SELECT 1 AS x INTO public.select_into_probe;' 'ALTER TABLE public.movers RENAME TO mover_snapshots;' 'SET LOCAL search_path = review_archive; CREATE TABLE events (x int);' 'CREATE SCHEMA archive CREATE TABLE orders (x int);' 'SELECT 1 AS last_insert INTO public.alias_probe;'; do
+for ddl in 'CREATE UNLOGGED TABLE public.unlogged_probe (x int);' 'CREATE TABLE public."Quotes" (x int);' 'SELECT 1 AS x INTO public.select_into_probe;' 'ALTER TABLE public.movers RENAME TO mover_snapshots;' 'SET LOCAL search_path = review_archive; CREATE TABLE events (x int);' 'CREATE SCHEMA archive CREATE TABLE orders (x int);' 'SELECT 1 AS last_insert INTO public.alias_probe;' "SELECT add_retention_policy(relation => 'events', drop_after => INTERVAL '7 days');"; do
   echo "$ddl" >"$probe"
   if out="$("$work/data-register" -root "$copy" check 2>&1)"; then
     fail "check passed with an uncontracted table from: $ddl"
@@ -49,6 +49,14 @@ if "$work/data-register" -root "$copy" check >/dev/null 2>&1; then
   fail "check passed with an uncontracted table in the bootstrap SQL"
 fi
 cp "$work/boot.yaml" "$boot"
+
+graf="$copy/data-contracts/platform/grafana.yaml"
+cp "$graf" "$work/grafana.yaml"
+sed -i.bak 's#target: observability/observability-grafana#target: observability/vmsingle-vmstack#' "$graf" && rm -f "$graf.bak"
+if "$work/data-register" -root "$copy" check >/dev/null 2>&1; then
+  fail "check passed after a contract's measure target changed without a new collection"
+fi
+cp "$work/grafana.yaml" "$graf"
 
 (cd "$copy" && "$work/data-register" -root . check >/dev/null) || fail "check differs between a relative and an absolute root"
 

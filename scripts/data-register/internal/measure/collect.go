@@ -143,7 +143,7 @@ func (c *Collector) Collect() (*Measured, error) {
 	for _, k := range c.Contracts {
 		ms := k.Measure()
 		c.logf("dataset %s (%s)", k.ID, ms.Kind)
-		d := &Dataset{}
+		d := &Dataset{Selector: ms.Selector()}
 		c.m.Datasets[k.ID] = d
 		c.dataset(d, ms)
 	}
@@ -430,7 +430,7 @@ func (c *Collector) collectStreams() error {
 			}
 		}
 		st := Stream{
-			Name: s.Name, Subjects: s.Config.Subjects, Retention: s.Config.Retention,
+			Name: s.Name, Subjects: subjects(s.Config.Subjects), Retention: s.Config.Retention,
 			MaxAgeH: float64(s.Config.MaxAge) / 3.6e12, MaxBytes: s.Config.MaxBytes,
 			Discard: s.Config.Discard, Replicas: s.Config.NumReplicas,
 			Messages: s.State.Messages, Bytes: s.State.Bytes, FirstTime: s.State.FirstTS,
@@ -452,7 +452,7 @@ func (c *Collector) collectStreams() error {
 			if kk.Config.FilterSubject != "" {
 				f = append([]string{kk.Config.FilterSubject}, f...)
 			}
-			cons := Consumer{Name: kk.Name, Filters: f, Pending: kk.NumPending,
+			cons := Consumer{Name: safeName(kk.Name), Filters: subjects(f), Pending: kk.NumPending,
 				AckPending: kk.NumAckPending, LastActive: kk.Delivered.LastActive, StateFrom: kfrom}
 			if kfrom == "" && s.Config.NumReplicas > 1 {
 				cons.StateFrom = "a replica (leader not read)"
@@ -464,6 +464,31 @@ func (c *Collector) collectStreams() error {
 	sort.Slice(c.m.Streams, func(i, j int) bool { return c.m.Streams[i].Name < c.m.Streams[j].Name })
 	return nil
 }
+
+var subjectToken = regexp.MustCompile(`^(?:[a-z][a-z_-]*|\*|>)$`)
+
+// subjects keeps subject templates only: each token must be a word of
+// letters, '_' or '-', or a wildcard. Any other token (one with a digit, an
+// id) is written as <id>, so a per-account subject never reaches a
+// committed file.
+func subjects(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		t := strings.Split(s, ".")
+		for i, x := range t {
+			if !subjectToken.MatchString(x) {
+				t[i] = "<id>"
+			}
+		}
+		out = append(out, strings.Join(t, "."))
+	}
+	return out
+}
+
+var longDigits = regexp.MustCompile(`\d{4,}`)
+
+// safeName drops a run of four or more digits from a consumer name.
+func safeName(s string) string { return longDigits.ReplaceAllString(s, "<id>") }
 
 var podInPath = regexp.MustCompile(`/pods/([^/:]+)`)
 

@@ -73,6 +73,9 @@ type Measure struct {
 	TimeColumn string
 }
 
+// Selector is the measure as one string, kept with each measured dataset.
+func (m Measure) Selector() string { return m.Kind + "|" + m.Target + "|" + m.TimeColumn }
+
 // Label returns a customProperties value.
 func (c *Contract) Label(name string) (any, bool) {
 	for _, p := range c.Custom {

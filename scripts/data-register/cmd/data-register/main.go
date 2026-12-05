@@ -195,6 +195,9 @@ func build(root string) (*state, error) {
 		for _, p := range contract.Validate(c) {
 			s.problems = append(s.problems, r+": "+p)
 		}
+		if d, ok := s.measured.Datasets[c.ID]; ok && d.Selector != c.Measure().Selector() {
+			s.problems = append(s.problems, fmt.Sprintf("%s: measured for %q, contract now says %q: run collect", r, d.Selector, c.Measure().Selector()))
+		}
 		if prev, ok := ids[c.ID]; ok {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s also used by %s", r, c.ID, prev))
 		}

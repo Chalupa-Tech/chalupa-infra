@@ -346,3 +346,16 @@ func TestStreamStateFromLeader(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+func TestSubjectsRedacted(t *testing.T) {
+	got := subjects([]string{"market.account.12345678", "market.quote.>", "events.*.x-y", "market.acct9"})
+	want := []string{"market.account.<id>", "market.quote.>", "events.*.x-y", "market.<id>"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("subjects %v", got)
+		}
+	}
+	if safeName("feed-12345678") != "feed-<id>" || safeName("market-store") != "market-store" {
+		t.Fatal("safeName")
+	}
+}

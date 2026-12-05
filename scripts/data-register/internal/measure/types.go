@@ -18,6 +18,9 @@ type Measured struct {
 
 // Dataset is one contract's measured facts. Nil means not measured.
 type Dataset struct {
+	// Selector is the contract's measure (kind|target|timeColumn) this was
+	// collected for; check rejects a dataset whose contract has changed it.
+	Selector     string   `json:"selector"`
 	Rows         *int64   `json:"rows,omitempty"`
 	RowsPerDay   *float64 `json:"rowsPerDay,omitempty"`
 	Bytes        *int64   `json:"bytes,omitempty"`
