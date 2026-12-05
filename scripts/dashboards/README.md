@@ -8,6 +8,8 @@ The committed JSONs at
 - `k8s/apps/schwab/go-paper-trader/files/paper-trading.json`
 - `k8s/apps/schwab/go-schwab-feed/files/schwab-feed.json`
 - `k8s/apps/schwab/go-schwab-feed/files/schwab-rollouts.json`
+- `k8s/platform/observability/files/storage-logs.json`
+- `k8s/platform/observability/files/nats-jetstream.json`
 
 are **generated artifacts**.
 Do not hand-edit them.
