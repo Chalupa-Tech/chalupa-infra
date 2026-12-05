@@ -83,4 +83,5 @@ Checking `pg_proc` first leaves a race.
 ## What stays in the bootstrap SQL
 
 Tables, hypertables, continuous aggregates, retention and refresh policies, and grants stay in `configmap-init-sql.yaml` and run only at cluster creation.
+A grant on a table that a migration creates goes in a migration, after it: at initdb the table does not exist yet. Migration 010 grants the `notify` role SELECT on five tables, two of them from migration 009.
 The `candle_*` views (migration 001) and the `merge_quote_candles*` functions with their `add_job` schedules (migration 002) moved out, so a fresh cluster gets them from the Job after the cluster is healthy.

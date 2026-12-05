@@ -1,11 +1,18 @@
 ---
+# The close summary (RUN_MODE=report).
 schedule: "30 14 * * 1-5"
 timeZone: "America/Denver"
+
+# The earnings message before the open (RUN_MODE=morning): after the event
+# collector's 06:30 and 07:00 New York sweeps, an hour before the open.
+morning:
+  schedule: "30 8 * * 1-5"
+  timeZone: "America/New_York"
 
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-notify
-  tag: v0.10.1
+  tag: v0.11.1
 
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
@@ -34,9 +41,26 @@ notifications:
   tokenAlert:
     level: ping
     threadId: ""
+  morning:
+    level: ping
+    threadId: ""
 
 schwab:
   registration: "ddowell-individual"
+
+# The market database, read-only as the notify role (SELECT on five tables,
+# timescaledb migration 010). The morning job needs it; the close summary
+# reads fills and earnings dates from it and still goes out without it.
+database:
+  host: "timescaledb.schwab-ddowell.svc.cluster.local"
+  port: 5432
+  name: market
+  user: notify
+  # CloudNativePG serves TLS with its own CA; require encrypts without
+  # verifying it, as the other in-cluster clients do not use TLS at all.
+  sslMode: require
+  # The same OpenBao value the timescaledb chart gives the managed role.
+  secretPath: "secret/data/schwab-ddowell/timescaledb/notify"
 
 vault:
   addr: "http://openbao.openbao.svc.cluster.local:8200"
