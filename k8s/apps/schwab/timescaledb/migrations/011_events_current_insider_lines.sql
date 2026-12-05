@@ -7,7 +7,8 @@
 -- optional :<n> for a repeat; the part before may hold colons. The test below is looser than
 -- go-event-feed's pollers.IsInsiderLineID (which rebuilds the id from the row): it can only take an
 -- old row for a per-line one and leave it visible, never hide a per-line row.
--- events_current hides an older insider row only once a per-line row with the same content exists,
+-- events_current hides an older insider row only once a per-line row with the same source, symbol
+-- and content exists,
 -- so this file is safe whenever it runs: before the feed upgrade and the replay of the lost lines it
 -- hides nothing, and a line seen only under an old id stays visible until it is stored per line.
 -- The IN subquery does not refer to the outer row, so it runs once, as a hashed subplan.
@@ -17,8 +18,8 @@ CREATE OR REPLACE VIEW events_current AS
     AND NOT (
       e.event_type = 'insider_trade'
       AND e.source_event_id !~ ('^insider:.+:' || left(encode(e.content_hash, 'hex'), 16) || '(:[0-9]+)?$')
-      AND e.content_hash IN (
-        SELECT l.content_hash FROM events l
+      AND (e.source, coalesce(e.symbol, ''), e.content_hash) IN (
+        SELECT l.source, coalesce(l.symbol, ''), l.content_hash FROM events l
         WHERE l.event_type = 'insider_trade'
           AND l.source_event_id ~ ('^insider:.+:' || left(encode(l.content_hash, 'hex'), 16) || '(:[0-9]+)?$')
       )
