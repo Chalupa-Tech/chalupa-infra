@@ -1,0 +1,72 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.quotes
+name: quotes
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: Every quote go-market-store receives for the watched symbols, stored as received.
+  usage: Warms go-paper-trader at start-up, feeds the quote-to-candle merge, read by go-notify and by the backtest CLI.
+  limitations: No receipt stamp and no primary key; `time` is the only clock and duplicates are not prevented.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: quotes
+    physicalName: public.quotes
+    physicalType: table # a hypertable, 7-day chunks; ODCS has no hypertable type
+    properties:
+      - { name: time, physicalType: timestamptz, required: true, partitioned: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: price, physicalType: float8 }
+      - { name: open_price, physicalType: float8 }
+      - { name: high_price, physicalType: float8 }
+      - { name: low_price, physicalType: float8 }
+      - { name: volume, physicalType: int8 }
+      - { name: change_pct, physicalType: float8 }
+      - { name: bid, physicalType: float8 }
+      - { name: ask, physicalType: float8 }
+      - { name: source, physicalType: text, classification: internal } # the Schwab registration name
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job in the live database }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # Schwab serves no quote history
+  - property: producer
+    value: go-market-store, Store.InsertQuote (internal/store/store.go)
+  - property: transport
+    value: NATS stream SCHWAB_MARKET, subjects market.quote.>, durable market-store; published by go-schwab-feed
+  - property: readers
+    value:
+      - go-paper-trader start-up warm-up (go-schwab-accounts-and-trading internal/store/candles.go)
+      - merge_quote_candles jobs (migrations 002 and 006) into candles
+      - continuous aggregate candles_from_quotes
+      - go-notify (internal/store/store.go)
+      - backtest CLI, run by hand (go-schwab-accounts-and-trading cmd/backtest)
+  - property: clock
+    value: { event: time, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 30 days (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml add_retention_policy), live: none }
+      compression: { declared: 7 days (configmap-init-sql.yaml add_compression_policy), live: 7 days }
+  - property: aging
+    value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: unknown, timeliness: unknown, uniqueness: none, validity: unknown }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_events_failed_total{type=\"quote\"}, marketstore_records_written_total{type=\"quote\"} (go-market-store internal/consumer/consumer.go)", alert: "none on the counters; NatsConsumerBacklog only for a message redelivered for ever" }
+  - property: alerts
+    value:
+      - none on the table
+      - transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: hypertable, target: public.quotes, timeColumn: time }

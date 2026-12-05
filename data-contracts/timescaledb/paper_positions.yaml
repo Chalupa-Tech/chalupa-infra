@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.paper_positions
+name: paper_positions
+version: 1.0.0
+status: active
+domain: paper-trading
+description:
+  purpose: "Periodic snapshot of every open position of each simulated paper book with its mark price and unrealized profit and loss."
+  usage: "go-paper-trader restore reads the newest snapshot per book; dashboards chart positions over time."
+  limitations: "Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:100 in go-schwab-accounts-and-trading), not by a migration. Grew to 11.4 million rows by 2026-11-13 (schema.sql:176-178). Declared 90-day retention is added only by `backfill-equity --attach-retention` (docs/paper-equity.md) and is not live. Paper books are simulated."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: paper_positions
+    physicalName: public.paper_positions
+    physicalType: table # a hypertable, default chunk interval (create_hypertable in schema.sql:109); ODCS has no hypertable type
+    properties:
+      - { name: time, physicalType: timestamptz, required: true, partitioned: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: quantity, physicalType: float8, required: true }
+      - { name: avg_price, physicalType: float8, required: true }
+      - { name: mark_price, physicalType: float8, required: true }
+      - { name: unrealized_pl, physicalType: float8, required: true }
+      - { name: book_id, physicalType: text, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database; 90 days declared only by backfill-equity --attach-retention" }
+customProperties:
+  - property: replaceability
+    value: "derived" # rebuild-projections rebuilds it from paper_fills (cmd/rebuild-projections/main.go:1-21)
+  - property: producer
+    value: "go-paper-trader, Store.WriteSnapshot from snapshotLoop every 60s (go-schwab-accounts-and-trading internal/store/store.go:321; interval in k8s/apps/schwab/go-paper-trader/values.yaml:35)"
+  - property: transport
+    value: "direct, pgx insert in one transaction with paper_cash"
+  - property: readers
+    value:
+      - "go-paper-trader restore, Store.LoadSnapshot (go-schwab-accounts-and-trading internal/store/store.go:428)"
+      - "backfill-equity (go-schwab-accounts-and-trading internal/store/equity.go:92-241, :370)"
+      - "rebuild-projections (go-schwab-accounts-and-trading cmd/rebuild-projections)"
+      - "Grafana dashboard paper-trading, generated from scripts/dashboards (chalupa-infra, panels in k8s/apps/schwab/go-paper-trader/files/paper-trading.json) (rows/account.go, rows/positions_trades.go, templating.go, internal/common/cte/cte.go)"
+  - property: clock
+    value: { event: time, receipt: none } # snapshot time on the trader's clock
+  - property: policy
+    value:
+      retention: { declared: "90 days via backfill-equity --attach-retention only (go-schwab-accounts-and-trading docs/paper-equity.md, internal/store/equity.go:135)", live: "none" }
+      compression: { declared: "7 days, segmentby book_id (internal/store/schema.sql:195-207 in go-schwab-accounts-and-trading)", live: "7 days" }
+  - property: aging
+    value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "none", timeliness: "none", uniqueness: "unique index (book_id, time, symbol) idx_paper_positions_pk, schema.sql:118", validity: "NOT NULL columns only" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml)"
+  - property: sensitivity
+    value: "operational" # a simulated book: no real account, order or money; decided from content
+  - property: measure
+    value: { kind: hypertable, target: public.paper_positions, timeColumn: time }

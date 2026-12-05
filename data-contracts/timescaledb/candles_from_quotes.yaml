@@ -1,0 +1,66 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.candles_from_quotes
+name: candles_from_quotes
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: 5-minute bars computed from stored quotes, the first level of the quote-to-candle chain.
+  usage: Source for the merge_quote_candles job, which copies its last day into candles, and for candles_1h.
+  limitations: Only a window behind now is refreshed, so a quote that arrives or is corrected later than 1 day is not folded in; quotes with price <= 0 are excluded; volume is max minus min of the cumulative quote volume in the bucket.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: candles_from_quotes
+    physicalName: public.candles_from_quotes
+    physicalType: view # a continuous aggregate, real-time (materialized_only = false); ODCS has no continuous-aggregate type
+    properties:
+      - { name: time, physicalType: timestamptz, description: "start of the 5-minute bucket (UTC bucket boundary)" }
+      - { name: symbol, physicalType: text }
+      - { name: frequency, physicalType: text, description: "constant '5m'" }
+      - { name: open, physicalType: float8 }
+      - { name: high, physicalType: float8 }
+      - { name: low, physicalType: float8 }
+      - { name: close, physicalType: float8 }
+      - { name: volume, physicalType: int8, description: "max(volume) - min(volume) over the bucket" }
+      - { name: source, physicalType: text, description: "constant 'quote'" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job in the live database }
+customProperties:
+  - property: replaceability
+    value: derived # recomputed from the quotes hypertable (price > 0) while it holds the rows; quotes are irreplaceable
+  - property: producer
+    value: "TimescaleDB continuous aggregate refresh policy candles_from_quotes, refreshed every 5 minutes, start_offset 1 day, end_offset 5 minutes (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml add_continuous_aggregate_policy)"
+  - property: transport
+    value: direct, computed inside the database from quotes
+  - property: readers
+    value:
+      - merge_quote_candles job (migrations 002 and 006) every 5 minutes into candles, then candles_1h as its source view (configmap-init-sql.yaml)
+  - property: clock
+    value: { event: time (the quote's time, bucketed to 5 minutes; the quote has no receipt stamp), receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: { declared: none, live: none }
+      refresh: { declared: "every 5 minutes, start 1 day, end 5 minutes", live: "every 5 minutes, start 1 day, end 5 minutes" }
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: unknown, timeliness: unknown, uniqueness: one row per (time, symbol) by the GROUP BY, validity: price > 0 filter only }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with the rest of the database
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - none on the view
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: cagg, target: public.candles_from_quotes }

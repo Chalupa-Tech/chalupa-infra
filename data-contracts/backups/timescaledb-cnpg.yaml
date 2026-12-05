@@ -1,0 +1,60 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: cnpg-backup.schwab-ddowell.timescaledb.daily
+name: timescaledb-cnpg-backup
+version: 1.0.0
+status: active
+domain: backups
+description:
+  purpose: Protects the market TimescaleDB, which holds quotes, candles, events, option snapshots and paper-trading history that cannot be re-fetched, with a daily base backup and continuous WAL archiving.
+  usage: Restore source for the CNPG cluster timescaledb (docs/runbooks/cluster-cold-recovery.md in the brain).
+  limitations: Single MinIO host (fw1); WAL not reaching MinIO accumulates in pg_wal on the 50Gi database volume until it fills (k8s/apps/schwab/timescaledb/values.yaml:42-53). The in-tree barmanObjectStore is deprecated and due for removal in operator 1.31.
+servers:
+  - server: minio-fw1
+    type: custom
+    host: 192.168.2.51
+    port: 9000
+    serviceName: MinIO on fw1 # bucket cnpg-backups, in-tree barmanObjectStore, gzip base backups and WAL
+schema:
+  - name: base backups
+    physicalName: s3://cnpg-backups/
+    physicalType: object-prefix
+    description: ScheduledBackup timescaledb-daily, 04:00 UTC daily (cron "0 0 4 * * *", k8s/apps/schwab/timescaledb/values.yaml:60), target prefer-standby.
+  - name: WAL archive
+    physicalName: s3://cnpg-backups/ wals
+    physicalType: object-prefix
+    description: Continuous archiving, gzip.
+slaProperties:
+  - { property: retention, value: 14, unit: d, description: "cluster.spec.backup.retentionPolicy 14d, read live" }
+customProperties:
+  - property: replaceability
+    value: derived # a copy of the database; the database is the source
+  - property: producer
+    value: CloudNativePG operator, ScheduledBackup timescaledb-daily (k8s/apps/schwab/timescaledb/templates/scheduled-backup.yaml) and the instance WAL archiver
+  - property: transport
+    value: direct, S3 to http://192.168.2.51:9000 with credentials from ExternalSecret timescaledb-backup-s3
+  - property: readers
+    value:
+      - CNPG restore, run by hand
+      - offsite-copy CronJob (backups/offsite-b2.yaml)
+  - property: clock
+    value: { event: backup start and stop time in the Backup object, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 14d (k8s/apps/schwab/timescaledb/values.yaml:58, cluster.yaml:90), live: 14d }
+      compression: { declared: gzip data and WAL (templates/cluster.yaml), live: gzip }
+  - property: aging
+    value: [{ tier: hot, until: 14d }, { tier: deleted, after: 14d }]
+  - property: quality
+    value: { completeness: ContinuousArchiving condition and WAL ready-file count in BackupsUnhealthy, timeliness: last backup within 48h in BackupsUnhealthy, uniqueness: none, validity: no restore test has been recorded here }
+  - property: backup
+    value: offsite-copy CronJob copies the bucket to Backblaze B2 nightly (backups/offsite-b2.yaml)
+  - property: lossSignal
+    value: { signal: "cnpg_collector_last_available_backup_timestamp, cnpg_collector_pg_wal_archive_status", alert: "BackupsUnhealthy" }
+  - property: alerts
+    value:
+      - BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380)
+  - property: sensitivity
+    value: personal financial # the database holds account snapshots, positions, orders and transactions
+  - property: measure
+    value: { kind: cnpg-backup, target: schwab-ddowell/timescaledb }

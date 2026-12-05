@@ -1,0 +1,84 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.schwab_market
+name: SCHWAB_MARKET
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: Quotes, candles, option chains, movers, and the live account's account, order and transaction snapshots published by go-schwab-feed, held until go-market-store writes them to TimescaleDB.
+  usage: Three durables write the market database; go-paper-trader reads quotes with a plain subscription; go-event-feed reads the last market.account message.
+  limitations: Carries personal financial data on market.account, market.orders and market.transactions. The subject market.positions is declared in go-platform but go-schwab-feed never publishes it.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: SCHWAB_MARKET
+schema:
+  - name: market.quote.<symbol>
+    physicalName: market.quote.>
+    physicalType: subject
+    description: One quote per watched symbol per poll; published by go-schwab-feed, Publisher.PublishQuote (internal/feed/publisher.go:98).
+  - name: market.history.<symbol>
+    physicalName: market.history.>
+    physicalType: subject
+    description: Candles (5m intraday, daily, backfill) per symbol; published by go-schwab-feed, Publisher.PublishHistory (internal/feed/publisher.go:104).
+  - name: market.options.<symbol>
+    physicalName: market.options.>
+    physicalType: subject
+    description: Filtered option chain split into parts of at most MaxContractsPerMessage contracts; published by go-schwab-feed, Publisher.PublishOptions (internal/feed/publisher.go:114).
+  - name: market.movers.<index>
+    physicalName: market.movers.>
+    physicalType: subject
+    description: Top movers for one index, during market hours only; published by go-schwab-feed, Publisher.PublishMovers (internal/feed/publisher.go:160).
+  - name: market.account
+    physicalName: market.account
+    physicalType: subject
+    description: Account snapshot with positions; published by go-schwab-feed, Publisher.PublishAccount (internal/feed/publisher.go:142).
+  - name: market.orders
+    physicalName: market.orders
+    physicalType: subject
+    description: Orders entered in the last 7 days, at most 100; published by go-schwab-feed, Publisher.PublishOrders (internal/feed/publisher.go:150, window at internal/schwab/client.go:536).
+  - name: market.transactions
+    physicalName: market.transactions
+    physicalType: subject
+    description: Trade transactions of the last 30 days; published by go-schwab-feed, Publisher.PublishTransactions (internal/feed/publisher.go:155, window at internal/schwab/client.go:625).
+slaProperties:
+  - { property: retention, value: 2, unit: d, description: max_age 48h, also capped at 536870912 bytes with discard old }
+customProperties:
+  - property: replaceability
+    value: buffer # a transport buffer; each message is a poll of Schwab and the tables hold what is kept
+  - property: producer
+    value: go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35)
+  - property: transport
+    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>), market-store-options (market.options.>), market-store-account (market.account, market.orders)
+  - property: readers
+    value:
+      - "go-market-store durable market-store (internal/consumer/consumer.go:63)"
+      - "go-market-store durable market-store-options (internal/consumer/options.go:66)"
+      - "go-market-store durable market-store-account (internal/consumer/account.go:73)"
+      - "go-paper-trader, plain subscription to market.quote.<symbol> (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:813)"
+      - "go-event-feed, last message of market.account for the held symbols (cmd/event-feed/main.go:97)"
+  - property: clock
+    value: { event: "envelope timestamp, go-schwab-feed's time.Now().UTC() when the message is built (internal/feed/publisher.go:87); options use the chain's fetchedAt (internal/feed/scheduler.go:276); no Schwab source time in the envelope", receipt: "none stamped by us; the NATS server stores its own message time, which no consumer reads" }
+  - property: policy
+    value:
+      retention: { declared: "max_age 48h, max_bytes 536870912, limits retention (go-platform streams/streams.go:44-76, MarketConfig)", live: "48h, 536870912 bytes, discard old, R3" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "48h or 512 MiB, whichever comes first" }, { tier: deleted, after: "48h or 512 MiB" }]
+  - property: quality
+    value: { completeness: "schwab_feed_nats_publish_errors_total counts failed publishes, read by no alert", timeliness: "NatsConsumerNotPulling and NatsConsumerBacklog per durable", uniqueness: "options parts carry a Nats-Msg-Id (internal/feed/options.go OptionMsgID); other subjects none", validity: none }
+  - property: backup
+    value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+  - property: lossSignal
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go)", alert: "none (alert-triage phase 23)" }
+  - property: alerts
+    value:
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml)"
+      - none on stream bytes or evictions
+  - property: sensitivity
+    value: personal financial # the stream also carries public market data; account, orders and transactions set the level
+  - property: measure
+    value: { kind: nats-stream, target: SCHWAB_MARKET }

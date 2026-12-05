@@ -1,0 +1,66 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.paper_order_events
+name: paper_order_events
+version: 1.0.0
+status: active
+domain: paper-trading
+description:
+  purpose: "Append-only log of every order state transition of a simulated paper book (Submitted, Acknowledged, Partial, Filled, Canceled, Rejected, Replaced)."
+  usage: "Reconcile and the order projection are built from it; dashboards read its lifecycle history."
+  limitations: "Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:227 in go-schwab-accounts-and-trading), not by a migration. Plain table (about 525 MB), the largest of the plain paper tables. Paper books are simulated."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: paper_order_events
+    physicalName: public.paper_order_events
+    physicalType: table
+    properties:
+      - { name: book_id, physicalType: text, required: true }
+      - { name: client_order_id, physicalType: text, required: true }
+      - { name: time, physicalType: timestamptz, required: true }
+      - { name: from_state, physicalType: text } # NULL on the initial Submitted
+      - { name: to_state, physicalType: text, required: true }
+      - { name: fill_price, physicalType: float8 }
+      - { name: fill_quantity, physicalType: float8 }
+      - { name: reject_reason, physicalType: text }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database" }
+customProperties:
+  - property: replaceability
+    value: "irreplaceable" # the canonical lifecycle log; paper_orders is rebuildable from it, not the reverse (schema.sql:210-218)
+  - property: producer
+    value: "go-paper-trader, Store.AppendOrderEvent and AppendOrderEventAndProjection (go-schwab-accounts-and-trading internal/store/store.go:749, :856)"
+  - property: transport
+    value: "direct, pgx insert"
+  - property: readers
+    value:
+      - "go-paper-trader reconcile, Store.LoadOrderEvents (go-schwab-accounts-and-trading internal/store/store.go:964, pkg/execution/reconcile/reconcile.go:65)"
+      - "Grafana dashboard paper-trading, generated from scripts/dashboards (chalupa-infra, panels in k8s/apps/schwab/go-paper-trader/files/paper-trading.json) (rows/simulator_health.go, rows/working_orders.go)"
+  - property: clock
+    value: { event: time, receipt: none } # transition time on the trader's clock; two events can share a microsecond, so the key includes to_state
+  - property: policy
+    value:
+      retention: "none"
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (book_id, client_order_id, time, to_state), schema.sql:236", validity: "NOT NULL columns only" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "none: paper_adapter_events_dropped_total counts lost in-process notifications, not rows", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "PaperTraderAdapterEventsDroppingHigh reads paper_adapter_events_dropped_total, which says the durable log is intact (alert-rules.yaml:253)"
+  - property: sensitivity
+    value: "operational" # a simulated book: no real account, order or money; decided from content
+  - property: measure
+    value: { kind: table, target: public.paper_order_events, timeColumn: time }

@@ -1,0 +1,368 @@
+// Package contract loads and validates the data contract files under
+// data-contracts/: a subset of ODCS v3.2.0 with our labels in
+// customProperties (data-contracts/README.md).
+package contract
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Labels every contract must carry, in report order.
+var Labels = []string{
+	"replaceability", "producer", "transport", "readers", "clock", "policy",
+	"aging", "quality", "backup", "lossSignal", "alerts", "sensitivity", "measure",
+}
+
+// MeasureKinds the collector knows how to read.
+var MeasureKinds = map[string]bool{
+	"hypertable": true, "table": true, "cagg": true, "view": true,
+	"nats-stream": true, "victoriametrics": true, "victorialogs": true,
+	"victoriatraces": true, "pvc": true, "cnpg-backup": true, "cronjob": true,
+	"etcd-snapshots": true,
+}
+
+var replaceabilityValues = []string{"irreplaceable", "refetchable-until", "derived", "operational", "buffer"}
+
+type Contract struct {
+	Path        string            `yaml:"-"`
+	APIVersion  string            `yaml:"apiVersion"`
+	Kind        string            `yaml:"kind"`
+	ID          string            `yaml:"id"`
+	Name        string            `yaml:"name"`
+	Version     string            `yaml:"version"`
+	Status      string            `yaml:"status"`
+	Domain      string            `yaml:"domain"`
+	Description map[string]string `yaml:"description"`
+	Servers     []map[string]any  `yaml:"servers"`
+	Schema      []Object          `yaml:"schema"`
+	SLA         []map[string]any  `yaml:"slaProperties"`
+	Custom      []Prop            `yaml:"customProperties"`
+	Tags        []string          `yaml:"tags"`
+}
+
+type Object struct {
+	ID           string           `yaml:"id"`
+	Name         string           `yaml:"name"`
+	PhysicalName string           `yaml:"physicalName"`
+	PhysicalType string           `yaml:"physicalType"`
+	LogicalType  string           `yaml:"logicalType"`
+	Description  string           `yaml:"description"`
+	Tags         []string         `yaml:"tags"`
+	Properties   []map[string]any `yaml:"properties"`
+}
+
+type Prop struct {
+	Property string `yaml:"property"`
+	Value    any    `yaml:"value"`
+}
+
+// Measure is the parsed `measure` label.
+type Measure struct {
+	Kind       string
+	Target     string
+	TimeColumn string
+}
+
+// Label returns a customProperties value.
+func (c *Contract) Label(name string) (any, bool) {
+	for _, p := range c.Custom {
+		if p.Property == name {
+			return p.Value, true
+		}
+	}
+	return nil, false
+}
+
+// Measure returns the parsed measure label (zero if absent or malformed).
+func (c *Contract) Measure() Measure {
+	v, _ := c.Label("measure")
+	m, _ := v.(map[string]any)
+	s := func(k string) string { x, _ := m[k].(string); return x }
+	return Measure{Kind: s("kind"), Target: s("target"), TimeColumn: s("timeColumn")}
+}
+
+// Retention returns the live retention from slaProperties as written.
+func (c *Contract) Retention() string {
+	for _, p := range c.SLA {
+		if p["property"] == "retention" {
+			v := fmt.Sprint(p["value"])
+			if u, ok := p["unit"]; ok {
+				v += " " + fmt.Sprint(u)
+			}
+			return v
+		}
+	}
+	return ""
+}
+
+// Store is the directory the contract sits in (nats, timescaledb, ...).
+func (c *Contract) Store() string { return filepath.Base(filepath.Dir(c.Path)) }
+
+// Relations lists the schema.name of every database object the contract
+// covers, from schema[].physicalName (default schema public).
+func (c *Contract) Relations() []string {
+	var out []string
+	for _, o := range c.Schema {
+		n := o.PhysicalName
+		if n == "" {
+			continue
+		}
+		if !strings.Contains(n, ".") {
+			n = "public." + n
+		}
+		out = append(out, strings.ToLower(n))
+	}
+	return out
+}
+
+// Load reads one contract, rejecting keys outside our subset.
+func Load(path string) (*Contract, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	var c Contract
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	c.Path = path
+	return &c, nil
+}
+
+// LoadAll reads every *.yaml under dir, sorted by path.
+func LoadAll(dir string) ([]*Contract, error) {
+	var paths []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(p, ".yaml") {
+			paths = append(paths, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(paths)
+	var out []*Contract
+	var errs []error
+	for _, p := range paths {
+		c, err := Load(p)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, errors.Join(errs...)
+}
+
+// Validate returns every problem with one contract.
+func Validate(c *Contract) []string {
+	var probs []string
+	add := func(f string, a ...any) { probs = append(probs, fmt.Sprintf(f, a...)) }
+	if c.APIVersion != "v3.2.0" {
+		add("apiVersion %q, want v3.2.0", c.APIVersion)
+	}
+	if c.Kind != "DataContract" {
+		add("kind %q, want DataContract", c.Kind)
+	}
+	for k, v := range map[string]string{"id": c.ID, "name": c.Name, "version": c.Version, "status": c.Status} {
+		if v == "" {
+			add("missing %s", k)
+		}
+	}
+	if c.Description["purpose"] == "" {
+		add("missing description.purpose")
+	}
+	if len(c.Servers) == 0 {
+		add("missing servers")
+	}
+	if len(c.Schema) == 0 {
+		add("missing schema")
+	}
+	if c.Retention() == "" {
+		add("missing slaProperties retention")
+	}
+	seen := map[string]bool{}
+	for _, p := range c.Custom {
+		if seen[p.Property] {
+			add("label %s given twice", p.Property)
+		}
+		seen[p.Property] = true
+	}
+	for _, l := range Labels {
+		v, ok := c.Label(l)
+		if !ok || Empty(v) {
+			add("missing label %s", l)
+		}
+	}
+	if v, ok := c.Label("replaceability"); ok {
+		// One value, or a map of part -> value when parts differ.
+		vals := []any{v}
+		if m, isMap := v.(map[string]any); isMap {
+			vals = vals[:0]
+			for _, x := range m {
+				vals = append(vals, x)
+			}
+		}
+		for _, x := range vals {
+			if s, _ := x.(string); !validReplaceability(s) {
+				add("replaceability %q is not one of %v", Text(x), replaceabilityValues)
+			}
+		}
+	}
+	if v, ok := c.Label("lossSignal"); ok {
+		mv, isMap := v.(map[string]any)
+		if !isMap || Empty(mv["signal"]) || Empty(mv["alert"]) {
+			add("lossSignal must be { signal: ..., alert: ... }")
+		}
+	}
+	m := c.Measure()
+	if !MeasureKinds[m.Kind] {
+		add("measure kind %q unknown", m.Kind)
+	}
+	if m.Target == "" {
+		add("measure target missing")
+	}
+	switch m.Kind {
+	case "hypertable", "table", "cagg", "view":
+		if !strings.Contains(m.Target, ".") {
+			add("measure target %q must be schema.name", m.Target)
+		}
+		if m.Kind == "hypertable" && m.TimeColumn == "" {
+			add("hypertable measure needs timeColumn")
+		}
+		found := false
+		for _, r := range c.Relations() {
+			if r == strings.ToLower(m.Target) {
+				found = true
+			}
+		}
+		if !found {
+			add("measure target %s is not a schema physicalName", m.Target)
+		}
+	}
+	return probs
+}
+
+func validReplaceability(s string) bool {
+	for _, r := range replaceabilityValues {
+		if s == r || strings.HasPrefix(s, r+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// Empty reports a label value with nothing in it.
+func Empty(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(x) == ""
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	}
+	return false
+}
+
+// Text renders a label value on one line: lists joined by "; ",
+// maps as "k: v" pairs in key order.
+func Text(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case []any:
+		parts := make([]string, 0, len(x))
+		for _, e := range x {
+			parts = append(parts, Text(e))
+		}
+		return strings.Join(parts, "; ")
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			ri, rj := keyRank(keys[i]), keyRank(keys[j])
+			if ri != rj {
+				return ri < rj
+			}
+			return keys[i] < keys[j]
+		})
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			inner := Text(x[k])
+			if _, isMap := x[k].(map[string]any); isMap {
+				inner = "(" + inner + ")"
+			}
+			parts = append(parts, k+": "+inner)
+		}
+		return strings.Join(parts, ", ")
+	}
+	return fmt.Sprint(v)
+}
+
+// keyOrder puts the keys of our labels in reading order; others follow
+// alphabetically.
+var keyOrder = []string{"tier", "until", "after", "signal", "alert", "event", "receipt", "declared", "live", "retention", "compression"}
+
+func keyRank(k string) int {
+	for i, o := range keyOrder {
+		if o == k {
+			return i
+		}
+	}
+	return len(keyOrder)
+}
+
+// IsNone reports a value that says there is nothing: "none" or a list
+// whose only entries start with "none".
+func IsNone(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(x)), "none")
+	case []any:
+		if len(x) == 0 {
+			return true
+		}
+		for _, e := range x {
+			if !IsNone(e) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// LossSignal returns the signal and alert parts of the lossSignal label.
+func (c *Contract) LossSignal() (signal, alert any) {
+	v, _ := c.Label("lossSignal")
+	m, _ := v.(map[string]any)
+	return m["signal"], m["alert"]
+}
+
+// IsUnknown reports a value that is, or starts with, "unknown".
+func IsUnknown(v any) bool {
+	s, ok := v.(string)
+	return ok && strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "unknown")
+}

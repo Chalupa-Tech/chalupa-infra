@@ -1,0 +1,1204 @@
+package measure
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/url"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
+)
+
+// Runner runs kubectl. Tests substitute a fake.
+type Runner interface {
+	Kubectl(args ...string) ([]byte, error)
+}
+
+// Kubectl runs the real kubectl.
+type Kubectl struct{}
+
+func (Kubectl) Kubectl(args ...string) ([]byte, error) {
+	cmd := exec.Command("kubectl", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		short := args
+		if len(short) > 4 {
+			short = short[:4]
+		}
+		return nil, fmt.Errorf("kubectl %s ...: %w: %s", strings.Join(short, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+// Config names where each store is reached.
+type Config struct {
+	DBNamespace string
+	DBCluster   string
+	DBName      string
+	JSZPath     string
+	VMBase      string
+	VLBase      string
+	VTBase      string
+}
+
+var DefaultConfig = Config{
+	DBNamespace: "schwab-ddowell",
+	DBCluster:   "timescaledb",
+	DBName:      "market",
+	JSZPath:     "/api/v1/namespaces/nats/pods/nats-0:8222/proxy/jsz?acc=$G&streams=true&consumers=true&config=true",
+	VMBase:      "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
+	VLBase:      "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
+	VTBase:      "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
+}
+
+type Collector struct {
+	R         Runner
+	Cfg       Config
+	Contracts []*contract.Contract
+	Now       func() time.Time
+	Log       io.Writer
+
+	m       *Measured
+	dbPod   string
+	matByCA map[string]string // cagg schema.name -> materialization hypertable name
+	compr   map[string]compression
+	vols    map[string]*Volume // namespace/name
+}
+
+type compression struct {
+	chunks, compressed int64
+	before, after      int64
+}
+
+func (c *Collector) logf(f string, a ...any) {
+	if c.Log != nil {
+		fmt.Fprintf(c.Log, f+"\n", a...)
+	}
+}
+
+func (c *Collector) warn(f string, a ...any) {
+	c.m.Warnings = append(c.m.Warnings, fmt.Sprintf(f, a...))
+	c.logf("warning: "+f, a...)
+}
+
+// Collect reads everything. It returns an error, and no result, if the
+// database pod restarted while it ran.
+func (c *Collector) Collect() (*Measured, error) {
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	c.m = &Measured{CollectedAt: c.Now().UTC().Format(time.RFC3339), Datasets: map[string]*Dataset{}}
+
+	pod, before, err := c.findDBPod()
+	if err != nil {
+		return nil, err
+	}
+	c.dbPod = pod
+
+	c.logf("streams")
+	if err := c.collectStreams(); err != nil {
+		c.warn("streams: %v", err)
+	}
+	c.logf("database catalog")
+	if err := c.collectCatalog(); err != nil {
+		c.warn("database catalog: %v", err)
+	}
+	c.logf("volumes and nodes")
+	if err := c.collectVolumes(); err != nil {
+		c.warn("volumes: %v", err)
+	}
+	if err := c.collectNodes(); err != nil {
+		c.warn("nodes: %v", err)
+	}
+	c.collectDatabase()
+
+	for _, k := range c.Contracts {
+		ms := k.Measure()
+		c.logf("dataset %s (%s)", k.ID, ms.Kind)
+		d := &Dataset{}
+		c.m.Datasets[k.ID] = d
+		c.dataset(d, ms)
+	}
+
+	_, after, err := c.findDBPod()
+	if err != nil {
+		return nil, err
+	}
+	if after > before {
+		return nil, fmt.Errorf("STOP: database pod %s restart count rose from %d to %d during collection; nothing written", pod, before, after)
+	}
+	return c.m, nil
+}
+
+func (c *Collector) dataset(d *Dataset, ms contract.Measure) {
+	fail := func(err error) {
+		if err != nil {
+			d.Errors = append(d.Errors, err.Error())
+		}
+	}
+	switch ms.Kind {
+	case "hypertable", "table":
+		fail(c.relationDataset(d, ms))
+	case "cagg":
+		fail(c.caggDataset(d, ms))
+	case "view":
+		d.Details = append(d.Details, "a plain view stores nothing")
+	case "nats-stream":
+		fail(c.streamDataset(d, ms.Target))
+	case "victoriametrics":
+		fail(c.vmDataset(d))
+	case "victorialogs":
+		fail(c.vlDataset(d))
+	case "victoriatraces":
+		fail(c.vtDataset(d))
+	case "pvc":
+		fail(c.pvcDataset(d, ms.Target))
+	case "cnpg-backup":
+		fail(c.cnpgDataset(d, ms.Target))
+	case "cronjob":
+		fail(c.cronjobDataset(d, ms.Target))
+	case "etcd-snapshots":
+		fail(c.etcdDataset(d))
+	default:
+		fail(fmt.Errorf("unknown measure kind %q", ms.Kind))
+	}
+}
+
+// ---- kubectl helpers
+
+func (c *Collector) getJSON(v any, args ...string) error {
+	out, err := c.R.Kubectl(append(args, "-o", "json")...)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(out, v)
+}
+
+func (c *Collector) raw(path string) ([]byte, error) {
+	return c.R.Kubectl("get", "--raw", path)
+}
+
+func (c *Collector) findDBPod() (string, int64, error) {
+	var pods struct {
+		Items []struct {
+			Metadata struct{ Name string }
+			Status   struct {
+				ContainerStatuses []struct {
+					Name         string
+					RestartCount int64
+				}
+			}
+		}
+	}
+	if err := c.getJSON(&pods, "-n", c.Cfg.DBNamespace, "get", "pods", "-l",
+		"cnpg.io/cluster="+c.Cfg.DBCluster+",cnpg.io/instanceRole=primary"); err != nil {
+		return "", 0, fmt.Errorf("find database pod: %w", err)
+	}
+	if len(pods.Items) != 1 {
+		return "", 0, fmt.Errorf("find database pod: %d primaries", len(pods.Items))
+	}
+	p := pods.Items[0]
+	var n int64
+	for _, s := range p.Status.ContainerStatuses {
+		n += s.RestartCount
+	}
+	return p.Metadata.Name, n, nil
+}
+
+// psql runs one statement read-only with a 30 s timeout; rows split on \x1f.
+func (c *Collector) psql(sql string) ([][]string, error) {
+	out, err := c.R.Kubectl("-n", c.Cfg.DBNamespace, "exec", c.dbPod, "-c", "postgres", "--",
+		"env", "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=30000",
+		"psql", "-X", "-d", c.Cfg.DBName, "-At", "-F", "\x1f", "-v", "ON_ERROR_STOP=1", "-c", sql)
+	if err != nil {
+		return nil, err
+	}
+	var rows [][]string
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		rows = append(rows, strings.Split(line, "\x1f"))
+	}
+	return rows, nil
+}
+
+type sample struct {
+	Labels map[string]string
+	Value  float64
+}
+
+func (c *Collector) vmQuery(q string) ([]sample, error) {
+	out, err := c.raw(c.Cfg.VMBase + "/api/v1/query?query=" + url.QueryEscape(q))
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Status string
+		Data   struct {
+			Result []struct {
+				Metric map[string]string
+				Value  []any
+			}
+		}
+	}
+	if err := json.Unmarshal(out, &r); err != nil {
+		return nil, err
+	}
+	if r.Status != "success" {
+		return nil, fmt.Errorf("query %s: status %s", q, r.Status)
+	}
+	var s []sample
+	for _, x := range r.Data.Result {
+		if len(x.Value) != 2 {
+			continue
+		}
+		str, _ := x.Value[1].(string)
+		v, err := strconv.ParseFloat(str, 64)
+		if err != nil || math.IsNaN(v) {
+			continue
+		}
+		s = append(s, sample{x.Metric, v})
+	}
+	return s, nil
+}
+
+// vmScalar returns the single value of q, or nil if there is none.
+func (c *Collector) vmScalar(q string) (*float64, error) {
+	s, err := c.vmQuery(q)
+	if err != nil || len(s) == 0 {
+		return nil, err
+	}
+	return &s[0].Value, nil
+}
+
+func (c *Collector) vmBy(q, label string) map[string]float64 {
+	s, err := c.vmQuery(q)
+	if err != nil {
+		c.warn("%s: %v", q, err)
+		return nil
+	}
+	out := map[string]float64{}
+	for _, x := range s {
+		out[x.Labels[label]] = x.Value
+	}
+	return out
+}
+
+// ---- streams
+
+type jsz struct {
+	AccountDetails []struct {
+		StreamDetail []struct {
+			Name   string
+			Config struct {
+				Subjects    []string
+				Retention   string
+				MaxAge      int64 `json:"max_age"`
+				MaxBytes    int64 `json:"max_bytes"`
+				Discard     string
+				NumReplicas int `json:"num_replicas"`
+			}
+			State struct {
+				Messages int64
+				Bytes    int64
+				FirstTS  string `json:"first_ts"`
+			}
+			ConsumerDetail []struct {
+				Name   string
+				Config struct {
+					FilterSubject  string   `json:"filter_subject"`
+					FilterSubjects []string `json:"filter_subjects"`
+				}
+				NumPending    int64 `json:"num_pending"`
+				NumAckPending int64 `json:"num_ack_pending"`
+				Delivered     struct {
+					LastActive string `json:"last_active"`
+				}
+			} `json:"consumer_detail"`
+		} `json:"stream_detail"`
+	} `json:"account_details"`
+}
+
+func (c *Collector) collectStreams() error {
+	out, err := c.raw(c.Cfg.JSZPath)
+	if err != nil {
+		return err
+	}
+	var j jsz
+	if err := json.Unmarshal(out, &j); err != nil {
+		return err
+	}
+	for _, a := range j.AccountDetails {
+		for _, s := range a.StreamDetail {
+			st := Stream{
+				Name: s.Name, Subjects: s.Config.Subjects, Retention: s.Config.Retention,
+				MaxAgeH: float64(s.Config.MaxAge) / 3.6e12, MaxBytes: s.Config.MaxBytes,
+				Discard: s.Config.Discard, Replicas: s.Config.NumReplicas,
+				Messages: s.State.Messages, Bytes: s.State.Bytes, FirstTime: s.State.FirstTS,
+			}
+			for _, k := range s.ConsumerDetail {
+				f := k.Config.FilterSubjects
+				if k.Config.FilterSubject != "" {
+					f = append([]string{k.Config.FilterSubject}, f...)
+				}
+				st.Consumers = append(st.Consumers, Consumer{
+					Name: k.Name, Filters: f, Pending: k.NumPending,
+					AckPending: k.NumAckPending, LastActive: k.Delivered.LastActive,
+				})
+			}
+			c.m.Streams = append(c.m.Streams, st)
+		}
+	}
+	sort.Slice(c.m.Streams, func(i, j int) bool { return c.m.Streams[i].Name < c.m.Streams[j].Name })
+	return nil
+}
+
+func (c *Collector) streamDataset(d *Dataset, name string) error {
+	var st *Stream
+	for i := range c.m.Streams {
+		if c.m.Streams[i].Name == name {
+			st = &c.m.Streams[i]
+		}
+	}
+	if st == nil {
+		return fmt.Errorf("stream %s not in /jsz", name)
+	}
+	d.Rows, d.Bytes = ptr(st.Messages), ptr(st.Bytes)
+	d.Oldest = st.FirstTime
+	d.Details = append(d.Details, fmt.Sprintf("%s retention, max age %.0f h, discard %s, %d replicas", st.Retention, st.MaxAgeH, st.Discard, st.Replicas))
+	for _, k := range st.Consumers {
+		d.Details = append(d.Details, fmt.Sprintf("durable %s (%s): %d pending, %d awaiting ack, last active %s",
+			k.Name, strings.Join(k.Filters, ", "), k.Pending, k.AckPending, short(k.LastActive)))
+	}
+	msgs, err := c.vmScalar(fmt.Sprintf(`max(increase(nats_stream_last_seq{stream_name=%q}[1d]))`, name))
+	if err != nil {
+		return err
+	}
+	if msgs != nil {
+		d.RowsPerDay = msgs
+		if st.Messages > 0 {
+			d.BytesPerDay = fptr(*msgs * float64(st.Bytes) / float64(st.Messages))
+		}
+	}
+	if st.MaxBytes <= 0 {
+		d.Limit = "no byte limit"
+		return nil
+	}
+	d.Limit = "stream max_bytes"
+	d.LimitBytes = ptr(st.MaxBytes)
+	used := float64(st.Bytes) / float64(st.MaxBytes)
+	d.UsedFraction = &used
+	ageH := c.ageHours(st.FirstTime)
+	switch {
+	case used >= 0.98:
+		d.AtLimit = true
+		d.DaysToLimit = fptr(0)
+		d.Details = append(d.Details, fmt.Sprintf("at its byte cap: holds %.0f h of the configured %.0f h; the oldest messages are discarded", ageH, st.MaxAgeH))
+	case d.BytesPerDay != nil && *d.BytesPerDay > 0:
+		steady := *d.BytesPerDay * st.MaxAgeH / 24
+		if steady < float64(st.MaxBytes) {
+			d.Details = append(d.Details, fmt.Sprintf("at the current rate it settles near %s, %.0f%% of its cap, when max age binds", human(int64(steady)), 100*steady/float64(st.MaxBytes)))
+		} else {
+			d.DaysToLimit = fptr(float64(st.MaxBytes-st.Bytes) / *d.BytesPerDay)
+		}
+	}
+	return nil
+}
+
+func (c *Collector) ageHours(ts string) float64 {
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return 0
+	}
+	return c.Now().Sub(t).Hours()
+}
+
+// ---- database
+
+func (c *Collector) collectCatalog() error {
+	rows, err := c.psql(`
+with ht as (select format('%I.%I', hypertable_schema, hypertable_name)::regclass as oid from timescaledb_information.hypertables),
+ca as (select view_schema, view_name, format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name)::regclass as mat
+       from timescaledb_information.continuous_aggregates)
+select n.nspname || '.' || c.relname,
+       case when c.oid in (select oid from ht) then 'hypertable'
+            when ca.mat is not null then 'cagg'
+            when c.relkind = 'v' then 'view'
+            when c.relkind = 'm' then 'matview'
+            else 'table' end,
+       case when c.oid in (select oid from ht) then hypertable_size(c.oid)
+            when ca.mat is not null then hypertable_size(ca.mat)
+            else pg_total_relation_size(c.oid) end,
+       case when c.oid in (select oid from ht) then approximate_row_count(c.oid)
+            when c.relkind in ('r', 'p') then greatest(c.reltuples, 0)::bigint end
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+left join ca on ca.view_schema = n.nspname and ca.view_name = c.relname
+where c.relkind in ('r', 'v', 'm', 'p')
+  and n.nspname not in ('pg_catalog', 'information_schema')
+  and n.nspname !~ '^(_timescaledb|timescaledb_|pg_)'
+order by 1`)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if len(r) != 4 {
+			continue
+		}
+		rel := Relation{Name: r[0], Kind: r[1], Bytes: atoi(r[2])}
+		if r[3] != "" {
+			rel.Rows = ptr(atoi(r[3]))
+		}
+		c.m.Relations = append(c.m.Relations, rel)
+	}
+
+	rows, err = c.psql(`
+select j.job_id, j.proc_name, coalesce(j.hypertable_schema || '.' || j.hypertable_name, ''), j.schedule_interval::text,
+       coalesce(j.config::text, ''), coalesce(to_char(s.last_successful_finish at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
+       coalesce(s.last_run_status, ''), coalesce(s.total_failures, 0)
+from timescaledb_information.jobs j left join timescaledb_information.job_stats s using (job_id)
+order by 1`)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if len(r) != 8 {
+			continue
+		}
+		c.m.Jobs = append(c.m.Jobs, Job{ID: int(atoi(r[0])), Proc: r[1], Hypertable: r[2], Schedule: r[3],
+			Config: r[4], LastSuccess: r[5], LastStatus: r[6], TotalFailures: atoi(r[7])})
+	}
+
+	c.matByCA = map[string]string{}
+	rows, err = c.psql(`select view_schema || '.' || view_name, materialization_hypertable_schema || '.' || materialization_hypertable_name from timescaledb_information.continuous_aggregates`)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if len(r) == 2 {
+			c.matByCA[r[0]] = r[1]
+		}
+	}
+
+	c.compr = map[string]compression{}
+	rows, err = c.psql(`
+select format('%s.%s', h.hypertable_schema, h.hypertable_name), s.total_chunks, s.number_compressed_chunks,
+       coalesce(s.before_compression_total_bytes, 0), coalesce(s.after_compression_total_bytes, 0)
+from timescaledb_information.hypertables h,
+     lateral hypertable_compression_stats(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) s`)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if len(r) == 5 {
+			c.compr[r[0]] = compression{atoi(r[1]), atoi(r[2]), atoi(r[3]), atoi(r[4])}
+		}
+	}
+	return nil
+}
+
+func (c *Collector) relation(name string) *Relation {
+	for i := range c.m.Relations {
+		if c.m.Relations[i].Name == name {
+			return &c.m.Relations[i]
+		}
+	}
+	return nil
+}
+
+func quoteIdent(s string) string {
+	parts := strings.Split(s, ".")
+	for i, p := range parts {
+		parts[i] = `"` + strings.ReplaceAll(p, `"`, `""`) + `"`
+	}
+	return strings.Join(parts, ".")
+}
+
+func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
+	rel := c.relation(ms.Target)
+	if rel == nil {
+		return fmt.Errorf("%s not in the database catalog", ms.Target)
+	}
+	d.Bytes, d.Rows = ptr(rel.Bytes), rel.Rows
+	d.Limit = "database volume (shared)"
+	if rel.Bytes < 64<<20 {
+		// Statistics are 0 on a table never analyzed; small ones are counted.
+		rows, err := c.psql("select count(*) from " + quoteIdent(ms.Target))
+		if err != nil {
+			return err
+		}
+		if len(rows) == 1 && len(rows[0]) == 1 {
+			d.Rows = ptr(atoi(rows[0][0]))
+		}
+	}
+	if cs, ok := c.compr[ms.Target]; ok && cs.chunks > 0 {
+		s := fmt.Sprintf("%d of %d chunks compressed", cs.compressed, cs.chunks)
+		if cs.after > 0 {
+			s += fmt.Sprintf(", %s to %s (%.1fx)", human(cs.before), human(cs.after), float64(cs.before)/float64(cs.after))
+		}
+		d.Compression = s
+	} else if rel.Kind == "hypertable" {
+		d.Compression = "not enabled"
+	}
+	for _, j := range c.m.Jobs {
+		if j.Hypertable == ms.Target {
+			d.Jobs = append(d.Jobs, jobText(j))
+		}
+	}
+	if ms.TimeColumn == "" {
+		return nil
+	}
+	t, col := quoteIdent(ms.Target), quoteIdent(ms.TimeColumn)
+	rows, err := c.psql(fmt.Sprintf(`select (select count(*) from %s where %s > now() - interval '7 days'),
+  (select to_char(min(%s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %s),
+  (select to_char(max(%s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %s)`, t, col, col, t, col, t))
+	if err != nil {
+		return err
+	}
+	if len(rows) == 1 && len(rows[0]) == 3 {
+		perDay := float64(atoi(rows[0][0])) / 7
+		d.RowsPerDay = &perDay
+		d.Oldest, d.Newest = rows[0][1], rows[0][2]
+		if d.Rows != nil && *d.Rows > 0 {
+			d.BytesPerDay = fptr(perDay * float64(rel.Bytes) / float64(*d.Rows))
+		}
+		if d.Newest != "" && d.Newest > c.m.CollectedAt {
+			d.Details = append(d.Details, "newest "+ms.TimeColumn+" is in the future")
+		}
+	}
+	return nil
+}
+
+func (c *Collector) caggDataset(d *Dataset, ms contract.Measure) error {
+	rel := c.relation(ms.Target)
+	if rel == nil {
+		return fmt.Errorf("%s not in the database catalog", ms.Target)
+	}
+	d.Bytes = ptr(rel.Bytes)
+	d.Limit = "database volume (shared)"
+	mat := c.matByCA[ms.Target]
+	for _, j := range c.m.Jobs {
+		if j.Hypertable == mat {
+			d.Jobs = append(d.Jobs, jobText(j))
+		}
+	}
+	return nil
+}
+
+func jobText(j Job) string {
+	s := fmt.Sprintf("%s every %s", j.Proc, j.Schedule)
+	if j.Config != "" && j.Proc != "policy_refresh_continuous_aggregate" {
+		s += " " + j.Config
+	}
+	s += fmt.Sprintf(": last success %s, %d failures", orDash(j.LastSuccess), j.TotalFailures)
+	return s
+}
+
+func (c *Collector) collectDatabase() {
+	sz, err := c.vmScalar(fmt.Sprintf(`max(cnpg_pg_database_size_bytes{datname=%q,namespace=%q})`, c.Cfg.DBName, c.Cfg.DBNamespace))
+	if err != nil || sz == nil {
+		c.warn("database size: %v", err)
+		return
+	}
+	db := &Database{Name: c.Cfg.DBName, Bytes: int64(*sz), Volume: c.Cfg.DBNamespace + "/" + c.dbPod}
+	if old, _ := c.vmScalar(fmt.Sprintf(`max(cnpg_pg_database_size_bytes{datname=%q,namespace=%q} offset 7d)`, c.Cfg.DBName, c.Cfg.DBNamespace)); old != nil {
+		db.Growth7d = ptr(int64(*sz - *old))
+	}
+	if v := c.vols[db.Volume]; v != nil {
+		db.DaysToFull = v.DaysToFull
+	}
+	c.m.Database = db
+}
+
+// ---- volumes and nodes
+
+func (c *Collector) collectVolumes() error {
+	var pvcs struct {
+		Items []struct {
+			Metadata struct {
+				Namespace, Name   string
+				CreationTimestamp string `json:"creationTimestamp"`
+			}
+			Spec struct {
+				StorageClassName string `json:"storageClassName"`
+			}
+			Status struct {
+				Capacity map[string]string
+			}
+		}
+	}
+	if err := c.getJSON(&pvcs, "get", "pvc", "-A"); err != nil {
+		return err
+	}
+	owners := c.pvcOwners()
+	lh := c.longhornVolumes()
+	key := func(s sample) string { return s.Labels["namespace"] + "/" + s.Labels["persistentvolumeclaim"] }
+	byKey := func(q string) map[string]float64 {
+		s, err := c.vmQuery(q)
+		if err != nil {
+			c.warn("%s: %v", q, err)
+			return nil
+		}
+		m := map[string]float64{}
+		for _, x := range s {
+			m[key(x)] = x.Value
+		}
+		return m
+	}
+	const u = `max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job="kubelet"}%s)`
+	now, d7, d30 := byKey(fmt.Sprintf(u, "")), byKey(fmt.Sprintf(u, " offset 7d")), byKey(fmt.Sprintf(u, " offset 30d"))
+
+	c.vols = map[string]*Volume{}
+	for _, p := range pvcs.Items {
+		k := p.Metadata.Namespace + "/" + p.Metadata.Name
+		v := &Volume{Namespace: p.Metadata.Namespace, Name: p.Metadata.Name, StorageClass: p.Spec.StorageClassName,
+			Created: p.Metadata.CreationTimestamp, Capacity: quantity(p.Status.Capacity["storage"]), Owner: owners[k]}
+		_, hasUsed := now[k]
+		if v.StorageClass == "local-path" {
+			// A local-path volume is a host directory: the kubelet reports
+			// the node's whole filesystem for it, not the volume.
+			hasUsed = false
+			v.Note = "local-path: the kubelet reports the node filesystem, so used is not measured"
+		}
+		if x := now[k]; hasUsed {
+			v.Used = ptr(int64(x))
+			if y, ok := d7[k]; ok {
+				v.Growth7d = ptr(int64(x - y))
+			}
+			if y, ok := d30[k]; ok {
+				v.Growth30d = ptr(int64(x - y))
+			}
+			if v.Growth7d != nil && *v.Growth7d > 0 && v.Capacity > 0 {
+				v.DaysToFull = fptr(float64(v.Capacity-*v.Used) / (float64(*v.Growth7d) / 7))
+				if age := c.ageHours(v.Created) / 24; age < 30 {
+					v.Note = fmt.Sprintf("created %.0f days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk", age)
+				}
+			}
+		}
+		if l, ok := lh[k]; ok {
+			v.LonghornBytes, v.Replicas = l.actual, l.replicas
+		}
+		c.m.Volumes = append(c.m.Volumes, *v)
+		c.vols[k] = &c.m.Volumes[len(c.m.Volumes)-1]
+	}
+	sort.Slice(c.m.Volumes, func(i, j int) bool {
+		a, b := c.m.Volumes[i], c.m.Volumes[j]
+		return a.Namespace+"/"+a.Name < b.Namespace+"/"+b.Name
+	})
+	c.vols = map[string]*Volume{}
+	for i := range c.m.Volumes {
+		v := &c.m.Volumes[i]
+		c.vols[v.Namespace+"/"+v.Name] = v
+	}
+	return nil
+}
+
+func (c *Collector) pvcOwners() map[string]string {
+	var pods struct {
+		Items []struct {
+			Metadata struct {
+				Namespace, Name string
+				OwnerReferences []struct{ Kind, Name string } `json:"ownerReferences"`
+			}
+			Spec struct {
+				Volumes []struct {
+					PersistentVolumeClaim *struct {
+						ClaimName string `json:"claimName"`
+					} `json:"persistentVolumeClaim"`
+				}
+			}
+		}
+	}
+	out := map[string]string{}
+	if err := c.getJSON(&pods, "get", "pods", "-A"); err != nil {
+		c.warn("pods: %v", err)
+		return out
+	}
+	for _, p := range pods.Items {
+		owner := "Pod/" + p.Metadata.Name
+		if len(p.Metadata.OwnerReferences) > 0 {
+			o := p.Metadata.OwnerReferences[0]
+			owner = o.Kind + "/" + o.Name
+			if o.Kind == "ReplicaSet" {
+				if i := strings.LastIndex(o.Name, "-"); i > 0 {
+					owner = "Deployment/" + o.Name[:i]
+				}
+			}
+		}
+		for _, v := range p.Spec.Volumes {
+			if v.PersistentVolumeClaim != nil {
+				out[p.Metadata.Namespace+"/"+v.PersistentVolumeClaim.ClaimName] = owner
+			}
+		}
+	}
+	return out
+}
+
+type lhVol struct {
+	actual   *int64
+	replicas *int
+}
+
+func (c *Collector) longhornVolumes() map[string]lhVol {
+	var vols struct {
+		Items []struct {
+			Spec struct {
+				NumberOfReplicas int `json:"numberOfReplicas"`
+			}
+			Status struct {
+				ActualSize       int64 `json:"actualSize"`
+				KubernetesStatus struct {
+					Namespace string
+					PVCName   string `json:"pvcName"`
+				} `json:"kubernetesStatus"`
+			}
+		}
+	}
+	out := map[string]lhVol{}
+	if err := c.getJSON(&vols, "-n", "longhorn-system", "get", "volumes.longhorn.io"); err != nil {
+		c.warn("longhorn volumes: %v", err)
+		return out
+	}
+	for _, v := range vols.Items {
+		ks := v.Status.KubernetesStatus
+		if ks.PVCName == "" {
+			continue
+		}
+		r := v.Spec.NumberOfReplicas
+		out[ks.Namespace+"/"+ks.PVCName] = lhVol{ptr(v.Status.ActualSize), &r}
+	}
+	return out
+}
+
+func (c *Collector) collectNodes() error {
+	var nodes struct {
+		Items []struct {
+			Metadata struct{ Name string }
+			Status   struct {
+				Addresses []struct{ Type, Address string }
+				Images    []struct {
+					SizeBytes int64 `json:"sizeBytes"`
+				}
+			}
+		}
+	}
+	if err := c.getJSON(&nodes, "get", "nodes"); err != nil {
+		return err
+	}
+	ipOf := func(inst string) string { h, _, _ := strings.Cut(inst, ":"); return h }
+	size := map[string]float64{}
+	avail := map[string]float64{}
+	if s, err := c.vmQuery(`max by (instance) (node_filesystem_size_bytes{mountpoint="/"})`); err == nil {
+		for _, x := range s {
+			size[ipOf(x.Labels["instance"])] = x.Value
+		}
+	}
+	if s, err := c.vmQuery(`max by (instance) (node_filesystem_avail_bytes{mountpoint="/"})`); err == nil {
+		for _, x := range s {
+			avail[ipOf(x.Labels["instance"])] = x.Value
+		}
+	}
+	lcap := c.vmBy(`sum by (node) (longhorn_disk_capacity_bytes)`, "node")
+	luse := c.vmBy(`sum by (node) (longhorn_disk_usage_bytes)`, "node")
+	for _, n := range nodes.Items {
+		nd := Node{Name: n.Metadata.Name, ImageCount: len(n.Status.Images)}
+		for _, im := range n.Status.Images {
+			nd.ImageBytes += im.SizeBytes
+		}
+		for _, a := range n.Status.Addresses {
+			if a.Type != "InternalIP" {
+				continue
+			}
+			if v, ok := size[a.Address]; ok {
+				nd.RootSize = ptr(int64(v))
+			}
+			if v, ok := avail[a.Address]; ok {
+				nd.RootAvail = ptr(int64(v))
+			}
+		}
+		if v, ok := lcap[n.Metadata.Name]; ok {
+			nd.LonghornCap = ptr(int64(v))
+		}
+		if v, ok := luse[n.Metadata.Name]; ok {
+			nd.LonghornUsage = ptr(int64(v))
+		}
+		c.m.Nodes = append(c.m.Nodes, nd)
+	}
+	sort.Slice(c.m.Nodes, func(i, j int) bool { return c.m.Nodes[i].Name < c.m.Nodes[j].Name })
+	return nil
+}
+
+func (c *Collector) pvcDataset(d *Dataset, target string) error {
+	for _, t := range strings.Split(target, ",") {
+		t = strings.TrimSpace(t)
+		v := c.vols[t]
+		if v == nil {
+			return fmt.Errorf("volume %s not found", t)
+		}
+		c.addVolume(d, v)
+	}
+	return nil
+}
+
+func (c *Collector) addVolume(d *Dataset, v *Volume) {
+	if v.Used != nil {
+		d.Bytes = ptr(deref(d.Bytes) + *v.Used)
+	}
+	d.LimitBytes = ptr(deref(d.LimitBytes) + v.Capacity)
+	d.Limit = "volume capacity"
+	if d.Bytes != nil && *d.LimitBytes > 0 {
+		f := float64(*d.Bytes) / float64(*d.LimitBytes)
+		d.UsedFraction = &f
+	}
+	if v.DaysToFull != nil && (d.DaysToLimit == nil || *v.DaysToFull < *d.DaysToLimit) {
+		d.DaysToLimit = v.DaysToFull
+	}
+	g := "unknown"
+	if v.Growth7d != nil {
+		g = human(*v.Growth7d)
+	}
+	det := fmt.Sprintf("volume %s/%s: %s used of %s, growth 7 days %s", v.Namespace, v.Name, humanP(v.Used), human(v.Capacity), g)
+	if v.Note != "" {
+		det += "; " + v.Note
+	}
+	d.Details = append(d.Details, det)
+}
+
+// ---- observability stores
+
+// storeVolume adds the store's volume as its limit, keeping the size the
+// store itself reports.
+func (c *Collector) storeVolume(d *Dataset, key string) {
+	if v := c.vols[key]; v != nil {
+		own := d.Bytes
+		c.addVolume(d, v)
+		d.Bytes = own
+	}
+}
+
+func (c *Collector) vmDataset(d *Dataset) error {
+	sz, err := c.vmScalar(`sum(vm_data_size_bytes{job="vmsingle-vmstack"})`)
+	if err != nil {
+		return err
+	}
+	if sz != nil {
+		d.Bytes = ptr(int64(*sz))
+	}
+	if r, _ := c.vmScalar(`sum(increase(vm_rows_added_to_storage_total{job="vmsingle-vmstack"}[1d]))`); r != nil {
+		d.RowsPerDay = r
+	}
+	c.storeVolume(d, "observability/vmsingle-vmstack")
+	if v := c.vols["observability/vmsingle-vmstack"]; v != nil && v.Used != nil && v.Capacity > 0 {
+		d.UsedFraction = fptr(float64(*v.Used) / float64(v.Capacity))
+	}
+	if f, err := c.vmQuery(`flag{name="retentionPeriod",job="vmsingle-vmstack"}`); err == nil && len(f) > 0 {
+		d.Details = append(d.Details, "retentionPeriod flag "+f[0].Labels["value"])
+	}
+	out, err := c.raw(c.Cfg.VMBase + "/api/v1/status/tsdb?topN=10")
+	if err != nil {
+		return err
+	}
+	var t struct {
+		Data struct {
+			TotalSeries             int64 `json:"totalSeries"`
+			SeriesCountByMetricName []struct {
+				Name  string
+				Value int64
+			} `json:"seriesCountByMetricName"`
+		}
+	}
+	if err := json.Unmarshal(out, &t); err != nil {
+		return err
+	}
+	d.Rows = ptr(t.Data.TotalSeries)
+	d.Details = append(d.Details, fmt.Sprintf("%d active series today (rows column)", t.Data.TotalSeries))
+	var top []string
+	for _, x := range t.Data.SeriesCountByMetricName {
+		top = append(top, fmt.Sprintf("%s %d", x.Name, x.Value))
+	}
+	d.Details = append(d.Details, "most series: "+strings.Join(top, ", "))
+	return nil
+}
+
+func (c *Collector) vlDataset(d *Dataset) error {
+	sz, err := c.vmScalar(`sum(vl_data_size_bytes)`)
+	if err != nil {
+		return err
+	}
+	if sz != nil {
+		d.Bytes = ptr(int64(*sz))
+	}
+	if r, _ := c.vmScalar(`sum(increase(vl_rows_ingested_total[1d]))`); r != nil {
+		d.RowsPerDay = r
+	}
+	if b, _ := c.vmScalar(`sum(increase(vl_bytes_ingested_total[1d]))`); b != nil {
+		d.Details = append(d.Details, fmt.Sprintf("ingest %s a day before compression", human(int64(*b))))
+	}
+	if b, _ := c.vmScalar(`sum(increase(vl_rows_dropped_total[1d]))`); b != nil {
+		d.Details = append(d.Details, fmt.Sprintf("%.0f rows dropped in the last day", *b))
+	}
+	if t, _ := c.vmScalar(`min(vl_storage_log_min_timestamp_seconds)`); t != nil && *t > 0 {
+		d.Oldest = time.Unix(int64(*t), 0).UTC().Format(time.RFC3339)
+	}
+	if f, err := c.vmQuery(`flag{name="retentionPeriod",job="victoria-logs-victoria-logs-single-server"}`); err == nil && len(f) > 0 {
+		d.Details = append(d.Details, "retentionPeriod flag "+f[0].Labels["value"])
+	}
+	c.storeVolume(d, "observability/server-volume-victoria-logs-victoria-logs-single-server-0")
+	q := `_time:1d | stats by (_stream) count() rows | sort by (rows desc) | limit 10`
+	out, err := c.raw(c.Cfg.VLBase + "/select/logsql/query?query=" + url.QueryEscape(q))
+	if err != nil {
+		return err
+	}
+	var top []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		var r map[string]string
+		if json.Unmarshal([]byte(line), &r) == nil && r["_stream"] != "" {
+			top = append(top, fmt.Sprintf("%s %s", r["_stream"], r["rows"]))
+		}
+	}
+	d.Details = append(d.Details, "most lines in the last day by stream: "+strings.Join(top, "; "))
+	return nil
+}
+
+func (c *Collector) vtDataset(d *Dataset) error {
+	out, err := c.raw(c.Cfg.VTBase + "/metrics")
+	if err != nil {
+		return err
+	}
+	sum := func(prefix string, filter func(string) bool) (float64, bool) {
+		var s float64
+		found := false
+		for _, line := range strings.Split(string(out), "\n") {
+			if !strings.HasPrefix(line, prefix) || (filter != nil && !filter(line)) {
+				continue
+			}
+			f := strings.Fields(line)
+			if v, err := strconv.ParseFloat(f[len(f)-1], 64); err == nil {
+				s += v
+				found = true
+			}
+		}
+		return s, found
+	}
+	if v, ok := sum("vt_data_size_bytes", nil); ok {
+		d.Bytes = ptr(int64(v))
+	}
+	start, okStart := sum("process_start_time_seconds", nil)
+	upDays := c.Now().Sub(time.Unix(int64(start), 0)).Hours() / 24
+	otlp := func(l string) bool { return strings.Contains(l, "opentelemetry") }
+	if okStart && upDays > 0 {
+		if v, ok := sum("vt_rows_ingested_total", otlp); ok {
+			d.RowsPerDay = fptr(v / upDays)
+		}
+		if v, ok := sum("vt_bytes_ingested_total", otlp); ok {
+			d.Details = append(d.Details, fmt.Sprintf("ingest %s a day before compression", human(int64(v/upDays))))
+		}
+		d.Details = append(d.Details, fmt.Sprintf("not scraped by VictoriaMetrics: rates are means over the %.1f days since the process started", upDays))
+	}
+	if v, ok := sum("vt_rows_dropped_total", nil); ok {
+		d.Details = append(d.Details, fmt.Sprintf("%.0f rows dropped since start", v))
+	}
+	c.storeVolume(d, "observability/server-volume-victoria-traces-vt-single-server-0")
+	return nil
+}
+
+// ---- backups
+
+func (c *Collector) cnpgDataset(d *Dataset, target string) error {
+	ns, cluster, _ := strings.Cut(target, "/")
+	var bs struct {
+		Items []struct {
+			Spec struct {
+				Cluster struct{ Name string }
+			}
+			Status struct {
+				Phase     string
+				StoppedAt string `json:"stoppedAt"`
+			}
+		}
+	}
+	if err := c.getJSON(&bs, "-n", ns, "get", "backups.postgresql.cnpg.io"); err != nil {
+		return err
+	}
+	n, failed := 0, 0
+	for _, b := range bs.Items {
+		if b.Spec.Cluster.Name != cluster {
+			continue
+		}
+		n++
+		if b.Status.Phase == "completed" {
+			if b.Status.StoppedAt > d.LastSuccess {
+				d.LastSuccess = b.Status.StoppedAt
+			}
+		} else if b.Status.Phase == "failed" {
+			failed++
+		}
+	}
+	d.Rows = ptr(int64(n))
+	d.Details = append(d.Details, fmt.Sprintf("%d Backup objects, %d failed", n, failed))
+	var cl struct {
+		Status struct {
+			FirstRecoverabilityPoint string `json:"firstRecoverabilityPoint"`
+			LastSuccessfulBackup     string `json:"lastSuccessfulBackup"`
+			LastFailedBackup         string `json:"lastFailedBackup"`
+		}
+	}
+	if err := c.getJSON(&cl, "-n", ns, "get", "clusters.postgresql.cnpg.io", cluster); err != nil {
+		return err
+	}
+	d.Oldest = cl.Status.FirstRecoverabilityPoint
+	if cl.Status.LastFailedBackup != "" {
+		d.Details = append(d.Details, "last failed backup "+cl.Status.LastFailedBackup)
+	}
+	return nil
+}
+
+func (c *Collector) cronjobDataset(d *Dataset, target string) error {
+	ns, name, _ := strings.Cut(target, "/")
+	var cj struct {
+		Spec struct {
+			Schedule string
+			Suspend  bool
+		}
+		Status struct {
+			LastScheduleTime   string `json:"lastScheduleTime"`
+			LastSuccessfulTime string `json:"lastSuccessfulTime"`
+		}
+	}
+	if err := c.getJSON(&cj, "-n", ns, "get", "cronjob", name); err != nil {
+		return err
+	}
+	d.LastSuccess = cj.Status.LastSuccessfulTime
+	s := fmt.Sprintf("schedule %q, last scheduled %s", cj.Spec.Schedule, orDash(cj.Status.LastScheduleTime))
+	if cj.Spec.Suspend {
+		s += ", SUSPENDED"
+	}
+	d.Details = append(d.Details, s)
+	return nil
+}
+
+func (c *Collector) etcdDataset(d *Dataset) error {
+	var fs struct {
+		Items []struct {
+			Spec struct {
+				Location string
+				NodeName string `json:"nodeName"`
+			}
+			Status struct {
+				Size         string
+				CreationTime string `json:"creationTime"`
+				ReadyToUse   *bool  `json:"readyToUse"`
+			}
+		}
+	}
+	if err := c.getJSON(&fs, "get", "etcdsnapshotfiles.k3s.cattle.io"); err != nil {
+		return err
+	}
+	type agg struct {
+		n     int
+		bytes int64
+	}
+	by := map[string]*agg{}
+	var total int64
+	for _, f := range fs.Items {
+		kind := "local"
+		if strings.HasPrefix(f.Spec.Location, "s3://") {
+			kind = "s3"
+		}
+		if by[kind] == nil {
+			by[kind] = &agg{}
+		}
+		sz := quantity(f.Status.Size)
+		by[kind].n++
+		by[kind].bytes += sz
+		total += sz
+		if f.Status.CreationTime > d.LastSuccess {
+			d.LastSuccess = f.Status.CreationTime
+		}
+	}
+	d.Rows, d.Bytes = ptr(int64(len(fs.Items))), ptr(total)
+	for _, k := range []string{"local", "s3"} {
+		if a := by[k]; a != nil {
+			d.Details = append(d.Details, fmt.Sprintf("%s: %d snapshots, %s", k, a.n, human(a.bytes)))
+		}
+	}
+	return nil
+}
+
+// ---- small helpers
+
+func ptr[T any](v T) *T       { return &v }
+func fptr(v float64) *float64 { return &v }
+func deref(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+func atoi(s string) int64 { n, _ := strconv.ParseInt(strings.TrimSpace(s), 10, 64); return n }
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+func short(ts string) string {
+	if len(ts) > 19 {
+		return ts[:19] + "Z"
+	}
+	return orDash(ts)
+}
+
+func humanP(p *int64) string {
+	if p == nil {
+		return "unknown"
+	}
+	return human(*p)
+}
+
+// human formats bytes in binary units.
+func human(b int64) string {
+	neg := b < 0
+	f := math.Abs(float64(b))
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
+	i := 0
+	for f >= 1024 && i < len(units)-1 {
+		f /= 1024
+		i++
+	}
+	s := fmt.Sprintf("%.0f %s", f, units[i])
+	if f < 10 && i > 0 {
+		s = fmt.Sprintf("%.1f %s", f, units[i])
+	}
+	if neg {
+		s = "-" + s
+	}
+	return s
+}
+
+// Human is exported for the report.
+func Human(b int64) string { return human(b) }
+
+// quantity parses a Kubernetes quantity (Gi, Mi, Ki, G, M, k or plain).
+func quantity(s string) int64 {
+	s = strings.TrimSpace(s)
+	mult := map[string]float64{"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}
+	for _, suf := range []string{"Ki", "Mi", "Gi", "Ti", "k", "M", "G", "T"} {
+		if strings.HasSuffix(s, suf) {
+			v, _ := strconv.ParseFloat(strings.TrimSuffix(s, suf), 64)
+			return int64(v * mult[suf])
+		}
+	}
+	v, _ := strconv.ParseFloat(s, 64)
+	return int64(v)
+}

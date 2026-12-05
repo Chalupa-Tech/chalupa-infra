@@ -1,0 +1,72 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.events
+name: events
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: Every news, earnings, analyst, insider and prediction-market item go-event-feed publishes, append-only; a revision is a new row whose supersedes names the row it revises.
+  usage: Read by go-notify for its earnings digest and by a Grafana panel; meant as point-in-time research history through known_at.
+  limitations: Insider-trade lines were dropped between EVENTS and this table before go-event-feed v0.4.0 (market-data phase 21). A restart of go-event-feed republishes unchanged items, which the store skips as unchanged. Not read by the backtest or any strategy code.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: events
+    physicalName: public.events
+    physicalType: table # a hypertable on received_at, 7-day chunks; ODCS has no hypertable type
+    properties:
+      - { name: event_id, physicalType: int8, required: true, primaryKey: true, description: generated always as identity }
+      - { name: received_at, physicalType: timestamptz, required: true, partitioned: true, primaryKey: true }
+      - { name: symbol, physicalType: text, description: null for market-wide events }
+      - { name: event_type, physicalType: text, required: true }
+      - { name: source, physicalType: text, required: true }
+      - { name: source_event_id, physicalType: text, required: true }
+      - { name: event_time, physicalType: timestamptz, description: when it happens or is scheduled for }
+      - { name: published_at, physicalType: timestamptz, description: the source's own time }
+      - { name: known_at, physicalType: timestamptz, required: true, description: "greatest(published_at, received_at), the earliest a strategy may use it" }
+      - { name: payload, physicalType: jsonb, required: true }
+      - { name: content_hash, physicalType: bytea, required: true }
+      - { name: supersedes, physicalType: int8 }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job in the live database }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # received_at and the revision chain record when we first saw an item and cannot be re-fetched (migrations/005_events.sql:3-4); source windows (Finnhub, Kalshi) not measured
+  - property: producer
+    value: go-market-store, Store.AppendEvent (internal/store/events.go:34-100) from EventsConsumer.Handle (internal/consumer/events.go); originates in go-event-feed
+  - property: transport
+    value: NATS stream EVENTS, subjects events.>, durable market-store-events; published by go-event-feed
+  - property: readers
+    value:
+      - go-notify earnings digest: scheduledQuery, movesQuery, reportedQuery (go-notify internal/store/store.go:129-190), role notify (migrations/010_notify_read_role.sql:22)
+      - Grafana panel Recorded rows per source per day, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
+      - go-market-store, its own head lookup per key (internal/store/events.go:60)
+  - property: clock
+    value: { event: "known_at = greatest(published_at, received_at) is the replay clock; event_time is when the item happens (a future date for a calendar row); partition column is received_at", receipt: "received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:177), stamped before NATS, not the store's write time" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/005_events.sql:3 no retention policy), live: none }
+      compression: { declared: 7 days (migrations/005_events.sql add_compression_policy, segmentby source and event_type), live: 7 days }
+  - property: aging
+    value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "skipped messages are counted by reason, marketstore_event_messages_skipped_total (go-market-store internal/metrics/metrics.go:116); insider lines lost before v0.4.0, replay pending", timeliness: "EventFeedPollerStale per poller", uniqueness: "primary key (event_id, received_at); the store takes an advisory lock per (source, source_event_id) and skips a message whose content hash equals the head's (internal/store/events.go:48-80); no unique constraint on the key", validity: "the consumer skips undecodable, wrong-version, missing-field and bad-hash messages and counts them; payload is unchecked jsonb" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go)", alert: "EventsKeyCollision for same_received_at only (alert-rules.yaml); none for the other reasons" }
+  - property: alerts
+    value:
+      - "EventsKeyCollision: two items of one poll under one key (alert-rules.yaml:415)"
+      - "EventFeedPollerStale, producer (alert-rules.yaml:398)"
+      - "transport only, durable market-store-events: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: hypertable, target: public.events, timeColumn: received_at }

@@ -1,0 +1,136 @@
+// Package inventory finds the datasets this repository itself declares:
+// tables and views created by the TimescaleDB chart's SQL, and NATS
+// streams named by the alert rules. The CI check requires a contract for
+// each.
+package inventory
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// SQLSources are the files, relative to the repo root, whose SQL creates
+// relations in the market database.
+var SQLSources = []string{
+	"k8s/apps/schwab/timescaledb/migrations/*.sql",
+	"k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml",
+	"k8s/apps/schwab/timescaledb/files/migrate.sh",
+}
+
+// AlertRuleSources name streams through `stream_name="..."` matchers.
+var AlertRuleSources = []string{
+	"k8s/platform/observability/templates/alert-rules.yaml",
+}
+
+var (
+	lineComment  = regexp.MustCompile(`--[^\n]*`)
+	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	createRel    = regexp.MustCompile(`(?i)\bcreate\s+(?:or\s+replace\s+)?(?:materialized\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?("?[a-z_][a-z0-9_]*"?(?:\."?[a-z_][a-z0-9_]*"?)?)`)
+	streamName   = regexp.MustCompile(`stream_name="([A-Za-z0-9_-]+)"`)
+)
+
+// Relations returns schema.name -> the first file that creates it.
+func Relations(root string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pat := range SQLSources {
+		files, err := filepath.Glob(filepath.Join(root, pat))
+		if err != nil {
+			return nil, err
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return nil, err
+			}
+			rel, _ := filepath.Rel(root, f)
+			for _, n := range CreatedRelations(string(b)) {
+				if _, ok := out[n]; !ok {
+					out[n] = rel
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// CreatedRelations parses CREATE TABLE / VIEW / MATERIALIZED VIEW names
+// from SQL text, comments removed, as lower-case schema.name.
+func CreatedRelations(sql string) []string {
+	sql = blockComment.ReplaceAllString(sql, "")
+	sql = lineComment.ReplaceAllString(sql, "")
+	var out []string
+	for _, m := range createRel.FindAllStringSubmatch(sql, -1) {
+		n := strings.ToLower(strings.ReplaceAll(m[1], `"`, ""))
+		if !strings.Contains(n, ".") {
+			n = "public." + n
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// Streams returns stream name -> the first rule file naming it.
+func Streams(root string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, f := range AlertRuleSources {
+		b, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range streamName.FindAllStringSubmatch(string(b), -1) {
+			if _, ok := out[m[1]]; !ok {
+				out[m[1]] = f
+			}
+		}
+	}
+	return out, nil
+}
+
+// Policy is a retention or compression policy declared in SQL.
+type Policy struct {
+	Table    string // schema.name
+	Kind     string // retention or compression
+	Interval string
+	File     string
+}
+
+var addPolicy = regexp.MustCompile(`(?i)add_(retention|compression)_policy\(\s*'([^']+)'\s*,\s*(?:interval\s*)?'([^']+)'`)
+
+// Policies returns the retention and compression policies the SQL sources
+// declare with a literal table name and interval.
+func Policies(root string) ([]Policy, error) {
+	var out []Policy
+	seen := map[string]bool{}
+	for _, pat := range SQLSources {
+		files, err := filepath.Glob(filepath.Join(root, pat))
+		if err != nil {
+			return nil, err
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return nil, err
+			}
+			rel, _ := filepath.Rel(root, f)
+			sql := lineComment.ReplaceAllString(blockComment.ReplaceAllString(string(b), ""), "")
+			for _, m := range addPolicy.FindAllStringSubmatch(sql, -1) {
+				t := strings.ToLower(m[2])
+				if !strings.Contains(t, ".") {
+					t = "public." + t
+				}
+				k := t + "|" + strings.ToLower(m[1])
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				out = append(out, Policy{Table: t, Kind: strings.ToLower(m[1]), Interval: m[3], File: rel})
+			}
+		}
+	}
+	return out, nil
+}

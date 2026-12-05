@@ -1,0 +1,61 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: victorialogs.victoria-logs-single.observability.logs
+name: victorialogs
+version: 1.0.0
+status: active
+domain: observability
+description:
+  purpose: Container logs of every pod in the cluster, shipped by the Vector DaemonSet.
+  usage: Read through the VictoriaLogs Grafana datasource, the victorialogs-explorer and storage-logs dashboards, and the Grafana MCP.
+  limitations: No backup. Vector drops what its 1000-event memory buffer cannot hold and what the per-container throttle (200 lines/s) refuses, so completeness is not guaranteed. Health-probe lines and Vector's own lines are filtered out.
+servers:
+  - server: victoria-logs-victoria-logs-single-server
+    type: custom
+    host: victoria-logs-victoria-logs-single-server.observability.svc
+    port: 9428
+    serviceName: victoria-logs-victoria-logs-single-server # StatefulSet, PVC 10Gi on longhorn (2 replicas)
+schema:
+  - name: kubernetes container logs
+    physicalName: _stream_fields pod,namespace,container,node,level # k8s/platform/vector/values.yaml:316
+    physicalType: log-stream
+    description: One stream per pod, namespace, container, node and level. Namespaces seen in the last hour with data, read live - schwab-ddowell, argocd, observability, longhorn-system, kube-system, argo-rollouts, openbao, external-secrets, external-dns, telemetry-mesh, cnpg-system. No namespace is excluded in the Vector config.
+  - name: flood summary lines
+    physicalName: throttled=true
+    physicalType: log-stream
+    description: One synthetic line per container that averaged above the throttle cap, emitted by Vector (k8s/platform/vector/values.yaml, flood_summary_line).
+slaProperties:
+  - { property: retention, value: 14, unit: d, description: "-retentionPeriod flag, read live from /flags; no disk-space cap is set" }
+customProperties:
+  - property: replaceability
+    value: operational
+  - property: producer
+    value: Vector 0.54 Agent DaemonSet (k8s/platform/vector/values.yaml), source kubernetes_logs, sink victorialogs (elasticsearch bulk, values.yaml:278-316)
+  - property: transport
+    value: direct, HTTP /insert/elasticsearch/ from Vector; the otel collector has its logs pipeline disabled (k8s/platform/otel-collector/values.yaml:84)
+  - property: readers
+    value:
+      - Grafana VictoriaLogs datasource (k8s/platform/observability/templates/victorialogs-datasource.yaml)
+      - dashboards victorialogs-explorer.json and storage-logs.json (k8s/platform/observability/files)
+      - Grafana MCP from Claude sessions
+  - property: clock
+    value: { event: timestamp (_time_field, k8s/platform/vector/values.yaml:315), receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 14d (k8s/platform/victoria-logs/values.yaml:19 retentionPeriod), live: 14d }
+      compression: { declared: none, live: VictoriaLogs built-in only }
+  - property: aging
+    value: [{ tier: hot, until: 14d }, { tier: deleted, after: 14d }]
+  - property: quality
+    value: { completeness: "throttle 200 lines/s per container and drop_newest buffer, drops counted in vector_component_discarded_events_total and buffer_discarded_events_total", timeliness: none, uniqueness: none, validity: none }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: "vl_rows_dropped_total{reason}; Vector's discarded-event metrics (vector VMPodScrape)", alert: "none: LogIngestSpike fires on too many lines, not on lost ones" }
+  - property: alerts
+    value:
+      - LogIngestSpike (alert-rules.yaml:582) and MetricsPipelineStale (alert-rules.yaml:612)
+  - property: sensitivity
+    value: operational # logs may carry anything a service prints; no scan has been made
+  - property: measure
+    value: { kind: victorialogs, target: observability/victoria-logs-victoria-logs-single-server }

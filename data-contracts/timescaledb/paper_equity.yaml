@@ -1,0 +1,63 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.paper_equity
+name: paper_equity
+version: 1.0.0
+status: active
+domain: paper-trading
+description:
+  purpose: "Per-minute equity summary (cash, positions value, equity) of each simulated paper book, the read model behind every performance panel."
+  usage: "Read by the paper-trading dashboards; nothing in restore or reconcile reads it."
+  limitations: "Created by go-paper-trader's own schema (internal/store/schema.sql:165 in go-schwab-accounts-and-trading), not by a migration; migration 008 compresses it only if the trader has already created it, and schema.sql itself adds no compression policy for it (it lists only paper_positions and paper_cash, schema.sql:195). Rows from before the writer existed come from backfill-equity. Paper books are simulated."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: paper_equity
+    physicalName: public.paper_equity
+    physicalType: table # a hypertable, default chunk interval (create_hypertable in schema.sql:172); ODCS has no hypertable type
+    properties:
+      - { name: time, physicalType: timestamptz, required: true, partitioned: true } # minute, on the simulator clock
+      - { name: book_id, physicalType: text, required: true }
+      - { name: cash, physicalType: float8, required: true }
+      - { name: positions_value, physicalType: float8, required: true }
+      - { name: equity, physicalType: float8, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job; kept indefinitely by design (schema.sql:163)" }
+customProperties:
+  - property: replaceability
+    value: "derived" # a read model; backfill-equity rebuilds missing minutes from paper_cash and paper_positions only while those raw rows exist (docs/paper-equity.md)
+  - property: producer
+    value: "go-paper-trader mark-to-market loop, Store.WriteEquity (go-schwab-accounts-and-trading internal/store/equity.go:19, sim.go:2690); gaps repaired by the backfill-equity CronJob go-paper-trader-equity-backfill (k8s/apps/schwab/go-paper-trader/templates/equity-backfill-cronjob.yaml, ships suspended)"
+  - property: transport
+    value: "direct, pgx insert ON CONFLICT DO NOTHING"
+  - property: readers
+    value:
+      - "Grafana dashboard paper-trading, generated from scripts/dashboards (chalupa-infra, panels in k8s/apps/schwab/go-paper-trader/files/paper-trading.json) (rows/account.go, internal/common/cte/cte.go)"
+      - "backfill-equity --verify (go-schwab-accounts-and-trading internal/store/equity.go:377)"
+  - property: clock
+    value: { event: time, receipt: none } # minute on the simulator clock
+  - property: policy
+    value:
+      retention: { declared: "none (kept indefinitely, schema.sql:163)", live: "none" }
+      compression: { declared: "7 days, segmentby book_id (k8s/apps/schwab/timescaledb/migrations/008_compress_paper_equity.sql)", live: "7 days" }
+  - property: aging
+    value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "none", timeliness: "none", uniqueness: "unique index (book_id, time) idx_paper_equity_pk, schema.sql:173", validity: "NOT NULL columns; backfill-equity --verify compares with the join-based equity, run by hand" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml)"
+  - property: sensitivity
+    value: "operational" # a simulated book: no real account, order or money; decided from content
+  - property: measure
+    value: { kind: hypertable, target: public.paper_equity, timeColumn: time }

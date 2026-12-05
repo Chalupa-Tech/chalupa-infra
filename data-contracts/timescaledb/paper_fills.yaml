@@ -1,0 +1,72 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.paper_fills
+name: paper_fills
+version: 1.0.0
+status: active
+domain: paper-trading
+description:
+  purpose: "Every execution of a simulated paper book; the source of truth the trader restores from."
+  usage: "Restore replays fills above the snapshot's last_order_id; dashboards and backtest parity read it."
+  limitations: "Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:21 in go-schwab-accounts-and-trading), not by a migration. Plain table (about 60 MB), not a hypertable. Paper books are simulated."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: paper_fills
+    physicalName: public.paper_fills
+    physicalType: table
+    properties:
+      - { name: client_order_id, physicalType: text, required: true } # strategy-generated UUID; primary key with book_id
+      - { name: time, physicalType: timestamptz, required: true }
+      - { name: order_id, physicalType: int8, required: true } # per-book sequence, the restore boundary
+      - { name: symbol, physicalType: text, required: true }
+      - { name: side, physicalType: text, required: true }
+      - { name: quantity, physicalType: float8, required: true }
+      - { name: price, physicalType: float8, required: true }
+      - { name: strategy, physicalType: text, required: true }
+      - { name: realized_pl, physicalType: float8 } # NULL for BUYs
+      - { name: book_id, physicalType: text, required: true }
+      - { name: broker_confirm_id, physicalType: text } # nullable; backfilled by EnsureSchema
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database" }
+customProperties:
+  - property: replaceability
+    value: "irreplaceable" # the canonical record of simulated executions (schema.sql:1-4); paper_positions, paper_cash and paper_orders are rebuilt from it, it is rebuilt from nothing
+  - property: producer
+    value: "go-paper-trader SimAdapter.PlaceOrder, Store.AppendFill (go-schwab-accounts-and-trading internal/store/store.go:297)"
+  - property: transport
+    value: "direct, pgx insert, idempotent on (book_id, client_order_id)"
+  - property: readers
+    value:
+      - "go-paper-trader restore and reconcile (go-schwab-accounts-and-trading internal/store/store.go:310, :470, :565, :693)"
+      - "backtest parity pull (go-schwab-accounts-and-trading internal/backtest/pull.go:60)"
+      - "rebuild-projections (go-schwab-accounts-and-trading cmd/rebuild-projections)"
+      - "backfill-equity (go-schwab-accounts-and-trading internal/store/equity.go:98)"
+      - "Grafana dashboard paper-trading, generated from scripts/dashboards (chalupa-infra, panels in k8s/apps/schwab/go-paper-trader/files/paper-trading.json) (rows/activity.go, strategy_comparison.go, strategy_quality.go, account.go, positions_trades.go, summary.go, templating.go)"
+  - property: clock
+    value: { event: time, receipt: none } # fill time on the trader's clock; order_id is the replay order
+  - property: policy
+    value:
+      retention: "none"
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (book_id, client_order_id), unique (book_id, order_id), unique (book_id, broker_confirm_id), schema.sql:66-93", validity: "NOT NULL columns; EnsureSchema refuses a wrong-shape table (schema.sql:14-20)" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "PaperTraderStrategyStuck reads the paper_fills_total process counter (alert-rules.yaml:338)"
+  - property: sensitivity
+    value: "operational" # a simulated book: no real account, order or money; decided from content
+  - property: measure
+    value: { kind: table, target: public.paper_fills, timeColumn: time }

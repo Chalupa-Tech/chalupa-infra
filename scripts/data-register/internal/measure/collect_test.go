@@ -1,0 +1,160 @@
+package measure
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
+)
+
+// fake answers kubectl by the first matching substring of the joined args.
+type fake struct {
+	answers  []answer
+	restarts []int64 // successive restart counts for the database pod
+	calls    []string
+}
+
+type answer struct{ match, out string }
+
+func (f *fake) Kubectl(args ...string) ([]byte, error) {
+	j := strings.Join(args, " ")
+	f.calls = append(f.calls, j)
+	if strings.Contains(j, "cnpg.io/instanceRole=primary") {
+		n := f.restarts[0]
+		if len(f.restarts) > 1 {
+			f.restarts = f.restarts[1:]
+		}
+		return []byte(fmt.Sprintf(`{"items":[{"metadata":{"name":"timescaledb-1"},"status":{"containerStatuses":[{"name":"postgres","restartCount":%d}]}}]}`, n)), nil
+	}
+	for _, a := range f.answers {
+		if strings.Contains(j, a.match) {
+			return []byte(a.out), nil
+		}
+	}
+	if strings.Contains(j, "/api/v1/query?") {
+		return []byte(`{"status":"success","data":{"result":[]}}`), nil
+	}
+	if strings.Contains(j, " exec ") {
+		return []byte(""), nil
+	}
+	return []byte(`{"items":[]}`), nil
+}
+
+func vm(value string, labels string) string {
+	return `{"status":"success","data":{"result":[{"metric":{` + labels + `},"value":[0,"` + value + `"]}]}}`
+}
+
+const jszAtCap = `{"account_details":[{"stream_detail":[{"name":"EVENTS",
+ "config":{"subjects":["events.>"],"retention":"limits","max_age":604800000000000,"max_bytes":1000,"discard":"old","num_replicas":3},
+ "state":{"messages":100,"bytes":995,"first_ts":"2026-12-02T12:00:00Z"},
+ "consumer_detail":[{"name":"market-store-events","config":{"filter_subjects":["events.>"]},"num_pending":0,"num_ack_pending":0,"delivered":{"last_active":"2026-12-05T11:00:00Z"}}]}]}]}`
+
+func collector(f *fake, cs ...*contract.Contract) *Collector {
+	return &Collector{R: f, Cfg: DefaultConfig, Contracts: cs,
+		Now: func() time.Time { return time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) }}
+}
+
+func streamContract(name string) *contract.Contract {
+	return &contract.Contract{ID: "nats." + name, Custom: []contract.Prop{{Property: "measure",
+		Value: map[string]any{"kind": "nats-stream", "target": name}}}}
+}
+
+func TestStreamAtCap(t *testing.T) {
+	f := &fake{restarts: []int64{5}, answers: []answer{
+		{"/jsz", jszAtCap},
+		{"nats_stream_last_seq", vm("50", "")},
+	}}
+	m, err := collector(f, streamContract("EVENTS")).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.Datasets["nats.EVENTS"]
+	if !d.AtLimit || d.DaysToLimit == nil || *d.DaysToLimit != 0 {
+		t.Fatalf("not at limit: %+v", d)
+	}
+	if d.BytesPerDay == nil || *d.BytesPerDay != 50*995.0/100 {
+		t.Fatalf("bytes a day %v", d.BytesPerDay)
+	}
+	if !strings.Contains(strings.Join(d.Details, "|"), "holds 72 h of the configured 168 h") {
+		t.Fatalf("details %v", d.Details)
+	}
+	if len(m.Streams) != 1 || m.Streams[0].Consumers[0].Name != "market-store-events" {
+		t.Fatalf("streams %+v", m.Streams)
+	}
+}
+
+func TestRestartStopsCollection(t *testing.T) {
+	f := &fake{restarts: []int64{5, 6}}
+	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "STOP") {
+		t.Fatalf("want a STOP error, got %v", err)
+	}
+}
+
+func TestReadOnlyDatabaseAccess(t *testing.T) {
+	f := &fake{restarts: []int64{5}}
+	if _, err := collector(f).Collect(); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range f.calls {
+		if strings.Contains(c, " exec ") {
+			n++
+			if !strings.Contains(c, "default_transaction_read_only=on") || !strings.Contains(c, "statement_timeout=") {
+				t.Fatalf("database call without read-only and timeout: %s", c)
+			}
+		}
+		for _, verb := range []string{" apply ", " delete ", " patch ", " create ", " edit ", " scale "} {
+			if strings.Contains(" "+c+" ", verb) {
+				t.Fatalf("collector ran a write verb: %s", c)
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("no database calls seen")
+	}
+}
+
+func TestLocalPathUsedIgnored(t *testing.T) {
+	pvcs := `{"items":[
+ {"metadata":{"namespace":"openbao","name":"data-openbao-0","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"storageClassName":"local-path"},"status":{"capacity":{"storage":"1Gi"}}},
+ {"metadata":{"namespace":"nats","name":"js-0","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"storageClassName":"longhorn"},"status":{"capacity":{"storage":"1Gi"}}}]}`
+	used := `{"status":"success","data":{"result":[
+ {"metric":{"namespace":"openbao","persistentvolumeclaim":"data-openbao-0"},"value":[0,"90000000000"]},
+ {"metric":{"namespace":"nats","persistentvolumeclaim":"js-0"},"value":[0,"500000000"]}]}}`
+	f := &fake{restarts: []int64{5}, answers: []answer{
+		{"get pvc -A", pvcs},
+		{"offset", `{"status":"success","data":{"result":[]}}`},
+		{"kubelet_volume_stats_used_bytes", used},
+	}}
+	m, err := collector(f).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range m.Volumes {
+		switch v.Name {
+		case "data-openbao-0":
+			if v.Used != nil || !strings.Contains(v.Note, "local-path") {
+				t.Fatalf("local-path volume measured: %+v", v)
+			}
+		case "js-0":
+			if v.Used == nil || *v.Used != 500000000 {
+				t.Fatalf("longhorn volume not measured: %+v", v)
+			}
+		}
+	}
+}
+
+func TestHumanAndQuantity(t *testing.T) {
+	for in, want := range map[int64]string{0: "0 B", 1536: "1.5 KiB", 134217728: "128 MiB", -2 << 30: "-2.0 GiB"} {
+		if got := human(in); got != want {
+			t.Errorf("human(%d) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]int64{"1Gi": 1 << 30, "500M": 500e6, "12345": 12345} {
+		if got := quantity(in); got != want {
+			t.Errorf("quantity(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

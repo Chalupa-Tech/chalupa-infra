@@ -1,0 +1,79 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.candles
+name: candles
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`).
+  usage: Read by go-paper-trader's warm-up and the backtest CLI, by the reconciliation views and the Schwab Trading dashboard.
+  limitations: Two series for the same instant can coexist under different `source` values and are not the same series (quote bars sit on UTC boundaries); the table has no 1h or 30m rows from quotes and no 1h row from Schwab; the bar's receipt time is not stored.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: candles
+    physicalName: public.candles
+    physicalType: table # a hypertable, 1-year chunks (set 2026-11-12; chunks created before that are 7-day); ODCS has no hypertable type
+    properties:
+      - { name: time, physicalType: timestamptz, required: true, partitioned: true, description: start of the bar }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: frequency, physicalType: text, required: true, description: "bar size label: 5m, 30m, 1h, 1d (default 1d)" }
+      - { name: open, physicalType: float8 }
+      - { name: high, physicalType: float8 }
+      - { name: low, physicalType: float8 }
+      - { name: close, physicalType: float8 }
+      - { name: volume, physicalType: int8 }
+      - { name: source, physicalType: text, classification: internal, description: "the Schwab registration name (ddowell-individual) for price-history bars, or `quote` for bars merged from the continuous aggregates; part of the unique key" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job in the live database; the old cleanup_old_candles job was removed }
+customProperties:
+  - property: replaceability
+    value:
+      # go-schwab-feed CLAUDE.md "Backfill" table (measured 2026-11-12); go-schwab-feed internal/feed/backfill.go:13
+      source-schwab-1d: refetchable-until the listing date (Schwab serves daily bars back to listing)
+      source-schwab-30m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol
+      source-schwab-5m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol
+      source-quote-5m-1h-1d: derived from quotes, and quotes are irreplaceable, so these rows cannot be refetched from Schwab; 1h exists only as source quote
+  - property: producer
+    value:
+      - go-market-store, Store.UpsertCandles (internal/store/store.go:28), for market.history events, which go-schwab-feed publishes from its live history polls and from the nightly backfill
+      - merge_quote_candles, merge_quote_candles_1h, merge_quote_candles_1d, TimescaleDB user-defined jobs (migrations 002 and 006) upserting the changed rows of candles_from_quotes, candles_1h, candles_1d with source `quote`
+      - go-schwab-feed-backfill CronJob, weeknights 21:30 America/New_York, `./main backfill`, frequencies 1d,30m,5m (k8s/apps/schwab/go-schwab-feed/templates/backfill-cronjob.yaml, values.yaml)
+  - property: transport
+    value: NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*); the merge jobs write inside the database
+  - property: readers
+    value:
+      - go-paper-trader start-up warm-up and bars, RecentCandles (go-schwab-accounts-and-trading internal/store/candles.go:31, cmd/paper-trader/main.go:530)
+      - backtest CLI, run by hand, `--table candles` for bars (go-schwab-accounts-and-trading cmd/backtest/main.go:127)
+      - views candle_backfill_gaps*, candle_source_variance* (migration 001)
+      - Schwab Trading dashboard, symbol list and candlestick panels (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:38,324)
+      - papertrader role holds SELECT (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml GRANT)
+  - property: clock
+    value: { event: time (bar start, timestamptz; Schwab bars at the exchange bar start, quote bars on UTC bucket boundaries), receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (configmap-init-sql.yaml "No retention on candles"), live: none }
+      compression: { declared: columnstore enabled, segmentby symbol and frequency, orderby time DESC, and no compression policy (configmap-init-sql.yaml, so nightly backfill upserts do not reopen chunks), live: none, the setting is on and no policy job exists; 0 of 81 chunks compressed on 2026-12-03 (chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md:69) }
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: candle_backfill_gaps views list quote bars with no Schwab bar (dashboard panel only), timeliness: unknown, uniqueness: unique index idx_candles_unique on (time, symbol, frequency, source), validity: NOT NULL on time symbol frequency only; candle_source_variance views compare quote and Schwab bars (dashboard panel only) }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with WAL archiving; the offsite-copy CronJob copies the buckets to Backblaze B2 (k8s/apps/schwab/timescaledb/templates/scheduled-backup.yaml)
+  - property: lossSignal
+    value: { signal: "candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter", alert: "none on rows; CronJobFailed for a failed backfill run" }
+  - property: alerts
+    value:
+      - CronJobFailed, kube_job_status_failed > 0, severity info, covers a failed go-schwab-feed-backfill Job (k8s/platform/observability/templates/alert-rules.yaml:517)
+      - transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)
+      - nothing alerts on the gap or variance views
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: hypertable, target: public.candles, timeColumn: time }

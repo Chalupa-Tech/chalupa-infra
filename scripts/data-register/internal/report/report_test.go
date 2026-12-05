@@ -1,0 +1,78 @@
+package report
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/measure"
+)
+
+func ctr(id, store, name string, readers any, signal, alert string) *contract.Contract {
+	return &contract.Contract{ID: id, Name: name, Path: "data-contracts/" + store + "/" + name + ".yaml",
+		Description: map[string]string{"purpose": "p"},
+		SLA:         []map[string]any{{"property": "retention", "value": "unlimited"}},
+		Custom: []contract.Prop{
+			{Property: "replaceability", Value: "irreplaceable"},
+			{Property: "readers", Value: readers},
+			{Property: "lossSignal", Value: map[string]any{"signal": signal, "alert": alert}},
+		}}
+}
+
+func TestRenderLists(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	in := Input{
+		Contracts: []*contract.Contract{
+			ctr("a", "timescaledb", "lonely", "none", "none", "none"),
+			ctr("b", "nats", "full", []any{"x"}, "bytes metric", "none"),
+			ctr("c", "timescaledb", "watched", []any{"x", "y"}, "a counter", "AnAlert"),
+		},
+		Measured: &measure.Measured{CollectedAt: "2026-12-05T12:00:00Z",
+			Datasets: map[string]*measure.Dataset{"b": {AtLimit: true, DaysToLimit: f(0), Limit: "stream max_bytes"}},
+			Jobs:     []measure.Job{{Proc: "policy_compression", Hypertable: "public.quotes"}}},
+		Declared: []Declared{
+			{Table: "public.quotes", Policy: "retention", Interval: "30 days", File: "init.sql"},
+			{Table: "public.quotes", Policy: "compression", Interval: "7 days", File: "init.sql"},
+		},
+	}
+	out := Render(in)
+	section := func(h string) string {
+		i := strings.Index(out, "## "+h)
+		if i < 0 {
+			t.Fatalf("no section %q", h)
+		}
+		rest := out[i+3:]
+		if j := strings.Index(rest, "\n## "); j >= 0 {
+			rest = rest[:j]
+		}
+		return rest
+	}
+	if s := section("No reader"); !strings.Contains(s, "lonely") || strings.Contains(s, "watched") {
+		t.Errorf("No reader:\n%s", s)
+	}
+	if s := section("No loss signal"); !strings.Contains(s, "lonely") || strings.Contains(s, "full") {
+		t.Errorf("No loss signal:\n%s", s)
+	}
+	if s := section("A loss signal no alert reads"); !strings.Contains(s, "full") || strings.Contains(s, "watched") {
+		t.Errorf("unalerted:\n%s", s)
+	}
+	if s := section("A cap within"); !strings.Contains(s, "full") || !strings.Contains(s, "at the cap now") {
+		t.Errorf("cap:\n%s", s)
+	}
+	if s := section("Declared policy not live"); !strings.Contains(s, "retention 30 days") || strings.Contains(s, "compression 7 days") {
+		t.Errorf("drift:\n%s", s)
+	}
+	if Render(in) != out {
+		t.Fatal("render is not deterministic")
+	}
+	// The nats store sorts before timescaledb in the summary.
+	if strings.Index(out, "[full]") > strings.Index(out, "[lonely]") {
+		t.Error("store order")
+	}
+}
+
+func TestCellEscapesPipes(t *testing.T) {
+	if got := cell("a | b\n c"); got != `a \| b c` {
+		t.Fatalf("cell = %q", got)
+	}
+}

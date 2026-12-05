@@ -1,0 +1,77 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.events
+name: EVENTS
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
+  usage: One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
+  limitations: The byte cap binds before the age limit, so the stream holds fewer than 7 days; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: EVENTS
+schema:
+  - name: events.finnhub.headline
+    physicalName: events.finnhub.headline
+    physicalType: subject
+    description: Company and general news headlines; published by go-event-feed (internal/pollers/finnhub.go:256 and :300).
+  - name: events.finnhub.earnings_scheduled
+    physicalName: events.finnhub.earnings_scheduled
+    physicalType: subject
+    description: Earnings calendar rows; published by go-event-feed (internal/pollers/finnhub.go:106).
+  - name: events.finnhub.earnings_reported
+    physicalName: events.finnhub.earnings_reported
+    physicalType: subject
+    description: Reported earnings results; published by go-event-feed (internal/pollers/finnhub.go:111).
+  - name: events.finnhub.recommendation_trend
+    physicalName: events.finnhub.recommendation_trend
+    physicalType: subject
+    description: Analyst recommendation trends; published by go-event-feed (internal/pollers/finnhub.go:158).
+  - name: events.finnhub.insider_trade
+    physicalName: events.finnhub.insider_trade
+    physicalType: subject
+    description: Insider transactions, one message per filing line since go-event-feed v0.4.0; published by go-event-feed (internal/pollers/finnhub.go:236).
+  - name: events.kalshi.market_price
+    physicalName: events.kalshi.market_price
+    physicalType: subject
+    description: Kalshi prediction-market prices; published by go-event-feed (internal/pollers/kalshi.go:158).
+slaProperties:
+  - { property: retention, value: 7, unit: d, description: max_age 168h, also capped at 134217728 bytes with discard old }
+customProperties:
+  - property: replaceability
+    value: buffer # a transport buffer; the events table is the store (messages past the byte cap are gone, the poll is not replayable)
+  - property: producer
+    value: go-event-feed, publisher.Dedup.Publish (internal/publisher/publisher.go:73); it also declares the stream with CreateOrUpdateStream (publisher.go:129)
+  - property: transport
+    value: stream EVENTS, subjects events.>, durable market-store-events (filter events.>, DeliverAll, MaxAckPending 1; go-market-store internal/consumer/events.go:78); message ID dedup window 2 minutes (go-platform streams/streams.go EventsDuplicates)
+  - property: readers
+    value:
+      - go-market-store events consumer, market-store-events (go-market-store internal/consumer/events.go)
+  - property: clock
+    value: { event: "envelope event_time (when it happens) and published_at (the source's time), both optional", receipt: "received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:177), not JetStream's" }
+  - property: policy
+    value:
+      retention: { declared: "max_age 168h, max_bytes 134217728, limits retention, discard old (go-platform streams/streams.go:102-112, EventsConfig)", live: "168h, 134217728 bytes, discard old, R3" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "7d or 128 MiB, whichever comes first" }, { tier: deleted, after: "7d or 128 MiB" }] # measured 134217579 bytes, at the cap; first message 2026-12-02
+  - property: quality
+    value: { completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes (internal/event/event.go MsgID); an in-memory change filter that a restart empties", validity: "none on the stream; the consumer rejects bad messages by reason" }
+  - property: backup
+    value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+  - property: lossSignal
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go)", alert: "none (alert-triage phase 23)" }
+  - property: alerts
+    value:
+      - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml)"
+      - none on stream bytes or evictions
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: nats-stream, target: EVENTS }

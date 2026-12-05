@@ -1,0 +1,66 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.candles_1d
+name: candles_1d
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: 1-day bars rolled up from candles_1h, the third level of the quote-to-candle chain.
+  usage: Source for the merge_quote_candles_1d job into candles.
+  limitations: Refreshes only the last 7 days; the day bucket is UTC midnight, while Schwab daily bars are stamped by the exchange date, so the two series do not align (the 1d views compare by calendar date).
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: candles_1d
+    physicalName: public.candles_1d
+    physicalType: view # a continuous aggregate, real-time (materialized_only = false); ODCS has no continuous-aggregate type
+    properties:
+      - { name: time, physicalType: timestamptz, description: "start of the UTC day" }
+      - { name: symbol, physicalType: text }
+      - { name: frequency, physicalType: text, description: "constant '1d'" }
+      - { name: open, physicalType: float8 }
+      - { name: high, physicalType: float8 }
+      - { name: low, physicalType: float8 }
+      - { name: close, physicalType: float8 }
+      - { name: volume, physicalType: numeric, description: "sum(volume) of 1-hour bars; numeric because sum of bigint is numeric (reasoning)" }
+      - { name: source, physicalType: text, description: "constant 'quote'" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job in the live database }
+customProperties:
+  - property: replaceability
+    value: derived # recomputed from candles_1h while it holds the rows; quotes are irreplaceable
+  - property: producer
+    value: "TimescaleDB continuous aggregate refresh policy candles_1d, refreshed every 1 day, start_offset 7 days, end_offset 1 day (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml add_continuous_aggregate_policy)"
+  - property: transport
+    value: direct, computed inside the database from candles_1h
+  - property: readers
+    value:
+      - merge_quote_candles_1d job (migrations 002 and 006) daily into candles; views candle_source_variance_1d and candle_backfill_gaps_1d read the merged rows in candles
+  - property: clock
+    value: { event: time (the 1-hour bucket time, bucketed to a UTC day; no receipt stamp), receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: { declared: none, live: none }
+      refresh: { declared: "every 1 day, start 7 days, end 1 day", live: "every 1 day, start 7 days, end 1 day" }
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: unknown, timeliness: unknown, uniqueness: one row per (time, symbol) by the GROUP BY, validity: none }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with the rest of the database
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - none on the view
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: cagg, target: public.candles_1d }

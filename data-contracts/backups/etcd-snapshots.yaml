@@ -1,0 +1,65 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: etcd-snapshots.k3s.control-plane.snapshots
+name: etcd-snapshots
+version: 1.0.0
+status: active
+domain: backups
+description:
+  purpose: Protects the k3s cluster state (every Kubernetes object) with an etcd snapshot from each control-plane node every 12 hours, kept locally and uploaded to MinIO.
+  usage: Restore source for a lost control plane (docs/runbooks/cluster-cold-recovery.md in the brain).
+  limitations: The S3 limit is one count shared by all three servers and by name prefix; an on-demand snapshot not named etcd-snapshot-* is never pruned. Snapshots are about 40 to 58 MB each.
+servers:
+  - server: k3s-control-plane
+    type: custom
+    host: dpi2, dpi3 and oracle1 # the nodes that hold ETCDSnapshotFile objects live
+    serviceName: k3s etcd-snapshot # config written to /etc/rancher/k3s/config.yaml.d/etcd-snapshots.yaml by ansible/roles/k3s_hardening
+  - server: minio-fw1
+    type: custom
+    host: 192.168.2.51
+    port: 9000
+    serviceName: MinIO on fw1, bucket etcd-snapshots
+schema:
+  - name: local snapshots
+    physicalName: /var/lib/rancher/k3s/server/db/snapshots
+    physicalType: file-directory
+    description: Per node. Live count 14 on each of dpi2, dpi3 and oracle1 (kubectl get etcdsnapshotfile).
+  - name: S3 snapshots
+    physicalName: s3://etcd-snapshots
+    physicalType: object-prefix
+    description: Live count 16 per node, 48 in all.
+slaProperties:
+  - { property: retention, value: 7, unit: d, description: "local 14 snapshots per node at 12 hours is 7 days; S3 48 snapshots across all servers is about 8 days" }
+customProperties:
+  - property: replaceability
+    value: derived # a copy of cluster state; most of it is also in git through ArgoCD
+  - property: producer
+    value: k3s server on each control-plane node, schedule "0 */12 * * *" (ansible/roles/k3s_hardening/defaults/main.yml:11)
+  - property: transport
+    value: direct, S3 to 192.168.2.51:9000 over HTTP with a bucket-scoped MinIO user
+  - property: readers
+    value:
+      - k3s etcd-snapshot restore, run by hand
+      - offsite-copy CronJob (backups/offsite-b2.yaml)
+      - scripts/backups/offsite-check.sh
+  - property: clock
+    value: { event: snapshot creation time in the file name and the ETCDSnapshotFile, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: local 14 (defaults/main.yml:12), S3 48 (defaults/main.yml:13), live: local 14 per node and S3 48 total, counted from kubectl get etcdsnapshotfile }
+      compression: { declared: none, live: none set }
+  - property: aging
+    value: [{ tier: hot, until: 7d }, { tier: deleted, after: 7d }]
+  - property: quality
+    value: { completeness: BackupsUnhealthy needs 3 servers with an S3 success in 48h, timeliness: same clause, uniqueness: none, validity: playbooks/control-plane-backups.yml saves and lists a verification snapshot when run }
+  - property: backup
+    value: S3 copy on MinIO, then the offsite-copy CronJob to Backblaze B2 (backups/offsite-b2.yaml)
+  - property: lossSignal
+    value: { signal: "k3s_etcd_snapshot_save_s3_duration_seconds_count, the S3 upload count", alert: "BackupsUnhealthy (alert-rules.yaml)" }
+  - property: alerts
+    value:
+      - BackupsUnhealthy (alert-rules.yaml:380)
+  - property: sensitivity
+    value: secret # etcd holds every Kubernetes Secret in the cluster
+  - property: measure
+    value: { kind: etcd-snapshots, target: '-' }

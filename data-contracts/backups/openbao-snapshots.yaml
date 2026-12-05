@@ -1,0 +1,57 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: cronjob.openbao.openbao-snapshot.snapshots
+name: openbao-snapshots
+version: 1.0.0
+status: active
+domain: backups
+description:
+  purpose: Protects the OpenBao Raft store with a daily Raft snapshot uploaded to MinIO.
+  usage: Restore source for OpenBao (bao operator raft snapshot restore).
+  limitations: The snapshot is encrypted only by OpenBao's own seal; the MinIO user can put objects but not read or delete them.
+servers:
+  - server: minio-fw1
+    type: custom
+    host: 192.168.2.51
+    port: 9000
+    serviceName: MinIO on fw1, bucket openbao-snapshots
+schema:
+  - name: raft snapshots
+    physicalName: s3://openbao-snapshots/openbao-<UTC time>.snap
+    physicalType: object-prefix
+    description: One file per day from CronJob openbao-snapshot (namespace openbao), 03:30 UTC.
+slaProperties:
+  - { property: retention, value: 14, unit: d, description: "MinIO lifecycle rule on the bucket, expire_days 14 (ansible/roles/minio_server/defaults/main.yml:26)" }
+customProperties:
+  - property: replaceability
+    value: derived # a copy of the secret store
+  - property: producer
+    value: CronJob openbao-snapshot, schedule "30 3 * * *" (k8s/platform/openbao/values.yaml:69, templates/snapshot-cronjob.yaml)
+  - property: transport
+    value: direct, curl PUT with SigV4 to http://192.168.2.51:9000
+  - property: readers
+    value:
+      - offsite-copy CronJob (backups/offsite-b2.yaml)
+      - restore by hand
+  - property: clock
+    value: { event: UTC time in the object name, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 14d (minio_server defaults/main.yml:26), live: unknown } # the bucket lifecycle rule was not read live; mc is not available to this session
+      compression: { declared: none, live: none }
+  - property: aging
+    value: [{ tier: hot, until: 14d }, { tier: deleted, after: 14d }]
+  - property: quality
+    value: { completeness: the job lists the archive with tar -tzf before upload, timeliness: BackupsUnhealthy needs a success in 48h, uniqueness: none, validity: tar listing only, no restore test recorded }
+  - property: backup
+    value: offsite-copy CronJob to Backblaze B2 (backups/offsite-b2.yaml)
+  - property: lossSignal
+    value: { signal: "kube_cronjob_status_last_successful_time{cronjob=\"openbao-snapshot\"}", alert: "BackupsUnhealthy; CronJobFailed for a failed run" }
+  - property: alerts
+    value:
+      - BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380)
+      - CronJobFailed (alert-rules.yaml:517)
+  - property: sensitivity
+    value: secret
+  - property: measure
+    value: { kind: cronjob, target: openbao/openbao-snapshot }

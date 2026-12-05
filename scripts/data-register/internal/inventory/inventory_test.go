@@ -1,0 +1,58 @@
+package inventory
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func TestCreatedRelations(t *testing.T) {
+	sql := `
+-- CREATE TABLE commented_out (x int);
+/* CREATE VIEW also_out AS select 1; */
+CREATE TABLE IF NOT EXISTS quotes (time timestamptz);
+create or replace view public.candle_gaps as select 1;
+CREATE MATERIALIZED VIEW IF NOT EXISTS candles_1h WITH (timescaledb.continuous) AS select 1;
+CREATE TABLE IF NOT EXISTS migrations.schema_migrations (name text);
+CREATE TEMP TABLE scratch (x int);
+`
+	got := CreatedRelations(sql)
+	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestStreamsAndPolicies(t *testing.T) {
+	root := t.TempDir()
+	put := func(rel, body string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(AlertRuleSources[0], `expr: x{stream_name="EVENTS"} or y{stream_name="SCHWAB_MARKET",consumer_name="a"} or z{stream_name="EVENTS"}`)
+	put("k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml", `
+    SELECT add_retention_policy('quotes', INTERVAL '30 days', if_not_exists => TRUE);
+    SELECT add_compression_policy('quotes', INTERVAL '7 days');
+    -- SELECT add_retention_policy('candles', INTERVAL '1 day');
+`)
+	s, err := Streams(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s) != 2 || s["EVENTS"] == "" || s["SCHWAB_MARKET"] == "" {
+		t.Fatalf("streams %v", s)
+	}
+	p, err := Policies(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p) != 2 || p[0].Table != "public.quotes" || p[0].Kind != "retention" || p[0].Interval != "30 days" || p[1].Kind != "compression" {
+		t.Fatalf("policies %+v", p)
+	}
+}

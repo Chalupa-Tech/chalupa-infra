@@ -1,0 +1,111 @@
+// Package measure holds what the collector reads from the cluster, and the
+// collector itself. Everything it runs is a read: kubectl get, the API
+// server's service proxy, and psql in a read-only transaction.
+package measure
+
+// Measured is measured.json.
+type Measured struct {
+	CollectedAt string              `json:"collectedAt"`
+	Datasets    map[string]*Dataset `json:"datasets"`  // by contract id
+	Streams     []Stream            `json:"streams"`   // every JetStream stream seen
+	Relations   []Relation          `json:"relations"` // every relation in the market database
+	Jobs        []Job               `json:"jobs"`      // every TimescaleDB background job
+	Volumes     []Volume            `json:"volumes"`   // every PVC in the cluster
+	Nodes       []Node              `json:"nodes"`
+	Database    *Database           `json:"database,omitempty"`
+	Warnings    []string            `json:"warnings,omitempty"`
+}
+
+// Dataset is one contract's measured facts. Nil means not measured.
+type Dataset struct {
+	Rows         *int64   `json:"rows,omitempty"`
+	RowsPerDay   *float64 `json:"rowsPerDay,omitempty"`
+	Bytes        *int64   `json:"bytes,omitempty"`
+	BytesPerDay  *float64 `json:"bytesPerDay,omitempty"`
+	Oldest       string   `json:"oldest,omitempty"`
+	Newest       string   `json:"newest,omitempty"`
+	Compression  string   `json:"compression,omitempty"`
+	Limit        string   `json:"limit,omitempty"`
+	LimitBytes   *int64   `json:"limitBytes,omitempty"`
+	UsedFraction *float64 `json:"usedFraction,omitempty"`
+	DaysToLimit  *float64 `json:"daysToLimit,omitempty"`
+	AtLimit      bool     `json:"atLimit,omitempty"`
+	Jobs         []string `json:"jobs,omitempty"`
+	LastSuccess  string   `json:"lastSuccess,omitempty"`
+	Details      []string `json:"details,omitempty"`
+	Errors       []string `json:"errors,omitempty"`
+}
+
+type Stream struct {
+	Name      string     `json:"name"`
+	Subjects  []string   `json:"subjects"`
+	Retention string     `json:"retention"`
+	MaxAgeH   float64    `json:"maxAgeHours"`
+	MaxBytes  int64      `json:"maxBytes"`
+	Discard   string     `json:"discard"`
+	Replicas  int        `json:"replicas"`
+	Messages  int64      `json:"messages"`
+	Bytes     int64      `json:"bytes"`
+	FirstTime string     `json:"firstTime"`
+	Consumers []Consumer `json:"consumers"`
+}
+
+type Consumer struct {
+	Name       string   `json:"name"`
+	Filters    []string `json:"filters"`
+	Pending    int64    `json:"pending"`
+	AckPending int64    `json:"ackPending"`
+	LastActive string   `json:"lastActive,omitempty"`
+}
+
+type Relation struct {
+	Name  string `json:"name"` // schema.name
+	Kind  string `json:"kind"` // hypertable, table, cagg, view, matview
+	Bytes int64  `json:"bytes"`
+	Rows  *int64 `json:"rows,omitempty"`
+}
+
+type Job struct {
+	ID            int    `json:"id"`
+	Proc          string `json:"proc"`
+	Hypertable    string `json:"hypertable,omitempty"`
+	Schedule      string `json:"schedule"`
+	Config        string `json:"config,omitempty"`
+	LastSuccess   string `json:"lastSuccess,omitempty"`
+	LastStatus    string `json:"lastStatus,omitempty"`
+	TotalFailures int64  `json:"totalFailures"`
+}
+
+type Volume struct {
+	Namespace     string   `json:"namespace"`
+	Name          string   `json:"name"`
+	Owner         string   `json:"owner,omitempty"`
+	StorageClass  string   `json:"storageClass"`
+	Created       string   `json:"created"`
+	Capacity      int64    `json:"capacity"`
+	Used          *int64   `json:"used,omitempty"`
+	LonghornBytes *int64   `json:"longhornActualBytes,omitempty"`
+	Replicas      *int     `json:"replicas,omitempty"`
+	Growth7d      *int64   `json:"growth7d,omitempty"`
+	Growth30d     *int64   `json:"growth30d,omitempty"`
+	DaysToFull    *float64 `json:"daysToFull,omitempty"`
+	Note          string   `json:"note,omitempty"`
+}
+
+type Node struct {
+	Name          string `json:"name"`
+	RootSize      *int64 `json:"rootSize,omitempty"`
+	RootAvail     *int64 `json:"rootAvail,omitempty"`
+	ImageBytes    int64  `json:"imageBytes"`
+	ImageCount    int    `json:"imageCount"`
+	LonghornCap   *int64 `json:"longhornCapacity,omitempty"`
+	LonghornUsage *int64 `json:"longhornUsage,omitempty"`
+}
+
+type Database struct {
+	Name       string   `json:"name"`
+	Bytes      int64    `json:"bytes"`
+	Growth7d   *int64   `json:"growth7d,omitempty"`
+	Volume     string   `json:"volume"`
+	DaysToFull *float64 `json:"daysToFull,omitempty"`
+}

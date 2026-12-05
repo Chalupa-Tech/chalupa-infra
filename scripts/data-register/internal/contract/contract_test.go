@@ -1,0 +1,126 @@
+package contract
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const good = `apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.t
+name: t
+version: 1.0.0
+status: active
+description: { purpose: a table }
+servers: [ { server: db, type: postgresql } ]
+schema:
+  - { name: t, physicalName: public.t, physicalType: table }
+slaProperties:
+  - { property: retention, value: unlimited }
+customProperties:
+  - { property: replaceability, value: irreplaceable }
+  - { property: producer, value: svc }
+  - { property: transport, value: direct }
+  - { property: readers, value: none }
+  - { property: clock, value: { event: time, receipt: none } }
+  - { property: policy, value: none }
+  - { property: aging, value: none }
+  - { property: quality, value: unknown }
+  - { property: backup, value: none }
+  - { property: lossSignal, value: { signal: none, alert: none } }
+  - { property: alerts, value: none }
+  - { property: sensitivity, value: public market data }
+  - { property: measure, value: { kind: hypertable, target: public.t, timeColumn: time } }
+`
+
+func write(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "timescaledb", "t.yaml")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestValidContract(t *testing.T) {
+	c, err := Load(write(t, good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := Validate(c); len(p) != 0 {
+		t.Fatalf("unexpected problems: %v", p)
+	}
+	if c.Store() != "timescaledb" || c.Relations()[0] != "public.t" || c.Retention() != "unlimited" {
+		t.Fatalf("accessors: %s %v %s", c.Store(), c.Relations(), c.Retention())
+	}
+}
+
+func TestValidateCatches(t *testing.T) {
+	cases := map[string]struct{ from, to, want string }{
+		"missing label":      {"  - { property: backup, value: none }\n", "", "missing label backup"},
+		"empty label":        {"{ property: producer, value: svc }", "{ property: producer, value: '' }", "missing label producer"},
+		"bad replaceability": {"value: irreplaceable }", "value: precious }", "replaceability"},
+		"flat loss signal":   {"value: { signal: none, alert: none } }", "value: none }", "lossSignal must be"},
+		"unknown kind":       {"kind: hypertable,", "kind: lake,", "measure kind"},
+		"target not schema":  {"target: public.t,", "target: public.u,", "not a schema physicalName"},
+		"no time column":     {", timeColumn: time }", " }", "needs timeColumn"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			body := strings.Replace(good, tc.from, tc.to, 1)
+			if body == good {
+				t.Fatalf("replacement %q did not apply", tc.from)
+			}
+			c, err := Load(write(t, body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := strings.Join(Validate(c), "\n"); !strings.Contains(p, tc.want) {
+				t.Fatalf("want %q in problems, got:\n%s", tc.want, p)
+			}
+		})
+	}
+}
+
+func TestUnknownKeyRejected(t *testing.T) {
+	if _, err := Load(write(t, good+"owner: someone\n")); err == nil {
+		t.Fatal("a key outside the subset loaded without error")
+	}
+}
+
+func TestReplaceabilityByPart(t *testing.T) {
+	body := strings.Replace(good, "{ property: replaceability, value: irreplaceable }",
+		"{ property: replaceability, value: { a: derived, b: 'refetchable-until 8 months' } }", 1)
+	c, err := Load(write(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := Validate(c); len(p) != 0 {
+		t.Fatalf("unexpected problems: %v", p)
+	}
+}
+
+func TestTextAndNone(t *testing.T) {
+	v := map[string]any{"b": []any{"x", "y"}, "a": map[string]any{"c": "d"}}
+	if got := Text(map[string]any{"alert": "none", "signal": "s", "zeta": "z", "after": "7d", "tier": "hot"}); got != "tier: hot, after: 7d, signal: s, alert: none, zeta: z" {
+		t.Fatalf("Text order = %q", got)
+	}
+	if got := Text(v); got != "a: (c: d), b: x; y" {
+		t.Fatalf("Text = %q", got)
+	}
+	for _, x := range []any{"none", "None found", []any{"none on the table"}, []any{}} {
+		if !IsNone(x) {
+			t.Errorf("IsNone(%v) = false", x)
+		}
+	}
+	for _, x := range []any{"go-notify", []any{"none on the table", "a dashboard"}} {
+		if IsNone(x) {
+			t.Errorf("IsNone(%v) = true", x)
+		}
+	}
+}
