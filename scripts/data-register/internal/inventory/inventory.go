@@ -18,6 +18,8 @@ var SQLSources = []string{
 	"k8s/apps/schwab/timescaledb/migrations/*.sql",
 	"k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml",
 	"k8s/apps/schwab/timescaledb/files/migrate.sh",
+	// CloudNativePG runs this one at bootstrap (postInitApplicationSQLRefs).
+	"k8s/apps/schwab/timescaledb/templates/external-secret.yaml",
 }
 
 // AlertRuleSources name streams through `stream_name="..."` matchers.
@@ -73,8 +75,7 @@ func CreatedRelations(sql string) []string {
 	// body it assigns a variable, so bodies and literals are blanked first.
 	top := topLevel(sql)
 	for _, ix := range selectInto.FindAllStringSubmatchIndex(top, -1) {
-		before := strings.ToLower(strings.TrimSpace(top[ix[2]:ix[3]]))
-		if ix[4] >= 0 || strings.HasSuffix(before, "insert") || strings.HasSuffix(before, "merge") {
+		if ix[4] >= 0 || insertOrMerge(top[ix[2]:ix[3]]) {
 			continue
 		}
 		names = append(names, qualify(top[ix[6]:ix[7]], defaultSchema(top, ix[0])))
@@ -107,6 +108,21 @@ func CreatedRelations(sql string) []string {
 		out = append(out, strings.Join(parts, "."))
 	}
 	return out
+}
+
+// insertOrMerge says whether the text between SELECT and INTO ends with the
+// INSERT or MERGE keyword (INSERT INTO t ... SELECT), not a column alias
+// such as last_insert or AS insert.
+func insertOrMerge(before string) bool {
+	w := strings.FieldsFunc(strings.ToLower(before), func(r rune) bool { return !identRune(r) })
+	if len(w) == 0 {
+		return false
+	}
+	last := w[len(w)-1]
+	if last != "insert" && last != "merge" {
+		return false
+	}
+	return len(w) < 2 || w[len(w)-2] != "as"
 }
 
 var createSchema = regexp.MustCompile(`(?i)(?:^|;)\s*create\s+schema\s+(?:if\s+not\s+exists\s+)?(?:authorization\s+)?(` + ident + `)`)
@@ -298,13 +314,14 @@ type Policy struct {
 	File     string
 }
 
-var policyCall = regexp.MustCompile(`(?i)\b(add|remove)_(retention|compression)_policy\(\s*'([^']+)'(?:\s*(?:,\s*(?:interval\s*)?'([^']+)')?)`)
+var policyCall = regexp.MustCompile(`(?i)\b(add|remove)_(retention|compression)_policy\s*\(\s*'([^']+)'(?:\s*(?:,\s*(?:interval\s*)?'([^']+)')?)`)
 
 // Policies returns the retention and compression policies the SQL sources
 // declare with a literal table name and interval.
-// PolicyOrder is the order the database applies SQLSources in: the init
-// SQL, then the migration runner, then each migration by name.
-var PolicyOrder = []string{SQLSources[1], SQLSources[2], SQLSources[0]}
+// PolicyOrder is the order the database applies SQLSources in: the
+// bootstrap roles SQL, the init SQL, the migration runner, then each
+// migration by name.
+var PolicyOrder = []string{SQLSources[3], SQLSources[1], SQLSources[2], SQLSources[0]}
 
 // Policies replays add_ and remove_ policy calls in deployment order; the
 // last word on a table and kind stands. A call whose arguments are not

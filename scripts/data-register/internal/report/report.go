@@ -242,7 +242,7 @@ func Render(in Input) string {
 	// ---- volumes and nodes
 	w("## Volumes\n\n")
 	w("Every PersistentVolumeClaim in the cluster; used bytes from the kubelet, Longhorn's actual size counts snapshots and is per replica.\n\n")
-	w("| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas | Growth 7 days | Growth 30 days | Days to full | Note |\n")
+	w("| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas (volume spec) | Growth 7 days | Growth 30 days | Days to full | Note |\n")
 	w("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|\n")
 	for _, v := range m.Volumes {
 		rep := "-"

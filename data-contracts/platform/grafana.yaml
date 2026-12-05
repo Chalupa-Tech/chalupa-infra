@@ -8,7 +8,7 @@ domain: observability
 description:
   purpose: "Grafana's own SQLite database (grafana.db): service accounts and their tokens, folders, UI-saved dashboards, annotations, user preferences and OIDC user records."
   usage: Read and written by Grafana only. Provisioned dashboards do not live here.
-  limitations: One replica, one-replica Longhorn volume, Recreate strategy; no backup of the database.
+  limitations: One replica, Recreate strategy, a Longhorn volume with 2 replicas (its StorageClass longhorn-single defaults to 1; the volume is set to 2, 2 running on 2026-12-05); no backup of the database.
 servers:
   - server: observability-grafana
     type: custom
@@ -47,7 +47,7 @@ customProperties:
   - property: quality
     value: { completeness: none, timeliness: none, uniqueness: none, validity: none }
   - property: backup
-    value: none # longhorn-single is one replica (k8s/platform/observability/values.yaml:71); no Longhorn recurring job exists live
+    value: none # volume set to 2 Longhorn replicas (StorageClass longhorn-single defaults to 1, k8s/platform/observability/values.yaml:71); no Longhorn recurring job exists live
   - property: lossSignal
     value: { signal: "none for the content; longhorn_volume_robustness for the volume", alert: "LonghornVolumeFaulted, LonghornVolumeDegraded, for the volume only" }
   - property: alerts

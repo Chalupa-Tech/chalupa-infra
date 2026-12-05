@@ -34,13 +34,21 @@ fi
 grep -q "no contract: table or view public.uncovered_probe" <<<"$out" || fail "check did not name the table: $out"
 rm "$probe"
 
-for ddl in 'CREATE UNLOGGED TABLE public.unlogged_probe (x int);' 'CREATE TABLE public."Quotes" (x int);' 'SELECT 1 AS x INTO public.select_into_probe;' 'ALTER TABLE public.movers RENAME TO mover_snapshots;' 'SET LOCAL search_path = review_archive; CREATE TABLE events (x int);' 'CREATE SCHEMA archive CREATE TABLE orders (x int);'; do
+for ddl in 'CREATE UNLOGGED TABLE public.unlogged_probe (x int);' 'CREATE TABLE public."Quotes" (x int);' 'SELECT 1 AS x INTO public.select_into_probe;' 'ALTER TABLE public.movers RENAME TO mover_snapshots;' 'SET LOCAL search_path = review_archive; CREATE TABLE events (x int);' 'CREATE SCHEMA archive CREATE TABLE orders (x int);' 'SELECT 1 AS last_insert INTO public.alias_probe;'; do
   echo "$ddl" >"$probe"
   if out="$("$work/data-register" -root "$copy" check 2>&1)"; then
     fail "check passed with an uncontracted table from: $ddl"
   fi
 done
 rm "$probe"
+
+boot="$copy/k8s/apps/schwab/timescaledb/templates/external-secret.yaml"
+cp "$boot" "$work/boot.yaml"
+printf '\n# probe\n#   CREATE TABLE public.bootstrap_probe (x int);\n' >>"$boot"
+if "$work/data-register" -root "$copy" check >/dev/null 2>&1; then
+  fail "check passed with an uncontracted table in the bootstrap SQL"
+fi
+cp "$work/boot.yaml" "$boot"
 
 (cd "$copy" && "$work/data-register" -root . check >/dev/null) || fail "check differs between a relative and an absolute root"
 

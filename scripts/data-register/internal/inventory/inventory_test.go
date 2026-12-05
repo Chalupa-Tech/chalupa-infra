@@ -39,12 +39,14 @@ CREATE TABLE back_in_public (x int);
 CREATE SCHEMA archive2 CREATE TABLE orders (x int) CREATE VIEW v AS SELECT 1;
 CREATE SCHEMA AUTHORIZATION joe CREATE TABLE t (x int);
 CREATE TABLE after_schema (x int);
+SELECT 1 AS last_insert INTO public.alias_probe;
+SELECT 1 AS insert INTO public.alias_probe2;
 `
 	got := CreatedRelations(sql)
 	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations",
 		"public.staging", "public.Quotes", `Odd".Name`, "public.quotesé", "public.a--b", "public.after_string",
 		"public.after_dollar", "public.after_body", "public.quoteś", "review_archive.events", "public.back_in_public",
-		"archive2.orders", "archive2.v", "joe.t", "public.after_schema", "public.select_into",
+		"archive2.orders", "archive2.v", "joe.t", "public.after_schema", "public.select_into", "public.alias_probe", "public.alias_probe2",
 		"public.mover_snapshots", "archive.quotes"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -66,7 +68,7 @@ func TestStreamsAndPolicies(t *testing.T) {
 	put("k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml", `
     SELECT add_retention_policy('quotes', INTERVAL '30 days', if_not_exists => TRUE);
     SELECT add_compression_policy('quotes', INTERVAL '7 days');
-    SELECT add_retention_policy('events', INTERVAL '7 days');
+    SELECT add_retention_policy ('events', INTERVAL '7 days');
     -- SELECT add_retention_policy('candles', INTERVAL '1 day');
 `)
 	s, err := Streams(root)

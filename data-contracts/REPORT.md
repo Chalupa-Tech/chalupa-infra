@@ -1099,7 +1099,7 @@ Limitations: No backup. Vector drops what its 1000-event memory buffer cannot ho
 
 Time series scraped from our services, from NATS, TimescaleDB, the k3s control plane and the nodes, plus alert and recording-rule results.
 Read by Grafana dashboards, by vmalert for every alert rule, and by the Grafana MCP used from Claude sessions.
-Limitations: Single replica on a one-replica Longhorn volume with no backup; a lost volume loses all history. Service metrics carry account figures (see the schwab_account_ and schwab_position_ objects).
+Limitations: Single replica on a Longhorn volume set to 2 replicas (its StorageClass longhorn-single defaults to 1; 2 running on 2026-12-05) with no backup; a lost volume loses all history. Service metrics carry account figures (see the schwab_account_ and schwab_position_ objects).
 
 | | |
 |---|---|
@@ -1169,7 +1169,7 @@ Limitations: Three days and 5GiB at most, whichever binds first; no backup.
 
 Grafana's own SQLite database (grafana.db): service accounts and their tokens, folders, UI-saved dashboards, annotations, user preferences and OIDC user records.
 Read and written by Grafana only. Provisioned dashboards do not live here.
-Limitations: One replica, one-replica Longhorn volume, Recreate strategy; no backup of the database.
+Limitations: One replica, Recreate strategy, a Longhorn volume with 2 replicas (its StorageClass longhorn-single defaults to 1; the volume is set to 2, 2 running on 2026-12-05); no backup of the database.
 
 | | |
 |---|---|
@@ -1358,7 +1358,7 @@ Limitations: Single MinIO host (fw1); WAL not reaching MinIO accumulates in pg_w
 
 Every PersistentVolumeClaim in the cluster; used bytes from the kubelet, Longhorn's actual size counts snapshots and is per replica.
 
-| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas | Growth 7 days | Growth 30 days | Days to full | Note |
+| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas (volume spec) | Growth 7 days | Growth 30 days | Days to full | Note |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
 | nats/nats-js-nats-0 | StatefulSet/nats | longhorn | 2026-11-11 | 1.0 GiB | 415 MiB | 1.7 GiB | 2 | 99 MiB | - | 43 | created 24 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
 | nats/nats-js-nats-1 | StatefulSet/nats | longhorn | 2026-11-17 | 1.0 GiB | 415 MiB | 1.8 GiB | 2 | 99 MiB | - | 43 | created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |

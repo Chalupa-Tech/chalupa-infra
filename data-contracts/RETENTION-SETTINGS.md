@@ -61,8 +61,8 @@ Everything else has no live retention job.
 
 | Volume | Class and replicas | Where set | Backup |
 |---|---|---|---|
-| vmsingle-vmstack 20Gi | longhorn-single, 1 replica, Retain | k8s/platform/observability/values.yaml:38 | none |
-| observability-grafana 10Gi | longhorn-single, 1 replica, Retain | k8s/platform/observability/values.yaml:71 | none |
+| vmsingle-vmstack 20Gi | longhorn-single, 1 replica by class default, Retain (live Longhorn volume: 2 replicas) | k8s/platform/observability/values.yaml:38 | none |
+| observability-grafana 10Gi | longhorn-single, 1 replica by class default, Retain (live Longhorn volume: 2 replicas) | k8s/platform/observability/values.yaml:71 | none |
 | victoria-logs server 10Gi | longhorn, 2 replicas, Delete | k8s/platform/victoria-logs/values.yaml:12 and :17 | none |
 | victoria-traces server 8Gi | longhorn, 2 replicas, Delete | k8s/platform/victoria-traces/values.yaml:16 and :21 | none |
 | nats-js-nats-0, -1, -2 1Gi | longhorn, 2 replicas, Delete | k8s/platform/nats/values.yaml:14 and :19 | none, streams are replicated 3 ways |

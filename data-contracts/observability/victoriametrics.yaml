@@ -8,7 +8,7 @@ domain: observability
 description:
   purpose: Time series scraped from our services, from NATS, TimescaleDB, the k3s control plane and the nodes, plus alert and recording-rule results.
   usage: Read by Grafana dashboards, by vmalert for every alert rule, and by the Grafana MCP used from Claude sessions.
-  limitations: Single replica on a one-replica Longhorn volume with no backup; a lost volume loses all history. Service metrics carry account figures (see the schwab_account_ and schwab_position_ objects).
+  limitations: Single replica on a Longhorn volume set to 2 replicas (its StorageClass longhorn-single defaults to 1; 2 running on 2026-12-05) with no backup; a lost volume loses all history. Service metrics carry account figures (see the schwab_account_ and schwab_position_ objects).
 servers:
   - server: vmsingle-vmstack
     type: custom
@@ -73,7 +73,7 @@ customProperties:
   - property: quality
     value: { completeness: none, timeliness: none, uniqueness: none, validity: none }
   - property: backup
-    value: none # volume is longhorn-single (1 replica, k8s/platform/observability/values.yaml:38); no Longhorn recurring job or backup target
+    value: none # volume set to 2 Longhorn replicas (StorageClass longhorn-single defaults to 1, k8s/platform/observability/values.yaml:38); no Longhorn recurring job or backup target
   - property: lossSignal
     value: { signal: "absent current samples; vmagent persistent queue backlog (vm_persistentqueue_bytes_pending); vm_rows_ignored_total, vm_rows_invalid_total", alert: "MetricsPipelineStale (alert-rules.yaml) for a stalled pipeline; none on ignored or invalid rows" }
   - property: alerts
