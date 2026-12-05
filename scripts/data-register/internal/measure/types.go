@@ -48,6 +48,9 @@ type Stream struct {
 	Bytes     int64      `json:"bytes"`
 	FirstTime string     `json:"firstTime"`
 	Consumers []Consumer `json:"consumers"`
+	// StateFrom names the server whose report gave the counts: the leader,
+	// or "a replica (leader not read)".
+	StateFrom string `json:"stateFrom,omitempty"`
 }
 
 type Consumer struct {
@@ -56,6 +59,7 @@ type Consumer struct {
 	Pending    int64    `json:"pending"`
 	AckPending int64    `json:"ackPending"`
 	LastActive string   `json:"lastActive,omitempty"`
+	StateFrom  string   `json:"stateFrom,omitempty"`
 }
 
 type Relation struct {

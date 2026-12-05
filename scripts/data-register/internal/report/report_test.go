@@ -85,8 +85,17 @@ func TestDriftComparesIntervals(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "public.orders") || !strings.Contains(got[0], "live job has 1 day") {
 		t.Fatalf("drift %v", got)
 	}
-	if !sameInterval("1 y", "1 year") || !sameInterval("90 d", "90 days") || sameInterval("1 y", "1 day") || sameInterval("x", "x") {
-		t.Fatal("sameInterval")
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"1 y", "1 year", true}, {"90 d", "90 days", true}, {"14d", "14 days", true}, {"1 y", "1 day", false},
+		{"x", "x", false}, {"30 days", "1 month", false}, {"7 days 12 hours", "7 days", false},
+		{"7 days (from 004.sql)", "7 days", true}, {"00:05:00", "5 minutes", true}, {"1 day", "24 hours", false},
+	} {
+		if got := sameInterval(c.a, c.b); got != c.same {
+			t.Errorf("sameInterval(%q, %q) = %v", c.a, c.b, got)
+		}
 	}
 }
 

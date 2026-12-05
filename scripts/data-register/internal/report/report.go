@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -392,7 +393,6 @@ func PolicyLabelDrift(cs []*contract.Contract, jobs []measure.Job) []string {
 					got, has = setting(j.Config, k.key), true
 				}
 			}
-			f := strings.Fields(said)
 			switch {
 			case strings.HasPrefix(strings.ToLower(said), "none"):
 				if has {
@@ -400,7 +400,7 @@ func PolicyLabelDrift(cs []*contract.Contract, jobs []measure.Job) []string {
 				}
 			case !has:
 				out = append(out, fmt.Sprintf("%s: contract says live %s %s, no active job", ms.Target, k.kind, said))
-			case len(f) < 2 || !sameInterval(f[0]+" "+f[1], got):
+			case !sameInterval(said, got):
 				out = append(out, fmt.Sprintf("%s: contract says live %s %s, active job has %s", ms.Target, k.kind, said, orUnknown(got)))
 			}
 		}
@@ -426,27 +426,68 @@ func orUnknown(s string) string {
 	return s
 }
 
-// sameInterval compares two intervals such as "30 days", "1 month", "1 y"
-// or "90 d"; either one unreadable counts as different.
+// interval is PostgreSQL's representation: months, days and microseconds
+// are kept apart, since a month is not a fixed number of days.
+type interval struct{ months, days, micros int64 }
+
+// sameInterval compares two intervals such as "30 days", "1 month",
+// "7 days 12 hours", "00:05:00", "1 y" or "14d"; either one unreadable
+// counts as different.
 func sameInterval(a, b string) bool {
-	x, ok1 := hours(a)
-	y, ok2 := hours(b)
+	x, ok1 := parseInterval(a)
+	y, ok2 := parseInterval(b)
 	return ok1 && ok2 && x == y
 }
 
-func hours(s string) (float64, bool) {
-	f := strings.Fields(strings.ToLower(strings.TrimSpace(s)))
-	if len(f) != 2 {
-		return 0, false
+var intervalUnits = map[string]interval{
+	"y": {12, 0, 0}, "year": {12, 0, 0}, "years": {12, 0, 0},
+	"mon": {1, 0, 0}, "month": {1, 0, 0}, "months": {1, 0, 0},
+	"w": {0, 7, 0}, "week": {0, 7, 0}, "weeks": {0, 7, 0},
+	"d": {0, 1, 0}, "day": {0, 1, 0}, "days": {0, 1, 0},
+	"h": {0, 0, 3600e6}, "hour": {0, 0, 3600e6}, "hours": {0, 0, 3600e6},
+	"min": {0, 0, 60e6}, "minute": {0, 0, 60e6}, "minutes": {0, 0, 60e6},
+	"s": {0, 0, 1e6}, "second": {0, 0, 1e6}, "seconds": {0, 0, 1e6},
+}
+
+var compactUnit = regexp.MustCompile(`^(\d+)([a-z]+)$`)
+var clock = regexp.MustCompile(`^(\d+):(\d\d):(\d\d)$`)
+
+// parseInterval reads the interval at the start of s, stopping at the first
+// word that is not part of one ("7 days (from 004.sql)" reads as 7 days).
+func parseInterval(s string) (interval, bool) {
+	f := strings.Fields(strings.ToLower(s))
+	var iv interval
+	n := 0
+	for i := 0; i < len(f); i++ {
+		if m := clock.FindStringSubmatch(f[i]); m != nil {
+			h, _ := strconv.ParseInt(m[1], 10, 64)
+			mi, _ := strconv.ParseInt(m[2], 10, 64)
+			se, _ := strconv.ParseInt(m[3], 10, 64)
+			iv.micros += ((h*60+mi)*60 + se) * 1e6
+			n++
+			continue
+		}
+		num, unit := f[i], ""
+		if m := compactUnit.FindStringSubmatch(f[i]); m != nil {
+			num, unit = m[1], m[2]
+		} else if i+1 < len(f) {
+			unit = f[i+1]
+		}
+		q, err := strconv.ParseInt(num, 10, 64)
+		u, ok := intervalUnits[unit]
+		if err != nil || !ok {
+			break
+		}
+		iv.months += q * u.months
+		iv.days += q * u.days
+		iv.micros += q * u.micros
+		n++
+		if compactUnit.MatchString(f[i]) {
+			continue
+		}
+		i++
 	}
-	n, err := strconv.ParseFloat(f[0], 64)
-	if err != nil {
-		return 0, false
-	}
-	unit := map[string]float64{"h": 1, "hour": 1, "hours": 1, "d": 24, "day": 24, "days": 24, "w": 168, "week": 168, "weeks": 168,
-		"mon": 720, "month": 720, "months": 720, "y": 8760, "year": 8760, "years": 8760}
-	u, ok := unit[f[1]]
-	return n * u, ok
+	return iv, n > 0
 }
 
 func list(b *strings.Builder, cs []*contract.Contract, pick func(*contract.Contract) (bool, string)) {

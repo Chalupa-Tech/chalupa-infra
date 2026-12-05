@@ -109,12 +109,20 @@ func CreatedRelations(sql string) []string {
 	return out
 }
 
+var createSchema = regexp.MustCompile(`(?i)(?:^|;)\s*create\s+schema\s+(?:if\s+not\s+exists\s+)?(?:authorization\s+)?(` + ident + `)`)
+
 var setSearchPath = regexp.MustCompile(`(?i)(?:^|;)\s*set\s+(?:local\s+|session\s+)?search_path\s*(?:=|to)\s*([^;]*)`)
 
 // defaultSchema is the schema an unqualified CREATE at pos goes to: the
 // first schema of the last SET search_path before it ("$user" and pg_temp
 // skipped), or public.
 func defaultSchema(text string, pos int) string {
+	// A CREATE inside a CREATE SCHEMA statement goes to the new schema.
+	for _, ix := range createSchema.FindAllStringSubmatchIndex(text[:pos], -1) {
+		if !strings.Contains(text[ix[1]:pos], ";") {
+			return normIdent(text[ix[2]:ix[3]])
+		}
+	}
 	schema := "public"
 	for _, ix := range setSearchPath.FindAllStringSubmatchIndex(text[:pos], -1) {
 		schema = "public"

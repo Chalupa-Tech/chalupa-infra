@@ -36,11 +36,15 @@ SET LOCAL search_path = review_archive, public;
 CREATE TABLE events (x int);
 SET search_path TO "$user", public;
 CREATE TABLE back_in_public (x int);
+CREATE SCHEMA archive2 CREATE TABLE orders (x int) CREATE VIEW v AS SELECT 1;
+CREATE SCHEMA AUTHORIZATION joe CREATE TABLE t (x int);
+CREATE TABLE after_schema (x int);
 `
 	got := CreatedRelations(sql)
 	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations",
 		"public.staging", "public.Quotes", `Odd".Name`, "public.quotesé", "public.a--b", "public.after_string",
-		"public.after_dollar", "public.after_body", "public.quoteś", "review_archive.events", "public.back_in_public", "public.select_into",
+		"public.after_dollar", "public.after_body", "public.quoteś", "review_archive.events", "public.back_in_public",
+		"archive2.orders", "archive2.v", "joe.t", "public.after_schema", "public.select_into",
 		"public.mover_snapshots", "archive.quotes"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)

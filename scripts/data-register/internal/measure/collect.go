@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -350,85 +351,129 @@ func (c *Collector) vmBy(q, label string) map[string]float64 {
 
 // ---- streams
 
+type jszCluster struct {
+	Leader string
+}
+
+type jszStream struct {
+	Name   string
+	Config struct {
+		Subjects    []string
+		Retention   string
+		MaxAge      int64 `json:"max_age"`
+		MaxBytes    int64 `json:"max_bytes"`
+		Discard     string
+		NumReplicas int `json:"num_replicas"`
+	}
+	State struct {
+		Messages int64
+		Bytes    int64
+		FirstTS  string `json:"first_ts"`
+	}
+	Cluster        jszCluster
+	ConsumerDetail []struct {
+		Name   string
+		Config struct {
+			FilterSubject  string   `json:"filter_subject"`
+			FilterSubjects []string `json:"filter_subjects"`
+		}
+		NumPending    int64 `json:"num_pending"`
+		NumAckPending int64 `json:"num_ack_pending"`
+		Delivered     struct {
+			LastActive string `json:"last_active"`
+		}
+		Cluster jszCluster
+	} `json:"consumer_detail"`
+}
+
 type jsz struct {
 	AccountDetails []struct {
-		StreamDetail []struct {
-			Name   string
-			Config struct {
-				Subjects    []string
-				Retention   string
-				MaxAge      int64 `json:"max_age"`
-				MaxBytes    int64 `json:"max_bytes"`
-				Discard     string
-				NumReplicas int `json:"num_replicas"`
-			}
-			State struct {
-				Messages int64
-				Bytes    int64
-				FirstTS  string `json:"first_ts"`
-			}
-			ConsumerDetail []struct {
-				Name   string
-				Config struct {
-					FilterSubject  string   `json:"filter_subject"`
-					FilterSubjects []string `json:"filter_subjects"`
-				}
-				NumPending    int64 `json:"num_pending"`
-				NumAckPending int64 `json:"num_ack_pending"`
-				Delivered     struct {
-					LastActive string `json:"last_active"`
-				}
-			} `json:"consumer_detail"`
-		} `json:"stream_detail"`
+		StreamDetail []jszStream `json:"stream_detail"`
 	} `json:"account_details"`
 }
 
 func (c *Collector) collectStreams() error {
-	seen := map[string]bool{}
+	// Each server reports its own replica's state; a follower can lag. The
+	// stream's state comes from its leader's report and each consumer's
+	// from the consumer's leader.
+	type seen struct {
+		server string
+		s      jszStream
+	}
+	by := map[string][]seen{}
+	var order []string
 	for _, path := range c.Cfg.JSZPaths {
-		if err := c.collectStreamsFrom(path, seen); err != nil {
+		out, err := c.raw(path)
+		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-	}
-	return nil
-}
-
-func (c *Collector) collectStreamsFrom(path string, seen map[string]bool) error {
-	out, err := c.raw(path)
-	if err != nil {
-		return err
-	}
-	var j jsz
-	if err := json.Unmarshal(out, &j); err != nil {
-		return err
-	}
-	for _, a := range j.AccountDetails {
-		for _, s := range a.StreamDetail {
-			if seen[s.Name] {
-				continue
-			}
-			seen[s.Name] = true
-			st := Stream{
-				Name: s.Name, Subjects: s.Config.Subjects, Retention: s.Config.Retention,
-				MaxAgeH: float64(s.Config.MaxAge) / 3.6e12, MaxBytes: s.Config.MaxBytes,
-				Discard: s.Config.Discard, Replicas: s.Config.NumReplicas,
-				Messages: s.State.Messages, Bytes: s.State.Bytes, FirstTime: s.State.FirstTS,
-			}
-			for _, k := range s.ConsumerDetail {
-				f := k.Config.FilterSubjects
-				if k.Config.FilterSubject != "" {
-					f = append([]string{k.Config.FilterSubject}, f...)
-				}
-				st.Consumers = append(st.Consumers, Consumer{
-					Name: k.Name, Filters: f, Pending: k.NumPending,
-					AckPending: k.NumAckPending, LastActive: k.Delivered.LastActive,
-				})
-			}
-			c.m.Streams = append(c.m.Streams, st)
+		var j jsz
+		if err := json.Unmarshal(out, &j); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
 		}
+		server := serverOf(path)
+		for _, a := range j.AccountDetails {
+			for _, s := range a.StreamDetail {
+				if by[s.Name] == nil {
+					order = append(order, s.Name)
+				}
+				by[s.Name] = append(by[s.Name], seen{server, s})
+			}
+		}
+	}
+	for _, name := range order {
+		reps := by[name]
+		s, from := reps[0].s, ""
+		for _, r := range reps {
+			if r.s.Cluster.Leader != "" && r.s.Cluster.Leader == r.server {
+				s, from = r.s, r.server
+			}
+		}
+		st := Stream{
+			Name: s.Name, Subjects: s.Config.Subjects, Retention: s.Config.Retention,
+			MaxAgeH: float64(s.Config.MaxAge) / 3.6e12, MaxBytes: s.Config.MaxBytes,
+			Discard: s.Config.Discard, Replicas: s.Config.NumReplicas,
+			Messages: s.State.Messages, Bytes: s.State.Bytes, FirstTime: s.State.FirstTS,
+			StateFrom: from,
+		}
+		if from == "" && s.Config.NumReplicas > 1 {
+			st.StateFrom = "a replica (leader not read)"
+		}
+		for _, k := range s.ConsumerDetail {
+			kk, kfrom := k, ""
+			for _, r := range reps {
+				for _, x := range r.s.ConsumerDetail {
+					if x.Name == k.Name && x.Cluster.Leader != "" && x.Cluster.Leader == r.server {
+						kk, kfrom = x, r.server
+					}
+				}
+			}
+			f := kk.Config.FilterSubjects
+			if kk.Config.FilterSubject != "" {
+				f = append([]string{kk.Config.FilterSubject}, f...)
+			}
+			cons := Consumer{Name: kk.Name, Filters: f, Pending: kk.NumPending,
+				AckPending: kk.NumAckPending, LastActive: kk.Delivered.LastActive, StateFrom: kfrom}
+			if kfrom == "" && s.Config.NumReplicas > 1 {
+				cons.StateFrom = "a replica (leader not read)"
+			}
+			st.Consumers = append(st.Consumers, cons)
+		}
+		c.m.Streams = append(c.m.Streams, st)
 	}
 	sort.Slice(c.m.Streams, func(i, j int) bool { return c.m.Streams[i].Name < c.m.Streams[j].Name })
 	return nil
+}
+
+var podInPath = regexp.MustCompile(`/pods/([^/:]+)`)
+
+// serverOf names the NATS server a /jsz path reads: the pod, whose name is
+// the server name in this chart.
+func serverOf(path string) string {
+	if m := podInPath.FindStringSubmatch(path); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 func (c *Collector) streamDataset(d *Dataset, name string) error {

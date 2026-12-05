@@ -330,3 +330,19 @@ func TestStoreVolumeFraction(t *testing.T) {
 		t.Fatalf("bytes %v fraction %v", *d.Bytes, d.UsedFraction)
 	}
 }
+
+func TestStreamStateFromLeader(t *testing.T) {
+	follower := `{"account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{"messages":1},"cluster":{"leader":"nats-1"},
+ "consumer_detail":[{"name":"c","num_pending":0,"cluster":{"leader":"nats-1"}}]}]}]}`
+	leader := `{"account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{"messages":1200},"cluster":{"leader":"nats-1"},
+ "consumer_detail":[{"name":"c","num_pending":1199,"cluster":{"leader":"nats-1"}}]}]}]}`
+	f := &fake{restarts: []int64{5}, answers: []answer{{"nats-0:8222", follower}, {"nats-1:8222", leader}, {"nats-2:8222", follower}}}
+	m, err := collector(f).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.Streams[0]
+	if s.Messages != 1200 || s.StateFrom != "nats-1" || s.Consumers[0].Pending != 1199 || s.Consumers[0].StateFrom != "nats-1" {
+		t.Fatalf("%+v", s)
+	}
+}
