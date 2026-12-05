@@ -31,6 +31,7 @@ var (
 	ident      = `(?:"(?:[^"]|"")+"|[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z0-9_$\x{80}-\x{10FFFF}]*)`
 	createRel  = regexp.MustCompile(`(?i)\bcreate\s+(?:or\s+replace\s+)?(?:unlogged\s+)?(?:materialized\s+|recursive\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
 	identPart  = regexp.MustCompile(ident)
+	selectInto = regexp.MustCompile(`(?is)\bselect\b([^;]*?)\binto\s+((?:temporary|temp)\s+)?(?:unlogged\s+)?(?:table\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
 	streamName = regexp.MustCompile(`stream_name="([A-Za-z0-9_-]+)"`)
 )
 
@@ -62,10 +63,22 @@ func Relations(root string) (map[string]string, error) {
 // CreatedRelations parses CREATE TABLE / VIEW / MATERIALIZED VIEW names
 // from SQL text, comments removed, as lower-case schema.name.
 func CreatedRelations(sql string) []string {
-	sql = StripComments(sql)
+	var names []string
+	for _, m := range createRel.FindAllStringSubmatch(StripComments(sql), -1) {
+		names = append(names, m[1])
+	}
+	// SELECT ... INTO name creates a table at top level; inside a function
+	// body it assigns a variable, so bodies and literals are blanked first.
+	for _, m := range selectInto.FindAllStringSubmatch(topLevel(sql), -1) {
+		before := strings.ToLower(strings.TrimSpace(m[1]))
+		if m[2] != "" || strings.HasSuffix(before, "insert") || strings.HasSuffix(before, "merge") {
+			continue
+		}
+		names = append(names, m[3])
+	}
 	var out []string
-	for _, m := range createRel.FindAllStringSubmatch(sql, -1) {
-		parts := identPart.FindAllString(m[1], -1)
+	for _, n := range names {
+		parts := identPart.FindAllString(n, -1)
 		for i, p := range parts {
 			parts[i] = normIdent(p)
 		}
@@ -126,23 +139,36 @@ func hasPrefix(rs, p []rune) bool {
 // StripComments removes -- and /* */ comments (nested, as PostgreSQL
 // allows) that are outside quoted identifiers, string literals and
 // dollar-quoted strings.
-func StripComments(sql string) string {
+func StripComments(sql string) string { return strip(sql, false) }
+
+// topLevel strips comments and also blanks string literals and
+// dollar-quoted bodies, leaving only the statements a migration runs.
+func topLevel(sql string) string { return strip(sql, true) }
+
+func strip(sql string, blank bool) string {
 	var b strings.Builder
 	rs := []rune(sql)
 	for i := 0; i < len(rs); i++ {
 		switch {
 		case rs[i] == '\'' || rs[i] == '"':
 			q := rs[i]
+			drop := blank && q == '\''
 			b.WriteRune(q)
 			for i++; i < len(rs); i++ {
-				b.WriteRune(rs[i])
 				if rs[i] == q {
 					if i+1 < len(rs) && rs[i+1] == q { // doubled quote
 						i++
-						b.WriteRune(rs[i])
+						if !drop {
+							b.WriteRune(q)
+							b.WriteRune(q)
+						}
 						continue
 					}
+					b.WriteRune(q)
 					break
+				}
+				if !drop {
+					b.WriteRune(rs[i])
 				}
 			}
 		case rs[i] == '$' && (i == 0 || !identRune(rs[i-1])) && dollarTag(rs[i:]) != "":
@@ -156,7 +182,9 @@ func StripComments(sql string) string {
 					i += len(tag) - 1
 					break
 				}
-				b.WriteRune(rs[i])
+				if !blank {
+					b.WriteRune(rs[i])
+				}
 			}
 		case rs[i] == '-' && i+1 < len(rs) && rs[i+1] == '-':
 			for i < len(rs) && rs[i] != '\n' {

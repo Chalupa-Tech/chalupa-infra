@@ -8,7 +8,7 @@ Rows a day for a table count rows whose time column falls in the last 7 days, di
 
 ## All datasets
 
-| Dataset | Store | Replaceability | Rows | Rows/day | Size | Bytes/day | Retention | Limit used | Days to limit | Readers | Loss signal |
+| Dataset | Store | Replaceability | Rows | Rows/day | Size | Bytes/day | Retention (contract) | Limit used | Days to limit | Readers | Loss signal |
 |---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
 | [EVENTS](#nats-nats-nats-events) | nats | buffer | 160,152 | 55,214 | 128 MiB | 44 MiB | 7 d | 100% | **at cap** | 1 | not alerted |
 | [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 82,350 | 9,352 | 280 MiB | 32 MiB | 2 d | 55% | - | 5 | not alerted |
@@ -104,7 +104,7 @@ Something would show the loss, but only to someone who looks.
 
 ## Declared policy not live
 
-Retention and compression the repository's SQL declares, against the live TimescaleDB jobs.
+Retention and compression the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs and their intervals.
 
 - public.quotes: retention 30 days declared in `k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml`, no live job
 
@@ -133,7 +133,7 @@ Limitations: The byte cap binds before the age limit, so the stream holds fewer 
 | Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go), alert: none (alert-triage phase 23) |
 | Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml); none on stream bytes or evictions |
 | Sensitivity | public market data |
-| Retention (live) | 7 d |
+| Retention (contract) | 7 d |
 | Rows | 160,152 |
 | Rows a day | 55,214 |
 | Size | 128 MiB |
@@ -168,7 +168,7 @@ Limitations: Carries personal financial data on market.account, market.orders an
 | Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go), alert: none (alert-triage phase 23) |
 | Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml); none on stream bytes or evictions |
 | Sensitivity | personal financial |
-| Retention (live) | 2 d |
+| Retention (contract) | 2 d |
 | Rows | 82,350 |
 | Rows a day | 9,352 |
 | Size | 280 MiB |
@@ -205,7 +205,7 @@ Limitations: A work queue, so an acknowledged message is deleted; the stream is 
 | Loss signal | signal: none, alert: none |
 | Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable go-notify (alert-rules.yaml); SchwabAuthDown, SchwabRefreshFailureSpike, SchwabAccessTokenExpiringSoon read the source, not the stream (alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (live) | 0.25 d |
+| Retention (contract) | 0.25 d |
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 0 B |
@@ -239,7 +239,8 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Loss signal | signal: the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go), alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 16 KiB |
@@ -270,7 +271,8 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 374 |
 | Rows a day | 53 |
 | Size | 136 KiB |
@@ -302,7 +304,7 @@ Limitations: Plain views over candles, computed on every read. Each only looks a
 | Loss signal | signal: the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard, alert: none |
 | Alerts | none on the views |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
 | Rows | - |
 | Rows a day | - |
 | Size | - |
@@ -332,7 +334,7 @@ Limitations: Plain views over candles, computed on every read, and only for bars
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the views |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
 | Rows | - |
 | Rows a day | - |
 | Size | - |
@@ -362,7 +364,8 @@ Limitations: Two series for the same instant can coexist under different `source
 | Loss signal | signal: candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter, alert: none on rows; CronJobFailed for a failed backfill run |
 | Alerts | CronJobFailed, kube_job_status_failed > 0, severity info, covers a failed go-schwab-feed-backfill Job (k8s/platform/observability/templates/alert-rules.yaml:517); transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml); nothing alerts on the gap or variance views |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 1,449,448 |
 | Rows a day | 13,324 |
 | Size | 443 MiB |
@@ -395,7 +398,7 @@ Limitations: Refreshes only the last 7 days; the day bucket is UTC midnight, whi
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the view |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
 | Rows | - |
 | Rows a day | - |
 | Size | 512 KiB |
@@ -427,7 +430,7 @@ Limitations: Refreshes only the last 3 days; built on 5-minute bars, so a missin
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the view |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
 | Rows | - |
 | Rows a day | - |
 | Size | 6.5 MiB |
@@ -459,7 +462,7 @@ Limitations: Only a window behind now is refreshed, so a quote that arrives or i
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the view |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
 | Rows | - |
 | Rows a day | - |
 | Size | 77 MiB |
@@ -491,7 +494,8 @@ Limitations: Insider-trade lines were dropped between EVENTS and this table befo
 | Loss signal | signal: marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go), alert: none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only |
 | Alerts | EventsKeyCollision: two items of one poll under one key (alert-rules.yaml:415); EventFeedPollerStale, producer (alert-rules.yaml:398); transport only, durable market-store-events: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 49,785 |
 | Rows a day | 7,112 |
 | Size | 40 MiB |
@@ -525,7 +529,7 @@ Limitations: Nothing in the service code reads it; go-notify reads events direct
 | Loss signal | signal: none, alert: none |
 | Alerts | none |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
 | Rows | - |
 | Rows a day | - |
 | Size | - |
@@ -555,7 +559,8 @@ Limitations: Append-only with no key, so a redelivered message duplicates rows. 
 | Loss signal | signal: marketstore_events_failed_total{type="movers"}, marketstore_records_written_total{type="movers"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention (live) | 90 d |
+| Retention (contract) | 90 d |
+| Retention (live job) | drop after 90 days |
 | Rows | 6,350 |
 | Rows a day | 279 |
 | Size | 1.2 MiB |
@@ -589,7 +594,8 @@ Limitations: Partial chains are possible when a multi-part publish fails after r
 | Loss signal | signal: marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store-options: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 727,231 |
 | Rows a day | 102,409 |
 | Size | 157 MiB |
@@ -623,7 +629,8 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 16 KiB |
@@ -654,7 +661,8 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 | Loss signal | signal: marketstore_events_failed_total{type="orders"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durables market-store and market-store-account: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | personal financial |
-| Retention (live) | 1 y |
+| Retention (contract) | 1 y |
+| Retention (live job) | drop after 1 year |
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 32 KiB |
@@ -687,7 +695,8 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 1,585,901 |
 | Rows a day | 7,200 |
 | Size | 28 MiB |
@@ -721,7 +730,8 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 40 KiB |
@@ -752,7 +762,8 @@ Limitations: Created by go-paper-trader's own schema (internal/store/schema.sql:
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 1,588,954 |
 | Rows a day | 7,200 |
 | Size | 18 MiB |
@@ -786,7 +797,8 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTraderStrategyStuck reads the paper_fills_total process counter (alert-rules.yaml:338) |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 78,726 |
 | Rows a day | 1,251 |
 | Size | 58 MiB |
@@ -818,7 +830,8 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none: paper_adapter_events_dropped_total counts lost in-process notifications, not rows, alert: none |
 | Alerts | none on the table; PaperTraderAdapterEventsDroppingHigh reads paper_adapter_events_dropped_total, which says the durable log is intact (alert-rules.yaml:253) |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 1,078,819 |
 | Rows a day | 4,644 |
 | Size | 501 MiB |
@@ -850,7 +863,8 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 518,499 |
 | Rows a day | 1,696 |
 | Size | 266 MiB |
@@ -882,7 +896,8 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 12,542,372 |
 | Rows a day | 49,118 |
 | Size | 336 MiB |
@@ -916,7 +931,8 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 9,724 |
 | Rows a day | 1,367 |
 | Size | 3.1 MiB |
@@ -950,7 +966,8 @@ Limitations: No receipt stamp and no primary key; `time` is the only clock and d
 | Loss signal | signal: marketstore_events_failed_total{type="quote"}, marketstore_records_written_total{type="quote"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | 3,233,734 |
 | Rows a day | 53,220 |
 | Size | 157 MiB |
@@ -984,7 +1001,8 @@ Limitations: Row-level security is on with no policy, so the application roles c
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; CronJobFailed, kube_job_status_failed > 0, would match a failed migrate Job (alert-rules.yaml:517), not confirmed for a hook Job |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
+| Retention (live job) | no retention job |
 | Rows | - |
 | Rows a day | - |
 | Size | 32 KiB |
@@ -1016,7 +1034,8 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 | Loss signal | signal: marketstore_events_failed_total{type="transactions"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | personal financial |
-| Retention (live) | 2 y |
+| Retention (contract) | 2 y |
+| Retention (live job) | drop after 2 years |
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 24 KiB |
@@ -1049,7 +1068,7 @@ Limitations: No backup. Vector drops what its 1000-event memory buffer cannot ho
 | Loss signal | signal: vl_rows_dropped_total{reason}; Vector's discarded-event metrics (vector VMPodScrape), alert: none: LogIngestSpike fires on too many lines, not on lost ones |
 | Alerts | LogIngestSpike (alert-rules.yaml:582) and MetricsPipelineStale (alert-rules.yaml:612) |
 | Sensitivity | operational |
-| Retention (live) | 14 d |
+| Retention (contract) | 14 d |
 | Rows | - |
 | Rows a day | 1,231,558 |
 | Size | 123 MiB |
@@ -1086,7 +1105,7 @@ Limitations: Single replica on a one-replica Longhorn volume with no backup; a l
 | Loss signal | signal: absent current samples; vmagent persistent queue backlog (vm_persistentqueue_bytes_pending); vm_rows_ignored_total, vm_rows_invalid_total, alert: MetricsPipelineStale (alert-rules.yaml) for a stalled pipeline; none on ignored or invalid rows |
 | Alerts | scrape failures TooManyScrapeErrors (k8s/platform/observability/values.yaml:289); per-service rules in k8s/platform/observability/templates/alert-rules.yaml |
 | Sensitivity | personal financial |
-| Retention (live) | 14 d |
+| Retention (contract) | 14 d |
 | Rows | 857,153 |
 | Rows a day | 3,260,170,217 |
 | Size | 11 GiB |
@@ -1121,7 +1140,7 @@ Limitations: Three days and 5GiB at most, whichever binds first; no backup.
 | Loss signal | signal: vt_rows_dropped_total on the store's own /metrics, which VictoriaMetrics does not scrape, alert: none |
 | Alerts | none on the store |
 | Sensitivity | operational |
-| Retention (live) | 3 d |
+| Retention (contract) | 3 d |
 | Rows | - |
 | Rows a day | 626,514 |
 | Size | 241 MiB |
@@ -1156,7 +1175,7 @@ Limitations: One replica, one-replica Longhorn volume, Recreate strategy; no bac
 | Loss signal | signal: none for the content; longhorn_volume_robustness for the volume, alert: LonghornVolumeFaulted, LonghornVolumeDegraded, for the volume only |
 | Alerts | LonghornVolumeFaulted, LonghornVolumeDegraded |
 | Sensitivity | operational |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
 | Rows | - |
 | Rows a day | - |
 | Size | 526 MiB |
@@ -1188,7 +1207,7 @@ Limitations: Lost quorum seals the cluster's secret delivery; auto-unseal is a s
 | Loss signal | signal: none for the raft data; the snapshot job's last success, alert: BackupsUnhealthy, for the snapshot job only |
 | Alerts | BackupsUnhealthy (alert-rules.yaml:380) |
 | Sensitivity | secret |
-| Retention (live) | unlimited |
+| Retention (contract) | unlimited |
 | Rows | - |
 | Rows a day | - |
 | Size | - |
@@ -1220,7 +1239,7 @@ Limitations: The S3 limit is one count shared by all three servers and by name p
 | Loss signal | signal: k3s_etcd_snapshot_save_s3_duration_seconds_count, the S3 upload count, alert: BackupsUnhealthy (alert-rules.yaml) |
 | Alerts | BackupsUnhealthy (alert-rules.yaml:380) |
 | Sensitivity | secret |
-| Retention (live) | 7 d |
+| Retention (contract) | 7 d |
 | Rows | 92 |
 | Rows a day | - |
 | Size | 4.3 GiB |
@@ -1252,7 +1271,7 @@ Limitations: rclone copy never deletes, so B2 holds what MinIO later expired unt
 | Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="offsite-copy"}, alert: BackupsUnhealthy; CronJobFailed for a failed run |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380); CronJobFailed (alert-rules.yaml:517) |
 | Sensitivity | secret |
-| Retention (live) | 30 d |
+| Retention (contract) | 30 d |
 | Rows | - |
 | Rows a day | - |
 | Size | - |
@@ -1283,7 +1302,7 @@ Limitations: The snapshot is encrypted only by OpenBao's own seal; the MinIO use
 | Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="openbao-snapshot"}, alert: BackupsUnhealthy; CronJobFailed for a failed run |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380); CronJobFailed (alert-rules.yaml:517) |
 | Sensitivity | secret |
-| Retention (live) | 14 d |
+| Retention (contract) | 14 d |
 | Rows | - |
 | Rows a day | - |
 | Size | - |
@@ -1314,7 +1333,7 @@ Limitations: Single MinIO host (fw1); WAL not reaching MinIO accumulates in pg_w
 | Loss signal | signal: cnpg_collector_last_available_backup_timestamp, cnpg_collector_pg_wal_archive_status, alert: BackupsUnhealthy |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380) |
 | Sensitivity | personal financial |
-| Retention (live) | 14 d |
+| Retention (contract) | 14 d |
 | Rows | 16 |
 | Rows a day | - |
 | Size | - |

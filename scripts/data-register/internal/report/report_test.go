@@ -29,7 +29,7 @@ func TestRenderLists(t *testing.T) {
 		},
 		Measured: &measure.Measured{CollectedAt: "2026-12-05T12:00:00Z",
 			Datasets: map[string]*measure.Dataset{"b": {AtLimit: true, DaysToLimit: f(0), Limit: "stream max_bytes"}},
-			Jobs:     []measure.Job{{Proc: "policy_compression", Hypertable: "public.quotes"}}},
+			Jobs:     []measure.Job{{Proc: "policy_compression", Hypertable: "public.quotes", Config: `{"compress_after":"7 days"}`}}},
 		Declared: []Declared{
 			{Table: "public.quotes", Policy: "retention", Interval: "30 days", File: "init.sql"},
 			{Table: "public.quotes", Policy: "compression", Interval: "7 days", File: "init.sql"},
@@ -74,5 +74,18 @@ func TestRenderLists(t *testing.T) {
 func TestCellEscapesPipes(t *testing.T) {
 	if got := cell("a | b\n c"); got != `a \| b c` {
 		t.Fatalf("cell = %q", got)
+	}
+}
+
+func TestDriftComparesIntervals(t *testing.T) {
+	jobs := []measure.Job{{Proc: "policy_retention", Hypertable: "public.orders", Config: `{"drop_after":"1 day"}`},
+		{Proc: "policy_retention", Hypertable: "public.quotes", Config: `{"drop_after":"30 days"}`}}
+	got := Drift([]Declared{{Table: "public.orders", Policy: "retention", Interval: "1 year", File: "f.sql"},
+		{Table: "public.quotes", Policy: "retention", Interval: "30 days", File: "f.sql"}}, jobs)
+	if len(got) != 1 || !strings.Contains(got[0], "public.orders") || !strings.Contains(got[0], "live job has 1 day") {
+		t.Fatalf("drift %v", got)
+	}
+	if !sameInterval("1 y", "1 year") || !sameInterval("90 d", "90 days") || sameInterval("1 y", "1 day") || sameInterval("x", "x") {
+		t.Fatal("sameInterval")
 	}
 }

@@ -4,9 +4,11 @@
 package report
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
@@ -57,7 +59,7 @@ func Render(in Input) string {
 
 	// ---- summary table
 	w("## All datasets\n\n")
-	w("| Dataset | Store | Replaceability | Rows | Rows/day | Size | Bytes/day | Retention | Limit used | Days to limit | Readers | Loss signal |\n")
+	w("| Dataset | Store | Replaceability | Rows | Rows/day | Size | Bytes/day | Retention (contract) | Limit used | Days to limit | Readers | Loss signal |\n")
 	w("|---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|\n")
 	for _, c := range cs {
 		d := ds(c.ID)
@@ -134,8 +136,9 @@ func Render(in Input) string {
 
 	// ---- drift
 	w("## Declared policy not live\n\n")
-	w("Retention and compression the repository's SQL declares, against the live TimescaleDB jobs.\n\n")
-	drift := Drift(in.Declared, m.Jobs)
+	w("Retention and compression the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs and their intervals.\n\n")
+	drift := append(Drift(in.Declared, m.Jobs), ContractDrift(in.Contracts, m.Jobs)...)
+	sort.Strings(drift)
 	if len(m.Jobs) == 0 {
 		w("Not compared: no jobs in `measured.json`.\n")
 	} else if len(drift) == 0 {
@@ -191,7 +194,10 @@ func Render(in Input) string {
 			}
 			w("| %s | %s |\n", labelName(l), cell(label(c, l)))
 		}
-		w("| Retention (live) | %s |\n", cell(c.Retention()))
+		w("| Retention (contract) | %s |\n", cell(c.Retention()))
+		if ms := c.Measure(); ms.Kind == "hypertable" || ms.Kind == "table" {
+			w("| Retention (live job) | %s |\n", cell(liveRetention(m.Jobs, ms.Target)))
+		}
 		w("| Rows | %s |\n", count(d.Rows))
 		w("| Rows a day | %s |\n", countF(d.RowsPerDay))
 		w("| Size | %s |\n", bytesP(d.Bytes))
@@ -285,12 +291,103 @@ func Drift(declared []Declared, jobs []measure.Job) []string {
 	}
 	var out []string
 	for _, d := range declared {
-		if _, ok := live[d.Table+"|"+d.Policy]; !ok {
+		cfg, ok := live[d.Table+"|"+d.Policy]
+		if !ok {
 			out = append(out, fmt.Sprintf("%s: %s %s declared in `%s`, no live job", d.Table, d.Policy, d.Interval, d.File))
+			continue
+		}
+		key := "drop_after"
+		if d.Policy == "compression" {
+			key = "compress_after"
+		}
+		got := setting(cfg, key)
+		if !sameInterval(d.Interval, got) {
+			out = append(out, fmt.Sprintf("%s: %s %s declared in `%s`, live job has %s", d.Table, d.Policy, d.Interval, d.File, orUnknown(got)))
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ContractDrift compares the retention each TimescaleDB contract states with
+// the live retention job on its table.
+func ContractDrift(cs []*contract.Contract, jobs []measure.Job) []string {
+	var out []string
+	for _, c := range cs {
+		ms := c.Measure()
+		if ms.Kind != "hypertable" && ms.Kind != "table" {
+			continue
+		}
+		stated := c.Retention()
+		got, hasJob := "", false
+		for _, j := range jobs {
+			if j.Proc == "policy_retention" && j.Hypertable == ms.Target {
+				got, hasJob = setting(j.Config, "drop_after"), true
+			}
+		}
+		switch {
+		case stated == "" || contract.IsUnknown(stated):
+		case stated == "unlimited":
+			if hasJob {
+				out = append(out, fmt.Sprintf("%s: contract states unlimited retention, live job drops after %s", ms.Target, orUnknown(got)))
+			}
+		case !hasJob:
+			out = append(out, fmt.Sprintf("%s: contract states retention %s, no live job", ms.Target, stated))
+		case !sameInterval(stated, got):
+			out = append(out, fmt.Sprintf("%s: contract states retention %s, live job drops after %s", ms.Target, stated, orUnknown(got)))
+		}
+	}
+	return out
+}
+
+func liveRetention(jobs []measure.Job, target string) string {
+	for _, j := range jobs {
+		if j.Proc == "policy_retention" && j.Hypertable == target {
+			return "drop after " + orUnknown(setting(j.Config, "drop_after"))
+		}
+	}
+	return "no retention job"
+}
+
+func setting(cfg, key string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(cfg), &m) != nil {
+		return ""
+	}
+	if s, ok := m[key].(string); ok {
+		return s
+	}
+	return ""
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
+}
+
+// sameInterval compares two intervals such as "30 days", "1 month", "1 y"
+// or "90 d"; either one unreadable counts as different.
+func sameInterval(a, b string) bool {
+	x, ok1 := hours(a)
+	y, ok2 := hours(b)
+	return ok1 && ok2 && x == y
+}
+
+func hours(s string) (float64, bool) {
+	f := strings.Fields(strings.ToLower(strings.TrimSpace(s)))
+	if len(f) != 2 {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(f[0], 64)
+	if err != nil {
+		return 0, false
+	}
+	unit := map[string]float64{"h": 1, "hour": 1, "hours": 1, "d": 24, "day": 24, "days": 24, "w": 168, "week": 168, "weeks": 168,
+		"mon": 720, "month": 720, "months": 720, "y": 8760, "year": 8760, "years": 8760}
+	u, ok := unit[f[1]]
+	return n * u, ok
 }
 
 func list(b *strings.Builder, cs []*contract.Contract, pick func(*contract.Contract) (bool, string)) {
