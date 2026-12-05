@@ -404,6 +404,22 @@ spec:
             summary: "go-event-feed poller {{ "{{" }} $labels.poller {{ "}}" }} has not completed a sweep in 3 intervals"
             description: "The poller's last successful sweep (one with at least one 2xx response) is more than 3 poll intervals old. The pod may be running but recording nothing: check go-event-feed logs and eventfeed_requests_total by code (401/403 = bad Finnhub key, 429 = rate limit)."
 
+        # market-data phase 21: insider-trade lines of one filing shared an
+        # id, and 3,481 versions were skipped as stale with no alert. The
+        # store now counts that case apart (skipped{reason="same_received_at"})
+        # and sets the time of the last one. Reading the time, not the
+        # counter's increase, needs no baseline sample, so a burst before a
+        # new pod's first scrape, a container restart and a scrape gap neither
+        # hide a collision nor raise an old one again; max_over_time keeps a
+        # collision of a process that restarted within the hour.
+        - alert: EventsKeyCollision
+          expr: max by (namespace) (max_over_time(marketstore_event_last_collision_timestamp_seconds[1h])) > time() - 3600
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-market-store skipped events that one poll published under one key"
+            description: "In the last hour the events consumer received content different from a stored row with the same received_at for the same (source, source_event_id): one go-event-feed poll gave two items one id, and only the first was stored. The go-market-store log line 'skipping events message' with reason same_received_at names the first key; go-event-feed's id for that event type does not tell its items apart. Read the items still in stream EVENTS before they age out (7 days)."
+
 
     # ── NATS consumers (alert-triage phase-19) ───────────────────────
     # On 2026-11-16 a partition of tpi1 left go-market-store and go-notify
