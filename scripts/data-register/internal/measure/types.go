@@ -77,6 +77,9 @@ type Job struct {
 	LastSuccess   string `json:"lastSuccess,omitempty"`
 	LastStatus    string `json:"lastStatus,omitempty"`
 	TotalFailures int64  `json:"totalFailures"`
+	// Paused says why a job will not run: "not scheduled" or "next start
+	// infinity"; empty for a job that runs.
+	Paused string `json:"paused,omitempty"`
 }
 
 type Volume struct {

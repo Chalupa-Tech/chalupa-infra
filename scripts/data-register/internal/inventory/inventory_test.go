@@ -29,11 +29,15 @@ SELECT * INTO public.select_into FROM quotes;
 SELECT * INTO TEMP scratch2 FROM quotes;
 WITH s AS (SELECT 1) INSERT INTO quotes SELECT * FROM s;
 CREATE FUNCTION g() RETURNS int AS $$ DECLARE v int; BEGIN SELECT 1 INTO v; RETURN v; END $$ LANGUAGE plpgsql;
+ALTER TABLE public.movers RENAME TO mover_snapshots;
+ALTER TABLE IF EXISTS quotes SET SCHEMA archive;
+ALTER TABLE quotes RENAME COLUMN x TO y;
 `
 	got := CreatedRelations(sql)
 	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations",
 		"public.staging", "public.Quotes", `Odd".Name`, "public.quotesé", "public.a--b", "public.after_string",
-		"public.after_dollar", "public.after_body", "public.quoteś", "public.select_into"}
+		"public.after_dollar", "public.after_body", "public.quoteś", "public.select_into",
+		"public.mover_snapshots", "archive.quotes"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -54,6 +58,7 @@ func TestStreamsAndPolicies(t *testing.T) {
 	put("k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml", `
     SELECT add_retention_policy('quotes', INTERVAL '30 days', if_not_exists => TRUE);
     SELECT add_compression_policy('quotes', INTERVAL '7 days');
+    SELECT add_retention_policy('events', INTERVAL '7 days');
     -- SELECT add_retention_policy('candles', INTERVAL '1 day');
 `)
 	s, err := Streams(root)
@@ -67,7 +72,20 @@ func TestStreamsAndPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p) != 2 || p[0].Table != "public.quotes" || p[0].Kind != "retention" || p[0].Interval != "30 days" || p[1].Kind != "compression" {
+	if len(p) != 3 || p[1].Table != "public.quotes" || p[1].Kind != "retention" || p[1].Interval != "30 days" || p[2].Kind != "compression" {
 		t.Fatalf("policies %+v", p)
+	}
+	// A later migration replaces one and removes another.
+	put("k8s/apps/schwab/timescaledb/migrations/001_x.sql", `
+SELECT remove_compression_policy('quotes');
+SELECT add_compression_policy('quotes', INTERVAL '3 days');
+SELECT remove_retention_policy('events', if_exists => true);
+`)
+	p, err = Policies(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p) != 2 || p[1].Kind != "compression" || p[1].Interval != "3 days" || p[0].Kind != "retention" || p[0].Table != "public.quotes" {
+		t.Fatalf("policies after migration %+v", p)
 	}
 }

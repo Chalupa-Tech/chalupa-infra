@@ -102,16 +102,22 @@ func TestIncompleteInventoryNotWritten(t *testing.T) {
 }
 
 func TestCustomJobConfigDropped(t *testing.T) {
-	jobs := "1\x1fpolicy_retention\x1fpublic.t\x1f1 day\x1f{\"drop_after\": \"90 days\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\n" +
-		"2\x1fmy_job\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\n" +
-		"3\x1fpolicy_retention\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\n" +
-		"4\x1fpolicy_retention\x1f\x1f1 day\x1f{\"drop_after\": \"1 day\", \"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\n"
+	jobs := "1\x1fpolicy_retention\x1fpublic.t\x1f1 day\x1f{\"drop_after\": \"90 days\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\x1ft\x1ff\n" +
+		"2\x1fmy_job\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\x1ft\x1ff\n" +
+		"3\x1fpolicy_retention\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\x1ft\x1ff\n" +
+		"4\x1fpolicy_retention\x1f\x1f1 day\x1f{\"drop_after\": \"1 day\", \"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\x1ft\x1ff\n" +
+		"5\x1fpolicy_retention\x1fpublic.t\x1f1 day\x1f{\"drop_after\": \"1 day\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\x1ff\x1ff\n" +
+		"6\x1fpolicy_retention\x1fpublic.t\x1f1 day\x1f{\"drop_after\": \"1 day\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\x1ft\x1ft\n"
 	f := &fake{restarts: []int64{5}, answers: []answer{{"timescaledb_information.jobs j", jobs}}}
 	m, err := collector(f).Collect()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Jobs) != 4 || m.Jobs[0].Config == "" || m.Jobs[1].Config != "" || m.Jobs[2].Config != "" ||
+	if m.Jobs[4].Paused != "not scheduled" || m.Jobs[5].Paused != "next start infinity" || m.Jobs[0].Paused != "" ||
+		!strings.HasPrefix(jobText(m.Jobs[4]), "PAUSED") {
+		t.Fatalf("paused %+v", m.Jobs)
+	}
+	if len(m.Jobs) != 6 || m.Jobs[0].Config == "" || m.Jobs[1].Config != "" || m.Jobs[2].Config != "" ||
 		m.Jobs[3].Config != `{"drop_after":"1 day"}` {
 		t.Fatalf("jobs %+v", m.Jobs)
 	}
@@ -279,5 +285,23 @@ func TestHumanAndQuantity(t *testing.T) {
 		if got := quantity(in); got != want {
 			t.Errorf("quantity(%q) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+func TestK8sName(t *testing.T) {
+	for in, want := range map[string]string{"schwab-ddowell": "schwab-ddowell", "": "(none)", "acct=12345678 token": "(other)", "Upper": "(other)"} {
+		if got := k8sName(in); got != want {
+			t.Errorf("k8sName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestStoreVolumeFraction(t *testing.T) {
+	c := collector(&fake{restarts: []int64{5}})
+	c.vols = map[string]*Volume{"ns/v": {Namespace: "ns", Name: "v", Used: ptr(int64(10)), Capacity: 100}}
+	d := &Dataset{Bytes: ptr(int64(50))}
+	c.storeVolume(d, "ns/v")
+	if *d.Bytes != 50 || d.UsedFraction == nil || *d.UsedFraction != 0.1 {
+		t.Fatalf("bytes %v fraction %v", *d.Bytes, d.UsedFraction)
 	}
 }

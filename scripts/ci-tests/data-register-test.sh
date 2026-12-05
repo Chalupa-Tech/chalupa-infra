@@ -34,7 +34,7 @@ fi
 grep -q "no contract: table or view public.uncovered_probe" <<<"$out" || fail "check did not name the table: $out"
 rm "$probe"
 
-for ddl in 'CREATE UNLOGGED TABLE public.unlogged_probe (x int);' 'CREATE TABLE public."Quotes" (x int);' 'SELECT 1 AS x INTO public.select_into_probe;'; do
+for ddl in 'CREATE UNLOGGED TABLE public.unlogged_probe (x int);' 'CREATE TABLE public."Quotes" (x int);' 'SELECT 1 AS x INTO public.select_into_probe;' 'ALTER TABLE public.movers RENAME TO mover_snapshots;'; do
   echo "$ddl" >"$probe"
   if out="$("$work/data-register" -root "$copy" check 2>&1)"; then
     fail "check passed with an uncontracted table from: $ddl"

@@ -282,6 +282,9 @@ func Render(in Input) string {
 func Drift(declared []Declared, jobs []measure.Job) []string {
 	live := map[string]string{}
 	for _, j := range jobs {
+		if j.Paused != "" {
+			continue // a paused job applies no policy
+		}
 		switch j.Proc {
 		case "policy_retention":
 			live[j.Hypertable+"|retention"] = j.Config
@@ -321,7 +324,7 @@ func ContractDrift(cs []*contract.Contract, jobs []measure.Job) []string {
 		stated := c.Retention()
 		got, hasJob := "", false
 		for _, j := range jobs {
-			if j.Proc == "policy_retention" && j.Hypertable == ms.Target {
+			if j.Proc == "policy_retention" && j.Hypertable == ms.Target && j.Paused == "" {
 				got, hasJob = setting(j.Config, "drop_after"), true
 			}
 		}
@@ -343,6 +346,9 @@ func ContractDrift(cs []*contract.Contract, jobs []measure.Job) []string {
 func liveRetention(jobs []measure.Job, target string) string {
 	for _, j := range jobs {
 		if j.Proc == "policy_retention" && j.Hypertable == target {
+			if j.Paused != "" {
+				return "job paused (" + j.Paused + "): drops nothing"
+			}
 			return "drop after " + orUnknown(setting(j.Config, "drop_after"))
 		}
 	}

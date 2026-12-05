@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -531,15 +532,16 @@ order by 1`)
 	rows, err = c.psql(`
 select j.job_id, j.proc_name, coalesce(j.hypertable_schema || '.' || j.hypertable_name, ''), j.schedule_interval::text,
        coalesce(j.config::text, ''), coalesce(to_char(s.last_successful_finish at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
-       coalesce(s.last_run_status, ''), coalesce(s.total_failures, 0), j.proc_schema
+       coalesce(s.last_run_status, ''), coalesce(s.total_failures, 0), j.proc_schema,
+       j.scheduled, coalesce(s.next_start = 'infinity'::timestamptz, false)
 from timescaledb_information.jobs j left join timescaledb_information.job_stats s using (job_id)
 order by 1`)
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
-		if len(r) != 9 {
-			return fmt.Errorf("job row with %d fields, want 9", len(r))
+		if len(r) != 11 {
+			return fmt.Errorf("job row with %d fields, want 11", len(r))
 		}
 		cfg := ""
 		if builtinPolicy[r[1]] && r[8] == "_timescaledb_functions" {
@@ -548,7 +550,7 @@ order by 1`)
 			cfg = policySettings(r[4])
 		}
 		c.m.Jobs = append(c.m.Jobs, Job{ID: int(atoi(r[0])), Proc: r[1], Hypertable: r[2], Schedule: r[3],
-			Config: cfg, LastSuccess: r[5], LastStatus: r[6], TotalFailures: atoi(r[7])})
+			Config: cfg, LastSuccess: r[5], LastStatus: r[6], TotalFailures: atoi(r[7]), Paused: paused(r[9], r[10])})
 	}
 
 	c.matByCA = map[string]string{}
@@ -736,8 +738,21 @@ func policySettings(raw string) string {
 var builtinPolicy = map[string]bool{"policy_retention": true, "policy_compression": true,
 	"policy_refresh_continuous_aggregate": true, "policy_job_stat_history_retention": true}
 
+func paused(scheduled, never string) string {
+	switch {
+	case scheduled != "t":
+		return "not scheduled"
+	case never == "t":
+		return "next start infinity"
+	}
+	return ""
+}
+
 func jobText(j Job) string {
 	s := fmt.Sprintf("%s every %s", j.Proc, j.Schedule)
+	if j.Paused != "" {
+		s = "PAUSED (" + j.Paused + ") " + s
+	}
 	if j.Config != "" && j.Proc != "policy_refresh_continuous_aggregate" {
 		s += " " + j.Config
 	}
@@ -1024,6 +1039,12 @@ func (c *Collector) storeVolume(d *Dataset, key string) {
 		own := d.Bytes
 		c.addVolume(d, v)
 		d.Bytes = own
+		// The store's own size is not added to the volume's: the fraction
+		// is the volume's alone.
+		d.UsedFraction = nil
+		if v.Used != nil && v.Capacity > 0 {
+			d.UsedFraction = fptr(float64(*v.Used) / float64(v.Capacity))
+		}
 	}
 }
 
@@ -1095,7 +1116,9 @@ func (c *Collector) vlDataset(d *Dataset) error {
 		d.Details = append(d.Details, "retentionPeriod flag "+f[0].Labels["value"])
 	}
 	c.storeVolume(d, "observability/server-volume-victoria-logs-victoria-logs-single-server-0")
-	q := `_time:1d | stats by (_stream) count() rows | sort by (rows desc) | limit 10`
+	// Grouped by workload, not by the raw stream: a producer can put
+	// anything in a stream label, and this text is committed.
+	q := `_time:1d | stats by (namespace, container) count() rows | sort by (rows desc) | limit 10`
 	out, err := c.raw(c.Cfg.VLBase + "/select/logsql/query?query=" + url.QueryEscape(q))
 	if err != nil {
 		return err
@@ -1103,12 +1126,26 @@ func (c *Collector) vlDataset(d *Dataset) error {
 	var top []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		var r map[string]string
-		if json.Unmarshal([]byte(line), &r) == nil && r["_stream"] != "" {
-			top = append(top, fmt.Sprintf("%s %s", r["_stream"], r["rows"]))
+		if json.Unmarshal([]byte(line), &r) == nil {
+			top = append(top, fmt.Sprintf("%s/%s %s", k8sName(r["namespace"]), k8sName(r["container"]), r["rows"]))
 		}
 	}
 	d.Details = append(d.Details, "most lines in the last day by stream: "+strings.Join(top, "; "))
 	return nil
+}
+
+var k8sNameRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,61}[a-z0-9])?$`)
+
+// k8sName passes a Kubernetes object name through and replaces anything
+// else, so an arbitrary label value is never written to a committed file.
+func k8sName(s string) string {
+	if k8sNameRE.MatchString(s) {
+		return s
+	}
+	if s == "" {
+		return "(none)"
+	}
+	return "(other)"
 }
 
 func (c *Collector) vtDataset(d *Dataset) error {

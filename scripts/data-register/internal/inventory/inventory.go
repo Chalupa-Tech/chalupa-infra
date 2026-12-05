@@ -32,6 +32,7 @@ var (
 	createRel  = regexp.MustCompile(`(?i)\bcreate\s+(?:or\s+replace\s+)?(?:unlogged\s+)?(?:materialized\s+|recursive\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
 	identPart  = regexp.MustCompile(ident)
 	selectInto = regexp.MustCompile(`(?is)\bselect\b([^;]*?)\binto\s+((?:temporary|temp)\s+)?(?:unlogged\s+)?(?:table\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
+	renameRel  = regexp.MustCompile(`(?i)\balter\s+(?:table|view|materialized\s+view)\s+(?:if\s+exists\s+)?(?:only\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)\s+(rename\s+to|set\s+schema)\s+(` + ident + `)`)
 	streamName = regexp.MustCompile(`stream_name="([A-Za-z0-9_-]+)"`)
 )
 
@@ -75,6 +76,21 @@ func CreatedRelations(sql string) []string {
 			continue
 		}
 		names = append(names, m[3])
+	}
+	// A rename or a schema move makes a new name to cover; the old name's
+	// contract then fails collect, which no longer finds it.
+	for _, m := range renameRel.FindAllStringSubmatch(StripComments(sql), -1) {
+		src := identPart.FindAllString(m[1], -1)
+		schema, name := "public", src[len(src)-1]
+		if len(src) == 2 {
+			schema = src[0]
+		}
+		if strings.HasPrefix(strings.ToLower(m[2]), "rename") {
+			name = m[3]
+		} else {
+			schema = m[3]
+		}
+		names = append(names, schema+"."+name)
 	}
 	var out []string
 	for _, n := range names {
@@ -240,14 +256,20 @@ type Policy struct {
 	File     string
 }
 
-var addPolicy = regexp.MustCompile(`(?i)add_(retention|compression)_policy\(\s*'([^']+)'\s*,\s*(?:interval\s*)?'([^']+)'`)
+var policyCall = regexp.MustCompile(`(?i)\b(add|remove)_(retention|compression)_policy\(\s*'([^']+)'(?:\s*(?:,\s*(?:interval\s*)?'([^']+)')?)`)
 
 // Policies returns the retention and compression policies the SQL sources
 // declare with a literal table name and interval.
+// PolicyOrder is the order the database applies SQLSources in: the init
+// SQL, then the migration runner, then each migration by name.
+var PolicyOrder = []string{SQLSources[1], SQLSources[2], SQLSources[0]}
+
+// Policies replays add_ and remove_ policy calls in deployment order; the
+// last word on a table and kind stands. A call whose arguments are not
+// literals is not seen.
 func Policies(root string) ([]Policy, error) {
-	var out []Policy
-	seen := map[string]bool{}
-	for _, pat := range SQLSources {
+	cur := map[string]Policy{}
+	for _, pat := range PolicyOrder {
 		files, err := filepath.Glob(filepath.Join(root, pat))
 		if err != nil {
 			return nil, err
@@ -260,19 +282,32 @@ func Policies(root string) ([]Policy, error) {
 			}
 			rel, _ := filepath.Rel(root, f)
 			sql := StripComments(string(b))
-			for _, m := range addPolicy.FindAllStringSubmatch(sql, -1) {
-				t := strings.ToLower(m[2])
+			for _, m := range policyCall.FindAllStringSubmatch(sql, -1) {
+				t := strings.ToLower(m[3])
 				if !strings.Contains(t, ".") {
 					t = "public." + t
 				}
-				k := t + "|" + strings.ToLower(m[1])
-				if seen[k] {
+				k := t + "|" + strings.ToLower(m[2])
+				if strings.EqualFold(m[1], "remove") {
+					delete(cur, k)
 					continue
 				}
-				seen[k] = true
-				out = append(out, Policy{Table: t, Kind: strings.ToLower(m[1]), Interval: m[3], File: rel})
+				if m[4] == "" {
+					continue
+				}
+				cur[k] = Policy{Table: t, Kind: strings.ToLower(m[2]), Interval: m[4], File: rel}
 			}
 		}
 	}
+	out := make([]Policy, 0, len(cur))
+	for _, p := range cur {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Table != out[j].Table {
+			return out[i].Table < out[j].Table
+		}
+		return out[i].Kind > out[j].Kind
+	})
 	return out, nil
 }
