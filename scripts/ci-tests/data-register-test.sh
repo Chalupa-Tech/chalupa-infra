@@ -44,6 +44,13 @@ rm "$probe"
 
 (cd "$copy" && "$work/data-register" -root . check >/dev/null) || fail "check differs between a relative and an absolute root"
 
+cp "$copy/data-contracts/measured.json" "$work/measured.json"
+echo '{}' >"$copy/data-contracts/measured.json"
+if "$work/data-register" -root "$copy" check >/dev/null 2>&1; then
+  fail "check passed with an empty measured.json"
+fi
+cp "$work/measured.json" "$copy/data-contracts/measured.json"
+
 rm "$copy/data-contracts/nats/events.yaml"
 if out="$("$work/data-register" -root "$copy" check 2>&1)"; then
   fail "check passed with stream EVENTS uncovered"

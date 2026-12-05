@@ -26,12 +26,10 @@ var AlertRuleSources = []string{
 }
 
 var (
-	lineComment  = regexp.MustCompile(`--[^\n]*`)
-	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	ident        = `(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`
-	createRel    = regexp.MustCompile(`(?i)\bcreate\s+(?:or\s+replace\s+)?(?:unlogged\s+)?(?:materialized\s+|recursive\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
-	identPart    = regexp.MustCompile(ident)
-	streamName   = regexp.MustCompile(`stream_name="([A-Za-z0-9_-]+)"`)
+	ident      = `(?:"(?:[^"]|"")+"|[\pL_][\pL\pN_$]*)`
+	createRel  = regexp.MustCompile(`(?i)\bcreate\s+(?:or\s+replace\s+)?(?:unlogged\s+)?(?:materialized\s+|recursive\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
+	identPart  = regexp.MustCompile(ident)
+	streamName = regexp.MustCompile(`stream_name="([A-Za-z0-9_-]+)"`)
 )
 
 // Relations returns schema.name -> the first file that creates it.
@@ -62,8 +60,7 @@ func Relations(root string) (map[string]string, error) {
 // CreatedRelations parses CREATE TABLE / VIEW / MATERIALIZED VIEW names
 // from SQL text, comments removed, as lower-case schema.name.
 func CreatedRelations(sql string) []string {
-	sql = blockComment.ReplaceAllString(sql, "")
-	sql = lineComment.ReplaceAllString(sql, "")
+	sql = StripComments(sql)
 	var out []string
 	for _, m := range createRel.FindAllStringSubmatch(sql, -1) {
 		parts := identPart.FindAllString(m[1], -1)
@@ -78,13 +75,68 @@ func CreatedRelations(sql string) []string {
 	return out
 }
 
-// normIdent applies PostgreSQL's rule: an unquoted name folds to lower
-// case, a quoted one keeps its case.
+// normIdent applies PostgreSQL's rule: an unquoted name folds ASCII
+// letters to lower case, a quoted one keeps its case.
 func normIdent(p string) string {
 	if strings.HasPrefix(p, `"`) {
 		return strings.ReplaceAll(p[1:len(p)-1], `""`, `"`)
 	}
-	return strings.ToLower(p)
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, p)
+}
+
+// StripComments removes -- and /* */ comments (nested, as PostgreSQL
+// allows) that are outside quoted identifiers and string literals.
+func StripComments(sql string) string {
+	var b strings.Builder
+	rs := []rune(sql)
+	for i := 0; i < len(rs); i++ {
+		switch {
+		case rs[i] == '\'' || rs[i] == '"':
+			q := rs[i]
+			b.WriteRune(q)
+			for i++; i < len(rs); i++ {
+				b.WriteRune(rs[i])
+				if rs[i] == q {
+					if i+1 < len(rs) && rs[i+1] == q { // doubled quote
+						i++
+						b.WriteRune(rs[i])
+						continue
+					}
+					break
+				}
+			}
+		case rs[i] == '-' && i+1 < len(rs) && rs[i+1] == '-':
+			for i < len(rs) && rs[i] != '\n' {
+				i++
+			}
+			if i < len(rs) {
+				b.WriteRune('\n')
+			}
+		case rs[i] == '/' && i+1 < len(rs) && rs[i+1] == '*':
+			depth := 0
+			for ; i < len(rs); i++ {
+				if rs[i] == '/' && i+1 < len(rs) && rs[i+1] == '*' {
+					depth++
+					i++
+				} else if rs[i] == '*' && i+1 < len(rs) && rs[i+1] == '/' {
+					depth--
+					i++
+					if depth == 0 {
+						break
+					}
+				}
+			}
+			b.WriteRune(' ')
+		default:
+			b.WriteRune(rs[i])
+		}
+	}
+	return b.String()
 }
 
 // Streams returns stream name -> the first rule file naming it.
@@ -131,7 +183,7 @@ func Policies(root string) ([]Policy, error) {
 				return nil, err
 			}
 			rel, _ := filepath.Rel(root, f)
-			sql := lineComment.ReplaceAllString(blockComment.ReplaceAllString(string(b), ""), "")
+			sql := StripComments(string(b))
 			for _, m := range addPolicy.FindAllStringSubmatch(sql, -1) {
 				t := strings.ToLower(m[2])
 				if !strings.Contains(t, ".") {

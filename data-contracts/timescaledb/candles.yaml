@@ -63,7 +63,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: candle_backfill_gaps views list quote bars with no Schwab bar (dashboard panel only), timeliness: unknown, uniqueness: unique index idx_candles_unique on (time, symbol, frequency, source), validity: NOT NULL on time symbol frequency only; candle_source_variance views compare quote and Schwab bars (dashboard panel only) }
+    value: { completeness: "candle_backfill_gaps views list quote bars with no Schwab bar (dashboard panel only)", timeliness: unknown, uniqueness: "unique index idx_candles_unique on (time, symbol, frequency, source)", validity: "NOT NULL on time symbol frequency only; candle_source_variance views compare quote and Schwab bars (dashboard panel only)" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with WAL archiving; the offsite-copy CronJob copies the buckets to Backblaze B2 (k8s/apps/schwab/timescaledb/templates/scheduled-backup.yaml)
   - property: lossSignal

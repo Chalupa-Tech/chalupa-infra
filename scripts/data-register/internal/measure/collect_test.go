@@ -38,7 +38,7 @@ func (f *fake) Kubectl(args ...string) ([]byte, error) {
 	}
 	if strings.Contains(j, " exec ") {
 		if strings.Contains(j, "pg_class") {
-			return []byte("public.t\x1ftable\x1f8192\x1f1\n"), nil
+			return []byte("public.t\x1ftable\x1f8192\x1f1\x1ff\npublic.ledger\x1ftable\x1f8192\x1f0\x1ft\n"), nil
 		}
 		return []byte(""), nil
 	}
@@ -99,15 +99,64 @@ func TestIncompleteInventoryNotWritten(t *testing.T) {
 }
 
 func TestCustomJobConfigDropped(t *testing.T) {
-	jobs := "1\x1fpolicy_retention\x1fpublic.t\x1f1 day\x1f{\"drop_after\": \"90 days\"}\x1f\x1fSuccess\x1f0\n" +
-		"2\x1fmy_job\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\n"
+	jobs := "1\x1fpolicy_retention\x1fpublic.t\x1f1 day\x1f{\"drop_after\": \"90 days\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\n" +
+		"2\x1fmy_job\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\n" +
+		"3\x1fpolicy_retention\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\n"
 	f := &fake{restarts: []int64{5}, answers: []answer{{"timescaledb_information.jobs j", jobs}}}
 	m, err := collector(f).Collect()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Jobs) != 2 || m.Jobs[0].Config == "" || m.Jobs[1].Config != "" {
+	if len(m.Jobs) != 3 || m.Jobs[0].Config == "" || m.Jobs[1].Config != "" || m.Jobs[2].Config != "" {
 		t.Fatalf("jobs %+v", m.Jobs)
+	}
+}
+
+func tableContract(name string) *contract.Contract {
+	return &contract.Contract{ID: "tsdb." + name, Schema: []contract.Object{{Name: name, PhysicalName: name}},
+		Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": "table", "target": name, "timeColumn": "time"}}}}
+}
+
+func TestRowSecurityNotAZero(t *testing.T) {
+	f := &fake{restarts: []int64{5}}
+	m, err := collector(f, tableContract("public.ledger")).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.Datasets["tsdb.public.ledger"]
+	if d.Rows != nil || d.RowsPerDay != nil || !strings.Contains(strings.Join(d.Details, "|"), "row-level security") {
+		t.Fatalf("row-level security table measured as %+v", d)
+	}
+}
+
+func TestViewNeverSelectedFrom(t *testing.T) {
+	f := &fake{restarts: []int64{5}, answers: []answer{{"pg_class", "public.v\x1fview\x1f0\x1f\x1ff\n"}}}
+	m, err := collector(f, tableContract("public.v")).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Datasets["tsdb.public.v"].Errors) == 0 {
+		t.Fatal("a view under a table contract was measured")
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "from public.v") || strings.Contains(c, `from "public"."v"`) {
+			t.Fatalf("selected from a view: %s", c)
+		}
+	}
+}
+
+func TestMissingContractedNotWritten(t *testing.T) {
+	f := &fake{restarts: []int64{5}}
+	if _, err := collector(f, tableContract("public.gone"), streamContract("GONE")).Collect(); err == nil ||
+		!strings.Contains(err.Error(), "relation public.gone") || !strings.Contains(err.Error(), "stream GONE") {
+		t.Fatalf("want a refusal naming both, got %v", err)
+	}
+}
+
+func TestMalformedCatalogRowFails(t *testing.T) {
+	f := &fake{restarts: []int64{5}, answers: []answer{{"pg_class", "public.t\x1ftable\n"}}}
+	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "catalog row") {
+		t.Fatalf("want a malformed-row error, got %v", err)
 	}
 }
 

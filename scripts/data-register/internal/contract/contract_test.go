@@ -71,6 +71,7 @@ func TestValidateCatches(t *testing.T) {
 		"no time column":     {", timeColumn: time }", " }", "needs timeColumn"},
 		"comma split sla":    {"value: unlimited }", "value: unlimited, description: kept, never deleted }", "not an ODCS SLA key"},
 		"comma split label":  {"value: { event: time, receipt: none } }", "value: { event: time, receipt: none, or not } }", "has a space in it"},
+		"comma null key":     {"value: { event: time, receipt: none } }", "value: { event: time (a, b), receipt: none } }", `key "b)"`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

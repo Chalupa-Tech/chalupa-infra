@@ -120,6 +120,9 @@ func (c *Collector) Collect() (*Measured, error) {
 	if len(c.m.Relations) == 0 {
 		return nil, fmt.Errorf("database catalog: no relations; nothing written")
 	}
+	if missing := c.missingContracted(); len(missing) > 0 {
+		return nil, fmt.Errorf("contracted but not seen live: %s; nothing written (if it was removed on purpose, remove its contract first)", strings.Join(missing, ", "))
+	}
 	c.logf("volumes and nodes")
 	if err := c.collectVolumes(); err != nil {
 		c.warn("volumes: %v", err)
@@ -145,6 +148,36 @@ func (c *Collector) Collect() (*Measured, error) {
 		return nil, fmt.Errorf("STOP: database pod %s restart count rose from %d to %d during collection; nothing written", pod, before, after)
 	}
 	return c.m, nil
+}
+
+// missingContracted lists contracted streams and relations the live
+// inventory lacks, so a partial read cannot shrink the coverage baseline.
+func (c *Collector) missingContracted() []string {
+	streams, rels := map[string]bool{}, map[string]bool{}
+	for _, s := range c.m.Streams {
+		streams[s.Name] = true
+	}
+	for _, r := range c.m.Relations {
+		rels[r.Name] = true
+	}
+	var out []string
+	for _, k := range c.Contracts {
+		m := k.Measure()
+		switch m.Kind {
+		case "nats-stream":
+			if !streams[m.Target] {
+				out = append(out, "stream "+m.Target)
+			}
+		case "hypertable", "table", "cagg", "view":
+			for _, r := range k.Relations() {
+				if !rels[r] {
+					out = append(out, "relation "+r)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (c *Collector) dataset(d *Dataset, ms contract.Measure) {
@@ -454,7 +487,8 @@ select n.nspname || '.' || c.relname,
             when ca.mat is not null then public.hypertable_size(ca.mat)
             else pg_total_relation_size(c.oid) end,
        case when c.oid in (select oid from ht) then public.approximate_row_count(c.oid::regclass)
-            when c.relkind in ('r', 'p') then greatest(c.reltuples, 0)::bigint end
+            when c.relkind in ('r', 'p') then greatest(c.reltuples, 0)::bigint end,
+       c.relrowsecurity
 from pg_class c
 join pg_namespace n on n.oid = c.relnamespace
 left join ca on ca.view_schema = n.nspname and ca.view_name = c.relname
@@ -466,10 +500,10 @@ order by 1`)
 		return err
 	}
 	for _, r := range rows {
-		if len(r) != 4 {
-			continue
+		if len(r) != 5 {
+			return fmt.Errorf("catalog row with %d fields, want 5", len(r))
 		}
-		rel := Relation{Name: r[0], Kind: r[1], Bytes: atoi(r[2])}
+		rel := Relation{Name: r[0], Kind: r[1], Bytes: atoi(r[2]), RowSecurity: r[4] == "t"}
 		if r[3] != "" {
 			rel.Rows = ptr(atoi(r[3]))
 		}
@@ -479,20 +513,20 @@ order by 1`)
 	rows, err = c.psql(`
 select j.job_id, j.proc_name, coalesce(j.hypertable_schema || '.' || j.hypertable_name, ''), j.schedule_interval::text,
        coalesce(j.config::text, ''), coalesce(to_char(s.last_successful_finish at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
-       coalesce(s.last_run_status, ''), coalesce(s.total_failures, 0)
+       coalesce(s.last_run_status, ''), coalesce(s.total_failures, 0), j.proc_schema
 from timescaledb_information.jobs j left join timescaledb_information.job_stats s using (job_id)
 order by 1`)
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
-		if len(r) != 8 {
-			continue
+		if len(r) != 9 {
+			return fmt.Errorf("job row with %d fields, want 9", len(r))
 		}
 		cfg := ""
-		if strings.HasPrefix(r[1], "policy_") {
+		if builtinPolicy[r[1]] && r[8] == "_timescaledb_functions" {
 			// A custom job's config is free-form and could hold anything;
-			// only the policies' own settings are kept.
+			// only TimescaleDB's own policies keep theirs.
 			cfg = r[4]
 		}
 		c.m.Jobs = append(c.m.Jobs, Job{ID: int(atoi(r[0])), Proc: r[1], Hypertable: r[2], Schedule: r[3],
@@ -549,8 +583,21 @@ func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
 	if rel == nil {
 		return fmt.Errorf("%s not in the database catalog", ms.Target)
 	}
+	if rel.Kind != "table" && rel.Kind != "hypertable" {
+		// Only plain tables and hypertables are selected from: a view's
+		// query, or a policy on a row-secured table, could call code an
+		// application role wrote, and the exec'd session is a superuser's.
+		return fmt.Errorf("%s is a %s in the catalog, not a table: not selected from", ms.Target, rel.Kind)
+	}
 	d.Bytes, d.Rows = ptr(rel.Bytes), rel.Rows
 	d.Limit = "database volume (shared)"
+	if rel.RowSecurity {
+		// The read-only role cannot bypass row-level security: a count
+		// would be a false zero.
+		d.Rows = nil
+		d.Details = append(d.Details, "row-level security: rows and times not visible to the collector's read-only role")
+		return nil
+	}
 	if rel.Bytes < 64<<20 {
 		// Statistics are 0 on a table never analyzed; small ones are counted.
 		rows, err := c.psql("select count(*) from " + quoteIdent(ms.Target))
@@ -614,6 +661,9 @@ func (c *Collector) caggDataset(d *Dataset, ms contract.Measure) error {
 	}
 	return nil
 }
+
+var builtinPolicy = map[string]bool{"policy_retention": true, "policy_compression": true,
+	"policy_refresh_continuous_aggregate": true, "policy_job_stat_history_retention": true}
 
 func jobText(j Job) string {
 	s := fmt.Sprintf("%s every %s", j.Proc, j.Schedule)

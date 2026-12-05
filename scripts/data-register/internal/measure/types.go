@@ -63,6 +63,9 @@ type Relation struct {
 	Kind  string `json:"kind"` // hypertable, table, cagg, view, matview
 	Bytes int64  `json:"bytes"`
 	Rows  *int64 `json:"rows,omitempty"`
+	// RowSecurity: row-level security is on, so the collector's read-only
+	// role may see fewer rows than exist.
+	RowSecurity bool `json:"rowSecurity,omitempty"`
 }
 
 type Job struct {

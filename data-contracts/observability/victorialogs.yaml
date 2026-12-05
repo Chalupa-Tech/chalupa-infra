@@ -39,7 +39,7 @@ customProperties:
       - dashboards victorialogs-explorer.json and storage-logs.json (k8s/platform/observability/files)
       - Grafana MCP from Claude sessions
   - property: clock
-    value: { event: timestamp (_time_field, k8s/platform/vector/values.yaml:315), receipt: none }
+    value: { event: "timestamp (_time_field, k8s/platform/vector/values.yaml:315)", receipt: none }
   - property: policy
     value:
       retention: { declared: 14d (k8s/platform/victoria-logs/values.yaml:19 retentionPeriod), live: 14d }

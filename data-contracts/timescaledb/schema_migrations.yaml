@@ -21,7 +21,7 @@ schema:
     physicalName: migrations.schema_migrations
     physicalType: table
     properties:
-      - { name: name, physicalType: text, required: true, primaryKey: true, description: file name, NNN_snake_case.sql }
+      - { name: name, physicalType: text, required: true, primaryKey: true, description: "file name, NNN_snake_case.sql" }
       - { name: checksum, physicalType: text, required: true, description: sha256 of the file at apply time }
       - { name: applied_at, physicalType: timestamptz, required: true, description: default now() }
       - { name: baseline, physicalType: boolean, required: true, description: true when recorded without running because the objects already existed }

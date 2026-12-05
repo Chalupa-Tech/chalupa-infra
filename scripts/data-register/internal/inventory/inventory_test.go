@@ -19,10 +19,13 @@ CREATE TEMP TABLE scratch (x int);
 CREATE UNLOGGED TABLE staging (x int);
 CREATE TABLE public."Quotes" (x int);
 CREATE TABLE IF NOT EXISTS "Odd"""."Name" (x int);
+CREATE TABLE quotesé (x int);
+CREATE TABLE "a--b" (x int); /* outer /* nested CREATE TABLE hidden (x int); */ still comment */
+SELECT '-- not a comment'; CREATE TABLE after_string (x int);
 `
 	got := CreatedRelations(sql)
 	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations",
-		"public.staging", "public.Quotes", `Odd".Name`}
+		"public.staging", "public.Quotes", `Odd".Name`, "public.quotesé", "public.a--b", "public.after_string"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

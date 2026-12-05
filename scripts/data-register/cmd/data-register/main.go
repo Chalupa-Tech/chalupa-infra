@@ -139,6 +139,11 @@ func build(root string) (*state, error) {
 	if s.measured, err = loadMeasured(mpath); err != nil {
 		return nil, err
 	}
+	// Service-created tables and every stream are known only from the
+	// snapshot, so check cannot pass without one.
+	if len(s.measured.Streams) == 0 || len(s.measured.Relations) == 0 {
+		s.problems = append(s.problems, "data-contracts/measured.json has no streams or no relations: run collect")
+	}
 	ids := map[string]string{}
 	covered := map[string]bool{}
 	streams := map[string]bool{}

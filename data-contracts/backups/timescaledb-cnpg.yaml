@@ -41,7 +41,7 @@ customProperties:
     value: { event: backup start and stop time in the Backup object, receipt: none }
   - property: policy
     value:
-      retention: { declared: 14d (k8s/apps/schwab/timescaledb/values.yaml:58, cluster.yaml:90), live: 14d }
+      retention: { declared: "14d (k8s/apps/schwab/timescaledb/values.yaml:58, cluster.yaml:90)", live: 14d }
       compression: { declared: gzip data and WAL (templates/cluster.yaml), live: gzip }
   - property: aging
     value: [{ tier: hot, until: 14d }, { tier: deleted, after: 14d }]

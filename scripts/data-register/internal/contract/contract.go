@@ -209,7 +209,7 @@ func Validate(c *Contract) []string {
 		}
 	}
 	for _, k := range strayKeys(c) {
-		add("key %q has a space in it: an unquoted comma in a flow mapping? quote the value", k)
+		add("key %q has a space in it or no value: an unquoted comma in a flow mapping? quote the value", k)
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Custom {
@@ -286,7 +286,7 @@ func strayKeys(c *Contract) []string {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, e := range x {
-				if strings.Contains(k, " ") {
+				if strings.Contains(k, " ") || e == nil {
 					out = append(out, k)
 				}
 				walk(e)
