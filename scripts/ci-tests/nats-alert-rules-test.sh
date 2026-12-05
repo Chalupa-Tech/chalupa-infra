@@ -23,7 +23,7 @@ helm template rules "$work/chart" >"$work/render.yaml"
 # Annotations are dropped so that the tests state labels only; the render
 # above already proves the annotation templating survives Helm.
 WORK="$work" python3 -I - <<'PY' || fail "extracting the rule group"
-import os, yaml
+import os, re, yaml
 work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 groups = [g for g in rule["spec"]["groups"] if g["name"] == "nats-consumers"]
@@ -32,6 +32,9 @@ names = [r["alert"] for r in groups[0]["rules"]]
 assert names == ["NatsConsumeFailing", "NatsConsumerNotPulling", "NatsConsumerBacklog"], names
 for r in groups[0]["rules"]:
     assert r.pop("annotations")["summary"], r["alert"]
+    # promtool cannot show this: VictoriaMetrics, unlike Prometheus, counts
+    # the first sample of the series a leader election starts as a change.
+    assert not re.search(r"\bchanges\s*\(", r["expr"]), r["alert"] + ": changes() reads a NATS leader election as progress"
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 

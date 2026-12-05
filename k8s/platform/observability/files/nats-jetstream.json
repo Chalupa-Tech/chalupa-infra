@@ -79,7 +79,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 6,
         "x": 0,
         "y": 1
@@ -146,7 +146,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 6,
         "x": 6,
         "y": 1
@@ -219,7 +219,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 6,
         "x": 12,
         "y": 1
@@ -286,7 +286,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 6,
         "x": 18,
         "y": 1
@@ -325,7 +325,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 11
       },
       "id": 200,
       "panels": [],
@@ -366,10 +366,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 0,
-        "y": 10
+        "y": 12
       },
       "id": 201,
       "options": {
@@ -409,7 +409,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a change of consumer, stream or meta leader relabels the series, and a new series' first sample counts as one change for up to 10m. Panel 207 shows real deliveries; consumer_leader, stream_leader and meta_leader on the raw series show an election.",
+      "description": "How far the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. Measured inside each series, so a change of consumer, stream or meta leader is not movement; nor is a delivery that falls only between the old leader's last sample and the new one's first. If leadership returns within 10m to an earlier combination of leaders that now reports another sequence, the difference shows here.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -438,10 +438,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 12,
-        "y": 10
+        "y": 12
       },
       "id": 202,
       "options": {
@@ -462,12 +462,12 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (stream_name, consumer_name) (changes(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[10m]))",
+          "expr": "max by (stream_name, consumer_name) (max_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[10m]) - min_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[10m]))",
           "legendFormat": "{{stream_name}}/{{consumer_name}}",
           "refId": "A"
         }
       ],
-      "title": "NotPulling term: delivered changes (10m)",
+      "title": "NotPulling term: delivered advance (10m)",
       "transparent": false,
       "type": "timeseries"
     },
@@ -509,10 +509,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 0,
-        "y": 18
+        "y": 25
       },
       "id": 203,
       "options": {
@@ -575,10 +575,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 12,
-        "y": 18
+        "y": 25
       },
       "id": 204,
       "options": {
@@ -642,10 +642,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 8,
         "x": 0,
-        "y": 26
+        "y": 38
       },
       "id": 205,
       "options": {
@@ -685,7 +685,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a change of consumer, stream or meta leader counts as one change for up to 10m, with the floor flat.",
+      "description": "How far the ack floor (a stream sequence) moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. Measured inside each series, as on panel 202, so a leader change is not movement.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -714,10 +714,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 8,
         "x": 8,
-        "y": 26
+        "y": 38
       },
       "id": 206,
       "options": {
@@ -738,12 +738,12 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (stream_name, consumer_name) (changes(nats_consumer_ack_floor_stream_seq{is_consumer_leader=\"true\"}[10m]))",
+          "expr": "max by (stream_name, consumer_name) (max_over_time(nats_consumer_ack_floor_stream_seq{is_consumer_leader=\"true\"}[10m]) - min_over_time(nats_consumer_ack_floor_stream_seq{is_consumer_leader=\"true\"}[10m]))",
           "legendFormat": "{{stream_name}}/{{consumer_name}}",
           "refId": "A"
         }
       ],
-      "title": "Backlog term: ack floor changes (10m)",
+      "title": "Backlog term: ack floor advance (10m)",
       "transparent": false,
       "type": "timeseries"
     },
@@ -781,10 +781,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 8,
         "x": 16,
-        "y": 26
+        "y": 38
       },
       "id": 207,
       "options": {
@@ -852,9 +852,9 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 8,
+        "w": 6,
         "x": 0,
-        "y": 34
+        "y": 51
       },
       "id": 208,
       "options": {
@@ -875,7 +875,7 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "absent_over_time(nats_consumer_num_waiting{consumer_name=\"go-notify\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-options\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-events\",is_consumer_leader=\"true\"}[10m])",
+          "expr": "absent_over_time(nats_consumer_num_waiting{stream_name=\"SCHWAB_TOKENS\",consumer_name=\"go-notify\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{stream_name=\"SCHWAB_MARKET\",consumer_name=\"market-store\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{stream_name=\"SCHWAB_MARKET\",consumer_name=\"market-store-account\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{stream_name=\"SCHWAB_MARKET\",consumer_name=\"market-store-options\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{stream_name=\"EVENTS\",consumer_name=\"market-store-events\",is_consumer_leader=\"true\"}[10m])",
           "instant": true,
           "legendFormat": "{{consumer_name}}",
           "range": false,
@@ -891,7 +891,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.",
+      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance; a NatsConsumerNotPulling lane marked missing comes from a missing-durable clause. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.",
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -919,9 +919,9 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 16,
-        "x": 8,
-        "y": 34
+        "w": 18,
+        "x": 6,
+        "y": 51
       },
       "id": 209,
       "interval": "1m",
@@ -945,8 +945,8 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer) (max_over_time(ALERTS{alertname=~\"NatsConsume.*\"}[$__interval]))",
-          "legendFormat": "{{alertname}} {{alertstate}} {{namespace}} {{pod}} {{stream_name}} {{consumer_name}}{{consumer}}",
+          "expr": "max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer, kind) (label_replace(max_over_time(ALERTS{alertname=~\"NatsConsume.*\"}[$__interval]), \"kind\", \"missing\", \"is_consumer_leader\", \"true\"))",
+          "legendFormat": "{{alertname}} {{alertstate}} {{stream_name}} {{consumer_name}}{{consumer}} {{kind}} {{pod}}",
           "refId": "A"
         }
       ],
@@ -960,7 +960,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 57
       },
       "id": 300,
       "panels": [],
@@ -1008,7 +1008,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 41
+        "y": 58
       },
       "id": 301,
       "options": {
@@ -1075,7 +1075,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 41
+        "y": 58
       },
       "id": 302,
       "options": {
@@ -1139,10 +1139,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 0,
-        "y": 49
+        "y": 66
       },
       "id": 303,
       "options": {
@@ -1206,10 +1206,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 12,
-        "y": 49
+        "y": 66
       },
       "id": 304,
       "options": {
@@ -1280,10 +1280,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
+        "h": 14,
+        "w": 24,
         "x": 0,
-        "y": 57
+        "y": 79
       },
       "id": 305,
       "interval": "1m",
@@ -1308,7 +1308,7 @@
       "targets": [
         {
           "expr": "min by (namespace, pod, conn) (min_over_time(natsconn_connected[$__interval]))",
-          "legendFormat": "{{conn}} ({{namespace}}/{{pod}})",
+          "legendFormat": "{{conn}} ({{pod}})",
           "refId": "A"
         }
       ],
@@ -1321,7 +1321,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208; that instance has no stream name), either held 5m more. It does not watch publishers: use panel 305.",
+      "description": "Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208), either held 5m more. It does not watch publishers: use panel 305.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1351,9 +1351,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 57
+        "w": 12,
+        "x": 0,
+        "y": 93
       },
       "id": 306,
       "options": {
@@ -1418,9 +1418,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 57
+        "w": 12,
+        "x": 12,
+        "y": 93
       },
       "id": 307,
       "options": {

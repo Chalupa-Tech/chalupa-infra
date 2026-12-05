@@ -430,19 +430,35 @@ spec:
         # A healthy durable has a pull waiting on its leader, or is busy and
         # advancing its delivered sequence. Neither for 10 minutes means nobody
         # is pulling. Both are read from the raw samples: a subquery step longer
-        # than the scrape interval would skip some. The absent clauses cover a durable that was deleted and
-        # not recreated, and an exporter that stopped reporting.
+        # than the scrape interval would skip some. The absent clauses cover a
+        # durable that was deleted and not recreated, and an exporter that
+        # stopped reporting.
+        #
+        # "Advancing" is max minus min inside each series, then max by durable.
+        # An election of the consumer, stream or meta leader starts a new
+        # series. VictoriaMetrics' changes() counts a new series' first sample,
+        # and a new leader can report a lower sequence than the old one
+        # (go-notify, 4 then 0, on 2026-12-04), so neither changes() nor a
+        # range taken across series can be used here or in NatsConsumerBacklog.
+        # Two limits remain, since the exporter labels no leadership term:
+        # leadership returning within 10m to the same set of leaders, which now
+        # reports another sequence, reads as advancing and delays the alert;
+        # and a window with at most one sample per series reads as stalled.
         - alert: NatsConsumerNotPulling
           expr: |
             (
               max by (stream_name, consumer_name) (max_over_time(nats_consumer_num_waiting{is_consumer_leader="true"}[10m])) == 0
               and
-              max by (stream_name, consumer_name) (changes(nats_consumer_delivered_consumer_seq{is_consumer_leader="true"}[10m])) == 0
+              max by (stream_name, consumer_name) (
+                max_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader="true"}[10m])
+                - min_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader="true"}[10m])
+              ) == 0
             )
-            or absent_over_time(nats_consumer_num_waiting{consumer_name="go-notify",is_consumer_leader="true"}[10m])
-            or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store",is_consumer_leader="true"}[10m])
-            or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store-options",is_consumer_leader="true"}[10m])
-            or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store-events",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS",consumer_name="go-notify",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_MARKET",consumer_name="market-store",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_MARKET",consumer_name="market-store-account",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_MARKET",consumer_name="market-store-options",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{stream_name="EVENTS",consumer_name="market-store-events",is_consumer_leader="true"}[10m])
           for: 5m
           labels:
             severity: warning
@@ -466,7 +482,10 @@ spec:
             (
               min by (stream_name, consumer_name) (min_over_time(nats_consumer_num_ack_pending{is_consumer_leader="true"}[10m])) > 0
               and
-              max by (stream_name, consumer_name) (changes(nats_consumer_ack_floor_stream_seq{is_consumer_leader="true"}[10m])) == 0
+              max by (stream_name, consumer_name) (
+                max_over_time(nats_consumer_ack_floor_stream_seq{is_consumer_leader="true"}[10m])
+                - min_over_time(nats_consumer_ack_floor_stream_seq{is_consumer_leader="true"}[10m])
+              ) == 0
             )
           for: 30m
           labels:
