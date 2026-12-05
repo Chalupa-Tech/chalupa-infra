@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`EventsKeyCollision` alert** while go-market-store's last same-poll key collision (`marketstore_event_last_collision_timestamp_seconds`, counted in `marketstore_event_messages_skipped_total{reason="same_received_at"}`) is under an hour old: one go-event-feed poll gave two items one key, and only the first was stored.
   The lines of an insider filing shared one id until go-event-feed v0.4.0, and 3,481 versions were lost without an alert.
+  Its description points to go-market-store's per-collision warn line `events key collision`, which carries the key and content hash that find the dropped message in stream `EVENTS`.
 - **Migration 011** hides from `events_current` an insider row stored under an id from before go-event-feed v0.4.0 once a row with the same content exists under a per-line id (`insider:<filing id or SYM>:<first 16 hex of the content hash>[:n]`), so it hides nothing until the lines are stored per line, whenever it runs. No row changes.
 
 ### Fixed (platform phase-102c, token watcher image)

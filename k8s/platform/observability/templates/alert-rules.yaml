@@ -418,7 +418,7 @@ spec:
             severity: warning
           annotations:
             summary: "go-market-store skipped events that one poll published under one key"
-            description: "In the last hour the events consumer received content different from a stored row with the same received_at for the same (source, source_event_id): one go-event-feed poll gave two items one id, and only the first was stored. The go-market-store log line 'skipping events message' with reason same_received_at names the first key; go-event-feed's id for that event type does not tell its items apart. Read the items still in stream EVENTS before they age out (7 days)."
+            description: "In the last hour the events consumer received content different from a stored row with the same received_at for the same (source, source_event_id): one go-event-feed poll gave two items one id, and only the first was stored. Each one is a warn line in the go-market-store log, 'events key collision', with source, event_type, source_event_id, received_at, content_hash and head_event_id: go-event-feed's id for that event type does not tell its items apart. Find the dropped messages in stream EVENTS by source_event_id and content_hash before they age out (7 days)."
 
 
     # ── NATS consumers (alert-triage phase-19) ───────────────────────
