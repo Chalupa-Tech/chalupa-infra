@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (platform phase-102c, go-market-store trace export)
+
+- **go-market-store's pod sets `APP_VERSION`, `HOST_IP` and `OTEL_EXPORTER_OTLP_ENDPOINT`**, as go-notify does.
+  Without them its OTLP exporter dialled its default, logged `OpenTelemetry error` every 10 s, and its logs said `version: dev`.
+
 ### Added (market-data phase-19 — live account history)
 
 - **Tables for the live account's history** (migration 009), written by go-market-store: `account_snapshots` and `position_snapshots` (one row per registration, and per position, for every `market.account` message), `order_status_history` (one row per change of an order's status or filled quantity) and `account_message_rejects` (raw messages that could not be stored). `position_snapshots` is a hypertable compressed after 7 days. No retention policy.
