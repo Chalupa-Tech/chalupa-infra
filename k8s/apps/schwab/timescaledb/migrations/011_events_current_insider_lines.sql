@@ -4,8 +4,9 @@
 -- skipped the others as stale, and chained different lines as revisions of one another.
 -- Those rows stay: rows are never updated or deleted.
 -- Since v0.4.0 an insider id ends with the first 16 hex of the row's own content hash, then an
--- optional :<n> for a repeat; the part before may hold colons (go-event-feed pollers.IsInsiderLineID,
--- the same rule below).
+-- optional :<n> for a repeat; the part before may hold colons. The test below is looser than
+-- go-event-feed's pollers.IsInsiderLineID (which rebuilds the id from the row): it can only take an
+-- old row for a per-line one and leave it visible, never hide a per-line row.
 -- events_current hides an older insider row only once a per-line row with the same content exists,
 -- so this file is safe whenever it runs: before the feed upgrade and the replay of the lost lines it
 -- hides nothing, and a line seen only under an old id stays visible until it is stored per line.
