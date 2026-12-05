@@ -22,10 +22,14 @@ CREATE TABLE IF NOT EXISTS "Odd"""."Name" (x int);
 CREATE TABLE quotesé (x int);
 CREATE TABLE "a--b" (x int); /* outer /* nested CREATE TABLE hidden (x int); */ still comment */
 SELECT '-- not a comment'; CREATE TABLE after_string (x int);
+COMMENT ON TABLE quotes IS $c$ starts /* here $c$; CREATE TABLE after_dollar (x int);
+CREATE FUNCTION f() RETURNS int AS $$ select $1 /* x */ $$ LANGUAGE sql; CREATE TABLE after_body (x int);
+CREATE TABLE quoteś (x int);
 `
 	got := CreatedRelations(sql)
 	want := []string{"public.quotes", "public.candle_gaps", "public.candles_1h", "migrations.schema_migrations",
-		"public.staging", "public.Quotes", `Odd".Name`, "public.quotesé", "public.a--b", "public.after_string"}
+		"public.staging", "public.Quotes", `Odd".Name`, "public.quotesé", "public.a--b", "public.after_string",
+		"public.after_dollar", "public.after_body", "public.quoteś"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

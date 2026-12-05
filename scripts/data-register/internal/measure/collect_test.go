@@ -37,6 +37,9 @@ func (f *fake) Kubectl(args ...string) ([]byte, error) {
 		return []byte(`{"status":"success","data":{"result":[]}}`), nil
 	}
 	if strings.Contains(j, " exec ") {
+		if strings.Contains(j, "lock table") {
+			return []byte("1\n0\x1f\x1f\n"), nil
+		}
 		if strings.Contains(j, "pg_class") {
 			return []byte("public.t\x1ftable\x1f8192\x1f1\x1ff\npublic.ledger\x1ftable\x1f8192\x1f0\x1ft\n"), nil
 		}
@@ -101,13 +104,15 @@ func TestIncompleteInventoryNotWritten(t *testing.T) {
 func TestCustomJobConfigDropped(t *testing.T) {
 	jobs := "1\x1fpolicy_retention\x1fpublic.t\x1f1 day\x1f{\"drop_after\": \"90 days\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\n" +
 		"2\x1fmy_job\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\n" +
-		"3\x1fpolicy_retention\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\n"
+		"3\x1fpolicy_retention\x1f\x1f1 day\x1f{\"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1fpublic\n" +
+		"4\x1fpolicy_retention\x1f\x1f1 day\x1f{\"drop_after\": \"1 day\", \"token\": \"secret\"}\x1f\x1fSuccess\x1f0\x1f_timescaledb_functions\n"
 	f := &fake{restarts: []int64{5}, answers: []answer{{"timescaledb_information.jobs j", jobs}}}
 	m, err := collector(f).Collect()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Jobs) != 3 || m.Jobs[0].Config == "" || m.Jobs[1].Config != "" || m.Jobs[2].Config != "" {
+	if len(m.Jobs) != 4 || m.Jobs[0].Config == "" || m.Jobs[1].Config != "" || m.Jobs[2].Config != "" ||
+		m.Jobs[3].Config != `{"drop_after":"1 day"}` {
 		t.Fatalf("jobs %+v", m.Jobs)
 	}
 }
@@ -142,6 +147,46 @@ func TestViewNeverSelectedFrom(t *testing.T) {
 		if strings.Contains(c, "from public.v") || strings.Contains(c, `from "public"."v"`) {
 			t.Fatalf("selected from a view: %s", c)
 		}
+	}
+}
+
+func TestScanGuardedInSameStatement(t *testing.T) {
+	f := &fake{restarts: []int64{5}}
+	m, err := collector(f, tableContract("public.t")).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := m.Datasets["tsdb.public.t"]; len(d.Errors) > 0 || d.Rows == nil {
+		t.Fatalf("guarded scan failed: %+v", d)
+	}
+	n := 0
+	for _, c := range f.calls {
+		if strings.Contains(c, `count(*) from "public"."t"`) {
+			n++
+			if !strings.Contains(c, `lock table "public"."t" in access share mode`) {
+				t.Fatalf("scan without the lock and guard: %s", c)
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("no scans seen")
+	}
+}
+
+func TestStreamsFromEveryServer(t *testing.T) {
+	f := &fake{restarts: []int64{5}, answers: []answer{
+		{"nats-1:8222", `{"account_details":[{"stream_detail":[{"name":"ONLY_ON_1","config":{},"state":{}}]}]}`},
+	}}
+	m, err := collector(f).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, s := range m.Streams {
+		got[s.Name] = true
+	}
+	if !got["S"] || !got["ONLY_ON_1"] || len(m.Streams) != 2 {
+		t.Fatalf("streams %+v", m.Streams)
 	}
 }
 

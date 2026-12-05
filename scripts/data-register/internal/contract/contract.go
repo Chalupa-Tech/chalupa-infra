@@ -209,7 +209,7 @@ func Validate(c *Contract) []string {
 		}
 	}
 	for _, k := range strayKeys(c) {
-		add("key %q has a space in it or no value: an unquoted comma in a flow mapping? quote the value", k)
+		add("key %q has a space in it, no value, or is not a string, or a list entry is empty: an unquoted comma in a flow mapping? quote the value", k)
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Custom {
@@ -291,8 +291,16 @@ func strayKeys(c *Contract) []string {
 				}
 				walk(e)
 			}
+		case map[any]any:
+			for k, e := range x {
+				out = append(out, fmt.Sprintf("%v (not a string key)", k))
+				walk(e)
+			}
 		case []any:
-			for _, e := range x {
+			for i, e := range x {
+				if e == nil {
+					out = append(out, fmt.Sprintf("list entry %d (empty)", i+1))
+				}
 				walk(e)
 			}
 		}

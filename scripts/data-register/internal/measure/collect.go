@@ -44,7 +44,7 @@ type Config struct {
 	DBNamespace string
 	DBCluster   string
 	DBName      string
-	JSZPath     string
+	JSZPaths    []string // one per server; a stream with one replica is listed only where it lives
 	VMBase      string
 	VLBase      string
 	VTBase      string
@@ -54,10 +54,14 @@ var DefaultConfig = Config{
 	DBNamespace: "schwab-ddowell",
 	DBCluster:   "timescaledb",
 	DBName:      "market",
-	JSZPath:     "/api/v1/namespaces/nats/pods/nats-0:8222/proxy/jsz?acc=$G&streams=true&consumers=true&config=true",
-	VMBase:      "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
-	VLBase:      "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
-	VTBase:      "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
+	JSZPaths: []string{
+		"/api/v1/namespaces/nats/pods/nats-0:8222/proxy/jsz?acc=$G&streams=true&consumers=true&config=true",
+		"/api/v1/namespaces/nats/pods/nats-1:8222/proxy/jsz?acc=$G&streams=true&consumers=true&config=true",
+		"/api/v1/namespaces/nats/pods/nats-2:8222/proxy/jsz?acc=$G&streams=true&consumers=true&config=true",
+	},
+	VMBase: "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
+	VLBase: "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
+	VTBase: "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
 }
 
 type Collector struct {
@@ -377,7 +381,17 @@ type jsz struct {
 }
 
 func (c *Collector) collectStreams() error {
-	out, err := c.raw(c.Cfg.JSZPath)
+	seen := map[string]bool{}
+	for _, path := range c.Cfg.JSZPaths {
+		if err := c.collectStreamsFrom(path, seen); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func (c *Collector) collectStreamsFrom(path string, seen map[string]bool) error {
+	out, err := c.raw(path)
 	if err != nil {
 		return err
 	}
@@ -387,6 +401,10 @@ func (c *Collector) collectStreams() error {
 	}
 	for _, a := range j.AccountDetails {
 		for _, s := range a.StreamDetail {
+			if seen[s.Name] {
+				continue
+			}
+			seen[s.Name] = true
 			st := Stream{
 				Name: s.Name, Subjects: s.Config.Subjects, Retention: s.Config.Retention,
 				MaxAgeH: float64(s.Config.MaxAge) / 3.6e12, MaxBytes: s.Config.MaxBytes,
@@ -527,7 +545,7 @@ order by 1`)
 		if builtinPolicy[r[1]] && r[8] == "_timescaledb_functions" {
 			// A custom job's config is free-form and could hold anything;
 			// only TimescaleDB's own policies keep theirs.
-			cfg = r[4]
+			cfg = policySettings(r[4])
 		}
 		c.m.Jobs = append(c.m.Jobs, Job{ID: int(atoi(r[0])), Proc: r[1], Hypertable: r[2], Schedule: r[3],
 			Config: cfg, LastSuccess: r[5], LastStatus: r[6], TotalFailures: atoi(r[7])})
@@ -578,6 +596,34 @@ func quoteIdent(s string) string {
 	return strings.Join(parts, ".")
 }
 
+// psqlScan runs a query that reads an application-owned table's rows. In
+// the same transaction it first takes the ACCESS SHARE lock a SELECT takes
+// anyway (so the relation cannot be swapped before the scan), then checks
+// that it is a plain table without row-level security and, when given, that
+// the time column has a built-in date or time type; otherwise the statement
+// fails before any row is read.
+func (c *Collector) psqlScan(target, timeCol, sql string) ([][]string, error) {
+	lit := strings.ReplaceAll(quoteIdent(target), "'", "''")
+	cond := fmt.Sprintf("c.oid = '%s'::regclass and c.relkind in ('r', 'p') and not c.relrowsecurity", lit)
+	from := "pg_class c"
+	if timeCol != "" {
+		from += " join pg_attribute a on a.attrelid = c.oid"
+		cond += fmt.Sprintf(" and a.attname = '%s' and not a.attisdropped and a.atttypid in ('timestamptz'::regtype, 'timestamp'::regtype, 'date'::regtype)",
+			strings.ReplaceAll(timeCol, "'", "''"))
+	}
+	guard := fmt.Sprintf("lock table %s in access share mode; select case when exists (select 1 from %s where %s) then 1 "+
+		"else (select 'guard: %s is not a plain table with a built-in time column'::text)::int4 end; ",
+		quoteIdent(target), from, cond, strings.ReplaceAll(target, "'", "''"))
+	rows, err := c.psql(guard + sql)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 || len(rows[0]) != 1 || rows[0][0] != "1" {
+		return nil, fmt.Errorf("%s: guard row missing", target)
+	}
+	return rows[1:], nil
+}
+
 func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
 	rel := c.relation(ms.Target)
 	if rel == nil {
@@ -600,7 +646,7 @@ func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
 	}
 	if rel.Bytes < 64<<20 {
 		// Statistics are 0 on a table never analyzed; small ones are counted.
-		rows, err := c.psql("select count(*) from " + quoteIdent(ms.Target))
+		rows, err := c.psqlScan(ms.Target, "", "select count(*) from "+quoteIdent(ms.Target))
 		if err != nil {
 			return err
 		}
@@ -626,7 +672,7 @@ func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
 		return nil
 	}
 	t, col := quoteIdent(ms.Target), quoteIdent(ms.TimeColumn)
-	rows, err := c.psql(fmt.Sprintf(`select (select count(*) from %s where %s > now() - interval '7 days'),
+	rows, err := c.psqlScan(ms.Target, ms.TimeColumn, fmt.Sprintf(`select (select count(*) from %s where %s > now() - interval '7 days'),
   (select to_char(min(%s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %s),
   (select to_char(max(%s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %s)`, t, col, col, t, col, t))
 	if err != nil {
@@ -660,6 +706,31 @@ func (c *Collector) caggDataset(d *Dataset, ms contract.Measure) error {
 		}
 	}
 	return nil
+}
+
+// policySettings keeps only the named policy settings, and only when each is
+// a plain string or number: a job's config is caller-supplied JSON.
+func policySettings(raw string) string {
+	var in map[string]any
+	if json.Unmarshal([]byte(raw), &in) != nil {
+		return ""
+	}
+	out := map[string]any{}
+	for _, k := range []string{"drop_after", "compress_after", "compress_created_before", "start_offset", "end_offset", "max_runtime"} {
+		switch v := in[k].(type) {
+		case string:
+			if len(v) <= 40 {
+				out[k] = v
+			}
+		case float64:
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
 }
 
 var builtinPolicy = map[string]bool{"policy_retention": true, "policy_compression": true,

@@ -26,7 +26,9 @@ var AlertRuleSources = []string{
 }
 
 var (
-	ident      = `(?:"(?:[^"]|"")+"|[\pL_][\pL\pN_$]*)`
+	// PostgreSQL's lexer takes every non-ASCII character as an identifier
+	// character, combining marks included.
+	ident      = `(?:"(?:[^"]|"")+"|[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z0-9_$\x{80}-\x{10FFFF}]*)`
 	createRel  = regexp.MustCompile(`(?i)\bcreate\s+(?:or\s+replace\s+)?(?:unlogged\s+)?(?:materialized\s+|recursive\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?(` + ident + `(?:\s*\.\s*` + ident + `)?)`)
 	identPart  = regexp.MustCompile(ident)
 	streamName = regexp.MustCompile(`stream_name="([A-Za-z0-9_-]+)"`)
@@ -89,8 +91,41 @@ func normIdent(p string) string {
 	}, p)
 }
 
+func identRune(r rune) bool {
+	return r == '_' || r == '$' || r >= 0x80 || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+}
+
+// dollarTag returns the opening $tag$ at the start of rs, or "".
+func dollarTag(rs []rune) string {
+	for j := 1; j < len(rs); j++ {
+		if rs[j] == '$' {
+			if j > 1 && rs[1] >= '0' && rs[1] <= '9' {
+				return "" // $1 is a parameter
+			}
+			return string(rs[:j+1])
+		}
+		if !identRune(rs[j]) {
+			return ""
+		}
+	}
+	return ""
+}
+
+func hasPrefix(rs, p []rune) bool {
+	if len(rs) < len(p) {
+		return false
+	}
+	for i := range p {
+		if rs[i] != p[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // StripComments removes -- and /* */ comments (nested, as PostgreSQL
-// allows) that are outside quoted identifiers and string literals.
+// allows) that are outside quoted identifiers, string literals and
+// dollar-quoted strings.
 func StripComments(sql string) string {
 	var b strings.Builder
 	rs := []rune(sql)
@@ -109,6 +144,19 @@ func StripComments(sql string) string {
 					}
 					break
 				}
+			}
+		case rs[i] == '$' && (i == 0 || !identRune(rs[i-1])) && dollarTag(rs[i:]) != "":
+			// A dollar-quoted string: copied through to its closing tag.
+			tag := []rune(dollarTag(rs[i:]))
+			b.WriteString(string(tag))
+			i += len(tag)
+			for ; i < len(rs); i++ {
+				if rs[i] == '$' && hasPrefix(rs[i:], tag) {
+					b.WriteString(string(tag))
+					i += len(tag) - 1
+					break
+				}
+				b.WriteRune(rs[i])
 			}
 		case rs[i] == '-' && i+1 < len(rs) && rs[i+1] == '-':
 			for i < len(rs) && rs[i] != '\n' {

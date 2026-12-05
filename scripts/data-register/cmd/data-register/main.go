@@ -18,7 +18,7 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/report"
 )
 
-const usage = `usage: data-register [-root DIR] collect|report|check
+const usage = `usage: data-register [-root DIR] [-retire NAME]... collect|report|check
 
   collect  read the cluster (read-only) and write data-contracts/measured.json
   report   write data-contracts/REPORT.md from the contracts and measured.json
@@ -26,6 +26,7 @@ const usage = `usage: data-register [-root DIR] collect|report|check
 
 func main() {
 	root := flag.String("root", "", "repository root (default: found from the working directory)")
+	flag.Var(&retire, "retire", "collect: a stream or relation (schema.name) gone on purpose; repeat for each")
 	flag.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
 	flag.Parse()
 	if flag.NArg() != 1 {
@@ -94,6 +95,13 @@ func collect(root string) error {
 	if err != nil {
 		return err
 	}
+	old, err := loadMeasured(mpath)
+	if err != nil {
+		return err
+	}
+	if gone := vanished(old, m, retire); len(gone) > 0 {
+		return fmt.Errorf("in the last snapshot but not read now: %s; nothing written (if they are gone on purpose, pass -retire for each)", strings.Join(gone, ", "))
+	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -103,6 +111,41 @@ func collect(root string) error {
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (%d datasets, %d warnings)\n", mpath, len(m.Datasets), len(m.Warnings))
 	return nil
+}
+
+type names []string
+
+func (n *names) String() string     { return strings.Join(*n, ",") }
+func (n *names) Set(v string) error { *n = append(*n, v); return nil }
+
+var retire names
+
+// vanished lists streams and relations the previous snapshot had that the
+// new one lacks and were not retired, so a partial read cannot quietly
+// drop a dataset still awaiting a contract.
+func vanished(old, cur *measure.Measured, retired []string) []string {
+	ok := map[string]bool{}
+	for _, r := range retired {
+		ok[r] = true
+	}
+	for _, s := range cur.Streams {
+		ok[s.Name] = true
+	}
+	for _, r := range cur.Relations {
+		ok[r.Name] = true
+	}
+	var out []string
+	for _, s := range old.Streams {
+		if !ok[s.Name] {
+			out = append(out, "stream "+s.Name)
+		}
+	}
+	for _, r := range old.Relations {
+		if !ok[r.Name] {
+			out = append(out, "relation "+r.Name)
+		}
+	}
+	return out
 }
 
 func loadMeasured(path string) (*measure.Measured, error) {
