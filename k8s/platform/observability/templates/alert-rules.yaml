@@ -406,9 +406,11 @@ spec:
 
         # market-data phase 21: insider-trade lines of one filing shared an
         # id, and 3,481 versions were skipped as stale with no alert. The
-        # store now counts that case apart and exports it at 0 from start.
+        # store now counts that case apart and exports it at 0 from package
+        # init. increase_pure (MetricsQL) counts a new series from 0, so a
+        # burst before a new pod's first scrape is not taken as its baseline.
         - alert: EventsKeyCollision
-          expr: sum by (namespace) (increase(marketstore_event_messages_skipped_total{reason="same_received_at"}[1h])) > 0
+          expr: sum by (namespace) (increase_pure(marketstore_event_messages_skipped_total{reason="same_received_at"}[1h])) > 0
           labels:
             severity: warning
           annotations:
