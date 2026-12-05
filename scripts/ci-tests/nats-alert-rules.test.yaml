@@ -86,6 +86,10 @@ tests:
         values: '0x80'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
         values: '0+50x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
       - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
         values: '1x80'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
@@ -124,7 +128,7 @@ tests:
               consumer_name: go-notify
               severity: warning
 
-  # market-store-options is gone from 10m.
+  # market-store-options and market-store-account are gone from 10m.
   - name: a durable that disappears fires
     interval: 30s
     input_series:
@@ -136,6 +140,10 @@ tests:
         values: '1x80'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
         values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x20'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x20'
       - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
         values: '1x20'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
@@ -155,6 +163,10 @@ tests:
               consumer_name: market-store-options
               is_consumer_leader: "true"
               severity: warning
+          - exp_labels:
+              consumer_name: market-store-account
+              is_consumer_leader: "true"
+              severity: warning
 
   # No samples from 10m to 13m.
   - name: a NATS roll with a 3 minute metrics gap stays quiet
@@ -167,6 +179,10 @@ tests:
       - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
         values: '1x20 _x6 1x53'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x20 _x6 7x53'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x20 _x6 1x53'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
         values: '7x20 _x6 7x53'
       - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
         values: '1x20 _x6 1x53'
@@ -232,6 +248,10 @@ tests:
       - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
         values: '1x80'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
         values: '7x80'
       - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", pod="nats-0"}'
         values: '1x80'
@@ -338,6 +358,10 @@ tests:
       - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
         values: '1x80'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-account", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
         values: '7x80'
       - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
         values: '1x80'

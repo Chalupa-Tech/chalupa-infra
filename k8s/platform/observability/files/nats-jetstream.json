@@ -79,7 +79,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 6,
         "x": 0,
         "y": 1
@@ -146,7 +146,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 6,
         "x": 6,
         "y": 1
@@ -219,7 +219,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 6,
         "x": 12,
         "y": 1
@@ -286,7 +286,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 6,
         "x": 18,
         "y": 1
@@ -325,7 +325,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 11
       },
       "id": 200,
       "panels": [],
@@ -366,10 +366,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 0,
-        "y": 10
+        "y": 12
       },
       "id": 201,
       "options": {
@@ -438,10 +438,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 12,
-        "y": 10
+        "y": 12
       },
       "id": 202,
       "options": {
@@ -509,10 +509,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 0,
-        "y": 18
+        "y": 25
       },
       "id": 203,
       "options": {
@@ -575,10 +575,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 12,
-        "y": 18
+        "y": 25
       },
       "id": 204,
       "options": {
@@ -642,10 +642,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 8,
         "x": 0,
-        "y": 26
+        "y": 38
       },
       "id": 205,
       "options": {
@@ -714,10 +714,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 8,
         "x": 8,
-        "y": 26
+        "y": 38
       },
       "id": 206,
       "options": {
@@ -781,10 +781,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 8,
         "x": 16,
-        "y": 26
+        "y": 38
       },
       "id": 207,
       "options": {
@@ -854,7 +854,7 @@
         "h": 6,
         "w": 8,
         "x": 0,
-        "y": 34
+        "y": 51
       },
       "id": 208,
       "options": {
@@ -875,7 +875,7 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "absent_over_time(nats_consumer_num_waiting{consumer_name=\"go-notify\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-options\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-events\",is_consumer_leader=\"true\"}[10m])",
+          "expr": "absent_over_time(nats_consumer_num_waiting{consumer_name=\"go-notify\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-account\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-options\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-events\",is_consumer_leader=\"true\"}[10m])",
           "instant": true,
           "legendFormat": "{{consumer_name}}",
           "range": false,
@@ -921,7 +921,7 @@
         "h": 6,
         "w": 16,
         "x": 8,
-        "y": 34
+        "y": 51
       },
       "id": 209,
       "interval": "1m",
@@ -946,7 +946,7 @@
       "targets": [
         {
           "expr": "max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer) (max_over_time(ALERTS{alertname=~\"NatsConsume.*\"}[$__interval]))",
-          "legendFormat": "{{alertname}} {{alertstate}} {{namespace}} {{pod}} {{stream_name}} {{consumer_name}}{{consumer}}",
+          "legendFormat": "{{alertname}} {{alertstate}} {{consumer_name}}{{consumer}} {{pod}}",
           "refId": "A"
         }
       ],
@@ -960,7 +960,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 57
       },
       "id": 300,
       "panels": [],
@@ -1008,7 +1008,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 41
+        "y": 58
       },
       "id": 301,
       "options": {
@@ -1075,7 +1075,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 41
+        "y": 58
       },
       "id": 302,
       "options": {
@@ -1139,10 +1139,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 0,
-        "y": 49
+        "y": 66
       },
       "id": 303,
       "options": {
@@ -1206,10 +1206,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 13,
         "w": 12,
         "x": 12,
-        "y": 49
+        "y": 66
       },
       "id": 304,
       "options": {
@@ -1280,10 +1280,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
+        "h": 14,
+        "w": 24,
         "x": 0,
-        "y": 57
+        "y": 79
       },
       "id": 305,
       "interval": "1m",
@@ -1308,7 +1308,7 @@
       "targets": [
         {
           "expr": "min by (namespace, pod, conn) (min_over_time(natsconn_connected[$__interval]))",
-          "legendFormat": "{{conn}} ({{namespace}}/{{pod}})",
+          "legendFormat": "{{conn}} ({{pod}})",
           "refId": "A"
         }
       ],
@@ -1351,9 +1351,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 57
+        "w": 12,
+        "x": 0,
+        "y": 93
       },
       "id": 306,
       "options": {
@@ -1418,9 +1418,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 57
+        "w": 12,
+        "x": 12,
+        "y": 93
       },
       "id": 307,
       "options": {

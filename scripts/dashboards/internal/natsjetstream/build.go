@@ -23,9 +23,10 @@ const (
 	streamRowID   = 100
 	consumerRowID = 200
 	clientRowID   = 300
+	alertRowH     = 6
 	streamRowY    = 0
-	consumerRowY  = 9
-	clientRowY    = 40
+	consumerRowY  = streamRowY + 1 + streamRowH
+	clientRowY    = consumerRowY + 1 + 3*durableRowH + alertRowH
 )
 
 func crossDashLinks() []*dashboard.DashboardLinkBuilder {
@@ -64,22 +65,22 @@ func compose() (dashboard.Dashboard, error) {
 	db.WithRow(layout.Row(consumerRowID, consumerRowY, "Consumers (NatsConsumerNotPulling, NatsConsumerBacklog)"))
 	db.WithPanel(waitingPulls(consumerRowY + 1))
 	db.WithPanel(deliveredAdvance(consumerRowY + 1))
-	db.WithPanel(pending(consumerRowY + 9))
-	db.WithPanel(pendingSlope(consumerRowY + 9))
-	db.WithPanel(ackPending(consumerRowY + 17))
-	db.WithPanel(ackFloorAdvance(consumerRowY + 17))
-	db.WithPanel(deliveryRate(consumerRowY + 17))
-	db.WithPanel(missingDurables(consumerRowY + 25))
-	db.WithPanel(alertState(consumerRowY + 25))
+	db.WithPanel(pending(consumerRowY + 1 + durableRowH))
+	db.WithPanel(pendingSlope(consumerRowY + 1 + durableRowH))
+	db.WithPanel(ackPending(consumerRowY + 1 + 2*durableRowH))
+	db.WithPanel(ackFloorAdvance(consumerRowY + 1 + 2*durableRowH))
+	db.WithPanel(deliveryRate(consumerRowY + 1 + 2*durableRowH))
+	db.WithPanel(missingDurables(consumerRowY + 1 + 3*durableRowH))
+	db.WithPanel(alertState(consumerRowY + 1 + 3*durableRowH))
 
 	db.WithRow(layout.Row(clientRowID, clientRowY, "Service connections (NatsConsumeFailing)"))
 	db.WithPanel(consumeErrors(clientRowY + 1))
 	db.WithPanel(consumeErrorsByClass(clientRowY + 1))
 	db.WithPanel(redeliveries(clientRowY + 9))
 	db.WithPanel(recreations(clientRowY + 9))
-	db.WithPanel(connected(clientRowY + 17))
-	db.WithPanel(disconnects(clientRowY + 17))
-	db.WithPanel(asyncErrors(clientRowY + 17))
+	db.WithPanel(connected(clientRowY + 9 + durableRowH))
+	db.WithPanel(disconnects(clientRowY + 23 + durableRowH))
+	db.WithPanel(asyncErrors(clientRowY + 23 + durableRowH))
 	return db.Build()
 }
 

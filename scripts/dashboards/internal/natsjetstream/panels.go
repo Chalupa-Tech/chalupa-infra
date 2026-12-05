@@ -29,6 +29,11 @@ const (
 	byConsumer = `max by (stream_name, consumer_name) `
 
 	consumerLegend = "{{stream_name}}/{{consumer_name}}"
+
+	// A table legend takes about a third of its panel. These heights show
+	// every stream (3) and every durable (5) without scrolling.
+	streamRowH  = 10
+	durableRowH = 13
 )
 
 // advance10m is the alerts' "did this sequence move" operand: max minus min
@@ -83,7 +88,7 @@ func series(id uint32, title, description string, pos dashboard.GridPos, unit st
 func streamMessages(y int) *timeseries.PanelBuilder {
 	return series(101, "Stream messages",
 		"Messages held per stream, from the stream leader. SCHWAB_TOKENS is a work queue, so it is normally near zero.",
-		layout.Pos(0, y, 6, 8), "short", nil).
+		layout.Pos(0, y, 6, streamRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A", byStream+`(nats_stream_total_messages`+streamLeader+`)`, "{{stream_name}}"))
 }
@@ -91,7 +96,7 @@ func streamMessages(y int) *timeseries.PanelBuilder {
 func streamBytes(y int) *timeseries.PanelBuilder {
 	return series(102, "Stream bytes",
 		"Bytes held per stream, and the byte limit of each stream that has one.",
-		layout.Pos(6, y, 6, 8), "bytes", nil).
+		layout.Pos(6, y, 6, streamRowH), "bytes", nil).
 		Min(0).
 		WithTarget(query("A", byStream+`(nats_stream_total_bytes`+streamLeader+`)`, "{{stream_name}}")).
 		WithTarget(query("B", byStream+`(nats_stream_limit_bytes`+streamLeader+` > 0)`, "{{stream_name}} limit"))
@@ -100,7 +105,7 @@ func streamBytes(y int) *timeseries.PanelBuilder {
 func streamByteLimit(y int) *timeseries.PanelBuilder {
 	return series(103, "Bytes against the limit",
 		"Sampled bytes after the limit was enforced. A publish larger than the headroom evicts (discard old) or is rejected, so this can sit below 100% while messages go before their max age. A stream with no byte limit is not drawn.",
-		layout.Pos(12, y, 6, 8), "percentunit", nil).
+		layout.Pos(12, y, 6, streamRowH), "percentunit", nil).
 		Min(0).
 		Max(1).
 		WithTarget(query("A",
@@ -111,7 +116,7 @@ func streamByteLimit(y int) *timeseries.PanelBuilder {
 func streamSeqRate(y int) *timeseries.PanelBuilder {
 	return series(104, "Last sequence rate (msg/s)",
 		"How fast each stream's last sequence advances: the publish rate into the stream. For 5m after leadership returns to an earlier leader it can include older traffic. The exporter has no per-subject rate; Schwab Market Feed shows publishes by type.",
-		layout.Pos(18, y, 6, 8), "short", nil).
+		layout.Pos(18, y, 6, streamRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A",
 			byStream+`(rate(nats_stream_last_seq`+streamLeader+`[5m]) and nats_stream_last_seq`+streamLeader+`)`,
@@ -126,7 +131,7 @@ func streamSeqRate(y int) *timeseries.PanelBuilder {
 func waitingPulls(y int) *timeseries.PanelBuilder {
 	return series(201, "Waiting pulls",
 		"Pull requests waiting on the consumer leader: now, and the 10m maximum the alert reads. NatsConsumerNotPulling fires when the 10m maximum is 0 AND panel 202 is 0 for the same consumer, or when panel 208 names a durable; either must hold for a further 5m.",
-		layout.Pos(0, y, 12, 8), "short", nil).
+		layout.Pos(0, y, 12, durableRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(nats_consumer_num_waiting`+consumerLeader+`)`, consumerLegend)).
 		WithTarget(query("B", byConsumer+`(max_over_time(nats_consumer_num_waiting`+consumerLeader+`[10m]))`, consumerLegend+" max 10m"))
@@ -135,7 +140,7 @@ func waitingPulls(y int) *timeseries.PanelBuilder {
 func deliveredAdvance(y int) *timeseries.PanelBuilder {
 	return series(202, "NotPulling term: delivered advance (10m)",
 		"How far the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. Measured inside each series, so a change of consumer, stream or meta leader is not movement; nor is a delivery that falls only between the old leader's last sample and the new one's first. If leadership returns within 10m to an earlier combination of leaders that now reports another sequence, the difference shows here.",
-		layout.Pos(12, y, 12, 8), "short", nil).
+		layout.Pos(12, y, 12, durableRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A", advance10m("nats_consumer_delivered_consumer_seq"), consumerLegend))
 }
@@ -143,7 +148,7 @@ func deliveredAdvance(y int) *timeseries.PanelBuilder {
 func pending(y int) *timeseries.PanelBuilder {
 	return series(203, "Pending",
 		"Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog's pending branch is this above 1,000 AND panel 204 at 0 or more. It fires after 30m in which one consumer met this branch or the stalled-ack branch (panels 205, 206); passing from one to the other keeps the timer. In a scrape gap this graph can go blank while vmalert still reads the last sample: panel 209 says whether the alert is active.",
-		layout.Pos(0, y, 12, 8), "short", pp(1000)).
+		layout.Pos(0, y, 12, durableRowH), "short", pp(1000)).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(nats_consumer_num_pending`+consumerLeader+`)`, consumerLegend))
 }
@@ -152,7 +157,7 @@ func pending(y int) *timeseries.PanelBuilder {
 func pendingSlope(y int) *timeseries.PanelBuilder {
 	return series(204, "Pending slope (30m)",
 		"Change in pending per second over 30 minutes. Below 0 the backlog is draining, which holds off the pending-count branch of NatsConsumerBacklog only. The stalled-acknowledgement branch (panels 205 and 206) can fire while pending drains.",
-		layout.Pos(12, y, 12, 8), "short", nil).
+		layout.Pos(12, y, 12, durableRowH), "short", nil).
 		WithTarget(query("A",
 			`deriv((`+byConsumer+`(nats_consumer_num_pending`+consumerLeader+`))[30m:1m])`,
 			consumerLegend))
@@ -161,7 +166,7 @@ func pendingSlope(y int) *timeseries.PanelBuilder {
 func ackPending(y int) *timeseries.PanelBuilder {
 	return series(205, "Ack pending",
 		"Messages delivered and not yet acknowledged: now, and the 10m minimum. NatsConsumerBacklog's stalled-ack branch is the 10m minimum above 0 AND panel 206 at 0. It shares one 30m timer with the pending branch (panels 203, 204).",
-		layout.Pos(0, y, 8, 8), "short", nil).
+		layout.Pos(0, y, 8, durableRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(nats_consumer_num_ack_pending`+consumerLeader+`)`, consumerLegend)).
 		WithTarget(query("B", `min by (stream_name, consumer_name) (min_over_time(nats_consumer_num_ack_pending`+consumerLeader+`[10m]))`, consumerLegend+" min 10m"))
@@ -170,7 +175,7 @@ func ackPending(y int) *timeseries.PanelBuilder {
 func ackFloorAdvance(y int) *timeseries.PanelBuilder {
 	return series(206, "Backlog term: ack floor advance (10m)",
 		"How far the ack floor (a stream sequence) moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. Measured inside each series, as on panel 202, so a leader change is not movement.",
-		layout.Pos(8, y, 8, 8), "short", nil).
+		layout.Pos(8, y, 8, durableRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A", advance10m("nats_consumer_ack_floor_stream_seq"), consumerLegend))
 }
@@ -178,7 +183,7 @@ func ackFloorAdvance(y int) *timeseries.PanelBuilder {
 func deliveryRate(y int) *timeseries.PanelBuilder {
 	return series(207, "Delivery rate (msg/s)",
 		"Deliveries per second, redeliveries included. Rated inside each leader's own series, so a handoff between two leaders at different sequences is not counted. If leadership returns to an earlier leader within 5m, its older samples can show traffic that has stopped.",
-		layout.Pos(16, y, 8, 8), "short", nil).
+		layout.Pos(16, y, 8, durableRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A",
 			byConsumer+`(rate(nats_consumer_delivered_consumer_seq`+consumerLeader+`[5m]) and nats_consumer_delivered_consumer_seq`+consumerLeader+`)`,
@@ -187,7 +192,7 @@ func deliveryRate(y int) *timeseries.PanelBuilder {
 
 // monitoredDurables are the durables NatsConsumerNotPulling watches for
 // absence. Keep in step with alert-rules.yaml.
-var monitoredDurables = []string{"go-notify", "market-store", "market-store-options", "market-store-events"}
+var monitoredDurables = []string{"go-notify", "market-store", "market-store-account", "market-store-options", "market-store-events"}
 
 // missingDurables — id 208. The alert's absent_over_time clauses: a
 // durable gone for the whole range draws nothing on panel 201.
@@ -227,7 +232,7 @@ func alertState(y int) *statetimeline.PanelBuilder {
 		Datasource(datasources.Victoria()).
 		WithTarget(query("A",
 			`max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer) (max_over_time(ALERTS{alertname=~"NatsConsume.*"}[$__interval]))`,
-			"{{alertname}} {{alertstate}} {{namespace}} {{pod}} {{stream_name}} {{consumer_name}}{{consumer}}")).
+			"{{alertname}} {{alertstate}} {{consumer_name}}{{consumer}} {{pod}}")).
 		Mappings([]dashboard.ValueMapping{valueMapping("1", "active", "red")}).
 		Thresholds(thresholds.Build([]thresholds.Step{
 			{Color: "transparent", Value: nil},
@@ -272,7 +277,7 @@ func consumeErrorsByClass(y int) *timeseries.PanelBuilder {
 func redeliveries(y int) *timeseries.PanelBuilder {
 	return series(303, "Redelivered messages",
 		"Messages the consumer has delivered more than once and not yet had acknowledged.",
-		layout.Pos(0, y, 12, 8), "short", nil).
+		layout.Pos(0, y, 12, durableRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(nats_consumer_num_redelivered`+consumerLeader+`)`, consumerLegend))
 }
@@ -280,7 +285,7 @@ func redeliveries(y int) *timeseries.PanelBuilder {
 func recreations(y int) *timeseries.PanelBuilder {
 	return series(304, "Consume iterator recoveries (15m)",
 		"Times a consume runner recovered from a terminal error by reapplying the consumer config and opening a new iterator. The durable and its ack state may have survived.",
-		layout.Pos(12, y, 12, 8), "short", nil).
+		layout.Pos(12, y, 12, durableRowH), "short", nil).
 		Min(0).
 		WithTarget(query("A",
 			`sum by (consumer) (increase(natsconn_consumer_recreations_total[15m]))`,
@@ -292,10 +297,10 @@ func connected(y int) *statetimeline.PanelBuilder {
 		Id(305).
 		Title("Connected").
 		Description("Each service pod's NATS connections; red means a disconnect was scraped in the step ending there. A gap means the pod reported nothing.").
-		GridPos(layout.Pos(0, y, 8, 8)).
+		GridPos(layout.Pos(0, y, 24, 14)).
 		Datasource(datasources.Victoria()).
 		Interval("1m").
-		WithTarget(query("A", `min by (namespace, pod, conn) (min_over_time(natsconn_connected[$__interval]))`, "{{conn}} ({{namespace}}/{{pod}})")).
+		WithTarget(query("A", `min by (namespace, pod, conn) (min_over_time(natsconn_connected[$__interval]))`, "{{conn}} ({{pod}})")).
 		Mappings([]dashboard.ValueMapping{
 			valueMapping("0", "Disconnected", "red"),
 			valueMapping("1", "Connected", "green"),
@@ -311,7 +316,7 @@ func connected(y int) *statetimeline.PanelBuilder {
 func disconnects(y int) *timeseries.PanelBuilder {
 	return series(306, "Disconnects (15m)",
 		"Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208; that instance has no stream name), either held 5m more. It does not watch publishers: use panel 305.",
-		layout.Pos(8, y, 8, 8), "short", nil).
+		layout.Pos(0, y, 12, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", `sum by (conn) (increase(natsconn_disconnects_total[15m]))`, "{{conn}}"))
 }
@@ -319,7 +324,7 @@ func disconnects(y int) *timeseries.PanelBuilder {
 func asyncErrors(y int) *timeseries.PanelBuilder {
 	return series(307, "Async errors (15m)",
 		"Errors the NATS client reported asynchronously, such as a slow subscriber.",
-		layout.Pos(16, y, 8, 8), "short", nil).
+		layout.Pos(12, y, 12, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", `sum by (conn) (increase(natsconn_async_errors_total[15m]))`, "{{conn}}"))
 }

@@ -440,6 +440,10 @@ spec:
         # and a new leader can report a lower sequence than the old one
         # (go-notify, 4 then 0, on 2026-12-04), so neither changes() nor a
         # range taken across series can be used here or in NatsConsumerBacklog.
+        # Two limits remain, since the exporter labels no leadership term:
+        # leadership returning within 10m to the same set of leaders, which now
+        # reports another sequence, reads as advancing and delays the alert;
+        # and a window with at most one sample per series reads as stalled.
         - alert: NatsConsumerNotPulling
           expr: |
             (
@@ -452,6 +456,7 @@ spec:
             )
             or absent_over_time(nats_consumer_num_waiting{consumer_name="go-notify",is_consumer_leader="true"}[10m])
             or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store",is_consumer_leader="true"}[10m])
+            or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store-account",is_consumer_leader="true"}[10m])
             or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store-options",is_consumer_leader="true"}[10m])
             or absent_over_time(nats_consumer_num_waiting{consumer_name="market-store-events",is_consumer_leader="true"}[10m])
           for: 5m
