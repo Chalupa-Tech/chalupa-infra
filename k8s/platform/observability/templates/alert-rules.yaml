@@ -409,8 +409,17 @@ spec:
         # store now counts that case apart and exports it at 0 from package
         # init. increase_pure (MetricsQL) counts a new series from 0, so a
         # burst before a new pod's first scrape is not taken as its baseline.
+        # A container restart keeps the series' labels, and a new process whose
+        # first scraped value equals the old one's last shows no increase, so
+        # a non-zero count in a process under an hour old also fires.
         - alert: EventsKeyCollision
-          expr: sum by (namespace) (increase_pure(marketstore_event_messages_skipped_total{reason="same_received_at"}[1h])) > 0
+          expr: |
+            sum by (namespace) (increase_pure(marketstore_event_messages_skipped_total{reason="same_received_at"}[1h])) > 0
+            or
+            sum by (namespace) (
+              marketstore_event_messages_skipped_total{reason="same_received_at"} > 0
+              and on (namespace, pod, instance) (time() - process_start_time_seconds{job="go-market-store"}) < 3600
+            ) > 0
           labels:
             severity: warning
           annotations:
