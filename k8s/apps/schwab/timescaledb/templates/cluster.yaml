@@ -65,6 +65,14 @@ spec:
         login: true
         passwordSecret:
           name: timescaledb-papertrader-secret
+      # go-notify reads five tables and writes nothing. Its SELECT grants
+      # and statement_timeout are in migration 010, which also creates the
+      # role if this reconcile has not yet; no inRoles.
+      - name: {{ .Values.database.notifyUser }}
+        ensure: present
+        login: true
+        passwordSecret:
+          name: timescaledb-notify-secret
     services:
       additional:
         - selectorType: rw

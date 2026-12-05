@@ -1,0 +1,33 @@
+# The earnings message before the open (RUN_MODE=morning): sent only on a
+# trading day when a holding has an earnings line.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-notify-morning
+  labels:
+    app: go-notify
+spec:
+  schedule: "{{ .Values.morning.schedule }}"
+  timeZone: "{{ .Values.morning.timeZone }}"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 3600
+      backoffLimit: 1
+      # Cap any single Job at 5 min: a run is a market hours call and a
+      # few small queries, well under a minute.
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app: go-notify
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: go-notify
+              image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              {{- include "go-notify.jobEnv" (dict "Values" .Values "runMode" "morning") | nindent 14 }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
