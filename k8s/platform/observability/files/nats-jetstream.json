@@ -409,7 +409,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a change of consumer, stream or meta leader relabels the series, and a new series' first sample counts as one change for up to 10m. Panel 207 shows real deliveries; consumer_leader, stream_leader and meta_leader on the raw series show an election.",
+      "description": "How far the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. Measured inside each series, so a change of consumer, stream or meta leader is not movement; nor is a delivery that falls only between the old leader's last sample and the new one's first. If leadership returns within 10m to an earlier combination of leaders that now reports another sequence, the difference shows here.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -462,12 +462,12 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (stream_name, consumer_name) (changes(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[10m]))",
+          "expr": "max by (stream_name, consumer_name) (max_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[10m]) - min_over_time(nats_consumer_delivered_consumer_seq{is_consumer_leader=\"true\"}[10m]))",
           "legendFormat": "{{stream_name}}/{{consumer_name}}",
           "refId": "A"
         }
       ],
-      "title": "NotPulling term: delivered changes (10m)",
+      "title": "NotPulling term: delivered advance (10m)",
       "transparent": false,
       "type": "timeseries"
     },
@@ -685,7 +685,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a change of consumer, stream or meta leader counts as one change for up to 10m, with the floor flat.",
+      "description": "How far the ack floor (a stream sequence) moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. Measured inside each series, as on panel 202, so a leader change is not movement.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -738,12 +738,12 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (stream_name, consumer_name) (changes(nats_consumer_ack_floor_stream_seq{is_consumer_leader=\"true\"}[10m]))",
+          "expr": "max by (stream_name, consumer_name) (max_over_time(nats_consumer_ack_floor_stream_seq{is_consumer_leader=\"true\"}[10m]) - min_over_time(nats_consumer_ack_floor_stream_seq{is_consumer_leader=\"true\"}[10m]))",
           "legendFormat": "{{stream_name}}/{{consumer_name}}",
           "refId": "A"
         }
       ],
-      "title": "Backlog term: ack floor changes (10m)",
+      "title": "Backlog term: ack floor advance (10m)",
       "transparent": false,
       "type": "timeseries"
     },

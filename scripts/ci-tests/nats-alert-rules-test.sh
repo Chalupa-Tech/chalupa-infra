@@ -32,6 +32,9 @@ names = [r["alert"] for r in groups[0]["rules"]]
 assert names == ["NatsConsumeFailing", "NatsConsumerNotPulling", "NatsConsumerBacklog"], names
 for r in groups[0]["rules"]:
     assert r.pop("annotations")["summary"], r["alert"]
+    # promtool cannot show this: VictoriaMetrics, unlike Prometheus, counts
+    # the first sample of the series a leader election starts as a change.
+    assert "changes(" not in r["expr"], r["alert"] + ": changes() reads a NATS leader election as progress"
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 

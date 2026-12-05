@@ -318,3 +318,103 @@ tests:
       - eval_time: 89m
         alertname: NatsConsumerBacklog
         exp_alerts: []
+
+  # go-notify has no pull and delivers nothing. Its leader moves from nats-2
+  # to nats-0 at 15m, and the new leader reports sequence 0 where the old one
+  # reported 4 (seen live 2026-12-04). That is not movement. Prometheus does
+  # not count a new series' first sample, so the VictoriaMetrics half of the
+  # fault is guarded in nats-alert-rules-test.sh instead.
+  - name: a leader change to a lower sequence does not hide a missing pull
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", consumer_leader="nats-2", pod="nats-2"}'
+        values: '0x29 stale'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", consumer_leader="nats-2", pod="nats-2"}'
+        values: '4x29 stale'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", consumer_leader="nats-0", pod="nats-0"}'
+        values: '_x30 0x50'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", consumer_leader="nats-0", pod="nats-0"}'
+        values: '_x30 0x50'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="SCHWAB_MARKET", consumer_name="market-store-options", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
+        values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", consumer_leader="nats-1", pod="nats-1"}'
+        values: '7x80'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: NatsConsumerNotPulling
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+      - eval_time: 20m
+        alertname: NatsConsumerNotPulling
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+      - eval_time: 24m
+        alertname: NatsConsumerNotPulling
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+      - eval_time: 30m
+        alertname: NatsConsumerNotPulling
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+
+  # The same handoff at 35m, with a message delivered and never completed.
+  - name: a leader change to a lower ack floor does not clear a stalled ack
+    interval: 30s
+    input_series:
+      - series: 'nats_consumer_num_ack_pending{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", consumer_leader="nats-2", pod="nats-2"}'
+        values: '1x69 stale'
+      - series: 'nats_consumer_ack_floor_stream_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", consumer_leader="nats-2", pod="nats-2"}'
+        values: '4x69 stale'
+      - series: 'nats_consumer_num_ack_pending{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", consumer_leader="nats-0", pod="nats-0"}'
+        values: '_x70 1x50'
+      - series: 'nats_consumer_ack_floor_stream_seq{stream_name="SCHWAB_TOKENS", consumer_name="go-notify", is_consumer_leader="true", consumer_leader="nats-0", pod="nats-0"}'
+        values: '_x70 0x50'
+    alert_rule_test:
+      - eval_time: 34m
+        alertname: NatsConsumerBacklog
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+      - eval_time: 37m
+        alertname: NatsConsumerBacklog
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+      - eval_time: 44m
+        alertname: NatsConsumerBacklog
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning
+      - eval_time: 50m
+        alertname: NatsConsumerBacklog
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_TOKENS
+              consumer_name: go-notify
+              severity: warning

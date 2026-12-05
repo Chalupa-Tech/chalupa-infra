@@ -63,11 +63,11 @@ func compose() (dashboard.Dashboard, error) {
 
 	db.WithRow(layout.Row(consumerRowID, consumerRowY, "Consumers (NatsConsumerNotPulling, NatsConsumerBacklog)"))
 	db.WithPanel(waitingPulls(consumerRowY + 1))
-	db.WithPanel(deliveredChanges(consumerRowY + 1))
+	db.WithPanel(deliveredAdvance(consumerRowY + 1))
 	db.WithPanel(pending(consumerRowY + 9))
 	db.WithPanel(pendingSlope(consumerRowY + 9))
 	db.WithPanel(ackPending(consumerRowY + 17))
-	db.WithPanel(ackFloorChanges(consumerRowY + 17))
+	db.WithPanel(ackFloorAdvance(consumerRowY + 17))
 	db.WithPanel(deliveryRate(consumerRowY + 17))
 	db.WithPanel(missingDurables(consumerRowY + 25))
 	db.WithPanel(alertState(consumerRowY + 25))

@@ -31,6 +31,14 @@ const (
 	consumerLegend = "{{stream_name}}/{{consumer_name}}"
 )
 
+// advance10m is the alerts' "did this sequence move" operand: max minus min
+// inside each series, so a leader election (a new series, which may report a
+// lower sequence) is not movement. Keep in step with alert-rules.yaml.
+func advance10m(metric string) string {
+	sel := metric + consumerLeader + `[10m]`
+	return byConsumer + `(max_over_time(` + sel + `) - min_over_time(` + sel + `))`
+}
+
 func pp(v float64) *float64 { return &v }
 
 func stringPtr(s string) *string { return &s }
@@ -124,12 +132,12 @@ func waitingPulls(y int) *timeseries.PanelBuilder {
 		WithTarget(query("B", byConsumer+`(max_over_time(nats_consumer_num_waiting`+consumerLeader+`[10m]))`, consumerLegend+" max 10m"))
 }
 
-func deliveredChanges(y int) *timeseries.PanelBuilder {
-	return series(202, "NotPulling term: delivered changes (10m)",
-		"How often the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. This is the alert's operand, not proof of progress: a change of consumer, stream or meta leader relabels the series, and a new series' first sample counts as one change for up to 10m. Panel 207 shows real deliveries; consumer_leader, stream_leader and meta_leader on the raw series show an election.",
+func deliveredAdvance(y int) *timeseries.PanelBuilder {
+	return series(202, "NotPulling term: delivered advance (10m)",
+		"How far the delivered consumer sequence moved in 10 minutes: the second term of NatsConsumerNotPulling. A busy consumer may have no waiting pull, but it moves here. 0 on its own is a quiet consumer. Measured inside each series, so a change of consumer, stream or meta leader is not movement; nor is a delivery that falls only between the old leader's last sample and the new one's first. If leadership returns within 10m to an earlier combination of leaders that now reports another sequence, the difference shows here.",
 		layout.Pos(12, y, 12, 8), "short", nil).
 		Min(0).
-		WithTarget(query("A", byConsumer+`(changes(nats_consumer_delivered_consumer_seq`+consumerLeader+`[10m]))`, consumerLegend))
+		WithTarget(query("A", advance10m("nats_consumer_delivered_consumer_seq"), consumerLegend))
 }
 
 func pending(y int) *timeseries.PanelBuilder {
@@ -159,12 +167,12 @@ func ackPending(y int) *timeseries.PanelBuilder {
 		WithTarget(query("B", `min by (stream_name, consumer_name) (min_over_time(nats_consumer_num_ack_pending`+consumerLeader+`[10m]))`, consumerLegend+" min 10m"))
 }
 
-func ackFloorChanges(y int) *timeseries.PanelBuilder {
-	return series(206, "Backlog term: ack floor changes (10m)",
-		"How often the ack floor moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. As on panel 202, a change of consumer, stream or meta leader counts as one change for up to 10m, with the floor flat.",
+func ackFloorAdvance(y int) *timeseries.PanelBuilder {
+	return series(206, "Backlog term: ack floor advance (10m)",
+		"How far the ack floor (a stream sequence) moved in 10 minutes. 0 while panel 205's minimum is above 0 means a message is delivered and never completed. Measured inside each series, as on panel 202, so a leader change is not movement.",
 		layout.Pos(8, y, 8, 8), "short", nil).
 		Min(0).
-		WithTarget(query("A", byConsumer+`(changes(nats_consumer_ack_floor_stream_seq`+consumerLeader+`[10m]))`, consumerLegend))
+		WithTarget(query("A", advance10m("nats_consumer_ack_floor_stream_seq"), consumerLegend))
 }
 
 func deliveryRate(y int) *timeseries.PanelBuilder {
