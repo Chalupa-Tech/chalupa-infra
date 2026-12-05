@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase-21 — insider-trade lines)
+
+- **`EventsKeyCollision` alert** on any increase of `marketstore_event_messages_skipped_total{reason="same_received_at"}`: one go-event-feed poll gave two items one key, and only the first was stored.
+  The lines of an insider filing shared one id until go-event-feed v0.4.0, and 3,481 versions were lost without an alert.
+- **Migration 011** hides from `events_current` the insider rows stored under the bare filing id (`insider:<filing id>`); every line they held is republished under its per-line id before it runs. No row changes.
+
 ### Fixed (platform phase-102c, token watcher image)
 
 - **`token-expiration-watcher` moves from v0.7.0 to v0.8.1**, the server's version.
