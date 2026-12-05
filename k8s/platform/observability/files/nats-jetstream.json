@@ -875,7 +875,7 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "absent_over_time(nats_consumer_num_waiting{consumer_name=\"go-notify\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-account\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-options\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{consumer_name=\"market-store-events\",is_consumer_leader=\"true\"}[10m])",
+          "expr": "absent_over_time(nats_consumer_num_waiting{stream_name=\"SCHWAB_TOKENS\",consumer_name=\"go-notify\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{stream_name=\"SCHWAB_MARKET\",consumer_name=\"market-store\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{stream_name=\"SCHWAB_MARKET\",consumer_name=\"market-store-account\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{stream_name=\"SCHWAB_MARKET\",consumer_name=\"market-store-options\",is_consumer_leader=\"true\"}[10m]) or absent_over_time(nats_consumer_num_waiting{stream_name=\"EVENTS\",consumer_name=\"market-store-events\",is_consumer_leader=\"true\"}[10m])",
           "instant": true,
           "legendFormat": "{{consumer_name}}",
           "range": false,
@@ -891,7 +891,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.",
+      "description": "vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance; a NatsConsumerNotPulling lane marked missing comes from a missing-durable clause. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.",
       "fieldConfig": {
         "defaults": {
           "mappings": [
@@ -945,8 +945,8 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer) (max_over_time(ALERTS{alertname=~\"NatsConsume.*\"}[$__interval]))",
-          "legendFormat": "{{alertname}} {{alertstate}} {{consumer_name}}{{consumer}} {{pod}}",
+          "expr": "max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer, kind) (label_replace(max_over_time(ALERTS{alertname=~\"NatsConsume.*\"}[$__interval]), \"kind\", \"missing\", \"is_consumer_leader\", \"true\"))",
+          "legendFormat": "{{alertname}} {{alertstate}} {{consumer_name}}{{consumer}} {{kind}} {{pod}}",
           "refId": "A"
         }
       ],
@@ -1321,7 +1321,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208; that instance has no stream name), either held 5m more. It does not watch publishers: use panel 305.",
+      "description": "Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208), either held 5m more. It does not watch publishers: use panel 305.",
       "fieldConfig": {
         "defaults": {
           "color": {

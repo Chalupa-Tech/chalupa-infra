@@ -192,14 +192,20 @@ func deliveryRate(y int) *timeseries.PanelBuilder {
 
 // monitoredDurables are the durables NatsConsumerNotPulling watches for
 // absence. Keep in step with alert-rules.yaml.
-var monitoredDurables = []string{"go-notify", "market-store", "market-store-account", "market-store-options", "market-store-events"}
+var monitoredDurables = []struct{ stream, name string }{
+	{"SCHWAB_TOKENS", "go-notify"},
+	{"SCHWAB_MARKET", "market-store"},
+	{"SCHWAB_MARKET", "market-store-account"},
+	{"SCHWAB_MARKET", "market-store-options"},
+	{"EVENTS", "market-store-events"},
+}
 
 // missingDurables — id 208. The alert's absent_over_time clauses: a
 // durable gone for the whole range draws nothing on panel 201.
 func missingDurables(y int) *stat.PanelBuilder {
 	clauses := make([]string, 0, len(monitoredDurables))
 	for _, d := range monitoredDurables {
-		clauses = append(clauses, `absent_over_time(nats_consumer_num_waiting{consumer_name="`+d+`",is_consumer_leader="true"}[10m])`)
+		clauses = append(clauses, `absent_over_time(nats_consumer_num_waiting{stream_name="`+d.stream+`",consumer_name="`+d.name+`",is_consumer_leader="true"}[10m])`)
 	}
 	return stat.NewPanelBuilder().
 		Id(208).
@@ -226,13 +232,13 @@ func alertState(y int) *statetimeline.PanelBuilder {
 	return statetimeline.NewPanelBuilder().
 		Id(209).
 		Title("Nats* alerts: pending and firing").
-		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.").
+		Description("vmalert's ALERTS series for NatsConsumeFailing, NatsConsumerNotPulling and NatsConsumerBacklog, one lane per alert instance; a NatsConsumerNotPulling lane marked missing comes from a missing-durable clause. Each point covers the step ending there, so a lane starts and ends up to one step after the alert did; zoom in for exact times.").
 		GridPos(layout.Pos(8, y, 16, 6)).
 		Interval("1m"). // at least vmalert's 20s evaluation, or zooming in draws gaps
 		Datasource(datasources.Victoria()).
 		WithTarget(query("A",
-			`max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer) (max_over_time(ALERTS{alertname=~"NatsConsume.*"}[$__interval]))`,
-			"{{alertname}} {{alertstate}} {{consumer_name}}{{consumer}} {{pod}}")).
+			`max by (alertname, alertstate, namespace, pod, stream_name, consumer_name, consumer, kind) (label_replace(max_over_time(ALERTS{alertname=~"NatsConsume.*"}[$__interval]), "kind", "missing", "is_consumer_leader", "true"))`,
+			"{{alertname}} {{alertstate}} {{consumer_name}}{{consumer}} {{kind}} {{pod}}")).
 		Mappings([]dashboard.ValueMapping{valueMapping("1", "active", "red")}).
 		Thresholds(thresholds.Build([]thresholds.Step{
 			{Color: "transparent", Value: nil},
@@ -315,7 +321,7 @@ func connected(y int) *statetimeline.PanelBuilder {
 
 func disconnects(y int) *timeseries.PanelBuilder {
 	return series(306, "Disconnects (15m)",
-		"Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208; that instance has no stream name), either held 5m more. It does not watch publishers: use panel 305.",
+		"Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208), either held 5m more. It does not watch publishers: use panel 305.",
 		layout.Pos(0, y, 12, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", `sum by (conn) (increase(natsconn_disconnects_total[15m]))`, "{{conn}}"))

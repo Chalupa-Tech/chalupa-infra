@@ -128,7 +128,8 @@ tests:
               consumer_name: go-notify
               severity: warning
 
-  # market-store-options and market-store-account are gone from 10m.
+  # market-store-options and market-store-account are gone from 10m. A durable of
+  # the same name on another stream does not stand in for the expected one.
   - name: a durable that disappears fires
     interval: 30s
     input_series:
@@ -152,6 +153,10 @@ tests:
         values: '1x80'
       - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="market-store-events", is_consumer_leader="true", pod="nats-0"}'
         values: '7x80'
+      - series: 'nats_consumer_num_waiting{stream_name="EVENTS", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
+        values: '1x80'
+      - series: 'nats_consumer_delivered_consumer_seq{stream_name="EVENTS", consumer_name="market-store-account", is_consumer_leader="true", pod="nats-0"}'
+        values: '7x80'
     alert_rule_test:
       - eval_time: 18m
         alertname: NatsConsumerNotPulling
@@ -160,10 +165,12 @@ tests:
         alertname: NatsConsumerNotPulling
         exp_alerts:
           - exp_labels:
+              stream_name: SCHWAB_MARKET
               consumer_name: market-store-options
               is_consumer_leader: "true"
               severity: warning
           - exp_labels:
+              stream_name: SCHWAB_MARKET
               consumer_name: market-store-account
               is_consumer_leader: "true"
               severity: warning
