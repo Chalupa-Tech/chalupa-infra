@@ -476,7 +476,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog's pending branch is this above 1,000 AND panel 204 at 0 or more. It fires after 30m in which one consumer met this branch or the stalled-ack branch (panels 205, 206); passing from one to the other keeps the timer.",
+      "description": "Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog's pending branch is this above 1,000 AND panel 204 at 0 or more. It fires after 30m in which one consumer met this branch or the stalled-ack branch (panels 205, 206); passing from one to the other keeps the timer. In a scrape gap this graph can go blank while vmalert still reads the last sample: panel 209 says whether the alert is active.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1321,7 +1321,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Lost connections per client. A lost connection counts one consume error at most, so NatsConsumerNotPulling pages only if the outage stops a durable's pulls and deliveries. Nothing there watches publishers: use panel 305.",
+      "description": "Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208; that instance has no stream name), either held 5m more. It does not watch publishers: use panel 305.",
       "fieldConfig": {
         "defaults": {
           "color": {

@@ -134,7 +134,7 @@ func deliveredChanges(y int) *timeseries.PanelBuilder {
 
 func pending(y int) *timeseries.PanelBuilder {
 	return series(203, "Pending",
-		"Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog's pending branch is this above 1,000 AND panel 204 at 0 or more. It fires after 30m in which one consumer met this branch or the stalled-ack branch (panels 205, 206); passing from one to the other keeps the timer.",
+		"Messages in the stream not yet delivered to the consumer. NatsConsumerBacklog's pending branch is this above 1,000 AND panel 204 at 0 or more. It fires after 30m in which one consumer met this branch or the stalled-ack branch (panels 205, 206); passing from one to the other keeps the timer. In a scrape gap this graph can go blank while vmalert still reads the last sample: panel 209 says whether the alert is active.",
 		layout.Pos(0, y, 12, 8), "short", pp(1000)).
 		Min(0).
 		WithTarget(query("A", byConsumer+`(nats_consumer_num_pending`+consumerLeader+`)`, consumerLegend))
@@ -302,7 +302,7 @@ func connected(y int) *statetimeline.PanelBuilder {
 
 func disconnects(y int) *timeseries.PanelBuilder {
 	return series(306, "Disconnects (15m)",
-		"Lost connections per client. A lost connection counts one consume error at most, so NatsConsumerNotPulling pages only if the outage stops a durable's pulls and deliveries. Nothing there watches publishers: use panel 305.",
+		"Lost connections per client; each counts one consume error at most. NatsConsumerNotPulling needs a durable with no waiting pull and no delivery for 10m, or a named durable no leader reports for 10m (panel 208; that instance has no stream name), either held 5m more. It does not watch publishers: use panel 305.",
 		layout.Pos(8, y, 8, 8), "short", nil).
 		Min(0).
 		WithTarget(query("A", `sum by (conn) (increase(natsconn_disconnects_total[15m]))`, "{{conn}}"))
