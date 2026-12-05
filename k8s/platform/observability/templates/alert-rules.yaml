@@ -406,20 +406,14 @@ spec:
 
         # market-data phase 21: insider-trade lines of one filing shared an
         # id, and 3,481 versions were skipped as stale with no alert. The
-        # store now counts that case apart and exports it at 0 from package
-        # init. increase_pure (MetricsQL) counts a new series from 0, so a
-        # burst before a new pod's first scrape is not taken as its baseline.
-        # A container restart keeps the series' labels, and a new process whose
-        # first scraped value equals the old one's last shows no increase, so
-        # a non-zero count in a process under an hour old also fires.
+        # store now counts that case apart (skipped{reason="same_received_at"})
+        # and sets the time of the last one. Reading the time, not the
+        # counter's increase, needs no baseline sample, so a burst before a
+        # new pod's first scrape, a container restart and a scrape gap neither
+        # hide a collision nor raise an old one again; max_over_time keeps a
+        # collision of a process that restarted within the hour.
         - alert: EventsKeyCollision
-          expr: |
-            sum by (namespace) (increase_pure(marketstore_event_messages_skipped_total{reason="same_received_at"}[1h])) > 0
-            or
-            sum by (namespace) (
-              marketstore_event_messages_skipped_total{reason="same_received_at"} > 0
-              and on (namespace, pod, instance) (time() - process_start_time_seconds{job="go-market-store"}) < 3600
-            ) > 0
+          expr: max by (namespace) (max_over_time(marketstore_event_last_collision_timestamp_seconds[1h])) > time() - 3600
           labels:
             severity: warning
           annotations:
