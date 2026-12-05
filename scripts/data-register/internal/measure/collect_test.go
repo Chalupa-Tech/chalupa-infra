@@ -2,6 +2,8 @@ package measure
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +77,12 @@ func TestStreamAtCap(t *testing.T) {
 		{"/jsz", jszAtCap},
 		{"nats_stream_last_seq", vm("50", "")},
 	}}
-	m, err := collector(f, streamContract("EVENTS")).Collect()
+	k := streamContract("EVENTS")
+	k.Path = filepath.Join(t.TempDir(), "events.yaml")
+	if err := os.WriteFile(k.Path, []byte("subjects: events.>\nconsumer: market-store-events\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := collector(f, k).Collect()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +96,7 @@ func TestStreamAtCap(t *testing.T) {
 	if !strings.Contains(strings.Join(d.Details, "|"), "holds 72 h of the configured 168 h") {
 		t.Fatalf("details %v", d.Details)
 	}
-	if len(m.Streams) != 1 || m.Streams[0].Consumers[0].Name != "market-store-events" {
+	if len(m.Streams) != 1 || m.Streams[0].Consumers[0].Name != "market-store-events" || m.Streams[0].Subjects[0] != "events.>" {
 		t.Fatalf("streams %+v", m.Streams)
 	}
 }
@@ -294,7 +301,7 @@ func TestLogLabelsOnlyForRunningWorkloads(t *testing.T) {
 {"namespace":"12345678","container":"acct","rows":"5"}
 {"namespace":"x","container":"y","rows":"not-a-number"}`
 	f := &fake{restarts: []int64{5}, answers: []answer{{"get pods -A", pods}, {"select/logsql/query", vl}}}
-	c := collector(f, &contract.Contract{ID: "vl", Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": "victorialogs", "target": "x"}}}})
+	c := collector(f, &contract.Contract{ID: "vl", Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": "victorialogs", "target": "observability/victoria-logs-victoria-logs-single-server"}}}})
 	m, err := c.Collect()
 	if err != nil {
 		t.Fatal(err)
@@ -347,15 +354,24 @@ func TestStreamStateFromLeader(t *testing.T) {
 	}
 }
 
-func TestSubjectsRedacted(t *testing.T) {
-	got := subjects([]string{"market.account.12345678", "market.quote.>", "events.*.x-y", "market.acct9"})
-	want := []string{"market.account.<id>", "market.quote.>", "events.*.x-y", "market.<id>"}
+func TestSubjectsAllowlisted(t *testing.T) {
+	c := &Collector{reviewed: "transport: market.quote.> and market.account (consumer market-store)"}
+	got := c.subjects([]string{"market.quote.>", "market.account", "market.account.ddowell", "market.acc", "acct9x7"})
+	want := []string{"market.quote.>", "market.account", "<unreviewed>", "<unreviewed>", "<unreviewed>"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("subjects %v", got)
 		}
 	}
-	if safeName("feed-12345678") != "feed-<id>" || safeName("market-store") != "market-store" {
-		t.Fatal("safeName")
+	if c.safe("market-store") != "market-store" || c.safe("market-store-ddowell") != "<unreviewed>" {
+		t.Fatal("safe")
+	}
+}
+
+func TestFixedTargetMismatchStops(t *testing.T) {
+	f := &fake{restarts: []int64{5}}
+	k := &contract.Contract{ID: "vm", Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": "victoriametrics", "target": "observability/new-vm"}}}}
+	if _, err := collector(f, k).Collect(); err == nil || !strings.Contains(err.Error(), "nothing written") {
+		t.Fatalf("want a refusal, got %v", err)
 	}
 }

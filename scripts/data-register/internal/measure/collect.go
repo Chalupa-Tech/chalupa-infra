@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -80,6 +81,9 @@ type Collector struct {
 	// workloads holds namespace/container for every container the API
 	// server lists; only these pairs are written from log labels.
 	workloads map[string]bool
+	// reviewed is the text of every contract file: a subject, filter or
+	// consumer name is written only if it appears there whole.
+	reviewed string
 }
 
 type compression struct {
@@ -101,6 +105,19 @@ func (c *Collector) warn(f string, a ...any) {
 // Collect reads everything. It returns an error, and no result, if the
 // database pod restarted while it ran.
 func (c *Collector) Collect() (*Measured, error) {
+	var b strings.Builder
+	for _, k := range c.Contracts {
+		if k.Path != "" {
+			if t, err := os.ReadFile(k.Path); err == nil {
+				b.Write(t)
+				b.WriteByte('\n')
+			}
+		}
+	}
+	c.reviewed = b.String()
+	if err := c.checkTargets(); err != nil {
+		return nil, err
+	}
 	if c.Now == nil {
 		c.Now = time.Now
 	}
@@ -186,6 +203,24 @@ func (c *Collector) missingContracted() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// fixedTargets are the stores whose collectors read a configured endpoint
+// rather than the contract's target: the contract must name that one.
+var fixedTargets = map[string]string{
+	"victoriametrics": "observability/vmsingle-vmstack",
+	"victorialogs":    "observability/victoria-logs-victoria-logs-single-server",
+	"victoriatraces":  "observability/victoria-traces-vt-single-server",
+}
+
+func (c *Collector) checkTargets() error {
+	for _, k := range c.Contracts {
+		ms := k.Measure()
+		if want, ok := fixedTargets[ms.Kind]; ok && ms.Target != want {
+			return fmt.Errorf("%s: the %s collector reads %s, the contract names %s; nothing written (change the collector's config with the contract)", k.ID, ms.Kind, want, ms.Target)
+		}
+	}
+	return nil
 }
 
 func (c *Collector) dataset(d *Dataset, ms contract.Measure) {
@@ -430,7 +465,7 @@ func (c *Collector) collectStreams() error {
 			}
 		}
 		st := Stream{
-			Name: s.Name, Subjects: subjects(s.Config.Subjects), Retention: s.Config.Retention,
+			Name: s.Name, Subjects: c.subjects(s.Config.Subjects), Retention: s.Config.Retention,
 			MaxAgeH: float64(s.Config.MaxAge) / 3.6e12, MaxBytes: s.Config.MaxBytes,
 			Discard: s.Config.Discard, Replicas: s.Config.NumReplicas,
 			Messages: s.State.Messages, Bytes: s.State.Bytes, FirstTime: s.State.FirstTS,
@@ -452,7 +487,7 @@ func (c *Collector) collectStreams() error {
 			if kk.Config.FilterSubject != "" {
 				f = append([]string{kk.Config.FilterSubject}, f...)
 			}
-			cons := Consumer{Name: safeName(kk.Name), Filters: subjects(f), Pending: kk.NumPending,
+			cons := Consumer{Name: c.safe(kk.Name), Filters: c.subjects(f), Pending: kk.NumPending,
 				AckPending: kk.NumAckPending, LastActive: kk.Delivered.LastActive, StateFrom: kfrom}
 			if kfrom == "" && s.Config.NumReplicas > 1 {
 				cons.StateFrom = "a replica (leader not read)"
@@ -465,30 +500,34 @@ func (c *Collector) collectStreams() error {
 	return nil
 }
 
-var subjectToken = regexp.MustCompile(`^(?:[a-z][a-z_-]*|\*|>)$`)
-
-// subjects keeps subject templates only: each token must be a word of
-// letters, '_' or '-', or a wildcard. Any other token (one with a digit, an
-// id) is written as <id>, so a per-account subject never reaches a
-// committed file.
-func subjects(in []string) []string {
+// subjects writes a subject or filter only if a contract names it, else
+// <unreviewed>: an identifier in a subject never reaches a committed file.
+func (c *Collector) subjects(in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, s := range in {
-		t := strings.Split(s, ".")
-		for i, x := range t {
-			if !subjectToken.MatchString(x) {
-				t[i] = "<id>"
-			}
-		}
-		out = append(out, strings.Join(t, "."))
+		out = append(out, c.safe(s))
 	}
 	return out
 }
 
-var longDigits = regexp.MustCompile(`\d{4,}`)
+// safe returns s if it appears whole in a contract file, else <unreviewed>.
+func (c *Collector) safe(s string) string {
+	for i := 0; ; {
+		k := strings.Index(c.reviewed[i:], s)
+		if k < 0 || s == "" {
+			return "<unreviewed>"
+		}
+		a, b := i+k, i+k+len(s)
+		if (a == 0 || !nameByte(c.reviewed[a-1])) && (b == len(c.reviewed) || !nameByte(c.reviewed[b])) {
+			return s
+		}
+		i = a + 1
+	}
+}
 
-// safeName drops a run of four or more digits from a consumer name.
-func safeName(s string) string { return longDigits.ReplaceAllString(s, "<id>") }
+func nameByte(b byte) bool {
+	return b == '.' || b == '-' || b == '_' || b == '*' || b == '>' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
 
 var podInPath = regexp.MustCompile(`/pods/([^/:]+)`)
 

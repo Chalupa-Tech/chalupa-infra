@@ -1,5 +1,5 @@
 {
-  "collectedAt": "2026-12-05T23:20:22Z",
+  "collectedAt": "2026-12-05T23:55:36Z",
   "datasets": {
     "cnpg-backup.schwab-ddowell.timescaledb.daily": {
       "selector": "cnpg-backup|schwab-ddowell/timescaledb|",
@@ -48,38 +48,38 @@
     },
     "nats.nats.nats.events": {
       "selector": "nats-stream|EVENTS|",
-      "rows": 160127,
-      "rowsPerDay": 55209,
-      "bytes": 134217263,
-      "bytesPerDay": 46275774.06038332,
-      "oldest": "2026-12-02T19:06:01.415704158Z",
+      "rows": 160128,
+      "rowsPerDay": 55204,
+      "bytes": 134217592,
+      "bytesPerDay": 46271407.553757,
+      "oldest": "2026-12-02T19:06:01.422765686Z",
       "limit": "stream max_bytes",
       "limitBytes": 134217728,
-      "usedFraction": 0.9999965354800224,
+      "usedFraction": 0.9999989867210388,
       "daysToLimit": 0,
       "atLimit": true,
       "details": [
         "limits retention, max age 168 h, discard old, 3 replicas",
-        "durable market-store-events (events.\u003e): 0 pending, 0 awaiting ack, last active 2026-12-05T23:10:58Z",
-        "at its byte cap: holds 76 h of the configured 168 h; the oldest messages are discarded"
+        "durable market-store-events (events.\u003e): 0 pending, 0 awaiting ack, last active 2026-12-05T23:31:33Z",
+        "at its byte cap: holds 77 h of the configured 168 h; the oldest messages are discarded"
       ]
     },
     "nats.nats.nats.schwab_market": {
       "selector": "nats-stream|SCHWAB_MARKET|",
-      "rows": 82322,
-      "rowsPerDay": 9352,
-      "bytes": 293281462,
-      "bytesPerDay": 33317560.70824324,
-      "oldest": "2026-12-03T23:23:57.342264149Z",
+      "rows": 82265,
+      "rowsPerDay": 9324,
+      "bytes": 292623882,
+      "bytesPerDay": 33166292.782690085,
+      "oldest": "2026-12-03T23:58:56.876713058Z",
       "limit": "stream max_bytes",
       "limitBytes": 536870912,
-      "usedFraction": 0.5462792925536633,
+      "usedFraction": 0.545054454356432,
       "details": [
         "limits retention, max age 48 h, discard old, 3 replicas",
-        "durable market-store (market.history.\u003e, market.quote.\u003e, market.orders, market.transactions, market.movers.\u003e): 0 pending, 0 awaiting ack, last active 2026-12-05T23:18:37Z",
+        "durable market-store (market.history.\u003e, market.quote.\u003e, market.orders, market.transactions, market.movers.\u003e): 0 pending, 0 awaiting ack, last active 2026-12-05T23:53:37Z",
         "durable market-store-options (market.options.\u003e): 0 pending, 0 awaiting ack, last active 2026-12-04T21:05:19Z",
-        "durable market-store-account (market.account, market.orders): 0 pending, 0 awaiting ack, last active 2026-12-05T23:18:32Z",
-        "at the current rate it settles near 64 MiB, 12% of its cap, when max age binds"
+        "durable market-store-account (market.account, market.orders): 0 pending, 0 awaiting ack, last active 2026-12-05T23:53:33Z",
+        "at the current rate it settles near 63 MiB, 12% of its cap, when max age binds"
       ]
     },
     "nats.nats.nats.schwab_tokens": {
@@ -119,12 +119,12 @@
     },
     "timescaledb.market.public.account_snapshots": {
       "selector": "table|public.account_snapshots|time",
-      "rows": 376,
-      "rowsPerDay": 52.857142857142854,
+      "rows": 379,
+      "rowsPerDay": 53.285714285714285,
       "bytes": 139264,
-      "bytesPerDay": 19577.38601823708,
+      "bytesPerDay": 19579.89898228421,
       "oldest": "2026-11-19T21:19:53Z",
-      "newest": "2026-12-05T23:08:33Z",
+      "newest": "2026-12-05T23:53:32Z",
       "limit": "database volume (shared)"
     },
     "timescaledb.market.public.candle_backfill_gaps": {
@@ -142,11 +142,11 @@
     "timescaledb.market.public.candles": {
       "selector": "hypertable|public.candles|time",
       "rows": 1449448,
-      "rowsPerDay": 13316.42857142857,
-      "bytes": 464535552,
-      "bytesPerDay": 4267800.222634508,
+      "rowsPerDay": 13320.42857142857,
+      "bytes": 464592896,
+      "bytesPerDay": 4269609.17946773,
       "oldest": "1985-01-02T06:00:00Z",
-      "newest": "2026-12-05T23:10:00Z",
+      "newest": "2026-12-05T23:45:00Z",
       "compression": "0 of 81 chunks compressed",
       "limit": "database volume (shared)"
     },
@@ -160,28 +160,28 @@
     },
     "timescaledb.market.public.candles_1h": {
       "selector": "cagg|public.candles_1h|",
-      "bytes": 6774784,
+      "bytes": 6782976,
       "limit": "database volume (shared)",
       "jobs": [
-        "policy_refresh_continuous_aggregate every 01:00:00: last success 2026-12-05T22:34:07Z, 0 failures"
+        "policy_refresh_continuous_aggregate every 01:00:00: last success 2026-12-05T23:34:07Z, 0 failures"
       ]
     },
     "timescaledb.market.public.candles_from_quotes": {
       "selector": "cagg|public.candles_from_quotes|",
-      "bytes": 80273408,
+      "bytes": 80289792,
       "limit": "database volume (shared)",
       "jobs": [
-        "policy_refresh_continuous_aggregate every 00:05:00: last success 2026-12-05T23:16:44Z, 0 failures"
+        "policy_refresh_continuous_aggregate every 00:05:00: last success 2026-12-05T23:51:44Z, 0 failures"
       ]
     },
     "timescaledb.market.public.events": {
       "selector": "hypertable|public.events|received_at",
-      "rows": 49887,
-      "rowsPerDay": 7126.714285714285,
+      "rows": 49890,
+      "rowsPerDay": 7127.142857142857,
       "bytes": 41656320,
-      "bytesPerDay": 5950902.857142857,
+      "bytesPerDay": 5950902.857142856,
       "oldest": "2026-12-02T19:04:06Z",
-      "newest": "2026-12-05T23:10:58Z",
+      "newest": "2026-12-05T23:31:33Z",
       "compression": "0 of 2 chunks compressed",
       "limit": "database volume (shared)",
       "jobs": [
@@ -242,12 +242,12 @@
     },
     "timescaledb.market.public.paper_cash": {
       "selector": "hypertable|public.paper_cash|time",
-      "rows": 1586061,
+      "rows": 1586236,
       "rowsPerDay": 7200,
-      "bytes": 29278208,
-      "bytesPerDay": 132909.8298236953,
+      "bytes": 29327360,
+      "bytesPerDay": 133118.26991696065,
       "oldest": "2026-04-18T15:02:03Z",
-      "newest": "2026-12-05T23:20:21Z",
+      "newest": "2026-12-05T23:55:21Z",
       "compression": "32 of 34 chunks compressed, 365 MiB to 7.5 MiB (48.5x)",
       "limit": "database volume (shared)",
       "jobs": [
@@ -263,12 +263,12 @@
     },
     "timescaledb.market.public.paper_equity": {
       "selector": "hypertable|public.paper_equity|time",
-      "rows": 1589114,
+      "rows": 1589289,
       "rowsPerDay": 7200,
-      "bytes": 18841600,
-      "bytesPerDay": 85368.02268433858,
+      "bytes": 18882560,
+      "bytesPerDay": 85544.18485247176,
       "oldest": "2026-04-18T15:02:00Z",
-      "newest": "2026-12-05T23:20:00Z",
+      "newest": "2026-12-05T23:55:00Z",
       "compression": "32 of 34 chunks compressed, 214 MiB to 4.9 MiB (44.1x)",
       "limit": "database volume (shared)",
       "jobs": [
@@ -289,30 +289,30 @@
       "selector": "table|public.paper_order_events|time",
       "rows": 1078819,
       "rowsPerDay": 4644.285714285715,
-      "bytes": 525492224,
-      "bytesPerDay": 2262229.3720183168,
+      "bytes": 525524992,
+      "bytesPerDay": 2262370.4373446465,
       "oldest": "2026-05-09T20:34:35Z",
-      "newest": "2026-12-05T23:18:40Z",
+      "newest": "2026-12-05T23:53:40Z",
       "limit": "database volume (shared)"
     },
     "timescaledb.market.public.paper_orders": {
       "selector": "table|public.paper_orders|last_updated_at",
       "rows": 518499,
       "rowsPerDay": 1696.4285714285713,
-      "bytes": 278413312,
-      "bytesPerDay": 910914.5767742216,
+      "bytes": 278421504,
+      "bytesPerDay": 910941.3794158027,
       "oldest": "2026-04-18T15:05:06Z",
-      "newest": "2026-12-05T23:18:40Z",
+      "newest": "2026-12-05T23:53:40Z",
       "limit": "database volume (shared)"
     },
     "timescaledb.market.public.paper_positions": {
       "selector": "hypertable|public.paper_positions|time",
       "rows": 12542372,
-      "rowsPerDay": 49109.28571428572,
-      "bytes": 352788480,
-      "bytesPerDay": 1381332.8340945854,
+      "rowsPerDay": 49099.28571428572,
+      "bytes": 353132544,
+      "bytesPerDay": 1382398.4548431966,
       "oldest": "2026-04-18T15:06:03Z",
-      "newest": "2026-12-05T23:20:21Z",
+      "newest": "2026-12-05T23:55:21Z",
       "compression": "32 of 34 chunks compressed, 2.8 GiB to 202 MiB (14.2x)",
       "limit": "database volume (shared)",
       "jobs": [
@@ -321,12 +321,12 @@
     },
     "timescaledb.market.public.position_snapshots": {
       "selector": "hypertable|public.position_snapshots|time",
-      "rows": 9776,
-      "rowsPerDay": 1374.2857142857142,
-      "bytes": 3244032,
-      "bytesPerDay": 456037.9331306991,
+      "rows": 9854,
+      "rowsPerDay": 1385.4285714285713,
+      "bytes": 3252224,
+      "bytesPerDay": 457248.2291745194,
       "oldest": "2026-11-19T21:19:53Z",
-      "newest": "2026-12-05T23:08:33Z",
+      "newest": "2026-12-05T23:53:32Z",
       "compression": "0 of 2 chunks compressed",
       "limit": "database volume (shared)",
       "jobs": [
@@ -337,10 +337,10 @@
       "selector": "hypertable|public.quotes|time",
       "rows": 3233734,
       "rowsPerDay": 53220,
-      "bytes": 165117952,
-      "bytesPerDay": 2717470.702735599,
+      "bytes": 165158912,
+      "bytesPerDay": 2718144.812356242,
       "oldest": "2026-04-05T15:35:16Z",
-      "newest": "2026-12-05T23:18:37Z",
+      "newest": "2026-12-05T23:53:37Z",
       "compression": "12 of 14 chunks compressed, 632 MiB to 62 MiB (10.2x)",
       "limit": "database volume (shared)",
       "jobs": [
@@ -360,49 +360,49 @@
     },
     "victorialogs.victoria-logs-single.observability.logs": {
       "selector": "victorialogs|observability/victoria-logs-victoria-logs-single-server|",
-      "rowsPerDay": 1231228,
-      "bytes": 129333358,
+      "rowsPerDay": 1230950,
+      "bytes": 129529461,
       "oldest": "2026-11-21T00:00:00Z",
       "limit": "volume capacity",
       "limitBytes": 10737418240,
-      "usedFraction": 0.013713836669921875,
+      "usedFraction": 0.01372528076171875,
       "details": [
         "ingest 2.6 GiB a day before compression",
         "0 rows dropped in the last day",
         "retentionPeriod flag 14d",
-        "volume observability/server-volume-victoria-logs-victoria-logs-single-server-0: 140 MiB used of 10 GiB, growth 7 days -396 MiB",
-        "most lines in the last day by stream: schwab-ddowell/go-paper-trader 874748; argocd/notifications-controller 92714; argocd/application-controller 90825; argocd/repo-server 58088; observability/opentelemetry-collector 34557; longhorn-system/longhorn-manager 19999; kube-system/coredns 12530; observability/operator 8223; argo-rollouts/argo-rollouts 7722; schwab-ddowell/go-market-store 6749"
+        "volume observability/server-volume-victoria-logs-victoria-logs-single-server-0: 141 MiB used of 10 GiB, growth 7 days -397 MiB",
+        "most lines in the last day by stream: schwab-ddowell/go-paper-trader 874520; argocd/notifications-controller 92712; argocd/application-controller 90815; argocd/repo-server 58087; observability/opentelemetry-collector 34556; longhorn-system/longhorn-manager 20000; kube-system/coredns 12532; observability/operator 8220; argo-rollouts/argo-rollouts 7722; schwab-ddowell/go-market-store 6523"
       ]
     },
     "victoriametrics.vmsingle-vmstack.observability.metrics": {
       "selector": "victoriametrics|observability/vmsingle-vmstack|",
-      "rows": 857698,
-      "rowsPerDay": 3260440515,
-      "bytes": 11613023296,
+      "rows": 858247,
+      "rowsPerDay": 3260739295,
+      "bytes": 11596806103,
       "limit": "volume capacity",
       "limitBytes": 21474836480,
-      "usedFraction": 0.5461431503295898,
-      "daysToLimit": 24.533126443418013,
+      "usedFraction": 0.5460954666137695,
+      "daysToLimit": 25.37107536068987,
       "details": [
-        "volume observability/vmsingle-vmstack: 11 GiB used of 20 GiB, growth 7 days 2.6 GiB; created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk",
+        "volume observability/vmsingle-vmstack: 11 GiB used of 20 GiB, growth 7 days 2.5 GiB; created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk",
         "retentionPeriod flag 14d",
-        "857698 active series today (rows column)",
+        "858247 active series today (rows column)",
         "most series: apiserver_request_duration_seconds_bucket 179712, apiserver_request_sli_duration_seconds_bucket 115984, etcd_request_duration_seconds_bucket 108000, apiserver_request_body_size_bytes_bucket 57856, apiserver_response_sizes_bucket 31232, apiserver_watch_cache_read_wait_seconds_bucket 25592, apiserver_watch_events_sizes_bucket 15156, apiserver_request_total 8732, apiserver_request_duration_seconds_count 7488, apiserver_request_duration_seconds_sum 7488"
       ]
     },
     "victoriatraces.vt-single.observability.traces": {
       "selector": "victoriatraces|observability/victoria-traces-vt-single-server|",
-      "rowsPerDay": 626734.3948705696,
-      "bytes": 255338070,
+      "rowsPerDay": 626921.0176551584,
+      "bytes": 255034783,
       "limit": "volume capacity",
       "limitBytes": 8589934592,
-      "usedFraction": 0.031018733978271484,
-      "daysToLimit": 892.6706620646376,
+      "usedFraction": 0.030814647674560547,
+      "daysToLimit": 952.9606831882118,
       "details": [
         "ingest 476 MiB a day before compression",
         "not scraped by VictoriaMetrics: rates are means over the 14.5 days since the process started",
         "0 rows dropped since start",
-        "volume observability/server-volume-victoria-traces-vt-single-server-0: 254 MiB used of 8.0 GiB, growth 7 days 62 MiB; created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk"
+        "volume observability/server-volume-victoria-traces-vt-single-server-0: 252 MiB used of 8.0 GiB, growth 7 days 58 MiB; created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk"
       ]
     }
   },
@@ -417,9 +417,9 @@
       "maxBytes": 134217728,
       "discard": "old",
       "replicas": 3,
-      "messages": 160127,
-      "bytes": 134217263,
-      "firstTime": "2026-12-02T19:06:01.415704158Z",
+      "messages": 160128,
+      "bytes": 134217592,
+      "firstTime": "2026-12-02T19:06:01.422765686Z",
       "consumers": [
         {
           "name": "market-store-events",
@@ -428,7 +428,7 @@
           ],
           "pending": 0,
           "ackPending": 0,
-          "lastActive": "2026-12-05T23:10:58.600925501Z",
+          "lastActive": "2026-12-05T23:31:33.991827642Z",
           "stateFrom": "nats-0"
         }
       ],
@@ -444,9 +444,9 @@
       "maxBytes": 536870912,
       "discard": "old",
       "replicas": 3,
-      "messages": 82322,
-      "bytes": 293281462,
-      "firstTime": "2026-12-03T23:23:57.342264149Z",
+      "messages": 82265,
+      "bytes": 292623882,
+      "firstTime": "2026-12-03T23:58:56.876713058Z",
       "consumers": [
         {
           "name": "market-store",
@@ -459,7 +459,7 @@
           ],
           "pending": 0,
           "ackPending": 0,
-          "lastActive": "2026-12-05T23:18:37.389625374Z",
+          "lastActive": "2026-12-05T23:53:37.345687433Z",
           "stateFrom": "nats-2"
         },
         {
@@ -480,7 +480,7 @@
           ],
           "pending": 0,
           "ackPending": 0,
-          "lastActive": "2026-12-05T23:18:32.85182771Z",
+          "lastActive": "2026-12-05T23:53:33.059520072Z",
           "stateFrom": "nats-2"
         }
       ],
@@ -566,7 +566,7 @@
     {
       "name": "public.candles",
       "kind": "hypertable",
-      "bytes": 464535552,
+      "bytes": 464592896,
       "rows": 1449448
     },
     {
@@ -577,12 +577,12 @@
     {
       "name": "public.candles_1h",
       "kind": "cagg",
-      "bytes": 6774784
+      "bytes": 6782976
     },
     {
       "name": "public.candles_from_quotes",
       "kind": "cagg",
-      "bytes": 80273408
+      "bytes": 80289792
     },
     {
       "name": "public.events",
@@ -622,7 +622,7 @@
     {
       "name": "public.paper_cash",
       "kind": "hypertable",
-      "bytes": 29278208,
+      "bytes": 29327360,
       "rows": 1582559
     },
     {
@@ -634,7 +634,7 @@
     {
       "name": "public.paper_equity",
       "kind": "hypertable",
-      "bytes": 18841600,
+      "bytes": 18882560,
       "rows": 1585769
     },
     {
@@ -646,31 +646,31 @@
     {
       "name": "public.paper_order_events",
       "kind": "table",
-      "bytes": 525492224,
+      "bytes": 525524992,
       "rows": 1078819
     },
     {
       "name": "public.paper_orders",
       "kind": "table",
-      "bytes": 278413312,
+      "bytes": 278421504,
       "rows": 518499
     },
     {
       "name": "public.paper_positions",
       "kind": "hypertable",
-      "bytes": 352788480,
+      "bytes": 353132544,
       "rows": 12542372
     },
     {
       "name": "public.position_snapshots",
       "kind": "hypertable",
-      "bytes": 3244032,
+      "bytes": 3252224,
       "rows": 9672
     },
     {
       "name": "public.quotes",
       "kind": "hypertable",
-      "bytes": 165117952,
+      "bytes": 165158912,
       "rows": 3233734
     },
     {
@@ -704,7 +704,7 @@
       "hypertable": "_timescaledb_internal._materialized_hypertable_5",
       "schedule": "00:05:00",
       "config": "{\"end_offset\":\"00:05:00\",\"start_offset\":\"1 day\"}",
-      "lastSuccess": "2026-12-05T23:16:44Z",
+      "lastSuccess": "2026-12-05T23:51:44Z",
       "lastStatus": "Success",
       "totalFailures": 0
     },
@@ -744,7 +744,7 @@
       "hypertable": "_timescaledb_internal._materialized_hypertable_11",
       "schedule": "01:00:00",
       "config": "{\"end_offset\":\"01:00:00\",\"start_offset\":\"3 days\"}",
-      "lastSuccess": "2026-12-05T22:34:07Z",
+      "lastSuccess": "2026-12-05T23:34:07Z",
       "lastStatus": "Success",
       "totalFailures": 0
     },
@@ -762,7 +762,7 @@
       "id": 1020,
       "proc": "merge_quote_candles",
       "schedule": "00:05:00",
-      "lastSuccess": "2026-12-05T23:16:25Z",
+      "lastSuccess": "2026-12-05T23:51:25Z",
       "lastStatus": "Success",
       "totalFailures": 0
     },
@@ -770,7 +770,7 @@
       "id": 1021,
       "proc": "merge_quote_candles_1h",
       "schedule": "01:00:00",
-      "lastSuccess": "2026-12-05T22:26:25Z",
+      "lastSuccess": "2026-12-05T23:26:25Z",
       "lastStatus": "Success",
       "totalFailures": 0
     },
@@ -861,11 +861,11 @@
       "storageClass": "longhorn",
       "created": "2026-11-11T21:59:23Z",
       "capacity": 1073741824,
-      "used": 435372032,
+      "used": 435486720,
       "longhornActualBytes": 1790836736,
       "replicas": 2,
-      "growth7d": 103960576,
-      "daysToFull": 42.983491588195896,
+      "growth7d": 108236800,
+      "daysToFull": 41.277880794701986,
       "note": "created 24 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk"
     },
     {
@@ -875,11 +875,11 @@
       "storageClass": "longhorn",
       "created": "2026-11-17T21:24:54Z",
       "capacity": 1073741824,
-      "used": 435367936,
+      "used": 435462144,
       "longhornActualBytes": 1879478272,
       "replicas": 2,
-      "growth7d": 103989248,
-      "daysToFull": 42.97191586576336,
+      "growth7d": 108240896,
+      "daysToFull": 41.27790812079013,
       "note": "created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk"
     },
     {
@@ -889,11 +889,11 @@
       "storageClass": "longhorn",
       "created": "2026-03-27T04:51:54Z",
       "capacity": 1073741824,
-      "used": 435359744,
+      "used": 435433472,
       "longhornActualBytes": 1832611840,
       "replicas": 2,
-      "growth7d": 103874560,
-      "daysToFull": 43.019913249211356
+      "growth7d": 108048384,
+      "daysToFull": 41.353311346146555
     },
     {
       "namespace": "observability",
@@ -915,10 +915,10 @@
       "storageClass": "longhorn",
       "created": "2026-11-11T22:09:54Z",
       "capacity": 10737418240,
-      "used": 147251200,
-      "longhornActualBytes": 4300492800,
+      "used": 147374080,
+      "longhornActualBytes": 4301324288,
       "replicas": 2,
-      "growth7d": -415756288
+      "growth7d": -416014336
     },
     {
       "namespace": "observability",
@@ -927,11 +927,11 @@
       "storageClass": "longhorn",
       "created": "2026-11-17T21:40:19Z",
       "capacity": 8589934592,
-      "used": 266448896,
-      "longhornActualBytes": 2666442752,
+      "used": 264695808,
+      "longhornActualBytes": 2672746496,
       "replicas": 2,
-      "growth7d": 65269760,
-      "daysToFull": 892.6706620646376,
+      "growth7d": 61153280,
+      "daysToFull": 952.9606831882118,
       "note": "created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk"
     },
     {
@@ -941,11 +941,11 @@
       "storageClass": "longhorn-single",
       "created": "2026-11-17T21:20:56Z",
       "capacity": 21474836480,
-      "used": 11728334848,
+      "used": 11727310848,
       "longhornActualBytes": 36708003840,
       "replicas": 2,
-      "growth7d": 2780954624,
-      "daysToFull": 24.533126443418013,
+      "growth7d": 2689388544,
+      "daysToFull": 25.37107536068987,
       "note": "created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk"
     },
     {
@@ -982,17 +982,17 @@
       "storageClass": "longhorn-database",
       "created": "2026-04-06T04:56:23Z",
       "capacity": 53687091200,
-      "used": 2877399040,
-      "longhornActualBytes": 12248457216,
+      "used": 2878001152,
+      "longhornActualBytes": 12249153536,
       "replicas": 1,
-      "growth7d": -449511424
+      "growth7d": -449507328
     }
   ],
   "nodes": [
     {
       "name": "dpi1",
       "rootSize": 251594313728,
-      "rootAvail": 173636321280,
+      "rootAvail": 173628932096,
       "imageBytes": 2762905969,
       "imageCount": 50,
       "longhornCapacity": 251594313728,
@@ -1001,7 +1001,7 @@
     {
       "name": "dpi2",
       "rootSize": 251594313728,
-      "rootAvail": 204545916928,
+      "rootAvail": 204538593280,
       "imageBytes": 4070307962,
       "imageCount": 50,
       "longhornCapacity": 251594313728,
@@ -1010,7 +1010,7 @@
     {
       "name": "dpi3",
       "rootSize": 251594313728,
-      "rootAvail": 149577170944,
+      "rootAvail": 149550522368,
       "imageBytes": 8320081099,
       "imageCount": 50,
       "longhornCapacity": 251594313728,
@@ -1019,7 +1019,7 @@
     {
       "name": "fw1",
       "rootSize": 67422650368,
-      "rootAvail": 60283445248,
+      "rootAvail": 60283322368,
       "imageBytes": 507252064,
       "imageCount": 17
     },
@@ -1031,7 +1031,7 @@
     {
       "name": "tpi1",
       "rootSize": 250368110592,
-      "rootAvail": 215620415488,
+      "rootAvail": 215625334784,
       "imageBytes": 3631906198,
       "imageCount": 50,
       "longhornCapacity": 250368110592,
@@ -1040,8 +1040,8 @@
   ],
   "database": {
     "name": "market",
-    "bytes": 2259688471,
-    "growth7d": -432734208,
+    "bytes": 2260311063,
+    "growth7d": -432685056,
     "volume": "schwab-ddowell/timescaledb-1"
   }
 }

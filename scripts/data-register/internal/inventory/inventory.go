@@ -5,6 +5,8 @@
 package inventory
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,12 +45,11 @@ var (
 // Relations returns schema.name -> the first file that creates it.
 func Relations(root string) (map[string]string, error) {
 	out := map[string]string{}
-	for _, pat := range SQLSources {
-		files, err := filepath.Glob(filepath.Join(root, pat))
-		if err != nil {
-			return nil, err
-		}
-		sort.Strings(files)
+	files, err := sqlFiles(root, SQLSources)
+	if err != nil {
+		return nil, err
+	}
+	{
 		for _, f := range files {
 			b, err := os.ReadFile(f)
 			if err != nil {
@@ -392,6 +393,82 @@ func splitArgs(s string) []string {
 
 // Policies returns the retention and compression policies the SQL sources
 // declare with a literal table name and interval.
+const clusterTemplate = "k8s/apps/schwab/timescaledb/templates/cluster.yaml"
+
+var sqlRef = regexp.MustCompile(`(?m)^\s*-\s*name:\s*["']?([A-Za-z0-9._-]+)["']?\s*\n\s*key:\s*["']?([^"'\s]+)`)
+
+// sqlFiles expands patterns in order and puts, right after the Cluster
+// template, the template defining each SQL reference it makes (a Secret
+// or ConfigMap CloudNativePG runs at bootstrap). A reference no template
+// defines is an error: its SQL cannot be inventoried.
+func sqlFiles(root string, patterns []string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	add := func(f string) {
+		if !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	refs, err := refFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, pat := range patterns {
+		files, err := filepath.Glob(filepath.Join(root, pat))
+		if err != nil {
+			return nil, err
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			add(f)
+			if pat == clusterTemplate {
+				for _, r := range refs {
+					add(r)
+				}
+			}
+		}
+	}
+	for _, r := range refs {
+		add(r)
+	}
+	return out, nil
+}
+
+func refFiles(root string) ([]string, error) {
+	b, err := os.ReadFile(filepath.Join(root, clusterTemplate))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	templates, err := filepath.Glob(filepath.Join(root, filepath.Dir(clusterTemplate), "*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(templates)
+	var out []string
+	for _, m := range sqlRef.FindAllStringSubmatch(string(b), -1) {
+		def := regexp.MustCompile(`(?m)^\s*name:\s*["']?` + regexp.QuoteMeta(m[1]) + `["']?\s*$`)
+		found := ""
+		for _, t := range templates {
+			if strings.HasSuffix(t, filepath.Base(clusterTemplate)) {
+				continue
+			}
+			if tb, err := os.ReadFile(t); err == nil && def.Match(tb) {
+				found = t
+				break
+			}
+		}
+		if found == "" {
+			return nil, fmt.Errorf("%s references %s (key %s), which no template defines: its SQL cannot be inventoried", clusterTemplate, m[1], m[2])
+		}
+		out = append(out, found)
+	}
+	return out, nil
+}
+
 // PolicyOrder is the order the database applies SQLSources in: the
 // bootstrap roles SQL, the init SQL, the migration runner, then each
 // migration by name.
@@ -402,12 +479,11 @@ var PolicyOrder = []string{SQLSources[4], SQLSources[3], SQLSources[1], SQLSourc
 // literals is not seen.
 func Policies(root string) ([]Policy, error) {
 	cur := map[string]Policy{}
-	for _, pat := range PolicyOrder {
-		files, err := filepath.Glob(filepath.Join(root, pat))
-		if err != nil {
-			return nil, err
-		}
-		sort.Strings(files)
+	files, err := sqlFiles(root, PolicyOrder)
+	if err != nil {
+		return nil, err
+	}
+	{
 		for _, f := range files {
 			b, err := os.ReadFile(f)
 			if err != nil {

@@ -102,3 +102,34 @@ SELECT add_compression_policy(tbl, INTERVAL '1 day');
 		t.Fatalf("policies after migration %+v", p)
 	}
 }
+
+func TestBootstrapRefsFollowed(t *testing.T) {
+	root := t.TempDir()
+	put := func(rel, body string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("k8s/apps/schwab/timescaledb/templates/cluster.yaml", `
+      postInitApplicationSQLRefs:
+        configMapRefs:
+          - name: extra-sql
+            key: extra.sql
+`)
+	put("k8s/apps/schwab/timescaledb/templates/extra.yaml", "metadata:\n  name: extra-sql\ndata:\n  extra.sql: |\n    CREATE TABLE hidden_probe (x int);\n")
+	r, err := Relations(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r["public.hidden_probe"] == "" {
+		t.Fatalf("relations %v", r)
+	}
+	put("k8s/apps/schwab/timescaledb/templates/cluster.yaml", "          - name: missing-sql\n            key: x.sql\n")
+	if _, err := Relations(root); err == nil {
+		t.Fatal("an unresolvable reference passed")
+	}
+}

@@ -91,7 +91,8 @@ func TestDriftComparesIntervals(t *testing.T) {
 	}{
 		{"1 y", "1 year", true}, {"90 d", "90 days", true}, {"14d", "14 days", true}, {"1 y", "1 day", false},
 		{"x", "x", false}, {"30 days", "1 month", false}, {"7 days 12 hours", "7 days", false},
-		{"7 days (from 004.sql)", "7 days", true}, {"00:05:00", "5 minutes", true}, {"1 day", "24 hours", false},
+		{labelInterval("7 days (from 004.sql)"), "7 days", true}, {"7 days", "7 days -23:00:00", false},
+		{"7 days trailing words", "7 days", false}, {"-1 day", "-24:00:00", false}, {"1 day -01:00:00", "1 day -01:00:00", true}, {"00:05:00", "5 minutes", true}, {"1 day", "24 hours", false},
 	} {
 		if got := sameInterval(c.a, c.b); got != c.same {
 			t.Errorf("sameInterval(%q, %q) = %v", c.a, c.b, got)

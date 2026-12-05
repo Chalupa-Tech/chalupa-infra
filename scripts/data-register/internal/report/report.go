@@ -404,7 +404,7 @@ func PolicyLabelDrift(cs []*contract.Contract, jobs []measure.Job) []string {
 				}
 			case !has:
 				out = append(out, fmt.Sprintf("%s: contract says live %s %s, no active job", ms.Target, k.kind, said))
-			case !sameInterval(said, got):
+			case !sameInterval(labelInterval(said), got):
 				out = append(out, fmt.Sprintf("%s: contract says live %s %s, active job has %s", ms.Target, k.kind, said, orUnknown(got)))
 			}
 		}
@@ -453,22 +453,27 @@ var intervalUnits = map[string]interval{
 	"s": {0, 0, 1e6}, "second": {0, 0, 1e6}, "seconds": {0, 0, 1e6},
 }
 
-var compactUnit = regexp.MustCompile(`^(\d+)([a-z]+)$`)
-var clock = regexp.MustCompile(`^(\d+):(\d\d):(\d\d)$`)
+var compactUnit = regexp.MustCompile(`^([+-]?\d+)([a-z]+)$`)
+var clock = regexp.MustCompile(`^([+-]?)(\d+):(\d\d):(\d\d)$`)
 
-// parseInterval reads the interval at the start of s, stopping at the first
-// word that is not part of one ("7 days (from 004.sql)" reads as 7 days).
+// parseInterval reads a whole interval: number-unit pairs (signed), and a
+// signed HH:MM:SS. Anything else makes it unreadable.
 func parseInterval(s string) (interval, bool) {
 	f := strings.Fields(strings.ToLower(s))
 	var iv interval
-	n := 0
+	if len(f) == 0 {
+		return iv, false
+	}
 	for i := 0; i < len(f); i++ {
 		if m := clock.FindStringSubmatch(f[i]); m != nil {
-			h, _ := strconv.ParseInt(m[1], 10, 64)
-			mi, _ := strconv.ParseInt(m[2], 10, 64)
-			se, _ := strconv.ParseInt(m[3], 10, 64)
-			iv.micros += ((h*60+mi)*60 + se) * 1e6
-			n++
+			h, _ := strconv.ParseInt(m[2], 10, 64)
+			mi, _ := strconv.ParseInt(m[3], 10, 64)
+			se, _ := strconv.ParseInt(m[4], 10, 64)
+			v := ((h*60+mi)*60 + se) * 1e6
+			if m[1] == "-" {
+				v = -v
+			}
+			iv.micros += v
 			continue
 		}
 		num, unit := f[i], ""
@@ -476,22 +481,27 @@ func parseInterval(s string) (interval, bool) {
 			num, unit = m[1], m[2]
 		} else if i+1 < len(f) {
 			unit = f[i+1]
+			i++
 		}
 		q, err := strconv.ParseInt(num, 10, 64)
 		u, ok := intervalUnits[unit]
 		if err != nil || !ok {
-			break
+			return iv, false
 		}
 		iv.months += q * u.months
 		iv.days += q * u.days
 		iv.micros += q * u.micros
-		n++
-		if compactUnit.MatchString(f[i]) {
-			continue
-		}
-		i++
 	}
-	return iv, n > 0
+	return iv, true
+}
+
+// labelInterval reads the interval a label states before any explanation
+// in parentheses or after a comma or semicolon ("7 days (from 004.sql)").
+func labelInterval(s string) string {
+	if i := strings.IndexAny(s, "(,;"); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
 }
 
 func list(b *strings.Builder, cs []*contract.Contract, pick func(*contract.Contract) (bool, string)) {
