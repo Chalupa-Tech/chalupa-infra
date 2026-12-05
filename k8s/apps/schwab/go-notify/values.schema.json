@@ -15,12 +15,35 @@
   "properties": {
     "notifications": {
       "type": "object",
-      "required": ["closeSummary", "closeFailure", "tokenAlert"],
+      "required": ["closeSummary", "closeFailure", "tokenAlert", "morning"],
       "additionalProperties": false,
       "properties": {
         "closeSummary": { "$ref": "#/definitions/route" },
         "closeFailure": { "$ref": "#/definitions/route" },
-        "tokenAlert": { "$ref": "#/definitions/route" }
+        "tokenAlert": { "$ref": "#/definitions/route" },
+        "morning": { "$ref": "#/definitions/route" }
+      }
+    },
+    "morning": {
+      "type": "object",
+      "required": ["schedule", "timeZone"],
+      "additionalProperties": false,
+      "properties": {
+        "schedule": { "type": "string", "minLength": 9 },
+        "timeZone": { "type": "string", "minLength": 1 }
+      }
+    },
+    "database": {
+      "type": "object",
+      "required": ["host", "port", "name", "user", "sslMode", "secretPath"],
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1 },
+        "user": { "type": "string", "minLength": 1 },
+        "sslMode": { "enum": ["disable", "require", "verify-ca", "verify-full"] },
+        "secretPath": { "type": "string", "minLength": 1 }
       }
     }
   }
