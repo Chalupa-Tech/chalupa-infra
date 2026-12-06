@@ -477,10 +477,12 @@ done
 
 # 15b2. A bare 'v' tag names no version.
 new_infra build-bare-v v0.6.0
-ctx go-notify "$VALUES" ""
-GITHUB_REF=refs/tags/v run_job "$WF_BUILD" build-push
-check "exit 1" rc_is 1
-check "says why" has log "names no version"
+for v in "" 0.7.0; do
+  ctx go-notify "$VALUES" "$v"
+  GITHUB_REF=refs/tags/v run_job "$WF_BUILD" build-push
+  check "exit 1 (version input '$v')" rc_is 1
+  check "says why" has log "names no version"
+done
 
 # 15c. A branch dispatch with no version builds the sha and latest tags only.
 new_infra build-branch-dispatch v0.6.0

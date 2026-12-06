@@ -349,9 +349,10 @@ jobs:
           RESUME=false
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null 2>&1 \
              && [[ "$(git rev-parse "v$VERSION^{commit}")" == "$(git rev-parse HEAD)" ]] \
+             && [[ "$(git cat-file -t "refs/tags/v$VERSION")" == "tag" ]] \
              && git tag -l --format='%(contents)' "v$VERSION" | grep -qxF "release-run: $GITHUB_RUN_ID"; then
             if OUT=$(gh api "repos/$REPO/releases/tags/v$VERSION" 2>&1); then
-              :
+              echo "::notice title=Released::v$VERSION was tagged by this run and has a GitHub release. If it has no image (the release was created but its step failed), delete the GitHub release and rerun: this run then resumes the build and deploy."
             elif [[ "$OUT" == *"HTTP 404"* ]]; then
               RESUME=true
             else

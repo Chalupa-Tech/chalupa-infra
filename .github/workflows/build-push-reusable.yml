@@ -71,15 +71,15 @@ jobs:
           echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
 
           # Version from explicit input, tag ref, or empty
+          if [[ "${GITHUB_REF:-}" == refs/tags/v ]]; then
+            echo "::error::Tag 'v' names no version."
+            exit 1
+          fi
           VERSION=""
           if [ -n "$VERSION_INPUT" ]; then
             VERSION="$VERSION_INPUT"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          elif [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
-            if [ -z "$VERSION" ]; then
-              echo "::error::Tag 'v' names no version."
-              exit 1
-            fi
           fi
           if [ -z "$VERSION" ]; then
             echo "has_version=false" >> "$GITHUB_OUTPUT"
