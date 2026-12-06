@@ -283,48 +283,30 @@ jobs:
             exit 0
           fi
 
-          # Did this PR introduce a numbered version that the base did not
-          # have? Compared as version tokens, so fixing the date of a
-          # historical heading does not count as cutting a release.
-          # Tokens are the bare X.Y.Z, so spacing around a heading cannot make
-          # an existing version look new.
-          versions() { sed -nE 's/^##[[:space:]]+\[([0-9]+\.[0-9]+\.[0-9]+)\].*/\1/p' | sort -u; }
-          BASE_VERSIONS="$RUNNER_TEMP/base-versions"
-          HEAD_VERSIONS="$RUNNER_TEMP/head-versions"
-          { git show "origin/${BASE_REF}:CHANGELOG.md" 2>/dev/null || true; } | versions > "$BASE_VERSIONS"
-          versions < CHANGELOG.md > "$HEAD_VERSIONS"
-          NEW_VERSIONS=$(comm -13 "$BASE_VERSIONS" "$HEAD_VERSIONS" | wc -l | tr -d ' ')
-          if [ "$NEW_VERSIONS" -gt 0 ]; then
-            echo "PR cuts a new release ($NEW_VERSIONS new ## [X.Y.Z] heading(s))."
+          # The gate reads sections of the whole file, never a diff: the lines
+          # under `## [Unreleased]` (the release workflow's own count of
+          # pending entries) before and after the PR. They must be empty, which
+          # is what cutting a numbered heading leaves, or unchanged, which is
+          # an earlier deferred batch this PR does not touch. Anything else is
+          # an entry the release workflow will not ship.
+          unreleased() {
+            awk '/^##[[:space:]]+\[Unreleased\]/{f=1;next} /^##[[:space:]]+\[/{f=0} f && NF'
+          }
+          BASE_UNRELEASED=$({ git show "origin/${BASE_REF}:CHANGELOG.md" 2>/dev/null || true; } | unreleased)
+          HEAD_UNRELEASED=$(unreleased < CHANGELOG.md)
+
+          if [ -z "$HEAD_UNRELEASED" ]; then
+            echo "Nothing is left under [Unreleased]: the PR cuts a release or adds no entries."
+            exit 0
+          fi
+          if [ "$HEAD_UNRELEASED" = "$BASE_UNRELEASED" ]; then
+            echo "This PR leaves [Unreleased] as it was: gate satisfied."
             exit 0
           fi
 
-          # Did this PR add substantive lines (non-blank) under
-          # `## [Unreleased]` (between that heading and the next
-          # numbered version heading)? The diff carries the whole file as
-          # context (-U), so the [Unreleased] heading is always in it, however
-          # far above the added line.
-          UNRELEASED_DIFF=$(git diff -U1000000 "origin/${BASE_REF}...HEAD" -- CHANGELOG.md \
-            | awk '
-              /^@@/ { body=1; in_unrel=0; next }
-              !body { next }
-              {
-                # Strip exactly one diff marker: an added bullet written as
-                # "+ entry" arrives as "++ entry".
-                mark=substr($0,1,1); text=substr($0,2)
-                if (text ~ /^##[[:space:]]+\[Unreleased\]/) { in_unrel=1; next }
-                if (text ~ /^##[[:space:]]+\[[0-9]+\.[0-9]+\.[0-9]+\]/) { in_unrel=0; next }
-                if (in_unrel && mark == "+" && text !~ /^[[:space:]]*$/) print
-              }
-            ' | wc -l | tr -d ' ')
-
-          if [ "$UNRELEASED_DIFF" -gt 0 ]; then
-            echo "::error::CHANGELOG.md adds ${UNRELEASED_DIFF} line(s) under '## [Unreleased]' but does not cut a numbered '## [X.Y.Z]' release heading. The Release workflow on main will silently skip this work and no image will be published."
-            echo ""
-            echo "Two ways to fix:"
-            echo "  1. Promote the Unreleased entries by adding '## [X.Y.Z] - YYYY-MM-DD' below the '## [Unreleased]' line in this PR."
-            echo "  2. If you intentionally want to batch this work into a future release, label this PR 'release-deferred'."
-            exit 1
-          fi
-
-          echo "CHANGELOG.md change does not add Unreleased entries: gate satisfied."
+          echo "::error::CHANGELOG.md leaves lines under '## [Unreleased]' that this PR added or changed, and does not move them under a numbered '## [X.Y.Z]' release heading. The Release workflow on main will silently skip this work and no image will be published."
+          echo ""
+          echo "Two ways to fix:"
+          echo "  1. Promote the Unreleased entries by adding '## [X.Y.Z] - YYYY-MM-DD' below the '## [Unreleased]' line in this PR."
+          echo "  2. If you intentionally want to batch this work into a future release, label this PR 'release-deferred'."
+          exit 1
