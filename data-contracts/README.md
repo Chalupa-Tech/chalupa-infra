@@ -50,6 +50,7 @@ Account data is personal financial data: no account number, balance, position or
 | `alerts` | alert rules that watch it, with the rule file |
 | `sensitivity` | `public market data`, `personal financial`, `operational`, `secret` |
 | `measure` | what the collector reads: `kind` and `target` (below) |
+| `claims` | optional: what the contract says the cluster holds, as a list of `{ measure, subject, equals }`; `measure` is a fact key and slot the collector writes (`internal/value/facts.go`), `subject` names the consumer or other item when the fact has one; each is checked against the collection and listed in REPORT.md under "Claims the cluster contradicts" |
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 
@@ -57,8 +58,8 @@ Account data is personal financial data: no account number, balance, position or
 
 | `kind` | `target` | Collector reads |
 |---|---|---|
-| `hypertable` | `schema.table`, plus `timeColumn` | `hypertable_detailed_size`, compression stats, `approximate_row_count`, rows in the last 24 hours, oldest row, its jobs |
-| `table` | `schema.table`, optional `timeColumn` | `pg_total_relation_size`, `pg_class.reltuples`, rows in the last 24 hours when there is a time column |
+| `hypertable` | `schema.table`, plus `timeColumn` | `hypertable_detailed_size`, compression stats, `approximate_row_count`, rows in the last 7 days, oldest and newest row, its jobs and their settings |
+| `table` | `schema.table`, optional `timeColumn` | `pg_total_relation_size`, `pg_class.reltuples` (a count when under 64 MiB), rows in the last 7 days when there is a time column |
 | `cagg` | `schema.view` | size of the materialized hypertable, refresh job |
 | `view` | `schema.view` | nothing measured; listed for readers |
 | `nats-stream` | stream name | `/jsz`: messages, bytes, limits, first message time, consumers |
@@ -67,6 +68,17 @@ Account data is personal financial data: no account number, balance, position or
 | `cnpg-backup` | `namespace/cluster` | the last backups and their status |
 | `cronjob` | `namespace/name` | last schedule and last successful run |
 | `etcd-snapshots` | `-` | `ETCDSnapshotFile` objects: count, size, newest |
+
+## How the collector reads
+
+`scripts/data-register` reads the cluster through one shared layer, so a new dataset of an existing kind needs a contract and no code.
+- **Sources** (`internal/source`): every read is a declared call (Kubernetes object, `/jsz`, PromQL, SQL), and its decoder fails closed: a missing, garbled or ambiguous field is a recorded problem, never a zero.
+- **Values** (`internal/value`): every number, time, word and name carries a state: `measured`, `provisional` (a follower's counts), `estimate` (with why), `not-read` (with why), `n/a` or `withheld`. A value not read never renders as 0, and a sum with any input not read is itself not read (partial).
+- **Facts**: what a dataset says beyond its numbers is a typed fact from a fixed phrase table, not free text; words and names from the cluster are kept only when they are in a known set or name an object a contract declares, so remote text does not reach a committed file.
+- **Recipes** (`internal/collect/recipes.go`): one per measure kind, built only from sources, values and facts.
+- **Claims** (`internal/report`): contract text reaches REPORT.md only through one function that marks it as claimed; the report keeps what contracts say apart from what was measured.
+
+`internal/collect` has the tests that hold this up: a fake cluster (`world_test.go`), a fault on every field of every read (`fault_test.go`), planted secrets in every string the cluster returns (`sentinel_test.go`), and a provenance test that rewrites every word of every contract (`internal/report/provenance_test.go`).
 
 ## Data Contract CLI
 
