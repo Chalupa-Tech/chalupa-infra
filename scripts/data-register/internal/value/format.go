@@ -1,0 +1,190 @@
+package value
+
+import (
+	"fmt"
+	"math"
+	"strings"
+)
+
+// Format writes a value for the report. It is the only place a state
+// becomes words: a value not read says so and never prints as 0, an
+// estimate or provisional figure says what it is.
+func Format(v Value) string {
+	switch v.State {
+	case NotRead:
+		return "not read" + why(v.Why)
+	case NotApplicable:
+		switch v.Kind {
+		case Time:
+			if v.Why == Empty {
+				return "never"
+			}
+		case Seconds:
+			if v.Why == Empty {
+				return "unlimited"
+			}
+		}
+		return "-"
+	case Withheld:
+		if v.Kind == Name {
+			return "(unreviewed " + v.Set + " name)"
+		}
+		return "(unrecognised)"
+	}
+	s := bare(v)
+	switch v.State {
+	case Estimate:
+		return s + " (estimate" + whySuffix(v.Why) + ")"
+	case Provisional:
+		return s + " (provisional: from a follower)"
+	}
+	return s
+}
+
+// Bare writes a known value without its state: for a table cell whose
+// column already says what the state is.
+func bare(v Value) string {
+	switch v.Kind {
+	case Count:
+		return Group(int64(math.Round(*v.Num)))
+	case PerDay:
+		return Group(int64(math.Round(*v.Num)))
+	case Bytes:
+		return Human(int64(*v.Num))
+	case BytesDay:
+		return Human(int64(*v.Num))
+	case Fraction:
+		return fmt.Sprintf("%.0f%%", 100**v.Num)
+	case Days:
+		return fmt.Sprintf("%.0f", *v.Num)
+	case Seconds:
+		return Duration(*v.Num)
+	case Flag:
+		if *v.Num != 0 {
+			return "yes"
+		}
+		return "no"
+	case Time, Word, Name:
+		return v.Text
+	case List:
+		parts := make([]string, 0, len(v.Items))
+		for _, it := range v.Items {
+			parts = append(parts, Format(it))
+		}
+		if len(parts) == 0 {
+			return "none"
+		}
+		return strings.Join(parts, ", ")
+	}
+	return "(unrecognised)"
+}
+
+var reasonWords = map[Reason]string{
+	ReadFailed:     "the read failed",
+	NoSample:       "no recent sample",
+	Missing:        "a field was missing or malformed",
+	Partial:        "part of it was not read",
+	NotAnalyzed:    "never analyzed",
+	RowSecurity:    "row-level security",
+	PlannerStats:   "planner statistics",
+	Follower:       "from a follower",
+	NotExposed:     "not exposed",
+	LocalPath:      "local-path volume: the kubelet reports the node's filesystem",
+	NoGrowth:       "no growth",
+	Young:          "younger than the window",
+	ChunkSpan:      "over the span of compressed chunks",
+	SinceStart:     "mean since the process started",
+	FilledVolume:   "the store may still be filling",
+	UsedNotLimited: "nominal",
+	PerRow:         "at the current bytes per row",
+}
+
+func why(r Reason) string {
+	if w, ok := reasonWords[r]; ok {
+		return " (" + w + ")"
+	}
+	return ""
+}
+
+func whySuffix(r Reason) string {
+	if w, ok := reasonWords[r]; ok {
+		return ": " + w
+	}
+	return ""
+}
+
+// Cell is Format for a table cell: "-" for not applicable, and an estimate
+// marked with a tilde rather than words, so a summary column stays narrow.
+func Cell(v Value) string {
+	switch v.State {
+	case Measured:
+		return bare(v)
+	case Estimate:
+		return "~" + bare(v)
+	case Provisional:
+		return bare(v) + " (provisional)"
+	case NotRead:
+		return "not read"
+	}
+	return Format(v)
+}
+
+// Group writes n with thousands separators.
+func Group(n int64) string {
+	s := fmt.Sprint(n)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var out []string
+	for len(s) > 3 {
+		out = append([]string{s[len(s)-3:]}, out...)
+		s = s[:len(s)-3]
+	}
+	out = append([]string{s}, out...)
+	r := strings.Join(out, ",")
+	if neg {
+		r = "-" + r
+	}
+	return r
+}
+
+// Human writes bytes in binary units.
+func Human(b int64) string {
+	neg := b < 0
+	f := math.Abs(float64(b))
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
+	i := 0
+	for f >= 1024 && i < len(units)-1 {
+		f /= 1024
+		i++
+	}
+	s := fmt.Sprintf("%.0f %s", f, units[i])
+	if f < 10 && i > 0 {
+		s = fmt.Sprintf("%.1f %s", f, units[i])
+	}
+	if neg {
+		s = "-" + s
+	}
+	return s
+}
+
+// Duration writes seconds as days, hours, minutes or seconds, whichever is
+// the largest whole unit.
+func Duration(sec float64) string {
+	switch {
+	case sec == 0:
+		return "0 s"
+	case math.Mod(sec, 86400) == 0:
+		d := sec / 86400
+		if d == 1 {
+			return "1 day"
+		}
+		return fmt.Sprintf("%.0f days", d)
+	case math.Mod(sec, 3600) == 0:
+		return fmt.Sprintf("%.0f h", sec/3600)
+	case math.Mod(sec, 60) == 0:
+		return fmt.Sprintf("%.0f min", sec/60)
+	case sec >= 3600:
+		return fmt.Sprintf("%.0f h", sec/3600)
+	}
+	return fmt.Sprintf("%.0f s", sec)
+}
