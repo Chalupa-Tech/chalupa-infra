@@ -27,10 +27,6 @@ resources:
     memory: 128Mi
 
 watcher:
-  image:
-    repository: chalupa-tech/go-schwab-auth-token-watcher
-    # The release pipeline bumps only the server's tag above; move this one by hand.
-    tag: v0.8.1
   schedule: "*/15 * * * *"
   resources:
     requests:
