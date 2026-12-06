@@ -1,6 +1,9 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-schwab-auth
+  # The token-expiration-watcher CronJob runs from this image too. Releases up
+  # to v0.8.1 lack its binary: to roll back that far, also revert the commit
+  # that moved the CronJob onto this image.
   tag: v0.8.2
 
 vault:
@@ -27,10 +30,6 @@ resources:
     memory: 128Mi
 
 watcher:
-  image:
-    repository: chalupa-tech/go-schwab-auth-token-watcher
-    # The release pipeline bumps only the server's tag above; move this one by hand.
-    tag: v0.8.1
   schedule: "*/15 * * * *"
   resources:
     requests:

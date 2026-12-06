@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Tests scripts/chart-images/check.py against throwaway charts.
+#
+# Usage: scripts/ci-tests/chart-images-test.sh
+# Needs: bash, helm, python3 with PyYAML. Set TMPDIR to a writable dir.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+CHECK="$ROOT/scripts/chart-images/check.py"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/chart-images-test.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+PASS=0
+FAIL=0
+RELEASE='{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}'
+VALUES='image:
+  registry: gitea.example
+  repository: chalupa-tech/svc
+  tag: v2.0.0'
+
+# chart <name> <values> <image of the main container> <image of a second one>
+chart() {
+  local dir="$WORK/$1"
+  mkdir -p "$dir/templates"
+  printf 'apiVersion: v2\nname: %s\nversion: 0.1.0\n' "$1" > "$dir/Chart.yaml"
+  printf '%s\n' "$2" > "$dir/values.yaml"
+  cat > "$dir/templates/cronjob.yaml" <<YAML
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: x
+spec:
+  schedule: "* * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          initContainers:
+            - name: init
+              image: "$4"
+          containers:
+            - name: main
+              image: "$3"
+              command: ["/app/other"]
+YAML
+}
+
+# expect <name> <exit code> <text in the output>
+expect() {
+  local rc=0
+  python3 "$CHECK" "$WORK/$1" > "$WORK/out" 2>&1 || rc=$?
+  if [[ $rc -eq $2 ]] && grep -qF -- "$3" "$WORK/out"; then
+    PASS=$((PASS + 1)); echo "ok   $1"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL $1 (exit $rc)"; sed 's/^/       /' "$WORK/out"
+  fi
+}
+
+chart same-image "$VALUES" "$RELEASE" "$RELEASE"
+expect same-image 0 "ok "
+chart third-party "$VALUES" "$RELEASE" "postgres:16-alpine"
+expect third-party 0 "ok "
+chart second-repository "$VALUES" "$RELEASE" "gitea.example/chalupa-tech/svc-watcher:v2.0.0"
+expect second-repository 1 "still runs gitea.example/chalupa-tech/svc-watcher:v2.0.0"
+chart pinned-tag "$VALUES" "$RELEASE" "gitea.example/chalupa-tech/svc:v1.0.0"
+expect pinned-tag 1 "still runs gitea.example/chalupa-tech/svc:v1.0.0"
+chart pinned-to-current "$VALUES" "$RELEASE" "gitea.example/chalupa-tech/svc:v2.0.0"
+expect pinned-to-current 1 "still runs gitea.example/chalupa-tech/svc:v2.0.0"
+chart no-registry "$VALUES" "$RELEASE" "chalupa-tech/other:v1"
+expect no-registry 1 "runs chalupa-tech/other:v1"
+chart no-release-values "other: 1" "gitea.example/chalupa-tech/svc:v1" "postgres:16-alpine"
+expect no-release-values 1 "does not set image.registry"
+chart third-party-scalar-image "image: postgres" "postgres:16-alpine" "postgres:16-alpine"
+expect third-party-scalar-image 0 "ok "
+chart third-party-no-values "" "postgres:16-alpine" "postgres:16-alpine"
+rm "$WORK/third-party-no-values/values.yaml"
+expect third-party-no-values 0 "ok "
+chart own-no-values "" "chalupa-tech/svc:v1" "postgres:16-alpine"
+rm "$WORK/own-no-values/values.yaml"
+expect own-no-values 1 "does not set image.registry"
+chart deeper-indent 'image:
+    registry: gitea.example
+    repository: chalupa-tech/svc
+    tag: v2.0.0' "$RELEASE" "postgres:16-alpine"
+expect deeper-indent 1 "does not move image.tag"
+chart version-gated "$VALUES" "$RELEASE" \
+  '{{ if semverCompare ">=1.0.0" .Values.image.tag }}gitea.example/chalupa-tech/svc:v2.0.0{{ else }}postgres:16{{ end }}'
+expect version-gated 1 "still runs gitea.example/chalupa-tech/svc:v2.0.0"
+chart operator-image "$VALUES" "$RELEASE" "postgres:16-alpine"
+printf 'apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: db\nspec:\n  imageName: gitea.example/chalupa-tech/db:v1\n' \
+  > "$WORK/operator-image/templates/cluster.yaml"
+expect operator-image 1 "still runs gitea.example/chalupa-tech/db:v1"
+chart broken "$VALUES" '{{ required "boom" .Values.absent }}' "$RELEASE"
+expect broken 1 "helm template failed"
+
+echo "passed=$PASS failed=$FAIL"
+[[ $FAIL -eq 0 ]]

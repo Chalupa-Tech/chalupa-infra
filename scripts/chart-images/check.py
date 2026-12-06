@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Fails when an app chart runs one of our images other than its release image.
+
+release-reusable.yml moves one tag per chart, image.tag. A second image of
+ours, or the release image on another tag, is not moved by a release and falls
+behind. A service with more than one program builds them all into its one image
+and picks one with the container's `command`.
+
+The chart is rendered with its own values, and again from a copy whose
+values.yaml has been rewritten the way a release rewrites it, so that a tag
+written out by hand is caught even while it equals today's. Every `image` and
+`imageName` string in the second result is checked. A template that the chart's
+values switch off is not seen.
+
+Usage: check.py CHART_DIR...
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+OWN = re.compile(r"(^|/)chalupa-tech/")
+# Later than any real version, so a template gated on the version stays on.
+NEXT_TAG = "v9999.0.0"
+# The sed in release-reusable.yml's "Update image tag" step.
+RELEASE_LINE = re.compile(r"(?m)^  tag:.*")
+
+
+def images(node):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("image", "imageName") and isinstance(value, str):
+                yield value
+            else:
+                yield from images(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from images(value)
+
+
+def own_images(chart, *helm_args):
+    run = subprocess.run(["helm", "template", "check", chart, *helm_args], capture_output=True, text=True)
+    if run.returncode != 0:
+        raise RuntimeError(f"helm template failed: {run.stderr.strip()}")
+    return {ref for doc in yaml.safe_load_all(run.stdout) for ref in images(doc) if OWN.search(ref)}
+
+
+def image_values(chart):
+    """The chart's image mapping if it names a release image, or None."""
+    path = os.path.join(chart, "values.yaml")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        values = yaml.safe_load(f)
+    image = values.get("image") if isinstance(values, dict) else None
+    if not isinstance(image, dict) or not all(image.get(k) for k in ("registry", "repository", "tag")):
+        return None
+    return image
+
+
+def release(chart, into):
+    """A copy of the chart as the release of NEXT_TAG would leave it."""
+    copy = shutil.copytree(chart, os.path.join(into, "chart"))
+    path = os.path.join(copy, "values.yaml")
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(RELEASE_LINE.sub(f"  tag: {NEXT_TAG}", text))
+    return copy
+
+
+def problems(chart):
+    try:
+        own = own_images(chart)
+        if not own:
+            return []
+        if image_values(chart) is None:
+            return [f"runs {ref}, but values.yaml does not set image.registry, .repository and .tag" for ref in sorted(own)]
+        with tempfile.TemporaryDirectory() as tmp:
+            released = release(chart, tmp)
+            image = image_values(released)
+            if image is None or image["tag"] != NEXT_TAG:
+                return ["a release rewrites the `  tag:` lines of values.yaml, and that does not move image.tag"]
+            expected = f"{image['registry']}/{image['repository']}:{NEXT_TAG}"
+            moved = own_images(released)
+    except RuntimeError as err:
+        return [str(err)]
+    return [f"after a release of {NEXT_TAG} still runs {ref}, not {expected}" for ref in sorted(moved - {expected})]
+
+
+def main(charts):
+    if not charts:
+        print("usage: check.py CHART_DIR...", file=sys.stderr)
+        return 2
+    failed = False
+    for chart in charts:
+        found = problems(chart)
+        for problem in found:
+            print(f"::error::{chart}: {problem}")
+        if not found:
+            print(f"ok {chart}")
+        failed = failed or bool(found)
+    if failed:
+        print("Build the program into the service's one image and select it with `command`.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

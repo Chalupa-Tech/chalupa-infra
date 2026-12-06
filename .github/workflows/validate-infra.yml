@@ -11,6 +11,8 @@ on:
       - 'k8s/apps/schwab/timescaledb/**'
       - 'data-contracts/**'
       - 'scripts/data-register/**'
+      - 'k8s/apps/**'
+      - 'scripts/chart-images/**'
   pull_request:
     branches: [main]
     paths:
@@ -21,6 +23,8 @@ on:
       - 'k8s/apps/schwab/timescaledb/**'
       - 'data-contracts/**'
       - 'scripts/data-register/**'
+      - 'k8s/apps/**'
+      - 'scripts/chart-images/**'
 
 jobs:
   changes:
@@ -34,6 +38,7 @@ jobs:
       timescaledb: ${{ steps.filter.outputs.timescaledb }}
       alertrules: ${{ steps.filter.outputs.alertrules }}
       dataregister: ${{ steps.filter.outputs.dataregister }}
+      charts: ${{ steps.filter.outputs.charts }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -61,6 +66,11 @@ jobs:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
               - '.github/workflows/validate-infra.yml'
+            charts:
+              - 'k8s/apps/**'
+              - 'scripts/chart-images/**'
+              - 'scripts/ci-tests/chart-images-test.sh'
+              - '.github/workflows/validate-infra.yml'
             dataregister:
               - 'data-contracts/**'
               - 'scripts/data-register/**'
@@ -85,6 +95,24 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           git config --global init.defaultBranch main
           scripts/ci-tests/release-detect-version-test.sh
+
+  chart-images-test:
+    name: Chart Images Check
+    needs: changes
+    if: needs.changes.outputs.charts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test the chart images check
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/chart-images-test.sh
+
+      - name: Check that each app chart runs only its release image
+        run: |
+          find k8s/apps -name Chart.yaml -printf '%h\0' | sort -z | xargs -0 python3 scripts/chart-images/check.py
 
   timescaledb-migrations-test:
     name: TimescaleDB Migrations Test
