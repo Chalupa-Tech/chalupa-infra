@@ -119,6 +119,11 @@ jobs:
         with:
           go-version: ${{ inputs.go_version }}
 
+      # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
+      # caller whose go.mod asks for a newer toolchain than go_version still built.
+      - name: Allow the toolchain go.mod asks for
+        run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
+
       - name: Configure Git for Private Modules
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
@@ -180,13 +185,23 @@ jobs:
     name: Lint
     if: inputs.run_build && inputs.lint
     runs-on: ubuntu-latest
+    # The third-party lint action runs here: it gets no write access.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
+
+      # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
+      # caller whose go.mod asks for a newer toolchain than go_version still built.
+      - name: Allow the toolchain go.mod asks for
+        run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
 
       # Fetch private modules with the token, then stop: the third-party lint
       # action below never sees the credential. The URL rewrite is passed
@@ -268,16 +283,17 @@ jobs:
             echo "::error::CHANGELOG.md must be modified in every PR."
             exit 1
           fi
+          echo "CHANGELOG.md has been modified."
+
+          if [ "$RELEASE_GATE" != "true" ]; then
+            exit 0
+          fi
+
           # Deleting the changelog, or replacing it with a symlink, is a change
           # to it but not the one wanted: the release workflow reads the file.
           if [ ! -f CHANGELOG.md ] || [ -L CHANGELOG.md ]; then
             echo "::error::CHANGELOG.md must be a regular file after the PR."
             exit 1
-          fi
-          echo "CHANGELOG.md has been modified."
-
-          if [ "$RELEASE_GATE" != "true" ]; then
-            exit 0
           fi
 
           # Stronger gate (changelog_release_gate): when CHANGELOG accumulates
