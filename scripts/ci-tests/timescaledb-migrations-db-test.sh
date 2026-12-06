@@ -57,11 +57,26 @@ if set(refs) - {"secretRefs", "configMapRefs"}:
     sys.exit(f"postInitApplicationSQLRefs keys this script does not apply: {sorted(refs)}")
 steps = list(initdb.get("postInitTemplateSQL") or []) + list(initdb.get("postInitApplicationSQL") or [])
 for r in refs.get("secretRefs") or []:
-    tmpl = one("ExternalSecret", r["name"])["spec"]["target"]["template"]["data"][r["key"]]
-    sql = re.sub(r"\{\{-[^}]*-\}\}\n?", "", tmpl)
-    sql = re.sub(r"\{\{ *\$\w+ *\}\}", "ci-test", sql)
-    if "{{" in sql:
-        sys.exit(f"secret {r['name']}/{r['key']}: unrendered template left")
+    es = one("ExternalSecret", r["name"])
+    tmpl = es["spec"]["target"]["template"]["data"][r["key"]]
+    # Only the two forms the chart uses are rendered, strictly: an assignment
+    # from a key the ExternalSecret declares, and a use of an assigned name.
+    # Any other template expression fails (External Secrets would render it).
+    declared = {d["secretKey"] for d in es["spec"].get("data") or []}
+    assign = re.compile(r"""\{\{- \$(\w+) := \.(\w+) \| replace "'" "''" -\}\}\n?""")
+    assigned = {}
+    for m in assign.finditer(tmpl):
+        if m.group(2) not in declared:
+            sys.exit(f"secret {r['name']}/{r['key']}: template reads .{m.group(2)}, which spec.data does not declare")
+        assigned[m.group(1)] = m.group(2)
+    sql = assign.sub("", tmpl)
+    def use(m):
+        if m.group(1) not in assigned:
+            sys.exit(f"secret {r['name']}/{r['key']}: template uses ${m.group(1)}, never assigned")
+        return "ci-test"
+    sql = re.sub(r"\{\{ \$(\w+) \}\}", use, sql)
+    if "{{" in sql or "}}" in sql:
+        sys.exit(f"secret {r['name']}/{r['key']}: a template expression this script does not render")
     steps.append(sql)
 for r in refs.get("configMapRefs") or []:
     steps.append(one("ConfigMap", r["name"])["data"][r["key"]])

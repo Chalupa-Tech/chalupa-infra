@@ -1583,7 +1583,7 @@ func (c *Collector) vmDataset(d *Dataset) error {
 	var t struct {
 		Status string
 		Data   *struct {
-			TotalSeries             int64 `json:"totalSeries"`
+			TotalSeries             *int64 `json:"totalSeries"`
 			SeriesCountByMetricName []struct {
 				Name  string
 				Value int64
@@ -1593,19 +1593,21 @@ func (c *Collector) vmDataset(d *Dataset) error {
 	if err := c.decode(out, &t, "tsdb status"); err != nil {
 		return err
 	}
-	if t.Status != "success" || t.Data == nil {
-		return fmt.Errorf("tsdb status response: status is not success or has no data object")
+	if t.Status != "success" || t.Data == nil || t.Data.TotalSeries == nil {
+		return fmt.Errorf("tsdb status response: status is not success, or no data object or totalSeries")
 	}
-	d.Rows = ptr(t.Data.TotalSeries)
-	d.Details = append(d.Details, fmt.Sprintf("%d active series today (rows column)", t.Data.TotalSeries))
-	var top []string
+	d.Rows = t.Data.TotalSeries
+	d.Details = append(d.Details, fmt.Sprintf("%d active series today (rows column)", *t.Data.TotalSeries))
+	// Metric names are chosen by exporters: they go to the local log only.
 	for i, x := range t.Data.SeriesCountByMetricName {
 		if i == 10 {
 			break
 		}
-		top = append(top, fmt.Sprintf("%s %d", metricName(x.Name), x.Value))
+		if i == 0 {
+			d.Details = append(d.Details, fmt.Sprintf("the largest metric name holds %d series (names in the collector's local log only)", x.Value))
+		}
+		c.logf("tsdb top metric %d: %s %d", i+1, metricName(x.Name), x.Value)
 	}
-	d.Details = append(d.Details, "most series: "+strings.Join(top, ", "))
 	return nil
 }
 

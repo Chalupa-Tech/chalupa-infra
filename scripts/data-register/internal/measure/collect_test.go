@@ -598,6 +598,13 @@ func TestVictoriaMetricsPrimaryMetricAndTSDB(t *testing.T) {
 	if e := errorsOf(m.Datasets["vm"]); strings.Contains(e, "tsdb") || strings.Contains(e, "vm_data_size") {
 		t.Fatalf("a good read errored: %s", e)
 	}
+	if dt := details(m.Datasets["vm"]); strings.Contains(dt, "up") || !strings.Contains(dt, "holds 3 series") {
+		t.Fatalf("metric names must not be published: %s", dt)
+	}
+	m = collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"status/tsdb", `{"status":"success","data":{}}`}, {"vm_data_size_bytes", vm("5", "")}}}, k)
+	if e := errorsOf(m.Datasets["vm"]); !strings.Contains(e, "tsdb status") {
+		t.Fatalf("a response with no totalSeries passed: %s", e)
+	}
 	m = collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"status/tsdb", `{"status":"success"}`}, {"vm_data_size_bytes", vm("5", "")}}}, k)
 	if e := errorsOf(m.Datasets["vm"]); !strings.Contains(e, "tsdb status") {
 		t.Fatalf("a response with no data object passed: %s", e)
