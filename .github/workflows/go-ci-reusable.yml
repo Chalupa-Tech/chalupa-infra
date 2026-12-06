@@ -90,11 +90,12 @@ jobs:
           # Accepted types: feat | fix | chore | docs | ci | test |
           # refactor | perf | build | style | revert. Optional scope
           # in parens; optional `!` for breaking changes.
-          # Also accepted: `release: vX.Y.Z` (numeric only, as the release
-          # workflow reads), the subject release-reusable.yml tells people to
-          # use for a manual release.
+          # Also accepted: `release: vX.Y.Z`, optionally followed by a
+          # description (numeric version only, as the release workflow reads
+          # it), the subject release-reusable.yml tells people to use for a
+          # manual release.
           RE='^(feat|fix|chore|docs|ci|test|refactor|perf|build|style|revert)(\([^)]+\))?!?:[[:space:]].+'
-          RELEASE_RE='^release:[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+$'
+          RELEASE_RE='^release:[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+([[:space:]].*)?$'
           if [[ "$TITLE" =~ $RE || "$TITLE" =~ $RELEASE_RE ]]; then
             echo "PR title OK: $TITLE"
           else
@@ -258,9 +259,10 @@ jobs:
             echo "::error::CHANGELOG.md must be modified in every PR."
             exit 1
           fi
-          # Deleting the changelog is a change to it, but not the one wanted.
-          if [ ! -f CHANGELOG.md ]; then
-            echo "::error::CHANGELOG.md must exist after the PR."
+          # Deleting the changelog, or replacing it with a symlink, is a change
+          # to it but not the one wanted: the release workflow reads the file.
+          if [ ! -f CHANGELOG.md ] || [ -L CHANGELOG.md ]; then
+            echo "::error::CHANGELOG.md must be a regular file after the PR."
             exit 1
           fi
           echo "CHANGELOG.md has been modified."
@@ -284,12 +286,13 @@ jobs:
           # Did this PR introduce a numbered version that the base did not
           # have? Compared as version tokens, so fixing the date of a
           # historical heading does not count as cutting a release.
-          VERSION_RE='^##[[:space:]]+\[[0-9]+\.[0-9]+\.[0-9]+\]'
+          # Tokens are the bare X.Y.Z, so spacing around a heading cannot make
+          # an existing version look new.
+          versions() { sed -nE 's/^##[[:space:]]+\[([0-9]+\.[0-9]+\.[0-9]+)\].*/\1/p' | sort -u; }
           BASE_VERSIONS="$RUNNER_TEMP/base-versions"
           HEAD_VERSIONS="$RUNNER_TEMP/head-versions"
-          { git show "origin/${BASE_REF}:CHANGELOG.md" 2>/dev/null || true; } \
-            | { grep -oE "$VERSION_RE" || true; } | sort -u > "$BASE_VERSIONS"
-          { grep -oE "$VERSION_RE" CHANGELOG.md || true; } | sort -u > "$HEAD_VERSIONS"
+          { git show "origin/${BASE_REF}:CHANGELOG.md" 2>/dev/null || true; } | versions > "$BASE_VERSIONS"
+          versions < CHANGELOG.md > "$HEAD_VERSIONS"
           NEW_VERSIONS=$(comm -13 "$BASE_VERSIONS" "$HEAD_VERSIONS" | wc -l | tr -d ' ')
           if [ "$NEW_VERSIONS" -gt 0 ]; then
             echo "PR cuts a new release ($NEW_VERSIONS new ## [X.Y.Z] heading(s))."
@@ -303,10 +306,16 @@ jobs:
           # far above the added line.
           UNRELEASED_DIFF=$(git diff -U1000000 "origin/${BASE_REF}...HEAD" -- CHANGELOG.md \
             | awk '
-              /^@@/ { in_unrel=0 }
-              /^[+ ]## \[Unreleased\]/ { in_unrel=1; next }
-              /^[+ ]## \[[0-9]+\.[0-9]+\.[0-9]+\]/ { in_unrel=0 }
-              in_unrel && /^\+[^+]/ && !/^\+\s*$/ { print }
+              /^@@/ { body=1; in_unrel=0; next }
+              !body { next }
+              {
+                # Strip exactly one diff marker: an added bullet written as
+                # "+ entry" arrives as "++ entry".
+                mark=substr($0,1,1); text=substr($0,2)
+                if (text ~ /^##[[:space:]]+\[Unreleased\]/) { in_unrel=1; next }
+                if (text ~ /^##[[:space:]]+\[[0-9]+\.[0-9]+\.[0-9]+\]/) { in_unrel=0; next }
+                if (in_unrel && mark == "+" && text !~ /^[[:space:]]*$/) print
+              }
             ' | wc -l | tr -d ' ')
 
           if [ "$UNRELEASED_DIFF" -gt 0 ]; then
