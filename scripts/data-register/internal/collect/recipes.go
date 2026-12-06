@@ -165,6 +165,10 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 	window := 7.0
 	if age, ok := c.ageDays(d.Oldest); ok && age < 7 {
 		window = age
+	} else if !ok && d.Oldest.State != value.NotApplicable {
+		// the table's age is not known: neither is the window its rows span
+		d.RowsPerDay = value.Unread(value.PerDay, value.Partial)
+		return
 	}
 	if window > 0 {
 		d.RowsPerDay = value.Scale(value.PerDay, last7, 1/window)
@@ -372,7 +376,9 @@ func (c *Collector) pvc(d *snapshot.Dataset, k *contract.Contract) {
 	for _, t := range strings.Split(k.Measure().Target, ",") {
 		v, l := c.s.Volume(strings.TrimSpace(t))
 		if l != value.Found {
+			// a claim not found makes the total partial, never a subtotal
 			problem(d, "kube:pvcs", lookupProblem(l))
+			used, caps, days = append(used, value.Unread(value.Bytes, l.Why())), append(caps, value.Unread(value.Bytes, l.Why())), append(days, value.Unread(value.Days, l.Why()))
 			continue
 		}
 		used, caps, days, nominal = append(used, v.Used), append(caps, v.Capacity), append(days, v.DaysToFull), append(nominal, v.Nominal)

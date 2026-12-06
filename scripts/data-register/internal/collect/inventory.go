@@ -164,7 +164,11 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			byName := source.IndexBy(reps, s.OK(), source.ByField("name"))
 			followers := value.CountOf(len(byName.Keys()), byName.Whole(), int64(len(reps)))
 			st.ReplicasCurrent = value.When(value.AtLeast(followers, 0), value.Sum(value.Count, value.CountTrue(ok...), value.Of(value.Count, 1)), followers)
-			st.ReplicasTotal = value.Sum(value.Count, followers, value.Of(value.Count, 1))
+			// the leader's list must account for every configured replica
+			st.ReplicasTotal = value.Agree(value.Count, value.Sum(value.Count, followers, value.Of(value.Count, 1)), replicas)
+			if !st.ReplicasTotal.Known() {
+				st.ReplicasCurrent = value.Unread(value.Count, st.ReplicasTotal.Why)
+			}
 		}
 	}
 	// each copy's consumers, by name

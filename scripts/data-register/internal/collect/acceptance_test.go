@@ -364,3 +364,31 @@ func TestNamesOutsideScope(t *testing.T) {
 		t.Error("an undeclared name reached the snapshot")
 	}
 }
+
+// e2#59, e4#37: a leader's follower list shorter than the configured
+// replicas does not give a measured total.
+func TestShortReplicaListIsNotATotal(t *testing.T) {
+	w := &world{edit: rewrite("jsz nats-0", func(v any) any {
+		for _, s := range v.(map[string]any)["account_details"].([]any)[0].(map[string]any)["stream_detail"].([]any) {
+			cl := s.(map[string]any)["cluster"].(map[string]any)
+			cl["replicas"] = cl["replicas"].([]any)[:1]
+		}
+		return v
+	})}
+	st, _ := run(t, w).Stream("EVENTS") // nats-0 leads EVENTS
+	if st.ReplicasTotal.Known() || st.ReplicasCurrent.Known() {
+		t.Errorf("total %v current %v", st.ReplicasTotal, st.ReplicasCurrent)
+	}
+}
+
+// e2#58: a table whose oldest row cannot be read has no known rate: its
+// age decides the window the rows span.
+func TestUnreadOldestGivesNoRate(t *testing.T) {
+	w := &world{edit: rewrite("sql time-range public.quotes", func(v any) any {
+		v.([]any)[0].(map[string]any)["oldest"] = "not a time"
+		return v
+	})}
+	if d := run(t, w).Datasets["db.quotes"]; d.RowsPerDay.Known() {
+		t.Errorf("rows a day %v", d.RowsPerDay)
+	}
+}
