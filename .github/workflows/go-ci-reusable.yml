@@ -236,8 +236,17 @@ jobs:
           # docs/CHANGELOG.md or a file named .gitignored must not count.
           # --no-renames lists both sides of a move, so a file moved into
           # .github/ still counts as a change to its old path.
+          #
+          # The base is the test merge commit's first parent, the base tip that
+          # commit was built on, not a fresh fetch of origin/<base>: a rerun or a
+          # queued run must judge the same tree, whatever merged in between.
+          if BASE_SHA=$(git rev-parse --verify --quiet "HEAD^2^{commit}" >/dev/null && git rev-parse "HEAD^1"); then
+            :
+          else
+            BASE_SHA=$(git rev-parse "origin/${BASE_REF}")
+          fi
           CHANGED_FILE="$RUNNER_TEMP/changed-paths"
-          git diff --name-only -z --no-renames "origin/${BASE_REF}...HEAD" > "$CHANGED_FILE"
+          git diff --name-only -z --no-renames "$BASE_SHA" HEAD > "$CHANGED_FILE"
 
           NEEDS_CHANGELOG=false
           HAS_CHANGELOG=false
@@ -292,7 +301,7 @@ jobs:
           unreleased() {
             awk '/^##[[:space:]]+\[Unreleased\]/{f=1;next} /^##[[:space:]]+\[/{f=0} f && NF'
           }
-          BASE_UNRELEASED=$({ git show "origin/${BASE_REF}:CHANGELOG.md" 2>/dev/null || true; } | unreleased)
+          BASE_UNRELEASED=$({ git show "${BASE_SHA}:CHANGELOG.md" 2>/dev/null || true; } | unreleased)
           HEAD_UNRELEASED=$(unreleased < CHANGELOG.md)
 
           if [ -z "$HEAD_UNRELEASED" ]; then
