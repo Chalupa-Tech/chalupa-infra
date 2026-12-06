@@ -56,7 +56,9 @@ jobs:
       IMAGE_NAME: ${{ inputs.image_name }}
       VERSION_INPUT: ${{ inputs.version }}
     steps:
-      - name: Validate inputs
+      # Before checkout, network enrollment and registry login.
+      - name: Validate inputs and resolve the version
+        id: meta
         run: |
           set -euo pipefail
           # Docker's grammar for a repository path component.
@@ -64,6 +66,29 @@ jobs:
             echo "::error::image_name '$IMAGE_NAME' is not a registry repository name."
             exit 1
           fi
+
+          SHA_SHORT=$(echo "$GITHUB_SHA" | head -c 7)
+          echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
+
+          # Version from explicit input, tag ref, or empty
+          VERSION=""
+          if [ -n "$VERSION_INPUT" ]; then
+            VERSION="$VERSION_INPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "has_version=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # It becomes the Docker tag v<version>: check it against Docker's
+          # tag grammar before the tag list is built (a ',' would add a tag).
+          if [[ ! "v$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Version '$VERSION' does not make a valid Docker tag 'v$VERSION'."
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "has_version=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
 
@@ -105,32 +130,6 @@ jobs:
           registry: gitea.tailbecff0.ts.net
           username: ${{ secrets.GITEA_REGISTRY_USER }}
           password: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
-
-      - name: Extract metadata
-        id: meta
-        run: |
-          SHA_SHORT=$(echo "$GITHUB_SHA" | head -c 7)
-          echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
-
-          # Version from explicit input, tag ref, or empty
-          VERSION=""
-          if [ -n "$VERSION_INPUT" ]; then
-            VERSION="$VERSION_INPUT"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/v}"
-          fi
-          if [ -z "$VERSION" ]; then
-            echo "has_version=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # It becomes the Docker tag v<version>: check it against Docker's
-          # tag grammar before the tag list is built (a ',' would add a tag).
-          if [[ ! "v$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
-            echo "::error::Version '$VERSION' does not make a valid Docker tag 'v$VERSION'."
-            exit 1
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "has_version=true" >> "$GITHUB_OUTPUT"
 
       - name: Build tag list
         id: tags

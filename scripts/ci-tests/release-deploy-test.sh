@@ -33,9 +33,14 @@ case "$1 $2" in
     json='[{"url":"https://github.com/fork/r/pull/99","isCrossRepository":true}'
     [[ -n "${GH_EXISTING_PR:-}" ]] && json+=',{"url":"'"$GH_EXISTING_PR"'","isCrossRepository":false}'
     json+=']'
-    args=("$@"); q=""
-    for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == --jq ]] && q="${args[i+1]}"; done
-    if [[ -n "$q" ]]; then jq -r "$q" <<< "$json"; else echo "$json"; fi ;;
+    # Like gh, return only the fields --json asks for, then apply --jq.
+    args=("$@"); q="." fields=""
+    for ((i = 0; i < ${#args[@]}; i++)); do
+      [[ "${args[i]}" == --jq ]] && q="${args[i+1]}"
+      [[ "${args[i]}" == --json ]] && fields="${args[i+1]}"
+    done
+    proj=$(sed 's/[^,][^,]*/"&": .&/g' <<< "$fields")
+    jq -c "map({$proj})" <<< "$json" | jq -r "$q" ;;
   "pr create") echo "https://github.com/o/r/pull/42" ;;
   "api repos/"*)
     # GH_RELEASE_MISSING: the release lookup answers 404.
@@ -300,7 +305,7 @@ CURL_HOOK="set -e; d=\$(mktemp -d \"$CASE_DIR/mv.XXXXXX\"); git clone -q '$CASE_
   sed -i.bak 's|^  tag:.*|  tag: v0.8.0|' '$VALUES'; git -c user.email=t@e -c user.name=t commit -qam 'deploy v0.8.0'; git push -q origin HEAD:main" \
   run_job "$WF" deploy
 check "exit 1" rc_is 1
-check "says main moved" has log "moved from v0.6.0 to v0.8.0"
+check "says main moved" has log "changed on chalupa-infra main during this job (now image.tag v0.8.0)"
 check "no deploy branch" no_branch ci/go-notify-v0.7.0
 check "no PR" lacks gh "gh pr create"
 
@@ -402,6 +407,10 @@ if build:
     expect("the build pushes the tag list", build[0]["with"].get("tags"), "${{ steps.tags.outputs.tags }}")
 expect("release reports a new release", rel["jobs"]["release"].get("outputs", {}).get("new_release"),
        "${{ steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false' }}")
+# Validation comes first, before checkout, network enrollment or login.
+expect("release job's first step validates inputs", rel["jobs"]["release"]["steps"][0].get("name"), "Validate inputs")
+first = bjob["steps"][0]
+expect("build-push's first step resolves and validates the version", (first.get("id"), "uses" in first), ("meta", False))
 bp = rel["jobs"]["build-push"]
 expect("release calls build-push-reusable", bp.get("uses"), "Chalupa-Tech/chalupa-infra/.github/workflows/build-push-reusable.yml@main")
 expect("release builds its version", bp.get("with", {}).get("version"), "${{ needs.release.outputs.version }}")

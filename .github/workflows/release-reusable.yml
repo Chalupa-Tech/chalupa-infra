@@ -485,7 +485,8 @@ jobs:
             CURRENT="$CURRENT (with trailing whitespace)"
           fi
           echo "chalupa-infra main runs $IMAGE_NAME $CURRENT; this release is $VERSION."
-          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+          # The PR step stops if this file on main changes before it branches.
+          echo "values_blob=$(git rev-parse "HEAD:$VALUES_PATH")" >> "$GITHUB_OUTPUT"
           # A tag that is not vX.Y.Z has no order against this release: a
           # person set it, and a person decides what replaces it.
           if [[ ! "$CURRENT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -593,17 +594,20 @@ jobs:
         if: steps.deployed.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
-          COMPARED_TAG: ${{ steps.deployed.outputs.current }}
+          COMPARED_BLOB: ${{ steps.deployed.outputs.values_blob }}
         run: |
           set -euo pipefail
           BRANCH="ci/${IMAGE_NAME}-${VERSION}"
 
-          # The comparison above read main at checkout. If main has moved
-          # since (another deploy merged), stop: a rerun compares again.
+          # The comparison above read the values file at checkout. If it has
+          # changed on main since (another deploy merged), stop: a rerun
+          # compares again. A change after this fetch edits the same line as
+          # this branch, which is cut from the checkout, so the PR conflicts
+          # and GitHub will not merge it.
           git fetch -q origin main
-          MAIN_TAG=$(git show "origin/main:$VALUES_PATH" | yq -r '.image.tag // ""')
-          if [[ "$MAIN_TAG" != "$COMPARED_TAG" ]]; then
-            echo "::error::chalupa-infra main moved from $COMPARED_TAG to $MAIN_TAG during this job; rerun it to compare again."
+          MAIN_BLOB=$(git rev-parse "origin/main:$VALUES_PATH")
+          if [[ "$MAIN_BLOB" != "$COMPARED_BLOB" ]]; then
+            echo "::error::$VALUES_PATH changed on chalupa-infra main during this job (now image.tag $(git show "origin/main:$VALUES_PATH" | yq -r '.image.tag // ""')); rerun it to compare again."
             exit 1
           fi
 
