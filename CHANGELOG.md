@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase-108, reusable Go CI follow-through)
+
+- **`go-ci-reusable.yml` lists every lint finding in one run** (`--max-same-issues=0`), where the default showed at most three repeats of a message.
+- **The lint job downloads modules only when `GH_PAT` is set**, and passes the URL rewrite through `GIT_CONFIG_*` for that step alone, so a failed download cannot leave the token in global git config.
+- **`test_env` rejects a line with no `=`.**
+  A bare key exported nothing and let a database test skip without a sign.
+- **`Enforce Changelog` matches exactly.**
+  Paths are read NUL-delimited, only the root `CHANGELOG.md` satisfies it, and the CI-only exemption covers `.github/` and `.gitignore`.
+  A nested `docs/CHANGELOG.md` no longer counts.
+- **New input `changelog_release_gate`** (default `false`, so the six services are unchanged) adds the check that a PR adding lines under `[Unreleased]` cuts a numbered release heading or carries the `release-deferred` label.
+- **The PR-title check accepts `release: vX.Y.Z`**, the subject `release-reusable.yml` tells people to use for a manual release.
+- **`actions/checkout` and `actions/setup-go` move to `v6`**, which run on Node 24.
+- The caller example uses `secrets: { GH_PAT: ... }` instead of `secrets: inherit`.
+
 ### Fixed (platform phase-105, release deploy rerun and inputs)
 
 - **A rerun of an older release's deploy job no longer lowers the deployed tag.**
