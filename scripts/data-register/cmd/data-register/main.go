@@ -101,7 +101,11 @@ func runCollect(root string, allow bool) error {
 	if err != nil {
 		return err
 	}
-	c := &collect.Collector{R: source.Kubectl{Log: os.Stderr}, Cfg: collect.DefaultConfig, Contracts: cs, Catalog: cat.Names(), Now: time.Now, Log: os.Stderr}
+	site, err := inventory.LoadNames(root)
+	if err != nil {
+		return err
+	}
+	c := &collect.Collector{R: source.Kubectl{Log: os.Stderr}, Cfg: collect.DefaultConfig, Contracts: cs, Catalog: cat.Names(), Site: site, Now: time.Now, Log: os.Stderr}
 	m, err := c.Collect()
 	if err != nil {
 		return err
@@ -307,9 +311,13 @@ func build(root string) (*state, error) {
 	if err != nil {
 		return nil, err
 	}
+	site, err := inventory.LoadNames(root)
+	if err != nil {
+		return nil, err
+	}
 	// A hand-edited or old snapshot is sealed before anything reads it, so
 	// nothing that failed the checks reaches the report.
-	if n := snapshot.Seal(s.measured, collect.Declared(cs, cat.Names()), io.Discard); n > 0 {
+	if n := snapshot.Seal(s.measured, collect.Declared(cs, cat.Names(), site), io.Discard); n > 0 {
 		s.problems = append(s.problems, fmt.Sprintf("data-contracts/measured.json holds %d values that failed the checks: run collect", n))
 	}
 	// Service-created tables and every stream are known only from the

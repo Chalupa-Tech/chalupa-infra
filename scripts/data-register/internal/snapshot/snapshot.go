@@ -167,32 +167,46 @@ type Database struct {
 	DaysToFull value.Value `json:"daysToFull"`
 }
 
-// Stream returns the stream of that name, or nil.
-func (s *Snapshot) Stream(name string) *Stream {
+// Stream is the one stream of that name.
+func (s *Snapshot) Stream(name string) (*Stream, value.Lookup) {
+	var out []*Stream
 	for i := range s.Streams {
-		if s.Streams[i].Name.Text == name {
-			return &s.Streams[i]
+		if value.Is(s.Streams[i].Name, name).True() {
+			out = append(out, &s.Streams[i])
 		}
 	}
-	return nil
+	return one(out)
 }
 
-// Relation returns the relation of that name, or nil.
-func (s *Snapshot) Relation(name string) *Relation {
+// Relation is the one relation of that name (brief P3: two are ambiguous,
+// never the first).
+func (s *Snapshot) Relation(name string) (*Relation, value.Lookup) {
+	var out []*Relation
 	for i := range s.Relations {
-		if s.Relations[i].Name.Text == name {
-			return &s.Relations[i]
+		if value.Is(s.Relations[i].Name, name).True() {
+			out = append(out, &s.Relations[i])
 		}
 	}
-	return nil
+	return one(out)
 }
 
-// Volume returns the volume namespace/name, or nil.
-func (s *Snapshot) Volume(key string) *Volume {
+// Volume is the one volume namespace/name.
+func (s *Snapshot) Volume(key string) (*Volume, value.Lookup) {
+	var out []*Volume
 	for i := range s.Volumes {
-		if s.Volumes[i].Name.Text == key {
-			return &s.Volumes[i]
+		if value.Is(s.Volumes[i].Name, key).True() {
+			out = append(out, &s.Volumes[i])
 		}
 	}
-	return nil
+	return one(out)
+}
+
+func one[T any](xs []*T) (*T, value.Lookup) {
+	switch len(xs) {
+	case 0:
+		return nil, value.Absent
+	case 1:
+		return xs[0], value.Found
+	}
+	return nil, value.Ambiguous
 }

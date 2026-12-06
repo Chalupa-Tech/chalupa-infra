@@ -54,7 +54,7 @@ func TestCase3RebuildingReplicaIsNotHealthy(t *testing.T) {
 		return v
 	})}
 	s := run(t, w)
-	v := s.Volume("schwab-ddowell/timescaledb-1")
+	v, _ := s.Volume("schwab-ddowell/timescaledb-1")
 	if v.Healthy.F() != 1 || v.Rebuilding.F() != 1 || v.Replicas.F() != 2 {
 		t.Fatalf("healthy %v rebuilding %v of %v", v.Healthy, v.Rebuilding, v.Replicas)
 	}
@@ -83,7 +83,7 @@ func TestCase4FollowerCountsAreProvisional(t *testing.T) {
 		return b, nil
 	}
 	s := run(t, w)
-	st := s.Stream("SCHWAB_MARKET")
+	st, _ := s.Stream("SCHWAB_MARKET")
 	if st.Messages.State != value.Provisional || st.Bytes.State != value.Provisional || st.Leader.Known() {
 		t.Fatalf("messages %v bytes %v leader %v", st.Messages, st.Bytes, st.Leader)
 	}
@@ -281,7 +281,7 @@ func TestCompetingLeaders(t *testing.T) {
 			return v
 		})(r, b)
 	}}
-	st := run(t, w).Stream("SCHWAB_MARKET")
+	st, _ := run(t, w).Stream("SCHWAB_MARKET")
 	if st.Messages.Known() || st.Bytes.Known() || st.Leader.Known() || st.Messages.Why != value.Conflict {
 		t.Fatalf("messages %v bytes %v leader %v", st.Messages, st.Bytes, st.Leader)
 	}
@@ -306,14 +306,14 @@ func TestLonghornHealthNeedsActiveEngineAndKnownModes(t *testing.T) {
 			return v
 		})}
 	}
-	v := run(t, edit(func(e map[string]any) {
+	v, _ := run(t, edit(func(e map[string]any) {
 		e["status"] = map[string]any{"replicaModeMap": map[string]any{"r1": "RW", "r2": "XX"}}
 	})).
 		Volume("schwab-ddowell/timescaledb-1")
 	if v.Healthy.Known() || v.Rebuilding.Known() {
 		t.Errorf("unknown mode: healthy %v rebuilding %v", v.Healthy, v.Rebuilding)
 	}
-	v = run(t, edit(func(e map[string]any) { delete(e["spec"].(map[string]any), "active") })).Volume("schwab-ddowell/timescaledb-1")
+	v, _ = run(t, edit(func(e map[string]any) { delete(e["spec"].(map[string]any), "active") })).Volume("schwab-ddowell/timescaledb-1")
 	if v.Healthy.Known() {
 		t.Errorf("engine with no active flag: healthy %v", v.Healthy)
 	}
@@ -352,11 +352,11 @@ func TestNamesOutsideScope(t *testing.T) {
 			return b, nil
 		}
 		return rewrite(r, func(v any) any {
-			return append(v.([]any), map[string]any{"name": "public.private_feed", "kind": "table", "bytes": 8192, "rows": 1, "rls": false})
+			return append(v.([]any), map[string]any{"name": "public.private_feed", "oid": "29999", "kind": "table", "bytes": 8192, "rows": 1, "not_analyzed": false, "rls": false})
 		})(r, b)
 	}
 	s := run(t, w)
-	if s.Volume("other-tenant/undeclared-claim-123") != nil {
+	if v, _ := s.Volume("other-tenant/undeclared-claim-123"); v != nil {
 		t.Error("another tenant's volume is listed")
 	}
 	b, _ := json.Marshal(s)

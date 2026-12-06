@@ -19,9 +19,10 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
-// JSZServer is one NATS server's monitoring endpoint; Server is its name,
-// which the stream's cluster.leader field names.
-type JSZServer struct{ Server, Path string }
+// JSZServer is one NATS server's monitoring endpoint (Base, a pod proxy
+// path); Server is its name, which /varz must report and the stream's
+// cluster.leader field names.
+type JSZServer struct{ Server, Base string }
 
 // Config names where each store is reached.
 type Config struct {
@@ -41,15 +42,13 @@ type Config struct {
 	Lookback string
 }
 
-func jszPath(pod string) string {
-	return "/api/v1/namespaces/nats/pods/" + pod + ":8222/proxy/jsz?acc=$G&streams=true&consumers=true&config=true"
-}
+func natsBase(pod string) string { return "/api/v1/namespaces/nats/pods/" + pod + ":8222/proxy" }
 
 var DefaultConfig = Config{
 	DB:          source.SQL{Namespace: "schwab-ddowell", Container: "postgres", Database: "market"},
 	DBCluster:   "timescaledb",
 	DBContainer: "postgres",
-	JSZ:         []JSZServer{{"nats-0", jszPath("nats-0")}, {"nats-1", jszPath("nats-1")}, {"nats-2", jszPath("nats-2")}},
+	JSZ:         []JSZServer{{"nats-0", natsBase("nats-0")}, {"nats-1", natsBase("nats-1")}, {"nats-2", natsBase("nats-2")}},
 	VMBase:      "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
 	VLBase:      "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
 	VTBase:      "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
@@ -65,8 +64,11 @@ type Collector struct {
 	// Catalog is the relations the repository's migrations declare
 	// (data-contracts/schema-catalog.json).
 	Catalog []string
-	Now     func() time.Time
-	Log     io.Writer
+	// Site is the cluster's own names data-contracts/names.json declares;
+	// Collect refuses to run without it.
+	Site map[value.NameKind]map[string]bool
+	Now  func() time.Time
+	Log  io.Writer
 
 	src   *source.Fetcher
 	names value.Names
@@ -83,12 +85,12 @@ func (c *Collector) logf(f string, a ...any) {
 	}
 }
 
-// Declared reads what the contracts declare: the names that must be
-// declared to be written.
-// Declared is what the contracts and the schema catalog's relations declare.
-func Declared(cs []*contract.Contract, catalog []string) *value.Declared {
+// Declared is what the contracts, the schema catalog's relations and the
+// declared site names declare: the names that must be declared to be
+// written.
+func Declared(cs []*contract.Contract, catalog []string, site map[value.NameKind]map[string]bool) *value.Declared {
 	d := &value.Declared{Streams: map[string]bool{}, Consumers: map[string]map[string]bool{},
-		Subjects: map[string]map[string]bool{}, Relations: map[string]bool{}}
+		Subjects: map[string]map[string]bool{}, Relations: map[string]bool{}, Site: site}
 	for _, k := range cs {
 		ms := k.Measure()
 		if ms.Kind == "nats-stream" {
@@ -140,9 +142,12 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
+	if c.Site == nil {
+		return nil, fmt.Errorf("no declared site names (data-contracts/names.json); nothing written")
+	}
 	lookback := c.Cfg.Lookback
 	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback}
-	decl := Declared(c.Contracts, c.Catalog)
+	decl := Declared(c.Contracts, c.Catalog, c.Site)
 	c.names = value.Names{D: decl}
 	c.s = &snapshot.Snapshot{CollectedAt: c.Now().UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
 	c.inv = inventory{}
@@ -172,7 +177,6 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if err := c.readPods(); err != nil {
 		return nil, fmt.Errorf("pods: %v; nothing written", err)
 	}
-	decl.Workloads = c.inv.workloads
 	c.readVolumes()
 	c.readNodes()
 	c.readDatabase()
@@ -194,8 +198,11 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if after.pod != before.pod || after.uid != before.uid || after.container != before.container {
 		return nil, fmt.Errorf("STOP: the database primary or its container changed during collection; nothing written")
 	}
-	if after.restarts != before.restarts {
-		return nil, fmt.Errorf("STOP: database pod %s restart count went from %d to %d during collection; nothing written", before.pod, before.restarts, after.restarts)
+	if c.src.Moved {
+		return nil, fmt.Errorf("STOP: the database server process changed during collection (its start time or database oid differs between reads); nothing written")
+	}
+	if !value.Agree(value.Count, after.restarts, before.restarts).Known() {
+		return nil, fmt.Errorf("STOP: database pod %s restart count went from %s to %s during collection; nothing written", before.pod, value.Format(before.restarts), value.Format(after.restarts))
 	}
 	if n := snapshot.Seal(c.s, decl, c.Log); n > 0 {
 		c.logf("sealed %d values that failed the checks", n)
@@ -223,17 +230,19 @@ func merge(a, b []source.Problem) []source.Problem {
 
 // dbIdentity is what must not change while the collector reads: the
 // primary pod (by uid, so a pod recreated under the same name is a change)
-// and its PostgreSQL container (by container id and restart count).
+// and its PostgreSQL container (by container id and restart count). The
+// SQL bracket (source.Query) also catches a restart in place.
 type dbIdentity struct {
 	pod, uid, container string
-	restarts            int64
+	restarts            value.Value
 }
 
 // dbPod finds the database primary and its PostgreSQL container, which must
 // be reported once and ready.
 func (c *Collector) dbPod() (dbIdentity, error) {
 	var none dbIdentity
-	d, p := c.src.KubeSelect("kube:db-primary", c.Cfg.DB.Namespace, "pods", "cnpg.io/cluster="+c.Cfg.DBCluster+",cnpg.io/instanceRole=primary")
+	d, p := c.src.KubeSelect("kube:db-primary", source.Pods, c.Cfg.DB.Namespace,
+		map[string]string{"cnpg.io/cluster": c.Cfg.DBCluster, "cnpg.io/instanceRole": "primary"})
 	if p != nil {
 		return none, fmt.Errorf("find database pod: %s; nothing written", p.Words())
 	}
@@ -241,29 +250,23 @@ func (c *Collector) dbPod() (dbIdentity, error) {
 	if len(items) != 1 {
 		return none, fmt.Errorf("find database pod: %d primaries; nothing written", len(items))
 	}
-	name, ok := items[0].Str("metadata.name")
-	if !ok || c.names.N(value.NServer, name, "").State != value.Measured {
+	obj, ok := items[0].Object()
+	if !ok || !(value.Names{}).N(value.NServer, obj.Name, "").Known() {
 		return none, fmt.Errorf("find database pod: the primary's name is not a pod name; nothing written")
 	}
-	id := dbIdentity{pod: name}
-	id.uid, _ = items[0].Str("metadata.uid")
-	found := 0
-	for _, s := range items[0].Items("status.containerStatuses") {
-		if n, _ := s.Str("name"); n != c.Cfg.DBContainer {
-			continue
-		}
-		found++
-		id.restarts, _ = s.Int("restartCount")
-		id.container, _ = s.Str("containerID")
-		if ready, _ := s.Bool("ready"); !ready {
-			return none, fmt.Errorf("find database pod: container %s of %s is not ready; nothing written", c.Cfg.DBContainer, name)
-		}
+	id := dbIdentity{pod: obj.Name, uid: obj.UID}
+	cs := source.IndexBy(items[0].Items("status.containerStatuses"), d.OK(), source.ByField("name"))
+	s, l := cs.Get(c.Cfg.DBContainer)
+	if l != value.Found {
+		return none, fmt.Errorf("find database pod: no single status for container %s; nothing written", c.Cfg.DBContainer)
 	}
-	if ps := d.Problems(); len(ps) > 0 {
-		return none, fmt.Errorf("find database pod: %s; nothing written", ps[0].Words())
+	id.restarts = s.Num("restartCount", value.Count)
+	id.container, _ = s.Str("containerID")
+	if !s.Flag("ready").True() {
+		return none, fmt.Errorf("find database pod: container %s of %s is not ready; nothing written", c.Cfg.DBContainer, obj.Name)
 	}
-	if found != 1 {
-		return none, fmt.Errorf("find database pod: %d statuses for container %s; nothing written", found, c.Cfg.DBContainer)
+	if ps := d.Problems(); len(ps) > 0 || !id.restarts.Known() || id.container == "" {
+		return none, fmt.Errorf("find database pod: its identity could not be read; nothing written")
 	}
 	return id, nil
 }
@@ -276,12 +279,12 @@ func (c *Collector) missingContracted() []string {
 		m := k.Measure()
 		switch {
 		case m.Kind == "nats-stream":
-			if c.s.Stream(m.Target) == nil {
+			if _, l := c.s.Stream(m.Target); l != value.Found {
 				out = append(out, "stream "+m.Target)
 			}
 		case SQLKinds[m.Kind]:
 			for _, r := range k.Relations() {
-				if c.s.Relation(r) == nil {
+				if _, l := c.s.Relation(r); l != value.Found {
 					out = append(out, "relation "+r)
 				}
 			}

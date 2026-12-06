@@ -484,3 +484,76 @@ func (d *Doc) OptFlag(path string, absent bool) value.Value {
 func (d *Doc) Len(items []*Doc, declared int64) value.Value {
 	return d.state(value.CountOf(len(items), d.OK(), declared))
 }
+
+// OptName is Name with absence (or an empty string) meaning there is none
+// (not applicable); a field of the wrong type is not read.
+func (d *Doc) OptName(n value.Names, k value.NameKind, path, scope string) value.Value {
+	s, ok := d.OptStr(path)
+	switch {
+	case !ok:
+		return d.state(value.UnreadName(k, value.Missing))
+	case s == "":
+		return d.state(value.NAName(k))
+	}
+	return d.state(n.N(k, s, scope))
+}
+
+// NonEmpty is the flag "the string at path is present and not empty"; a
+// field of the wrong type is not known.
+func (d *Doc) NonEmpty(path string) value.Value {
+	s, ok := d.OptStr(path)
+	if !ok {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	return d.state(value.Bool(s != ""))
+}
+
+// Object is the object's own identity (kind, name, uid), when all three
+// were read.
+func (d *Doc) Object() (Ref, bool) {
+	o, ok := readObject(d)
+	return Ref{Kind: o.kind, Name: o.name, UID: o.uid}, ok
+}
+
+// ---- NATS leadership
+
+// Copy is one server's report of a stream or consumer.
+type Copy struct {
+	Server string
+	D      *Doc
+}
+
+// Leader is the one copy whose server reports itself the leader (cluster.
+// leader equal to its own name). The servers are read one after another,
+// so leadership can move between reads: two self-reports, or copies that
+// name different leaders, are Ambiguous; a leader field that cannot be read
+// is Incomplete; no copy naming a leader is Absent. named is the leader the
+// copies agree on, when one names it and it is not among them (a follower's
+// copy of a stream whose leader was not read).
+func Leader(copies []Copy) (lead Copy, named string, l value.Lookup) {
+	names := map[string]bool{}
+	var self []Copy
+	for _, c := range copies {
+		s, ok := c.D.OptStr("cluster.leader")
+		if !ok {
+			return Copy{}, "", value.Incomplete
+		}
+		if s == "" {
+			continue
+		}
+		names[s] = true
+		if s == c.Server {
+			self = append(self, c)
+		}
+	}
+	switch {
+	case len(names) > 1 || len(self) > 1:
+		return Copy{}, "", value.Ambiguous
+	case len(self) == 1:
+		return self[0], self[0].Server, value.Found
+	}
+	for n := range names {
+		named = n
+	}
+	return Copy{}, named, value.Absent
+}

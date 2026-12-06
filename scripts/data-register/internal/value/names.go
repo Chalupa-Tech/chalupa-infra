@@ -19,6 +19,8 @@ var Words = map[string][]string{
 	// A replica's mode in its engine's replicaModeMap (O4a).
 	"longhorn.mode": {"RW", "WO", "ERR"},
 	"pvc.phase":     {"Bound", "Pending", "Lost"},
+	"pod.phase":     {"Pending", "Running", "Succeeded", "Failed", "Unknown"},
+	"api.status":    {"success", "error"},
 	"node.ready":    {"True", "False", "Unknown"},
 	"job.status":    {"Success", "Failed", "Started", "Scheduled"},
 	"job.policy":    {"retention", "compression", "refresh", "other"},
@@ -240,8 +242,16 @@ type Declared struct {
 	Consumers map[string]map[string]bool // stream -> consumer names its contract declares
 	Subjects  map[string]map[string]bool // stream -> subjects and filters its contract declares
 	Relations map[string]bool            // relations database contracts name
-	Workloads map[string]bool            // namespace/container of running pods (collect only)
+	// Site is the cluster's own names the repository declares
+	// (data-contracts/names.json): nodes, servers, storage classes,
+	// volumes, owners and workloads. A name of one of those kinds not
+	// listed is withheld, and counted where it is used. Nil checks shape
+	// only.
+	Site map[NameKind]map[string]bool
 }
+
+// SiteKinds are the kinds of name data-contracts/names.json declares.
+var SiteKinds = []NameKind{NNode, NOwner, NServer, NStorageClass, NVolume, NWorkload}
 
 // Names checks names when they are made.
 type Names struct{ D *Declared }
@@ -272,8 +282,8 @@ func (n Names) declared(k NameKind, s, scope string) bool {
 		return d.Consumers[scope][s]
 	case NSubject:
 		return d.Subjects[scope][s]
-	case NWorkload:
-		return d.Workloads == nil || d.Workloads[s]
+	case NNode, NOwner, NServer, NStorageClass, NVolume, NWorkload:
+		return d.Site == nil || d.Site[k][s]
 	case NRelation:
 		// a contract or the schema catalog (the repository's migrations)
 		// declares it, or TimescaleDB generated it from a number

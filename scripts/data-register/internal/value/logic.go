@@ -8,7 +8,7 @@ package value
 
 // Is is the flag "v is the word w": not read when v is not a known word.
 func Is(v Value, w string) Value {
-	if v.Kind != Word || !v.Known() {
+	if (v.Kind != Word && v.Kind != Name) || !v.Known() {
 		return flagFrom(v)
 	}
 	return keep(Bool(v.Text == w), v)
@@ -167,14 +167,15 @@ func Agree(k Kind, vs ...Value) Value {
 		return Unread(k, Missing)
 	}
 	first := vs[0]
+	unread := func(why Reason) Value { u := Unread(k, why); u.Set = first.Set; return u }
 	for _, v := range vs {
 		if v.State == NotRead || v.State == Withheld {
-			return Unread(k, Partial)
+			return unread(Partial)
 		}
 	}
 	for _, v := range vs[1:] {
 		if !same(first, v) {
-			return Unread(k, Conflict)
+			return unread(Conflict)
 		}
 	}
 	s, why := combine(vs...)
@@ -240,4 +241,36 @@ func CountOf(n int, whole bool, declared int64) Value {
 		return Unread(Count, Conflict)
 	}
 	return Of(Count, float64(n))
+}
+
+// When is then where the flag is true and otherwise where it is false,
+// each carrying the flag's state; a flag that is not known gives a value
+// of then's kind that is not read.
+func When(flag, then, otherwise Value) Value {
+	if !isFlag(flag) {
+		u := flagFrom(flag)
+		r := Value{State: u.State, Kind: then.Kind, Set: then.Set, Why: u.Why}
+		return r
+	}
+	if *flag.Num != 0 {
+		return keep(then, flag)
+	}
+	return keep(otherwise, flag)
+}
+
+// CountTrue is how many flags are true: not read when any is not known.
+func CountTrue(fs ...Value) Value {
+	n := 0
+	var st Value = Of(Count, 0)
+	for _, f := range fs {
+		if !isFlag(f) {
+			return Unread(Count, flagFrom(f).Why)
+		}
+		if *f.Num != 0 {
+			n++
+		}
+		st = keep(st, f)
+	}
+	r := Of(Count, float64(n))
+	return keep(r, st)
 }

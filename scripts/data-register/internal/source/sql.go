@@ -64,9 +64,9 @@ func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Pro
 		f.logf("%s: the server or the table changed during the read", read)
 		return nil, f.failed(&Problem{Read: read, Kind: Moved})
 	}
-	td, tp := Decode(read, vals[0])
+	td, tp := f.decode(read, vals[0])
 	if tp != nil {
-		return nil, f.failed(tp)
+		return nil, tp
 	}
 	started, ok1 := td.Str("started")
 	dbOID, ok2 := td.Str("db")

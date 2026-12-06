@@ -40,12 +40,10 @@ type fault struct {
 	apply func([]byte) ([]byte, error)
 }
 
-// bodyParts splits a psql answer into its guard line and its JSON.
+// bodyParts splits an answer of several JSON lines (a psql answer: token,
+// rows, token; a LogsQL answer) into its documents.
 func bodyParts(b []byte) (prefix []byte, docs [][]byte) {
 	s := string(b)
-	if strings.HasPrefix(s, "1\n") {
-		return []byte("1\n"), [][]byte{[]byte(s[2:])}
-	}
 	if strings.Count(strings.TrimSpace(s), "\n") > 0 && strings.HasPrefix(strings.TrimSpace(s), "{") {
 		var out [][]byte
 		for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
@@ -375,11 +373,12 @@ func TestFaultInjection(t *testing.T) {
 	calls := hc.Calls()
 	runs, failures := 0, 0
 	for i, call := range calls {
-		body, _ := (&world{}).answer(routeOf(call.Args))
+		// the answer as the world serves it: completed, and bracketed
+		body, _ := (&world{}).Kubectl(call.Args...)
 		for _, ft := range faultsFor(body, call.Access()) {
 			runs++
 			fw := &faulted{w: &world{}, target: i, fault: ft.apply}
-			c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Now: hc.Now}
+			c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
 			s, err := c.Collect()
 			name := fmt.Sprintf("call %d %s (%s), fault %q [%s]", i, call.Read, routeOf(call.Args), ft.name, ft.class)
 			if err != nil {

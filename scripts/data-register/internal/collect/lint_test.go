@@ -48,26 +48,36 @@ type lintFinding struct {
 
 func (f lintFinding) key() string { return f.file + ":" + f.fn + ":" + f.rule }
 
-// lintAllow: "file:function:rule" -> why it is allowed.
-var lintAllow = map[string]string{}
+// lintAllow: "file:function:rule" -> how many findings and why they are
+// allowed. The count must match exactly, so a new finding in an allowed
+// function fails too.
+var lintAllow = map[string]allowed{
+	"collect.go:Collector.dbPod:raw-read":           {1, "the container id is an identity token compared for equality between two reads; an empty one stops the run"},
+	"recipes.go:Collector.victoriaMetrics:raw-read": {1, "the top metric name goes to the local log only, never to measured.json"},
+}
+
+type allowed struct {
+	n   int
+	why string
+}
 
 func TestStaticCheck(t *testing.T) {
 	got, err := lint(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	used := map[string]bool{}
+	used := map[string]int{}
 	var bad []string
 	for _, f := range got {
 		if _, ok := lintAllow[f.key()]; ok {
-			used[f.key()] = true
+			used[f.key()]++
 			continue
 		}
 		bad = append(bad, fmt.Sprintf("%s:%d %s (%s)", f.file, f.line, f.rule, f.fn))
 	}
-	for k := range lintAllow {
-		if !used[k] {
-			bad = append(bad, "allowlist entry matches nothing: "+k)
+	for k, a := range lintAllow {
+		if used[k] != a.n {
+			bad = append(bad, fmt.Sprintf("allowlist entry %s: %d findings, allowed %d", k, used[k], a.n))
 		}
 	}
 	sort.Strings(bad)
@@ -310,7 +320,9 @@ func (l *linter) known(e ast.Expr) bool {
 	case *ast.BasicLit:
 		return x.Kind == token.STRING
 	case *ast.Ident:
-		return x.Name == "true" || x.Name == "false"
+		// false is where an accumulator starts (found = found || ...), not
+		// a verdict
+		return x.Name == "true"
 	}
 	return false
 }
@@ -324,6 +336,10 @@ func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownI
 			rhs = x.Rhs[0]
 		}
 		key := types.ExprString(lhs)
+		if _, isIdent := lhs.(*ast.Ident); !isIdent {
+			// a field or map entry set on a fault is not a verdict variable
+			key = "_"
+		}
 		if id, ok := lhs.(*ast.Ident); ok && rhs != nil && l.fromResponse(rhs, tainted) {
 			if o := l.info.Defs[id]; o != nil {
 				tainted[o] = true
@@ -342,11 +358,12 @@ func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownI
 			continue
 		}
 		switch {
-		case x.Tok == token.DEFINE || !knownInit[key]:
-			if l.known(rhs) && (x.Tok == token.DEFINE || x.Tok == token.ASSIGN) {
+		case x.Tok == token.DEFINE:
+			// only a definition sets a default
+			if l.known(rhs) {
 				knownInit[key] = true
 			}
-		case x.Tok == token.ASSIGN || x.Tok == token.ADD_ASSIGN:
+		case knownInit[key] && (x.Tok == token.ASSIGN || x.Tok == token.ADD_ASSIGN):
 			l.report(x, "verdict-default")
 			delete(knownInit, key) // one report per variable
 		}
