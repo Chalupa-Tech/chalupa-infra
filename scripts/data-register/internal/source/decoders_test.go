@@ -1,0 +1,284 @@
+package source
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
+)
+
+func vec(t *testing.T, body string) (*Vector, *Problem, *Fetcher, Mark) {
+	t.Helper()
+	f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
+	m := f.Mark()
+	v, p := f.PromQL("q", "/base", "up")
+	return v, p, f, m
+}
+
+func ok(t *testing.T, body string) (*Vector, *Fetcher, Mark) {
+	t.Helper()
+	v, p, f, m := vec(t, body)
+	if p != nil || v == nil {
+		t.Fatalf("decode: %v", p)
+	}
+	return v, f, m
+}
+
+func sample(labels string, val string) string {
+	return fmt.Sprintf(`{"metric":{%s},"value":[1764000000.1,%q]}`, labels, val)
+}
+
+func body(samples ...string) string {
+	s := ""
+	for i, x := range samples {
+		if i > 0 {
+			s += ","
+		}
+		s += x
+	}
+	return `{"status":"success","data":{"resultType":"vector","result":[` + s + `]}}`
+}
+
+func TestVectorStatusError(t *testing.T) {
+	v, p, f, m := vec(t, `{"status":"error","errorType":"bad_data","error":"nope"}`)
+	if v != nil || p == nil || p.Kind != Status {
+		t.Fatalf("got %v %v", v, p)
+	}
+	if got := f.ProblemsSince(m); len(got) != 1 || got[0].Kind != Status {
+		t.Errorf("problems: %v", got)
+	}
+}
+
+func TestVectorMatrixIsProblem(t *testing.T) {
+	v, p, f, m := vec(t, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+	if v != nil || p == nil {
+		t.Fatalf("matrix accepted: %v %v", v, p)
+	}
+	if got := f.ProblemsSince(m); len(got) != 1 {
+		t.Errorf("problems: %v", got)
+	}
+}
+
+func TestVectorMissingStatus(t *testing.T) {
+	if v, p, _, _ := vec(t, `{"data":{"resultType":"vector","result":[]}}`); v != nil || p == nil {
+		t.Errorf("no status accepted")
+	}
+}
+
+func TestVectorBadSampleFailsWholeRead(t *testing.T) {
+	for _, bad := range []string{"x", "NaN", "+Inf", ""} {
+		v, p, f, m := vec(t, body(sample(`"a":"1"`, "5"), sample(`"a":"2"`, bad)))
+		if v != nil || p == nil || p.Kind != Shape {
+			t.Errorf("%q: got %v %v", bad, v, p)
+		}
+		if got := f.ProblemsSince(m); len(got) != 1 {
+			t.Errorf("%q: problems %v", bad, got)
+		}
+	}
+	// a numeric (non-string) sample value is also malformed
+	if v, p, _, _ := vec(t, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,5]}]}}`); v != nil || p == nil {
+		t.Error("number-typed sample value accepted")
+	}
+	if v, p, _, _ := vec(t, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1]}]}}`); v != nil || p == nil {
+		t.Error("one-element pair accepted")
+	}
+}
+
+func TestScalar(t *testing.T) {
+	v, f, m := ok(t, body(sample(``, "42")))
+	if got := v.Scalar(value.Count); got.State != value.Measured || got.F() != 42 {
+		t.Errorf("one: %v", got)
+	}
+	if len(f.ProblemsSince(m)) != 0 {
+		t.Errorf("problems on one sample")
+	}
+
+	v, f, m = ok(t, body())
+	if got := v.Scalar(value.Count); got.State != value.NotRead || got.Why != value.NoSample || got.Num != nil {
+		t.Errorf("zero: %v", got)
+	}
+	if len(f.ProblemsSince(m)) != 0 {
+		t.Errorf("no samples is not a problem: %v", f.ProblemsSince(m))
+	}
+
+	v, f, m = ok(t, body(sample(`"a":"1"`, "1"), sample(`"a":"2"`, "2")))
+	if got := v.Scalar(value.Count); got.State != value.NotRead || got.Num != nil {
+		t.Errorf("two: %v", got)
+	}
+	if got := f.ProblemsSince(m); len(got) != 1 || got[0] != (Problem{Read: "q", Kind: Ambiguous}) {
+		t.Errorf("two: problems %v", got)
+	}
+
+	var nilv *Vector
+	if got := nilv.Scalar(value.Count); got.State != value.NotRead {
+		t.Errorf("nil: %v", got)
+	}
+}
+
+func TestKeyedMissingLabelIsShape(t *testing.T) {
+	v, f, m := ok(t, body(sample(`"a":"1"`, "1"), sample(`"b":"x"`, "2")))
+	got := v.Keyed("a")
+	if len(got) != 1 || got["1"] != 1 {
+		t.Errorf("keyed: %v", got)
+	}
+	ps := f.ProblemsSince(m)
+	if len(ps) != 1 || ps[0] != (Problem{Read: "q", Kind: Shape}) {
+		t.Errorf("problems: %v", ps)
+	}
+	// an empty label value is as good as missing
+	v, f, m = ok(t, body(sample(`"a":""`, "1")))
+	if got := v.Keyed("a"); len(got) != 0 {
+		t.Errorf("empty label keyed: %v", got)
+	}
+	if ps := f.ProblemsSince(m); len(ps) != 1 || ps[0].Kind != Shape {
+		t.Errorf("problems: %v", ps)
+	}
+}
+
+func TestKeyedRepeatedKeyIsAmbiguous(t *testing.T) {
+	v, f, m := ok(t, body(sample(`"a":"1"`, "1"), sample(`"a":"1"`, "2"), sample(`"a":"1"`, "3"), sample(`"a":"2"`, "4")))
+	got := v.Keyed("a")
+	if _, has := got["1"]; has || got["2"] != 4 || len(got) != 1 {
+		t.Errorf("keyed: %v", got)
+	}
+	ps := f.ProblemsSince(m)
+	if len(ps) != 1 || ps[0] != (Problem{Read: "q", Kind: Ambiguous}) {
+		t.Errorf("problems: %v", ps)
+	}
+}
+
+func TestKeyedMultiLabelAndBy(t *testing.T) {
+	v, f, m := ok(t, body(sample(`"ns":"n","pod":"p"`, "7")))
+	if got := v.Keyed("ns", "pod"); got["n/p"] != 7 {
+		t.Errorf("keyed: %v", got)
+	}
+	by := v.By("ns", value.Bytes)
+	if x := by["n"]; x.Kind != value.Bytes || x.F() != 7 {
+		t.Errorf("by: %v", by)
+	}
+	if len(f.ProblemsSince(m)) != 0 {
+		t.Error("problems")
+	}
+	if _, good := v.Label(5, "ns"); good {
+		t.Error("out of range label")
+	}
+}
+
+func TestVectorLabelAccessRecorded(t *testing.T) {
+	v, f, _ := ok(t, body(sample(`"a":"1"`, "1")))
+	v.Keyed("a")
+	if !f.Calls[0].Access()["data.result[].metric.a"] {
+		t.Errorf("access: %v", f.Calls[0].Access())
+	}
+}
+
+func fam(t *testing.T, text string) (*Families, *Problem, *Fetcher, Mark) {
+	t.Helper()
+	f := &Fetcher{R: &fakeRunner{body: []byte(text)}}
+	m := f.Mark()
+	fs, p := f.Text("m", "/metrics")
+	return fs, p, f, m
+}
+
+func TestFamiliesTimestampNotValue(t *testing.T) {
+	fs, p, _, _ := fam(t, "# TYPE vt_rows_ingested_total counter\nvt_rows_ingested_total{type=\"a\"} 5 1764000000000\n")
+	if p != nil {
+		t.Fatal(p)
+	}
+	if got := fs.Sum("vt_rows_ingested_total", nil, value.Count); got.F() != 5 || got.State != value.Measured {
+		t.Errorf("got %v", got)
+	}
+	// untyped, as in a body with no TYPE line
+	fs, p, _, _ = fam(t, "vt_rows_ingested_total{type=\"a\"} 5 1764000000000\n")
+	if p != nil {
+		t.Fatal(p)
+	}
+	if got := fs.Sum("vt_rows_ingested_total", map[string]string{"type": "a"}, value.Count); got.F() != 5 {
+		t.Errorf("untyped: %v", got)
+	}
+}
+
+func TestFamiliesSumMatching(t *testing.T) {
+	text := `# TYPE m gauge
+m{type="alpha",x="1"} 1
+m{type="alpine",x="2"} 2
+m{type="beta",x="3"} 4
+`
+	fs, p, _, _ := fam(t, text)
+	if p != nil {
+		t.Fatal(p)
+	}
+	if got := fs.Sum("m", nil, value.Count); got.F() != 7 {
+		t.Errorf("all: %v", got)
+	}
+	if got := fs.Sum("m", map[string]string{"type": "alpha"}, value.Count); got.F() != 1 {
+		t.Errorf("exact: %v", got)
+	}
+	if got := fs.Sum("m", map[string]string{"type~": "alp"}, value.Count); got.F() != 3 {
+		t.Errorf("substring: %v", got)
+	}
+	if got := fs.Sum("m", map[string]string{"type": "alp"}, value.Count); got.State != value.NotApplicable {
+		t.Errorf("exact must not match a substring: %v", got)
+	}
+	if got := fs.Count("m", map[string]string{"type~": "alp"}); got != 2 {
+		t.Errorf("count: %d", got)
+	}
+	if l, good := fs.Label("m", map[string]string{"x": "3"}, "type"); !good || l != "beta" {
+		t.Errorf("label: %q %v", l, good)
+	}
+	if _, good := fs.Label("m", nil, "type"); good {
+		t.Error("label of several samples")
+	}
+}
+
+func TestFamiliesAbsentIsNotExposed(t *testing.T) {
+	fs, p, _, _ := fam(t, "# TYPE m gauge\nm 1\n")
+	if p != nil {
+		t.Fatal(p)
+	}
+	got := fs.Sum("absent_metric", nil, value.Count)
+	if got.State != value.NotApplicable || got.Why != value.NotExposed {
+		t.Errorf("absent: %v", got)
+	}
+	// present family, no sample matching
+	got = fs.Sum("m", map[string]string{"nope": "x"}, value.Count)
+	if got.State != value.NotApplicable || got.Why != value.NotExposed {
+		t.Errorf("no match: %v", got)
+	}
+	var nilf *Families
+	if got := nilf.Sum("m", nil, value.Count); got.State != value.NotRead {
+		t.Errorf("nil: %v", got)
+	}
+}
+
+func TestFamiliesParserRejects(t *testing.T) {
+	for _, body := range []string{"{}", "x 1 2 3 4", "m{a=} 1", "m notanumber", "# TYPE m", "m{a=\"x\" 1"} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%q panicked: %v", body, r)
+				}
+			}()
+			fs, p, f, m := fam(t, body)
+			if p == nil || fs != nil {
+				t.Errorf("%q accepted (fs=%v, p=%v)", body, fs, p)
+				return
+			}
+			if got := f.ProblemsSince(m); len(got) != 1 || got[0].Read != "m" {
+				t.Errorf("%q: problems %v", body, got)
+			}
+		}()
+	}
+}
+
+func TestFamiliesFailedCall(t *testing.T) {
+	f := &Fetcher{R: &fakeRunner{err: fmt.Errorf("down")}}
+	m := f.Mark()
+	fs, p := f.Text("m", "/metrics")
+	if fs != nil || p == nil || p.Kind != Failed {
+		t.Fatalf("%v %v", fs, p)
+	}
+	if got := f.ProblemsSince(m); len(got) != 1 || got[0].Kind != Failed {
+		t.Errorf("problems %v", got)
+	}
+}
