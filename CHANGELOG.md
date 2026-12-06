@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 18, compress candles)
+
+- **Migration `012_compress_candles.sql` compresses `candles` chunks older than 30 days** (`compress_segmentby = 'symbol, frequency'`, `compress_orderby = 'time DESC'`), bound to the extension's own `add_compression_policy` as in 007 and 008. The 30 days leave a month beyond the 7-day window the daily merge job rewrites. It follows go-market-store v0.11.3, whose upsert sends only new or changed candles, so the nightly backfill no longer locks or decompresses compressed chunks. No data is dropped.
+- `timescaledb-migrations-db-test.sh` asserts the `candles` policy and settings (fresh and upgraded from the live shape of compression on with no settings), and that the feed's upsert, a changed candle and the merge jobs still succeed against compressed `candles` chunks.
+
 ### Changed (platform phase-108, reusable Go CI follow-through)
 
 - **`go-ci-reusable.yml` lists every lint finding in one run** (`--max-same-issues=0`), where the default showed at most three repeats of a message.

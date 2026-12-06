@@ -59,9 +59,9 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (configmap-init-sql.yaml "No retention on candles"), live: none }
-      compression: { declared: "columnstore enabled, segmentby symbol and frequency, orderby time DESC, and no compression policy (configmap-init-sql.yaml, so nightly backfill upserts do not reopen chunks)", live: "none, the setting is on and no policy job exists; 0 of 81 chunks compressed on 2026-12-03 (chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md:69)" }
+      compression: { declared: "30 days (migration 012_compress_candles.sql; segmentby symbol and frequency, orderby time DESC; go-market-store v0.11.3 sends only new or changed rows to the upsert, so the nightly backfill does not reopen chunks)", live: "none until migration 012 is applied; 0 of 81 chunks compressed on 2026-12-03 (chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md:69)" }
   - property: aging
-    value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
+    value: [{ tier: hot, until: 30d }, { tier: compressed, after: 30d }, { tier: deleted, after: never }]
   - property: quality
     value: { completeness: "candle_backfill_gaps views list quote bars with no Schwab bar (dashboard panel only)", timeliness: unknown, uniqueness: "unique index idx_candles_unique on (time, symbol, frequency, source)", validity: "NOT NULL on time symbol frequency only; candle_source_variance views compare quote and Schwab bars (dashboard panel only)" }
   - property: backup

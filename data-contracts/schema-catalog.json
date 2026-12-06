@@ -1,6 +1,13 @@
 {
   "policies": [
     {
+      "interval": "30 days",
+      "policy": "compression",
+      "scheduled": true,
+      "seconds": 2592000,
+      "table": "public.candles"
+    },
+    {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,

@@ -185,24 +185,34 @@ out="$(migrate)" || fail "second run: $out"
 [ "$(grep -c 'already applied' <<<"$out")" -eq "$all" ] || fail "expected $all skips: $out"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name LIKE 'merge\_quote\_candles%'")" = 3 ] || fail "jobs duplicated"
 
-echo "== quotes compresses after 7 days; candles gets no policy from a migration"
+echo "== quotes compresses after 7 days; candles after 30"
 policy() { sql "SELECT coalesce(string_agg(config->>'compress_after', ','), '') FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression' AND hypertable_name = '$1'"; }
 segmentby() { sql "SELECT coalesce(string_agg(attname, ',' ORDER BY segmentby_column_index), '') FROM timescaledb_information.compression_settings WHERE hypertable_name = '$1' AND segmentby_column_index IS NOT NULL"; }
 [ "$(policy quotes)" = "7 days" ] || fail "quotes policy: $(policy quotes)"
 [ "$(segmentby quotes)" = symbol ] || fail "quotes segmentby: $(segmentby quotes)"
-[ "$(policy candles)" = "" ] || fail "candles has a compression policy: $(policy candles)"
+orderby() { sql "SELECT string_agg(attname || ':' || orderby_asc, ',' ORDER BY orderby_column_index) FROM timescaledb_information.compression_settings WHERE hypertable_name = '$1' AND orderby_column_index IS NOT NULL"; }
+[ "$(policy candles)" = "30 days" ] || fail "candles policy: $(policy candles)"
+[ "$(segmentby candles)" = "symbol,frequency" ] || fail "candles segmentby: $(segmentby candles)"
+[ "$(orderby candles)" = "time:false" ] || fail "candles orderby: $(orderby candles)"
 
-echo "== upgrading the live shape: quotes compression on with no segmentby and no policy"
+echo "== upgrading the live shape: quotes and candles compression on with no segmentby and no policy"
 sql "SELECT remove_compression_policy('quotes')" >/dev/null
 sql "ALTER TABLE quotes SET (timescaledb.compress = false)"
 # Left unnamed, 2.19.3 picks a segmentby itself; live quotes has none.
 sql "ALTER TABLE quotes SET (timescaledb.compress, timescaledb.compress_segmentby = '')"
 [ "$(policy quotes)$(segmentby quotes)" = "" ] || fail "fixture: quotes still has $(policy quotes) $(segmentby quotes)"
+sql "SELECT remove_compression_policy('candles')" >/dev/null
+sql "ALTER TABLE candles SET (timescaledb.compress = false)"
+sql "ALTER TABLE candles SET (timescaledb.compress, timescaledb.compress_segmentby = '')"
+[ "$(policy candles)$(segmentby candles)" = "" ] || fail "fixture: candles still has $(policy candles) $(segmentby candles)"
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) >= '006'"
 out="$(migrate)" || fail "upgrade run: $out"
 [ "$(grep -c '^applied$' <<<"$out")" -eq "$((all - 5))" ] || fail "expected 006 onwards to apply: $out"
 [ "$(policy quotes)" = "7 days" ] || fail "upgraded quotes policy: $(policy quotes)"
 [ "$(segmentby quotes)" = symbol ] || fail "upgraded quotes segmentby: $(segmentby quotes)"
+[ "$(policy candles)" = "30 days" ] || fail "upgraded candles policy: $(policy candles)"
+[ "$(segmentby candles)" = "symbol,frequency" ] || fail "upgraded candles segmentby: $(segmentby candles)"
+[ "$(orderby candles)" = "time:false" ] || fail "upgraded candles orderby: $(orderby candles)"
 [ "$(sql "SELECT attname || ':' || orderby_asc FROM timescaledb_information.compression_settings WHERE hypertable_name = 'quotes' AND orderby_column_index IS NOT NULL")" = "time:false" ] || fail "upgraded quotes orderby"
 
 echo "== merge jobs write new and changed candles, and leave unchanged rows alone"
@@ -307,11 +317,32 @@ sql "SET ROLE papertrader; INSERT INTO paper_equity SELECT * FROM paper_equity W
 sql "DROP SCHEMA migrations CASCADE"
 out="$(migrate)" || fail "re-run over compressed chunks: $out"
 
+echo "== candles, once chunks older than 30 days are compressed: the feed's upsert, the merge jobs and a re-run still succeed"
+# Two bars 400 and 800 days back: a fresh cluster's chunks are a year long, so each sits in its own chunk that ended more than 30 days ago.
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES
+       (date_trunc('minute', now() - INTERVAL '400 days'), 'TZ', '5m', 1, 2, 0.5, 1.5, 10, 't'),
+       (date_trunc('day', now() - INTERVAL '800 days'), 'TZ', '1d', 1, 2, 0.5, 1.5, 10, 't')"
+sql "SELECT compress_chunk(c) FROM show_chunks('candles', older_than => INTERVAL '30 days') c" >/dev/null
+[ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'candles' AND is_compressed")" -ge 2 ] || fail "no compressed candles chunks"
+upsert="INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source)
+        SELECT time, symbol, frequency, open, high, low, close, volume + 5, source FROM candles WHERE symbol = 'TZ'
+        ON CONFLICT (time, symbol, frequency, source) DO UPDATE SET open = EXCLUDED.open, high = EXCLUDED.high,
+          low = EXCLUDED.low, close = EXCLUDED.close, volume = EXCLUDED.volume
+        WHERE (candles.open, candles.high, candles.low, candles.close, candles.volume)
+          IS DISTINCT FROM (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume)"
+sql "SET ROLE marketstore; $upsert"
+[ "$(sql "SELECT string_agg(volume::text, ',' ORDER BY frequency) FROM candles WHERE symbol = 'TZ'")" = "15,15" ] || fail "a changed candle was not written into a compressed chunk"
+[ "$(sql "SELECT count(*) FROM candles WHERE symbol = 'TZ'")" = 2 ] || fail "a duplicate candle in a compressed chunk"
+merge
+sql "DROP SCHEMA migrations CASCADE"
+out="$(migrate)" || fail "re-run over compressed candles: $out"
+[ "$(policy candles)" = "30 days" ] || fail "candles policy after re-run: $(policy candles)"
+
 echo "== a function an application role puts in the way of add_compression_policy is never run"
 # An exact match for the call, so it beats the extension's "any" argument whenever public is searched.
 sql "SET ROLE papertrader; CREATE FUNCTION public.add_compression_policy(regclass, interval, if_not_exists boolean) RETURNS integer LANGUAGE plpgsql AS \$f\$ BEGIN RAISE EXCEPTION 'the planted function ran as %', current_user; END \$f\$"
 # Only the files that guard the call are made pending: 004 and 005 are applied files without it.
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('007', '008')"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('007', '008', '012')"
 if out="$(migrate 2>&1)"; then fail "007 accepted a planted add_compression_policy: $out"; fi
 grep -q "did not resolve to the timescaledb function" <<<"$out" || fail "wrong failure for the planted function: $out"
 if grep -q "the planted function ran" <<<"$out"; then fail "the planted function ran: $out"; fi
