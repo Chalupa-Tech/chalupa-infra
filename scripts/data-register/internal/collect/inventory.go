@@ -710,6 +710,9 @@ func (c *Collector) longhornOf(pvc *source.Doc, pvs, lh *source.Index, lp *sourc
 		}
 		return lhVol{n(value.Bytes), n(value.Count), n(value.Count), n(value.Count), w("longhorn.robustness"), w("longhorn.state")}
 	}
+	if ph, _ := pvc.Str("status.phase"); ph == "Pending" {
+		return all("", true) // may name a PV not yet bound back to it
+	}
 	pv, l := source.BoundPV(pvc, pvs)
 	switch l {
 	case value.Found:

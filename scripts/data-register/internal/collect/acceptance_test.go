@@ -423,6 +423,13 @@ func TestPendingClaimReads(t *testing.T) {
 		it["status"] = map[string]any{"phase": "Pending"}
 		return v
 	})}
+	pending := w.edit // and its PV does not name it yet (pre-binding)
+	w.edit = func(r string, b []byte) ([]byte, error) {
+		if r == "pvs" {
+			b = []byte(strings.Replace(string(b), `"claimRef"`, `"x"`, 1))
+		}
+		return pending(r, b)
+	}
 	s := run(t, w)
 	known := 0
 	for _, v := range s.Volumes {
