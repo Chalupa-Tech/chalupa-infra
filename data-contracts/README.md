@@ -51,7 +51,7 @@ Account data is personal financial data: no account number, balance, position or
 | `sensitivity` | `public market data`, `personal financial`, `operational`, `secret` |
 | `measure` | what the collector reads: `kind` and `target` (below) |
 
-`slaProperties` holds the live retention as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
+`slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 
 ### Measure kinds
 

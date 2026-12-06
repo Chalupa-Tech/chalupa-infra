@@ -8,7 +8,9 @@ Rows a day for a table count rows whose time column falls in the last 7 days, di
 
 ## All datasets
 
-| Dataset | Store | Replaceability | Rows | Rows/day | Size | Bytes/day | Retention (contract) | Limit used | Days to limit | Readers | Loss signal |
+A column marked *claimed* is what the contract says, unchecked here; every other column is measured.
+
+| Dataset | Store | Replaceability (claimed) | Rows | Rows/day | Size | Bytes/day | Retention (claimed) | Limit used | Days to limit | Readers (claimed) | Loss signal (claimed) |
 |---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
 | [EVENTS](#nats-nats-nats-events) | nats | buffer | 160,128 | 55,204 | 128 MiB | 44 MiB | 7 d | 100% | **at cap** | 1 | not alerted |
 | [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 82,265 | 9,324 | 279 MiB | 32 MiB | 2 d | 55% | - | 5 | not alerted |
@@ -118,6 +120,8 @@ News, earnings, analyst, insider and prediction-market events polled by go-event
 One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
 Limitations: The byte cap binds before the age limit, so the stream holds fewer than 7 days; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | events.finnhub.headline, events.finnhub.earnings_scheduled, events.finnhub.earnings_reported, events.finnhub.recommendation_trend, events.finnhub.insider_trade, events.kalshi.market_price |
@@ -133,7 +137,12 @@ Limitations: The byte cap binds before the age limit, so the stream holds fewer 
 | Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go), alert: none (alert-triage phase 23) |
 | Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml); none on stream bytes or evictions |
 | Sensitivity | public market data |
-| Retention (contract) | 7 d |
+| Retention | 7 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | 160,128 |
 | Rows a day | 55,204 |
 | Size | 128 MiB |
@@ -141,9 +150,9 @@ Limitations: The byte cap binds before the age limit, so the stream holds fewer 
 | Oldest, newest | 2026-12-02T19:06:01.422765686Z, - |
 | Limit | stream max_bytes 128 MiB, 100% used |
 | Days to limit | **at cap** |
-| Measured | limits retention, max age 168 h, discard old, 3 replicas |
-| Measured | durable market-store-events (events.>): 0 pending, 0 awaiting ack, last active 2026-12-05T23:31:33Z |
-| Measured | at its byte cap: holds 77 h of the configured 168 h; the oldest messages are discarded |
+| Detail | limits retention, max age 168 h, discard old, 3 replicas |
+| Detail | durable market-store-events (events.>): 0 pending, 0 awaiting ack, last active 2026-12-05T23:31:33Z |
+| Detail | at its byte cap: holds 77 h of the configured 168 h; the oldest messages are discarded |
 
 ### SCHWAB_MARKET
 
@@ -152,6 +161,8 @@ Limitations: The byte cap binds before the age limit, so the stream holds fewer 
 Quotes, candles, option chains, movers, and the live account's account, order and transaction snapshots published by go-schwab-feed, held until go-market-store writes them to TimescaleDB.
 Three durables write the market database; go-paper-trader reads quotes with a plain subscription; go-event-feed reads the last market.account message.
 Limitations: Carries personal financial data on market.account, market.orders and market.transactions. The subject market.positions is declared in go-platform but go-schwab-feed never publishes it.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -168,7 +179,12 @@ Limitations: Carries personal financial data on market.account, market.orders an
 | Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go), alert: none (alert-triage phase 23) |
 | Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml); none on stream bytes or evictions |
 | Sensitivity | personal financial |
-| Retention (contract) | 2 d |
+| Retention | 2 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | 82,265 |
 | Rows a day | 9,324 |
 | Size | 279 MiB |
@@ -176,11 +192,11 @@ Limitations: Carries personal financial data on market.account, market.orders an
 | Oldest, newest | 2026-12-03T23:58:56.876713058Z, - |
 | Limit | stream max_bytes 512 MiB, 55% used |
 | Days to limit | - |
-| Measured | limits retention, max age 48 h, discard old, 3 replicas |
-| Measured | durable market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>): 0 pending, 0 awaiting ack, last active 2026-12-05T23:53:37Z |
-| Measured | durable market-store-options (market.options.>): 0 pending, 0 awaiting ack, last active 2026-12-04T21:05:19Z |
-| Measured | durable market-store-account (market.account, market.orders): 0 pending, 0 awaiting ack, last active 2026-12-05T23:53:33Z |
-| Measured | at the current rate it settles near 63 MiB, 12% of its cap, when max age binds |
+| Detail | limits retention, max age 48 h, discard old, 3 replicas |
+| Detail | durable market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>): 0 pending, 0 awaiting ack, last active 2026-12-05T23:53:37Z |
+| Detail | durable market-store-options (market.options.>): 0 pending, 0 awaiting ack, last active 2026-12-04T21:05:19Z |
+| Detail | durable market-store-account (market.account, market.orders): 0 pending, 0 awaiting ack, last active 2026-12-05T23:53:33Z |
+| Detail | at the current rate it settles near 63 MiB, 12% of its cap, when max age binds |
 
 ### SCHWAB_TOKENS
 
@@ -189,6 +205,8 @@ Limitations: Carries personal financial data on market.account, market.orders an
 Schwab OAuth token lifecycle events (expiring, refreshed, failed, expired) published by go-schwab-auth.
 go-notify takes each message once and posts a Discord notification; a refreshed event is acknowledged without a post.
 Limitations: A work queue, so an acknowledged message is deleted; the stream is normally near empty. Events carry the re-auth URL of the registration, no token.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -205,7 +223,12 @@ Limitations: A work queue, so an acknowledged message is deleted; the stream is 
 | Loss signal | signal: none, alert: none |
 | Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable go-notify (alert-rules.yaml); SchwabAuthDown, SchwabRefreshFailureSpike, SchwabAccessTokenExpiringSoon read the source, not the stream (alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (contract) | 0.25 d |
+| Retention | 0.25 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 0 B |
@@ -213,8 +236,8 @@ Limitations: A work queue, so an acknowledged message is deleted; the stream is 
 | Oldest, newest | 0001-01-01T00:00:00Z, - |
 | Limit | no byte limit |
 | Days to limit | - |
-| Measured | workqueue retention, max age 6 h, discard old, 3 replicas |
-| Measured | durable go-notify (schwab.token.>): 0 pending, 0 awaiting ack, last active - |
+| Detail | workqueue retention, max age 6 h, discard old, 3 replicas |
+| Detail | durable go-notify (schwab.token.>): 0 pending, 0 awaiting ack, last active - |
 
 ### account_message_rejects
 
@@ -223,6 +246,8 @@ Limitations: A work queue, so an acknowledged message is deleted; the stream is 
 Quarantine of market.account and market.orders messages the writer cannot store as rows, kept byte for byte for replay after the stream drops them.
 Expected to stay empty; read by hand when a rejection counter moves.
 Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. The body column holds the raw message, which is account data: it is personal financial even though no row is expected.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -239,7 +264,12 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Loss signal | signal: the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go), alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Rows | 0 |
 | Rows a day | 0 |
@@ -254,7 +284,9 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 
 One row per account message (every 15 minutes): headline account values of the live account, the full account number not kept.
 go-notify reads it for each holding's weight in its messages.
-Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table by design (96 rows a day). A one-off end-of-day backfill from the feed's gauges (origin = metrics) leaves some columns NULL.
+Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table by design: at most 96 rows a day at one message every 15 minutes; the register measures the actual rate, which is lower. A one-off end-of-day backfill from the feed's gauges (origin = metrics) leaves some columns NULL.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -271,7 +303,12 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Rows | 379 |
 | Rows a day | 53 |
@@ -289,6 +326,8 @@ Quote-derived candles that have no matching Schwab price-history bar after the e
 The reconciliation check of the quote-to-candle chain; a row is a bar the nightly backfill has not (yet) produced a counterpart for.
 Limitations: Plain views over candles, computed on every read. Each only looks at days or hours where Schwab history exists for some symbol, so a symbol or day with no Schwab bars at all is not listed (the 5m view needs a Schwab 5m bar on the same Chicago day; the 1h view needs a 30m bar in that hour). The 1d view compares the UTC date of the quote bar with the Chicago date of the Schwab bar.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | candle_backfill_gaps (`public.candle_backfill_gaps`), candle_backfill_gaps_1h (`public.candle_backfill_gaps_1h`), candle_backfill_gaps_1d (`public.candle_backfill_gaps_1d`) |
@@ -304,12 +343,17 @@ Limitations: Plain views over candles, computed on every read. Each only looks a
 | Loss signal | signal: the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard, alert: none |
 | Alerts | none on the views |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | - |
 | Bytes a day | - |
-| Measured | a plain view stores nothing |
+| Detail | a plain view stores nothing |
 
 ### candle_source_variance
 
@@ -318,6 +362,8 @@ Limitations: Plain views over candles, computed on every read. Each only looks a
 How far a quote-derived bar's close, high and low sit from the matching Schwab price-history bar, as a fraction of the Schwab value, at 5m, 1h and 1d.
 The reconciliation check of the quote-to-candle chain; read for the size of the disagreement between the two sources.
 Limitations: Plain views over candles, computed on every read, and only for bars where both sources exist. The 5m view admits sources `quote` and `quote-derived`, but no code in the repos writes `quote-derived`. The 1h view builds the Schwab hour from two 30m bars (HAVING count = 2). The 1d view matches the Chicago date of the Schwab bar to the UTC date of the quote bar.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -334,12 +380,17 @@ Limitations: Plain views over candles, computed on every read, and only for bars
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the views |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | - |
 | Bytes a day | - |
-| Measured | a plain view stores nothing |
+| Detail | a plain view stores nothing |
 
 ### candles
 
@@ -348,6 +399,8 @@ Limitations: Plain views over candles, computed on every read, and only for bars
 OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`).
 Read by go-paper-trader's warm-up and the backtest CLI, by the reconciliation views and the Schwab Trading dashboard.
 Limitations: Two series for the same instant can coexist under different `source` values and are not the same series (quote bars sit on UTC boundaries); the table has no 1h or 30m rows from quotes and no 1h row from Schwab; the bar's receipt time is not stored.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -364,7 +417,12 @@ Limitations: Two series for the same instant can coexist under different `source
 | Loss signal | signal: candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter, alert: none on rows; CronJobFailed for a failed backfill run |
 | Alerts | CronJobFailed, kube_job_status_failed > 0, severity info, covers a failed go-schwab-feed-backfill Job (k8s/platform/observability/templates/alert-rules.yaml:517); transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml); nothing alerts on the gap or variance views |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Compression (live job) | no compression job |
 | Rows | 1,449,448 |
@@ -372,7 +430,7 @@ Limitations: Two series for the same instant can coexist under different `source
 | Size | 443 MiB |
 | Bytes a day | 4.1 MiB |
 | Oldest, newest | 1985-01-02T06:00:00Z, 2026-12-05T23:45:00Z |
-| Compression | 0 of 81 chunks compressed |
+| Compression (chunks) | 0 of 81 chunks compressed |
 | Limit | database volume (shared) |
 | Days to limit | - |
 
@@ -383,6 +441,8 @@ Limitations: Two series for the same instant can coexist under different `source
 1-day bars rolled up from candles_1h, the third level of the quote-to-candle chain.
 Source for the merge_quote_candles_1d job into candles.
 Limitations: Refreshes only the last 7 days; the day bucket is UTC midnight, while Schwab daily bars are stamped by the exchange date, so the two series do not align (the 1d views compare by calendar date).
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -399,7 +459,12 @@ Limitations: Refreshes only the last 7 days; the day bucket is UTC midnight, whi
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the view |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | 512 KiB |
@@ -416,6 +481,8 @@ Limitations: Refreshes only the last 7 days; the day bucket is UTC midnight, whi
 Source for the merge_quote_candles_1h job into candles, and for candles_1d. The only 1h bars in the system.
 Limitations: Refreshes only the last 3 days; built on 5-minute bars, so a missing 5-minute bucket is a short hour, not a gap; no Schwab 1h bars exist.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | candles_1h (`public.candles_1h`) |
@@ -431,7 +498,12 @@ Limitations: Refreshes only the last 3 days; built on 5-minute bars, so a missin
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the view |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | 6.5 MiB |
@@ -448,6 +520,8 @@ Limitations: Refreshes only the last 3 days; built on 5-minute bars, so a missin
 Source for the merge_quote_candles job, which copies its last day into candles, and for candles_1h.
 Limitations: Only a window behind now is refreshed, so a quote that arrives or is corrected later than 1 day is not folded in; quotes with price <= 0 are excluded; volume is max minus min of the cumulative quote volume in the bucket.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | candles_from_quotes (`public.candles_from_quotes`) |
@@ -463,7 +537,12 @@ Limitations: Only a window behind now is refreshed, so a quote that arrives or i
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the view |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | 77 MiB |
@@ -480,6 +559,8 @@ Every news, earnings, analyst, insider and prediction-market item go-event-feed 
 Read by go-notify for its earnings digest and by a Grafana panel; meant as point-in-time research history through known_at.
 Limitations: Insider-trade lines were dropped between EVENTS and this table before go-event-feed v0.4.0 (market-data phase 21). A restart of go-event-feed republishes unchanged items, which the store skips as unchanged. Not read by the backtest or any strategy code.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | events (`public.events`) |
@@ -495,7 +576,12 @@ Limitations: Insider-trade lines were dropped between EVENTS and this table befo
 | Loss signal | signal: marketstore_event_messages_skipped_total{reason}: decode, version, missing_field, bad_hash, rejected, stale, same_received_at (go-market-store internal/consumer/events.go), alert: none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only |
 | Alerts | EventsKeyCollision: two items of one poll under one key (alert-rules.yaml:415); EventFeedPollerStale, producer (alert-rules.yaml:398); transport only, durable market-store-events: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Compression (live job) | compress after 7 days |
 | Rows | 49,890 |
@@ -503,7 +589,7 @@ Limitations: Insider-trade lines were dropped between EVENTS and this table befo
 | Size | 40 MiB |
 | Bytes a day | 5.7 MiB |
 | Oldest, newest | 2026-12-02T19:04:06Z, 2026-12-05T23:31:33Z |
-| Compression | 0 of 2 chunks compressed |
+| Compression (chunks) | 0 of 2 chunks compressed |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_compression every 12:00:00 {"compress_after":"7 days"}: last success 2026-12-05T16:38:11Z, 0 failures |
@@ -515,6 +601,8 @@ Limitations: Insider-trade lines were dropped between EVENTS and this table befo
 The events table without rows that a later row supersedes, and without old-id insider lines once their per-line copies exist.
 A convenience view for readers who want the current version of each item.
 Limitations: Nothing in the service code reads it; go-notify reads events directly. It scans events with an anti-join, so it is only as fast as the table.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -531,12 +619,17 @@ Limitations: Nothing in the service code reads it; go-notify reads events direct
 | Loss signal | signal: none, alert: none |
 | Alerts | none |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | - |
 | Bytes a day | - |
-| Measured | a plain view stores nothing |
+| Detail | a plain view stores nothing |
 
 ### movers
 
@@ -545,6 +638,8 @@ Limitations: Nothing in the service code reads it; go-notify reads events direct
 Top movers of three indices ($SPX, $DJI, $COMPX) as Schwab reports them, one row per mover per poll.
 Shown in the Top Movers panel of the Schwab Trading dashboard.
 Limitations: Append-only with no key, so a redelivered message duplicates rows. go-schwab-feed puts Schwab's change into change_pct and leaves change at 0 (internal/schwab/client.go:720), so change is not populated by the code; not checked against the data.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -561,7 +656,12 @@ Limitations: Append-only with no key, so a redelivered message duplicates rows. 
 | Loss signal | signal: marketstore_events_failed_total{type="movers"}, marketstore_records_written_total{type="movers"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention (contract) | 90 d |
+| Retention | 90 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | drop after 90 days |
 | Compression (live job) | no compression job |
 | Rows | 6,350 |
@@ -569,7 +669,7 @@ Limitations: Append-only with no key, so a redelivered message duplicates rows. 
 | Size | 1.2 MiB |
 | Bytes a day | 53 KiB |
 | Oldest, newest | 2026-11-12T14:47:02Z, 2026-12-04T20:33:46Z |
-| Compression | not enabled |
+| Compression (chunks) | not enabled |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_retention every 1 day {"drop_after":"90 days"}: last success 2026-12-05T14:52:07Z, 0 failures |
@@ -581,6 +681,8 @@ Limitations: Append-only with no key, so a redelivered message duplicates rows. 
 Option chain snapshots of the watched underlyings, one row per contract per snapshot, kept as research history.
 Shown as a row count on the Schwab Trading dashboard; no service or backtest reads it yet.
 Limitations: Partial chains are possible when a multi-part publish fails after retries (go-schwab-feed internal/metrics/metrics.go option_snapshot_publish_failures_total). Prices are 4-byte reals.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -597,7 +699,12 @@ Limitations: Partial chains are possible when a multi-part publish fails after r
 | Loss signal | signal: marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store-options: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Compression (live job) | compress after 7 days |
 | Rows | 727,231 |
@@ -605,7 +712,7 @@ Limitations: Partial chains are possible when a multi-part publish fails after r
 | Size | 157 MiB |
 | Bytes a day | 22 MiB |
 | Oldest, newest | 2026-11-27T17:53:56Z, 2026-12-04T21:05:19Z |
-| Compression | 1 of 6 chunks compressed, 4.2 MiB to 392 KiB (11.1x) |
+| Compression (chunks) | 1 of 6 chunks compressed, 4.2 MiB to 392 KiB (11.1x) |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_compression every 12:00:00 {"compress_after":"7 days"}: last success 2026-12-05T16:38:11Z, 0 failures |
@@ -617,6 +724,8 @@ Limitations: Partial chains are possible when a multi-part publish fails after r
 One row per change of a live order's status or filled quantity, keyed on the order's business key.
 No reader found: go-notify reads the separate orders table, not this one.
 Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. observed_at is the feed's timestamp of the snapshot that first showed the state, so it can lag the real change.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -633,7 +742,12 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Rows | 0 |
 | Rows a day | 0 |
@@ -650,6 +764,8 @@ Orders of the live Schwab account as the feed last saw them, one row per order, 
 Read by go-notify for the filled-orders part of its digest and by the Recent Orders panel of the Schwab Trading dashboard.
 Limitations: Personal financial data, no value is recorded in this contract. The feed fetches orders entered in the last 7 days, at most 100, for the first linked account only (go-schwab-feed internal/schwab/client.go:536-545). The go-notify comment says the table keeps a row per order and snapshot time; the upsert keeps one row per order.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | orders (`public.orders`) |
@@ -665,14 +781,19 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 | Loss signal | signal: marketstore_events_failed_total{type="orders"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durables market-store and market-store-account: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | personal financial |
-| Retention (contract) | 1 y |
+| Retention | 1 y |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | drop after 1 year |
 | Compression (live job) | no compression job |
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 32 KiB |
 | Bytes a day | - |
-| Compression | not enabled |
+| Compression (chunks) | not enabled |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_retention every 1 day {"drop_after":"1 year"}: last success 2026-12-05T14:52:06Z, 0 failures |
@@ -684,6 +805,8 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 Cash balance of each simulated paper book at each snapshot time, with the replay boundaries for fills and cash adjustments.
 go-paper-trader restore reads the newest row per book; dashboards list books from it.
 Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql in go-schwab-accounts-and-trading), not by a TimescaleDB migration; a fresh cluster does not have it until the trader starts. Paper books are simulated. Declared 90-day retention is added only by `backfill-equity --attach-retention` (docs/paper-equity.md) and is not live.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -700,7 +823,12 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Compression (live job) | compress after 7 days |
 | Rows | 1,586,236 |
@@ -708,7 +836,7 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Size | 28 MiB |
 | Bytes a day | 130 KiB |
 | Oldest, newest | 2026-04-18T15:02:03Z, 2026-12-05T23:55:21Z |
-| Compression | 32 of 34 chunks compressed, 365 MiB to 7.5 MiB (48.5x) |
+| Compression (chunks) | 32 of 34 chunks compressed, 365 MiB to 7.5 MiB (48.5x) |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_compression every 12:00:00 {"compress_after":"7 days"}: last success 2026-12-05T20:48:17Z, 0 failures |
@@ -720,6 +848,8 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 Event log of non-trade cash movements of a paper book: operator journal entries, dividend credits, fee debits.
 go-paper-trader restore folds adjustments with seq above the snapshot's last_adjustment_seq into cash; rebuild-projections reads them.
 Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:347 in go-schwab-accounts-and-trading), not by a migration. Plain table, append-only. Amounts are of a simulated book. No dashboard reads it.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -736,7 +866,12 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Rows | 0 |
 | Rows a day | 0 |
@@ -753,6 +888,8 @@ Per-minute equity summary (cash, positions value, equity) of each simulated pape
 Read by the paper-trading dashboards; nothing in restore or reconcile reads it.
 Limitations: Created by go-paper-trader's own schema (internal/store/schema.sql:165 in go-schwab-accounts-and-trading), not by a migration; migration 008 compresses it only if the trader has already created it, and schema.sql itself adds no compression policy for it (it lists only paper_positions and paper_cash, schema.sql:195). Rows from before the writer existed come from backfill-equity. Paper books are simulated.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | paper_equity (`public.paper_equity`) |
@@ -768,7 +905,12 @@ Limitations: Created by go-paper-trader's own schema (internal/store/schema.sql:
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Compression (live job) | compress after 7 days |
 | Rows | 1,589,289 |
@@ -776,7 +918,7 @@ Limitations: Created by go-paper-trader's own schema (internal/store/schema.sql:
 | Size | 18 MiB |
 | Bytes a day | 84 KiB |
 | Oldest, newest | 2026-04-18T15:02:00Z, 2026-12-05T23:55:00Z |
-| Compression | 32 of 34 chunks compressed, 214 MiB to 4.9 MiB (44.1x) |
+| Compression (chunks) | 32 of 34 chunks compressed, 214 MiB to 4.9 MiB (44.1x) |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_compression every 12:00:00 {"compress_after":"7 days"}: last success 2026-12-05T16:47:49Z, 0 failures |
@@ -788,6 +930,8 @@ Limitations: Created by go-paper-trader's own schema (internal/store/schema.sql:
 Every execution of a simulated paper book; the source of truth the trader restores from.
 Restore replays fills above the snapshot's last_order_id; dashboards and backtest parity read it.
 Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:21 in go-schwab-accounts-and-trading), not by a migration. Plain table (about 60 MB), not a hypertable. Paper books are simulated.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -804,7 +948,12 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTraderStrategyStuck reads the paper_fills_total process counter (alert-rules.yaml:338) |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Rows | 78,726 |
 | Rows a day | 1,251 |
@@ -822,6 +971,8 @@ Append-only log of every order state transition of a simulated paper book (Submi
 Reconcile and the order projection are built from it; dashboards read its lifecycle history.
 Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:227 in go-schwab-accounts-and-trading), not by a migration. Plain table (about 525 MB), the largest of the plain paper tables. Paper books are simulated.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | paper_order_events (`public.paper_order_events`) |
@@ -837,7 +988,12 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none: paper_adapter_events_dropped_total counts lost in-process notifications, not rows, alert: none |
 | Alerts | none on the table; PaperTraderAdapterEventsDroppingHigh reads paper_adapter_events_dropped_total, which says the durable log is intact (alert-rules.yaml:253) |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Rows | 1,078,819 |
 | Rows a day | 4,644 |
@@ -855,6 +1011,8 @@ Current state of every order of a simulated paper book, one row per order, updat
 Strategies and dashboards read an order's current state in one lookup.
 Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:254 in go-schwab-accounts-and-trading), not by a migration. Plain table (about 278 MB) updated in place, so it has no history of its own. Paper books are simulated.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | paper_orders (`public.paper_orders`) |
@@ -870,7 +1028,12 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Rows | 518,499 |
 | Rows a day | 1,696 |
@@ -888,6 +1051,8 @@ Periodic snapshot of every open position of each simulated paper book with its m
 go-paper-trader restore reads the newest snapshot per book; dashboards chart positions over time.
 Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:100 in go-schwab-accounts-and-trading), not by a migration. Grew to 11.4 million rows by 2026-11-13 (schema.sql:176-178). Declared 90-day retention is added only by `backfill-equity --attach-retention` (docs/paper-equity.md) and is not live. Paper books are simulated.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | paper_positions (`public.paper_positions`) |
@@ -903,7 +1068,12 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml) |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Compression (live job) | compress after 7 days |
 | Rows | 12,542,372 |
@@ -911,7 +1081,7 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 | Size | 337 MiB |
 | Bytes a day | 1.3 MiB |
 | Oldest, newest | 2026-04-18T15:06:03Z, 2026-12-05T23:55:21Z |
-| Compression | 32 of 34 chunks compressed, 2.8 GiB to 202 MiB (14.2x) |
+| Compression (chunks) | 32 of 34 chunks compressed, 2.8 GiB to 202 MiB (14.2x) |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_compression every 12:00:00 {"compress_after":"7 days"}: last success 2026-12-05T20:49:04Z, 0 failures |
@@ -923,6 +1093,8 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 One row per position in every account message: the live account's holdings every 15 minutes, every message stored.
 go-notify reads it for the morning message and close summary.
 Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Hypertable with 30-day chunks. `item` is the index in the message's position list, so no two positions collide. A one-off backfill (origin = metrics) leaves some columns NULL.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -939,7 +1111,12 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
 | Sensitivity | personal financial |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Compression (live job) | compress after 7 days |
 | Rows | 9,854 |
@@ -947,7 +1124,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Size | 3.1 MiB |
 | Bytes a day | 447 KiB |
 | Oldest, newest | 2026-11-19T21:19:53Z, 2026-12-05T23:53:32Z |
-| Compression | 0 of 2 chunks compressed |
+| Compression (chunks) | 0 of 2 chunks compressed |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_compression every 12:00:00 {"compress_after":"7 days"}: last success 2026-12-05T16:58:09Z, 0 failures |
@@ -959,6 +1136,8 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 Every quote go-market-store receives for the watched symbols, stored as received.
 Warms go-paper-trader at start-up, feeds the quote-to-candle merge, read by go-notify and by the backtest CLI.
 Limitations: No receipt stamp and no primary key; `time` is the only clock and duplicates are not prevented.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -975,7 +1154,12 @@ Limitations: No receipt stamp and no primary key; `time` is the only clock and d
 | Loss signal | signal: marketstore_events_failed_total{type="quote"}, marketstore_records_written_total{type="quote"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Compression (live job) | compress after 7 days |
 | Rows | 3,233,734 |
@@ -983,7 +1167,7 @@ Limitations: No receipt stamp and no primary key; `time` is the only clock and d
 | Size | 158 MiB |
 | Bytes a day | 2.6 MiB |
 | Oldest, newest | 2026-04-05T15:35:16Z, 2026-12-05T23:53:37Z |
-| Compression | 12 of 14 chunks compressed, 632 MiB to 62 MiB (10.2x) |
+| Compression (chunks) | 12 of 14 chunks compressed, 632 MiB to 62 MiB (10.2x) |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_compression every 12:00:00 {"compress_after":"7 days"}: last success 2026-12-05T16:47:59Z, 0 failures |
@@ -995,6 +1179,8 @@ Limitations: No receipt stamp and no primary key; `time` is the only clock and d
 The ledger of numbered SQL migrations the timescaledb-migrate Job has applied, with the checksum of each file.
 The migration runner reads it to skip applied files and to fail on a file edited after it was applied; read by hand to see what a database has.
 Limitations: Row-level security is on with no policy, so the application roles cannot read or write it; only the superuser Job and operators can. It sits in its own schema `migrations`, not public.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1011,7 +1197,12 @@ Limitations: Row-level security is on with no policy, so the application roles c
 | Loss signal | signal: none, alert: none |
 | Alerts | none on the table; CronJobFailed, kube_job_status_failed > 0, would match a failed migrate Job (alert-rules.yaml:517), not confirmed for a hook Job |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | no retention job |
 | Rows | - |
 | Rows a day | - |
@@ -1019,7 +1210,7 @@ Limitations: Row-level security is on with no policy, so the application roles c
 | Bytes a day | - |
 | Limit | database volume (shared) |
 | Days to limit | - |
-| Measured | row-level security: rows and times not visible to the collector's read-only role |
+| Detail | row-level security: rows and times not visible to the collector's read-only role |
 
 ### transactions
 
@@ -1028,6 +1219,8 @@ Limitations: Row-level security is on with no policy, so the application roles c
 Trade transactions of the live Schwab account, one row per transaction.
 Feeds the Cumulative P&L panel of the Schwab Trading dashboard.
 Limitations: Personal financial data, no value is recorded in this contract. Only transactions of type TRADE, the last 30 days at each poll, first linked account only (go-schwab-feed internal/schwab/client.go:625-640).
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1044,14 +1237,19 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 | Loss signal | signal: marketstore_events_failed_total{type="transactions"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | personal financial |
-| Retention (contract) | 2 y |
+| Retention | 2 y |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Retention (live job) | drop after 2 years |
 | Compression (live job) | no compression job |
 | Rows | 0 |
 | Rows a day | 0 |
 | Size | 24 KiB |
 | Bytes a day | - |
-| Compression | not enabled |
+| Compression (chunks) | not enabled |
 | Limit | database volume (shared) |
 | Days to limit | - |
 | Job | policy_retention every 1 day {"drop_after":"2 years"}: last success 2026-12-05T14:52:06Z, 0 failures |
@@ -1063,6 +1261,8 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 Container logs of every pod in the cluster, shipped by the Vector DaemonSet.
 Read through the VictoriaLogs Grafana datasource, the victorialogs-explorer and storage-logs dashboards, and the Grafana MCP.
 Limitations: No backup. Vector drops what its 1000-event memory buffer cannot hold and what the per-container throttle (200 lines/s) refuses, so completeness is not guaranteed. Health-probe lines and Vector's own lines are filtered out.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1079,7 +1279,12 @@ Limitations: No backup. Vector drops what its 1000-event memory buffer cannot ho
 | Loss signal | signal: vl_rows_dropped_total{reason}; Vector's discarded-event metrics (vector VMPodScrape), alert: none: LogIngestSpike fires on too many lines, not on lost ones |
 | Alerts | LogIngestSpike (alert-rules.yaml:582) and MetricsPipelineStale (alert-rules.yaml:612) |
 | Sensitivity | operational |
-| Retention (contract) | 14 d |
+| Retention | 14 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | 1,230,950 |
 | Size | 124 MiB |
@@ -1087,11 +1292,11 @@ Limitations: No backup. Vector drops what its 1000-event memory buffer cannot ho
 | Oldest, newest | 2026-11-21T00:00:00Z, - |
 | Limit | volume capacity 10 GiB, 1% used |
 | Days to limit | - |
-| Measured | ingest 2.6 GiB a day before compression |
-| Measured | 0 rows dropped in the last day |
-| Measured | retentionPeriod flag 14d |
-| Measured | volume observability/server-volume-victoria-logs-victoria-logs-single-server-0: 141 MiB used of 10 GiB, growth 7 days -397 MiB |
-| Measured | most lines in the last day by stream: schwab-ddowell/go-paper-trader 874520; argocd/notifications-controller 92712; argocd/application-controller 90815; argocd/repo-server 58087; observability/opentelemetry-collector 34556; longhorn-system/longhorn-manager 20000; kube-system/coredns 12532; observability/operator 8220; argo-rollouts/argo-rollouts 7722; schwab-ddowell/go-market-store 6523 |
+| Detail | ingest 2.6 GiB a day before compression |
+| Detail | 0 rows dropped in the last day |
+| Detail | retentionPeriod flag 14d |
+| Detail | volume observability/server-volume-victoria-logs-victoria-logs-single-server-0: 141 MiB used of 10 GiB, growth 7 days -397 MiB |
+| Detail | most lines in the last day by stream: schwab-ddowell/go-paper-trader 874520; argocd/notifications-controller 92712; argocd/application-controller 90815; argocd/repo-server 58087; observability/opentelemetry-collector 34556; longhorn-system/longhorn-manager 20000; kube-system/coredns 12532; observability/operator 8220; argo-rollouts/argo-rollouts 7722; schwab-ddowell/go-market-store 6523 |
 
 ### victoriametrics
 
@@ -1100,6 +1305,8 @@ Limitations: No backup. Vector drops what its 1000-event memory buffer cannot ho
 Time series scraped from our services, from NATS, TimescaleDB, the k3s control plane and the nodes, plus alert and recording-rule results.
 Read by Grafana dashboards, by vmalert for every alert rule, and by the Grafana MCP used from Claude sessions.
 Limitations: Single replica on a Longhorn volume set to 2 replicas (its StorageClass longhorn-single defaults to 1; 2 running on 2026-12-05) with no backup; a lost volume loses all history. Service metrics carry account figures (see the schwab_account_ and schwab_position_ objects).
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1116,17 +1323,22 @@ Limitations: Single replica on a Longhorn volume set to 2 replicas (its StorageC
 | Loss signal | signal: absent current samples; vmagent persistent queue backlog (vm_persistentqueue_bytes_pending); vm_rows_ignored_total, vm_rows_invalid_total, alert: MetricsPipelineStale (alert-rules.yaml) for a stalled pipeline; none on ignored or invalid rows |
 | Alerts | scrape failures TooManyScrapeErrors (k8s/platform/observability/values.yaml:289); per-service rules in k8s/platform/observability/templates/alert-rules.yaml |
 | Sensitivity | personal financial |
-| Retention (contract) | 14 d |
+| Retention | 14 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | 858,247 |
 | Rows a day | 3,260,739,295 |
 | Size | 11 GiB |
 | Bytes a day | - |
 | Limit | volume capacity 20 GiB, 55% used |
 | Days to limit | 25 |
-| Measured | volume observability/vmsingle-vmstack: 11 GiB used of 20 GiB, growth 7 days 2.5 GiB; created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
-| Measured | retentionPeriod flag 14d |
-| Measured | 858247 active series today (rows column) |
-| Measured | most series: apiserver_request_duration_seconds_bucket 179712, apiserver_request_sli_duration_seconds_bucket 115984, etcd_request_duration_seconds_bucket 108000, apiserver_request_body_size_bytes_bucket 57856, apiserver_response_sizes_bucket 31232, apiserver_watch_cache_read_wait_seconds_bucket 25592, apiserver_watch_events_sizes_bucket 15156, apiserver_request_total 8732, apiserver_request_duration_seconds_count 7488, apiserver_request_duration_seconds_sum 7488 |
+| Detail | volume observability/vmsingle-vmstack: 11 GiB used of 20 GiB, growth 7 days 2.5 GiB; created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
+| Detail | retentionPeriod flag 14d |
+| Detail | 858247 active series today (rows column) |
+| Detail | most series: apiserver_request_duration_seconds_bucket 179712, apiserver_request_sli_duration_seconds_bucket 115984, etcd_request_duration_seconds_bucket 108000, apiserver_request_body_size_bytes_bucket 57856, apiserver_response_sizes_bucket 31232, apiserver_watch_cache_read_wait_seconds_bucket 25592, apiserver_watch_events_sizes_bucket 15156, apiserver_request_total 8732, apiserver_request_duration_seconds_count 7488, apiserver_request_duration_seconds_sum 7488 |
 
 ### victoriatraces
 
@@ -1135,6 +1347,8 @@ Limitations: Single replica on a Longhorn volume set to 2 replicas (its StorageC
 Distributed trace spans sent by our Go services through the otel collector.
 Read through the VictoriaTraces Grafana datasource, the traces-explorer, trace-detail and otel-apm dashboards.
 Limitations: Three days and 5GiB at most, whichever binds first; no backup.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1151,17 +1365,22 @@ Limitations: Three days and 5GiB at most, whichever binds first; no backup.
 | Loss signal | signal: vt_rows_dropped_total on the store's own /metrics, which VictoriaMetrics does not scrape, alert: none |
 | Alerts | none on the store |
 | Sensitivity | operational |
-| Retention (contract) | 3 d |
+| Retention | 3 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | 626,921 |
 | Size | 243 MiB |
 | Bytes a day | - |
 | Limit | volume capacity 8.0 GiB, 3% used |
 | Days to limit | 953 |
-| Measured | ingest 476 MiB a day before compression |
-| Measured | not scraped by VictoriaMetrics: rates are means over the 14.5 days since the process started |
-| Measured | 0 rows dropped since start |
-| Measured | volume observability/server-volume-victoria-traces-vt-single-server-0: 252 MiB used of 8.0 GiB, growth 7 days 58 MiB; created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
+| Detail | ingest 476 MiB a day before compression |
+| Detail | not scraped by VictoriaMetrics: rates are means over the 14.5 days since the process started |
+| Detail | 0 rows dropped since start |
+| Detail | volume observability/server-volume-victoria-traces-vt-single-server-0: 252 MiB used of 8.0 GiB, growth 7 days 58 MiB; created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
 
 ### grafana
 
@@ -1170,6 +1389,8 @@ Limitations: Three days and 5GiB at most, whichever binds first; no backup.
 Grafana's own SQLite database (grafana.db): service accounts and their tokens, folders, UI-saved dashboards, annotations, user preferences and OIDC user records.
 Read and written by Grafana only. Provisioned dashboards do not live here.
 Limitations: One replica, Recreate strategy, a Longhorn volume with 2 replicas (its StorageClass longhorn-single defaults to 1; the volume is set to 2, 2 running on 2026-12-05); no backup of the database.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1186,14 +1407,19 @@ Limitations: One replica, Recreate strategy, a Longhorn volume with 2 replicas (
 | Loss signal | signal: none for the content; longhorn_volume_robustness for the volume, alert: LonghornVolumeFaulted, LonghornVolumeDegraded, for the volume only |
 | Alerts | LonghornVolumeFaulted, LonghornVolumeDegraded |
 | Sensitivity | operational |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | 526 MiB |
 | Bytes a day | - |
 | Limit | volume capacity 10 GiB, 5% used |
 | Days to limit | 56519 |
-| Measured | volume observability/observability-grafana: 526 MiB used of 10 GiB, growth 7 days 1.2 MiB |
+| Detail | volume observability/observability-grafana: 526 MiB used of 10 GiB, growth 7 days 1.2 MiB |
 
 ### openbao
 
@@ -1202,6 +1428,8 @@ Limitations: One replica, Recreate strategy, a Longhorn volume with 2 replicas (
 The cluster's runtime secret store, three-node Raft HA. Mounts are named only; no path or value appears in this file.
 Read by External Secrets Operator, by the platform CronJobs and mint jobs through Kubernetes auth, and by operators.
 Limitations: Lost quorum seals the cluster's secret delivery; auto-unseal is a single point of failure (see memory reference_openbao).
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1218,14 +1446,19 @@ Limitations: Lost quorum seals the cluster's secret delivery; auto-unseal is a s
 | Loss signal | signal: none for the raft data; the snapshot job's last success, alert: BackupsUnhealthy, for the snapshot job only |
 | Alerts | BackupsUnhealthy (alert-rules.yaml:380) |
 | Sensitivity | secret |
-| Retention (contract) | unlimited |
+| Retention | unlimited |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | - |
 | Bytes a day | - |
 | Limit | volume capacity 1.0 GiB |
 | Days to limit | - |
-| Measured | volume openbao/data-openbao-0: unknown used of 1.0 GiB, growth 7 days unknown; local-path: the kubelet reports the node filesystem, so used is not measured |
+| Detail | volume openbao/data-openbao-0: unknown used of 1.0 GiB, growth 7 days unknown; local-path: the kubelet reports the node filesystem, so used is not measured |
 
 ### etcd-snapshots
 
@@ -1235,6 +1468,8 @@ Protects the k3s cluster state (every Kubernetes object) with an etcd snapshot f
 Restore source for a lost control plane (docs/runbooks/cluster-cold-recovery.md in the brain).
 Limitations: The S3 limit is one count shared by all three servers and by name prefix; an on-demand snapshot not named etcd-snapshot-* is never pruned. Snapshots are about 40 to 58 MB each.
 
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
+
 | | |
 |---|---|
 | Objects | local snapshots (`/var/lib/rancher/k3s/server/db/snapshots`), S3 snapshots (`s3://etcd-snapshots`) |
@@ -1243,21 +1478,26 @@ Limitations: The S3 limit is one count shared by all three servers and by name p
 | Transport | direct, S3 to 192.168.2.51:9000 over HTTP with a bucket-scoped MinIO user |
 | Readers | k3s etcd-snapshot restore, run by hand; offsite-copy CronJob (backups/offsite-b2.yaml); scripts/backups/offsite-check.sh |
 | Clock | event: snapshot creation time in the file name and the ETCDSnapshotFile, receipt: none |
-| Policy | retention: (declared: local 14 (defaults/main.yml:12), S3 48 (defaults/main.yml:13), live: local 14 per node and S3 48 total, counted from kubectl get etcdsnapshotfile), compression: (declared: none, live: none set) |
+| Policy | retention: (declared: local 14 (defaults/main.yml:12), S3 48 (defaults/main.yml:13), live: S3 48 total; local is configured as 14 per node and counted here only in total (see Measured), not per node), compression: (declared: none, live: none set) |
 | Aging | tier: hot, until: 7d; tier: deleted, after: 7d |
 | Quality | completeness: BackupsUnhealthy needs 3 servers with an S3 success in 48h, timeliness: same clause, uniqueness: none, validity: playbooks/control-plane-backups.yml saves and lists a verification snapshot when run |
 | Backup | S3 copy on MinIO, then the offsite-copy CronJob to Backblaze B2 (backups/offsite-b2.yaml) |
 | Loss signal | signal: k3s_etcd_snapshot_save_s3_duration_seconds_count, the S3 upload count, alert: BackupsUnhealthy (alert-rules.yaml) |
 | Alerts | BackupsUnhealthy (alert-rules.yaml:380) |
 | Sensitivity | secret |
-| Retention (contract) | 7 d |
+| Retention | 7 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | 92 |
 | Rows a day | - |
 | Size | 4.3 GiB |
 | Bytes a day | - |
 | Last success | 2026-12-05T12:00:04Z |
-| Measured | local: 44 ready snapshots, 2.1 GiB |
-| Measured | s3: 48 ready snapshots, 2.2 GiB |
+| Detail | local: 44 ready snapshots, 2.1 GiB |
+| Detail | s3: 48 ready snapshots, 2.2 GiB |
 
 ### offsite-b2
 
@@ -1266,6 +1506,8 @@ Limitations: The S3 limit is one count shared by all three servers and by name p
 Keeps a second copy of the three fw1 MinIO backup buckets (openbao-snapshots, etcd-snapshots, cnpg-backups) off-site in Backblaze B2, encrypted with rclone crypt.
 Recovery source if fw1 and the cluster are both lost. Checked by scripts/backups/offsite-check.sh with a read-only key.
 Limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1282,13 +1524,18 @@ Limitations: rclone copy never deletes, so B2 holds what MinIO later expired unt
 | Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="offsite-copy"}, alert: BackupsUnhealthy; CronJobFailed for a failed run |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380); CronJobFailed (alert-rules.yaml:517) |
 | Sensitivity | secret |
-| Retention (contract) | 30 d |
+| Retention | 30 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | - |
 | Bytes a day | - |
 | Last success | 2026-12-05T05:37:21Z |
-| Measured | schedule "30 5 * * *", last scheduled 2026-12-05T05:30:00Z |
+| Detail | schedule "30 5 * * *", last scheduled 2026-12-05T05:30:00Z |
 
 ### openbao-snapshots
 
@@ -1297,6 +1544,8 @@ Limitations: rclone copy never deletes, so B2 holds what MinIO later expired unt
 Protects the OpenBao Raft store with a daily Raft snapshot uploaded to MinIO.
 Restore source for OpenBao (bao operator raft snapshot restore).
 Limitations: The snapshot is encrypted only by OpenBao's own seal; the MinIO user can put objects but not read or delete them.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1313,13 +1562,18 @@ Limitations: The snapshot is encrypted only by OpenBao's own seal; the MinIO use
 | Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="openbao-snapshot"}, alert: BackupsUnhealthy; CronJobFailed for a failed run |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380); CronJobFailed (alert-rules.yaml:517) |
 | Sensitivity | secret |
-| Retention (contract) | 14 d |
+| Retention | 14 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | - |
 | Rows a day | - |
 | Size | - |
 | Bytes a day | - |
 | Last success | 2026-12-05T03:30:06Z |
-| Measured | schedule "30 3 * * *", last scheduled 2026-12-05T03:30:00Z |
+| Detail | schedule "30 3 * * *", last scheduled 2026-12-05T03:30:00Z |
 
 ### timescaledb-cnpg-backup
 
@@ -1328,6 +1582,8 @@ Limitations: The snapshot is encrypted only by OpenBao's own seal; the MinIO use
 Protects the market TimescaleDB, which holds quotes, candles, events, option snapshots and paper-trading history that cannot be re-fetched, with a daily base backup and continuous WAL archiving.
 Restore source for the CNPG cluster timescaledb (docs/runbooks/cluster-cold-recovery.md in the brain).
 Limitations: Single MinIO host (fw1); WAL not reaching MinIO accumulates in pg_wal on the 50Gi database volume until it fills (k8s/apps/schwab/timescaledb/values.yaml:42-53). The in-tree barmanObjectStore is deprecated and due for removal in operator 1.31.
+
+**Contract claims** (what the contract says; only the drift section below compares any of it with the cluster)
 
 | | |
 |---|---|
@@ -1344,15 +1600,20 @@ Limitations: Single MinIO host (fw1); WAL not reaching MinIO accumulates in pg_w
 | Loss signal | signal: cnpg_collector_last_available_backup_timestamp, cnpg_collector_pg_wal_archive_status, alert: BackupsUnhealthy |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380) |
 | Sensitivity | personal financial |
-| Retention (contract) | 14 d |
+| Retention | 14 d |
+
+**Measured** (read from the cluster at the collection above)
+
+| | |
+|---|---|
 | Rows | 16 |
 | Rows a day | - |
 | Size | - |
 | Bytes a day | - |
 | Oldest, newest | 2026-11-20T04:06:38Z, - |
 | Last success | 2026-12-05T04:05:15Z |
-| Measured | 16 Backup objects, 0 failed |
-| Measured | last failed backup 2026-11-13T05:20:22Z |
+| Detail | 16 Backup objects, 0 failed |
+| Detail | last failed backup 2026-11-13T05:20:22Z |
 
 ## Volumes
 
@@ -1378,11 +1639,11 @@ Database `market`: 2.1 GiB, growth over 7 days -413 MiB, on volume schwab-ddowel
 
 Image store is the sum of the images the node reports, which the kubelet caps at 50 by default, so it is a lower bound.
 
-| Node | Root size | Root free | Images | Image store | Longhorn capacity | Longhorn used |
-|---|---:|---:|---:|---:|---:|---:|
-| dpi1 | 234 GiB | 162 GiB | 50 | 2.6 GiB | 234 GiB | 63 GiB |
-| dpi2 | 234 GiB | 190 GiB | 50 | 3.8 GiB | 234 GiB | 34 GiB |
-| dpi3 | 234 GiB | 139 GiB | 50 | 7.7 GiB | 234 GiB | 85 GiB |
-| fw1 | 63 GiB | 56 GiB | 17 | 484 MiB | - | - |
-| oracle1 | - | - | 16 | 469 MiB | - | - |
-| tpi1 | 233 GiB | 201 GiB | 50 | 3.4 GiB | 233 GiB | 20 GiB |
+| Node | Root size | Root free | Images | Image store | Longhorn capacity | Longhorn used | Note |
+|---|---:|---:|---:|---:|---:|---:|---|
+| dpi1 | 234 GiB | 162 GiB | 50 | 2.6 GiB | 234 GiB | 63 GiB |  |
+| dpi2 | 234 GiB | 190 GiB | 50 | 3.8 GiB | 234 GiB | 34 GiB |  |
+| dpi3 | 234 GiB | 139 GiB | 50 | 7.7 GiB | 234 GiB | 85 GiB |  |
+| fw1 | 63 GiB | 56 GiB | 17 | 484 MiB | - | - |  |
+| oracle1 | - | - | 16 | 469 MiB | - | - |  |
+| tpi1 | 233 GiB | 201 GiB | 50 | 3.4 GiB | 233 GiB | 20 GiB |  |

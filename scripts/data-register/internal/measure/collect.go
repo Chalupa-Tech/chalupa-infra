@@ -98,6 +98,10 @@ func (c *Collector) logf(f string, a ...any) {
 }
 
 func (c *Collector) warn(f string, a ...any) {
+	if c.m == nil {
+		c.logf("warning: "+f, a...)
+		return
+	}
 	c.m.Warnings = append(c.m.Warnings, fmt.Sprintf(f, a...))
 	c.logf("warning: "+f, a...)
 }
@@ -108,10 +112,12 @@ func (c *Collector) Collect() (*Measured, error) {
 	var b strings.Builder
 	for _, k := range c.Contracts {
 		if k.Path != "" {
-			if t, err := os.ReadFile(k.Path); err == nil {
-				b.Write(t)
-				b.WriteByte('\n')
+			t, err := os.ReadFile(k.Path)
+			if err != nil {
+				return nil, fmt.Errorf("read contract %s: %w", k.Path, err)
 			}
+			b.Write(t)
+			b.WriteByte('\n')
 		}
 	}
 	c.reviewed = b.String()
@@ -149,11 +155,19 @@ func (c *Collector) Collect() (*Measured, error) {
 		return nil, fmt.Errorf("contracted but not seen live: %s; nothing written (if it was removed on purpose, remove its contract first)", strings.Join(missing, ", "))
 	}
 	c.logf("volumes and nodes")
-	if err := c.collectVolumes(); err != nil {
-		c.warn("volumes: %v", err)
+	// The pod list feeds the workload allowlist for log labels and the
+	// volume owners: without it the run fails rather than guess.
+	owners, err := c.pvcOwners()
+	if err != nil {
+		return nil, fmt.Errorf("pods: %w; nothing written", err)
+	}
+	if err := c.collectVolumes(owners); err != nil {
+		c.m.VolumesNotRead = true
+		c.warn("volumes: not collected (%v)", err)
 	}
 	if err := c.collectNodes(); err != nil {
-		c.warn("nodes: %v", err)
+		c.m.NodesNotRead = true
+		c.warn("nodes: not collected (%v)", err)
 	}
 	c.collectDatabase()
 
@@ -165,9 +179,12 @@ func (c *Collector) Collect() (*Measured, error) {
 		c.dataset(d, ms)
 	}
 
-	_, after, err := c.findDBPod()
+	afterPod, after, err := c.findDBPod()
 	if err != nil {
 		return nil, err
+	}
+	if afterPod != pod {
+		return nil, fmt.Errorf("STOP: the database primary changed from %s to %s during collection; nothing written", pod, afterPod)
 	}
 	if after > before {
 		return nil, fmt.Errorf("STOP: database pod %s restart count rose from %d to %d during collection; nothing written", pod, before, after)
@@ -348,16 +365,29 @@ func (c *Collector) vmQuery(q string) ([]sample, error) {
 		return nil, fmt.Errorf("query %s: status %s", q, r.Status)
 	}
 	var s []sample
+	dropped := 0
 	for _, x := range r.Data.Result {
 		if len(x.Value) != 2 {
+			dropped++
 			continue
 		}
-		str, _ := x.Value[1].(string)
+		str, ok := x.Value[1].(string)
+		if !ok {
+			dropped++
+			continue
+		}
 		v, err := strconv.ParseFloat(str, 64)
 		if err != nil || math.IsNaN(v) {
+			dropped++
 			continue
 		}
 		s = append(s, sample{x.Metric, v})
+	}
+	if dropped > 0 {
+		c.logf("query %s: %d of %d samples dropped (bad shape, NaN or not a number)", q, dropped, len(r.Data.Result))
+		if len(s) == 0 {
+			return nil, fmt.Errorf("query %s: all %d samples unreadable", q, dropped)
+		}
 	}
 	return s, nil
 }
@@ -430,6 +460,7 @@ type jszStream struct {
 }
 
 type jsz struct {
+	ServerID       string `json:"server_id"`
 	AccountDetails []struct {
 		StreamDetail []jszStream `json:"stream_detail"`
 	} `json:"account_details"`
@@ -455,6 +486,12 @@ func (c *Collector) collectStreams() error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		server := serverOf(path)
+		if j.ServerID == "" {
+			return fmt.Errorf("%s: /jsz response has no server_id", server)
+		}
+		if len(j.AccountDetails) == 0 {
+			return fmt.Errorf("%s: /jsz response has no JetStream account details", server)
+		}
 		for _, a := range j.AccountDetails {
 			for _, s := range a.StreamDetail {
 				if by[s.Name] == nil {
@@ -571,7 +608,7 @@ func (c *Collector) streamDataset(d *Dataset, name string) error {
 	}
 	d.Rows, d.Bytes = ptr(st.Messages), ptr(st.Bytes)
 	d.Oldest = st.FirstTime
-	d.Details = append(d.Details, fmt.Sprintf("%s retention, max age %.0f h, discard %s, %d replicas", st.Retention, st.MaxAgeH, st.Discard, st.Replicas))
+	d.Details = append(d.Details, fmt.Sprintf("%s retention, max age %s, discard %s, %d replicas", st.Retention, maxAgeText(st.MaxAgeH), st.Discard, st.Replicas))
 	if st.ReplicasCurrent != nil && st.ReplicasTotal != nil && *st.ReplicasCurrent < *st.ReplicasTotal {
 		d.Details = append(d.Details, fmt.Sprintf("%d of %d replicas current", *st.ReplicasCurrent, *st.ReplicasTotal))
 	}
@@ -587,10 +624,7 @@ func (c *Collector) streamDataset(d *Dataset, name string) error {
 		}
 		d.Details = append(d.Details, line)
 	}
-	msgs, err := c.vmScalar(fmt.Sprintf(`max(increase(nats_stream_last_seq{stream_name=%q}[1d]))`, name))
-	if err != nil {
-		return err
-	}
+	msgs := c.scalarNote(d, "rows per day", fmt.Sprintf(`max(increase(nats_stream_last_seq{stream_name=%q}[1d]))`, name))
 	if msgs != nil {
 		d.RowsPerDay = msgs
 		if st.Messages > 0 {
@@ -605,29 +639,62 @@ func (c *Collector) streamDataset(d *Dataset, name string) error {
 	d.LimitBytes = ptr(st.MaxBytes)
 	used := float64(st.Bytes) / float64(st.MaxBytes)
 	d.UsedFraction = &used
-	ageH := c.ageHours(st.FirstTime)
+	ageH, ageOK := c.ageHours(st.FirstTime)
 	switch {
 	case used >= 0.98:
 		d.AtLimit = true
 		d.DaysToLimit = fptr(0)
-		d.Details = append(d.Details, fmt.Sprintf("at its byte cap: holds %.0f h of the configured %.0f h; the oldest messages are discarded", ageH, st.MaxAgeH))
-	case d.BytesPerDay != nil && *d.BytesPerDay > 0:
-		steady := *d.BytesPerDay * st.MaxAgeH / 24
-		if steady < float64(st.MaxBytes) {
-			d.Details = append(d.Details, fmt.Sprintf("at the current rate it settles near %s, %.0f%% of its cap, when max age binds", human(int64(steady)), 100*steady/float64(st.MaxBytes)))
+		if ageOK {
+			d.Details = append(d.Details, fmt.Sprintf("at its byte cap: holds %.0f h of %s; the oldest messages are discarded", ageH, configuredAge(st.MaxAgeH)))
 		} else {
-			d.DaysToLimit = fptr(float64(st.MaxBytes-st.Bytes) / *d.BytesPerDay)
+			d.Details = append(d.Details, "at its byte cap: the oldest messages are discarded")
 		}
+	case d.BytesPerDay != nil && *d.BytesPerDay > 0:
+		// A max age of 0 is no age limit: only the byte cap binds.
+		if st.MaxAgeH > 0 {
+			if steady := *d.BytesPerDay * st.MaxAgeH / 24; steady < float64(st.MaxBytes) {
+				d.Details = append(d.Details, fmt.Sprintf("at the current rate it settles near %s, %.0f%% of its cap, when max age binds", human(int64(steady)), 100*steady/float64(st.MaxBytes)))
+				break
+			}
+		}
+		d.DaysToLimit = fptr(float64(st.MaxBytes-st.Bytes) / *d.BytesPerDay)
 	}
 	return nil
 }
 
-func (c *Collector) ageHours(ts string) float64 {
+func maxAgeText(h float64) string {
+	if h <= 0 {
+		return "unlimited"
+	}
+	return fmt.Sprintf("%.0f h", h)
+}
+
+func configuredAge(h float64) string {
+	if h <= 0 {
+		return "unlimited max age"
+	}
+	return fmt.Sprintf("the configured %.0f h", h)
+}
+
+// ageHours is the age of an RFC 3339 timestamp; ok is false when it does
+// not parse.
+func (c *Collector) ageHours(ts string) (float64, bool) {
 	t, err := time.Parse(time.RFC3339Nano, ts)
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	return c.Now().Sub(t).Hours()
+	return c.Now().Sub(t).Hours(), true
+}
+
+// scalarNote reads one VictoriaMetrics value for a dataset. On an error or no
+// sample it adds "<what>: not read" to the dataset and returns nil.
+func (c *Collector) scalarNote(d *Dataset, what, q string) *float64 {
+	v, err := c.vmScalar(q)
+	if err != nil || v == nil {
+		d.Details = append(d.Details, what+": not read")
+		return nil
+	}
+	return v
 }
 
 // ---- database
@@ -647,7 +714,7 @@ select n.nspname || '.' || c.relname,
             when ca.mat is not null then public.hypertable_size(ca.mat)
             else pg_total_relation_size(c.oid) end,
        case when c.oid in (select oid from ht) then public.approximate_row_count(c.oid::regclass)
-            when c.relkind in ('r', 'p') then greatest(c.reltuples, 0)::bigint end,
+            when c.relkind in ('r', 'p') then c.reltuples::bigint end,
        c.relrowsecurity
 from pg_class c
 join pg_namespace n on n.oid = c.relnamespace
@@ -663,9 +730,22 @@ order by 1`)
 		if len(r) != 5 {
 			return fmt.Errorf("catalog row with %d fields, want 5", len(r))
 		}
-		rel := Relation{Name: r[0], Kind: r[1], Bytes: atoi(r[2]), RowSecurity: r[4] == "t"}
+		bytes, err := atoi(r[2])
+		if err != nil {
+			return fmt.Errorf("catalog row for %s: size: %w", c.safe(r[0]), err)
+		}
+		rel := Relation{Name: r[0], Kind: r[1], Bytes: bytes, RowSecurity: r[4] == "t"}
 		if r[3] != "" {
-			rel.Rows = ptr(atoi(r[3]))
+			n, err := atoi(r[3])
+			if err != nil {
+				return fmt.Errorf("catalog row for %s: row count: %w", c.safe(r[0]), err)
+			}
+			if n < 0 {
+				// reltuples is -1 on a table that was never analyzed: unknown, not 0.
+				rel.RowsBasis = "not analyzed"
+			} else {
+				rel.Rows, rel.RowsBasis = ptr(n), "estimate"
+			}
 		}
 		c.m.Relations = append(c.m.Relations, rel)
 	}
@@ -690,8 +770,16 @@ order by 1`)
 			// only TimescaleDB's own policies keep theirs.
 			cfg = policySettings(r[4])
 		}
-		c.m.Jobs = append(c.m.Jobs, Job{ID: int(atoi(r[0])), Proc: r[1], Hypertable: r[2], Schedule: r[3],
-			Config: cfg, LastSuccess: r[5], LastStatus: r[6], TotalFailures: atoi(r[7]), Paused: paused(r[9], r[10])})
+		id, err := atoi(r[0])
+		if err != nil {
+			return fmt.Errorf("job row: id: %w", err)
+		}
+		failures, err := atoi(r[7])
+		if err != nil {
+			return fmt.Errorf("job %d: total failures: %w", id, err)
+		}
+		c.m.Jobs = append(c.m.Jobs, Job{ID: int(id), Proc: r[1], Hypertable: r[2], Schedule: r[3],
+			Config: cfg, LastSuccess: r[5], LastStatus: r[6], TotalFailures: failures, Paused: paused(r[9], r[10])})
 	}
 
 	c.matByCA = map[string]string{}
@@ -700,14 +788,15 @@ order by 1`)
 		return err
 	}
 	for _, r := range rows {
-		if len(r) == 2 {
-			c.matByCA[r[0]] = r[1]
+		if len(r) != 2 {
+			return fmt.Errorf("continuous aggregate row with %d fields, want 2", len(r))
 		}
+		c.matByCA[r[0]] = r[1]
 	}
 
 	c.compr = map[string]compression{}
 	rows, err = c.psql(`
-select format('%s.%s', h.hypertable_schema, h.hypertable_name), s.total_chunks, s.number_compressed_chunks,
+select format('%s.%s', h.hypertable_schema, h.hypertable_name), coalesce(s.total_chunks, 0), coalesce(s.number_compressed_chunks, 0),
        coalesce(s.before_compression_total_bytes, 0), coalesce(s.after_compression_total_bytes, 0)
 from timescaledb_information.hypertables h,
      lateral public.hypertable_compression_stats(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) s`)
@@ -715,9 +804,18 @@ from timescaledb_information.hypertables h,
 		return err
 	}
 	for _, r := range rows {
-		if len(r) == 5 {
-			c.compr[r[0]] = compression{atoi(r[1]), atoi(r[2]), atoi(r[3]), atoi(r[4])}
+		if len(r) != 5 {
+			return fmt.Errorf("compression row with %d fields, want 5", len(r))
 		}
+		var n [4]int64
+		for i := range n {
+			v, err := atoi(r[i+1])
+			if err != nil {
+				return fmt.Errorf("compression row: field %d: %w", i+2, err)
+			}
+			n[i] = v
+		}
+		c.compr[r[0]] = compression{n[0], n[1], n[2], n[3]}
 	}
 	return nil
 }
@@ -788,21 +886,39 @@ func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
 		return nil
 	}
 	if rel.Bytes < 64<<20 {
-		// Statistics are 0 on a table never analyzed; small ones are counted.
+		// Statistics are unreliable on a table never analyzed; small ones are counted.
 		rows, err := c.psqlScan(ms.Target, "", "select count(*) from "+quoteIdent(ms.Target))
 		if err != nil {
 			return err
 		}
-		if len(rows) == 1 && len(rows[0]) == 1 {
-			d.Rows = ptr(atoi(rows[0][0]))
+		if len(rows) != 1 || len(rows[0]) != 1 {
+			return fmt.Errorf("%s: row count query returned an unexpected shape", ms.Target)
 		}
+		n, err := atoi(rows[0][0])
+		if err != nil {
+			return fmt.Errorf("%s: row count: %w", ms.Target, err)
+		}
+		d.Rows = ptr(n)
+	} else if rel.RowsBasis == "not analyzed" {
+		d.Rows = nil
+		d.Details = append(d.Details, "row count: not analyzed")
+	} else if d.Rows == nil {
+		d.Details = append(d.Details, "row count: not read")
+	} else {
+		d.Details = append(d.Details, "rows: estimate")
 	}
-	if cs, ok := c.compr[ms.Target]; ok && cs.chunks > 0 {
-		s := fmt.Sprintf("%d of %d chunks compressed", cs.compressed, cs.chunks)
-		if cs.after > 0 {
-			s += fmt.Sprintf(", %s to %s (%.1fx)", human(cs.before), human(cs.after), float64(cs.before)/float64(cs.after))
+	if cs, ok := c.compr[ms.Target]; ok {
+		switch {
+		case cs.compressed > 0 && cs.chunks > 0:
+			s := fmt.Sprintf("%d of %d chunks compressed", cs.compressed, cs.chunks)
+			if cs.after > 0 {
+				s += fmt.Sprintf(", %s to %s (%.1fx)", human(cs.before), human(cs.after), float64(cs.before)/float64(cs.after))
+			}
+			d.Compression = s
+		default:
+			// The stats function returns a row only when compression is on.
+			d.Compression = "enabled, no chunks compressed yet"
 		}
-		d.Compression = s
 	} else if rel.Kind == "hypertable" {
 		d.Compression = "not enabled"
 	}
@@ -821,16 +937,21 @@ func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
 	if err != nil {
 		return err
 	}
-	if len(rows) == 1 && len(rows[0]) == 3 {
-		perDay := float64(atoi(rows[0][0])) / 7
-		d.RowsPerDay = &perDay
-		d.Oldest, d.Newest = rows[0][1], rows[0][2]
-		if d.Rows != nil && *d.Rows > 0 {
-			d.BytesPerDay = fptr(perDay * float64(rel.Bytes) / float64(*d.Rows))
-		}
-		if t, err := time.Parse(time.RFC3339, d.Newest); err == nil && t.After(c.Now().Add(time.Hour)) {
-			d.Details = append(d.Details, "newest "+ms.TimeColumn+" is in the future")
-		}
+	if len(rows) != 1 || len(rows[0]) != 3 {
+		return fmt.Errorf("%s: time-range query returned an unexpected shape", ms.Target)
+	}
+	last7, err := atoi(rows[0][0])
+	if err != nil {
+		return fmt.Errorf("%s: rows in 7 days: %w", ms.Target, err)
+	}
+	perDay := float64(last7) / 7
+	d.RowsPerDay = &perDay
+	d.Oldest, d.Newest = rows[0][1], rows[0][2]
+	if d.Rows != nil && *d.Rows > 0 {
+		d.BytesPerDay = fptr(perDay * float64(rel.Bytes) / float64(*d.Rows))
+	}
+	if t, err := time.Parse(time.RFC3339, d.Newest); err == nil && t.After(c.Now().Add(time.Hour)) {
+		d.Details = append(d.Details, "newest "+ms.TimeColumn+" is in the future")
 	}
 	return nil
 }
@@ -843,6 +964,9 @@ func (c *Collector) caggDataset(d *Dataset, ms contract.Measure) error {
 	d.Bytes = ptr(rel.Bytes)
 	d.Limit = "database volume (shared)"
 	mat := c.matByCA[ms.Target]
+	if mat == "" {
+		return fmt.Errorf("%s: no materialization hypertable found for the continuous aggregate", ms.Target)
+	}
 	for _, j := range c.m.Jobs {
 		if j.Hypertable == mat {
 			d.Jobs = append(d.Jobs, jobText(j))
@@ -912,13 +1036,22 @@ func jobText(j Job) string {
 }
 
 func (c *Collector) collectDatabase() {
+	vol := c.Cfg.DBNamespace + "/" + c.dbPod
 	sz, err := c.vmScalar(fmt.Sprintf(`max(cnpg_pg_database_size_bytes{datname=%q,namespace=%q})`, c.Cfg.DBName, c.Cfg.DBNamespace))
+	if err != nil {
+		c.warn("database size: query failed")
+	}
 	if err != nil || sz == nil {
-		c.warn("database size: %v", err)
+		// Not read is said, never a zero size.
+		c.m.Database = &Database{Name: c.Cfg.DBName, Volume: vol, NotRead: true}
 		return
 	}
-	db := &Database{Name: c.Cfg.DBName, Bytes: int64(*sz), Volume: c.Cfg.DBNamespace + "/" + c.dbPod}
-	if old, _ := c.vmScalar(fmt.Sprintf(`max(cnpg_pg_database_size_bytes{datname=%q,namespace=%q} offset 7d)`, c.Cfg.DBName, c.Cfg.DBNamespace)); old != nil {
+	db := &Database{Name: c.Cfg.DBName, Bytes: int64(*sz), Volume: vol}
+	old, err := c.vmScalar(fmt.Sprintf(`max(cnpg_pg_database_size_bytes{datname=%q,namespace=%q} offset 7d)`, c.Cfg.DBName, c.Cfg.DBNamespace))
+	if err != nil {
+		c.warn("database growth: query failed")
+	}
+	if old != nil {
 		db.Growth7d = ptr(int64(*sz - *old))
 	}
 	if v := c.vols[db.Volume]; v != nil {
@@ -929,7 +1062,7 @@ func (c *Collector) collectDatabase() {
 
 // ---- volumes and nodes
 
-func (c *Collector) collectVolumes() error {
+func (c *Collector) collectVolumes(owners map[string]string) error {
 	var pvcs struct {
 		Items []struct {
 			Metadata struct {
@@ -948,7 +1081,6 @@ func (c *Collector) collectVolumes() error {
 	if err := c.getJSON(&pvcs, "get", "pvc", "-A"); err != nil {
 		return err
 	}
-	owners := c.pvcOwners()
 	lh := c.longhornVolumes()
 	key := func(s sample) string { return s.Labels["namespace"] + "/" + s.Labels["persistentvolumeclaim"] }
 	byKey := func(q string) map[string]float64 {
@@ -970,13 +1102,19 @@ func (c *Collector) collectVolumes() error {
 	for _, p := range pvcs.Items {
 		k := p.Metadata.Namespace + "/" + p.Metadata.Name
 		v := &Volume{Namespace: p.Metadata.Namespace, Name: p.Metadata.Name, StorageClass: p.Spec.StorageClassName,
-			Created: p.Metadata.CreationTimestamp, Capacity: quantity(p.Status.Capacity["storage"]), Owner: owners[k]}
+			Created: p.Metadata.CreationTimestamp, Owner: owners[k]}
+		if n, ok := quantity(p.Status.Capacity["storage"]); ok {
+			v.Capacity = n
+		} else {
+			v.CapacityUnknown = true
+			v.Note = "capacity: unreadable"
+		}
 		_, hasUsed := now[k]
 		if v.StorageClass == "local-path" {
 			// A local-path volume is a host directory: the kubelet reports
 			// the node's whole filesystem for it, not the volume.
 			hasUsed = false
-			v.Note = "local-path: the kubelet reports the node filesystem, so used is not measured"
+			v.Note = joinNote(v.Note, "local-path: the kubelet reports the node filesystem, so used is not measured")
 		}
 		if x := now[k]; hasUsed {
 			v.Used = ptr(int64(x))
@@ -986,12 +1124,15 @@ func (c *Collector) collectVolumes() error {
 			if y, ok := d30[k]; ok {
 				v.Growth30d = ptr(int64(x - y))
 			}
-			if v.Growth7d != nil && *v.Growth7d > 0 && v.Capacity > 0 {
+			if v.Growth7d != nil && *v.Growth7d > 0 && v.Capacity > 0 && !v.CapacityUnknown {
 				v.DaysToFull = fptr(float64(v.Capacity-*v.Used) / (float64(*v.Growth7d) / 7))
-				if age := c.ageHours(v.Created) / 24; age < 30 {
-					v.Note = fmt.Sprintf("created %.0f days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk", age)
+				if h, ok := c.ageHours(v.Created); ok && h/24 < 30 {
+					v.Note = joinNote(v.Note, fmt.Sprintf("created %.0f days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk", h/24))
 				}
 			}
+		}
+		if v.Used == nil || v.Growth7d == nil {
+			v.Note = joinNote(v.Note, "days to full: unknown (no usage data)")
 		}
 		if l, ok := lh[k]; ok {
 			v.LonghornBytes, v.Replicas = l.actual, l.replicas
@@ -1020,7 +1161,9 @@ func (c *Collector) collectVolumes() error {
 	return nil
 }
 
-func (c *Collector) pvcOwners() map[string]string {
+// pvcOwners lists the pods once: it returns each claim's owner and sets the
+// workload allowlist. A failed list is an error, never an empty map.
+func (c *Collector) pvcOwners() (map[string]string, error) {
 	var pods struct {
 		Items []struct {
 			Metadata struct {
@@ -1041,8 +1184,7 @@ func (c *Collector) pvcOwners() map[string]string {
 	}
 	out := map[string]string{}
 	if err := c.getJSON(&pods, "get", "pods", "-A"); err != nil {
-		c.warn("pods: %v", err)
-		return out
+		return nil, err
 	}
 	c.workloads = map[string]bool{}
 	for _, p := range pods.Items {
@@ -1068,7 +1210,7 @@ func (c *Collector) pvcOwners() map[string]string {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 type lhVol struct {
@@ -1225,6 +1367,12 @@ func (c *Collector) collectNodes() error {
 				nd.RootAvail = ptr(int64(v))
 			}
 		}
+		if nd.RootSize == nil || nd.RootAvail == nil {
+			nd.NotRead = append(nd.NotRead, "root filesystem")
+		}
+		if len(lcap) == 0 || len(luse) == 0 {
+			nd.NotRead = append(nd.NotRead, "longhorn disks")
+		}
 		if v, ok := lcap[n.Metadata.Name]; ok {
 			nd.LonghornCap = ptr(int64(v))
 		}
@@ -1238,6 +1386,7 @@ func (c *Collector) collectNodes() error {
 }
 
 func (c *Collector) pvcDataset(d *Dataset, target string) error {
+	missingUsed, missingCap, n := 0, 0, 0
 	for _, t := range strings.Split(target, ",") {
 		t = strings.TrimSpace(t)
 		v := c.vols[t]
@@ -1245,6 +1394,22 @@ func (c *Collector) pvcDataset(d *Dataset, target string) error {
 			return fmt.Errorf("volume %s not found", t)
 		}
 		c.addVolume(d, v)
+		n++
+		if v.Used == nil {
+			missingUsed++
+		}
+		if v.CapacityUnknown {
+			missingCap++
+		}
+	}
+	if missingUsed > 0 {
+		// A partial sum would read as the whole.
+		d.Bytes, d.UsedFraction = nil, nil
+		d.Details = append(d.Details, fmt.Sprintf("used: not read for %d of %d volumes", missingUsed, n))
+	}
+	if missingCap > 0 {
+		d.LimitBytes, d.UsedFraction = nil, nil
+		d.Details = append(d.Details, fmt.Sprintf("capacity: unreadable for %d of %d volumes", missingCap, n))
 	}
 	return nil
 }
@@ -1253,9 +1418,11 @@ func (c *Collector) addVolume(d *Dataset, v *Volume) {
 	if v.Used != nil {
 		d.Bytes = ptr(deref(d.Bytes) + *v.Used)
 	}
-	d.LimitBytes = ptr(deref(d.LimitBytes) + v.Capacity)
+	if !v.CapacityUnknown {
+		d.LimitBytes = ptr(deref(d.LimitBytes) + v.Capacity)
+	}
 	d.Limit = "volume capacity"
-	if d.Bytes != nil && *d.LimitBytes > 0 {
+	if d.Bytes != nil && d.LimitBytes != nil && *d.LimitBytes > 0 {
 		f := float64(*d.Bytes) / float64(*d.LimitBytes)
 		d.UsedFraction = &f
 	}
@@ -1266,7 +1433,11 @@ func (c *Collector) addVolume(d *Dataset, v *Volume) {
 	if v.Growth7d != nil {
 		g = human(*v.Growth7d)
 	}
-	det := fmt.Sprintf("volume %s/%s: %s used of %s, growth 7 days %s", v.Namespace, v.Name, humanP(v.Used), human(v.Capacity), g)
+	capText := "capacity unreadable"
+	if !v.CapacityUnknown {
+		capText = human(v.Capacity)
+	}
+	det := fmt.Sprintf("volume %s/%s: %s used of %s, growth 7 days %s", v.Namespace, v.Name, humanP(v.Used), capText, g)
 	if v.Note != "" {
 		det += "; " + v.Note
 	}
@@ -1278,16 +1449,19 @@ func (c *Collector) addVolume(d *Dataset, v *Volume) {
 // storeVolume adds the store's volume as its limit, keeping the size the
 // store itself reports.
 func (c *Collector) storeVolume(d *Dataset, key string) {
-	if v := c.vols[key]; v != nil {
-		own := d.Bytes
-		c.addVolume(d, v)
-		d.Bytes = own
-		// The store's own size is not added to the volume's: the fraction
-		// is the volume's alone.
-		d.UsedFraction = nil
-		if v.Used != nil && v.Capacity > 0 {
-			d.UsedFraction = fptr(float64(*v.Used) / float64(v.Capacity))
-		}
+	v := c.vols[key]
+	if v == nil {
+		d.Errors = append(d.Errors, fmt.Sprintf("volume %s not found", key))
+		return
+	}
+	own := d.Bytes
+	c.addVolume(d, v)
+	d.Bytes = own
+	// The store's own size is not added to the volume's: the fraction
+	// is the volume's alone.
+	d.UsedFraction = nil
+	if v.Used != nil && v.Capacity > 0 && !v.CapacityUnknown {
+		d.UsedFraction = fptr(float64(*v.Used) / float64(v.Capacity))
 	}
 }
 
@@ -1298,23 +1472,26 @@ func (c *Collector) vmDataset(d *Dataset) error {
 	}
 	if sz != nil {
 		d.Bytes = ptr(int64(*sz))
+	} else {
+		d.Errors = append(d.Errors, "vm_data_size_bytes: not read")
 	}
-	if r, _ := c.vmScalar(`sum(increase(vm_rows_added_to_storage_total{job="vmsingle-vmstack"}[1d]))`); r != nil {
-		d.RowsPerDay = r
-	}
+	d.RowsPerDay = c.scalarNote(d, "rows per day", `sum(increase(vm_rows_added_to_storage_total{job="vmsingle-vmstack"}[1d]))`)
 	c.storeVolume(d, "observability/vmsingle-vmstack")
 	if v := c.vols["observability/vmsingle-vmstack"]; v != nil && v.Used != nil && v.Capacity > 0 {
 		d.UsedFraction = fptr(float64(*v.Used) / float64(v.Capacity))
 	}
 	if f, err := c.vmQuery(`flag{name="retentionPeriod",job="vmsingle-vmstack"}`); err == nil && len(f) > 0 {
-		d.Details = append(d.Details, "retentionPeriod flag "+f[0].Labels["value"])
+		d.Details = append(d.Details, "retentionPeriod flag "+durationFlag(f[0].Labels["value"]))
+	} else {
+		d.Details = append(d.Details, "retentionPeriod flag: not read")
 	}
 	out, err := c.raw(c.Cfg.VMBase + "/api/v1/status/tsdb?topN=10")
 	if err != nil {
 		return err
 	}
 	var t struct {
-		Data struct {
+		Status string
+		Data   *struct {
 			TotalSeries             int64 `json:"totalSeries"`
 			SeriesCountByMetricName []struct {
 				Name  string
@@ -1324,6 +1501,9 @@ func (c *Collector) vmDataset(d *Dataset) error {
 	}
 	if err := json.Unmarshal(out, &t); err != nil {
 		return err
+	}
+	if t.Status != "success" || t.Data == nil {
+		return fmt.Errorf("tsdb status response: status is not success or has no data object")
 	}
 	d.Rows = ptr(t.Data.TotalSeries)
 	d.Details = append(d.Details, fmt.Sprintf("%d active series today (rows column)", t.Data.TotalSeries))
@@ -1336,27 +1516,36 @@ func (c *Collector) vmDataset(d *Dataset) error {
 }
 
 func (c *Collector) vlDataset(d *Dataset) error {
+	if c.workloads == nil {
+		return fmt.Errorf("the workload allowlist is not loaded (pod list not read)")
+	}
 	sz, err := c.vmScalar(`sum(vl_data_size_bytes)`)
 	if err != nil {
 		return err
 	}
 	if sz != nil {
 		d.Bytes = ptr(int64(*sz))
+	} else {
+		d.Errors = append(d.Errors, "vl_data_size_bytes: not read")
 	}
-	if r, _ := c.vmScalar(`sum(increase(vl_rows_ingested_total[1d]))`); r != nil {
-		d.RowsPerDay = r
-	}
-	if b, _ := c.vmScalar(`sum(increase(vl_bytes_ingested_total[1d]))`); b != nil {
+	d.RowsPerDay = c.scalarNote(d, "rows per day", `sum(increase(vl_rows_ingested_total[1d]))`)
+	if b := c.scalarNote(d, "ingest per day", `sum(increase(vl_bytes_ingested_total[1d]))`); b != nil {
 		d.Details = append(d.Details, fmt.Sprintf("ingest %s a day before compression", human(int64(*b))))
 	}
-	if b, _ := c.vmScalar(`sum(increase(vl_rows_dropped_total[1d]))`); b != nil {
+	if b, err := c.vmScalar(`sum(increase(vl_rows_dropped_total[1d]))`); err != nil {
+		d.Details = append(d.Details, "rows dropped: not read")
+	} else if b == nil {
+		d.Details = append(d.Details, "rows dropped: not exposed")
+	} else {
 		d.Details = append(d.Details, fmt.Sprintf("%.0f rows dropped in the last day", *b))
 	}
-	if t, _ := c.vmScalar(`min(vl_storage_log_min_timestamp_seconds)`); t != nil && *t > 0 {
+	if t := c.scalarNote(d, "oldest", `min(vl_storage_log_min_timestamp_seconds)`); t != nil && *t > 0 {
 		d.Oldest = time.Unix(int64(*t), 0).UTC().Format(time.RFC3339)
 	}
 	if f, err := c.vmQuery(`flag{name="retentionPeriod",job="victoria-logs-victoria-logs-single-server"}`); err == nil && len(f) > 0 {
-		d.Details = append(d.Details, "retentionPeriod flag "+f[0].Labels["value"])
+		d.Details = append(d.Details, "retentionPeriod flag "+durationFlag(f[0].Labels["value"]))
+	} else {
+		d.Details = append(d.Details, "retentionPeriod flag: not read")
 	}
 	c.storeVolume(d, "observability/server-volume-victoria-logs-victoria-logs-single-server-0")
 	// Grouped by workload, not by the raw stream: a producer can put
@@ -1368,15 +1557,23 @@ func (c *Collector) vlDataset(d *Dataset) error {
 	}
 	var top []string
 	other := int64(0)
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	body := strings.TrimSpace(string(out))
+	parsed, unparsed := 0, 0
+	for _, line := range strings.Split(body, "\n") {
+		if body == "" {
+			break
+		}
 		var r map[string]string
 		if json.Unmarshal([]byte(line), &r) != nil {
+			unparsed++
 			continue
 		}
 		n, err := strconv.ParseInt(r["rows"], 10, 64)
 		if err != nil {
+			unparsed++
 			continue
 		}
+		parsed++
 		w := r["namespace"] + "/" + r["container"]
 		if !c.workloads[w] {
 			other += n // a pair the API server does not list is not written
@@ -1387,7 +1584,17 @@ func (c *Collector) vlDataset(d *Dataset) error {
 	if other > 0 {
 		top = append(top, fmt.Sprintf("(not a running workload) %d", other))
 	}
-	d.Details = append(d.Details, "most lines in the last day by stream: "+strings.Join(top, "; "))
+	switch {
+	case body == "":
+		d.Details = append(d.Details, "most lines in the last day by stream: not read (empty response)")
+	case parsed == 0:
+		return fmt.Errorf("log query: no line of %d could be read", unparsed)
+	default:
+		d.Details = append(d.Details, "most lines in the last day by stream: "+strings.Join(top, "; "))
+	}
+	if unparsed > 0 {
+		return fmt.Errorf("log query: %d lines could not be read", unparsed)
+	}
 	return nil
 }
 
@@ -1396,6 +1603,8 @@ func (c *Collector) vtDataset(d *Dataset) error {
 	if err != nil {
 		return err
 	}
+	bad := 0
+	lines := 0
 	sum := func(prefix string, filter func(string) bool) (float64, bool) {
 		var s float64
 		found := false
@@ -1407,30 +1616,97 @@ func (c *Collector) vtDataset(d *Dataset) error {
 			if v, err := strconv.ParseFloat(f[len(f)-1], 64); err == nil {
 				s += v
 				found = true
+			} else {
+				bad++
 			}
 		}
 		return s, found
 	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if rest, ok := strings.CutPrefix(line, "process_start_time_seconds"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '{') {
+			lines++
+		}
+	}
+	if lines != 1 {
+		return fmt.Errorf("metrics: want one process_start_time_seconds line, found %d", lines)
+	}
 	if v, ok := sum("vt_data_size_bytes", nil); ok {
 		d.Bytes = ptr(int64(v))
+	} else {
+		d.Errors = append(d.Errors, "vt_data_size_bytes: not read")
 	}
 	start, okStart := sum("process_start_time_seconds", nil)
+	if !okStart {
+		return fmt.Errorf("metrics: process_start_time_seconds has no readable value")
+	}
 	upDays := c.Now().Sub(time.Unix(int64(start), 0)).Hours() / 24
 	otlp := func(l string) bool { return strings.Contains(l, "opentelemetry") }
-	if okStart && upDays > 0 {
+	if upDays > 0 {
 		if v, ok := sum("vt_rows_ingested_total", otlp); ok {
 			d.RowsPerDay = fptr(v / upDays)
+		} else {
+			d.Details = append(d.Details, "rows per day: not read")
 		}
 		if v, ok := sum("vt_bytes_ingested_total", otlp); ok {
 			d.Details = append(d.Details, fmt.Sprintf("ingest %s a day before compression", human(int64(v/upDays))))
+		} else {
+			d.Details = append(d.Details, "ingest per day: not read")
 		}
 		d.Details = append(d.Details, fmt.Sprintf("not scraped by VictoriaMetrics: rates are means over the %.1f days since the process started", upDays))
+	} else {
+		d.Details = append(d.Details, "rows per day: not read (process start time is not in the past)")
 	}
 	if v, ok := sum("vt_rows_dropped_total", nil); ok {
 		d.Details = append(d.Details, fmt.Sprintf("%.0f rows dropped since start", v))
+	} else {
+		d.Details = append(d.Details, "rows dropped: not exposed")
+	}
+	if bad > 0 {
+		d.Errors = append(d.Errors, fmt.Sprintf("metrics: %d lines with an unreadable value", bad))
 	}
 	c.storeVolume(d, "observability/server-volume-victoria-traces-vt-single-server-0")
+	// The store's own caps bind before the volume's: report against them.
+	flags := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if m := flagLine.FindStringSubmatch(line); m != nil {
+			flags[m[1]] = m[2]
+		}
+	}
+	if v, ok := flags["retentionPeriod"]; ok {
+		d.Details = append(d.Details, "retentionPeriod flag "+durationFlag(v))
+	} else {
+		d.Details = append(d.Details, "retentionPeriod flag: not read")
+	}
+	capB, ok := quantity(strings.TrimSuffix(flags["retention.maxDiskSpaceUsageBytes"], "B"))
+	switch {
+	case !ok:
+		d.Details = append(d.Details, "retention.maxDiskSpaceUsageBytes flag: not read")
+	case capB == 0:
+		d.Details = append(d.Details, "retention.maxDiskSpaceUsageBytes flag: not set")
+	default:
+		d.Limit = "the store's disk cap (-retention.maxDiskSpaceUsageBytes)"
+		d.LimitBytes = ptr(capB)
+		d.UsedFraction = nil
+		if d.Bytes != nil {
+			d.UsedFraction = fptr(float64(*d.Bytes) / float64(capB))
+		}
+		// The volume's growth does not project the store's own size.
+		d.DaysToLimit = nil
+		d.Details = append(d.Details, "days to the disk cap: not projected (the store's own growth is not measured)")
+	}
 	return nil
+}
+
+// flagLine reads a VictoriaMetrics-family flag metric from /metrics text.
+var flagLine = regexp.MustCompile(`^flag\{name="([A-Za-z.]+)", value="([^"]*)"`)
+
+// durationFlag passes a retention duration flag only in its documented
+// shape: a number with an optional unit.
+func durationFlag(v string) string {
+	if regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[hdwy]?$`).MatchString(v) {
+		return v
+	}
+	return "(unrecognised value)"
 }
 
 // ---- backups
@@ -1467,6 +1743,9 @@ func (c *Collector) cnpgDataset(d *Dataset, target string) error {
 	}
 	d.Rows = ptr(int64(n))
 	d.Details = append(d.Details, fmt.Sprintf("%d Backup objects, %d failed", n, failed))
+	if d.LastSuccess == "" {
+		d.Details = append(d.Details, "last success: never")
+	}
 	var cl struct {
 		Status struct {
 			FirstRecoverabilityPoint string `json:"firstRecoverabilityPoint"`
@@ -1528,6 +1807,9 @@ func (c *Collector) cronjobDataset(d *Dataset, target string) error {
 		return err
 	}
 	d.LastSuccess = cj.Status.LastSuccessfulTime
+	if d.LastSuccess == "" {
+		d.Details = append(d.Details, "last success: never")
+	}
 	s := fmt.Sprintf("schedule %q, last scheduled %s", cj.Spec.Schedule, orDash(cj.Status.LastScheduleTime))
 	if cj.Spec.Suspend {
 		s += ", SUSPENDED"
@@ -1599,7 +1881,7 @@ func (c *Collector) etcdDataset(d *Dataset) error {
 	}
 	by := map[string]*agg{}
 	var total, ready int64
-	notReady := 0
+	notReady, badSize := 0, 0
 	for _, f := range fs.Items {
 		if f.Status.ReadyToUse == nil || !*f.Status.ReadyToUse {
 			notReady++ // a failed or unfinished snapshot is no recovery point
@@ -1613,8 +1895,11 @@ func (c *Collector) etcdDataset(d *Dataset) error {
 		if by[kind] == nil {
 			by[kind] = &agg{}
 		}
-		sz := quantity(f.Status.Size)
+		sz, ok := quantity(f.Status.Size)
 		by[kind].n++
+		if !ok {
+			badSize++
+		}
 		by[kind].bytes += sz
 		total += sz
 		if f.Status.CreationTime > d.LastSuccess {
@@ -1622,8 +1907,19 @@ func (c *Collector) etcdDataset(d *Dataset) error {
 		}
 	}
 	d.Rows, d.Bytes = ptr(ready), ptr(total)
+	if badSize > 0 {
+		d.Bytes = nil
+		d.Details = append(d.Details, fmt.Sprintf("size: unreadable for %d of %d snapshots", badSize, ready))
+	}
+	if d.LastSuccess == "" {
+		d.Details = append(d.Details, "last success: never")
+	}
 	for _, k := range []string{"local", "s3"} {
 		if a := by[k]; a != nil {
+			if badSize > 0 {
+				d.Details = append(d.Details, fmt.Sprintf("%s: %d ready snapshots", k, a.n))
+				continue
+			}
 			d.Details = append(d.Details, fmt.Sprintf("%s: %d ready snapshots, %s", k, a.n, human(a.bytes)))
 		}
 	}
@@ -1643,7 +1939,16 @@ func deref(p *int64) int64 {
 	}
 	return *p
 }
-func atoi(s string) int64 { n, _ := strconv.ParseInt(strings.TrimSpace(s), 10, 64); return n }
+
+// atoi parses a whole number from a query result; an empty or malformed
+// value is an error, never 0.
+func atoi(s string) (int64, error) {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("not a whole number")
+	}
+	return n, nil
+}
 func orDash(s string) string {
 	if s == "" {
 		return "-"
@@ -1687,16 +1992,25 @@ func human(b int64) string {
 // Human is exported for the report.
 func Human(b int64) string { return human(b) }
 
-// quantity parses a Kubernetes quantity (Gi, Mi, Ki, G, M, k or plain).
-func quantity(s string) int64 {
+// quantity parses a Kubernetes quantity: a plain or decimal number with an
+// optional k, M, G, T, P, E or Ki, Mi, Gi, Ti, Pi, Ei suffix. ok is false for
+// anything else, so a capacity is unknown rather than 0.
+func quantity(s string) (int64, bool) {
 	s = strings.TrimSpace(s)
-	mult := map[string]float64{"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}
-	for _, suf := range []string{"Ki", "Mi", "Gi", "Ti", "k", "M", "G", "T"} {
+	mult := map[string]float64{
+		"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "Pi": 1 << 50, "Ei": 1 << 60,
+		"k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18,
+	}
+	num, m := s, 1.0
+	for _, suf := range []string{"Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "k", "M", "G", "T", "P", "E"} {
 		if strings.HasSuffix(s, suf) {
-			v, _ := strconv.ParseFloat(strings.TrimSuffix(s, suf), 64)
-			return int64(v * mult[suf])
+			num, m = strings.TrimSuffix(s, suf), mult[suf]
+			break
 		}
 	}
-	v, _ := strconv.ParseFloat(s, 64)
-	return int64(v)
+	v, err := strconv.ParseFloat(num, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v*m >= math.MaxInt64 {
+		return 0, false
+	}
+	return int64(v * m), true
 }

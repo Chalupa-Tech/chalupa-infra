@@ -14,7 +14,9 @@ import (
 // fake answers kubectl by the first matching substring of the joined args.
 type fake struct {
 	answers  []answer
-	restarts []int64 // successive restart counts for the database pod
+	restarts []int64  // successive restart counts for the database pod
+	pods     []string // successive names of the database pod (default timescaledb-1)
+	errOn    []string // a call whose args contain one of these fails
 	calls    []string
 }
 
@@ -23,12 +25,24 @@ type answer struct{ match, out string }
 func (f *fake) Kubectl(args ...string) ([]byte, error) {
 	j := strings.Join(args, " ")
 	f.calls = append(f.calls, j)
+	for _, e := range f.errOn {
+		if strings.Contains(j, e) {
+			return nil, fmt.Errorf("fake failure")
+		}
+	}
 	if strings.Contains(j, "cnpg.io/instanceRole=primary") {
 		n := f.restarts[0]
 		if len(f.restarts) > 1 {
 			f.restarts = f.restarts[1:]
 		}
-		return []byte(fmt.Sprintf(`{"items":[{"metadata":{"name":"timescaledb-1"},"status":{"containerStatuses":[{"name":"postgres","restartCount":%d}]}}]}`, n)), nil
+		pod := "timescaledb-1"
+		if len(f.pods) > 0 {
+			pod = f.pods[0]
+			if len(f.pods) > 1 {
+				f.pods = f.pods[1:]
+			}
+		}
+		return []byte(fmt.Sprintf(`{"items":[{"metadata":{"name":"%s"},"status":{"containerStatuses":[{"name":"postgres","restartCount":%d}]}}]}`, pod, n)), nil
 	}
 	for _, a := range f.answers {
 		if strings.Contains(j, a.match) {
@@ -40,7 +54,10 @@ func (f *fake) Kubectl(args ...string) ([]byte, error) {
 	}
 	if strings.Contains(j, " exec ") {
 		if strings.Contains(j, "lock table") {
-			return []byte("1\n0\x1f\x1f\n"), nil
+			if strings.Contains(j, "interval '7 days'") {
+				return []byte("1\n0\x1f\x1f\n"), nil
+			}
+			return []byte("1\n0\n"), nil
 		}
 		if strings.Contains(j, "pg_class") {
 			return []byte("public.t\x1ftable\x1f8192\x1f1\x1ff\npublic.ledger\x1ftable\x1f8192\x1f0\x1ft\n"), nil
@@ -48,7 +65,7 @@ func (f *fake) Kubectl(args ...string) ([]byte, error) {
 		return []byte(""), nil
 	}
 	if strings.Contains(j, "/jsz") {
-		return []byte(`{"account_details":[{"stream_detail":[{"name":"S","config":{},"state":{}}]}]}`), nil
+		return []byte(`{"server_id":"SRV","account_details":[{"stream_detail":[{"name":"S","config":{},"state":{}}]}]}`), nil
 	}
 	return []byte(`{"items":[]}`), nil
 }
@@ -57,7 +74,7 @@ func vm(value string, labels string) string {
 	return `{"status":"success","data":{"result":[{"metric":{` + labels + `},"value":[0,"` + value + `"]}]}}`
 }
 
-const jszAtCap = `{"account_details":[{"stream_detail":[{"name":"EVENTS",
+const jszAtCap = `{"server_id":"SRV","account_details":[{"stream_detail":[{"name":"EVENTS",
  "config":{"subjects":["events.>"],"retention":"limits","max_age":604800000000000,"max_bytes":1000,"discard":"old","num_replicas":3},
  "state":{"messages":100,"bytes":995,"first_ts":"2026-12-02T12:00:00Z"},
  "consumer_detail":[{"name":"market-store-events","config":{"filter_subjects":["events.>"]},"num_pending":0,"num_ack_pending":0,"delivered":{"last_active":"2026-12-05T11:00:00Z"}}]}]}]}`
@@ -102,8 +119,8 @@ func TestStreamAtCap(t *testing.T) {
 }
 
 func TestIncompleteInventoryNotWritten(t *testing.T) {
-	f := &fake{restarts: []int64{5}, answers: []answer{{"/jsz", `{"account_details":[]}`}}}
-	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "nothing written") {
+	f := &fake{restarts: []int64{5}, answers: []answer{{"/jsz", `{"server_id":"SRV","account_details":[]}`}}}
+	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "nothing written") || !strings.Contains(err.Error(), "account details") {
 		t.Fatalf("want a refusal when /jsz lists no streams, got %v", err)
 	}
 }
@@ -188,7 +205,7 @@ func TestScanGuardedInSameStatement(t *testing.T) {
 
 func TestStreamsFromEveryServer(t *testing.T) {
 	f := &fake{restarts: []int64{5}, answers: []answer{
-		{"nats-1:8222", `{"account_details":[{"stream_detail":[{"name":"ONLY_ON_1","config":{},"state":{}}]}]}`},
+		{"nats-1:8222", `{"server_id":"SRV","account_details":[{"stream_detail":[{"name":"ONLY_ON_1","config":{},"state":{}}]}]}`},
 	}}
 	m, err := collector(f).Collect()
 	if err != nil {
@@ -288,8 +305,8 @@ func TestHumanAndQuantity(t *testing.T) {
 			t.Errorf("human(%d) = %q, want %q", in, got, want)
 		}
 	}
-	for in, want := range map[string]int64{"1Gi": 1 << 30, "500M": 500e6, "12345": 12345} {
-		if got := quantity(in); got != want {
+	for in, want := range map[string]int64{"1Gi": 1 << 30, "500M": 500e6, "12345": 12345, "1.5Gi": 3 << 29, "2k": 2000, "1Pi": 1 << 50, "1E": 1e18, "1Ei": 1 << 60} {
+		if got, ok := quantity(in); !ok || got != want {
 			t.Errorf("quantity(%q) = %d, want %d", in, got, want)
 		}
 	}
@@ -298,8 +315,7 @@ func TestHumanAndQuantity(t *testing.T) {
 func TestLogLabelsOnlyForRunningWorkloads(t *testing.T) {
 	pods := `{"items":[{"metadata":{"namespace":"schwab-ddowell","name":"p"},"status":{"phase":"Running"},"spec":{"containers":[{"name":"go-paper-trader"}]}}]}`
 	vl := `{"namespace":"schwab-ddowell","container":"go-paper-trader","rows":"874"}
-{"namespace":"12345678","container":"acct","rows":"5"}
-{"namespace":"x","container":"y","rows":"not-a-number"}`
+{"namespace":"12345678","container":"acct","rows":"5"}`
 	f := &fake{restarts: []int64{5}, answers: []answer{{"get pods -A", pods}, {"select/logsql/query", vl}}}
 	c := collector(f, &contract.Contract{ID: "vl", Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": "victorialogs", "target": "observability/victoria-logs-victoria-logs-single-server"}}}})
 	m, err := c.Collect()
@@ -339,9 +355,9 @@ func TestStoreVolumeFraction(t *testing.T) {
 }
 
 func TestStreamStateFromLeader(t *testing.T) {
-	follower := `{"account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{"messages":1},"cluster":{"leader":"nats-1"},
+	follower := `{"server_id":"SRV","account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{"messages":1},"cluster":{"leader":"nats-1"},
  "consumer_detail":[{"name":"c","num_pending":0,"cluster":{"leader":"nats-1"}}]}]}]}`
-	leader := `{"account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{"messages":1200},"cluster":{"leader":"nats-1"},
+	leader := `{"server_id":"SRV","account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{"messages":1200},"cluster":{"leader":"nats-1"},
  "consumer_detail":[{"name":"c","num_pending":1199,"cluster":{"leader":"nats-1"}}]}]}]}`
 	f := &fake{restarts: []int64{5}, answers: []answer{{"nats-0:8222", follower}, {"nats-1:8222", leader}, {"nats-2:8222", follower}}}
 	m, err := collector(f).Collect()
@@ -417,12 +433,12 @@ func TestLonghornHealthyReplicasAndRobustness(t *testing.T) {
 }
 
 func TestStreamConsumerKindPausedAndReplicas(t *testing.T) {
-	j := `{"account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{},
+	j := `{"server_id":"SRV","account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{},
  "cluster":{"leader":"nats-0","replicas":[{"name":"nats-1","current":true,"lag":0},{"name":"nats-2","current":false,"offline":true,"lag":9}]},
  "consumer_detail":[
   {"name":"d1","config":{"durable_name":"d1"},"paused":true,"cluster":{"leader":"nats-0"}},
   {"name":"e1","config":{},"cluster":{"leader":"nats-0"}}]}]}]}`
-	f := &fake{restarts: []int64{5}, answers: []answer{{"nats-0:8222", j}, {"/jsz", `{"account_details":[]}`}, {"nats_stream_last_seq", vm("0", "")}}}
+	f := &fake{restarts: []int64{5}, answers: []answer{{"nats-0:8222", j}, {"/jsz", `{"server_id":"SRV","account_details":[{"stream_detail":[]}]}`}, {"nats_stream_last_seq", vm("0", "")}}}
 	k := streamContract("S")
 	k.Path = filepath.Join(t.TempDir(), "s.yaml")
 	if err := os.WriteFile(k.Path, []byte("consumers d1 e1\n"), 0o644); err != nil {
@@ -494,7 +510,10 @@ func TestPodsCountOnlyRunningOrPending(t *testing.T) {
  {"metadata":{"namespace":"ns","name":"old"},"status":{"phase":"Failed"},"spec":{"containers":[{"name":"gone"}],"volumes":[{"persistentVolumeClaim":{"claimName":"data"}}]}},
  {"metadata":{"namespace":"ns","name":"new"},"status":{"phase":"Pending"},"spec":{"containers":[{"name":"live"}],"volumes":[{"persistentVolumeClaim":{"claimName":"data"}}]}}]}`
 	c := collector(&fake{restarts: []int64{5}, answers: []answer{{"get pods -A", pods}}})
-	owners := c.pvcOwners()
+	owners, err := c.pvcOwners()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if owners["ns/data"] != "Pod/new" || c.workloads["ns/gone"] || !c.workloads["ns/live"] {
 		t.Fatalf("owners %v workloads %v", owners, c.workloads)
 	}
@@ -517,7 +536,391 @@ func TestPVCPhaseNote(t *testing.T) {
  {"metadata":{"namespace":"ns","name":"b"},"spec":{},"status":{"phase":"Pending"}},
  {"metadata":{"namespace":"ns","name":"c"},"spec":{},"status":{"phase":"free text"}}]}`
 	m := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"get pvc -A", pvcs}}})
-	if m.Volumes[0].Note != "" || m.Volumes[1].Note != "PVC phase Pending" || m.Volumes[2].Note != "PVC phase unknown" {
+	if strings.Contains(m.Volumes[0].Note, "PVC phase") || !strings.HasSuffix(m.Volumes[1].Note, "PVC phase Pending") || !strings.HasSuffix(m.Volumes[2].Note, "PVC phase unknown") {
 		t.Fatalf("%+v", m.Volumes)
+	}
+}
+
+// ---- fail-closed tests
+
+func details(d *Dataset) string  { return strings.Join(d.Details, "|") }
+func errorsOf(d *Dataset) string { return strings.Join(d.Errors, "|") }
+
+func hyperContract(name string) *contract.Contract {
+	k := tableContract(name)
+	k.Custom[0].Value.(map[string]any)["kind"] = "hypertable"
+	return k
+}
+
+func TestPodListFailureIsAnError(t *testing.T) {
+	f := &fake{restarts: []int64{5}, errOn: []string{"get pods -A"}}
+	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "pods") {
+		t.Fatalf("want the pod list failure returned, got %v", err)
+	}
+}
+
+func TestVictoriaLogsNeedsWorkloads(t *testing.T) {
+	c := collector(&fake{restarts: []int64{5}})
+	c.m = &Measured{}
+	if err := c.vlDataset(&Dataset{}); err == nil || !strings.Contains(err.Error(), "allowlist") {
+		t.Fatalf("want an error without the workload allowlist, got %v", err)
+	}
+}
+
+func vlContract() *contract.Contract {
+	return kindContract("vl", "victorialogs", "observability/victoria-logs-victoria-logs-single-server")
+}
+
+func TestVictoriaLogsNotReadDetails(t *testing.T) {
+	m := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"select/logsql/query", ""}}}, vlContract())
+	d := m.Datasets["vl"]
+	for _, want := range []string{"rows per day: not read", "ingest per day: not read", "rows dropped: not exposed", "oldest: not read",
+		"retentionPeriod flag: not read", "not read (empty response)"} {
+		if !strings.Contains(details(d), want) {
+			t.Errorf("missing %q in %s", want, details(d))
+		}
+	}
+	if !strings.Contains(errorsOf(d), "vl_data_size_bytes: not read") || !strings.Contains(errorsOf(d), "volume") {
+		t.Fatalf("errors %v", d.Errors)
+	}
+}
+
+func TestVictoriaMetricsPrimaryMetricAndTSDB(t *testing.T) {
+	k := kindContract("vm", "victoriametrics", "observability/vmsingle-vmstack")
+	m := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"status/tsdb", `{"status":"error"}`}}}, k)
+	if e := errorsOf(m.Datasets["vm"]); !strings.Contains(e, "vm_data_size_bytes: not read") || !strings.Contains(e, "tsdb status") {
+		t.Fatalf("errors %s", e)
+	}
+	ok := `{"status":"success","data":{"totalSeries":7,"seriesCountByMetricName":[{"name":"up","value":3}]}}`
+	m = collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"status/tsdb", ok}, {"vm_data_size_bytes", vm("5", "")}}}, k)
+	if e := errorsOf(m.Datasets["vm"]); strings.Contains(e, "tsdb") || strings.Contains(e, "vm_data_size") {
+		t.Fatalf("a good read errored: %s", e)
+	}
+	m = collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"status/tsdb", `{"status":"success"}`}, {"vm_data_size_bytes", vm("5", "")}}}, k)
+	if e := errorsOf(m.Datasets["vm"]); !strings.Contains(e, "tsdb status") {
+		t.Fatalf("a response with no data object passed: %s", e)
+	}
+}
+
+func TestVictoriaTracesProcessStartLine(t *testing.T) {
+	k := kindContract("vt", "victoriatraces", "observability/victoria-traces-vt-single-server")
+	run := func(body string) *Dataset {
+		return collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"vt-single-server:10428/proxy/metrics", body}}}, k).Datasets["vt"]
+	}
+	for _, body := range []string{"vt_data_size_bytes 5\n", "process_start_time_seconds 1\nprocess_start_time_seconds 2\nvt_data_size_bytes 5\n"} {
+		if e := errorsOf(run(body)); !strings.Contains(e, "process_start_time_seconds") {
+			t.Fatalf("want a start-time error for %q, got %q", body, e)
+		}
+	}
+	d := run("process_start_time_seconds 1764000000\nvt_data_size_bytes 5\n")
+	if strings.Contains(errorsOf(d), "process_start") || d.Bytes == nil || !strings.Contains(details(d), "rows dropped: not exposed") ||
+		!strings.Contains(details(d), "rows per day: not read") {
+		t.Fatalf("%+v", d)
+	}
+	d = run("process_start_time_seconds 1764000000\n")
+	if !strings.Contains(errorsOf(d), "vt_data_size_bytes: not read") {
+		t.Fatalf("errors %v", d.Errors)
+	}
+}
+
+func TestNeverAnalyzedRowsAreUnknownAndEstimatesMarked(t *testing.T) {
+	big := func(rows string) *Dataset {
+		f := &fake{restarts: []int64{5}, answers: []answer{{"with ht as", "public.big\x1ftable\x1f999999999\x1f" + rows + "\x1ff\n"}}}
+		return collectOne(t, f, tableContract("public.big")).Datasets["tsdb.public.big"]
+	}
+	d := big("-1")
+	if d.Rows != nil || !strings.Contains(details(d), "row count: not analyzed") {
+		t.Fatalf("never-analyzed table: rows %v details %s", d.Rows, details(d))
+	}
+	d = big("5000")
+	if d.Rows == nil || *d.Rows != 5000 || !strings.Contains(details(d), "rows: estimate") {
+		t.Fatalf("estimate: rows %v details %s", d.Rows, details(d))
+	}
+	// A small table is counted exactly and is not marked.
+	m := collectOne(t, &fake{restarts: []int64{5}}, tableContract("public.t"))
+	if strings.Contains(details(m.Datasets["tsdb.public.t"]), "estimate") {
+		t.Fatalf("exact count marked estimate")
+	}
+}
+
+func TestWrongRowShapesAreErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ match, out, want string }{
+		"cagg row":    {"select view_schema || '.' || view_name", "a\x1fb\x1fc\n", "continuous aggregate row"},
+		"compression": {"hypertable_compression_stats", "public.t\x1f1\n", "compression row"},
+		"compr count": {"hypertable_compression_stats", "public.t\x1fx\x1f0\x1f0\x1f0\n", "compression row"},
+		"job id":      {"timescaledb_information.jobs j", "x\x1fp\x1f\x1f1 day\x1f{}\x1f\x1fSuccess\x1f0\x1fpublic\x1ft\x1ff\n", "job row"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fake{restarts: []int64{5}, answers: []answer{{tc.match, tc.out}}}
+			if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+	for name, tc := range map[string]struct{ match, out, want string }{
+		"count shape": {"; select count(*) from", "1\n3\x1f4\n", "unexpected shape"},
+		"count value": {"; select count(*) from", "1\nxyz\n", "row count"},
+		"time shape":  {"interval '7 days'", "1\n1\x1f2\n", "unexpected shape"},
+		"time value":  {"interval '7 days'", "1\nq\x1f\x1f\n", "rows in 7 days"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fake{restarts: []int64{5}, answers: []answer{{tc.match, tc.out}}}
+			d := collectOne(t, f, tableContract("public.t")).Datasets["tsdb.public.t"]
+			if !strings.Contains(errorsOf(d), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, d.Errors)
+			}
+		})
+	}
+}
+
+func TestBadCatalogNumberFails(t *testing.T) {
+	f := &fake{restarts: []int64{5}, answers: []answer{{"with ht as", "public.t\x1ftable\x1fabc\x1f1\x1ff\n"}}}
+	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "whole number") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := atoi(""); err == nil {
+		t.Fatal("atoi accepted an empty string")
+	}
+	if n, err := atoi(" 42 "); err != nil || n != 42 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestCaggNeedsMaterialization(t *testing.T) {
+	k := tableContract("public.agg")
+	k.Custom[0].Value.(map[string]any)["kind"] = "cagg"
+	rel := answer{"with ht as", "public.agg\x1fcagg\x1f10\x1f\x1ff\n"}
+	d := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{rel}}, k).Datasets["tsdb.public.agg"]
+	if !strings.Contains(errorsOf(d), "no materialization hypertable") || len(d.Jobs) != 0 {
+		t.Fatalf("%+v", d)
+	}
+	mat := answer{"select view_schema || '.' || view_name", "public.agg\x1f_timescaledb_internal._mat\n"}
+	d = collectOne(t, &fake{restarts: []int64{5}, answers: []answer{mat, rel}}, k).Datasets["tsdb.public.agg"]
+	if len(d.Errors) != 0 {
+		t.Fatalf("%v", d.Errors)
+	}
+}
+
+func TestCompressionEnabledVersusNot(t *testing.T) {
+	cat := answer{"with ht as", "public.t\x1fhypertable\x1f8192\x1f1\x1ff\n"}
+	run := func(stats string) string {
+		f := &fake{restarts: []int64{5}, answers: []answer{{"hypertable_compression_stats", stats}, cat}}
+		d := collectOne(t, f, hyperContract("public.t")).Datasets["tsdb.public.t"]
+		if len(d.Errors) > 0 {
+			t.Fatal(d.Errors)
+		}
+		return d.Compression
+	}
+	if got := run("public.t\x1f4\x1f0\x1f0\x1f0\n"); got != "enabled, no chunks compressed yet" {
+		t.Fatalf("enabled with none compressed: %q", got)
+	}
+	if got := run("public.t\x1f0\x1f0\x1f0\x1f0\n"); got != "enabled, no chunks compressed yet" {
+		t.Fatalf("enabled with no chunks: %q", got)
+	}
+	if got := run(""); got != "not enabled" {
+		t.Fatalf("not enabled: %q", got)
+	}
+	if got := run("public.t\x1f4\x1f2\x1f100\x1f50\n"); !strings.HasPrefix(got, "2 of 4 chunks compressed") {
+		t.Fatalf("compressed: %q", got)
+	}
+}
+
+func TestVolumesAndNodesNotRead(t *testing.T) {
+	f := &fake{restarts: []int64{5}, errOn: []string{"get pvc -A", "get nodes"}}
+	m := collectOne(t, f)
+	if !m.VolumesNotRead || !m.NodesNotRead || len(m.Warnings) < 2 {
+		t.Fatalf("not-read flags: %v %v %v", m.VolumesNotRead, m.NodesNotRead, m.Warnings)
+	}
+	m = collectOne(t, &fake{restarts: []int64{5}})
+	if m.VolumesNotRead || m.NodesNotRead {
+		t.Fatal("flags set on a good read")
+	}
+}
+
+func TestDaysToFullUnknownIsSaid(t *testing.T) {
+	pvcs := `{"items":[{"metadata":{"namespace":"ns","name":"a"},"spec":{},"status":{"phase":"Bound","capacity":{"storage":"1Gi"}}}]}`
+	m := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"get pvc -A", pvcs}}})
+	if v := m.Volumes[0]; v.DaysToFull != nil || !strings.Contains(v.Note, "days to full: unknown (no usage data)") {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestStoreVolumeMissingIsAnError(t *testing.T) {
+	c := collector(&fake{restarts: []int64{5}})
+	c.vols = map[string]*Volume{}
+	d := &Dataset{}
+	c.storeVolume(d, "ns/none")
+	if len(d.Errors) != 1 || d.Errors[0] != "volume ns/none not found" {
+		t.Fatalf("%v", d.Errors)
+	}
+}
+
+func TestStreamWithoutAgeLimit(t *testing.T) {
+	j := strings.Replace(strings.Replace(jszAtCap, `"max_age":604800000000000`, `"max_age":0`, 1), `"bytes":995`, `"bytes":500`, 1)
+	f := &fake{restarts: []int64{5}, answers: []answer{{"/jsz", j}, {"nats_stream_last_seq", vm("50", "")}}}
+	k := streamContract("EVENTS")
+	d := collectOne(t, f, k).Datasets["nats.EVENTS"]
+	if d.DaysToLimit == nil || *d.DaysToLimit != 2 || !strings.Contains(details(d), "max age unlimited") || strings.Contains(details(d), "settles") {
+		t.Fatalf("days %v details %s", d.DaysToLimit, details(d))
+	}
+}
+
+func TestStreamRateAndAgeNotRead(t *testing.T) {
+	// No VM answer: the rate is not read. A bad first_ts: the age is not read.
+	j := strings.Replace(jszAtCap, `"first_ts":"2026-12-02T12:00:00Z"`, `"first_ts":"garbage"`, 1)
+	d := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"/jsz", j}}}, streamContract("EVENTS")).Datasets["nats.EVENTS"]
+	if !strings.Contains(details(d), "rows per day: not read") || !strings.Contains(details(d), "at its byte cap: the oldest") || strings.Contains(details(d), "holds") {
+		t.Fatalf("details %s", details(d))
+	}
+	c := collector(&fake{restarts: []int64{5}})
+	if _, ok := c.ageHours("garbage"); ok {
+		t.Fatal("ageHours accepted garbage")
+	}
+	if h, ok := c.ageHours("2026-12-05T10:00:00Z"); !ok || h != 2 {
+		t.Fatal(h, ok)
+	}
+}
+
+func TestContractFileReadErrorReturned(t *testing.T) {
+	k := streamContract("S")
+	k.Path = filepath.Join(t.TempDir(), "missing.yaml")
+	if _, err := collector(&fake{restarts: []int64{5}}, k).Collect(); err == nil || !strings.Contains(err.Error(), "read contract") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPrimaryChangeStops(t *testing.T) {
+	f := &fake{restarts: []int64{5}, pods: []string{"timescaledb-1", "timescaledb-2"}}
+	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "STOP") || !strings.Contains(err.Error(), "primary changed") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestQuantityUnreadable(t *testing.T) {
+	for _, in := range []string{"", "lots", "1Xi", "-5", "NaN", "Inf", "1Gi5"} {
+		if n, ok := quantity(in); ok {
+			t.Errorf("quantity(%q) = %d, ok", in, n)
+		}
+	}
+	pvcs := `{"items":[{"metadata":{"namespace":"ns","name":"c"},"spec":{},"status":{"capacity":{"storage":"lots"}}}]}`
+	used := `{"status":"success","data":{"result":[{"metric":{"namespace":"ns","persistentvolumeclaim":"c"},"value":[0,"10"]}]}}`
+	f := &fake{restarts: []int64{5}, answers: []answer{{"get pvc -A", pvcs}, {"offset", vm("0", "")}, {"kubelet_volume_stats_used_bytes", used}}}
+	m := collectOne(t, f, kindContract("p", "pvc", "ns/c"))
+	d := m.Datasets["p"]
+	if !m.Volumes[0].CapacityUnknown || !strings.Contains(m.Volumes[0].Note, "capacity: unreadable") || d.LimitBytes != nil || d.UsedFraction != nil ||
+		!strings.Contains(details(d), "capacity: unreadable for 1 of 1 volumes") {
+		t.Fatalf("%+v %+v", m.Volumes[0], d)
+	}
+	if v := m.Volumes[0]; v.DaysToFull != nil {
+		t.Fatalf("days to full computed from an unknown capacity: %v", *v.DaysToFull)
+	}
+}
+
+func TestLogQueryUnparsedLinesAreErrors(t *testing.T) {
+	pods := `{"items":[{"metadata":{"namespace":"ns","name":"p"},"status":{"phase":"Running"},"spec":{"containers":[{"name":"c"}]}}]}`
+	run := func(body string) *Dataset {
+		return collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"get pods -A", pods}, {"select/logsql/query", body}}}, vlContract()).Datasets["vl"]
+	}
+	good := `{"namespace":"ns","container":"c","rows":"4"}`
+	if e := errorsOf(run(good)); strings.Contains(e, "log query") {
+		t.Fatalf("good body errored: %s", e)
+	}
+	for _, body := range []string{good + "\nnot json", `{"namespace":"ns","container":"c","rows":"x"}`, "garbage"} {
+		if e := errorsOf(run(body)); !strings.Contains(e, "log query") {
+			t.Fatalf("body %q: errors %q", body, e)
+		}
+	}
+}
+
+func TestJSZNeedsServerIDAndAccounts(t *testing.T) {
+	f := &fake{restarts: []int64{5}, answers: []answer{{"nats-1:8222", `{"account_details":[{"stream_detail":[]}]}`}}}
+	if _, err := collector(f).Collect(); err == nil || !strings.Contains(err.Error(), "server_id") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDroppedSamplesCounted(t *testing.T) {
+	nan := `{"status":"success","data":{"result":[{"metric":{},"value":[0,"NaN"]},{"metric":{},"value":[0]},{"metric":{},"value":[0,5]}]}}`
+	c := collector(&fake{restarts: []int64{5}, answers: []answer{{"/api/v1/query?", nan}}})
+	if _, err := c.vmQuery("q"); err == nil || !strings.Contains(err.Error(), "all 3 samples unreadable") {
+		t.Fatalf("got %v", err)
+	}
+	mixed := `{"status":"success","data":{"result":[{"metric":{},"value":[0,"NaN"]},{"metric":{},"value":[0,"2"]}]}}`
+	c = collector(&fake{restarts: []int64{5}, answers: []answer{{"/api/v1/query?", mixed}}})
+	if s, err := c.vmQuery("q"); err != nil || len(s) != 1 || s[0].Value != 2 {
+		t.Fatalf("%v %v", s, err)
+	}
+}
+
+func TestPartialUsedNotSummed(t *testing.T) {
+	pvcs := `{"items":[
+ {"metadata":{"namespace":"ns","name":"a"},"spec":{},"status":{"capacity":{"storage":"1Gi"}}},
+ {"metadata":{"namespace":"ns","name":"b"},"spec":{},"status":{"capacity":{"storage":"1Gi"}}}]}`
+	used := `{"status":"success","data":{"result":[{"metric":{"namespace":"ns","persistentvolumeclaim":"a"},"value":[0,"10"]}]}}`
+	f := &fake{restarts: []int64{5}, answers: []answer{{"get pvc -A", pvcs}, {"offset", vm("0", "")}, {"kubelet_volume_stats_used_bytes", used}}}
+	d := collectOne(t, f, kindContract("p", "pvc", "ns/a, ns/b")).Datasets["p"]
+	if d.Bytes != nil || d.UsedFraction != nil || !strings.Contains(details(d), "used: not read for 1 of 2 volumes") {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestNeverSucceededSaid(t *testing.T) {
+	cj := `{"spec":{"schedule":"0 * * * *"},"status":{}}`
+	for kind, f := range map[string]*fake{
+		"cronjob":        {restarts: []int64{5}, answers: []answer{{"get cronjob", cj}}},
+		"cnpg-backup":    {restarts: []int64{5}},
+		"etcd-snapshots": {restarts: []int64{5}},
+	} {
+		d := collectOne(t, f, kindContract("k", kind, "ns/x")).Datasets["k"]
+		if !strings.Contains(details(d), "last success: never") {
+			t.Errorf("%s: %s", kind, details(d))
+		}
+	}
+}
+
+func TestEtcdUnreadableSize(t *testing.T) {
+	snaps := `{"items":[{"spec":{"location":"file:///a"},"status":{"size":"big","creationTime":"2026-12-04T00:00:00Z","readyToUse":true}}]}`
+	d := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"etcdsnapshotfiles", snaps}}}, kindContract("e", "etcd-snapshots", "x")).Datasets["e"]
+	if d.Bytes != nil || !strings.Contains(details(d), "size: unreadable for 1 of 1 snapshots") {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestDatabaseAndNodesNotRead(t *testing.T) {
+	nodes := `{"items":[{"metadata":{"name":"n1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
+	m := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"get nodes", nodes}}})
+	if m.Database == nil || !m.Database.NotRead || m.Database.Bytes != 0 {
+		t.Fatalf("database %+v", m.Database)
+	}
+	for _, w := range m.Warnings {
+		if strings.Contains(w, "<nil>") {
+			t.Fatalf("warning %q", w)
+		}
+	}
+	if got := strings.Join(m.Nodes[0].NotRead, ","); got != "root filesystem,longhorn disks" {
+		t.Fatalf("node not-read %q", got)
+	}
+	m = collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"cnpg_pg_database_size_bytes", vm("100", "")}}})
+	if m.Database.NotRead || m.Database.Bytes != 100 {
+		t.Fatalf("%+v", m.Database)
+	}
+}
+
+func TestVictoriaTracesDiskCapIsTheLimit(t *testing.T) {
+	k := kindContract("vt", "victoriatraces", "observability/victoria-traces-vt-single-server")
+	run := func(flags string) *Dataset {
+		body := "process_start_time_seconds 1764000000\nvt_data_size_bytes 1073741824\n" + flags
+		return collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"vt-single-server:10428/proxy/metrics", body}}}, k).Datasets["vt"]
+	}
+	d := run(`flag{name="retention.maxDiskSpaceUsageBytes", value="4GiB", is_set="true"} 1` + "\n" + `flag{name="retentionPeriod", value="3d", is_set="true"} 1` + "\n")
+	if d.LimitBytes == nil || *d.LimitBytes != 4<<30 || d.UsedFraction == nil || *d.UsedFraction != 0.25 || !strings.Contains(d.Limit, "disk cap") {
+		t.Fatalf("the disk cap must be the limit: %+v", d)
+	}
+	if !strings.Contains(details(d), "retentionPeriod flag 3d") {
+		t.Fatalf("details %s", details(d))
+	}
+	d = run(`flag{name="retentionPeriod", value="3d; ACCT-9999-SECRET", is_set="true"} 1` + "\n")
+	if strings.Contains(details(d), "ACCT") || !strings.Contains(details(d), "maxDiskSpaceUsageBytes flag: not read") {
+		t.Fatalf("an odd flag value must not be copied, and a missing cap said: %s", details(d))
 	}
 }

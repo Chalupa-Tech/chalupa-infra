@@ -147,12 +147,19 @@ func Load(path string) (*Contract, error) {
 // LoadAll reads every *.yaml under dir, sorted by path.
 func LoadAll(dir string) ([]*Contract, error) {
 	var paths []string
+	var ymlErrs []error
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() && strings.HasSuffix(p, ".yaml") {
+		if d.IsDir() {
+			return nil
+		}
+		switch {
+		case strings.HasSuffix(p, ".yaml"):
 			paths = append(paths, p)
+		case strings.HasSuffix(p, ".yml"):
+			ymlErrs = append(ymlErrs, fmt.Errorf("%s: a .yml file is not read; use .yaml", p))
 		}
 		return nil
 	})
@@ -161,7 +168,7 @@ func LoadAll(dir string) ([]*Contract, error) {
 	}
 	sort.Strings(paths)
 	var out []*Contract
-	var errs []error
+	errs := ymlErrs
 	root := filepath.Dir(filepath.Clean(dir))
 	for _, p := range paths {
 		c, err := Load(p)
@@ -248,6 +255,21 @@ func Validate(c *Contract) []string {
 			add("lossSignal must be { signal: ..., alert: ... }")
 		}
 	}
+	probs = append(probs, validatePolicy(c)...)
+	if v, ok := c.Label("measure"); ok {
+		mm, isMap := v.(map[string]any)
+		if !isMap {
+			add("measure must be a map")
+		}
+		for k, x := range mm {
+			if k != "kind" && k != "target" && k != "timeColumn" {
+				add("measure has unknown key %q", k)
+			}
+			if _, isStr := x.(string); !isStr {
+				add("measure.%s must be a string", k)
+			}
+		}
+	}
 	m := c.Measure()
 	if !MeasureKinds[m.Kind] {
 		add("measure kind %q unknown", m.Kind)
@@ -256,6 +278,10 @@ func Validate(c *Contract) []string {
 		add("measure target missing")
 	}
 	switch m.Kind {
+	case "pvc", "cnpg-backup", "cronjob":
+		if parts := strings.Split(m.Target, "/"); len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			add("measure target %q must be namespace/name", m.Target)
+		}
 	case "hypertable", "table", "cagg", "view":
 		if !strings.Contains(m.Target, ".") {
 			add("measure target %q must be schema.name", m.Target)
@@ -273,6 +299,32 @@ func Validate(c *Contract) []string {
 			add("measure target %s is not a schema physicalName", m.Target)
 		}
 	}
+	return probs
+}
+
+// validatePolicy checks the policy label the way report.PolicyLabelDrift
+// reads it: a plain value, or a map whose retention and compression are each
+// a string or a { declared, live } map that has a live key.
+func validatePolicy(c *Contract) []string {
+	v, ok := c.Label("policy")
+	if !ok {
+		return nil
+	}
+	var probs []string
+	switch x := v.(type) {
+	case string:
+	case map[string]any:
+		for k, e := range x {
+			if m, isMap := e.(map[string]any); isMap {
+				if _, has := m["live"]; !has {
+					probs = append(probs, fmt.Sprintf("policy.%s is a map without a live key", k))
+				}
+			}
+		}
+	default:
+		probs = append(probs, "policy must be a string or a map with retention and compression, each with a live value")
+	}
+	sort.Strings(probs)
 	return probs
 }
 

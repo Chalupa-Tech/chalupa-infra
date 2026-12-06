@@ -45,7 +45,7 @@ schema:
     physicalType: trace-service
     description: Sends traces.
 slaProperties:
-  - { property: retention, value: 3, unit: d, description: "-retentionPeriod flag, plus -retention.maxDiskSpaceUsageBytes 5GiB, both read live from /flags" }
+  - { property: retention, value: 3, unit: d, description: "-retentionPeriod flag, plus -retention.maxDiskSpaceUsageBytes 5GiB, both read by the collector from its /metrics flag lines" }
 customProperties:
   - property: replaceability
     value: operational

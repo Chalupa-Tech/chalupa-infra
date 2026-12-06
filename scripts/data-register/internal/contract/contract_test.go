@@ -62,18 +62,23 @@ func TestValidContract(t *testing.T) {
 
 func TestValidateCatches(t *testing.T) {
 	cases := map[string]struct{ from, to, want string }{
-		"missing label":      {"  - { property: backup, value: none }\n", "", "missing label backup"},
-		"empty label":        {"{ property: producer, value: svc }", "{ property: producer, value: '' }", "missing label producer"},
-		"bad replaceability": {"value: irreplaceable }", "value: precious }", "replaceability"},
-		"flat loss signal":   {"value: { signal: none, alert: none } }", "value: none }", "lossSignal must be"},
-		"unknown kind":       {"kind: hypertable,", "kind: lake,", "measure kind"},
-		"target not schema":  {"target: public.t,", "target: public.u,", "not a schema physicalName"},
-		"no time column":     {", timeColumn: time }", " }", "needs timeColumn"},
-		"comma split sla":    {"value: unlimited }", "value: unlimited, description: kept, never deleted }", "not an ODCS SLA key"},
-		"comma split label":  {"value: { event: time, receipt: none } }", "value: { event: time, receipt: none, or not } }", "has a space in it"},
-		"null list entry":    {"value: { event: time, receipt: none } }", "value: { event: time, receipt: [null] } }", "list entry 1"},
-		"numeric key":        {"value: { event: time, receipt: none } }", "value: { event: time, receipt: { 1: x } } }", "not a string key"},
-		"comma null key":     {"value: { event: time, receipt: none } }", "value: { event: time (a, b), receipt: none } }", `key "b)"`},
+		"missing label":       {"  - { property: backup, value: none }\n", "", "missing label backup"},
+		"empty label":         {"{ property: producer, value: svc }", "{ property: producer, value: '' }", "missing label producer"},
+		"bad replaceability":  {"value: irreplaceable }", "value: precious }", "replaceability"},
+		"flat loss signal":    {"value: { signal: none, alert: none } }", "value: none }", "lossSignal must be"},
+		"unknown kind":        {"kind: hypertable,", "kind: lake,", "measure kind"},
+		"target not schema":   {"target: public.t,", "target: public.u,", "not a schema physicalName"},
+		"no time column":      {", timeColumn: time }", " }", "needs timeColumn"},
+		"comma split sla":     {"value: unlimited }", "value: unlimited, description: kept, never deleted }", "not an ODCS SLA key"},
+		"comma split label":   {"value: { event: time, receipt: none } }", "value: { event: time, receipt: none, or not } }", "has a space in it"},
+		"null list entry":     {"value: { event: time, receipt: none } }", "value: { event: time, receipt: [null] } }", "list entry 1"},
+		"numeric key":         {"value: { event: time, receipt: none } }", "value: { event: time, receipt: { 1: x } } }", "not a string key"},
+		"measure unknown key": {"timeColumn: time }", "timeColumn: time, extra: x }", `unknown key "extra"`},
+		"measure non-string":  {"timeColumn: time }", "timeColumn: 5 }", "measure.timeColumn must be a string"},
+		"pvc target":          {"kind: hypertable, target: public.t, timeColumn: time", "kind: pvc, target: just-a-name", "must be namespace/name"},
+		"policy no live":      {"{ property: policy, value: none }", "{ property: policy, value: { retention: { declared: none } } }", "without a live key"},
+		"policy list":         {"{ property: policy, value: none }", "{ property: policy, value: [a] }", "policy must be"},
+		"comma null key":      {"value: { event: time, receipt: none } }", "value: { event: time (a, b), receipt: none } }", `key "b)"`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -127,5 +132,16 @@ func TestTextAndNone(t *testing.T) {
 		if IsNone(x) {
 			t.Errorf("IsNone(%v) = true", x)
 		}
+	}
+}
+
+func TestYmlContractIsAnError(t *testing.T) {
+	p := write(t, good)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(p), "u.yml"), []byte(good), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadAll(filepath.Dir(filepath.Dir(p)))
+	if err == nil || !strings.Contains(err.Error(), "use .yaml") {
+		t.Fatalf("want a .yml error, got %v", err)
 	}
 }

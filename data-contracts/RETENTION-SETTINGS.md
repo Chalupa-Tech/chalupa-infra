@@ -10,7 +10,7 @@ Paths without a repo name are in chalupa-infra.
 |---|---|---|---|
 | VictoriaMetrics (vmsingle-vmstack) | 14d, no size cap | k8s/platform/observability/values.yaml:12 | 14d, from /flags |
 | VictoriaLogs | 14d, no size cap | k8s/platform/victoria-logs/values.yaml:19 | 14d, from /flags |
-| VictoriaTraces | 3d and 5GiB, whichever binds first | k8s/platform/victoria-traces/values.yaml:11-12 | 3d and 5GiB, from /flags |
+| VictoriaTraces | 3d and 5GiB, whichever binds first | k8s/platform/victoria-traces/values.yaml:11-12 | 3d and 5GiB, read by the register from its /metrics flag lines |
 | Grafana database (SQLite) | not set | no setting in k8s/platform/observability/values.yaml | not applicable |
 
 ## NATS JetStream
@@ -22,7 +22,7 @@ The server cap is `maxSize: 1Gi` per node (k8s/platform/nats/values.yaml:20) on 
 |---|---|---|---|
 | SCHWAB_TOKENS | work queue, MaxAge 6h, no byte cap | go-platform streams/streams.go:21 and :32-39; applied by go-schwab-auth (internal/events/publisher.go:58) and go-notify (internal/nats/subscriber.go:76) | workqueue, 6h, empty |
 | SCHWAB_MARKET | limits, MaxAge 48h and MaxBytes 512 MiB | go-platform streams/streams.go:46-47 and :66-74; applied by go-schwab-feed (internal/feed/publisher.go:47) | 48h and 512 MiB, 294 MB held |
-| EVENTS | limits, MaxAge 7d and MaxBytes 128 MiB, duplicates window 2m | go-platform streams/streams.go:92-94 and :102-112; applied by go-event-feed (internal/publisher/publisher.go:129) | 7d and 128 MiB, 134217191 bytes held, so the byte cap binds before the age cap |
+| EVENTS | limits, MaxAge 7d and MaxBytes 128 MiB, duplicates window 2m | go-platform streams/streams.go:92-94 and :102-112; applied by go-event-feed (internal/publisher/publisher.go:129) | 7d and 128 MiB; the register measures the stream at the byte cap, so the byte cap binds before the age cap |
 
 ## TimescaleDB (database market)
 
@@ -51,7 +51,7 @@ Everything else has no live retention job.
 |---|---|---|---|
 | CNPG backups (bucket cnpg-backups) | 14d, base backups and WAL | k8s/apps/schwab/timescaledb/values.yaml:58 and templates/cluster.yaml:90 | 14d, from the Cluster spec |
 | MinIO bucket cnpg-backups | no lifecycle rule, CNPG prunes it | not in ansible/roles/minio_server/defaults/main.yml:20-26 | not read live |
-| etcd snapshots, local | 14 per node, every 12h, so 7 days | ansible/roles/k3s_hardening/defaults/main.yml:11-12 and templates/etcd-snapshots.yaml.j2:3-4 | 14 on each of dpi2, dpi3, oracle1 |
+| etcd snapshots, local | 14 per node, every 12h, so 7 days | ansible/roles/k3s_hardening/defaults/main.yml:11-12 and templates/etcd-snapshots.yaml.j2:3-4 | not counted per node: the register counts ready local snapshots in total only |
 | etcd snapshots, S3 (bucket etcd-snapshots) | 48 across all servers, about 8 days | ansible/roles/k3s_hardening/defaults/main.yml:13 and templates/etcd-snapshots.yaml.j2:5 | 48 (16 per node) |
 | MinIO bucket etcd-snapshots | no lifecycle rule (k3s prunes) | ansible/roles/minio_server/defaults/main.yml:21-23 | not read live |
 | OpenBao snapshots | 14d, MinIO lifecycle rule | ansible/roles/minio_server/defaults/main.yml:25-26; comment at k8s/platform/openbao/values.yaml:66 | not read live |

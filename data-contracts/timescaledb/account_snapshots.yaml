@@ -8,7 +8,7 @@ domain: account-history
 description:
   purpose: "One row per account message (every 15 minutes): headline account values of the live account, the full account number not kept."
   usage: "go-notify reads it for each holding's weight in its messages."
-  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table by design (96 rows a day). A one-off end-of-day backfill from the feed's gauges (origin = metrics) leaves some columns NULL."
+  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table by design: at most 96 rows a day at one message every 15 minutes; the register measures the actual rate, which is lower. A one-off end-of-day backfill from the feed's gauges (origin = metrics) leaves some columns NULL."
 servers:
   - server: timescaledb
     type: postgresql

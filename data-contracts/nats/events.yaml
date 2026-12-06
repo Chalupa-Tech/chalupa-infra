@@ -41,7 +41,7 @@ schema:
     physicalType: subject
     description: Kalshi prediction-market prices; published by go-event-feed (internal/pollers/kalshi.go:158).
 slaProperties:
-  - { property: retention, value: 7, unit: d, description: "max_age 168h, also capped at 134217728 bytes with discard old" }
+  - { property: retention, value: 7, unit: d, description: "max_age 168h, but the 134217728-byte cap with discard old binds first, so the stream holds less than 7 days (see Measured)" }
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; the events table is the store (messages past the byte cap are gone, the poll is not replayable)
@@ -59,7 +59,7 @@ customProperties:
       retention: { declared: "max_age 168h, max_bytes 134217728, limits retention, discard old (go-platform streams/streams.go:102-112, EventsConfig)", live: "168h, 134217728 bytes, discard old, R3" }
       compression: none
   - property: aging
-    value: [{ tier: hot, until: "7d or 128 MiB, whichever comes first" }, { tier: deleted, after: "7d or 128 MiB" }] # measured 134217579 bytes, at the cap; first message 2026-12-02
+    value: [{ tier: hot, until: "7d or 128 MiB, whichever comes first" }, { tier: deleted, after: "7d or 128 MiB" }]
   - property: quality
     value: { completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes (internal/event/event.go MsgID); an in-memory change filter that a restart empties", validity: "none on the stream; the consumer rejects bad messages by reason" }
   - property: backup

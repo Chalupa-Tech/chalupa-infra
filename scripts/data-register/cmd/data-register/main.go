@@ -18,15 +18,17 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/report"
 )
 
-const usage = `usage: data-register [-root DIR] [-retire NAME]... collect|report|check
+const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors] collect|report|check
 
-  collect  read the cluster (read-only) and write data-contracts/measured.json
+  collect  read the cluster (read-only) and write data-contracts/measured.json;
+           refuses if any dataset has errors or there are warnings, unless -allow-errors
   report   write data-contracts/REPORT.md from the contracts and measured.json
   check    fail on a missing or invalid contract, or a stale REPORT.md`
 
 func main() {
 	root := flag.String("root", "", "repository root (default: found from the working directory)")
 	flag.Var(&retire, "retire", "collect: a stream or relation (schema.name) gone on purpose; repeat for each")
+	flag.BoolVar(&allowErrors, "allow-errors", false, "collect: write measured.json even though datasets have errors or the run has warnings (check then passes them)")
 	flag.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
 	flag.Parse()
 	if flag.NArg() != 1 {
@@ -43,7 +45,7 @@ func main() {
 	var err error
 	switch flag.Arg(0) {
 	case "collect":
-		err = collect(r)
+		err = collect(r, allowErrors)
 	case "report":
 		err = writeReport(r)
 	case "check":
@@ -84,7 +86,7 @@ func paths(root string) (dir, measured, rep string) {
 	return dir, filepath.Join(dir, "measured.json"), filepath.Join(dir, "REPORT.md")
 }
 
-func collect(root string) error {
+func collect(root string, allow bool) error {
 	dir, mpath, _ := paths(root)
 	cs, err := contract.LoadAll(dir)
 	if err != nil {
@@ -98,6 +100,18 @@ func collect(root string) error {
 	old, err := loadMeasured(mpath)
 	if err != nil {
 		return err
+	}
+	if err := unknownRetired(old, retire); err != nil {
+		return err
+	}
+	if probs := measuredProblems(m); len(probs) > 0 {
+		if !allow {
+			return fmt.Errorf("%d problems in what was read; nothing written (pass -allow-errors to write them anyway):\n  %s", len(probs), strings.Join(probs, "\n  "))
+		}
+		m.AllowedErrors = true
+		for _, p := range probs {
+			fmt.Fprintln(os.Stderr, "allowed:", p)
+		}
 	}
 	if gone := vanished(old, m, retire); len(gone) > 0 {
 		return fmt.Errorf("in the last snapshot but not read now: %s; nothing written (if they are gone on purpose, pass -retire for each)", strings.Join(gone, ", "))
@@ -119,6 +133,51 @@ func (n *names) String() string     { return strings.Join(*n, ",") }
 func (n *names) Set(v string) error { *n = append(*n, v); return nil }
 
 var retire names
+
+var allowErrors bool
+
+// unknownRetired is an error for a -retire name that is neither a stream nor
+// a relation in the previous snapshot: it would retire nothing.
+func unknownRetired(old *measure.Measured, retired []string) error {
+	known := map[string]bool{}
+	for _, s := range old.Streams {
+		known[s.Name] = true
+	}
+	for _, r := range old.Relations {
+		known[r.Name] = true
+	}
+	var bad []string
+	for _, r := range retired {
+		if !known[r] {
+			bad = append(bad, r)
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("-retire names nothing in the last snapshot: %s; nothing written", strings.Join(bad, ", "))
+	}
+	return nil
+}
+
+// measuredProblems lists every dataset error and every run warning.
+func measuredProblems(m *measure.Measured) []string {
+	var out []string
+	ids := make([]string, 0, len(m.Datasets))
+	for id := range m.Datasets {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if d := m.Datasets[id]; d != nil {
+			for _, e := range d.Errors {
+				out = append(out, "dataset "+id+": "+e)
+			}
+		}
+	}
+	for _, w := range m.Warnings {
+		out = append(out, "warning: "+w)
+	}
+	return out
+}
 
 // vanished lists streams and relations the previous snapshot had that the
 // new one lacks and were not retired, so a partial read cannot quietly
@@ -186,6 +245,11 @@ func build(root string) (*state, error) {
 	// snapshot, so check cannot pass without one.
 	if len(s.measured.Streams) == 0 || len(s.measured.Relations) == 0 {
 		s.problems = append(s.problems, "data-contracts/measured.json has no streams or no relations: run collect")
+	}
+	if !s.measured.AllowedErrors {
+		for _, p := range measuredProblems(s.measured) {
+			s.problems = append(s.problems, "data-contracts/measured.json: "+p+": run collect")
+		}
 	}
 	ids := map[string]string{}
 	covered := map[string]bool{}
@@ -272,6 +336,9 @@ func writeReport(root string) error {
 	fmt.Fprintf(os.Stderr, "wrote %s (%d contracts)\n", rpath, len(s.contracts))
 	for _, p := range s.problems {
 		fmt.Fprintln(os.Stderr, "problem:", p)
+	}
+	if len(s.problems) > 0 {
+		return fmt.Errorf("data-register report: %d problems (REPORT.md written)", len(s.problems))
 	}
 	return nil
 }

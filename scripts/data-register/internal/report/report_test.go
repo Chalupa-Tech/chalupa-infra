@@ -117,3 +117,49 @@ func TestPolicyLabelDrift(t *testing.T) {
 		t.Fatalf("missing job not flagged: %v", got)
 	}
 }
+
+func TestUnknownAlertIsNotAlerted(t *testing.T) {
+	c := ctr("u", "nats", "unsure", []any{"x"}, "a counter", "unknown: not looked at")
+	if got := lossCell(c); got != "alert unknown" {
+		t.Fatalf("lossCell = %q", got)
+	}
+	out := Render(Input{Contracts: []*contract.Contract{c}, Measured: &measure.Measured{}})
+	i := strings.Index(out, "## A loss signal no alert reads")
+	j := strings.Index(out[i+3:], "## ")
+	if !strings.Contains(out[i:i+3+j], "unsure") {
+		t.Fatalf("an unknown alert must be listed as possibly unread:\n%s", out[i:i+3+j])
+	}
+}
+
+func TestClaimsAndMeasurementsApart(t *testing.T) {
+	c := ctr("a", "timescaledb", "t", []any{"x"}, "s", "A")
+	out := Render(Input{Contracts: []*contract.Contract{c}, Measured: &measure.Measured{
+		Datasets: map[string]*measure.Dataset{"a": {Details: []string{"d1"}}}}})
+	ci, mi := strings.Index(out, "**Contract claims**"), strings.Index(out, "**Measured**")
+	if ci < 0 || mi < ci {
+		t.Fatal("per-dataset claims must come before, and apart from, measurements")
+	}
+	if r := strings.Index(out, "| Readers |"); r < ci || r > mi {
+		t.Fatal("readers is a claim")
+	}
+	if d := strings.Index(out, "| Detail | d1 |"); d < mi {
+		t.Fatal("a detail is a measurement")
+	}
+	if !strings.Contains(out, "Readers (claimed)") || !strings.Contains(out, "Loss signal (claimed)") {
+		t.Fatal("summary columns from the contract must say claimed")
+	}
+}
+
+func TestNotReadIsSaid(t *testing.T) {
+	m := &measure.Measured{AllowedErrors: true, VolumesNotRead: true, NodesNotRead: true,
+		Volumes:  []measure.Volume{{Namespace: "n", Name: "v", CapacityUnknown: true}},
+		Nodes:    []measure.Node{{Name: "a", NotRead: []string{"root filesystem"}}},
+		Database: &measure.Database{Name: "market", NotRead: true}}
+	out := Render(Input{Measured: m})
+	for _, want := range []string{"-allow-errors", "PersistentVolumeClaim list could not be read", "node list could not be read",
+		"| unknown |", "not read: root filesystem", "size not read"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report does not say %q", want)
+		}
+	}
+}

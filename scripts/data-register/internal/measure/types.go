@@ -14,6 +14,13 @@ type Measured struct {
 	Nodes       []Node              `json:"nodes"`
 	Database    *Database           `json:"database,omitempty"`
 	Warnings    []string            `json:"warnings,omitempty"`
+	// AllowedErrors: collect was run with -allow-errors over dataset errors or
+	// warnings, so check does not fail on them.
+	AllowedErrors bool `json:"allowedErrors,omitempty"`
+	// VolumesNotRead and NodesNotRead: the PVC or node list failed, so the
+	// tables are empty because nothing was collected, not because none exist.
+	VolumesNotRead bool `json:"volumesNotRead,omitempty"`
+	NodesNotRead   bool `json:"nodesNotRead,omitempty"`
 }
 
 // Dataset is one contract's measured facts. Nil means not measured.
@@ -78,6 +85,10 @@ type Relation struct {
 	Kind  string `json:"kind"` // hypertable, table, cagg, view, matview
 	Bytes int64  `json:"bytes"`
 	Rows  *int64 `json:"rows,omitempty"`
+	// RowsBasis says what Rows is: "estimate" (planner statistics or
+	// approximate_row_count) or "not analyzed" (Rows nil: the table was never
+	// analyzed, so the count is unknown, not 0). Empty when not applicable.
+	RowsBasis string `json:"rowsBasis,omitempty"`
 	// RowSecurity: row-level security is on, so the collector's read-only
 	// role may see fewer rows than exist.
 	RowSecurity bool `json:"rowSecurity,omitempty"`
@@ -98,15 +109,18 @@ type Job struct {
 }
 
 type Volume struct {
-	Namespace     string `json:"namespace"`
-	Name          string `json:"name"`
-	Owner         string `json:"owner,omitempty"`
-	StorageClass  string `json:"storageClass"`
-	Created       string `json:"created"`
-	Capacity      int64  `json:"capacity"`
-	Used          *int64 `json:"used,omitempty"`
-	LonghornBytes *int64 `json:"longhornActualBytes,omitempty"`
-	Replicas      *int   `json:"replicas,omitempty"`
+	Namespace    string `json:"namespace"`
+	Name         string `json:"name"`
+	Owner        string `json:"owner,omitempty"`
+	StorageClass string `json:"storageClass"`
+	Created      string `json:"created"`
+	Capacity     int64  `json:"capacity"`
+	// CapacityUnknown: the PVC's capacity did not parse; Capacity is 0 and
+	// means unknown.
+	CapacityUnknown bool   `json:"capacityUnknown,omitempty"`
+	Used            *int64 `json:"used,omitempty"`
+	LonghornBytes   *int64 `json:"longhornActualBytes,omitempty"`
+	Replicas        *int   `json:"replicas,omitempty"`
 	// HealthyReplicas counts Longhorn replicas that are running and not
 	// failed; Robustness and State are Longhorn's own enums.
 	HealthyReplicas *int     `json:"healthyReplicas,omitempty"`
@@ -128,6 +142,9 @@ type Node struct {
 	LonghornUsage *int64 `json:"longhornUsage,omitempty"`
 	// Note says why the node is not Ready; empty for a Ready node.
 	Note string `json:"note,omitempty"`
+	// NotRead lists what was not read for this node ("root filesystem",
+	// "longhorn disks"): the nil fields above are unknown, not 0.
+	NotRead []string `json:"notRead,omitempty"`
 }
 
 type Database struct {
@@ -136,4 +153,6 @@ type Database struct {
 	Growth7d   *int64   `json:"growth7d,omitempty"`
 	Volume     string   `json:"volume"`
 	DaysToFull *float64 `json:"daysToFull,omitempty"`
+	// NotRead: the database size was not read (Bytes is then 0 and means unknown).
+	NotRead bool `json:"notRead,omitempty"`
 }
