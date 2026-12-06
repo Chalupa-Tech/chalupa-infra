@@ -1,0 +1,306 @@
+// Package source is the only code that reads the cluster. Each read is
+// declared (a fixed id and the kubectl arguments the collector built), goes
+// through one Fetcher that records it, and is decoded by the one decoder
+// for its kind. A failed read, or a response that is not the expected
+// shape, is a Problem made of the read's id and a fixed kind: what the
+// cluster said goes to the local log and nowhere else.
+package source
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os/exec"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Runner runs kubectl. Tests substitute a fake.
+type Runner interface {
+	Kubectl(args ...string) ([]byte, error)
+}
+
+// Kubectl runs the real kubectl. What kubectl wrote to stderr, and what it
+// wrote to stdout before it failed, go to Log; the error carries the exit
+// status only.
+type Kubectl struct{ Log io.Writer }
+
+func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
+	cmd := exec.Command("kubectl", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if k.Log != nil {
+			fmt.Fprintf(k.Log, "kubectl %s: %v\n%s\n%s\n", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()), strings.TrimSpace(string(out)))
+		}
+		return nil, fmt.Errorf("kubectl failed: %w", err)
+	}
+	return out, nil
+}
+
+// ProblemKind is what went wrong with a read. A fixed set.
+type ProblemKind string
+
+const (
+	Failed    ProblemKind = "failed"    // the call failed
+	NotJSON   ProblemKind = "not-json"  // the body did not decode
+	Shape     ProblemKind = "shape"     // a field the recipe needs was absent, null or of the wrong type
+	Status    ProblemKind = "status"    // the API said the query did not succeed
+	Ambiguous ProblemKind = "ambiguous" // more than one sample where one was expected
+	Guarded   ProblemKind = "guard"     // the SQL guard did not pass
+	Empty     ProblemKind = "empty"     // nothing where something must be
+	Missing   ProblemKind = "not-found" // the object the contract names is not there
+	Mismatch  ProblemKind = "mismatch"  // the object is not the kind the contract says
+	Inventory ProblemKind = "inventory" // a shared list this dataset needs was not read
+)
+
+var problemKinds = map[ProblemKind]bool{Failed: true, NotJSON: true, Shape: true, Status: true, Ambiguous: true,
+	Guarded: true, Empty: true, Missing: true, Mismatch: true, Inventory: true}
+
+// Problem is one read that went wrong. Read is the read's fixed id.
+type Problem struct {
+	Read string      `json:"read"`
+	Kind ProblemKind `json:"kind"`
+}
+
+var reReadID = regexp.MustCompile(`^[a-z0-9][a-z0-9.:/-]{0,79}$`)
+
+// Valid reports a problem whose read id has the shape the collector's ids
+// have and whose kind is in the fixed set.
+func (p Problem) Valid() bool { return problemKinds[p.Kind] && reReadID.MatchString(p.Read) }
+
+// Words is the problem for the report.
+func (p Problem) Words() string {
+	w := map[ProblemKind]string{
+		Failed: "the read failed", NotJSON: "the response was not JSON", Shape: "a field was absent, null or of the wrong type",
+		Status: "the query did not succeed", Ambiguous: "more than one sample where one was expected", Guarded: "the read guard refused the scan",
+		Empty: "the response was empty", Missing: "not found", Mismatch: "not the kind the contract says", Inventory: "a shared list it needs was not read",
+	}[p.Kind]
+	return p.Read + ": " + w
+}
+
+// Call is one recorded kubectl call.
+type Call struct {
+	Read string
+	Args []string
+	docs []*Doc
+}
+
+// Access is every field a recipe read from this call's response: path
+// pattern -> whether some read required it (false: only optional reads).
+func (c Call) Access() map[string]bool {
+	out := map[string]bool{}
+	for _, d := range c.docs {
+		for p, req := range d.s.access {
+			out[p] = out[p] || req
+		}
+	}
+	return out
+}
+
+// Fetcher runs reads and records each call.
+type Fetcher struct {
+	R   Runner
+	Log io.Writer
+	// Lookback bounds an instant PromQL query to samples this recent (the
+	// step parameter); older series are not read.
+	Lookback string
+	Calls    []Call
+	tracked  []tracked
+}
+
+// tracked is a result whose problems are known only once a recipe has read
+// its fields (a Doc), or a failure. count grows as accessors find faults.
+type tracked interface {
+	Problems() []Problem
+	count() int
+}
+
+type problemList []Problem
+
+func (p problemList) Problems() []Problem { return p }
+func (p problemList) count() int          { return len(p) }
+
+func (f *Fetcher) track(t tracked) { f.tracked = append(f.tracked, t) }
+
+func (f *Fetcher) failed(p *Problem) *Problem {
+	f.track(problemList{*p})
+	return p
+}
+
+// Mark is a point in the run.
+type Mark struct {
+	n      int
+	counts []int
+}
+
+// Mark records the run so far; ProblemsSince lists every problem of every
+// read made since, and of every earlier read in which an accessor found a
+// fault since (an inventory response read again by a recipe). The
+// collector marks before each dataset, so a dataset's problems are gathered
+// for it, not remembered by each recipe.
+func (f *Fetcher) Mark() Mark {
+	m := Mark{n: len(f.tracked), counts: make([]int, len(f.tracked))}
+	for i, t := range f.tracked {
+		m.counts[i] = t.count()
+	}
+	return m
+}
+
+func (f *Fetcher) ProblemsSince(m Mark) []Problem {
+	seen := map[Problem]bool{}
+	var out []Problem
+	for i, t := range f.tracked {
+		if i < m.n && t.count() == m.counts[i] {
+			continue
+		}
+		for _, p := range t.Problems() {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Read != out[j].Read {
+			return out[i].Read < out[j].Read
+		}
+		return out[i].Kind < out[j].Kind
+	})
+	return out
+}
+
+func (f *Fetcher) logf(format string, a ...any) {
+	if f.Log != nil {
+		fmt.Fprintf(f.Log, format+"\n", a...)
+	}
+}
+
+// run makes one call. The runner's error goes to the log; the Problem says
+// only that the read failed.
+func (f *Fetcher) run(read string, args ...string) ([]byte, *Problem) {
+	f.Calls = append(f.Calls, Call{Read: read, Args: args})
+	out, err := f.R.Kubectl(args...)
+	if err != nil {
+		status := "no exit status"
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			status = fmt.Sprintf("exit status %d", ee.ExitCode())
+		}
+		f.logf("%s: %v (%s)", read, err, status)
+		return nil, f.failed(&Problem{Read: read, Kind: Failed})
+	}
+	return out, nil
+}
+
+// Kube reads `kubectl get` of a resource as JSON. ns empty is every
+// namespace; name empty is the list.
+func (f *Fetcher) Kube(read, ns, resource, name string) (*Doc, *Problem) {
+	args := []string{"get", resource}
+	if name != "" {
+		args = append(args, name)
+	}
+	switch ns {
+	case "":
+		if name == "" {
+			args = append(args, "-A")
+		}
+	case "-":
+		// cluster-scoped
+	default:
+		args = append([]string{"-n", ns}, args...)
+	}
+	d, p := f.kubeArgs(read, append(args, "-o", "json")...)
+	if p == nil && name != "" {
+		// A named get answers for that object, or it is no answer: a recipe
+		// never reads a document whose identity is not the one asked for.
+		n, _ := d.Str("metadata.name")
+		same := n == name
+		if ns != "" && ns != "-" {
+			got, _ := d.Str("metadata.namespace")
+			same = same && got == ns
+		}
+		if !same {
+			f.logf("%s: the response is not the object asked for", read)
+			return nil, f.failed(&Problem{Read: read, Kind: Shape})
+		}
+	}
+	return d, p
+}
+
+// KubeSelect reads `kubectl get` with a label selector.
+func (f *Fetcher) KubeSelect(read, ns, resource, selector string) (*Doc, *Problem) {
+	return f.kubeArgs(read, "-n", ns, "get", resource, "-l", selector, "-o", "json")
+}
+
+func (f *Fetcher) kubeArgs(read string, args ...string) (*Doc, *Problem) {
+	out, p := f.run(read, args...)
+	if p != nil {
+		return nil, p
+	}
+	return f.decode(read, out)
+}
+
+func (f *Fetcher) decode(read string, out []byte) (*Doc, *Problem) {
+	d, p := Decode(read, out)
+	if p != nil {
+		f.logf("%s: response is not JSON (%d bytes)", read, len(out))
+		return nil, f.failed(p)
+	}
+	f.track(d)
+	if n := len(f.Calls); n > 0 {
+		f.Calls[n-1].docs = append(f.Calls[n-1].docs, d)
+	}
+	return d, nil
+}
+
+// Raw reads a path through the API server (a service or pod proxy).
+func (f *Fetcher) Raw(read, path string) ([]byte, *Problem) {
+	return f.run(read, "get", "--raw", path)
+}
+
+// RawJSON is Raw decoded as one JSON document.
+func (f *Fetcher) RawJSON(read, path string) (*Doc, *Problem) {
+	out, p := f.Raw(read, path)
+	if p != nil {
+		return nil, p
+	}
+	return f.decode(read, out)
+}
+
+// Lines is Raw decoded as JSON lines (LogsQL). An empty body is no lines.
+func (f *Fetcher) Lines(read, path string) ([]*Doc, *Problem) {
+	out, p := f.Raw(read, path)
+	if p != nil {
+		return nil, p
+	}
+	var docs []*Doc
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		d, p := f.decode(read, []byte(line))
+		if p != nil {
+			return nil, p
+		}
+		docs = append(docs, d)
+	}
+	return docs, nil
+}
+
+// PromQL runs an instant query against base (a VictoriaMetrics proxy path).
+func (f *Fetcher) PromQL(read, base, query string) (*Vector, *Problem) {
+	q := base + "/api/v1/query?query=" + url.QueryEscape(query)
+	if f.Lookback != "" {
+		q += "&step=" + f.Lookback
+	}
+	d, p := f.RawJSON(read, q)
+	if p != nil {
+		return nil, p
+	}
+	return decodeVector(f, read, d)
+}

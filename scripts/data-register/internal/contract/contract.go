@@ -256,6 +256,7 @@ func Validate(c *Contract) []string {
 		}
 	}
 	probs = append(probs, validatePolicy(c)...)
+	probs = append(probs, validateClaims(c)...)
 	if v, ok := c.Label("measure"); ok {
 		mm, isMap := v.(map[string]any)
 		if !isMap {

@@ -5,7 +5,8 @@ import (
 	"testing"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
-	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/measure"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
 func ctr(id, store, name string, readers any, signal, alert string) *contract.Contract {
@@ -19,55 +20,187 @@ func ctr(id, store, name string, readers any, signal, alert string) *contract.Co
 		}}
 }
 
+func section(t *testing.T, out, h string) string {
+	t.Helper()
+	i := strings.Index(out, "## "+h)
+	if i < 0 {
+		t.Fatalf("no section %q", h)
+	}
+	rest := out[i+3:]
+	if j := strings.Index(rest, "\n## "); j >= 0 {
+		rest = rest[:j]
+	}
+	return rest
+}
+
+func sec(n float64) value.Value { return value.Of(value.Seconds, n) }
+
+func job(policy, table string, settings map[string]value.Value, paused string) snapshot.Job {
+	p := value.NAWord("job.paused")
+	if paused != "" {
+		p = value.W("job.paused", paused)
+	}
+	return snapshot.Job{Policy: value.W("job.policy", policy), Hypertable: value.Value{State: value.Measured, Kind: value.Name, Set: "relation", Text: table},
+		Settings: settings, Paused: p}
+}
+
+func atCap(used float64) *snapshot.Limit {
+	return &snapshot.Limit{Kind: value.W("limit", "stream-max-bytes"), Bytes: value.Of(value.Bytes, 1<<30),
+		Used: value.Of(value.Fraction, used), DaysTo: value.NA(value.Days, value.NoGrowth), AtCap: value.Bool(used >= 0.98)}
+}
+
 func TestRenderLists(t *testing.T) {
-	f := func(v float64) *float64 { return &v }
+	b := snapshot.NewDataset("x")
+	b.Limit = atCap(0.999)
 	in := Input{
 		Contracts: []*contract.Contract{
 			ctr("a", "timescaledb", "lonely", "none", "none", "none"),
 			ctr("b", "nats", "full", []any{"x"}, "bytes metric", "none"),
 			ctr("c", "timescaledb", "watched", []any{"x", "y"}, "a counter", "AnAlert"),
 		},
-		Measured: &measure.Measured{CollectedAt: "2026-12-05T12:00:00Z",
-			Datasets: map[string]*measure.Dataset{"b": {AtLimit: true, DaysToLimit: f(0), Limit: "stream max_bytes"}},
-			Jobs:     []measure.Job{{Proc: "policy_compression", Hypertable: "public.quotes", Config: `{"compress_after":"7 days"}`}}},
+		Snapshot: &snapshot.Snapshot{CollectedAt: "2026-12-05T12:00:00Z", Datasets: map[string]*snapshot.Dataset{"b": b},
+			Jobs: []snapshot.Job{job("compression", "public.quotes", map[string]value.Value{"compress_after": sec(604800)}, "")}},
 		Declared: []Declared{
-			{Table: "public.quotes", Policy: "retention", Interval: "30 days", File: "init.sql"},
-			{Table: "public.quotes", Policy: "compression", Interval: "7 days", File: "init.sql"},
+			{Table: "public.quotes", Policy: "retention", Seconds: sec(2592000), File: "init.sql"},
+			{Table: "public.quotes", Policy: "compression", Seconds: sec(604800), File: "init.sql"},
 		},
 	}
 	out := Render(in)
-	section := func(h string) string {
-		i := strings.Index(out, "## "+h)
-		if i < 0 {
-			t.Fatalf("no section %q", h)
-		}
-		rest := out[i+3:]
-		if j := strings.Index(rest, "\n## "); j >= 0 {
-			rest = rest[:j]
-		}
-		return rest
+	if s := section(t, out, "Contracts that record no reader"); !strings.Contains(s, "lonely") || strings.Contains(s, "watched") {
+		t.Errorf("no reader:\n%s", s)
 	}
-	if s := section("No reader"); !strings.Contains(s, "lonely") || strings.Contains(s, "watched") {
-		t.Errorf("No reader:\n%s", s)
+	if s := section(t, out, "Contracts that record no loss signal"); !strings.Contains(s, "lonely") || strings.Contains(s, "full") {
+		t.Errorf("no loss signal:\n%s", s)
 	}
-	if s := section("No loss signal"); !strings.Contains(s, "lonely") || strings.Contains(s, "full") {
-		t.Errorf("No loss signal:\n%s", s)
-	}
-	if s := section("A loss signal no alert reads"); !strings.Contains(s, "full") || strings.Contains(s, "watched") {
+	if s := section(t, out, "Contracts that record a loss signal no alert reads"); !strings.Contains(s, "full") || strings.Contains(s, "watched") {
 		t.Errorf("unalerted:\n%s", s)
 	}
-	if s := section("A cap within"); !strings.Contains(s, "full") || !strings.Contains(s, "at the cap now") {
-		t.Errorf("cap:\n%s", s)
-	}
-	if s := section("Declared policy not live"); !strings.Contains(s, "retention 30 days") || strings.Contains(s, "compression 7 days") {
+	if s := section(t, out, "Declared policy not live"); !strings.Contains(s, "retention 30 days declared") || strings.Contains(s, "compression 7 days") {
 		t.Errorf("drift:\n%s", s)
 	}
 	if Render(in) != out {
 		t.Fatal("render is not deterministic")
 	}
-	// The nats store sorts before timescaledb in the summary.
 	if strings.Index(out, "[full]") > strings.Index(out, "[lonely]") {
-		t.Error("store order")
+		t.Error("store order: nats sorts before timescaledb")
+	}
+}
+
+// Acceptance case 10: a store at or over its cap is in the cap list
+// whatever its projection says; phase 1 listed only a store whose days to
+// the limit were known (report.go:127 at 817b179).
+func TestCapListIncludesAtCap(t *testing.T) {
+	over := snapshot.NewDataset("x")
+	over.Limit = atCap(1.04) // over the cap, no growth: no projection
+	unread := snapshot.NewDataset("x")
+	unread.Limit = &snapshot.Limit{Kind: value.W("limit", "volume-nominal"), Bytes: value.Of(value.Bytes, 1<<30),
+		Used: value.Unread(value.Fraction, value.LocalPath), DaysTo: value.Unread(value.Days, value.Partial), AtCap: value.NA(value.Flag, "")}
+	s := &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"o": over, "u": unread},
+		Volumes: []snapshot.Volume{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "volume", Text: "ns/full"},
+			Capacity: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 99), DaysToFull: value.NA(value.Days, value.NoGrowth)}}}
+	out := render(Input{Contracts: []*contract.Contract{ctr("o", "nats", "over", "none", "none", "none"), ctr("u", "platform", "unread", "none", "none", "none")}, Snapshot: s})
+	cap := section(t, out, "A cap within")
+	for _, want := range []string{"[over](#o): stream max_bytes 1.0 GiB: at the cap now, 104% used", "volume ns/full: full now", "Not checked", "[unread](#u): limit used not read"} {
+		if !strings.Contains(cap, want) {
+			t.Errorf("cap list lacks %q:\n%s", want, cap)
+		}
+	}
+	if !strings.Contains(out, "| **at cap** |") {
+		t.Error("summary must say at cap")
+	}
+}
+
+// Acceptance case 11: the lists drawn from contract labels say so; phase 1
+// headed them "No reader" and "No loss signal", as findings.
+func TestListsSayContractsRecord(t *testing.T) {
+	c := ctr("u", "nats", "unsure", "unknown", "unknown", "unknown")
+	out := render(Input{Contracts: []*contract.Contract{c}})
+	for _, h := range []string{"## No reader", "## No loss signal", "## A loss signal no alert reads"} {
+		if strings.Contains(out, h+"\n") {
+			t.Errorf("heading %q states a claim as a finding", h)
+		}
+	}
+	if s := section(t, out, "Contracts that record no reader"); !strings.Contains(s, "the contract records its readers as not yet known") {
+		t.Errorf("no reader:\n%s", s)
+	}
+}
+
+// Acceptance case 12: intervals are compared in seconds as PostgreSQL
+// computes them; phase 1 parsed interval text in Go and called equal
+// intervals different (sameInterval("1 day", "24 hours") was false).
+func TestDriftInSeconds(t *testing.T) {
+	jobs := []snapshot.Job{
+		job("retention", "public.orders", map[string]value.Value{"drop_after": sec(31557600)}, ""),
+		job("retention", "public.quotes", map[string]value.Value{"drop_after": sec(129600)}, ""),
+		job("retention", "public.movers", map[string]value.Value{"drop_after": sec(86400)}, ""),
+		job("retention", "public.paused", map[string]value.Value{"drop_after": sec(86400)}, "not scheduled"),
+		job("retention", "public.unread", map[string]value.Value{"drop_after": value.Unread(value.Seconds, value.Missing)}, ""),
+	}
+	got := Drift([]Declared{
+		{Table: "public.orders", Policy: "retention", Seconds: sec(31557600), File: "f"}, // "1 year"
+		{Table: "public.quotes", Policy: "retention", Seconds: sec(129600), File: "f"},   // "1 day 12:00:00" and "36 hours"
+		{Table: "public.movers", Policy: "retention", Seconds: sec(7776000), File: "f"},
+		{Table: "public.paused", Policy: "retention", Seconds: sec(86400), File: "f"},
+		{Table: "public.unread", Policy: "retention", Seconds: sec(86400), File: "f"},
+	}, jobs)
+	want := []string{
+		"public.movers: retention 90 days declared in `f`, live job has 1 day",
+		"public.paused: retention 1 day declared in `f`, the live job is paused (not scheduled) and does nothing",
+		"public.unread: retention 1 day declared in `f`, not compared: live not read (a field was missing or malformed)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("drift:\n%s", strings.Join(got, "\n"))
+	}
+	stated := func(ret, unit string) *contract.Contract {
+		c := ctr("x", "timescaledb", "x", "none", "none", "none")
+		c.SLA = []map[string]any{{"property": "retention", "value": ret, "unit": unit}}
+		c.Custom = append(c.Custom, contract.Prop{Property: "measure", Value: map[string]any{"kind": "hypertable", "target": "public.orders", "timeColumn": "t"}})
+		return c
+	}
+	if d := ContractDrift([]*contract.Contract{stated("1", "y")}, jobs); len(d) != 0 {
+		t.Errorf("1 y against a year's seconds: %v", d)
+	}
+	if d := ContractDrift([]*contract.Contract{stated("2", "y")}, jobs); len(d) != 1 {
+		t.Errorf("2 y against one year: %v", d)
+	}
+}
+
+func TestClaimsChecked(t *testing.T) {
+	c := ctr("n", "nats", "stream", []any{"x"}, "s", "A")
+	c.Custom = append(c.Custom, contract.Prop{Property: "claims", Value: []any{
+		map[string]any{"measure": "consumer.filters", "subject": "store", "equals": []any{"q.>"}},
+		map[string]any{"measure": "consumer.filters", "subject": "other", "equals": []any{"z.>"}},
+		map[string]any{"measure": "stream.config.maxAge", "equals": "48h"},
+		map[string]any{"measure": "stream.config.retention", "equals": "limits"},
+	}})
+	subj := func(s string) value.Value {
+		return value.Value{State: value.Measured, Kind: value.Name, Set: "subject", Text: s}
+	}
+	cons := func(name string, filters ...value.Value) value.Fact {
+		return value.F("consumer", "consumer", value.Value{State: value.Measured, Kind: value.Name, Set: "consumer", Text: name},
+			"kind", value.W("consumer.kind", "durable"), "filters", value.ListOf(filters...), "pending", value.Of(value.Count, 0),
+			"ackPending", value.Of(value.Count, 0), "lastActive", value.NA(value.Time, ""))
+	}
+	d := snapshot.NewDataset("x")
+	d.Facts = []value.Fact{cons("store", subj("q.>")), cons("other", subj("y.>")),
+		value.F("stream.config", "retention", value.W("stream.retention", "limits"), "maxAge", value.Unread(value.Seconds, value.Missing),
+			"discard", value.W("stream.discard", "old"), "replicas", value.Of(value.Count, 3))}
+	got := map[string]Verdict{}
+	for _, x := range CheckClaims(c, d) {
+		got[x.Says()] = x.Verdict
+	}
+	want := map[string]Verdict{
+		"consumer.filters of store is q.>": Matches, "consumer.filters of other is z.>": Differs,
+		"stream.config.maxAge is 48h": NotChecked, "stream.config.retention is limits": Matches,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s, want %s", k, got[k], v)
+		}
+	}
+	out := render(Input{Contracts: []*contract.Contract{c}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"n": d}}})
+	if s := section(t, out, "Claims the cluster contradicts"); !strings.Contains(s, "consumer.filters of other is z.>, cluster y.>") || !strings.Contains(s, "maxAge is 48h, cluster not read") {
+		t.Errorf("claims section:\n%s", s)
 	}
 }
 
@@ -77,64 +210,37 @@ func TestCellEscapesPipes(t *testing.T) {
 	}
 }
 
-func TestDriftComparesIntervals(t *testing.T) {
-	jobs := []measure.Job{{Proc: "policy_retention", Hypertable: "public.orders", Config: `{"drop_after":"1 day"}`},
-		{Proc: "policy_retention", Hypertable: "public.quotes", Config: `{"drop_after":"30 days"}`}}
-	got := Drift([]Declared{{Table: "public.orders", Policy: "retention", Interval: "1 year", File: "f.sql"},
-		{Table: "public.quotes", Policy: "retention", Interval: "30 days", File: "f.sql"}}, jobs)
-	if len(got) != 1 || !strings.Contains(got[0], "public.orders") || !strings.Contains(got[0], "live job has 1 day") {
-		t.Fatalf("drift %v", got)
-	}
-	for _, c := range []struct {
-		a, b string
-		same bool
-	}{
-		{"1 y", "1 year", true}, {"90 d", "90 days", true}, {"14d", "14 days", true}, {"1 y", "1 day", false},
-		{"x", "x", false}, {"30 days", "1 month", false}, {"7 days 12 hours", "7 days", false},
-		{labelInterval("7 days (from 004.sql)"), "7 days", true}, {"7 days", "7 days -23:00:00", false},
-		{"7 days trailing words", "7 days", false}, {"-1 day", "-24:00:00", false}, {"1 day -01:00:00", "1 day -01:00:00", true}, {"00:05:00", "5 minutes", true}, {"1 day", "24 hours", false},
-	} {
-		if got := sameInterval(c.a, c.b); got != c.same {
-			t.Errorf("sameInterval(%q, %q) = %v", c.a, c.b, got)
+func TestNotReadIsSaid(t *testing.T) {
+	s := &snapshot.Snapshot{AllowedErrors: true, VolumesNotRead: true, NodesNotRead: true,
+		Volumes: []snapshot.Volume{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "volume", Text: "n/v"},
+			Capacity: value.Unread(value.Bytes, value.Missing), Used: value.Unread(value.Bytes, value.LocalPath)}},
+		Nodes:    []snapshot.Node{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "node", Text: "a"}, Ready: value.UnreadWord("node.ready", value.Missing), RootSize: value.Unread(value.Bytes, value.NoSample)}},
+		Database: &snapshot.Database{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "database", Text: "market"}, Bytes: value.Unread(value.Bytes, value.ReadFailed)}}
+	out := render(Input{Snapshot: s})
+	for _, want := range []string{"-allow-errors", "PersistentVolumeClaim list could not be read", "node list could not be read",
+		"| n/v |", "used not read (local-path volume", "| a | not read | not read |", "Database `market`: not read (the read failed)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report does not say %q", want)
 		}
 	}
-}
-
-func TestPolicyLabelDrift(t *testing.T) {
-	c := &contract.Contract{ID: "x", Custom: []contract.Prop{
-		{Property: "measure", Value: map[string]any{"kind": "hypertable", "target": "public.e", "timeColumn": "t"}},
-		{Property: "policy", Value: map[string]any{"retention": "none",
-			"compression": map[string]any{"declared": "7 days", "live": "7 days"}}}}}
-	jobs := []measure.Job{{Proc: "policy_compression", Hypertable: "public.e", Config: `{"compress_after":"7 days"}`}}
-	if got := PolicyLabelDrift([]*contract.Contract{c}, jobs); len(got) != 0 {
-		t.Fatalf("matching job flagged: %v", got)
-	}
-	jobs[0].Paused = "not scheduled"
-	if got := PolicyLabelDrift([]*contract.Contract{c}, jobs); len(got) != 1 || !strings.Contains(got[0], "no active job") {
-		t.Fatalf("paused job not flagged: %v", got)
-	}
-	if got := PolicyLabelDrift([]*contract.Contract{c}, nil); len(got) != 1 {
-		t.Fatalf("missing job not flagged: %v", got)
+	if strings.Contains(out, "| 0 B |") {
+		t.Error("a value not read printed as zero")
 	}
 }
 
-func TestUnknownAlertIsNotAlerted(t *testing.T) {
-	c := ctr("u", "nats", "unsure", []any{"x"}, "a counter", "unknown: not looked at")
-	if got := lossCell(c); got != "alert unknown" {
-		t.Fatalf("lossCell = %q", got)
-	}
-	out := Render(Input{Contracts: []*contract.Contract{c}, Measured: &measure.Measured{}})
-	i := strings.Index(out, "## A loss signal no alert reads")
-	j := strings.Index(out[i+3:], "## ")
-	if !strings.Contains(out[i:i+3+j], "unsure") {
-		t.Fatalf("an unknown alert must be listed as possibly unread:\n%s", out[i:i+3+j])
+func TestPartlyAlertedLossSignal(t *testing.T) {
+	c := ctr("p", "timescaledb", "partial", []any{"x"}, "a counter by reason", "none for a and b; AnAlert covers c only")
+	out := render(Input{Contracts: []*contract.Contract{c}})
+	if !strings.Contains(out, "the contract records its alerts as: none for a and b; AnAlert covers c only") {
+		t.Fatal("a partly alerted signal must say which reasons no alert reads")
 	}
 }
 
 func TestClaimsAndMeasurementsApart(t *testing.T) {
 	c := ctr("a", "timescaledb", "t", []any{"x"}, "s", "A")
-	out := Render(Input{Contracts: []*contract.Contract{c}, Measured: &measure.Measured{
-		Datasets: map[string]*measure.Dataset{"a": {Details: []string{"d1"}}}}})
+	d := snapshot.NewDataset("x")
+	d.Facts = []value.Fact{value.F("view.stores-nothing")}
+	out := render(Input{Contracts: []*contract.Contract{c}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"a": d}}})
 	ci, mi := strings.Index(out, "**Contract claims**"), strings.Index(out, "**Measured**")
 	if ci < 0 || mi < ci {
 		t.Fatal("per-dataset claims must come before, and apart from, measurements")
@@ -142,32 +248,52 @@ func TestClaimsAndMeasurementsApart(t *testing.T) {
 	if r := strings.Index(out, "| Readers |"); r < ci || r > mi {
 		t.Fatal("readers is a claim")
 	}
-	if d := strings.Index(out, "| Detail | d1 |"); d < mi {
-		t.Fatal("a detail is a measurement")
-	}
 	if !strings.Contains(out, "Readers (claimed)") || !strings.Contains(out, "Loss signal (claimed)") {
 		t.Fatal("summary columns from the contract must say claimed")
 	}
 }
 
-func TestNotReadIsSaid(t *testing.T) {
-	m := &measure.Measured{AllowedErrors: true, VolumesNotRead: true, NodesNotRead: true,
-		Volumes:  []measure.Volume{{Namespace: "n", Name: "v", CapacityUnknown: true}},
-		Nodes:    []measure.Node{{Name: "a", NotRead: []string{"root filesystem"}}},
-		Database: &measure.Database{Name: "market", NotRead: true}}
-	out := Render(Input{Measured: m})
-	for _, want := range []string{"-allow-errors", "PersistentVolumeClaim list could not be read", "node list could not be read",
-		"| unknown |", "not read: root filesystem", "size not read"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("report does not say %q", want)
+// A contract whose measure changed after the collection shows nothing of
+// the old measurement: review #12, #21.
+// render is Render with each test dataset collected for its contract's
+// measure, as collect would have it.
+func render(in Input) string {
+	if in.Snapshot != nil {
+		for _, c := range in.Contracts {
+			if d := in.Snapshot.Datasets[c.ID]; d != nil {
+				d.Selector = c.Measure().Selector()
+			}
 		}
 	}
+	return Render(in)
 }
 
-func TestPartlyAlertedLossSignal(t *testing.T) {
-	c := ctr("p", "timescaledb", "partial", []any{"x"}, "a counter by reason", "none for a and b; AnAlert covers c only")
-	out := Render(Input{Contracts: []*contract.Contract{c}, Measured: &measure.Measured{}})
-	if !strings.Contains(out, "alerts, as the contract records them: none for a and b; AnAlert covers c only") {
-		t.Fatal("a partly alerted signal must say which reasons no alert reads")
+func TestChangedSelectorShowsNoMeasurement(t *testing.T) {
+	cs, err := contract.LoadAll("../../../../data-contracts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ev *contract.Contract
+	for _, c := range cs {
+		if c.Measure().Target == "EVENTS" {
+			ev = c
+		}
+	}
+	d := snapshot.NewDataset(ev.Measure().Selector())
+	d.Rows = value.Of(value.Count, 7654321)
+	s := &snapshot.Snapshot{CollectedAt: "2026-12-05T12:00:00Z", Datasets: map[string]*snapshot.Dataset{ev.ID: d}}
+	if out := Render(Input{Contracts: []*contract.Contract{ev}, Snapshot: s}); !strings.Contains(out, "7,654,321") {
+		t.Fatal("the test reaches no measured row count")
+	}
+	for i, p := range ev.Custom {
+		if p.Property == "measure" {
+			ev.Custom[i].Value = map[string]any{"kind": "nats-stream", "target": "SCHWAB_MARKET"}
+		}
+	}
+	if ev.Measure().Target != "SCHWAB_MARKET" {
+		t.Fatalf("measure not changed: %v", ev.Measure())
+	}
+	if out := Render(Input{Contracts: []*contract.Contract{ev}, Snapshot: s}); strings.Contains(out, "7,654,321") {
+		t.Fatal("a measurement of the old target is shown under the changed contract")
 	}
 }

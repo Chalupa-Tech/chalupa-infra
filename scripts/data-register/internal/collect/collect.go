@@ -1,0 +1,292 @@
+// Package collect builds a snapshot from the cluster. It reads only through
+// package source and holds what it reads only as value.Values and facts:
+// the shared lists (streams, relations, jobs, volumes, nodes) once, then one
+// recipe per contract's measure kind. Everything it runs is a read: kubectl
+// get, the API server's proxies, and psql in a read-only transaction.
+package collect
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
+)
+
+// JSZServer is one NATS server's monitoring endpoint; Server is its name,
+// which the stream's cluster.leader field names.
+type JSZServer struct{ Server, Path string }
+
+// Config names where each store is reached.
+type Config struct {
+	DB        source.SQL
+	DBCluster string
+	// DBContainer is the PostgreSQL container in the primary pod.
+	DBContainer string
+	JSZ         []JSZServer // one per server: a stream with one replica is listed only where it lives
+	VMBase      string
+	VLBase      string
+	VTBase      string
+	// Scope is the namespaces the register covers: the tenant and the
+	// platform stores it depends on. A volume elsewhere is not read.
+	Scope []string
+	// Lookback bounds instant queries: a series with no sample this recent
+	// is not read. Twice the longest scrape interval (60 s) in the cluster.
+	Lookback string
+}
+
+func jszPath(pod string) string {
+	return "/api/v1/namespaces/nats/pods/" + pod + ":8222/proxy/jsz?acc=$G&streams=true&consumers=true&config=true"
+}
+
+var DefaultConfig = Config{
+	DB:          source.SQL{Namespace: "schwab-ddowell", Container: "postgres", Database: "market"},
+	DBCluster:   "timescaledb",
+	DBContainer: "postgres",
+	JSZ:         []JSZServer{{"nats-0", jszPath("nats-0")}, {"nats-1", jszPath("nats-1")}, {"nats-2", jszPath("nats-2")}},
+	VMBase:      "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
+	VLBase:      "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
+	VTBase:      "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
+	Lookback:    "120s",
+	Scope:       []string{"schwab-ddowell", "nats", "observability", "openbao"},
+}
+
+// Collector reads the cluster once.
+type Collector struct {
+	R         source.Runner
+	Cfg       Config
+	Contracts []*contract.Contract
+	// Catalog is the relations the repository's migrations declare
+	// (data-contracts/schema-catalog.json).
+	Catalog []string
+	Now     func() time.Time
+	Log     io.Writer
+
+	src   *source.Fetcher
+	names value.Names
+	s     *snapshot.Snapshot
+	inv   inventory
+}
+
+// Calls is every call the last Collect made, in order (for tests).
+func (c *Collector) Calls() []source.Call { return c.src.Calls }
+
+func (c *Collector) logf(f string, a ...any) {
+	if c.Log != nil {
+		fmt.Fprintf(c.Log, f+"\n", a...)
+	}
+}
+
+// Declared reads what the contracts declare: the names that must be
+// declared to be written.
+// Declared is what the contracts and the schema catalog's relations declare.
+func Declared(cs []*contract.Contract, catalog []string) *value.Declared {
+	d := &value.Declared{Streams: map[string]bool{}, Consumers: map[string]map[string]bool{},
+		Subjects: map[string]map[string]bool{}, Relations: map[string]bool{}}
+	for _, k := range cs {
+		ms := k.Measure()
+		if ms.Kind == "nats-stream" {
+			d.Streams[ms.Target] = true
+			subs, cons := k.StreamNames()
+			d.Subjects[ms.Target], d.Consumers[ms.Target] = subs, cons
+		}
+		if SQLKinds[ms.Kind] {
+			for _, r := range k.Relations() {
+				d.Relations[r] = true
+			}
+		}
+	}
+	for _, r := range catalog {
+		d.Relations[r] = true
+	}
+	return d
+}
+
+// SQLKinds are the measure kinds of database contracts.
+var SQLKinds = map[string]bool{"table": true, "hypertable": true, "view": true, "cagg": true}
+
+// fixedTargets are the stores whose recipes read a configured endpoint
+// rather than the contract's target: the contract must name that one.
+var fixedTargets = map[string]string{
+	"victoriametrics": "observability/vmsingle-vmstack",
+	"victorialogs":    "observability/victoria-logs-victoria-logs-single-server",
+	"victoriatraces":  "observability/victoria-traces-vt-single-server",
+}
+
+// Collect reads everything. It returns an error, and no snapshot, when a
+// list the coverage check compares contracts with could not be read whole,
+// or when the database pod restarted or changed while it ran.
+func (c *Collector) Collect() (*snapshot.Snapshot, error) {
+	for _, k := range c.Contracts {
+		ms := k.Measure()
+		if want, ok := fixedTargets[ms.Kind]; ok && ms.Target != want {
+			return nil, fmt.Errorf("%s: the %s recipe reads %s, the contract names %s; nothing written (change the collector's config with the contract)", k.ID, ms.Kind, want, ms.Target)
+		}
+		if _, ok := recipes[ms.Kind]; !ok {
+			return nil, fmt.Errorf("%s: no recipe for measure kind %q; nothing written", k.ID, ms.Kind)
+		}
+		if k.Path != "" {
+			if _, err := os.Stat(k.Path); err != nil {
+				return nil, fmt.Errorf("read contract %s: %w", k.Path, err)
+			}
+		}
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	lookback := c.Cfg.Lookback
+	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback}
+	decl := Declared(c.Contracts, c.Catalog)
+	c.names = value.Names{D: decl}
+	c.s = &snapshot.Snapshot{CollectedAt: c.Now().UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
+	c.inv = inventory{}
+
+	before, err := c.dbPod()
+	if err != nil {
+		return nil, err
+	}
+	c.Cfg.DB.Pod = before.pod
+
+	// The stream and relation lists are what the coverage check compares
+	// contracts with, so a partial read must not replace the snapshot.
+	c.logf("streams")
+	if err := c.readStreams(); err != nil {
+		return nil, fmt.Errorf("streams: %v; nothing written", err)
+	}
+	c.logf("database catalog")
+	if err := c.readCatalog(); err != nil {
+		return nil, fmt.Errorf("database catalog: %v; nothing written", err)
+	}
+	if missing := c.missingContracted(); len(missing) > 0 {
+		return nil, fmt.Errorf("contracted but not seen live: %s; nothing written (if it was removed on purpose, remove its contract first)", strings.Join(missing, ", "))
+	}
+	c.logf("pods, volumes and nodes")
+	// The pod list gives the workload allowlist for log labels and the
+	// volume owners: without it the run fails rather than guess.
+	if err := c.readPods(); err != nil {
+		return nil, fmt.Errorf("pods: %v; nothing written", err)
+	}
+	decl.Workloads = c.inv.workloads
+	c.readVolumes()
+	c.readNodes()
+	c.readDatabase()
+
+	for _, k := range c.Contracts {
+		ms := k.Measure()
+		c.logf("dataset %s (%s)", k.ID, ms.Kind)
+		d := snapshot.NewDataset(ms.Selector())
+		c.s.Datasets[k.ID] = d
+		mark := c.src.Mark()
+		recipes[ms.Kind].build(c, d, k)
+		d.Problems = merge(d.Problems, c.src.ProblemsSince(mark))
+	}
+
+	after, err := c.dbPod()
+	if err != nil {
+		return nil, err
+	}
+	if after.pod != before.pod || after.uid != before.uid || after.container != before.container {
+		return nil, fmt.Errorf("STOP: the database primary or its container changed during collection; nothing written")
+	}
+	if after.restarts != before.restarts {
+		return nil, fmt.Errorf("STOP: database pod %s restart count went from %d to %d during collection; nothing written", before.pod, before.restarts, after.restarts)
+	}
+	if n := snapshot.Seal(c.s, decl, c.Log); n > 0 {
+		c.logf("sealed %d values that failed the checks", n)
+	}
+	return c.s, nil
+}
+
+func merge(a, b []source.Problem) []source.Problem {
+	seen := map[source.Problem]bool{}
+	var out []source.Problem
+	for _, p := range append(append([]source.Problem{}, a...), b...) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Read != out[j].Read {
+			return out[i].Read < out[j].Read
+		}
+		return out[i].Kind < out[j].Kind
+	})
+	return out
+}
+
+// dbIdentity is what must not change while the collector reads: the
+// primary pod (by uid, so a pod recreated under the same name is a change)
+// and its PostgreSQL container (by container id and restart count).
+type dbIdentity struct {
+	pod, uid, container string
+	restarts            int64
+}
+
+// dbPod finds the database primary and its PostgreSQL container, which must
+// be reported once and ready.
+func (c *Collector) dbPod() (dbIdentity, error) {
+	var none dbIdentity
+	d, p := c.src.KubeSelect("kube:db-primary", c.Cfg.DB.Namespace, "pods", "cnpg.io/cluster="+c.Cfg.DBCluster+",cnpg.io/instanceRole=primary")
+	if p != nil {
+		return none, fmt.Errorf("find database pod: %s; nothing written", p.Words())
+	}
+	items := d.Items("items")
+	if len(items) != 1 {
+		return none, fmt.Errorf("find database pod: %d primaries; nothing written", len(items))
+	}
+	name, ok := items[0].Str("metadata.name")
+	if !ok || c.names.N(value.NServer, name, "").State != value.Measured {
+		return none, fmt.Errorf("find database pod: the primary's name is not a pod name; nothing written")
+	}
+	id := dbIdentity{pod: name}
+	id.uid, _ = items[0].Str("metadata.uid")
+	found := 0
+	for _, s := range items[0].Items("status.containerStatuses") {
+		if n, _ := s.Str("name"); n != c.Cfg.DBContainer {
+			continue
+		}
+		found++
+		id.restarts, _ = s.Int("restartCount")
+		id.container, _ = s.Str("containerID")
+		if ready, _ := s.Bool("ready"); !ready {
+			return none, fmt.Errorf("find database pod: container %s of %s is not ready; nothing written", c.Cfg.DBContainer, name)
+		}
+	}
+	if ps := d.Problems(); len(ps) > 0 {
+		return none, fmt.Errorf("find database pod: %s; nothing written", ps[0].Words())
+	}
+	if found != 1 {
+		return none, fmt.Errorf("find database pod: %d statuses for container %s; nothing written", found, c.Cfg.DBContainer)
+	}
+	return id, nil
+}
+
+// missingContracted lists contracted streams and relations the live lists
+// lack, so a partial read cannot shrink the coverage baseline.
+func (c *Collector) missingContracted() []string {
+	var out []string
+	for _, k := range c.Contracts {
+		m := k.Measure()
+		switch {
+		case m.Kind == "nats-stream":
+			if c.s.Stream(m.Target) == nil {
+				out = append(out, "stream "+m.Target)
+			}
+		case SQLKinds[m.Kind]:
+			for _, r := range k.Relations() {
+				if c.s.Relation(r) == nil {
+					out = append(out, "relation "+r)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
