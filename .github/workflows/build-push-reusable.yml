@@ -59,12 +59,9 @@ jobs:
       - name: Validate inputs
         run: |
           set -euo pipefail
-          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
-            echo "::error::image_name '$IMAGE_NAME' is not a registry repository name (lowercase letters, digits, '.', '_', '-')."
-            exit 1
-          fi
-          if [[ -n "$VERSION_INPUT" && ! "$VERSION_INPUT" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::version '$VERSION_INPUT' is not X.Y.Z (without a leading v)."
+          # Docker's grammar for a repository path component.
+          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]]; then
+            echo "::error::image_name '$IMAGE_NAME' is not a registry repository name."
             exit 1
           fi
 
@@ -116,16 +113,24 @@ jobs:
           echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
 
           # Version from explicit input, tag ref, or empty
+          VERSION=""
           if [ -n "$VERSION_INPUT" ]; then
-            echo "version=${VERSION_INPUT}" >> "$GITHUB_OUTPUT"
-            echo "has_version=true" >> "$GITHUB_OUTPUT"
+            VERSION="$VERSION_INPUT"
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
-            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-            echo "has_version=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_version=false" >> "$GITHUB_OUTPUT"
           fi
+          if [ -z "$VERSION" ]; then
+            echo "has_version=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # It becomes the Docker tag v<version>: check it against Docker's
+          # tag grammar before the tag list is built (a ',' would add a tag).
+          if [[ ! "v$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Version '$VERSION' does not make a valid Docker tag 'v$VERSION'."
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "has_version=true" >> "$GITHUB_OUTPUT"
 
       - name: Build tag list
         id: tags

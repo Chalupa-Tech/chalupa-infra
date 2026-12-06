@@ -36,6 +36,12 @@ case "$1 $2" in
       fi
     fi ;;
   "pr create") echo "https://github.com/o/r/pull/42" ;;
+  "api repos/"*)
+    # GH_RELEASE_MISSING: the release lookup answers 404.
+    if [[ "$2" == */releases/tags/* && -n "${GH_RELEASE_MISSING:-}" ]]; then
+      echo "gh: Not Found (HTTP 404)" >&2; exit 1
+    fi
+    echo '{}' ;;
   "pr merge")
     if [[ "$*" == *"--auto"* && -n "${GH_AUTO_ERR:-}" ]]; then
       echo "$GH_AUTO_ERR" >&2; exit 1
@@ -70,10 +76,16 @@ EOF
 cat > "$WORK/bin/git" <<'EOF'
 #!/usr/bin/env bash
 if [[ -n "${GIT_LOG:-}" && " $* " == *" push "* ]]; then
+  cargs=()
+  while [[ "${1:-}" == -c ]]; do cargs+=(-c "$2"); shift 2; done
   {
     echo "push: $*"
-    echo "stored-header: $("$REAL_GIT" config --get-all http.https://github.com/.extraheader 2>/dev/null | tr '\n' '|')"
+    # Every value of the key actions/checkout writes (all are sent), and the
+    # value git picks for a github.com URL (empty when the scope is wrong).
+    echo "sent-headers: $("$REAL_GIT" "${cargs[@]}" config --get-all http.https://github.com/.extraheader 2>/dev/null | tr '\n' '|')"
+    echo "github-header: $("$REAL_GIT" "${cargs[@]}" config --get-urlmatch http.extraheader https://github.com/Chalupa-Tech/go-notify.git 2>/dev/null)"
   } >> "$GIT_LOG"
+  exec "$REAL_GIT" "${cargs[@]}" "$@"
 fi
 exec "$REAL_GIT" "$@"
 EOF
@@ -142,7 +154,8 @@ run_job() {
   set -e
 }
 
-# new_infra <name> <tag on main>: a chalupa-infra clone whose main runs <tag>.
+# new_infra <name> <tag on main> [repository]: a chalupa-infra clone whose
+# main runs chalupa-tech/<repository, default go-notify>:<tag>.
 new_infra() {
   CASE_DIR="$WORK/$1"
   mkdir -p "$CASE_DIR"
@@ -153,7 +166,7 @@ new_infra() {
   git config user.name test
   git remote add origin "$CASE_DIR/origin.git"
   mkdir -p "$(dirname "$VALUES")"
-  printf 'image:\n  repository: gitea.tailbecff0.ts.net/chalupa-tech/go-notify\n  tag: %s\n  pullPolicy: IfNotPresent\n' "$2" > "$VALUES"
+  printf 'image:\n  registry: gitea.tailbecff0.ts.net\n  repository: chalupa-tech/%s\n  tag: %s\n  pullPolicy: IfNotPresent\n' "${3:-go-notify}" "$2" > "$VALUES"
   git add -A
   git commit -qm base
   git push -q origin main
@@ -242,13 +255,39 @@ run_job "$WF" deploy
 check "exit 0" rc_is 0
 check "no PR" lacks gh "gh pr create"
 
-# 6. A tag on main that is not vX.Y.Z (set by hand) is replaced, with a warning.
-new_infra deploy-unversioned-main latest
+# 6. A tag on main that is not vX.Y.Z (set by hand, or a pre-release) has no
+# order against this release: stop and say so.
+for t in latest v1.0.0-rc.1; do
+  new_infra "deploy-unordered-main-$t" "$t"
+  ctx go-notify "$VALUES" 0.7.0
+  run_job "$WF" deploy
+  check "exit 1" rc_is 1
+  check "says why" has log "cannot tell whether v0.7.0 is newer"
+  check "no deploy branch" no_branch ci/go-notify-v0.7.0
+done
+
+# 6b. A newer tag written with an explicit YAML type is still read as v0.8.0.
+new_infra deploy-typed-newer '!!str v0.8.0'
 ctx go-notify "$VALUES" 0.7.0
 run_job "$WF" deploy
 check "exit 0" rc_is 0
-check "warns" has log "::warning"
-check "branch carries v0.7.0" branch_tag_is ci/go-notify-v0.7.0 v0.7.0
+check "no deploy branch" no_branch ci/go-notify-v0.7.0
+check "summary names the newer tag" has sum "v0.8.0"
+
+# 6c. Components longer than a 64-bit integer still compare correctly.
+new_infra deploy-huge-component v0.9223372036854775808.0
+ctx go-notify "$VALUES" 0.7.0
+run_job "$WF" deploy
+check "exit 0" rc_is 0
+check "no deploy branch" no_branch ci/go-notify-v0.7.0
+
+# 6d. A values file whose chart runs another image: stop before any change.
+new_infra deploy-other-chart v0.6.0 go-event-feed
+ctx go-notify "$VALUES" 0.7.0
+run_job "$WF" deploy
+check "exit 1" rc_is 1
+check "names the chart's image" has log "chalupa-tech/go-event-feed"
+check "no deploy branch" no_branch ci/go-notify-v0.7.0
 
 # 7. A values file with two two-space 'tag:' lines: stop before any change.
 new_infra deploy-two-tag-lines v0.6.0
@@ -271,6 +310,7 @@ ctx 'go-notify$(touch pwned)' "$VALUES" 0.7.0
 run_job "$WF" deploy
 check "command not run" no_file "$CASE_DIR/repo/pwned"
 check "exit 1" rc_is 1
+check "rejected by validation" has log "::error::image_name"
 check "no PR" lacks gh "gh pr create"
 
 # 9. A values_path that closes the quote never runs what follows.
@@ -279,6 +319,7 @@ ctx go-notify "$VALUES\"; touch pwned; echo \"" 0.7.0
 run_job "$WF" deploy
 check "command not run" no_file "$CASE_DIR/repo/pwned"
 check "exit 1" rc_is 1
+check "rejected by validation" has log "::error::values_path"
 check "no PR" lacks gh "gh pr create"
 
 # 10. The release job checks both inputs before it tags anything.
@@ -286,6 +327,7 @@ new_service release-bad-image-name
 ctx 'Go-Notify; touch pwned' "$VALUES" ""
 run_job "$WF" release
 check "exit 1" rc_is 1
+check "rejected by validation" has log "::error::image_name"
 check "command not run" no_file "$CASE_DIR/repo/pwned"
 check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
 
@@ -293,6 +335,7 @@ new_service release-bad-values-path
 ctx go-notify "k8s/../../etc/passwd.yaml" ""
 run_job "$WF" release
 check "exit 1" rc_is 1
+check "rejected by validation" has log "::error::values_path"
 check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
 
 # 11. No run: block in either workflow expands an expression: every value
@@ -314,9 +357,41 @@ for path in sys.argv[1:]:
             if key.upper().startswith("INPUT_"):
                 print(f"{path.rsplit('/', 1)[-1]}: {job_id}: job env {key} is read by actions as an input")
                 bad = 1
+
+# What the job runner does not run: job conditions, needs, outputs and the
+# build action. Check their wiring as written.
+rel = yaml.safe_load(open(sys.argv[1]))
+bld = yaml.safe_load(open(sys.argv[2]))
+def expect(desc, got, want):
+    global bad
+    if got != want:
+        print(f"{desc}: {got!r}, want {want!r}")
+        bad = 1
+call = bld[True]["workflow_call"]  # PyYAML reads the key `on` as True
+expect("build-push-reusable exports the digest", call.get("outputs", {}).get("digest", {}).get("value"),
+       "${{ jobs.build-push.outputs.digest }}")
+bjob = bld["jobs"]["build-push"]
+expect("build-push job output", (bjob.get("outputs") or {}).get("digest"), "${{ steps.build.outputs.digest }}")
+build = [st for st in bjob["steps"] if st.get("id") == "build"]
+expect("step id build is the build action", [st.get("uses", "").split("@")[0] for st in build], ["docker/build-push-action"])
+if build:
+    expect("the build pushes", build[0]["with"].get("push"), True)
+    expect("the build pushes the tag list", build[0]["with"].get("tags"), "${{ steps.tags.outputs.tags }}")
+bp = rel["jobs"]["build-push"]
+expect("release calls build-push-reusable", bp.get("uses"), "Chalupa-Tech/chalupa-infra/.github/workflows/build-push-reusable.yml@main")
+expect("release builds its version", bp.get("with", {}).get("version"), "${{ needs.release.outputs.version }}")
+expect("build-push runs on a new release", bp.get("if"), "needs.release.outputs.new_release == 'true'")
+dep = rel["jobs"]["deploy"]
+expect("deploy needs", sorted(dep.get("needs", [])), ["build-push", "release"])
+expect("deploy runs on a new release", dep.get("if"), "needs.release.outputs.new_release == 'true'")
+expect("deploy reads the built digest", dep.get("env", {}).get("DIGEST"), "${{ needs.build-push.outputs.digest }}")
+co = dep["steps"][0]
+expect("deploy checks out chalupa-infra's default branch",
+       (co.get("uses", "").split("@")[0], co.get("with", {}).get("repository"), co.get("with", {}).get("ref")),
+       ("actions/checkout", "Chalupa-Tech/chalupa-infra", None))
 sys.exit(bad)
 PY
-check "no \${{ }} in any run: block, no INPUT_* job env" rc_is 0
+check "no \${{ }} in run: blocks, no INPUT_* job env, jobs wired as written" rc_is 0
 
 # 12. build-push-reusable: an image_name carrying a command never runs it.
 new_infra build-image-name-injection v0.6.0
@@ -324,6 +399,7 @@ ctx 'go-notify$(touch pwned)' "$VALUES" 0.7.0
 run_job "$WF_BUILD" build-push
 check "command not run" no_file "$CASE_DIR/repo/pwned"
 check "exit 1" rc_is 1
+check "rejected by validation" has log "::error::image_name"
 
 # 13. ...nor a version that carries one.
 new_infra build-version-injection v0.6.0
@@ -331,6 +407,7 @@ ctx go-notify "$VALUES" '0.7.0$(touch pwned)'
 run_job "$WF_BUILD" build-push
 check "command not run" no_file "$CASE_DIR/repo/pwned"
 check "exit 1" rc_is 1
+check "rejected by validation" has log "::error::Version"
 
 # 14. A valid explicit version still builds the v-tag, and checks it landed.
 new_infra build-version-ok v0.6.0
@@ -348,6 +425,32 @@ GITHUB_REF=refs/tags/v0.7.1 run_job "$WF_BUILD" build-push
 check "exit 0" rc_is 0
 check "v-tag from the ref" bash -c "grep -qF 'chalupa-tech/go-notify:v0.7.1' '$CASE_DIR/outputs.json'"
 
+# 15b. A tag ref that would not make one valid Docker tag stops before the build.
+for ref in 'refs/tags/v0.7.1,other' 'refs/tags/v0.7.1/preview'; do
+  new_infra "build-bad-ref-${ref//[^a-z0-9]/-}" v0.6.0
+  ctx go-notify "$VALUES" ""
+  GITHUB_REF="$ref" run_job "$WF_BUILD" build-push
+  check "exit 1" rc_is 1
+  check "rejected by validation" has log "::error::Version"
+  check "no registry check" lacks curl "manifests"
+done
+
+# 15c. A branch dispatch with no version builds the sha and latest tags only.
+new_infra build-branch-dispatch v0.6.0
+ctx go-notify "$VALUES" ""
+GITHUB_REF=refs/heads/main run_job "$WF_BUILD" build-push
+check "exit 0" rc_is 0
+check "no v-tag" bash -c "! grep -qF 'go-notify:v' '$CASE_DIR/outputs.json'"
+check "latest tag" bash -c "grep -qF 'chalupa-tech/go-notify:latest' '$CASE_DIR/outputs.json'"
+check "no version check" lacks curl "manifests"
+
+# 15d. Docker-valid names and versions that are not X.Y.Z still build.
+new_infra build-loose-inputs v0.6.0
+ctx go__notify "$VALUES" 0.7
+run_job "$WF_BUILD" build-push
+check "exit 0" rc_is 0
+check "v-tag" bash -c "grep -qF 'chalupa-tech/go__notify:v0.7' '$CASE_DIR/outputs.json'"
+
 # ---------------------------------------------------------------------------
 # Problem 3: two workflows build the same version.
 # ---------------------------------------------------------------------------
@@ -360,8 +463,30 @@ ctx go-notify "$VALUES" ""
 run_job "$WF" release
 check "exit 0" rc_is 0
 check "tag pushed" origin_has_tag v0.14.0
-check "tag push carries the job token" has git "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 | tr -d '\n')"
-check "the stored PAT header is not sent" lacks git "stored-header: $PAT_HEADER"
+JOB_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 | tr -d '\n')"
+check "the push sends the job token and nothing else" has git "sent-headers: $JOB_HEADER|"
+check "the job token is scoped to github.com" has git "github-header: $JOB_HEADER"
+check "the PAT header is not sent" lacks git "$PAT_HEADER"
+check "Create Release will run" bash -c "grep -qF '\"exists\": \"false\"' '$CASE_DIR/outputs.json'"
+
+# 16b. Rerun after an attempt that pushed the tag and stopped before the
+# GitHub release: resume (release, build, deploy) without pushing the tag again.
+new_service release-resume
+git tag -a v0.14.0 -m v0.14.0; git push -q origin refs/tags/v0.14.0
+ctx go-notify "$VALUES" ""
+GH_RELEASE_MISSING=1 run_job "$WF" release
+check "exit 0" rc_is 0
+check "resumes" bash -c "grep -qF '\"tagged\": \"true\"' '$CASE_DIR/outputs.json' && grep -qF '\"exists\": \"false\"' '$CASE_DIR/outputs.json'"
+check "no second tag push" lacks git "push:"
+
+# 16c. The tag and its release exist: nothing to do.
+new_service release-done
+git tag -a v0.14.0 -m v0.14.0; git push -q origin refs/tags/v0.14.0
+ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 0" rc_is 0
+check "no release" bash -c "grep -qF '\"exists\": \"true\"' '$CASE_DIR/outputs.json'"
+check "no tag push" lacks git "push:"
 
 # 17. The registry tag points at an image this run did not build (a second
 # build replaced it): stop before the PR.
@@ -434,7 +559,10 @@ GH_EXISTING_PR=https://github.com/o/r/pull/7 run_job "$WF" deploy
 check "exit 0" rc_is 0
 check "looks for the branch's open PR into main only" has gh "gh pr list --head ci/go-notify-v0.7.0 --base main --state open"
 check "no second PR" lacks gh "gh pr create"
+check "rewrites its body for this image" has gh "gh pr edit https://github.com/o/r/pull/7 --body"
 check "merges the existing PR" has gh "gh pr merge https://github.com/o/r/pull/7 --squash --auto"
+check "only at the pushed head" has gh "--match-head-commit $(git --git-dir="$CASE_DIR/origin.git" rev-parse ci/go-notify-v0.7.0)"
+check "skips fork PRs" has gh "isCrossRepository"
 
 # 24. Both at once, and the existing PR is already clean.
 new_infra deploy-rerun-clean v0.6.0

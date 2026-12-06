@@ -3,9 +3,16 @@
 
 Each `run:` step runs in order with `bash -e` in the current directory.
 `${{ ... }}` in `run:`, `env:` and `if:` is expanded first, by text
-substitution, exactly as GitHub does it: a value that reaches `run:` this way
-becomes shell source. Steps with `uses:` are skipped (the caller sets up what
-they would have), and so are steps named with --skip.
+substitution, as GitHub does it: a value that reaches `run:` this way becomes
+shell source. Steps with `uses:` are skipped (the caller sets up what they
+would have), and so are steps named with --skip.
+
+Only a subset of the expression language is supported, and anything outside it
+is a harness error: context paths (inputs, secrets, needs, github, steps),
+'single-quoted' strings, true/false/null, ==, !=, &&, ||, !, parentheses and
+success(). String comparison ignores case, as GitHub's does. A `}}` inside a
+quoted string is not supported. The job's own `if:`, its outputs and
+reusable-workflow outputs are not evaluated; the test checks those statically.
 
 Usage:
   workflow-job.py WORKFLOW JOB CONTEXT_JSON [--skip NAME]...
@@ -16,7 +23,8 @@ the job runs, from each step's $GITHUB_OUTPUT.
 
 Prints each step's output, writes step outputs to $JOB_OUTPUTS (JSON) when
 set, appends the job summary to $GITHUB_STEP_SUMMARY when set, and exits 1
-when a step fails (the steps after it do not run, as on GitHub).
+when a step fails (the steps after it do not run, as on GitHub). A harness
+error (an unknown context, an unsupported expression) exits 2.
 """
 import json
 import os
@@ -26,6 +34,27 @@ import sys
 import tempfile
 
 import yaml
+
+
+def harness_error(msg):
+    print(f"workflow-job: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+class CIStr(str):
+    """A string that compares case-insensitively, as GitHub expressions do."""
+
+    def __eq__(self, other):
+        return isinstance(other, str) and self.lower() == other.lower()
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    __hash__ = str.__hash__
+
+
+def ci(value):
+    return CIStr(value) if isinstance(value, str) else value
 
 TOKEN = re.compile(r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
@@ -46,17 +75,17 @@ class Ctx:
         if root == "null" and not rest:
             return None
         if root not in self.contexts:
-            raise SystemExit(f"workflow-job: unknown context {path!r}")
+            harness_error(f"unknown context {path!r}")
         value = self.contexts[root]
         for i, key in enumerate(rest):
             if not isinstance(value, dict):
-                raise SystemExit(f"workflow-job: {path!r} is not an object")
+                harness_error(f"{path!r} is not an object")
             if key not in value:
                 # GitHub yields '' for a missing step output; a missing
                 # input, secret or need is a test setup error.
                 if root == "steps":
                     return ""
-                raise SystemExit(f"workflow-job: {path!r} is not set in the test context")
+                harness_error(f"{path!r} is not set in the test context")
             value = value[key]
         return value
 
@@ -67,19 +96,19 @@ class Ctx:
             if not m or m.end() == pos:
                 if expr[pos:].strip() == "":
                     break
-                raise SystemExit(f"workflow-job: cannot parse expression {expr!r}")
+                harness_error(f"cannot parse expression {expr!r}")
             pos = m.end()
             if m["str"]:
-                out.append(repr(m["str"][1:-1].replace("''", "'")))
+                out.append(f"CIStr({m['str'][1:-1].replace(chr(39) * 2, chr(39))!r})")
             elif m["op"]:
                 out.append({"&&": " and ", "||": " or ", "!": " not "}.get(m["op"], m["op"]))
             elif m["call"]:
                 if m["call"] != "success":
-                    raise SystemExit(f"workflow-job: unsupported function {m['call']}()")
+                    harness_error(f"unsupported function {m['call']}()")
                 out.append("True")
             else:
-                out.append(repr(self.lookup(m["ref"])))
-        return eval("".join(out), {"__builtins__": {}})
+                out.append(f"ci({self.lookup(m['ref'])!r})")
+        return eval("".join(out), {"__builtins__": {}, "CIStr": CIStr, "ci": ci})
 
     def render(self, text):
         def sub(m):

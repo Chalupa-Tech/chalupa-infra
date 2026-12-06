@@ -51,7 +51,7 @@ jobs:
           VALUES_PATH: ${{ inputs.values_path }}
         run: |
           set -euo pipefail
-          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]]; then
             echo "::error::image_name '$IMAGE_NAME' is not a registry repository name (lowercase letters, digits, '.', '_', '-')."
             exit 1
           fi
@@ -326,12 +326,37 @@ jobs:
         if: steps.detect_version.outputs.skip == 'false'
         env:
           VERSION: ${{ steps.detect_version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           if [[ -z "$VERSION" ]]; then
             echo "::error::Version is empty — cannot check tag."
             exit 1
           fi
-          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null 2>&1; then
+          # A tag on this commit with no GitHub release is an earlier attempt
+          # of this run that stopped after pushing the tag. Its push started
+          # no build (see Create Tag), so resume: release, build and deploy.
+          # Create Release is this job's last step, so a release means the
+          # job finished and the build-push job owns the rest.
+          RESUME=false
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null 2>&1 \
+             && [[ "$(git rev-parse "v$VERSION^{commit}")" == "$(git rev-parse HEAD)" ]]; then
+            if OUT=$(gh api "repos/$REPO/releases/tags/v$VERSION" 2>&1); then
+              :
+            elif [[ "$OUT" == *"HTTP 404"* ]]; then
+              RESUME=true
+            else
+              echo "$OUT" >&2
+              echo "::error::Could not read the GitHub release for v$VERSION."
+              exit 1
+            fi
+          fi
+          if [[ "$RESUME" == "true" ]]; then
+            echo "::notice title=Resuming release::v$VERSION is tagged on this commit but has no GitHub release; resuming."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          elif git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null 2>&1; then
             echo "Tag v$VERSION already exists."
             echo "::notice title=No release::v$VERSION is already tagged; nothing to release."
             echo "### No release cut" >> "$GITHUB_STEP_SUMMARY"
@@ -350,7 +375,9 @@ jobs:
       # push the same <image>:v<version> a second time. A tag a person pushes
       # still starts build-push.yml, the manual recovery path.
       - name: Create Tag
-        if: steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false'
+        if: >-
+          steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false'
+          && steps.check_tag.outputs.tagged != 'true'
         env:
           VERSION: ${{ steps.detect_version.outputs.version }}
           JOB_TOKEN: ${{ github.token }}
@@ -418,7 +445,7 @@ jobs:
           set -euo pipefail
           # Checked again here: a rerun of this job alone skips the release
           # job's check, and nothing below may run on an unchecked value.
-          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]]; then
             echo "::error::image_name '$IMAGE_NAME' is not a registry repository name."
             exit 1
           fi
@@ -430,44 +457,64 @@ jobs:
             echo "::error::Release version '$VERSION' is not vX.Y.Z."
             exit 1
           fi
-          NEW=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+          NEW="$VERSION"
           if [[ ! -f "$VALUES_PATH" ]]; then
             echo "::error::$VALUES_PATH does not exist on chalupa-infra main."
             exit 1
           fi
-          # The tag update below rewrites every two-space 'tag:' line; one
-          # chart image means exactly one such line.
+          # The chart must run the image this release built.
+          CHART_IMAGE="$(yq -r '.image.registry // ""' "$VALUES_PATH")/$(yq -r '.image.repository // ""' "$VALUES_PATH")"
+          if [[ "$CHART_IMAGE" != "gitea.tailbecff0.ts.net/chalupa-tech/$IMAGE_NAME" ]]; then
+            echo "::error::$VALUES_PATH runs image '$CHART_IMAGE', not gitea.tailbecff0.ts.net/chalupa-tech/$IMAGE_NAME."
+            exit 1
+          fi
+          # The tag update below rewrites the one two-space 'tag:' line; it
+          # then checks that the line was .image.tag.
           LINES=$(grep -cE '^  tag:' "$VALUES_PATH" || true)
           if [[ "$LINES" != 1 ]]; then
             echo "::error::$VALUES_PATH has $LINES two-space 'tag:' lines; the deploy step rewrites exactly one."
             exit 1
           fi
-          CURRENT=$(sed -nE 's/^  tag:[[:space:]]*["'\'']?([^"'\''#[:space:]]*).*/\1/p' "$VALUES_PATH")
+          CURRENT=$(yq -r '.image.tag // ""' "$VALUES_PATH")
           echo "chalupa-infra main runs $IMAGE_NAME $CURRENT; this release is $VERSION."
-          if [[ "$CURRENT" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            CUR=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
-            CMP=0
-            for i in 0 1 2; do
-              if (( 10#${CUR[i]} > 10#${NEW[i]} )); then CMP=1; break; fi
-              if (( 10#${CUR[i]} < 10#${NEW[i]} )); then CMP=-1; break; fi
-            done
-            if (( CMP >= 0 )); then
-              if (( CMP == 0 )); then
-                REASON="chalupa-infra main already runs $IMAGE_NAME $VERSION."
-              else
-                REASON="chalupa-infra main runs $IMAGE_NAME $CURRENT, newer than $VERSION; this release is superseded."
-              fi
-              echo "::notice title=No deploy::$REASON"
-              {
-                echo "### No deploy"
-                echo ""
-                echo "$REASON"
-              } >> "$GITHUB_STEP_SUMMARY"
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
+          # A tag that is not vX.Y.Z has no order against this release: a
+          # person set it, and a person decides what replaces it.
+          if [[ ! "$CURRENT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$VALUES_PATH sets image.tag '$CURRENT', not vX.Y.Z, so this job cannot tell whether $VERSION is newer. Set it by hand."
+            exit 1
+          fi
+          # Compare component by component as decimal strings (no integer
+          # overflow): fewer digits is smaller, then character order.
+          cmp_num() {
+            local a="${1#"${1%%[!0]*}"}" b="${2#"${2%%[!0]*}"}"
+            a="${a:-0}"; b="${b:-0}"
+            if (( ${#a} != ${#b} )); then (( ${#a} > ${#b} )) && echo 1 || echo -1
+            elif [[ "$a" > "$b" ]]; then echo 1
+            elif [[ "$a" < "$b" ]]; then echo -1
+            else echo 0; fi
+          }
+          IFS=. read -r C1 C2 C3 <<< "${CURRENT#v}"
+          IFS=. read -r N1 N2 N3 <<< "${NEW#v}"
+          CMP=0
+          for pair in "$C1 $N1" "$C2 $N2" "$C3 $N3"; do
+            # shellcheck disable=SC2086
+            CMP=$(cmp_num $pair)
+            [[ "$CMP" != 0 ]] && break
+          done
+          if [[ "$CMP" != -1 ]]; then
+            if [[ "$CMP" == 0 ]]; then
+              REASON="chalupa-infra main already runs $IMAGE_NAME $VERSION."
+            else
+              REASON="chalupa-infra main runs $IMAGE_NAME $CURRENT, newer than $VERSION; this release is superseded."
             fi
-          else
-            echo "::warning title=Unversioned tag replaced::$VALUES_PATH holds '$CURRENT', not vX.Y.Z; replacing it with $VERSION."
+            echo "::notice title=No deploy::$REASON"
+            {
+              echo "### No deploy"
+              echo ""
+              echo "$REASON"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
@@ -526,6 +573,10 @@ jobs:
         run: |
           set -euo pipefail
           sed -i "s|^  tag:.*|  tag: ${VERSION}|" "$VALUES_PATH"
+          if [[ "$(yq -r '.image.tag' "$VALUES_PATH")" != "$VERSION" ]]; then
+            echo "::error::The two-space 'tag:' line in $VALUES_PATH is not .image.tag."
+            exit 1
+          fi
           echo "Updated $VALUES_PATH to tag: $VERSION"
           cat "$VALUES_PATH"
 
@@ -544,14 +595,19 @@ jobs:
           git commit -m "deploy: ${IMAGE_NAME} ${VERSION}"
           # Force: a rerun after a failed earlier attempt finds the branch.
           git push --force origin "HEAD:refs/heads/$BRANCH"
+          HEAD_SHA=$(git rev-parse HEAD)
 
-          # Likewise reuse the PR an earlier attempt left open. Only one that
-          # targets main: gh pr merge merges into the PR's own base.
-          PR_URL=$(gh pr list --head "$BRANCH" --base main --state open --json url --jq '.[0].url // empty')
-          if [[ -z "$PR_URL" ]]; then
-            BODY="Automated image tag bump from [${SOURCE_REPO} ${VERSION}](https://github.com/${SOURCE_REPO}/releases/tag/${VERSION}).
+          BODY="Automated image tag bump from [${SOURCE_REPO} ${VERSION}](https://github.com/${SOURCE_REPO}/releases/tag/${VERSION}).
 
           Image \`gitea.tailbecff0.ts.net/chalupa-tech/${IMAGE_NAME}:${VERSION}\` is \`${DIGEST}\`, the image the release run built, checked in the registry before this PR."
+          # Likewise reuse the PR an earlier attempt left open: one from this
+          # repository (not a fork) into main, since gh pr merge merges into
+          # the PR's own base. Its body is rewritten for this attempt's image.
+          PR_URL=$(gh pr list --head "$BRANCH" --base main --state open --json url,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | .[0].url // empty')
+          if [[ -n "$PR_URL" ]]; then
+            gh pr edit "$PR_URL" --body "$BODY"
+          else
             PR_URL=$(gh pr create \
               --title "deploy: ${IMAGE_NAME} ${VERSION}" \
               --body "$BODY" \
@@ -562,10 +618,11 @@ jobs:
 
           # GitHub refuses --auto when nothing is pending (the PR is already
           # clean). Merge directly then; any other refusal fails the job.
-          if ! MERGE_OUT=$(gh pr merge "$PR_URL" --squash --auto 2>&1); then
+          # Either merge only the commit this job pushed.
+          if ! MERGE_OUT=$(gh pr merge "$PR_URL" --squash --auto --match-head-commit "$HEAD_SHA" 2>&1); then
             if [[ "$MERGE_OUT" == *"clean status"* ]]; then
               echo "PR is already clean; merging directly."
-              gh pr merge "$PR_URL" --squash --delete-branch
+              gh pr merge "$PR_URL" --squash --delete-branch --match-head-commit "$HEAD_SHA"
             else
               echo "$MERGE_OUT" >&2
               exit 1

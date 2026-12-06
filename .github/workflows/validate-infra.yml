@@ -13,6 +13,7 @@ on:
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
+      - 'scripts/ci-tests/**'
   pull_request:
     branches: [main]
     paths:
@@ -25,6 +26,7 @@ on:
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
+      - 'scripts/ci-tests/**'
 
 jobs:
   changes:
@@ -58,6 +60,7 @@ jobs:
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
               - 'scripts/ci-tests/workflow-job.py'
+              - '.github/workflows/validate-infra.yml'
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
