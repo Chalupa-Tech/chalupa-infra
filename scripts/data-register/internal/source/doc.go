@@ -60,6 +60,17 @@ func (d *Doc) Problems() []Problem {
 	return []Problem{{Read: d.s.read, Kind: Shape}}
 }
 
+func (d *Doc) count() int {
+	if d == nil {
+		return 0
+	}
+	return len(d.s.problems)
+}
+
+// OK reports that no accessor has found a fault in this response yet: a
+// count or list built from it is whole only if it is still OK afterwards.
+func (d *Doc) OK() bool { return d != nil && len(d.s.problems) == 0 }
+
 // Detail lists each field problem, for the local log.
 func (d *Doc) Detail() []string {
 	var out []string
@@ -215,6 +226,11 @@ func (d *Doc) OptStr(path string) (string, bool) {
 // StrMap is an object of strings at path; absent is empty.
 func (d *Doc) StrMap(path string) (map[string]string, bool) {
 	v, full, ok := d.opt(path)
+	// The map's entries are data, not fields: removing one is another
+	// valid answer, which the fault test must not treat as a fault.
+	if _, seen := d.s.access[full+".*"]; !seen {
+		d.s.access[full+".*"] = false
+	}
 	out := map[string]string{}
 	if !ok {
 		return out, true
@@ -374,18 +390,16 @@ func (d *Doc) timeOf(path, s string) value.Value {
 func (d *Doc) Word(path, set string) value.Value {
 	s, ok := d.Str(path)
 	if !ok {
-		return value.Unread(value.Word, value.Missing)
+		return value.UnreadWord(set, value.Missing)
 	}
-	v := value.W(set, s)
-	v.Set = set
-	return v
+	return value.W(set, s)
 }
 
 // OptWord is Word with absence meaning the word given.
 func (d *Doc) OptWord(path, set, absent string) value.Value {
 	s, ok := d.OptStr(path)
 	if !ok {
-		return value.Unread(value.Word, value.Missing)
+		return value.UnreadWord(set, value.Missing)
 	}
 	if !d.Has(path) {
 		s = absent
@@ -397,7 +411,7 @@ func (d *Doc) OptWord(path, set, absent string) value.Value {
 func (d *Doc) Name(n value.Names, k value.NameKind, path, scope string) value.Value {
 	s, ok := d.Str(path)
 	if !ok {
-		return value.Value{State: value.NotRead, Kind: value.Name, Set: string(k), Why: value.Missing}
+		return value.UnreadName(k, value.Missing)
 	}
 	return n.N(k, s, scope)
 }
@@ -406,10 +420,25 @@ func (d *Doc) Name(n value.Names, k value.NameKind, path, scope string) value.Va
 func (d *Doc) SelfName(n value.Names, k value.NameKind, scope string) value.Value {
 	s, ok := d.strSelf()
 	if !ok {
-		return value.Value{State: value.NotRead, Kind: value.Name, Set: string(k), Why: value.Missing}
+		return value.UnreadName(k, value.Missing)
 	}
 	return n.N(k, s, scope)
 }
+
+// SelfWord is this element as a word of set (an array of words); a word
+// outside the set is a fault in the read.
+func (d *Doc) SelfWord(set string) (string, bool) {
+	s, ok := d.strSelf()
+	if ok && !value.InSet(set, s) {
+		d.fail(d.path, "not a word of "+set)
+		return "", false
+	}
+	return s, ok
+}
+
+// Fail records a fault a recipe found in this response that no accessor
+// can see (a value that contradicts another).
+func (d *Doc) Fail(path, what string) { d.fail(join(d.path, path), what) }
 
 // Quantity is a Kubernetes quantity string at path as bytes (required).
 func (d *Doc) Quantity(path string) value.Value {

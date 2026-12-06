@@ -18,8 +18,11 @@ type inventory struct {
 	workloads map[string]bool        // namespace/container of running or pending pods
 	owners    map[string]string      // namespace/claim -> owner Kind/name
 	volumes   bool                   // the volume list was read
-	nodes     bool
-	catalog   bool
+	// volProblems are the problems of every read the volume table was
+	// built from; each dataset measured from a volume carries them.
+	volProblems []source.Problem
+	nodes       bool
+	catalog     bool
 }
 
 type compression struct {
@@ -125,9 +128,8 @@ func (c *Collector) stream(name string, copies []jszCopy) snapshot.Stream {
 		Messages:  count("state.messages", value.Count),
 		Bytes:     count("state.bytes", value.Bytes),
 		FirstTime: s.Time("state.first_ts"),
-		Leader:    value.Unread(value.Name, value.Follower),
+		Leader:    value.UnreadName(value.NServer, value.Follower),
 	}
-	st.Leader.Set = string(value.NServer)
 	var subs []value.Value
 	for _, x := range s.OptItems("config.subjects") {
 		subs = append(subs, x.SelfName(c.names, value.NSubject, name))
@@ -285,9 +287,13 @@ select j.job_id as id, j.proc_schema as schema, j.proc_name as proc,
        to_char(s.last_successful_finish at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as last_success,
        s.last_run_status as last_status, coalesce(s.total_failures, 0) as failures,
        case when j.proc_schema = '_timescaledb_functions' then
-         (select jsonb_object_agg(k, extract(epoch from (j.config ->> k)::interval))
-            from unnest(array['drop_after', 'compress_after', 'compress_created_before', 'start_offset', 'end_offset', 'max_runtime']) k
-           where jsonb_typeof(j.config -> k) = 'string' and pg_input_is_valid(j.config ->> k, 'interval')) end as settings
+         coalesce((select jsonb_object_agg(k, extract(epoch from (j.config ->> k)::interval))
+            from unnest(array['drop_after', 'drop_created_before', 'compress_after', 'compress_created_before', 'start_offset', 'end_offset', 'max_runtime']) k
+           where jsonb_typeof(j.config -> k) = 'string' and pg_input_is_valid(j.config ->> k, 'interval')), '{}'::jsonb) end as settings,
+       case when j.proc_schema = '_timescaledb_functions' then
+         coalesce((select jsonb_agg(k order by k)
+            from unnest(array['drop_after', 'drop_created_before', 'compress_after', 'compress_created_before', 'start_offset', 'end_offset', 'max_runtime']) k
+           where j.config ? k), '[]'::jsonb) end as setting_keys
 from timescaledb_information.jobs j left join timescaledb_information.job_stats s using (job_id)
 order by 1`)
 	if p != nil {
@@ -373,13 +379,13 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 	if ht, _ := r.OptStr("hypertable"); ht != "" {
 		j.Hypertable = c.names.N(value.NRelation, ht, "")
 	} else {
-		j.Hypertable = value.Value{State: value.NotApplicable, Kind: value.Name, Set: string(value.NRelation)}
+		j.Hypertable = value.NAName(value.NRelation)
 	}
 	j.LastSuccess = r.OptTime("last_success")
 	if st, _ := r.OptStr("last_status"); st != "" {
 		j.LastStatus = value.W("job.status", st)
 	} else {
-		j.LastStatus = value.Value{State: value.NotApplicable, Kind: value.Word, Set: "job.status"}
+		j.LastStatus = value.NAWord("job.status")
 	}
 	scheduled, _ := r.Bool("scheduled")
 	never, _ := r.Bool("never")
@@ -389,17 +395,43 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 	case never:
 		j.Paused = value.W("job.paused", "next start infinity")
 	default:
-		j.Paused = value.Value{State: value.NotApplicable, Kind: value.Word, Set: "job.paused"}
+		j.Paused = value.NAWord("job.paused")
 	}
-	if r.Has("settings") && schema == "_timescaledb_functions" {
-		set := r.At("settings")
-		for _, k := range value.Words["job.setting"] {
-			if set.Has(k) {
-				j.Settings[k] = set.Num(k, value.Seconds)
-			}
+	if pol == "other" {
+		return j
+	}
+	// A policy's config names its settings; one that is not an interval
+	// (an integer time column's, or a null start_offset: unbounded) is not
+	// applicable, and a policy without the setting that defines it is a
+	// fault in the read, not a policy without one.
+	set := r.At("settings")
+	present := map[string]bool{}
+	for _, x := range r.Items("setting_keys") {
+		k, ok := x.SelfWord("job.setting")
+		if !ok {
+			continue
+		}
+		present[k] = true
+		if set.Has(k) {
+			j.Settings[k] = set.Num(k, value.Seconds)
+		} else {
+			j.Settings[k] = value.NA(value.Seconds, "")
+		}
+	}
+	for _, need := range policySettings[pol] {
+		if !present[need[0]] && (len(need) == 1 || !present[need[1]]) {
+			r.Fail("setting_keys", "the policy's defining setting is missing")
 		}
 	}
 	return j
+}
+
+// policySettings is what each TimescaleDB policy's config must name: one of
+// each group.
+var policySettings = map[string][][]string{
+	"retention":   {{"drop_after", "drop_created_before"}},
+	"compression": {{"compress_after", "compress_created_before"}},
+	"refresh":     {{"start_offset"}, {"end_offset"}},
 }
 
 // ---- pods, volumes, nodes
@@ -459,12 +491,14 @@ type lhVol struct {
 // the volume's active engine has it in mode RW; WO is rebuilding (the
 // engine's replicaModeMap is the field that qualifies a replica, not the
 // Replica object's running state).
-func (c *Collector) longhorn() map[string]lhVol {
+// longhorn is each Longhorn volume by namespace/PVC, and the volume list
+// (nil when it was not read).
+func (c *Collector) longhorn() (map[string]lhVol, *source.Doc) {
 	out := map[string]lhVol{}
 	vols, p := c.src.Kube("kube:longhorn-volumes", "longhorn-system", "volumes.longhorn.io", "")
 	if p != nil {
 		c.warn(*p)
-		return out
+		return out, nil
 	}
 	engines, ep := c.src.Kube("kube:longhorn-engines", "longhorn-system", "engines.longhorn.io", "")
 	modes := map[string][]map[string]string{} // volume -> active engines' mode maps
@@ -518,7 +552,7 @@ func (c *Collector) longhorn() map[string]lhVol {
 		}
 		out[key] = lv
 	}
-	return out
+	return out, vols
 }
 
 func (c *Collector) warn(p source.Problem) {
@@ -533,7 +567,8 @@ func (c *Collector) warn(p source.Problem) {
 func (c *Collector) readVolumes() {
 	mark := c.src.Mark()
 	defer func() {
-		for _, p := range c.src.ProblemsSince(mark) {
+		c.inv.volProblems = c.src.ProblemsSince(mark)
+		for _, p := range c.inv.volProblems {
 			c.warn(p)
 		}
 	}()
@@ -542,8 +577,7 @@ func (c *Collector) readVolumes() {
 		c.s.VolumesNotRead = true
 		return
 	}
-	lh := c.longhorn()
-	key := func(s source.Sample) string { return s.Labels["namespace"] + "/" + s.Labels["persistentvolumeclaim"] }
+	lh, lhList := c.longhorn()
 	used := func(offset string) map[string]value.Value {
 		out := map[string]value.Value{}
 		v, p := c.src.PromQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), c.Cfg.VMBase,
@@ -551,8 +585,8 @@ func (c *Collector) readVolumes() {
 		if p != nil {
 			return nil
 		}
-		for _, s := range v.Samples {
-			out[key(s)] = value.Of(value.Bytes, s.V)
+		for k, x := range v.Keyed("namespace", "persistentvolumeclaim") {
+			out[k] = value.Of(value.Bytes, x)
 		}
 		return out
 	}
@@ -575,15 +609,15 @@ func (c *Collector) readVolumes() {
 		if o, ok := c.inv.owners[k]; ok {
 			v.Owner = c.names.N(value.NOwner, o, "")
 		} else {
-			v.Owner = value.Value{State: value.NotApplicable, Kind: value.Name, Set: string(value.NOwner)}
+			v.Owner = value.NAName(value.NOwner)
 		}
 		sc, _ := it.OptStr("spec.storageClassName")
 		if sc != "" {
 			v.StorageClass = c.names.N(value.NStorageClass, sc, "")
 		} else {
-			v.StorageClass = value.Value{State: value.NotApplicable, Kind: value.Name, Set: string(value.NStorageClass)}
+			v.StorageClass = value.NAName(value.NStorageClass)
 		}
-		if it.Has("status.capacity.storage") {
+		if ph, _ := it.Str("status.phase"); ph == "Bound" || it.Has("status.capacity.storage") {
 			v.Capacity = it.Quantity("status.capacity.storage")
 		} else {
 			v.Capacity = value.NA(value.Bytes, value.Empty) // a claim not yet bound has none
@@ -607,10 +641,20 @@ func (c *Collector) readVolumes() {
 			v.DaysToFull = value.Div(value.Days, value.Minus(value.Bytes, v.Capacity, v.Used), value.Scale(value.BytesDay, v.Growth7d, 1.0/7))
 		}
 		v.LonghornBytes, v.Replicas, v.Healthy, v.Rebuilding = value.NA(value.Bytes, ""), value.NA(value.Count, ""), value.NA(value.Count, ""), value.NA(value.Count, "")
-		v.Robustness = value.Value{State: value.NotApplicable, Kind: value.Word, Set: "longhorn.robustness"}
-		v.State = value.Value{State: value.NotApplicable, Kind: value.Word, Set: "longhorn.state"}
+		v.Robustness = value.NAWord("longhorn.robustness")
+		v.State = value.NAWord("longhorn.state")
 		if l, ok := lh[k]; ok {
 			v.LonghornBytes, v.Replicas, v.Healthy, v.Rebuilding, v.Robustness, v.State = l.actual, l.replicas, l.healthy, l.rebuilding, l.robustness, l.state
+		} else if strings.HasPrefix(sc, "longhorn") {
+			// A Longhorn claim has a Longhorn volume: none found is a fault in
+			// what was read, never a volume without replicas.
+			why := value.ReadFailed
+			if lhList != nil {
+				why = value.Missing
+				lhList.Fail("items", "no Longhorn volume for a Longhorn claim")
+			}
+			v.LonghornBytes, v.Replicas, v.Healthy, v.Rebuilding = value.Unread(value.Bytes, why), value.Unread(value.Count, why), value.Unread(value.Count, why), value.Unread(value.Count, why)
+			v.Robustness, v.State = value.UnreadWord("longhorn.robustness", why), value.UnreadWord("longhorn.state", why)
 		}
 		c.s.Volumes = append(c.s.Volumes, v)
 	}
@@ -641,8 +685,8 @@ func (c *Collector) readNodes() {
 			return nil
 		}
 		out := map[string]value.Value{}
-		for _, s := range v.Samples {
-			out[key(s.Labels[label])] = value.Of(value.Bytes, s.V)
+		for k, x := range v.Keyed(label) {
+			out[key(k)] = value.Of(value.Bytes, x)
 		}
 		return out
 	}
@@ -662,20 +706,21 @@ func (c *Collector) readNodes() {
 	}
 	for _, n := range nodes.Items("items") {
 		name, _ := n.Str("metadata.name")
-		nd := snapshot.Node{Name: c.names.N(value.NNode, name, ""), Ready: value.Unread(value.Word, value.Missing)}
-		nd.Ready.Set = "node.ready"
+		nd := snapshot.Node{Name: c.names.N(value.NNode, name, ""), Ready: value.UnreadWord("node.ready", value.Missing)}
 		for _, cd := range n.Items("status.conditions") {
 			if t, _ := cd.Str("type"); t == "Ready" {
 				nd.Ready = cd.Word("status", "node.ready")
 			}
 		}
-		imgs := n.OptItems("status.images")
+		imgs, imagesRead := n.Items("status.images"), n.Has("status.images")
 		var sizes []value.Value
 		for _, im := range imgs {
 			sizes = append(sizes, im.Num("sizeBytes", value.Bytes))
 		}
 		nd.ImageCount, nd.ImageBytes = value.Of(value.Count, float64(len(imgs))), value.Sum(value.Bytes, sizes...)
-		if len(imgs) == 0 {
+		if !imagesRead {
+			nd.ImageCount, nd.ImageBytes = value.Unread(value.Count, value.Missing), value.Unread(value.Bytes, value.Missing)
+		} else if len(imgs) == 0 {
 			nd.ImageBytes = value.Of(value.Bytes, 0)
 		}
 		ip := ""

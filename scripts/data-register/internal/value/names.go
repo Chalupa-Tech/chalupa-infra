@@ -19,7 +19,7 @@ var Words = map[string][]string{
 	"node.ready":          {"True", "False", "Unknown"},
 	"job.status":          {"Success", "Failed", "Started", "Scheduled"},
 	"job.policy":          {"retention", "compression", "refresh", "other"},
-	"job.setting":         {"drop_after", "compress_after", "compress_created_before", "start_offset", "end_offset", "max_runtime"},
+	"job.setting":         {"drop_after", "drop_created_before", "compress_after", "compress_created_before", "start_offset", "end_offset", "max_runtime"},
 	"job.paused":          {"not scheduled", "next start infinity"},
 	// CNPG Backup phases (api/v1 backup_types.go).
 	"backup.phase":      {"pending", "started", "running", "finalizing", "completed", "failed", "walArchivingFailing"},
@@ -55,6 +55,22 @@ func InSet(set, s string) bool {
 	}
 	return false
 }
+
+// UnreadWord is a word of the set that was not read.
+func UnreadWord(set string, why Reason) Value {
+	return Value{State: NotRead, Kind: Word, Set: set, Why: why}
+}
+
+// NAWord is a word of the set with nothing to say.
+func NAWord(set string) Value { return Value{State: NotApplicable, Kind: Word, Set: set} }
+
+// UnreadName is a name of the kind that was not read.
+func UnreadName(k NameKind, why Reason) Value {
+	return Value{State: NotRead, Kind: Name, Set: string(k), Why: why}
+}
+
+// NAName is a name of the kind that does not apply.
+func NAName(k NameKind) Value { return Value{State: NotApplicable, Kind: Name, Set: string(k)} }
 
 // W is the word s of the set, or a withheld word when s is not in it.
 func W(set, s string) Value {

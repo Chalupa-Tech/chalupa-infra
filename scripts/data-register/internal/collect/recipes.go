@@ -310,6 +310,7 @@ func (c *Collector) volumeFacts(d *snapshot.Dataset, v *snapshot.Volume) {
 }
 
 func (c *Collector) pvc(d *snapshot.Dataset, k *contract.Contract) {
+	d.Problems = merge(d.Problems, c.inv.volProblems)
 	if !c.inv.volumes {
 		problem(d, "kube:pvcs", source.Inventory)
 		return
@@ -338,6 +339,7 @@ func (c *Collector) pvc(d *snapshot.Dataset, k *contract.Contract) {
 // storeVolume makes a store's own volume its limit; the dataset's size is
 // the store's own, the fraction used is the volume's.
 func (c *Collector) storeVolume(d *snapshot.Dataset, key string) {
+	d.Problems = merge(d.Problems, c.inv.volProblems)
 	if !c.inv.volumes {
 		problem(d, "kube:pvcs", source.Inventory)
 		return
@@ -364,10 +366,13 @@ func (c *Collector) scalar(read, q string, k value.Kind) value.Value {
 
 func (c *Collector) flag(d *snapshot.Dataset, job string) {
 	v, _ := c.src.PromQL("promql:retention-flag", c.Cfg.VMBase, fmt.Sprintf(`flag{name="retentionPeriod",job=%q}`, job))
-	f := value.Unread(value.Word, value.NoSample)
-	f.Set = "duration-flag"
+	f := value.UnreadWord("duration-flag", value.NoSample)
 	if v != nil && len(v.Samples) == 1 {
-		f = value.W("duration-flag", v.Samples[0].Labels["value"])
+		if s, ok := v.Label(0, "value"); ok {
+			f = value.W("duration-flag", s)
+		} else {
+			f = value.UnreadWord("duration-flag", value.Missing)
+		}
 	} else if v != nil && len(v.Samples) > 1 {
 		problem(d, "promql:retention-flag", source.Ambiguous)
 	}
@@ -427,6 +432,11 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	if p != nil {
 		return
 	}
+	if len(lines) == 0 && d.RowsPerDay.Known() && d.RowsPerDay.F() > 0 {
+		// the store took rows today, so a day with no workload is a bad answer
+		problem(d, "logsql:top-workloads", source.Empty)
+		return
+	}
 	var other []value.Value
 	for _, l := range lines {
 		ns, _ := l.Str("namespace")
@@ -477,8 +487,7 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 		d.RowsPerDay = value.Unread(value.PerDay, value.Missing)
 	}
 	d.Facts = append(d.Facts, value.F("store.dropped-start", "rows", fs.Sum("vt_rows_dropped_total", nil, value.Count)))
-	ret := value.Unread(value.Word, value.NotExposed)
-	ret.Set = "duration-flag"
+	ret := value.UnreadWord("duration-flag", value.NotExposed)
 	if s, ok := fs.Label("flag", map[string]string{"name": "retentionPeriod"}, "value"); ok {
 		ret = value.W("duration-flag", s)
 	}
@@ -526,6 +535,11 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 			}
 		}
 		d.Rows = value.Of(value.Count, float64(n))
+		if !bs.OK() {
+			// a Backup that could not be read may be any phase
+			d.Rows, phases, other = value.Unread(value.Count, value.Partial), nil, 0
+			completed = append(completed, value.Unread(value.Time, value.Partial))
+		}
 		for _, ph := range value.Words["backup.phase"] {
 			if phases[ph] > 0 {
 				d.Facts = append(d.Facts, value.F("backup.phase", "count", value.Of(value.Count, float64(phases[ph])), "phase", value.W("backup.phase", ph)))
@@ -542,6 +556,7 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 		d.LastSuccess, d.Oldest = value.Unread(value.Time, value.ReadFailed), value.Unread(value.Time, value.ReadFailed)
 		return
 	}
+	cl.At("status") // a Cluster the operator has not reconciled is no answer
 	// The Cluster records the last success even when the Backup object is
 	// gone; the newest completed object counts too.
 	d.LastSuccess = value.Latest(append(completed, cl.OptTime("status.lastSuccessfulBackup"))...)
@@ -555,8 +570,11 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	archiving := value.Unread(value.Flag, value.NotExposed)
 	for _, cd := range cl.OptItems("status.conditions") {
 		if t, _ := cd.Str("type"); t == "ContinuousArchiving" {
-			st, _ := cd.Str("status")
-			archiving = value.Bool(st == "True")
+			if st, ok := cd.Str("status"); ok {
+				archiving = value.Bool(st == "True")
+			} else {
+				archiving = value.Unread(value.Flag, value.Missing)
+			}
 		}
 	}
 	d.Facts = append(d.Facts, value.F("backup.archiving", "working", archiving))
@@ -598,6 +616,7 @@ func (c *Collector) cronJob(d *snapshot.Dataset, k *contract.Contract) {
 	var newest *source.Doc
 	var newestT time.Time
 	for _, j := range jobs.Items("items") {
+		j.Str("metadata.name") // every object has one: without it the list is not of objects
 		owned := false
 		for _, o := range j.OptItems("metadata.ownerReferences") {
 			kind, _ := o.Str("kind")
@@ -610,6 +629,11 @@ func (c *Collector) cronJob(d *snapshot.Dataset, k *contract.Contract) {
 		if t, ok := j.Time("metadata.creationTimestamp").Time(); ok && (newest == nil || t.After(newestT)) {
 			newest, newestT = j, t
 		}
+	}
+	if !jobs.OK() {
+		// a Job that could not be read may be the newest
+		d.Facts = append(d.Facts, value.F("cron.latest", "run", value.UnreadWord("cron.run", value.Partial)))
+		return
 	}
 	run := "none"
 	if newest != nil {
@@ -664,6 +688,9 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 		size, t := f.Quantity("status.size"), f.Time("status.creationTime")
 		all, times = append(all, size), append(times, t)
 		add(byLoc, kind, size, t)
+		if kind != "local" {
+			continue // a node's own retention counts its local copies
+		}
 		if byNode[node] == nil {
 			nodes = append(nodes, node)
 		}
@@ -671,6 +698,11 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	d.Rows, d.Bytes = value.Of(value.Count, float64(ready)), value.Sum(value.Bytes, all...)
 	d.LastSuccess = value.Latest(times...)
+	if !fs.OK() {
+		// a snapshot file that could not be read may be the newest, or ready
+		d.Rows, d.Bytes, d.LastSuccess = value.Unread(value.Count, value.Partial), value.Unread(value.Bytes, value.Partial), value.Unread(value.Time, value.Partial)
+		return
+	}
 	if d.LastSuccess.State == value.NotApplicable {
 		d.Facts = append(d.Facts, value.F("last-success.never"))
 	}

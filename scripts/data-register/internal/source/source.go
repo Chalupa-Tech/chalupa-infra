@@ -87,6 +87,19 @@ func (p Problem) Words() string {
 type Call struct {
 	Read string
 	Args []string
+	docs []*Doc
+}
+
+// Access is every field a recipe read from this call's response: path
+// pattern -> whether some read required it (false: only optional reads).
+func (c Call) Access() map[string]bool {
+	out := map[string]bool{}
+	for _, d := range c.docs {
+		for p, req := range d.s.access {
+			out[p] = out[p] || req
+		}
+	}
+	return out
 }
 
 // Fetcher runs reads and records each call.
@@ -101,12 +114,16 @@ type Fetcher struct {
 }
 
 // tracked is a result whose problems are known only once a recipe has read
-// its fields (a Doc), or a failure.
-type tracked interface{ Problems() []Problem }
+// its fields (a Doc), or a failure. count grows as accessors find faults.
+type tracked interface {
+	Problems() []Problem
+	count() int
+}
 
 type problemList []Problem
 
 func (p problemList) Problems() []Problem { return p }
+func (p problemList) count() int          { return len(p) }
 
 func (f *Fetcher) track(t tracked) { f.tracked = append(f.tracked, t) }
 
@@ -115,16 +132,32 @@ func (f *Fetcher) failed(p *Problem) *Problem {
 	return p
 }
 
-// Mark is a point in the run; ProblemsSince lists every problem of every
-// read made since, including fields a recipe found missing in a response.
-// The collector marks before each dataset, so a dataset's problems are
-// gathered for it, not remembered by each recipe.
-func (f *Fetcher) Mark() int { return len(f.tracked) }
+// Mark is a point in the run.
+type Mark struct {
+	n      int
+	counts []int
+}
 
-func (f *Fetcher) ProblemsSince(m int) []Problem {
+// Mark records the run so far; ProblemsSince lists every problem of every
+// read made since, and of every earlier read in which an accessor found a
+// fault since (an inventory response read again by a recipe). The
+// collector marks before each dataset, so a dataset's problems are gathered
+// for it, not remembered by each recipe.
+func (f *Fetcher) Mark() Mark {
+	m := Mark{n: len(f.tracked), counts: make([]int, len(f.tracked))}
+	for i, t := range f.tracked {
+		m.counts[i] = t.count()
+	}
+	return m
+}
+
+func (f *Fetcher) ProblemsSince(m Mark) []Problem {
 	seen := map[Problem]bool{}
 	var out []Problem
-	for _, t := range f.tracked[m:] {
+	for i, t := range f.tracked {
+		if i < m.n && t.count() == m.counts[i] {
+			continue
+		}
 		for _, p := range t.Problems() {
 			if !seen[p] {
 				seen[p] = true
@@ -181,7 +214,14 @@ func (f *Fetcher) Kube(read, ns, resource, name string) (*Doc, *Problem) {
 	default:
 		args = append([]string{"-n", ns}, args...)
 	}
-	return f.kubeArgs(read, append(args, "-o", "json")...)
+	d, p := f.kubeArgs(read, append(args, "-o", "json")...)
+	if p == nil && name != "" {
+		// A named get answers for that object, or the answer is not one.
+		if n, ok := d.Str("metadata.name"); ok && n != name {
+			d.fail("metadata.name", "another object")
+		}
+	}
+	return d, p
 }
 
 // KubeSelect reads `kubectl get` with a label selector.
@@ -204,6 +244,9 @@ func (f *Fetcher) decode(read string, out []byte) (*Doc, *Problem) {
 		return nil, f.failed(p)
 	}
 	f.track(d)
+	if n := len(f.Calls); n > 0 {
+		f.Calls[n-1].docs = append(f.Calls[n-1].docs, d)
+	}
 	return d, nil
 }
 

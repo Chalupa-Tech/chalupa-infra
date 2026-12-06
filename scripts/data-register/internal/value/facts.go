@@ -98,7 +98,7 @@ var Phrases = map[Key]Phrase{
 	"cron.schedule":       p("schedule {schedule}, last scheduled {last}", "", word("schedule", "cron"), s("last", Time)),
 	"cron.suspended":      p("the CronJob is suspended", ""),
 	"cron.latest":         p("latest run {run}", "", word("run", "cron.run")),
-	"etcd.node":           p("{node}: {count} ready snapshots, {bytes}, newest {newest}", "node", name("node", NNode), s("count", Count), s("bytes", Bytes), s("newest", Time)),
+	"etcd.node":           p("{node}: {count} ready local snapshots, {bytes}, newest {newest}", "node", name("node", NNode), s("count", Count), s("bytes", Bytes), s("newest", Time)),
 	"etcd.location":       p("{location}: {count} ready snapshots, {bytes}", "location", word("location", "snapshot.location"), s("count", Count), s("bytes", Bytes)),
 	"etcd.not-ready":      p("{count} snapshot records not ready to use (failed or unfinished), not counted", "", s("count", Count)),
 	"etcd.unknown-node":   p("{count} ready snapshots on a node not recognised", "", s("count", Count)),

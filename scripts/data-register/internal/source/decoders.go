@@ -2,6 +2,7 @@ package source
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -14,9 +15,10 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
-// Sample is one PromQL result series.
+// Sample is one PromQL result series. Its labels are read through the
+// vector (Keyed, Label), which checks them and records the access.
 type Sample struct {
-	Labels map[string]string
+	labels map[string]string
 	V      float64
 }
 
@@ -26,6 +28,7 @@ type Vector struct {
 	Read    string
 	Samples []Sample
 	extra   []Problem
+	doc     *Doc
 }
 
 func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
@@ -36,7 +39,7 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 	if rt, ok := d.Str("data.resultType"); ok && rt != "vector" {
 		d.fail("data.resultType", "not a vector")
 	}
-	v := &Vector{Read: read}
+	v := &Vector{Read: read, doc: d}
 	for _, r := range d.Items("data.result") {
 		labels, _ := r.StrMap("metric")
 		pair := r.Items("value")
@@ -56,7 +59,7 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			pair[1].fail(pair[1].path, "not a number")
 			continue
 		}
-		v.Samples = append(v.Samples, Sample{Labels: labels, V: x})
+		v.Samples = append(v.Samples, Sample{labels: labels, V: x})
 	}
 	if ps := d.Problems(); len(ps) > 0 {
 		for _, l := range d.Detail() {
@@ -76,12 +79,77 @@ func (d *Doc) strSelf() (string, bool) {
 	return s, isStr
 }
 
-// Problems of a vector: a scalar read that found more than one sample.
+// Problems of a vector: a scalar read that found more than one sample, a
+// sample without a label a recipe keys on.
 func (v *Vector) Problems() []Problem {
 	if v == nil {
 		return nil
 	}
 	return v.extra
+}
+
+func (v *Vector) count() int {
+	if v == nil {
+		return 0
+	}
+	return len(v.extra)
+}
+
+func (v *Vector) bad(k ProblemKind) {
+	p := Problem{Read: v.Read, Kind: k}
+	for _, x := range v.extra {
+		if x == p {
+			return
+		}
+	}
+	v.extra = append(v.extra, p)
+}
+
+// Label is sample i's label; a sample without it is a shape problem.
+func (v *Vector) Label(i int, name string) (string, bool) {
+	if v == nil || i >= len(v.Samples) {
+		return "", false
+	}
+	v.doc.s.access["data.result[].metric."+name] = true
+	s := v.Samples[i].labels[name]
+	if s == "" {
+		v.bad(Shape)
+		return "", false
+	}
+	return s, true
+}
+
+// Keyed is each sample's value keyed by its labels joined with "/". A
+// sample missing one is a shape problem and a repeated key ambiguous; the
+// samples affected are left out, and the read's problems say so.
+func (v *Vector) Keyed(labels ...string) map[string]float64 {
+	out := map[string]float64{}
+	if v == nil {
+		return out
+	}
+	dup := map[string]bool{}
+	for i, s := range v.Samples {
+		parts := make([]string, len(labels))
+		ok := true
+		for j, l := range labels {
+			parts[j], ok = v.Label(i, l)
+			if !ok {
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		k := strings.Join(parts, "/")
+		if _, seen := out[k]; seen || dup[k] {
+			v.bad(Ambiguous)
+			dup[k] = true
+			delete(out, k)
+			continue
+		}
+		out[k] = s.V
+	}
+	return out
 }
 
 // Scalar is the one sample's value as kind k: no sample is not read, more
@@ -100,20 +168,11 @@ func (v *Vector) Scalar(k value.Kind) value.Value {
 	return value.Unread(k, value.Missing)
 }
 
-// By is each sample's value as kind k, keyed by the label; samples with an
-// empty or repeated key make the read ambiguous.
+// By is each sample's value as kind k, keyed by the label (see Keyed).
 func (v *Vector) By(label string, k value.Kind) map[string]value.Value {
 	out := map[string]value.Value{}
-	if v == nil {
-		return out
-	}
-	for _, s := range v.Samples {
-		key := s.Labels[label]
-		if _, dup := out[key]; dup || key == "" {
-			v.extra = append(v.extra, Problem{Read: v.Read, Kind: Ambiguous})
-			continue
-		}
-		out[key] = value.Of(k, s.V)
+	for key, x := range v.Keyed(label) {
+		out[key] = value.Of(k, x)
 	}
 	return out
 }
@@ -131,13 +190,25 @@ func (f *Fetcher) Text(read, path string) (*Families, *Problem) {
 	if p != nil {
 		return nil, p
 	}
-	parser := expfmt.NewTextParser(model.UTF8Validation)
-	fam, err := parser.TextToMetricFamilies(bytes.NewReader(out))
+	fam, err := parseText(out)
 	if err != nil {
 		f.logf("%s: exposition does not parse: %v", read, err)
 		return nil, f.failed(&Problem{Read: read, Kind: NotJSON})
 	}
 	return &Families{Read: read, fam: fam}, nil
+}
+
+// parseText runs the exposition parser, which can panic on malformed
+// input (prometheus/common v0.66.1 on a body of "{}"): a panic is a parse
+// error like any other.
+func parseText(b []byte) (fam map[string]*dto.MetricFamily, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			fam, err = nil, fmt.Errorf("exposition parser panicked: %v", r)
+		}
+	}()
+	parser := expfmt.NewTextParser(model.UTF8Validation)
+	return parser.TextToMetricFamilies(bytes.NewReader(b))
 }
 
 func sampleValue(m *dto.Metric) (float64, bool) {
