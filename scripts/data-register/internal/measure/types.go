@@ -54,6 +54,10 @@ type Stream struct {
 	// StateFrom names the server whose report gave the counts: the leader,
 	// or "a replica (leader not read)".
 	StateFrom string `json:"stateFrom,omitempty"`
+	// ReplicasCurrent of ReplicasTotal servers hold a current copy, from the
+	// leader's cluster report (leader included); nil when not reported.
+	ReplicasCurrent *int `json:"replicasCurrent,omitempty"`
+	ReplicasTotal   *int `json:"replicasTotal,omitempty"`
 }
 
 type Consumer struct {
@@ -63,6 +67,10 @@ type Consumer struct {
 	AckPending int64    `json:"ackPending"`
 	LastActive string   `json:"lastActive,omitempty"`
 	StateFrom  string   `json:"stateFrom,omitempty"`
+	// Durable is true only when the consumer has a durable name; otherwise
+	// it is ephemeral and goes away with its client.
+	Durable bool `json:"durable"`
+	Paused  bool `json:"paused,omitempty"`
 }
 
 type Relation struct {
@@ -90,19 +98,24 @@ type Job struct {
 }
 
 type Volume struct {
-	Namespace     string   `json:"namespace"`
-	Name          string   `json:"name"`
-	Owner         string   `json:"owner,omitempty"`
-	StorageClass  string   `json:"storageClass"`
-	Created       string   `json:"created"`
-	Capacity      int64    `json:"capacity"`
-	Used          *int64   `json:"used,omitempty"`
-	LonghornBytes *int64   `json:"longhornActualBytes,omitempty"`
-	Replicas      *int     `json:"replicas,omitempty"`
-	Growth7d      *int64   `json:"growth7d,omitempty"`
-	Growth30d     *int64   `json:"growth30d,omitempty"`
-	DaysToFull    *float64 `json:"daysToFull,omitempty"`
-	Note          string   `json:"note,omitempty"`
+	Namespace     string `json:"namespace"`
+	Name          string `json:"name"`
+	Owner         string `json:"owner,omitempty"`
+	StorageClass  string `json:"storageClass"`
+	Created       string `json:"created"`
+	Capacity      int64  `json:"capacity"`
+	Used          *int64 `json:"used,omitempty"`
+	LonghornBytes *int64 `json:"longhornActualBytes,omitempty"`
+	Replicas      *int   `json:"replicas,omitempty"`
+	// HealthyReplicas counts Longhorn replicas that are running and not
+	// failed; Robustness and State are Longhorn's own enums.
+	HealthyReplicas *int     `json:"healthyReplicas,omitempty"`
+	Robustness      string   `json:"robustness,omitempty"`
+	State           string   `json:"state,omitempty"`
+	Growth7d        *int64   `json:"growth7d,omitempty"`
+	Growth30d       *int64   `json:"growth30d,omitempty"`
+	DaysToFull      *float64 `json:"daysToFull,omitempty"`
+	Note            string   `json:"note,omitempty"`
 }
 
 type Node struct {
@@ -113,6 +126,8 @@ type Node struct {
 	ImageCount    int    `json:"imageCount"`
 	LonghornCap   *int64 `json:"longhornCapacity,omitempty"`
 	LonghornUsage *int64 `json:"longhornUsage,omitempty"`
+	// Note says why the node is not Ready; empty for a Ready node.
+	Note string `json:"note,omitempty"`
 }
 
 type Database struct {

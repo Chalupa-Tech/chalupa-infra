@@ -53,6 +53,9 @@ jobs:
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
+              - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
+              - 'data-contracts/schema-catalog.json'
+              - '.github/workflows/validate-infra.yml'
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'

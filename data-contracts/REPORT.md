@@ -106,10 +106,7 @@ Something would show the loss, but only to someone who looks.
 
 Retention and compression the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs and their intervals.
 
-- `k8s/apps/schwab/timescaledb/migrations/007_compress_quotes.sql`: a compression call (7 days) whose table is not a literal: not compared here; the contracts' live policy labels are compared with the jobs
-- `k8s/apps/schwab/timescaledb/migrations/008_compress_paper_equity.sql`: a compression call (7 days) whose table is not a literal: not compared here; the contracts' live policy labels are compared with the jobs
-- `k8s/apps/schwab/timescaledb/migrations/009_live_account_history.sql`: a compression call (7 days) whose table is not a literal: not compared here; the contracts' live policy labels are compared with the jobs
-- public.quotes: retention 30 days declared in `k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml`, no live job
+- public.quotes: retention 30 days declared in `data-contracts/schema-catalog.json`, no live job
 
 ## Datasets
 
@@ -1361,19 +1358,19 @@ Limitations: Single MinIO host (fw1); WAL not reaching MinIO accumulates in pg_w
 
 Every PersistentVolumeClaim in the cluster; used bytes from the kubelet, Longhorn's actual size counts snapshots and is per replica.
 
-| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas (volume spec) | Growth 7 days | Growth 30 days | Days to full | Note |
+| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas (configured, healthy) | Growth 7 days | Growth 30 days | Days to full | Note |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| nats/nats-js-nats-0 | StatefulSet/nats | longhorn | 2026-11-11 | 1.0 GiB | 415 MiB | 1.7 GiB | 2 | 103 MiB | - | 41 | created 24 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
-| nats/nats-js-nats-1 | StatefulSet/nats | longhorn | 2026-11-17 | 1.0 GiB | 415 MiB | 1.8 GiB | 2 | 103 MiB | - | 41 | created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
-| nats/nats-js-nats-2 | StatefulSet/nats | longhorn | 2026-03-27 | 1.0 GiB | 415 MiB | 1.7 GiB | 2 | 103 MiB | - | 41 |  |
-| observability/observability-grafana | Deployment/observability-grafana | longhorn-single | 2026-04-29 | 10 GiB | 526 MiB | 1.1 GiB | 2 | 1.2 MiB | - | 56519 |  |
-| observability/server-volume-victoria-logs-victoria-logs-single-server-0 | StatefulSet/victoria-logs-victoria-logs-single-server | longhorn | 2026-11-11 | 10 GiB | 141 MiB | 4.0 GiB | 2 | -397 MiB | - | - |  |
-| observability/server-volume-victoria-traces-vt-single-server-0 | StatefulSet/victoria-traces-vt-single-server | longhorn | 2026-11-17 | 8.0 GiB | 252 MiB | 2.5 GiB | 2 | 58 MiB | - | 953 | created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
-| observability/vmsingle-vmstack | Deployment/vmsingle-vmstack | longhorn-single | 2026-11-17 | 20 GiB | 11 GiB | 34 GiB | 2 | 2.5 GiB | - | 25 | created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
+| nats/nats-js-nats-0 | StatefulSet/nats | longhorn | 2026-11-11 | 1.0 GiB | 415 MiB | 1.7 GiB | 2 configured | 103 MiB | - | 41 | created 24 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
+| nats/nats-js-nats-1 | StatefulSet/nats | longhorn | 2026-11-17 | 1.0 GiB | 415 MiB | 1.8 GiB | 2 configured | 103 MiB | - | 41 | created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
+| nats/nats-js-nats-2 | StatefulSet/nats | longhorn | 2026-03-27 | 1.0 GiB | 415 MiB | 1.7 GiB | 2 configured | 103 MiB | - | 41 |  |
+| observability/observability-grafana | Deployment/observability-grafana | longhorn-single | 2026-04-29 | 10 GiB | 526 MiB | 1.1 GiB | 2 configured | 1.2 MiB | - | 56519 |  |
+| observability/server-volume-victoria-logs-victoria-logs-single-server-0 | StatefulSet/victoria-logs-victoria-logs-single-server | longhorn | 2026-11-11 | 10 GiB | 141 MiB | 4.0 GiB | 2 configured | -397 MiB | - | - |  |
+| observability/server-volume-victoria-traces-vt-single-server-0 | StatefulSet/victoria-traces-vt-single-server | longhorn | 2026-11-17 | 8.0 GiB | 252 MiB | 2.5 GiB | 2 configured | 58 MiB | - | 953 | created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
+| observability/vmsingle-vmstack | Deployment/vmsingle-vmstack | longhorn-single | 2026-11-17 | 20 GiB | 11 GiB | 34 GiB | 2 configured | 2.5 GiB | - | 25 | created 18 days ago: a store with an age-based retention may still be filling, so the projection is an upper bound on risk |
 | openbao/data-openbao-0 | StatefulSet/openbao | local-path | 2026-03-28 | 1.0 GiB | - | - | - | - | - | - | local-path: the kubelet reports the node filesystem, so used is not measured |
 | openbao/data-openbao-1 | StatefulSet/openbao | local-path | 2026-03-29 | 1.0 GiB | - | - | - | - | - | - | local-path: the kubelet reports the node filesystem, so used is not measured |
 | openbao/data-openbao-2 | StatefulSet/openbao | local-path | 2026-11-13 | 1.0 GiB | - | - | - | - | - | - | local-path: the kubelet reports the node filesystem, so used is not measured |
-| schwab-ddowell/timescaledb-1 | Cluster/timescaledb | longhorn-database | 2026-04-06 | 50 GiB | 2.7 GiB | 11 GiB | 1 | -429 MiB | - | - |  |
+| schwab-ddowell/timescaledb-1 | Cluster/timescaledb | longhorn-database | 2026-04-06 | 50 GiB | 2.7 GiB | 11 GiB | 1 configured | -429 MiB | - | - |  |
 
 Database `market`: 2.1 GiB, growth over 7 days -413 MiB, on volume schwab-ddowell/timescaledb-1, days to full -.
 

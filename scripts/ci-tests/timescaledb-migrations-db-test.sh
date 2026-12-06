@@ -26,28 +26,53 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The extension version the chart bootstraps (postInitTemplateSQL), installed and asserted.
-ext="$(helm template t "$chart" | sed -n "s/.*CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '\([0-9.]*\)'.*/\1/p" | head -n 1)"
-[ -n "$ext" ] || fail "no bootstrap extension version found in the chart"
-sql "CREATE EXTENSION timescaledb VERSION '$ext'"
-[ "$(sql "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")" = "$ext" ] || fail "extension is not $ext"
 # Roles are cluster-wide: refuse a server that already has them, and drop only the ones this run made.
 [ "$(psql --no-psqlrc -Atq -d postgres -c "SELECT count(*) FROM pg_roles WHERE rolname IN ('marketstore', 'grafana', 'papertrader')")" = 0 ] \
   || fail "this server already has marketstore/grafana/papertrader roles; use a disposable instance"
 roles_made=1
-sql "CREATE ROLE marketstore LOGIN; CREATE ROLE grafana LOGIN; CREATE ROLE papertrader LOGIN;
-     GRANT pg_read_all_data, pg_write_all_data TO marketstore; GRANT pg_read_all_data TO grafana;
-     GRANT CREATE, USAGE ON SCHEMA public TO papertrader"
 
-# Bootstrap SQL exactly as CloudNativePG would run it at initdb.
+# Bootstrap exactly as CloudNativePG runs it at initdb: the rendered Cluster's
+# postInitTemplateSQL, then postInitApplicationSQL, then its secretRefs and
+# configMapRefs, each resolved to the chart object that defines it. The roles
+# Secret comes from an ExternalSecret template: its passwords become test values.
+# A bootstrap form this script does not apply fails, so nothing is skipped silently.
 helm template t "$chart" >"$work/render.yaml"
-RENDER="$work/render.yaml" OUT="$work/schema.sql" python3 -I - <<'PY'
-import os, yaml
-for d in yaml.safe_load_all(open(os.environ["RENDER"])):
-    if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-init-sql":
-        open(os.environ["OUT"], "w").write(d["data"]["schema.sql"])
+RENDER="$work/render.yaml" OUT="$work/boot" python3 -I - <<'PY'
+import os, re, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d]
+def one(kind, name):
+    m = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name]
+    if len(m) != 1:
+        sys.exit(f"{len(m)} {kind} named {name} in the render")
+    return m[0]
+clusters = [d for d in docs if d["kind"] == "Cluster"]
+if len(clusters) != 1:
+    sys.exit(f"{len(clusters)} Cluster objects in the render")
+initdb = clusters[0]["spec"]["bootstrap"]["initdb"]
+handled = {"database", "owner", "postInitTemplateSQL", "postInitApplicationSQL", "postInitApplicationSQLRefs"}
+if set(initdb) - handled:
+    sys.exit(f"initdb keys this script does not apply: {sorted(set(initdb) - handled)}")
+refs = initdb.get("postInitApplicationSQLRefs") or {}
+if set(refs) - {"secretRefs", "configMapRefs"}:
+    sys.exit(f"postInitApplicationSQLRefs keys this script does not apply: {sorted(refs)}")
+steps = list(initdb.get("postInitTemplateSQL") or []) + list(initdb.get("postInitApplicationSQL") or [])
+for r in refs.get("secretRefs") or []:
+    tmpl = one("ExternalSecret", r["name"])["spec"]["target"]["template"]["data"][r["key"]]
+    sql = re.sub(r"\{\{-[^}]*-\}\}\n?", "", tmpl)
+    sql = re.sub(r"\{\{ *\$\w+ *\}\}", "ci-test", sql)
+    if "{{" in sql:
+        sys.exit(f"secret {r['name']}/{r['key']}: unrendered template left")
+    steps.append(sql)
+for r in refs.get("configMapRefs") or []:
+    steps.append(one("ConfigMap", r["name"])["data"][r["key"]])
+os.makedirs(os.environ["OUT"])
+for i, sql in enumerate(steps):
+    open(os.path.join(os.environ["OUT"], f"{i:02d}.sql"), "w").write(sql + "\n")
 PY
-psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f "$work/schema.sql" >/dev/null
+for f in "$work"/boot/*.sql; do
+  psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f "$f" >/dev/null || fail "bootstrap step $(basename "$f")"
+done
+[ "$(sql "SELECT count(*) FROM pg_extension WHERE extname = 'timescaledb'")" = 1 ] || fail "bootstrap did not install timescaledb"
 
 echo "== fresh cluster: both migrations run"
 out="$(migrate)" || fail "first run: $out"
@@ -55,6 +80,55 @@ out="$(migrate)" || fail "first run: $out"
 [ "$(sql "SELECT count(*) FROM pg_views WHERE schemaname='public' AND viewname LIKE 'candle\_%'")" = 6 ] || fail "six views"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name LIKE 'merge\_quote\_candles%' AND scheduled")" = 3 ] || fail "three scheduled jobs"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE NOT baseline")" = "$all" ] || fail "ledger rows"
+
+# The catalog the chart produces, compared with the committed copy that the
+# dataset register's check reads (data-contracts/schema-catalog.json). Same
+# relation filter as the register's collector. Taken here, before this script
+# starts changing the database. OUT=<path> writes it instead of comparing.
+echo "== schema catalog matches data-contracts/schema-catalog.json"
+catalog="$(cd "$(dirname "$0")/../.." && pwd)/data-contracts/schema-catalog.json"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/catalog.json" <<'SQL'
+SET search_path = pg_catalog;
+SELECT jsonb_pretty(jsonb_build_object(
+  'source', 'k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh',
+  'timescaledb', (SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'),
+  'relations', (
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+             'name', n.nspname || '.' || c.relname,
+             'kind', CASE WHEN h.hypertable_name IS NOT NULL THEN 'hypertable'
+                          WHEN a.view_name IS NOT NULL THEN 'cagg'
+                          WHEN c.relkind = 'v' THEN 'view'
+                          WHEN c.relkind = 'm' THEN 'matview'
+                          ELSE 'table' END)
+           ORDER BY n.nspname, c.relname), '[]'::jsonb)
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN timescaledb_information.hypertables h ON h.hypertable_schema = n.nspname AND h.hypertable_name = c.relname
+    LEFT JOIN timescaledb_information.continuous_aggregates a ON a.view_schema = n.nspname AND a.view_name = c.relname
+    WHERE c.relkind IN ('r', 'v', 'm', 'p')
+      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname !~ '^(_timescaledb|timescaledb_|pg_)'),
+  'policies', (
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+             'table', j.hypertable_schema || '.' || j.hypertable_name,
+             'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' ELSE 'compression' END,
+             'interval', coalesce(j.config ->> 'drop_after', j.config ->> 'compress_after'),
+             'scheduled', j.scheduled)
+           ORDER BY j.hypertable_schema, j.hypertable_name, j.proc_name), '[]'::jsonb)
+    FROM timescaledb_information.jobs j
+    WHERE j.proc_schema = '_timescaledb_functions'
+      AND j.proc_name IN ('policy_retention', 'policy_compression'))));
+SQL
+norm() { python3 -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1])), sys.stdout, indent=2, sort_keys=True); print()' "$1"; }
+norm "$work/catalog.json" >"$work/catalog.norm.json"
+if [ -n "${OUT:-}" ]; then
+  cp "$work/catalog.norm.json" "$OUT"
+  echo "wrote $OUT"
+elif ! diff -u "$catalog" "$work/catalog.norm.json"; then
+  echo "--- the catalog this chart produces:"
+  cat "$work/catalog.norm.json"
+  fail "data-contracts/schema-catalog.json is stale: replace it with the catalog above (or run this script with OUT=data-contracts/schema-catalog.json)"
+fi
 
 echo "== second run skips"
 out="$(migrate)" || fail "second run: $out"

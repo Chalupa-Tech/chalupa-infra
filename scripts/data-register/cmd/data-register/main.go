@@ -213,12 +213,12 @@ func build(root string) (*state, error) {
 	}
 
 	need := map[string]string{}
-	rels, err := inventory.Relations(root)
+	cat, err := inventory.LoadCatalog(root)
 	if err != nil {
 		return nil, err
 	}
-	for n, f := range rels {
-		need[n] = "created in " + f
+	for _, r := range cat.Relations {
+		need[r.Name] = "the chart creates it: " + inventory.CatalogFile
 	}
 	for _, x := range s.measured.Relations {
 		if _, ok := need[x.Name]; !ok {
@@ -250,12 +250,8 @@ func build(root string) (*state, error) {
 	}
 	sort.Strings(s.uncovered)
 
-	pols, err := inventory.Policies(root)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range pols {
-		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Interval: p.Interval, File: p.File})
+	for _, p := range cat.ScheduledPolicies() {
+		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Interval: p.Interval, File: inventory.CatalogFile})
 	}
 	return s, nil
 }

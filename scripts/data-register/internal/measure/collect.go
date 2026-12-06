@@ -387,7 +387,13 @@ func (c *Collector) vmBy(q, label string) map[string]float64 {
 // ---- streams
 
 type jszCluster struct {
-	Leader string
+	Leader   string
+	Replicas []struct {
+		Name    string
+		Current bool
+		Lag     int64
+		Offline bool
+	}
 }
 
 type jszStream struct {
@@ -408,7 +414,9 @@ type jszStream struct {
 	Cluster        jszCluster
 	ConsumerDetail []struct {
 		Name   string
+		Paused bool
 		Config struct {
+			DurableName    string   `json:"durable_name"`
 			FilterSubject  string   `json:"filter_subject"`
 			FilterSubjects []string `json:"filter_subjects"`
 		}
@@ -474,6 +482,16 @@ func (c *Collector) collectStreams() error {
 		if from == "" && s.Config.NumReplicas > 1 {
 			st.StateFrom = "a replica (leader not read)"
 		}
+		if from != "" && len(s.Cluster.Replicas) > 0 {
+			// The leader's report lists the followers; the leader is current.
+			cur, tot := 1, 1+len(s.Cluster.Replicas)
+			for _, r := range s.Cluster.Replicas {
+				if r.Current && !r.Offline {
+					cur++
+				}
+			}
+			st.ReplicasCurrent, st.ReplicasTotal = &cur, &tot
+		}
 		for _, k := range s.ConsumerDetail {
 			kk, kfrom := k, ""
 			for _, r := range reps {
@@ -488,7 +506,8 @@ func (c *Collector) collectStreams() error {
 				f = append([]string{kk.Config.FilterSubject}, f...)
 			}
 			cons := Consumer{Name: c.safe(kk.Name), Filters: c.subjects(f), Pending: kk.NumPending,
-				AckPending: kk.NumAckPending, LastActive: kk.Delivered.LastActive, StateFrom: kfrom}
+				AckPending: kk.NumAckPending, LastActive: kk.Delivered.LastActive, StateFrom: kfrom,
+				Durable: kk.Config.DurableName != "", Paused: kk.Paused}
 			if kfrom == "" && s.Config.NumReplicas > 1 {
 				cons.StateFrom = "a replica (leader not read)"
 			}
@@ -553,9 +572,20 @@ func (c *Collector) streamDataset(d *Dataset, name string) error {
 	d.Rows, d.Bytes = ptr(st.Messages), ptr(st.Bytes)
 	d.Oldest = st.FirstTime
 	d.Details = append(d.Details, fmt.Sprintf("%s retention, max age %.0f h, discard %s, %d replicas", st.Retention, st.MaxAgeH, st.Discard, st.Replicas))
+	if st.ReplicasCurrent != nil && st.ReplicasTotal != nil && *st.ReplicasCurrent < *st.ReplicasTotal {
+		d.Details = append(d.Details, fmt.Sprintf("%d of %d replicas current", *st.ReplicasCurrent, *st.ReplicasTotal))
+	}
 	for _, k := range st.Consumers {
-		d.Details = append(d.Details, fmt.Sprintf("durable %s (%s): %d pending, %d awaiting ack, last active %s",
-			k.Name, strings.Join(k.Filters, ", "), k.Pending, k.AckPending, short(k.LastActive)))
+		kind := "ephemeral"
+		if k.Durable {
+			kind = "durable"
+		}
+		line := fmt.Sprintf("%s %s (%s): %d pending, %d awaiting ack, last active %s",
+			kind, k.Name, strings.Join(k.Filters, ", "), k.Pending, k.AckPending, short(k.LastActive))
+		if k.Paused {
+			line += ", paused"
+		}
+		d.Details = append(d.Details, line)
 	}
 	msgs, err := c.vmScalar(fmt.Sprintf(`max(increase(nats_stream_last_seq{stream_name=%q}[1d]))`, name))
 	if err != nil {
@@ -868,6 +898,16 @@ func jobText(j Job) string {
 		s += " " + j.Config
 	}
 	s += fmt.Sprintf(": last success %s, %d failures", orDash(j.LastSuccess), j.TotalFailures)
+	if j.LastStatus != "" && j.LastStatus != "Success" {
+		// The status is free text from the database; only TimescaleDB's own
+		// words are written.
+		switch j.LastStatus {
+		case "Failed", "Started", "Scheduled":
+			s += ", last run " + j.LastStatus
+		default:
+			s += ", last run status unrecognised"
+		}
+	}
 	return s
 }
 
@@ -901,6 +941,7 @@ func (c *Collector) collectVolumes() error {
 			}
 			Status struct {
 				Capacity map[string]string
+				Phase    string
 			}
 		}
 	}
@@ -954,6 +995,15 @@ func (c *Collector) collectVolumes() error {
 		}
 		if l, ok := lh[k]; ok {
 			v.LonghornBytes, v.Replicas = l.actual, l.replicas
+			v.HealthyReplicas, v.Robustness, v.State = l.healthy, l.robustness, l.state
+		}
+		if p := p.Status.Phase; p != "Bound" {
+			switch p {
+			case "Pending", "Lost":
+			default:
+				p = "unknown"
+			}
+			v.Note = joinNote(v.Note, "PVC phase "+p)
 		}
 		c.m.Volumes = append(c.m.Volumes, *v)
 		c.vols[k] = &c.m.Volumes[len(c.m.Volumes)-1]
@@ -977,7 +1027,8 @@ func (c *Collector) pvcOwners() map[string]string {
 				Namespace, Name string
 				OwnerReferences []struct{ Kind, Name string } `json:"ownerReferences"`
 			}
-			Spec struct {
+			Status struct{ Phase string }
+			Spec   struct {
 				Containers     []struct{ Name string }
 				InitContainers []struct{ Name string } `json:"initContainers"`
 				Volumes        []struct {
@@ -995,6 +1046,9 @@ func (c *Collector) pvcOwners() map[string]string {
 	}
 	c.workloads = map[string]bool{}
 	for _, p := range pods.Items {
+		if p.Status.Phase != "Running" && p.Status.Phase != "Pending" {
+			continue // Succeeded and Failed pods hold no volume and run nothing
+		}
 		for _, k := range append(p.Spec.Containers, p.Spec.InitContainers...) {
 			c.workloads[p.Metadata.Namespace+"/"+k.Name] = true
 		}
@@ -1018,18 +1072,44 @@ func (c *Collector) pvcOwners() map[string]string {
 }
 
 type lhVol struct {
-	actual   *int64
-	replicas *int
+	actual     *int64
+	replicas   *int
+	healthy    *int
+	robustness string
+	state      string
+	attached   bool
+}
+
+// joinNote appends a second note to a first.
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
+}
+
+// enum returns s if it is one of the fixed words, else "unknown": a value
+// read from the cluster is written only when it is a known enum member.
+func enum(s string, words ...string) string {
+	for _, w := range words {
+		if s == w {
+			return s
+		}
+	}
+	return "unknown"
 }
 
 func (c *Collector) longhornVolumes() map[string]lhVol {
 	var vols struct {
 		Items []struct {
-			Spec struct {
+			Metadata struct{ Name string }
+			Spec     struct {
 				NumberOfReplicas int `json:"numberOfReplicas"`
 			}
 			Status struct {
-				ActualSize       int64 `json:"actualSize"`
+				ActualSize       int64  `json:"actualSize"`
+				Robustness       string `json:"robustness"`
+				State            string `json:"state"`
 				KubernetesStatus struct {
 					Namespace string
 					PVCName   string `json:"pvcName"`
@@ -1042,13 +1122,46 @@ func (c *Collector) longhornVolumes() map[string]lhVol {
 		c.warn("longhorn volumes: %v", err)
 		return out
 	}
+	// One list for every volume's replicas, grouped by the volume they carry.
+	var reps struct {
+		Items []struct {
+			Metadata struct{ Labels map[string]string }
+			Spec     struct {
+				FailedAt string `json:"failedAt"`
+			}
+			Status struct {
+				CurrentState string `json:"currentState"`
+			}
+		}
+	}
+	healthy, haveReps := map[string]int{}, true
+	if err := c.getJSON(&reps, "-n", "longhorn-system", "get", "replicas.longhorn.io"); err != nil {
+		c.warn("longhorn replicas: %v", err)
+		haveReps = false
+	}
+	for _, r := range reps.Items {
+		if r.Status.CurrentState == "running" && r.Spec.FailedAt == "" {
+			healthy[r.Metadata.Labels["longhornvolume"]]++
+		}
+	}
 	for _, v := range vols.Items {
 		ks := v.Status.KubernetesStatus
 		if ks.PVCName == "" {
 			continue
 		}
 		r := v.Spec.NumberOfReplicas
-		out[ks.Namespace+"/"+ks.PVCName] = lhVol{ptr(v.Status.ActualSize), &r}
+		lv := lhVol{actual: ptr(v.Status.ActualSize), replicas: &r,
+			robustness: enum(v.Status.Robustness, "healthy", "degraded", "faulted"),
+			state:      enum(v.Status.State, "attached", "detached", "attaching", "detaching", "creating", "deleting"),
+			attached:   v.Status.State == "attached"}
+		if haveReps {
+			lv.healthy = ptr(healthy[v.Metadata.Name])
+		}
+		key := ks.Namespace + "/" + ks.PVCName
+		if old, dup := out[key]; dup && old.attached && !lv.attached {
+			continue // two volumes claim one PVC: the attached one is the live one
+		}
+		out[key] = lv
 	}
 	return out
 }
@@ -1058,8 +1171,9 @@ func (c *Collector) collectNodes() error {
 		Items []struct {
 			Metadata struct{ Name string }
 			Status   struct {
-				Addresses []struct{ Type, Address string }
-				Images    []struct {
+				Conditions []struct{ Type, Status string }
+				Addresses  []struct{ Type, Address string }
+				Images     []struct {
 					SizeBytes int64 `json:"sizeBytes"`
 				}
 			}
@@ -1087,6 +1201,18 @@ func (c *Collector) collectNodes() error {
 		nd := Node{Name: n.Metadata.Name, ImageCount: len(n.Status.Images)}
 		for _, im := range n.Status.Images {
 			nd.ImageBytes += im.SizeBytes
+		}
+		for _, cd := range n.Status.Conditions {
+			if cd.Type != "Ready" {
+				continue
+			}
+			switch cd.Status {
+			case "True":
+			case "False":
+				nd.Note = "not Ready"
+			default:
+				nd.Note = "Ready condition unknown (node not reporting)"
+			}
 		}
 		for _, a := range n.Status.Addresses {
 			if a.Type != "InternalIP" {
@@ -1346,6 +1472,7 @@ func (c *Collector) cnpgDataset(d *Dataset, target string) error {
 			FirstRecoverabilityPoint string `json:"firstRecoverabilityPoint"`
 			LastSuccessfulBackup     string `json:"lastSuccessfulBackup"`
 			LastFailedBackup         string `json:"lastFailedBackup"`
+			Conditions               []struct{ Type, Status string }
 		}
 	}
 	if err := c.getJSON(&cl, "-n", ns, "get", "clusters.postgresql.cnpg.io", cluster); err != nil {
@@ -1354,6 +1481,33 @@ func (c *Collector) cnpgDataset(d *Dataset, target string) error {
 	d.Oldest = cl.Status.FirstRecoverabilityPoint
 	if cl.Status.LastFailedBackup != "" {
 		d.Details = append(d.Details, "last failed backup "+cl.Status.LastFailedBackup)
+	}
+	archiving := false
+	for _, cd := range cl.Status.Conditions {
+		if cd.Type == "ContinuousArchiving" && cd.Status == "True" {
+			archiving = true
+		}
+	}
+	if !archiving {
+		d.Details = append(d.Details, "continuous archiving: not working (point-in-time recovery unavailable)")
+	}
+	var sbs struct {
+		Items []struct {
+			Spec struct {
+				Cluster struct{ Name string }
+				Suspend bool
+			}
+		}
+	}
+	if err := c.getJSON(&sbs, "-n", ns, "get", "scheduledbackups.postgresql.cnpg.io"); err != nil {
+		c.warn("scheduled backups: %v", err)
+		return nil
+	}
+	for _, sb := range sbs.Items {
+		if sb.Spec.Cluster.Name == cluster && sb.Spec.Suspend {
+			d.Details = append(d.Details, "a scheduled backup is suspended")
+			break
+		}
 	}
 	return nil
 }
@@ -1379,6 +1533,46 @@ func (c *Collector) cronjobDataset(d *Dataset, target string) error {
 		s += ", SUSPENDED"
 	}
 	d.Details = append(d.Details, s)
+	var jobs struct {
+		Items []struct {
+			Metadata struct {
+				CreationTimestamp string                        `json:"creationTimestamp"`
+				OwnerReferences   []struct{ Kind, Name string } `json:"ownerReferences"`
+			}
+			Status struct {
+				Active     int
+				Conditions []struct{ Type, Status string }
+			}
+		}
+	}
+	if err := c.getJSON(&jobs, "-n", ns, "get", "jobs"); err != nil {
+		c.warn("jobs in %s: %v", ns, err)
+		return nil
+	}
+	newest := -1
+	for i, j := range jobs.Items {
+		owned := false
+		for _, o := range j.Metadata.OwnerReferences {
+			if o.Kind == "CronJob" && o.Name == name {
+				owned = true
+			}
+		}
+		if owned && (newest < 0 || j.Metadata.CreationTimestamp > jobs.Items[newest].Metadata.CreationTimestamp) {
+			newest = i
+		}
+	}
+	if newest >= 0 {
+		j := jobs.Items[newest]
+		for _, cd := range j.Status.Conditions {
+			if cd.Type == "Failed" && cd.Status == "True" {
+				d.Details = append(d.Details, "latest run failed")
+				return nil
+			}
+		}
+		if j.Status.Active > 0 {
+			d.Details = append(d.Details, "latest run in progress")
+		}
+	}
 	return nil
 }
 

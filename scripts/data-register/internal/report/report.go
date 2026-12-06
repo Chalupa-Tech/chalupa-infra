@@ -19,7 +19,8 @@ import (
 // CapDays is the horizon for the "cap within" list.
 const CapDays = 30
 
-// Declared is a policy the repository declares for a hypertable.
+// Declared is a policy the chart creates for a hypertable, as its CI
+// database test reads it from the catalog.
 type Declared struct {
 	Table, Policy, Interval, File string
 }
@@ -27,7 +28,7 @@ type Declared struct {
 type Input struct {
 	Contracts []*contract.Contract
 	Measured  *measure.Measured
-	Declared  []Declared // retention and compression the repo's SQL declares
+	Declared  []Declared // retention and compression the chart leaves scheduled
 	Uncovered []string   // datasets seen with no contract (from check)
 }
 
@@ -242,12 +243,25 @@ func Render(in Input) string {
 	// ---- volumes and nodes
 	w("## Volumes\n\n")
 	w("Every PersistentVolumeClaim in the cluster; used bytes from the kubelet, Longhorn's actual size counts snapshots and is per replica.\n\n")
-	w("| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas (volume spec) | Growth 7 days | Growth 30 days | Days to full | Note |\n")
+	w("| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas (configured, healthy) | Growth 7 days | Growth 30 days | Days to full | Note |\n")
 	w("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|\n")
 	for _, v := range m.Volumes {
 		rep := "-"
 		if v.Replicas != nil {
-			rep = fmt.Sprint(*v.Replicas)
+			rep = fmt.Sprintf("%d configured", *v.Replicas)
+			if v.HealthyReplicas != nil {
+				rep += fmt.Sprintf(", %d healthy", *v.HealthyReplicas)
+				if v.Robustness != "" && v.Robustness != "healthy" {
+					rep += " (" + v.Robustness + ")"
+				}
+			}
+		}
+		note := v.Note
+		if v.Robustness != "" && v.Robustness != "healthy" {
+			if note != "" {
+				note += "; "
+			}
+			note += "Longhorn robustness " + v.Robustness
 		}
 		dtf := "-"
 		if v.DaysToFull != nil {
@@ -258,7 +272,7 @@ func Render(in Input) string {
 			created = created[:10]
 		}
 		w("| %s/%s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", v.Namespace, v.Name, orDash(v.Owner), v.StorageClass, created,
-			measure.Human(v.Capacity), bytesP(v.Used), bytesP(v.LonghornBytes), rep, bytesP(v.Growth7d), bytesP(v.Growth30d), dtf, cell(v.Note))
+			measure.Human(v.Capacity), bytesP(v.Used), bytesP(v.LonghornBytes), rep, bytesP(v.Growth7d), bytesP(v.Growth30d), dtf, cell(note))
 	}
 	w("\n")
 	if db := m.Database; db != nil {
@@ -299,10 +313,6 @@ func Drift(declared []Declared, jobs []measure.Job) []string {
 	}
 	var out []string
 	for _, d := range declared {
-		if strings.HasPrefix(d.Table, "(table not a literal") {
-			out = append(out, fmt.Sprintf("`%s`: a %s call (%s) whose table is not a literal: not compared here; the contracts' live policy labels are compared with the jobs", d.File, d.Policy, d.Interval))
-			continue
-		}
 		cfg, ok := live[d.Table+"|"+d.Policy]
 		if !ok {
 			out = append(out, fmt.Sprintf("%s: %s %s declared in `%s`, no live job", d.Table, d.Policy, d.Interval, d.File))

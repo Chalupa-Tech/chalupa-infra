@@ -296,7 +296,7 @@ func TestHumanAndQuantity(t *testing.T) {
 }
 
 func TestLogLabelsOnlyForRunningWorkloads(t *testing.T) {
-	pods := `{"items":[{"metadata":{"namespace":"schwab-ddowell","name":"p"},"spec":{"containers":[{"name":"go-paper-trader"}]}}]}`
+	pods := `{"items":[{"metadata":{"namespace":"schwab-ddowell","name":"p"},"status":{"phase":"Running"},"spec":{"containers":[{"name":"go-paper-trader"}]}}]}`
 	vl := `{"namespace":"schwab-ddowell","container":"go-paper-trader","rows":"874"}
 {"namespace":"12345678","container":"acct","rows":"5"}
 {"namespace":"x","container":"y","rows":"not-a-number"}`
@@ -373,5 +373,151 @@ func TestFixedTargetMismatchStops(t *testing.T) {
 	k := &contract.Contract{ID: "vm", Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": "victoriametrics", "target": "observability/new-vm"}}}}
 	if _, err := collector(f, k).Collect(); err == nil || !strings.Contains(err.Error(), "nothing written") {
 		t.Fatalf("want a refusal, got %v", err)
+	}
+}
+
+func collectOne(t *testing.T, f *fake, cs ...*contract.Contract) *Measured {
+	t.Helper()
+	m, err := collector(f, cs...).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func kindContract(id, kind, target string) *contract.Contract {
+	return &contract.Contract{ID: id, Custom: []contract.Prop{{Property: "measure", Value: map[string]any{"kind": kind, "target": target}}}}
+}
+
+func TestLonghornHealthyReplicasAndRobustness(t *testing.T) {
+	pvcs := `{"items":[{"metadata":{"namespace":"ns","name":"data","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"storageClassName":"longhorn"},"status":{"phase":"Bound","capacity":{"storage":"1Gi"}}}]}`
+	vols := `{"items":[
+ {"metadata":{"name":"pv-old"},"spec":{"numberOfReplicas":2},"status":{"actualSize":5,"robustness":"unknown","state":"detached","kubernetesStatus":{"namespace":"ns","pvcName":"data"}}},
+ {"metadata":{"name":"pv-a"},"spec":{"numberOfReplicas":2},"status":{"actualSize":7,"robustness":"degraded","state":"attached","kubernetesStatus":{"namespace":"ns","pvcName":"data"}}},
+ {"metadata":{"name":"pv-z"},"spec":{"numberOfReplicas":2},"status":{"actualSize":9,"robustness":"healthy","state":"detached","kubernetesStatus":{"namespace":"ns","pvcName":"data"}}}]}`
+	reps := `{"items":[
+ {"metadata":{"labels":{"longhornvolume":"pv-a"}},"spec":{"failedAt":""},"status":{"currentState":"running"}},
+ {"metadata":{"labels":{"longhornvolume":"pv-a"}},"spec":{"failedAt":"2026-12-05T00:00:00Z"},"status":{"currentState":"stopped"}},
+ {"metadata":{"labels":{"longhornvolume":"pv-z"}},"spec":{"failedAt":""},"status":{"currentState":"running"}}]}`
+	f := &fake{restarts: []int64{5}, answers: []answer{{"get pvc -A", pvcs}, {"get volumes.longhorn.io", vols}, {"get replicas.longhorn.io", reps}}}
+	m := collectOne(t, f)
+	v := m.Volumes[0]
+	if v.HealthyReplicas == nil || *v.HealthyReplicas != 1 || *v.Replicas != 2 || v.Robustness != "degraded" || v.State != "attached" || *v.LonghornBytes != 7 {
+		t.Fatalf("want the attached volume, 1 of 2 healthy: %+v", v)
+	}
+	n := 0
+	for _, c := range f.calls {
+		if strings.Contains(c, "replicas.longhorn.io") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("replicas listed %d times, want once", n)
+	}
+}
+
+func TestStreamConsumerKindPausedAndReplicas(t *testing.T) {
+	j := `{"account_details":[{"stream_detail":[{"name":"S","config":{"num_replicas":3},"state":{},
+ "cluster":{"leader":"nats-0","replicas":[{"name":"nats-1","current":true,"lag":0},{"name":"nats-2","current":false,"offline":true,"lag":9}]},
+ "consumer_detail":[
+  {"name":"d1","config":{"durable_name":"d1"},"paused":true,"cluster":{"leader":"nats-0"}},
+  {"name":"e1","config":{},"cluster":{"leader":"nats-0"}}]}]}]}`
+	f := &fake{restarts: []int64{5}, answers: []answer{{"nats-0:8222", j}, {"/jsz", `{"account_details":[]}`}, {"nats_stream_last_seq", vm("0", "")}}}
+	k := streamContract("S")
+	k.Path = filepath.Join(t.TempDir(), "s.yaml")
+	if err := os.WriteFile(k.Path, []byte("consumers d1 e1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := collectOne(t, f, k)
+	all := strings.Join(m.Datasets["nats.S"].Details, "|")
+	if !strings.Contains(all, "2 of 3 replicas current") || !strings.Contains(all, "durable d1") || !strings.Contains(all, ", paused") ||
+		!strings.Contains(all, "ephemeral e1") || strings.Contains(all, "durable e1") {
+		t.Fatalf("details %s", all)
+	}
+}
+
+func TestCNPGArchivingAndSuspendedSchedule(t *testing.T) {
+	cl := `{"status":{"conditions":[{"type":"Ready","status":"True"},{"type":"ContinuousArchiving","status":"False"}]}}`
+	sb := `{"items":[{"spec":{"cluster":{"name":"db"},"suspend":true}},{"spec":{"cluster":{"name":"other"},"suspend":true}}]}`
+	f := &fake{restarts: []int64{5}, answers: []answer{{"get clusters.postgresql.cnpg.io", cl}, {"get scheduledbackups.postgresql.cnpg.io", sb}}}
+	m := collectOne(t, f, kindContract("b", "cnpg-backup", "ns/db"))
+	all := strings.Join(m.Datasets["b"].Details, "|")
+	if !strings.Contains(all, "continuous archiving: not working (point-in-time recovery unavailable)") || !strings.Contains(all, "a scheduled backup is suspended") {
+		t.Fatalf("details %s", all)
+	}
+	cl = `{"status":{"conditions":[{"type":"ContinuousArchiving","status":"True"}]}}`
+	sb = `{"items":[{"spec":{"cluster":{"name":"other"},"suspend":true}}]}`
+	f = &fake{restarts: []int64{5}, answers: []answer{{"get clusters.postgresql.cnpg.io", cl}, {"get scheduledbackups.postgresql.cnpg.io", sb}}}
+	all = strings.Join(collectOne(t, f, kindContract("b", "cnpg-backup", "ns/db")).Datasets["b"].Details, "|")
+	if strings.Contains(all, "archiving") || strings.Contains(all, "suspended") {
+		t.Fatalf("healthy cluster flagged: %s", all)
+	}
+}
+
+func TestCronJobLatestRun(t *testing.T) {
+	cj := `{"spec":{"schedule":"0 * * * *"},"status":{"lastSuccessfulTime":"2026-12-04T00:00:00Z"}}`
+	jobs := func(newestStatus string) string {
+		return `{"items":[
+ {"metadata":{"name":"a","creationTimestamp":"2026-12-04T00:00:00Z","ownerReferences":[{"kind":"CronJob","name":"cj"}]},"status":{"conditions":[{"type":"Complete","status":"True"}]}},
+ {"metadata":{"name":"b","creationTimestamp":"2026-12-05T00:00:00Z","ownerReferences":[{"kind":"CronJob","name":"cj"}]},"status":` + newestStatus + `},
+ {"metadata":{"name":"c","creationTimestamp":"2026-12-05T06:00:00Z","ownerReferences":[{"kind":"CronJob","name":"other"}]},"status":{"conditions":[{"type":"Failed","status":"True"}]}}]}`
+	}
+	run := func(st string) string {
+		f := &fake{restarts: []int64{5}, answers: []answer{{"get cronjob", cj}, {"get jobs", jobs(st)}}}
+		return strings.Join(collectOne(t, f, kindContract("c", "cronjob", "ns/cj")).Datasets["c"].Details, "|")
+	}
+	if got := run(`{"conditions":[{"type":"Failed","status":"True"}]}`); !strings.Contains(got, "latest run failed") {
+		t.Fatalf("%s", got)
+	}
+	if got := run(`{"active":1}`); !strings.Contains(got, "latest run in progress") || strings.Contains(got, "failed") {
+		t.Fatalf("%s", got)
+	}
+	if got := run(`{"conditions":[{"type":"Complete","status":"True"}]}`); strings.Contains(got, "latest run") {
+		t.Fatalf("%s", got)
+	}
+}
+
+func TestJobTextLastStatus(t *testing.T) {
+	if got := jobText(Job{Proc: "p", Schedule: "1 day", LastStatus: "Failed"}); !strings.Contains(got, "last run Failed") {
+		t.Fatal(got)
+	}
+	if got := jobText(Job{Proc: "p", Schedule: "1 day", LastStatus: "Success"}); strings.Contains(got, "last run") {
+		t.Fatal(got)
+	}
+	if got := jobText(Job{Proc: "p", Schedule: "1 day", LastStatus: "secret text"}); strings.Contains(got, "secret") {
+		t.Fatal(got)
+	}
+}
+
+func TestPodsCountOnlyRunningOrPending(t *testing.T) {
+	pods := `{"items":[
+ {"metadata":{"namespace":"ns","name":"old"},"status":{"phase":"Failed"},"spec":{"containers":[{"name":"gone"}],"volumes":[{"persistentVolumeClaim":{"claimName":"data"}}]}},
+ {"metadata":{"namespace":"ns","name":"new"},"status":{"phase":"Pending"},"spec":{"containers":[{"name":"live"}],"volumes":[{"persistentVolumeClaim":{"claimName":"data"}}]}}]}`
+	c := collector(&fake{restarts: []int64{5}, answers: []answer{{"get pods -A", pods}}})
+	owners := c.pvcOwners()
+	if owners["ns/data"] != "Pod/new" || c.workloads["ns/gone"] || !c.workloads["ns/live"] {
+		t.Fatalf("owners %v workloads %v", owners, c.workloads)
+	}
+}
+
+func TestNodeNotReadyNote(t *testing.T) {
+	nodes := `{"items":[
+ {"metadata":{"name":"n1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},
+ {"metadata":{"name":"n2"},"status":{"conditions":[{"type":"Ready","status":"False","message":"free text"}]}},
+ {"metadata":{"name":"n3"},"status":{"conditions":[{"type":"Ready","status":"Unknown"}]}}]}`
+	m := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"get nodes", nodes}}})
+	if m.Nodes[0].Note != "" || m.Nodes[1].Note != "not Ready" || !strings.Contains(m.Nodes[2].Note, "unknown") {
+		t.Fatalf("%+v", m.Nodes)
+	}
+}
+
+func TestPVCPhaseNote(t *testing.T) {
+	pvcs := `{"items":[
+ {"metadata":{"namespace":"ns","name":"a"},"spec":{},"status":{"phase":"Bound"}},
+ {"metadata":{"namespace":"ns","name":"b"},"spec":{},"status":{"phase":"Pending"}},
+ {"metadata":{"namespace":"ns","name":"c"},"spec":{},"status":{"phase":"free text"}}]}`
+	m := collectOne(t, &fake{restarts: []int64{5}, answers: []answer{{"get pvc -A", pvcs}}})
+	if m.Volumes[0].Note != "" || m.Volumes[1].Note != "PVC phase Pending" || m.Volumes[2].Note != "PVC phase unknown" {
+		t.Fatalf("%+v", m.Volumes)
 	}
 }
