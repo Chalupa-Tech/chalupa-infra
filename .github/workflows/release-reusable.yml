@@ -160,11 +160,15 @@ jobs:
           # An empty '## [Unreleased]' kept above a version section that has no
           # tag yet is a hand-written release PR that left the header in place.
           # Treat the version section as Tier 1. A tagged version below it, or
-          # entries under '[Unreleased]', keep the Tier-2 handling.
+          # entries under '[Unreleased]', keep the Tier-2 handling, except a
+          # version tagged on this very commit: an earlier attempt of this
+          # run pushed the tag and stopped, and 'Check if Tag Exists' decides
+          # whether to resume it.
           NEXT_TOKEN=$(grep -oE '^##[[:space:]]+\[[^]]+\]' CHANGELOG.md | sed -n 2p | sed -E 's/^##[[:space:]]+\[(.+)\]$/\1/' || true)
           if [[ "$(unreleased_entries)" -eq 0 && "$NEXT_TOKEN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-             && ! git rev-parse -q --verify "refs/tags/v$NEXT_TOKEN" >/dev/null; then
-            echo "Tier 1: '[Unreleased]' is empty above untagged version $NEXT_TOKEN."
+             && { ! git rev-parse -q --verify "refs/tags/v$NEXT_TOKEN" >/dev/null \
+                  || [[ "$(git rev-parse "v$NEXT_TOKEN^{commit}")" == "$(git rev-parse HEAD)" ]]; }; then
+            echo "Tier 1: '[Unreleased]' is empty above version $NEXT_TOKEN, untagged or tagged on this commit."
             summary "Tier 1: explicit version **$NEXT_TOKEN** from CHANGELOG.md ('[Unreleased]' header was empty, so the next section was taken)."
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "version=$NEXT_TOKEN" >> "$GITHUB_OUTPUT"
@@ -476,7 +480,12 @@ jobs:
             exit 1
           fi
           CURRENT=$(yq -r '.image.tag // ""' "$VALUES_PATH")
+          # $(...) drops trailing newlines; the parsed string must be exactly this.
+          if [[ "$(yq '.image.tag // "" | length' "$VALUES_PATH")" != "${#CURRENT}" ]]; then
+            CURRENT="$CURRENT (with trailing whitespace)"
+          fi
           echo "chalupa-infra main runs $IMAGE_NAME $CURRENT; this release is $VERSION."
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
           # A tag that is not vX.Y.Z has no order against this release: a
           # person set it, and a person decides what replaces it.
           if [[ ! "$CURRENT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -584,9 +593,19 @@ jobs:
         if: steps.deployed.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
+          COMPARED_TAG: ${{ steps.deployed.outputs.current }}
         run: |
           set -euo pipefail
           BRANCH="ci/${IMAGE_NAME}-${VERSION}"
+
+          # The comparison above read main at checkout. If main has moved
+          # since (another deploy merged), stop: a rerun compares again.
+          git fetch -q origin main
+          MAIN_TAG=$(git show "origin/main:$VALUES_PATH" | yq -r '.image.tag // ""')
+          if [[ "$MAIN_TAG" != "$COMPARED_TAG" ]]; then
+            echo "::error::chalupa-infra main moved from $COMPARED_TAG to $MAIN_TAG during this job; rerun it to compare again."
+            exit 1
+          fi
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

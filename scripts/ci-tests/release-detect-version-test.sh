@@ -217,12 +217,25 @@ check "exit 0" rc_is 0
 check "promotion PR opened" has gh "gh pr create"
 check "no deferral" lacks sum "waits for its tag"
 
-# 8. No commits since the tag: notice only.
+# 8. No commits since the tag, and the tagged version sits under an empty
+# [Unreleased]: HEAD is the tagged commit, so this is a rerun of the run that
+# tagged it. Hand the version on; 'Check if Tag Exists' resumes it if it has
+# no GitHub release and otherwise releases nothing.
 new_case nothing
 run_step
 check "exit 0" rc_is 0
+check "hands on the tagged version" has out "version=0.13.0"
+check "not skipped here" has out "skip=false"
+
+# 8b. No commits since the tag, with entries under [Unreleased]: notice only.
+new_case nothing-with-entries
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+git add -A; git commit -q --amend --no-edit; git tag -f -a v0.13.0 -m v0.13.0 >/dev/null
+run_step
+check "exit 0" rc_is 0
 check "skip" has out "skip=true"
-check "notice, not warning" has log "::notice title=No release::No commits since v0.13.0."
+check "notice" has log "No commits since v0.13.0."
 
 # 9. Empty [Unreleased] above an untagged version, untyped subject.
 new_case orphan-untyped

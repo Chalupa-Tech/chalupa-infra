@@ -28,13 +28,14 @@ cat > "$WORK/bin/gh" <<'EOF'
 echo "gh $*" >> "$GH_LOG"
 case "$1 $2" in
   "pr list")
-    if [[ "$*" == *"--head"* ]]; then
-      if [[ -n "${GH_OTHER_BASE_PR:-}" && "$*" != *"--base main"* ]]; then
-        echo "$GH_OTHER_BASE_PR"
-      else
-        echo "${GH_EXISTING_PR:-}"
-      fi
-    fi ;;
+    # Open PRs for the head branch: always a fork PR of the same branch name,
+    # plus GH_EXISTING_PR from this repository. The caller's --jq picks.
+    json='[{"url":"https://github.com/fork/r/pull/99","isCrossRepository":true}'
+    [[ -n "${GH_EXISTING_PR:-}" ]] && json+=',{"url":"'"$GH_EXISTING_PR"'","isCrossRepository":false}'
+    json+=']'
+    args=("$@"); q=""
+    for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == --jq ]] && q="${args[i+1]}"; done
+    if [[ -n "$q" ]]; then jq -r "$q" <<< "$json"; else echo "$json"; fi ;;
   "pr create") echo "https://github.com/o/r/pull/42" ;;
   "api repos/"*)
     # GH_RELEASE_MISSING: the release lookup answers 404.
@@ -65,6 +66,8 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 echo "curl $url" >> "$CURL_LOG"
+# CURL_HOOK: a command run during the registry check (main moving meanwhile).
+[[ -n "${CURL_HOOK:-}" ]] && bash -c "$CURL_HOOK"
 [[ -n "$out" ]] && cat "$FAKE_MANIFEST" > "$out"
 [[ -n "$fmt" ]] && printf '%s' "${FAKE_STATUS:-200}"
 exit 0
@@ -281,6 +284,26 @@ run_job "$WF" deploy
 check "exit 0" rc_is 0
 check "no deploy branch" no_branch ci/go-notify-v0.7.0
 
+# 6e. A tag whose parsed string ends in a newline is not vX.Y.Z.
+new_infra deploy-newline-tag '"v0.6.0\n"'
+ctx go-notify "$VALUES" 0.7.0
+run_job "$WF" deploy
+check "exit 1" rc_is 1
+check "no deploy branch" no_branch ci/go-notify-v0.7.0
+
+# 6f. Main moves to v0.8.0 while the job verifies the image: stop before the
+# PR, so a rerun compares again.
+new_infra deploy-main-moves v0.6.0
+ctx go-notify "$VALUES" 0.7.0
+CURL_HOOK="set -e; d=\$(mktemp -d \"$CASE_DIR/mv.XXXXXX\"); git clone -q '$CASE_DIR/origin.git' \"\$d\";
+  cd \"\$d\"; git -c user.email=t@e -c user.name=t commit -qam x --allow-empty;
+  sed -i.bak 's|^  tag:.*|  tag: v0.8.0|' '$VALUES'; git -c user.email=t@e -c user.name=t commit -qam 'deploy v0.8.0'; git push -q origin HEAD:main" \
+  run_job "$WF" deploy
+check "exit 1" rc_is 1
+check "says main moved" has log "moved from v0.6.0 to v0.8.0"
+check "no deploy branch" no_branch ci/go-notify-v0.7.0
+check "no PR" lacks gh "gh pr create"
+
 # 6d. A values file whose chart runs another image: stop before any change.
 new_infra deploy-other-chart v0.6.0 go-event-feed
 ctx go-notify "$VALUES" 0.7.0
@@ -377,6 +400,8 @@ expect("step id build is the build action", [st.get("uses", "").split("@")[0] fo
 if build:
     expect("the build pushes", build[0]["with"].get("push"), True)
     expect("the build pushes the tag list", build[0]["with"].get("tags"), "${{ steps.tags.outputs.tags }}")
+expect("release reports a new release", rel["jobs"]["release"].get("outputs", {}).get("new_release"),
+       "${{ steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false' }}")
 bp = rel["jobs"]["build-push"]
 expect("release calls build-push-reusable", bp.get("uses"), "Chalupa-Tech/chalupa-infra/.github/workflows/build-push-reusable.yml@main")
 expect("release builds its version", bp.get("with", {}).get("version"), "${{ needs.release.outputs.version }}")
@@ -479,6 +504,17 @@ check "exit 0" rc_is 0
 check "resumes" bash -c "grep -qF '\"tagged\": \"true\"' '$CASE_DIR/outputs.json' && grep -qF '\"exists\": \"false\"' '$CASE_DIR/outputs.json'"
 check "no second tag push" lacks git "push:"
 
+# 16d. The same resume when the CHANGELOG keeps an empty [Unreleased] above
+# the version (the hand-written release PR shape).
+new_service release-resume-empty-unreleased
+printf '# Changelog\n\n## [Unreleased]\n\n## [0.14.0] - 2026-12-06\n- new\n\n## [0.13.0] - 2026-05-18\n- old\n' > CHANGELOG.md
+git add -A; git commit -qm "release: v0.14.0 (#6)"
+git tag -a v0.14.0 -m v0.14.0; git push -q origin refs/tags/v0.14.0
+ctx go-notify "$VALUES" ""
+GH_RELEASE_MISSING=1 run_job "$WF" release
+check "exit 0" rc_is 0
+check "resumes" bash -c "grep -qF '\"tagged\": \"true\"' '$CASE_DIR/outputs.json' && grep -qF '\"exists\": \"false\"' '$CASE_DIR/outputs.json'"
+
 # 16c. The tag and its release exist: nothing to do.
 new_service release-done
 git tag -a v0.14.0 -m v0.14.0; git push -q origin refs/tags/v0.14.0
@@ -522,7 +558,8 @@ new_infra deploy-clean v0.6.0
 ctx go-notify "$VALUES" 0.7.0
 GH_AUTO_ERR="$CLEAN_ERR" run_job "$WF" deploy
 check "exit 0" rc_is 0
-check "direct merge" has gh "gh pr merge https://github.com/o/r/pull/42 --squash --delete-branch"
+check "direct merge of the pushed head only" has gh "gh pr merge https://github.com/o/r/pull/42 --squash --delete-branch --match-head-commit $(git --git-dir="$CASE_DIR/origin.git" rev-parse ci/go-notify-v0.7.0)"
+check "the fork PR is never touched" lacks gh "fork/r/pull/99"
 
 # 21. Any other --auto refusal fails the job.
 new_infra deploy-other-err v0.6.0
@@ -562,7 +599,7 @@ check "no second PR" lacks gh "gh pr create"
 check "rewrites its body for this image" has gh "gh pr edit https://github.com/o/r/pull/7 --body"
 check "merges the existing PR" has gh "gh pr merge https://github.com/o/r/pull/7 --squash --auto"
 check "only at the pushed head" has gh "--match-head-commit $(git --git-dir="$CASE_DIR/origin.git" rev-parse ci/go-notify-v0.7.0)"
-check "skips fork PRs" has gh "isCrossRepository"
+check "the fork PR is never touched" lacks gh "fork/r/pull/99"
 
 # 24. Both at once, and the existing PR is already clean.
 new_infra deploy-rerun-clean v0.6.0

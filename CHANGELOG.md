@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A rerun of an older release's deploy job no longer lowers the deployed tag.**
   The deploy job reads `.image.tag` on chalupa-infra's main and stops, with a notice, when main already runs that version or a newer one; a tag that is not `vX.Y.Z` stops it with an error, for a person to set.
   It also stops when the chart's `.image.registry`/`.image.repository` is not the image the release built.
+  It compares again just before opening the PR, and stops if main moved in between.
   Old runs keep the old deploy logic on "Re-run failed jobs", and main has no required checks that could stop their merge (register R49).
 - **`release-reusable.yml` and `build-push-reusable.yml` pass caller inputs to shell only through `env:`**, and check them before any tag, push or PR: `image_name` and `values_path` at the start of the release run, the Docker tag `v<version>` (from the input or the pushed ref) before the build.
   An input written into a `run:` block as `${{ }}` was shell source.
