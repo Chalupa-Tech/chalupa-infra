@@ -50,6 +50,18 @@ BEGIN
     RAISE EXCEPTION 'add_compression_policy did not resolve to the timescaledb function: refusing to run it';
   END IF;
   PERFORM migrations.add_policy_30d('public.candles'::regclass);
+  -- if_not_exists only warns and returns -1 when a policy with other arguments is already there, so
+  -- check the result: exactly one compression job on candles, at 30 days. Anything else (a stale
+  -- shorter policy would compress chunks inside the 7-day window the merge jobs rewrite) fails the
+  -- file, and nothing is recorded.
+  IF (SELECT count(*) FROM timescaledb_information.jobs
+       WHERE proc_name = 'policy_compression' AND hypertable_schema = 'public' AND hypertable_name = 'candles')
+     IS DISTINCT FROM 1
+     OR (SELECT config ->> 'compress_after' FROM timescaledb_information.jobs
+          WHERE proc_name = 'policy_compression' AND hypertable_schema = 'public' AND hypertable_name = 'candles')
+        IS DISTINCT FROM '30 days' THEN
+    RAISE EXCEPTION 'candles must have exactly one compression policy, at 30 days: remove the other with remove_compression_policy(''candles'') and apply this file again';
+  END IF;
 END $$;
 
 DROP FUNCTION migrations.add_policy_30d(regclass);

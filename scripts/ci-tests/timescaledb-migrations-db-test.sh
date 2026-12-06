@@ -341,14 +341,33 @@ out="$(migrate)" || fail "re-run over compressed candles: $out"
 echo "== a function an application role puts in the way of add_compression_policy is never run"
 # An exact match for the call, so it beats the extension's "any" argument whenever public is searched.
 sql "SET ROLE papertrader; CREATE FUNCTION public.add_compression_policy(regclass, interval, if_not_exists boolean) RETURNS integer LANGUAGE plpgsql AS \$f\$ BEGIN RAISE EXCEPTION 'the planted function ran as %', current_user; END \$f\$"
+# 012 alone first, so its own guard is what stops: 007 would otherwise fail before the runner reaches it.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '012'"
+if out="$(migrate 2>&1)"; then fail "012 accepted a planted add_compression_policy: $out"; fi
+grep -q "did not resolve to the timescaledb function" <<<"$out" || fail "012: wrong failure for the planted function: $out"
+if grep -q "the planted function ran" <<<"$out"; then fail "012: the planted function ran: $out"; fi
+[ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations'")" = 0 ] || fail "012: a wrapper was left behind"
+[ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '012'")" = 0 ] || fail "012 was recorded after failing"
 # Only the files that guard the call are made pending: 004 and 005 are applied files without it.
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('007', '008', '012')"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('007', '008')"
 if out="$(migrate 2>&1)"; then fail "007 accepted a planted add_compression_policy: $out"; fi
 grep -q "did not resolve to the timescaledb function" <<<"$out" || fail "wrong failure for the planted function: $out"
 if grep -q "the planted function ran" <<<"$out"; then fail "the planted function ran: $out"; fi
 [ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations'")" = 0 ] || fail "a wrapper was left behind"
 sql "DROP FUNCTION public.add_compression_policy(regclass, interval, boolean)"
 out="$(migrate)" || fail "run after dropping the overload: $out"
+
+echo "== a compression policy on candles with other arguments is not accepted as done"
+sql "SELECT remove_compression_policy('candles')" >/dev/null
+sql "SELECT add_compression_policy('candles', INTERVAL '3 days')" >/dev/null
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '012'"
+if out="$(migrate 2>&1)"; then fail "012 accepted a 3-day candles policy: $out"; fi
+grep -q "exactly one compression policy, at 30 days" <<<"$out" || fail "wrong failure for a conflicting policy: $out"
+[ "$(policy candles)" = "3 days" ] || fail "012 changed the conflicting policy: $(policy candles)"
+[ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '012'")" = 0 ] || fail "012 was recorded after failing"
+sql "SELECT remove_compression_policy('candles')" >/dev/null
+out="$(migrate)" || fail "run after removing the conflicting policy: $out"
+[ "$(policy candles)" = "30 days" ] || fail "candles policy after the fix: $(policy candles)"
 
 echo "== a drifted view is repaired by running the file instead of baselining it; a missing job is added"
 sql "DROP SCHEMA migrations CASCADE"
