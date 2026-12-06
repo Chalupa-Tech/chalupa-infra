@@ -78,6 +78,18 @@ expect third-party-no-values 0 "ok "
 chart own-no-values "" "chalupa-tech/svc:v1" "postgres:16-alpine"
 rm "$WORK/own-no-values/values.yaml"
 expect own-no-values 1 "does not set image.registry"
+chart deeper-indent 'image:
+    registry: gitea.example
+    repository: chalupa-tech/svc
+    tag: v2.0.0' "$RELEASE" "postgres:16-alpine"
+expect deeper-indent 1 "does not move image.tag"
+chart version-gated "$VALUES" "$RELEASE" \
+  '{{ if semverCompare ">=1.0.0" .Values.image.tag }}gitea.example/chalupa-tech/svc:v2.0.0{{ else }}postgres:16{{ end }}'
+expect version-gated 1 "still runs gitea.example/chalupa-tech/svc:v2.0.0"
+chart operator-image "$VALUES" "$RELEASE" "postgres:16-alpine"
+printf 'apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: db\nspec:\n  imageName: gitea.example/chalupa-tech/db:v1\n' \
+  > "$WORK/operator-image/templates/cluster.yaml"
+expect operator-image 1 "still runs gitea.example/chalupa-tech/db:v1"
 chart broken "$VALUES" '{{ required "boom" .Values.absent }}' "$RELEASE"
 expect broken 1 "helm template failed"
 

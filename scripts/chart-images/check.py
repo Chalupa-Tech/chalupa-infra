@@ -6,28 +6,34 @@ ours, or the release image on another tag, is not moved by a release and falls
 behind. A service with more than one program builds them all into its one image
 and picks one with the container's `command`.
 
-The chart is rendered with its own values, and again with image.tag replaced
-as a release would replace it, so that a tag written out by hand is caught even
-while it equals today's. Every `image:` string in the second result is checked.
-A template that the chart's values switch off is not seen.
+The chart is rendered with its own values, and again from a copy whose
+values.yaml has been rewritten the way a release rewrites it, so that a tag
+written out by hand is caught even while it equals today's. Every `image` and
+`imageName` string in the second result is checked. A template that the chart's
+values switch off is not seen.
 
 Usage: check.py CHART_DIR...
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 import yaml
 
 OWN = re.compile(r"(^|/)chalupa-tech/")
-NEXT_TAG = "v0.0.0-next-release"
+# Later than any real version, so a template gated on the version stays on.
+NEXT_TAG = "v9999.0.0"
+# The sed in release-reusable.yml's "Update image tag" step.
+RELEASE_LINE = re.compile(r"(?m)^  tag:.*")
 
 
 def images(node):
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "image" and isinstance(value, str):
+            if key in ("image", "imageName") and isinstance(value, str):
                 yield value
             else:
                 yield from images(value)
@@ -43,8 +49,8 @@ def own_images(chart, *helm_args):
     return {ref for doc in yaml.safe_load_all(run.stdout) for ref in images(doc) if OWN.search(ref)}
 
 
-def release_repository(chart):
-    """registry/repository of the image a release moves, or None."""
+def image_values(chart):
+    """The chart's image mapping if it names a release image, or None."""
     path = os.path.join(chart, "values.yaml")
     if not os.path.exists(path):
         return None
@@ -53,7 +59,18 @@ def release_repository(chart):
     image = values.get("image") if isinstance(values, dict) else None
     if not isinstance(image, dict) or not all(image.get(k) for k in ("registry", "repository", "tag")):
         return None
-    return f"{image['registry']}/{image['repository']}"
+    return image
+
+
+def release(chart, into):
+    """A copy of the chart as the release of NEXT_TAG would leave it."""
+    copy = shutil.copytree(chart, os.path.join(into, "chart"))
+    path = os.path.join(copy, "values.yaml")
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(RELEASE_LINE.sub(f"  tag: {NEXT_TAG}", text))
+    return copy
 
 
 def problems(chart):
@@ -61,11 +78,15 @@ def problems(chart):
         own = own_images(chart)
         if not own:
             return []
-        repository = release_repository(chart)
-        if repository is None:
+        if image_values(chart) is None:
             return [f"runs {ref}, but values.yaml does not set image.registry, .repository and .tag" for ref in sorted(own)]
-        expected = f"{repository}:{NEXT_TAG}"
-        moved = own_images(chart, "--set-string", f"image.tag={NEXT_TAG}")
+        with tempfile.TemporaryDirectory() as tmp:
+            released = release(chart, tmp)
+            image = image_values(released)
+            if image is None or image["tag"] != NEXT_TAG:
+                return ["a release rewrites the `  tag:` lines of values.yaml, and that does not move image.tag"]
+            expected = f"{image['registry']}/{image['repository']}:{NEXT_TAG}"
+            moved = own_images(released)
     except RuntimeError as err:
         return [str(err)]
     return [f"after a release of {NEXT_TAG} still runs {ref}, not {expected}" for ref in sorted(moved - {expected})]
