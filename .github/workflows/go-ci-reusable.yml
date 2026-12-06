@@ -6,11 +6,15 @@ name: Reusable Go CI
 #   jobs:
 #     ci:
 #       uses: Chalupa-Tech/chalupa-infra/.github/workflows/go-ci-reusable.yml@main
-#       secrets: inherit
+#       secrets:
+#         GH_PAT: ${{ secrets.GH_PAT }}
 #
 # The caller must trigger on pull_request with
 # types: [opened, edited, synchronize, reopened], because the pr-title job
 # reads the title and has to run again when it is edited.
+# A caller that sets changelog_release_gate: true must also list `labeled` and
+# `unlabeled`, because the gate reads the release-deferred label and has to run
+# again when it is added or removed.
 #
 # Job names are the ones the repos' branch protection requires today
 # ("Build & Test", "Enforce Changelog"). GitHub reports a job of a called
@@ -55,6 +59,11 @@ on:
         required: false
         type: string
         default: ''
+      changelog_release_gate:
+        description: 'Enforce Changelog also fails a PR that adds lines under [Unreleased] without cutting a numbered release heading, unless it carries the release-deferred label (the caller must trigger on labeled and unlabeled too)'
+        required: false
+        type: boolean
+        default: false
     secrets:
       GH_PAT:
         description: 'Lets go build fetch private Chalupa-Tech modules'
@@ -81,13 +90,19 @@ jobs:
           # Accepted types: feat | fix | chore | docs | ci | test |
           # refactor | perf | build | style | revert. Optional scope
           # in parens; optional `!` for breaking changes.
+          # Also accepted: `release: vX.Y.Z`, optionally followed by a
+          # description (numeric version only, as the release workflow reads
+          # it), the subject release-reusable.yml tells people to use for a
+          # manual release.
           RE='^(feat|fix|chore|docs|ci|test|refactor|perf|build|style|revert)(\([^)]+\))?!?:[[:space:]].+'
-          if [[ "$TITLE" =~ $RE ]]; then
+          RELEASE_RE='^release:[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+([[:space:]].*)?$'
+          if [[ "$TITLE" =~ $RE || "$TITLE" =~ $RELEASE_RE ]]; then
             echo "PR title OK: $TITLE"
           else
             echo "::error::PR title must follow Conventional Commits:"
             echo "::error::  <type>[(scope)][!]: <subject>"
             echo "::error::Accepted types: feat, fix, chore, docs, ci, test, refactor, perf, build, style, revert"
+            echo "::error::or, for a manual release: release: vX.Y.Z"
             echo "::error::Got: $TITLE"
             exit 1
           fi
@@ -97,12 +112,17 @@ jobs:
     if: inputs.run_build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
+
+      # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
+      # caller whose go.mod asks for a newer toolchain than go_version still built.
+      - name: Allow the toolchain go.mod asks for
+        run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
 
       - name: Configure Git for Private Modules
         env:
@@ -144,6 +164,10 @@ jobs:
           RACE_FLAG="$RACE"
           while IFS= read -r line; do
             [ -z "$line" ] && continue
+            if [[ "$line" != *=* ]]; then
+              echo "::error::test_env line '$line' is not KEY=VALUE."
+              exit 1
+            fi
             key="${line%%=*}"
             if [[ ! "$key" =~ ^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*_TEST_[A-Z0-9_]+$ ]]; then
               echo "::error::test_env key '$key' is not a *_TEST_* variable name."
@@ -161,60 +185,156 @@ jobs:
     name: Lint
     if: inputs.run_build && inputs.lint
     runs-on: ubuntu-latest
+    # The third-party lint action runs here: it gets no write access.
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
 
-      - name: Configure Git for Private Modules
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-        if: env.GH_PAT != ''
-        run: |
-          git config --global url."https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech".insteadOf "https://github.com/Chalupa-Tech"
+      # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
+      # caller whose go.mod asks for a newer toolchain than go_version still built.
+      - name: Allow the toolchain go.mod asks for
+        run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
 
-      # Fetch modules while the token is configured, then drop it, so the
-      # third-party lint action below never runs with the credential in git config.
-      - name: Download modules, then remove the credential
-        run: |
-          go mod download
-          if [ -n "$GH_PAT" ]; then
-            git config --global --unset-all url."https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech".insteadOf
-          fi
+      # Fetch private modules with the token, then stop: the third-party lint
+      # action below never sees the credential. The URL rewrite is passed
+      # through GIT_CONFIG_* variables, so it exists only for this step's
+      # processes and a failed download cannot leave the token in global git
+      # config. Without a token there is nothing private to fetch (and `go mod
+      # download` would fail even where vendor/ would do), so the step is a
+      # no-op and the lint action fetches what it needs itself.
+      - name: Download private modules
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$GH_PAT" ]; then
+            echo "No GH_PAT: skipping module download."
+            exit 0
+          fi
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
+          export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
+          go mod download
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ inputs.golangci_lint_version }}
+          # One run lists every finding: the default shows at most three
+          # repeats of one message and hides the rest until they are fixed.
+          args: --max-same-issues=0
 
   check-changelog:
     name: Enforce Changelog
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Check for Changelog modifications
         env:
           BASE_REF: ${{ github.base_ref }}
+          RELEASE_GATE: ${{ inputs.changelog_release_gate }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          CHANGED=$(git diff --name-only "origin/${BASE_REF}...HEAD")
-
-          # Skip enforcement if only CI/workflow files changed
-          if echo "$CHANGED" | grep -qvE '^\.(github|gitignore)'; then
-            if echo "$CHANGED" | grep -q "CHANGELOG.md"; then
-              echo "CHANGELOG.md has been modified."
-            else
-              echo "::error::CHANGELOG.md must be modified in every PR."
-              exit 1
-            fi
+          set -euo pipefail
+          # Paths are read NUL-delimited and compared whole: a nested
+          # docs/CHANGELOG.md or a file named .gitignored must not count.
+          # --no-renames lists both sides of a move, so a file moved into
+          # .github/ still counts as a change to its old path.
+          #
+          # The base is the test merge commit's first parent, the base tip that
+          # commit was built on, not a fresh fetch of origin/<base>: a rerun or a
+          # queued run must judge the same tree, whatever merged in between.
+          if BASE_SHA=$(git rev-parse --verify --quiet "HEAD^2^{commit}" >/dev/null && git rev-parse "HEAD^1"); then
+            :
           else
-            echo "Only CI/config files changed, skipping changelog requirement."
+            BASE_SHA=$(git merge-base "origin/${BASE_REF}" HEAD)
           fi
+          CHANGED_FILE="$RUNNER_TEMP/changed-paths"
+          git diff --name-only -z --no-renames "$BASE_SHA" HEAD > "$CHANGED_FILE"
+
+          NEEDS_CHANGELOG=false
+          HAS_CHANGELOG=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              CHANGELOG.md) HAS_CHANGELOG=true; NEEDS_CHANGELOG=true ;;
+              .github/*|.gitignore) ;;
+              *) NEEDS_CHANGELOG=true ;;
+            esac
+          done < "$CHANGED_FILE"
+
+          # Skip enforcement if only CI/workflow/.gitignore files changed.
+          if [ "$NEEDS_CHANGELOG" = false ]; then
+            echo "Only CI/config files changed, skipping changelog requirement."
+            exit 0
+          fi
+
+          if [ "$HAS_CHANGELOG" = false ]; then
+            echo "::error::CHANGELOG.md must be modified in every PR."
+            exit 1
+          fi
+          echo "CHANGELOG.md has been modified."
+
+          if [ "$RELEASE_GATE" != "true" ]; then
+            exit 0
+          fi
+
+          # Deleting the changelog, or replacing it with a symlink, is a change
+          # to it but not the one wanted: the release workflow reads the file.
+          if [ ! -f CHANGELOG.md ] || [ -L CHANGELOG.md ]; then
+            echo "::error::CHANGELOG.md must be a regular file after the PR."
+            exit 1
+          fi
+
+          # Stronger gate (changelog_release_gate): when CHANGELOG accumulates
+          # entries under `## [Unreleased]` but the PR does not also cut a
+          # numbered `## [X.Y.Z]` heading, the Release workflow's strictly
+          # numeric regex silently skips the merge to main and no image gets
+          # published. Require either a release cut in this PR, or an explicit
+          # `release-deferred` label that acknowledges the operator is
+          # intentionally batching.
+          if echo "$PR_LABELS" | grep -q '"release-deferred"'; then
+            echo "PR is labeled release-deferred: accumulating under Unreleased without cutting a release is intentional."
+            exit 0
+          fi
+
+          # The gate reads sections of the whole file, never a diff: the lines
+          # under `## [Unreleased]` (the release workflow's own count of
+          # pending entries) before and after the PR. They must be empty, which
+          # is what cutting a numbered heading leaves, or free of added lines,
+          # which is an earlier deferred batch this PR keeps or trims. Anything
+          # else is an entry the release workflow will not ship.
+          unreleased() {
+            awk '/^##[[:space:]]+\[Unreleased\]/{f=1;next} /^##[[:space:]]+\[/{f=0} f && NF'
+          }
+          BASE_UNRELEASED=$({ git show "${BASE_SHA}:CHANGELOG.md" 2>/dev/null || true; } | unreleased)
+          HEAD_UNRELEASED=$(unreleased < CHANGELOG.md)
+
+          if [ -z "$HEAD_UNRELEASED" ]; then
+            echo "Nothing is left under [Unreleased]: the PR cuts a release or adds no entries."
+            exit 0
+          fi
+          # Lines only removed or kept (an entry withdrawn from a deferred
+          # batch) add nothing to the release backlog.
+          ADDED=$(comm -13 <(printf '%s\n' "$BASE_UNRELEASED" | sort -u) <(printf '%s\n' "$HEAD_UNRELEASED" | sort -u))
+          if [ -z "$ADDED" ]; then
+            echo "This PR adds nothing under [Unreleased]: gate satisfied."
+            exit 0
+          fi
+
+          echo "::error::CHANGELOG.md leaves lines under '## [Unreleased]' that this PR added or changed, and does not move them under a numbered '## [X.Y.Z]' release heading. The Release workflow on main will silently skip this work and no image will be published."
+          echo ""
+          echo "Two ways to fix:"
+          echo "  1. Promote the Unreleased entries by adding '## [X.Y.Z] - YYYY-MM-DD' below the '## [Unreleased]' line in this PR."
+          echo "  2. If you intentionally want to batch this work into a future release, label this PR 'release-deferred'."
+          exit 1
