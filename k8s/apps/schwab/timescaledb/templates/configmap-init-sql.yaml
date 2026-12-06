@@ -60,8 +60,10 @@ data:
         timescaledb.compress_segmentby = 'symbol, frequency',
         timescaledb.compress_orderby = 'time DESC'
     );
-    -- No compression policy on candles: the feed backfill upserts history back to listing date every
-    -- night, which would reopen compressed chunks.
+    -- The compression policy (30 days) comes from migrations/012_compress_candles.sql, which the
+    -- migrate Job applies after the cluster exists. The feed backfill still re-publishes history back
+    -- to listing date every night, but go-market-store (v0.11.3) sends only new or changed rows to
+    -- its upsert, so an unchanged republish leaves compressed chunks alone.
 
     -- Intraday quote snapshots (append-only, 30-day retention)
     CREATE TABLE IF NOT EXISTS quotes (

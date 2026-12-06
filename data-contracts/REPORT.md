@@ -121,6 +121,7 @@ None.
 
 Retention and compression the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs; intervals compared in seconds as PostgreSQL computes them.
 
+- public.candles: compression 30 days declared in `data-contracts/schema-catalog.json`, no live job
 - public.quotes: retention 30 days declared in `data-contracts/schema-catalog.json`, no live job
 
 ## Datasets
@@ -465,8 +466,8 @@ Limitations: Two series for the same instant can coexist under different `source
 | Transport | NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*); the merge jobs write inside the database |
 | Readers | go-paper-trader start-up warm-up and bars, RecentCandles (go-schwab-accounts-and-trading internal/store/candles.go:31, cmd/paper-trader/main.go:530); backtest CLI, run by hand, `--table candles` for bars (go-schwab-accounts-and-trading cmd/backtest/main.go:127); views candle_backfill_gaps*, candle_source_variance* (migration 001); Schwab Trading dashboard, symbol list and candlestick panels (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:38,324); papertrader role holds SELECT (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml GRANT) |
 | Clock | event: time (bar start, timestamptz; Schwab bars at the exchange bar start, quote bars on UTC bucket boundaries), receipt: none |
-| Policy | retention: (declared: none (configmap-init-sql.yaml "No retention on candles"), live: none), compression: (declared: columnstore enabled, segmentby symbol and frequency, orderby time DESC, and no compression policy (configmap-init-sql.yaml, so nightly backfill upserts do not reopen chunks), live: none, the setting is on and no policy job exists; 0 of 81 chunks compressed on 2026-12-03 (chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md:69)) |
-| Aging | tier: hot, until: forever; tier: compressed, after: never; tier: deleted, after: never |
+| Policy | retention: (declared: none (configmap-init-sql.yaml "No retention on candles"), live: none), compression: (declared: 30 days (migration 012_compress_candles.sql; segmentby symbol and frequency, orderby time DESC; go-market-store v0.11.3 sends only new or changed rows to the upsert, so the nightly backfill does not reopen chunks), live: none until migration 012 is applied; 0 of 81 chunks compressed on 2026-12-03 (chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md:69)) |
+| Aging | tier: hot, until: 30d; tier: compressed, after: 30d; tier: deleted, after: never |
 | Quality | completeness: candle_backfill_gaps views list quote bars with no Schwab bar (dashboard panel only), timeliness: unknown, uniqueness: unique index idx_candles_unique on (time, symbol, frequency, source), validity: NOT NULL on time symbol frequency only; candle_source_variance views compare quote and Schwab bars (dashboard panel only) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with WAL archiving; the offsite-copy CronJob copies the buckets to Backblaze B2 (k8s/apps/schwab/timescaledb/templates/scheduled-backup.yaml) |
 | Loss signal | signal: candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter, alert: none on rows; CronJobFailed for a failed backfill run |
