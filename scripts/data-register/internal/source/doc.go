@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"sort"
 	"strconv"
@@ -41,10 +42,68 @@ func Decode(read string, b []byte) (*Doc, *Problem) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, &Problem{Read: read, Kind: NotJSON}
 	}
-	if dec.More() {
-		return nil, &Problem{Read: read, Kind: NotJSON}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, &Problem{Read: read, Kind: NotJSON} // trailing data
+	}
+	if !uniqueKeys(b) {
+		// Two values for one key: which one a reader would take is a guess.
+		return nil, &Problem{Read: read, Kind: Ambiguous}
 	}
 	return newDoc(read, v), nil
+}
+
+// uniqueKeys reports that no JSON object in b repeats a key.
+func uniqueKeys(b []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	type frame struct {
+		obj     bool
+		keys    map[string]bool
+		wantKey bool
+	}
+	var stack []*frame
+	for {
+		t, err := dec.Token()
+		if err == io.EOF {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		switch x := t.(type) {
+		case json.Delim:
+			switch x {
+			case '{', '[':
+				if top != nil && top.obj {
+					top.wantKey = true
+				}
+				stack = append(stack, &frame{obj: x == '{', keys: map[string]bool{}, wantKey: x == '{'})
+				continue
+			default:
+				stack = stack[:len(stack)-1]
+				if len(stack) > 0 && stack[len(stack)-1].obj {
+					stack[len(stack)-1].wantKey = true
+				}
+				continue
+			}
+		case string:
+			if top != nil && top.obj && top.wantKey {
+				if top.keys[x] {
+					return false
+				}
+				top.keys[x] = true
+				top.wantKey = false
+				continue
+			}
+		}
+		if top != nil && top.obj {
+			top.wantKey = true
+		}
+	}
 }
 
 func newDoc(read string, v any) *Doc {

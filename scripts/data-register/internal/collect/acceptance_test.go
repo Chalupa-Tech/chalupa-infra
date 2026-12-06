@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
@@ -177,5 +178,189 @@ func TestDatabaseRestartStops(t *testing.T) {
 	}
 	if _, err := collector(&world{pods: []string{"timescaledb-1", "timescaledb-2"}}).Collect(); err == nil || !strings.Contains(err.Error(), "STOP") {
 		t.Fatalf("a failover during collection: %v", err)
+	}
+	// A pod recreated under the same name restarts its count: review #6, #22.
+	if _, err := collector(&world{uids: []string{"a", "b"}, restarts: []int64{3, 0}}).Collect(); err == nil || !strings.Contains(err.Error(), "STOP") {
+		t.Fatalf("a recreated primary during collection: %v", err)
+	}
+	// No status for the PostgreSQL container is no reading, not zero restarts.
+	w := &world{edit: rewrite("db-primary", func(v any) any {
+		p := v.(map[string]any)["items"].([]any)[0].(map[string]any)
+		p["status"] = map[string]any{"containerStatuses": []any{}}
+		return v
+	})}
+	if _, err := collector(w).Collect(); err == nil {
+		t.Fatal("collected with no status for the database container")
+	}
+}
+
+// ---- review round 1: a result counts only on its own positive evidence
+
+func jobsWith(items ...any) func(string, []byte) ([]byte, error) {
+	return rewrite("jobs", func(any) any { return map[string]any{"items": items} })
+}
+
+func job(name string, created time.Duration, uid string, status map[string]any) map[string]any {
+	return map[string]any{"metadata": map[string]any{"name": name, "creationTimestamp": ago(created),
+		"ownerReferences": []any{map[string]any{"kind": "CronJob", "name": "openbao-snapshot", "uid": uid}}}, "status": status}
+}
+
+func latestRun(t *testing.T, w *world) value.Value {
+	t.Helper()
+	for _, f := range factsOf(run(t, w).Datasets["backups.openbao"], "cron.latest") {
+		return f.Args["run"]
+	}
+	t.Fatal("no latest-run fact")
+	return value.Value{}
+}
+
+// Review #4, #11, #16: success needs a Complete condition; a Job of an
+// earlier CronJob with the same name is not this one's; a tie or both
+// conditions is a conflict.
+func TestJobOutcomeNeedsEvidence(t *testing.T) {
+	cond := func(ty string) map[string]any {
+		return map[string]any{"conditions": []any{map[string]any{"type": ty, "status": "True"}}}
+	}
+	for name, c := range map[string]struct {
+		w    *world
+		want value.Value
+	}{
+		"no conditions":   {&world{edit: jobsWith(job("j", time.Hour, "cj-1", map[string]any{}))}, value.W("cron.run", "unfinished")},
+		"complete":        {&world{edit: jobsWith(job("j", time.Hour, "cj-1", cond("Complete")))}, value.W("cron.run", "succeeded")},
+		"earlier cronjob": {&world{edit: jobsWith(job("j", time.Hour, "cj-0", cond("Complete")))}, value.W("cron.run", "none")},
+		"no status":       {&world{edit: jobsWith(map[string]any{"metadata": job("j", time.Hour, "cj-1", nil)["metadata"]})}, value.UnreadWord("cron.run", value.Missing)},
+		"complete and failed": {&world{edit: jobsWith(job("j", time.Hour, "cj-1", map[string]any{"conditions": []any{
+			map[string]any{"type": "Complete", "status": "True"}, map[string]any{"type": "Failed", "status": "True"}}}))}, value.UnreadWord("cron.run", value.Conflict)},
+		"tie": {&world{edit: jobsWith(job("a", time.Hour, "cj-1", cond("Complete")), job("b", time.Hour, "cj-1", cond("Failed")))}, value.UnreadWord("cron.run", value.Conflict)},
+	} {
+		if got := latestRun(t, c.w); got.State != c.want.State || got.Text != c.want.Text || got.Why != c.want.Why {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// Review #8: an etcd snapshot that does not say whether it is ready is not
+// counted as failed; a repeated object is not counted twice.
+func TestEtcdReadinessAndIdentity(t *testing.T) {
+	strip := rewrite("etcd", func(v any) any {
+		delete(v.(map[string]any)["items"].([]any)[0].(map[string]any)["status"].(map[string]any), "readyToUse")
+		return v
+	})
+	d := run(t, &world{edit: strip}).Datasets["backups.etcd"]
+	if d.Rows.Known() || d.LastSuccess.Known() {
+		t.Errorf("readiness missing: rows %v, last success %v", d.Rows, d.LastSuccess)
+	}
+	dup := rewrite("etcd", func(v any) any {
+		items := v.(map[string]any)["items"].([]any)
+		v.(map[string]any)["items"] = append(items, items[0])
+		return v
+	})
+	d = run(t, &world{edit: dup}).Datasets["backups.etcd"]
+	if d.Rows.Known() || d.Rows.Why != value.Conflict {
+		t.Errorf("a repeated snapshot: rows %v", d.Rows)
+	}
+}
+
+// Review #2, #9, #14, #23: two servers both reporting themselves the
+// stream's leader is no authority: the counts are not read.
+func TestCompetingLeaders(t *testing.T) {
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !strings.HasPrefix(r, "jsz ") {
+			return b, nil
+		}
+		server := strings.TrimPrefix(r, "jsz ")
+		return rewrite(r, func(v any) any {
+			for _, a := range v.(map[string]any)["account_details"].([]any) {
+				for _, st := range a.(map[string]any)["stream_detail"].([]any) {
+					sm := st.(map[string]any)
+					if sm["name"] == "SCHWAB_MARKET" {
+						sm["cluster"].(map[string]any)["leader"] = server
+					}
+				}
+			}
+			return v
+		})(r, b)
+	}}
+	st := run(t, w).Stream("SCHWAB_MARKET")
+	if st.Messages.Known() || st.Bytes.Known() || st.Leader.Known() || st.Messages.Why != value.Conflict {
+		t.Fatalf("messages %v bytes %v leader %v", st.Messages, st.Bytes, st.Leader)
+	}
+	for _, k := range st.Consumers {
+		if k.Pending.Known() {
+			t.Errorf("consumer pending %v under conflicting leaders", k.Pending)
+		}
+	}
+}
+
+// Review #3, #17: an engine that does not say it is active, or a replica
+// mode outside Longhorn's three, gives no health count.
+func TestLonghornHealthNeedsActiveEngineAndKnownModes(t *testing.T) {
+	edit := func(f func(e map[string]any)) *world {
+		return &world{edit: rewrite("longhorn-engines", func(v any) any {
+			for _, e := range v.(map[string]any)["items"].([]any) {
+				em := e.(map[string]any)
+				if em["spec"].(map[string]any)["volumeName"] == "pvc-1" {
+					f(em)
+				}
+			}
+			return v
+		})}
+	}
+	v := run(t, edit(func(e map[string]any) {
+		e["status"] = map[string]any{"replicaModeMap": map[string]any{"r1": "RW", "r2": "XX"}}
+	})).
+		Volume("schwab-ddowell/timescaledb-1")
+	if v.Healthy.Known() || v.Rebuilding.Known() {
+		t.Errorf("unknown mode: healthy %v rebuilding %v", v.Healthy, v.Rebuilding)
+	}
+	v = run(t, edit(func(e map[string]any) { delete(e["spec"].(map[string]any), "active") })).Volume("schwab-ddowell/timescaledb-1")
+	if v.Healthy.Known() {
+		t.Errorf("engine with no active flag: healthy %v", v.Healthy)
+	}
+}
+
+// Review #5, #10, #15: a named read answered by another object gives none
+// of that object's values.
+func TestWrongObjectGivesNoValues(t *testing.T) {
+	w := &world{edit: rewrite("cnpg-cluster", func(v any) any {
+		v.(map[string]any)["metadata"].(map[string]any)["name"] = "another"
+		return v
+	})}
+	s, err := collector(w).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := s.Datasets["backups.cnpg"]
+	if d.Oldest.Known() || len(d.Problems) == 0 {
+		t.Fatalf("oldest %v problems %v", d.Oldest, d.Problems)
+	}
+}
+
+// Review #7, #19: a volume outside the register's namespaces is not read,
+// and a relation no contract or catalog declares is withheld.
+// (public.account_ledger is declared by a test contract; public.private_feed is not.)
+func TestNamesOutsideScope(t *testing.T) {
+	w := &world{edit: rewrite("pvcs", func(v any) any {
+		m := v.(map[string]any)
+		m["items"] = append(m["items"].([]any), pvc("other-tenant", "undeclared-claim-123", "longhorn", "1Gi", day))
+		return m
+	})}
+	w2 := w.edit
+	w.edit = func(r string, b []byte) ([]byte, error) {
+		b, _ = w2(r, b)
+		if r != "sql catalog" {
+			return b, nil
+		}
+		return rewrite(r, func(v any) any {
+			return append(v.([]any), map[string]any{"name": "public.private_feed", "kind": "table", "bytes": 8192, "rows": 1, "rls": false})
+		})(r, b)
+	}
+	s := run(t, w)
+	if s.Volume("other-tenant/undeclared-claim-123") != nil {
+		t.Error("another tenant's volume is listed")
+	}
+	b, _ := json.Marshal(s)
+	if strings.Contains(string(b), "undeclared-claim-123") || strings.Contains(string(b), "private_feed") {
+		t.Error("an undeclared name reached the snapshot")
 	}
 }

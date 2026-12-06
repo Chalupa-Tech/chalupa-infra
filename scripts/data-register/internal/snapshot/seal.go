@@ -77,7 +77,7 @@ func (s *sealer) fix(v value.Value, where string) value.Value {
 		}
 		return r
 	}
-	if v.Kind == value.Name && v.State == value.Measured {
+	if v.Kind == value.Name && v.Text != "" {
 		scope := "" // consumers and subjects are checked against every stream's declarations
 		if n := s.names.N(value.NameKind(v.Set), v.Text, scope); n.State != value.Measured && !s.anyStream(v) {
 			s.note(where, "name not declared", v.Text)

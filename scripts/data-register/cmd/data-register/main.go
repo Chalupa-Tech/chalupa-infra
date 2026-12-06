@@ -97,7 +97,11 @@ func runCollect(root string, allow bool) error {
 	if err != nil {
 		return err
 	}
-	c := &collect.Collector{R: source.Kubectl{Log: os.Stderr}, Cfg: collect.DefaultConfig, Contracts: cs, Now: time.Now, Log: os.Stderr}
+	cat, err := inventory.LoadCatalog(root)
+	if err != nil {
+		return err
+	}
+	c := &collect.Collector{R: source.Kubectl{Log: os.Stderr}, Cfg: collect.DefaultConfig, Contracts: cs, Catalog: cat.Names(), Now: time.Now, Log: os.Stderr}
 	m, err := c.Collect()
 	if err != nil {
 		return err
@@ -299,9 +303,13 @@ func build(root string) (*state, error) {
 		s.problems = append(s.problems, err.Error())
 		s.measured = &snapshot.Snapshot{}
 	}
+	cat, err := inventory.LoadCatalog(root)
+	if err != nil {
+		return nil, err
+	}
 	// A hand-edited or old snapshot is sealed before anything reads it, so
 	// nothing that failed the checks reaches the report.
-	if n := snapshot.Seal(s.measured, collect.Declared(cs), io.Discard); n > 0 {
+	if n := snapshot.Seal(s.measured, collect.Declared(cs, cat.Names()), io.Discard); n > 0 {
 		s.problems = append(s.problems, fmt.Sprintf("data-contracts/measured.json holds %d values that failed the checks: run collect", n))
 	}
 	// Service-created tables and every stream are known only from the
@@ -313,10 +321,6 @@ func build(root string) (*state, error) {
 		for _, p := range measuredProblems(s.measured) {
 			s.problems = append(s.problems, "data-contracts/measured.json: "+p+": run collect")
 		}
-	}
-	cat, err := inventory.LoadCatalog(root)
-	if err != nil {
-		return nil, err
 	}
 	catKind := map[string]string{}
 	for _, r := range cat.Relations {

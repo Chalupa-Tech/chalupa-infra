@@ -24,7 +24,7 @@ var Words = map[string][]string{
 	// CNPG Backup phases (api/v1 backup_types.go).
 	"backup.phase":      {"pending", "started", "running", "finalizing", "completed", "failed", "walArchivingFailing"},
 	"snapshot.location": {"local", "s3"},
-	"cron.run":          {"failed", "running", "succeeded", "none"},
+	"cron.run":          {"failed", "running", "succeeded", "unfinished", "none"},
 	// What a dataset's limit is.
 	"limit": {"stream-max-bytes", "volume-capacity", "volume-nominal", "store-disk-cap", "database-volume"},
 	// A store's retention flag value, in its documented shape (checked as a
@@ -191,6 +191,23 @@ func (n Names) declared(k NameKind, s, scope string) bool {
 		return d.Subjects[scope][s]
 	case NWorkload:
 		return d.Workloads == nil || d.Workloads[s]
+	case NRelation:
+		// a contract or the schema catalog (the repository's migrations)
+		// declares it, or TimescaleDB generated it from a number
+		return d.Relations[s] || materialized.MatchString(s)
+	case NProc:
+		return procs[s]
 	}
 	return true
+}
+
+var materialized = regexp.MustCompile(`^_timescaledb_internal\._materialized_hypertable_[0-9]{1,9}$`)
+
+// procs are the job procedures a name may be: TimescaleDB's own policies,
+// and the functions the repository's migrations define for jobs
+// (k8s/apps/schwab/timescaledb/migrations/002 and 006).
+var procs = map[string]bool{
+	"policy_compression": true, "policy_retention": true, "policy_refresh_continuous_aggregate": true,
+	"policy_reorder": true, "policy_job_stat_history_retention": true, "policy_telemetry": true, "policy_job_error_retention": true,
+	"merge_quote_candles": true, "merge_quote_candles_1h": true, "merge_quote_candles_1d": true,
 }

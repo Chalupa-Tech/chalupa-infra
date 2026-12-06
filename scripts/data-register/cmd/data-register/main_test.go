@@ -214,3 +214,19 @@ func TestMeasureKindAgainstCatalog(t *testing.T) {
 		t.Fatalf("a matching kind flagged:\n%s", got)
 	}
 }
+
+// Review #18: a name is checked in every state that carries text, not
+// only when measured.
+func TestSealChecksNamesInEveryState(t *testing.T) {
+	for _, st := range []value.State{value.Provisional, value.Estimate} {
+		m := &snapshot.Snapshot{CollectedAt: "2026-12-05T12:00:00Z", Streams: []snapshot.Stream{stream("A")}, Relations: []snapshot.Relation{relation("public.x", "table")},
+			Nodes: []snapshot.Node{{Name: value.Value{State: st, Kind: value.Name, Set: "relation", Text: "public." + strings.ToLower(strings.ReplaceAll(sentinel, "-", "_")), Why: value.Follower}}}}
+		s, err := build(root(t, m, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := s.render(); strings.Contains(strings.ToUpper(out), "9999") {
+			t.Errorf("%s: an undeclared name reached the report", st)
+		}
+	}
+}

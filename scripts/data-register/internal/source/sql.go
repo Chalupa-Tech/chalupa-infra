@@ -64,12 +64,15 @@ func Literal(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 // safe: it takes the ACCESS SHARE lock a SELECT takes anyway (so the
 // relation cannot be swapped before the scan), then checks that it is a
 // plain or partitioned table without row-level security, none of whose
-// partitions is foreign, and, when given, that the time column has a
+// descendants (partitions, inherited tables, chunks) is foreign or has it, and, when given, that the time column has a
 // built-in date or time type. Otherwise it fails before any row is read.
 func Guard(target, timeCol string) string {
 	lit := Literal(QuoteIdent(target))
+	// Every descendant, through partitioning or plain inheritance (a
+	// hypertable's chunks are inherited): a scan of the table reads them all.
 	cond := "c.oid = " + lit + "::regclass and c.relkind in ('r', 'p') and not c.relrowsecurity and not exists " +
-		"(select 1 from pg_catalog.pg_partition_tree(c.oid) t join pg_catalog.pg_class f on f.oid = t.relid where f.relkind = 'f' or f.relrowsecurity)"
+		"(with recursive t(relid) as (select " + lit + "::regclass::oid union select i.inhrelid from pg_catalog.pg_inherits i join t on i.inhparent = t.relid) " +
+		"select 1 from t join pg_catalog.pg_class f on f.oid = t.relid where f.relkind = 'f' or f.relrowsecurity)"
 	from := "pg_class c"
 	if timeCol != "" {
 		from += " join pg_attribute a on a.attrelid = c.oid"

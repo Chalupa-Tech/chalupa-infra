@@ -21,6 +21,19 @@ type world struct {
 	// and names (before and after the collection).
 	restarts []int64
 	pods     []string
+	uids     []string
+}
+
+// next takes the head of a sequence, keeping the last for later calls.
+func next[T any](s *[]T, def T) T {
+	if len(*s) == 0 {
+		return def
+	}
+	v := (*s)[0]
+	if len(*s) > 1 {
+		*s = (*s)[1:]
+	}
+	return v
 }
 
 type obj = map[string]any
@@ -184,20 +197,10 @@ var promAnswers = []struct {
 func (w *world) answer(r string) ([]byte, error) {
 	switch {
 	case r == "db-primary":
-		n, pod := int64(3), "timescaledb-1"
-		if len(w.restarts) > 0 {
-			n = w.restarts[0]
-			if len(w.restarts) > 1 {
-				w.restarts = w.restarts[1:]
-			}
-		}
-		if len(w.pods) > 0 {
-			pod = w.pods[0]
-			if len(w.pods) > 1 {
-				w.pods = w.pods[1:]
-			}
-		}
-		return js(obj{"items": arr{obj{"metadata": obj{"name": pod}, "status": obj{"containerStatuses": arr{obj{"name": "postgres", "restartCount": n}}}}}}), nil
+		n, pod, uid := next(&w.restarts, 3), next(&w.pods, "timescaledb-1"), next(&w.uids, "pod-uid-1")
+		return js(obj{"items": arr{obj{"metadata": obj{"name": pod, "uid": uid}, "status": obj{"containerStatuses": arr{
+			obj{"name": "bootstrap-controller", "restartCount": 0, "ready": true, "containerID": "containerd://b"},
+			obj{"name": "postgres", "restartCount": n, "ready": true, "containerID": "containerd://p-" + uid}}}}}}), nil
 	case strings.HasPrefix(r, "jsz "):
 		return js(jsz(strings.TrimPrefix(r, "jsz "))), nil
 	case strings.HasPrefix(r, "promql "):
@@ -305,7 +308,8 @@ func backup(cluster, phase string, stopped time.Duration) obj {
 }
 
 func snap(node, loc string, size string, created time.Duration, ready bool) obj {
-	return obj{"spec": obj{"location": loc, "nodeName": node},
+	name := node + "-" + strings.NewReplacer("://", "-", "/", "-").Replace(loc[len(loc)-min(len(loc), 12):])
+	return obj{"metadata": obj{"name": name}, "spec": obj{"location": loc, "nodeName": node},
 		"status": obj{"size": size, "creationTime": ago(created), "readyToUse": ready}}
 }
 
@@ -386,15 +390,15 @@ var fixed = map[string][]byte{
 		backup("timescaledb", "completed", 2*day), backup("timescaledb", "completed", day), backup("timescaledb", "failed", 3*day),
 		backup("other", "completed", time.Hour),
 	}}),
-	"cnpg-cluster": js(obj{"metadata": obj{"name": "timescaledb"}, "status": obj{"firstRecoverabilityPoint": ago(14 * day), "lastSuccessfulBackup": ago(day),
+	"cnpg-cluster": js(obj{"metadata": obj{"name": "timescaledb", "namespace": "schwab-ddowell", "uid": "cl-1"}, "status": obj{"firstRecoverabilityPoint": ago(14 * day), "lastSuccessfulBackup": ago(day),
 		"lastFailedBackup": ago(3 * day), "conditions": arr{obj{"type": "Ready", "status": "True"}, obj{"type": "ContinuousArchiving", "status": "True"}}}}),
 	"scheduled-backups": js(obj{"items": arr{obj{"spec": obj{"cluster": obj{"name": "timescaledb"}, "suspend": false}}}}),
-	"cronjob": js(obj{"metadata": obj{"name": "openbao-snapshot"}, "spec": obj{"schedule": "0 3 * * *", "suspend": false},
+	"cronjob": js(obj{"metadata": obj{"name": "openbao-snapshot", "namespace": "openbao", "uid": "cj-1"}, "spec": obj{"schedule": "0 3 * * *", "suspend": false},
 		"status": obj{"lastScheduleTime": ago(9 * time.Hour), "lastSuccessfulTime": ago(9 * time.Hour)}}),
 	"jobs": js(obj{"items": arr{
-		obj{"metadata": obj{"name": "openbao-snapshot-1", "creationTimestamp": ago(33 * time.Hour), "ownerReferences": arr{obj{"kind": "CronJob", "name": "openbao-snapshot"}}},
+		obj{"metadata": obj{"name": "openbao-snapshot-1", "creationTimestamp": ago(33 * time.Hour), "ownerReferences": arr{obj{"kind": "CronJob", "name": "openbao-snapshot", "uid": "cj-1"}}},
 			"status": obj{"conditions": arr{obj{"type": "Failed", "status": "True"}}}},
-		obj{"metadata": obj{"name": "openbao-snapshot-2", "creationTimestamp": ago(9 * time.Hour), "ownerReferences": arr{obj{"kind": "CronJob", "name": "openbao-snapshot"}}},
+		obj{"metadata": obj{"name": "openbao-snapshot-2", "creationTimestamp": ago(9 * time.Hour), "ownerReferences": arr{obj{"kind": "CronJob", "name": "openbao-snapshot", "uid": "cj-1"}}},
 			"status": obj{"succeeded": 1, "conditions": arr{obj{"type": "Complete", "status": "True"}}}},
 	}}),
 	"etcd": js(obj{"items": arr{

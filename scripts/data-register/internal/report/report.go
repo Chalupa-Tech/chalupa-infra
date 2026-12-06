@@ -66,11 +66,13 @@ func Render(in Input) string {
 	if s == nil {
 		s = &snapshot.Snapshot{}
 	}
+	// A dataset collected for another measure (the contract's target or
+	// kind changed since) is not this contract's: nothing of it is shown.
 	ds := func(c *contract.Contract) *snapshot.Dataset {
-		if d := s.Datasets[c.ID]; d != nil {
+		if d := s.Datasets[c.ID]; d != nil && d.Selector == c.Measure().Selector() {
 			return d
 		}
-		return snapshot.NewDataset("")
+		return snapshot.NewDataset(c.Measure().Selector())
 	}
 	cs := append([]*contract.Contract(nil), in.Contracts...)
 	sort.SliceStable(cs, func(i, j int) bool {

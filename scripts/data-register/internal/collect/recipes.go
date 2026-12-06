@@ -613,43 +613,74 @@ func (c *Collector) cronJob(d *snapshot.Dataset, k *contract.Contract) {
 	if p != nil {
 		return
 	}
+	// A Job is this CronJob's when its owner reference carries the
+	// CronJob's uid: a Job left by an earlier CronJob of the same name is not.
+	uid, _ := cj.Str("metadata.uid")
 	var newest *source.Doc
 	var newestT time.Time
+	tie := false
 	for _, j := range jobs.Items("items") {
 		j.Str("metadata.name") // every object has one: without it the list is not of objects
 		owned := false
 		for _, o := range j.OptItems("metadata.ownerReferences") {
 			kind, _ := o.Str("kind")
-			on, _ := o.Str("name")
-			owned = owned || (kind == "CronJob" && on == name)
+			ou, _ := o.Str("uid")
+			owned = owned || (kind == "CronJob" && uid != "" && ou == uid)
 		}
 		if !owned {
 			continue
 		}
-		if t, ok := j.Time("metadata.creationTimestamp").Time(); ok && (newest == nil || t.After(newestT)) {
-			newest, newestT = j, t
+		t, ok := j.Time("metadata.creationTimestamp").Time()
+		switch {
+		case !ok:
+		case newest == nil || t.After(newestT):
+			newest, newestT, tie = j, t, false
+		case t.Equal(newestT):
+			tie = true
 		}
 	}
-	if !jobs.OK() {
+	switch {
+	case !jobs.OK() || !cj.OK():
 		// a Job that could not be read may be the newest
 		d.Facts = append(d.Facts, value.F("cron.latest", "run", value.UnreadWord("cron.run", value.Partial)))
-		return
+	case tie:
+		d.Facts = append(d.Facts, value.F("cron.latest", "run", value.UnreadWord("cron.run", value.Conflict)))
+	default:
+		d.Facts = append(d.Facts, value.F("cron.latest", "run", jobRun(newest)))
 	}
-	run := "none"
-	if newest != nil {
-		run = "succeeded"
-		if a, _ := newest.OptInt("status.active", 0); a > 0 {
-			run = "running"
-		}
-		for _, cd := range newest.OptItems("status.conditions") {
-			t, _ := cd.Str("type")
-			st, _ := cd.Str("status")
-			if t == "Failed" && st == "True" {
-				run = "failed"
-			}
-		}
+}
+
+// jobRun is a Job's outcome from its own evidence: success only from a
+// Complete condition that is True, failure only from a Failed one; neither,
+// with no active pod, is unfinished; both is a conflict.
+func jobRun(j *source.Doc) value.Value {
+	if j == nil {
+		return value.W("cron.run", "none")
 	}
-	d.Facts = append(d.Facts, value.F("cron.latest", "run", value.W("cron.run", run)))
+	// The Job controller writes a status object on every Job it has seen;
+	// without one nothing is known of the run.
+	j.At("status")
+	complete, failed := false, false
+	for _, cd := range j.OptItems("status.conditions") {
+		t, _ := cd.Str("type")
+		st, _ := cd.Str("status")
+		complete = complete || (t == "Complete" && st == "True")
+		failed = failed || (t == "Failed" && st == "True")
+	}
+	active, ok := j.OptInt("status.active", 0)
+	switch {
+	case !j.OK() || !ok:
+		return value.UnreadWord("cron.run", value.Missing)
+	case complete && failed:
+		return value.UnreadWord("cron.run", value.Conflict)
+	case complete:
+		return value.W("cron.run", "succeeded")
+	case failed:
+		return value.W("cron.run", "failed")
+	case active > 0:
+		return value.W("cron.run", "running")
+	}
+	return value.W("cron.run", "unfinished")
 }
 
 func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
@@ -673,8 +704,20 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 	var all, times []value.Value
 	notReady, ready := 0, 0
 	var nodes []string
+	seen, dup := map[string]bool{}, false
 	for _, f := range fs.Items("items") {
-		if r, _ := f.OptBool("status.readyToUse"); !r {
+		// Each recovery point is one object: a repeated name would count twice.
+		if n, ok := f.Str("metadata.name"); ok {
+			dup = dup || seen[n]
+			seen[n] = true
+		}
+		// Ready is the object's own word for a usable snapshot; a snapshot
+		// that does not say is not counted either way.
+		r, ok := f.Bool("status.readyToUse")
+		if !ok {
+			continue
+		}
+		if !r {
 			notReady++ // a failed or unfinished snapshot is no recovery point
 			continue
 		}
@@ -698,9 +741,13 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	d.Rows, d.Bytes = value.Of(value.Count, float64(ready)), value.Sum(value.Bytes, all...)
 	d.LastSuccess = value.Latest(times...)
-	if !fs.OK() {
+	if !fs.OK() || dup {
 		// a snapshot file that could not be read may be the newest, or ready
-		d.Rows, d.Bytes, d.LastSuccess = value.Unread(value.Count, value.Partial), value.Unread(value.Bytes, value.Partial), value.Unread(value.Time, value.Partial)
+		why := value.Partial
+		if dup {
+			why = value.Conflict
+		}
+		d.Rows, d.Bytes, d.LastSuccess = value.Unread(value.Count, why), value.Unread(value.Bytes, why), value.Unread(value.Time, why)
 		return
 	}
 	if d.LastSuccess.State == value.NotApplicable {

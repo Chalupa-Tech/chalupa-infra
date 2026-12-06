@@ -2,6 +2,7 @@ package collect
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -88,34 +89,59 @@ func (c *Collector) readStreams() error {
 	return nil
 }
 
-func leaderOf(copies []jszCopy, pick func(*source.Doc) *source.Doc) (*source.Doc, string) {
+// leaderOf finds the one copy whose server reports itself the leader. The
+// servers are read one after another, so a leadership change between reads
+// can give two self-reports, or copies naming different leaders: then no
+// copy is authoritative and conflict is true.
+func leaderOf(copies []jszCopy, pick func(*source.Doc) *source.Doc) (doc *source.Doc, server string, conflict bool) {
+	named := map[string]bool{}
 	for _, r := range copies {
 		x := pick(r.d)
 		if x == nil {
 			continue
 		}
 		l, _ := x.OptStr("cluster.leader")
-		if l != "" && l == r.server {
-			return x, r.server
+		if l == "" {
+			continue
+		}
+		named[l] = true
+		if l == r.server {
+			if doc != nil {
+				conflict = true
+			}
+			doc, server = x, r.server
 		}
 	}
-	return nil, ""
+	if conflict || len(named) > 1 {
+		return nil, "", true
+	}
+	return doc, server, false
 }
 
 func (c *Collector) stream(name string, copies []jszCopy) snapshot.Stream {
-	s, from := leaderOf(copies, func(d *source.Doc) *source.Doc { return d })
+	s, from, conflict := leaderOf(copies, func(d *source.Doc) *source.Doc { return d })
 	replicas, _ := copies[0].d.Int("config.num_replicas")
 	prov := false
 	switch {
+	case conflict:
+		s = copies[0].d // configuration only: counts are not read
 	case s != nil:
 	case len(copies) == 1 && replicas <= 1:
-		s = copies[0].d // a single copy is the stream
+		// A single copy is the stream, unless it names another server as
+		// the leader.
+		s = copies[0].d
+		if l, _ := s.OptStr("cluster.leader"); l != "" && l != copies[0].server {
+			prov = true
+		}
 	default:
 		s, prov = copies[0].d, true
 	}
 	count := func(path string, k value.Kind) value.Value {
 		v := s.Num(path, k)
-		if prov && v.Known() {
+		switch {
+		case conflict:
+			return value.Unread(k, value.Conflict)
+		case prov && v.Known():
 			return value.Prov(k, v.F())
 		}
 		return v
@@ -129,6 +155,9 @@ func (c *Collector) stream(name string, copies []jszCopy) snapshot.Stream {
 		Bytes:     count("state.bytes", value.Bytes),
 		FirstTime: s.Time("state.first_ts"),
 		Leader:    value.UnreadName(value.NServer, value.Follower),
+	}
+	if conflict {
+		st.Leader, st.FirstTime = value.UnreadName(value.NServer, value.Conflict), value.Unread(value.Time, value.Conflict)
 	}
 	var subs []value.Value
 	for _, x := range s.OptItems("config.subjects") {
@@ -174,7 +203,7 @@ func (c *Collector) stream(name string, copies []jszCopy) snapshot.Stream {
 		if !ok {
 			continue
 		}
-		kk, _ := leaderOf(copies, func(d *source.Doc) *source.Doc {
+		kk, _, kconflict := leaderOf(copies, func(d *source.Doc) *source.Doc {
 			for _, x := range d.OptItems("consumer_detail") {
 				if n, _ := x.Str("name"); n == cname {
 					return x
@@ -189,7 +218,10 @@ func (c *Collector) stream(name string, copies []jszCopy) snapshot.Stream {
 		}
 		cnt := func(path string) value.Value {
 			v := kk.Num(path, value.Count)
-			if kprov && v.Known() {
+			switch {
+			case kconflict || conflict:
+				return value.Unread(value.Count, value.Conflict)
+			case kprov && v.Known():
 				return value.Prov(value.Count, v.F())
 			}
 			return v
@@ -207,10 +239,14 @@ func (c *Collector) stream(name string, copies []jszCopy) snapshot.Stream {
 			filters = append(filters, x.SelfName(c.names, value.NSubject, name))
 		}
 		paused, _ := kk.OptBool("paused")
+		last := kk.OptTime("delivered.last_active")
+		if kconflict || conflict {
+			last = value.Unread(value.Time, value.Conflict)
+		}
 		st.Consumers = append(st.Consumers, snapshot.Consumer{
 			Name: c.names.N(value.NConsumer, cname, name), Kind: value.W("consumer.kind", kind),
 			Filters: value.ListOf(filters...), Pending: cnt("num_pending"), AckPending: cnt("num_ack_pending"),
-			LastActive: kk.OptTime("delivered.last_active"), Paused: value.Bool(paused),
+			LastActive: last, Paused: value.Bool(paused),
 		})
 	}
 	return st
@@ -505,8 +541,8 @@ func (c *Collector) longhorn() (map[string]lhVol, *source.Doc) {
 	if ep == nil {
 		for _, e := range engines.Items("items") {
 			v, _ := e.Str("spec.volumeName")
-			active, _ := e.OptBool("spec.active")
-			if !active && e.Has("spec.active") {
+			// Only an engine that says it is active speaks for its volume.
+			if active, _ := e.Bool("spec.active"); !active {
 				continue
 			}
 			m, _ := e.StrMap("status.replicaModeMap")
@@ -529,17 +565,29 @@ func (c *Collector) longhorn() (map[string]lhVol, *source.Doc) {
 		lv.healthy, lv.rebuilding = value.Unread(value.Count, value.ReadFailed), value.Unread(value.Count, value.ReadFailed)
 		switch ms := modes[name]; {
 		case ep != nil:
+		case !engines.OK():
+			// an engine that could not be read may be this volume's
+			lv.healthy, lv.rebuilding = value.Unread(value.Count, value.Partial), value.Unread(value.Count, value.Partial)
 		case len(ms) == 1 && len(ms[0]) > 0:
-			rw, wo := 0, 0
+			rw, wo, unknown := 0, 0, 0
 			for _, m := range ms[0] {
 				switch m {
 				case "RW":
 					rw++
 				case "WO":
 					wo++
+				case "ERR":
+				default:
+					unknown++
 				}
 			}
 			lv.healthy, lv.rebuilding = value.Of(value.Count, float64(rw)), value.Of(value.Count, float64(wo))
+			if unknown > 0 {
+				// a mode outside Longhorn's three could be either
+				lv.healthy, lv.rebuilding = value.Unread(value.Count, value.Unrecognised), value.Unread(value.Count, value.Unrecognised)
+			}
+		case len(ms) > 1:
+			lv.healthy, lv.rebuilding = value.Unread(value.Count, value.Conflict), value.Unread(value.Count, value.Conflict)
 		case !lv.attached:
 			lv.healthy, lv.rebuilding = value.NA(value.Count, ""), value.NA(value.Count, "")
 		default:
@@ -547,8 +595,18 @@ func (c *Collector) longhorn() (map[string]lhVol, *source.Doc) {
 			lv.healthy, lv.rebuilding = value.Unread(value.Count, value.Missing), value.Unread(value.Count, value.Missing)
 		}
 		key := ns + "/" + pvc
-		if old, dup := out[key]; dup && old.attached && !lv.attached {
-			continue // two volumes claim one PVC: the attached one is the live one
+		if old, dup := out[key]; dup {
+			switch {
+			case old.attached && !lv.attached:
+				continue // two volumes claim one PVC: the attached one is the live one
+			case old.attached == lv.attached:
+				// which of two volumes is the claim's is not known
+				for _, f := range []*value.Value{&lv.healthy, &lv.rebuilding, &lv.replicas} {
+					*f = value.Unread(value.Count, value.Conflict)
+				}
+				lv.actual = value.Unread(value.Bytes, value.Conflict)
+				lv.robustness, lv.state = value.UnreadWord("longhorn.robustness", value.Conflict), value.UnreadWord("longhorn.state", value.Conflict)
+			}
 		}
 		out[key] = lv
 	}
@@ -605,6 +663,9 @@ func (c *Collector) readVolumes() {
 	}
 	for _, it := range pvcs.Items("items") {
 		ns, _ := it.Str("metadata.namespace")
+		if !slices.Contains(c.Cfg.Scope, ns) {
+			continue // another tenant's, or outside what the register covers
+		}
 		name, _ := it.Str("metadata.name")
 		k := ns + "/" + name
 		v := snapshot.Volume{Name: c.names.N(value.NVolume, k, ""), Created: it.Time("metadata.creationTimestamp"),

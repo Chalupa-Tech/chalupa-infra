@@ -98,12 +98,13 @@ const (
 	Mixed          Reason = "mixed"            // combined from values with different states
 	UsedNotLimited Reason = "nominal"          // a claim size the storage does not enforce
 	PerRow         Reason = "per-row"          // at the current bytes per row
+	Conflict       Reason = "conflict"         // sources disagree, or which object answers is ambiguous
 )
 
 var reasons = map[Reason]bool{ReadFailed: true, NoSample: true, Missing: true, Partial: true, NotAnalyzed: true,
 	RowSecurity: true, PlannerStats: true, Follower: true, NotExposed: true, LocalPath: true, Unrecognised: true,
 	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, FilledVolume: true,
-	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true}
+	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true, Conflict: true}
 
 // ValidReason reports a reason above or none.
 func ValidReason(r Reason) bool { return r == "" || reasons[r] }

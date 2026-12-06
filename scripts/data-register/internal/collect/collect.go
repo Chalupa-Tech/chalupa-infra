@@ -27,10 +27,15 @@ type JSZServer struct{ Server, Path string }
 type Config struct {
 	DB        source.SQL
 	DBCluster string
-	JSZ       []JSZServer // one per server: a stream with one replica is listed only where it lives
-	VMBase    string
-	VLBase    string
-	VTBase    string
+	// DBContainer is the PostgreSQL container in the primary pod.
+	DBContainer string
+	JSZ         []JSZServer // one per server: a stream with one replica is listed only where it lives
+	VMBase      string
+	VLBase      string
+	VTBase      string
+	// Scope is the namespaces the register covers: the tenant and the
+	// platform stores it depends on. A volume elsewhere is not read.
+	Scope []string
 	// Lookback bounds instant queries: a series with no sample this recent
 	// is not read. Twice the longest scrape interval (60 s) in the cluster.
 	Lookback string
@@ -41,13 +46,15 @@ func jszPath(pod string) string {
 }
 
 var DefaultConfig = Config{
-	DB:        source.SQL{Namespace: "schwab-ddowell", Container: "postgres", Database: "market"},
-	DBCluster: "timescaledb",
-	JSZ:       []JSZServer{{"nats-0", jszPath("nats-0")}, {"nats-1", jszPath("nats-1")}, {"nats-2", jszPath("nats-2")}},
-	VMBase:    "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
-	VLBase:    "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
-	VTBase:    "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
-	Lookback:  "120s",
+	DB:          source.SQL{Namespace: "schwab-ddowell", Container: "postgres", Database: "market"},
+	DBCluster:   "timescaledb",
+	DBContainer: "postgres",
+	JSZ:         []JSZServer{{"nats-0", jszPath("nats-0")}, {"nats-1", jszPath("nats-1")}, {"nats-2", jszPath("nats-2")}},
+	VMBase:      "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
+	VLBase:      "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
+	VTBase:      "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
+	Lookback:    "120s",
+	Scope:       []string{"schwab-ddowell", "nats", "observability", "openbao"},
 }
 
 // Collector reads the cluster once.
@@ -55,8 +62,11 @@ type Collector struct {
 	R         source.Runner
 	Cfg       Config
 	Contracts []*contract.Contract
-	Now       func() time.Time
-	Log       io.Writer
+	// Catalog is the relations the repository's migrations declare
+	// (data-contracts/schema-catalog.json).
+	Catalog []string
+	Now     func() time.Time
+	Log     io.Writer
 
 	src   *source.Fetcher
 	names value.Names
@@ -75,7 +85,8 @@ func (c *Collector) logf(f string, a ...any) {
 
 // Declared reads what the contracts declare: the names that must be
 // declared to be written.
-func Declared(cs []*contract.Contract) *value.Declared {
+// Declared is what the contracts and the schema catalog's relations declare.
+func Declared(cs []*contract.Contract, catalog []string) *value.Declared {
 	d := &value.Declared{Streams: map[string]bool{}, Consumers: map[string]map[string]bool{},
 		Subjects: map[string]map[string]bool{}, Relations: map[string]bool{}}
 	for _, k := range cs {
@@ -90,6 +101,9 @@ func Declared(cs []*contract.Contract) *value.Declared {
 				d.Relations[r] = true
 			}
 		}
+	}
+	for _, r := range catalog {
+		d.Relations[r] = true
 	}
 	return d
 }
@@ -128,16 +142,16 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	}
 	lookback := c.Cfg.Lookback
 	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback}
-	decl := Declared(c.Contracts)
+	decl := Declared(c.Contracts, c.Catalog)
 	c.names = value.Names{D: decl}
 	c.s = &snapshot.Snapshot{CollectedAt: c.Now().UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
 	c.inv = inventory{}
 
-	pod, before, err := c.dbPod()
+	before, err := c.dbPod()
 	if err != nil {
 		return nil, err
 	}
-	c.Cfg.DB.Pod = pod
+	c.Cfg.DB.Pod = before.pod
 
 	// The stream and relation lists are what the coverage check compares
 	// contracts with, so a partial read must not replace the snapshot.
@@ -173,15 +187,15 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 		d.Problems = merge(d.Problems, c.src.ProblemsSince(mark))
 	}
 
-	afterPod, after, err := c.dbPod()
+	after, err := c.dbPod()
 	if err != nil {
 		return nil, err
 	}
-	if afterPod != pod {
-		return nil, fmt.Errorf("STOP: the database primary changed during collection; nothing written")
+	if after.pod != before.pod || after.uid != before.uid || after.container != before.container {
+		return nil, fmt.Errorf("STOP: the database primary or its container changed during collection; nothing written")
 	}
-	if after > before {
-		return nil, fmt.Errorf("STOP: database pod %s restart count rose from %d to %d during collection; nothing written", pod, before, after)
+	if after.restarts != before.restarts {
+		return nil, fmt.Errorf("STOP: database pod %s restart count went from %d to %d during collection; nothing written", before.pod, before.restarts, after.restarts)
 	}
 	if n := snapshot.Seal(c.s, decl, c.Log); n > 0 {
 		c.logf("sealed %d values that failed the checks", n)
@@ -207,29 +221,51 @@ func merge(a, b []source.Problem) []source.Problem {
 	return out
 }
 
-// dbPod finds the database primary and its containers' restart count.
-func (c *Collector) dbPod() (string, int64, error) {
+// dbIdentity is what must not change while the collector reads: the
+// primary pod (by uid, so a pod recreated under the same name is a change)
+// and its PostgreSQL container (by container id and restart count).
+type dbIdentity struct {
+	pod, uid, container string
+	restarts            int64
+}
+
+// dbPod finds the database primary and its PostgreSQL container, which must
+// be reported once and ready.
+func (c *Collector) dbPod() (dbIdentity, error) {
+	var none dbIdentity
 	d, p := c.src.KubeSelect("kube:db-primary", c.Cfg.DB.Namespace, "pods", "cnpg.io/cluster="+c.Cfg.DBCluster+",cnpg.io/instanceRole=primary")
 	if p != nil {
-		return "", 0, fmt.Errorf("find database pod: %s; nothing written", p.Words())
+		return none, fmt.Errorf("find database pod: %s; nothing written", p.Words())
 	}
 	items := d.Items("items")
 	if len(items) != 1 {
-		return "", 0, fmt.Errorf("find database pod: %d primaries; nothing written", len(items))
+		return none, fmt.Errorf("find database pod: %d primaries; nothing written", len(items))
 	}
 	name, ok := items[0].Str("metadata.name")
 	if !ok || c.names.N(value.NServer, name, "").State != value.Measured {
-		return "", 0, fmt.Errorf("find database pod: the primary's name is not a pod name; nothing written")
+		return none, fmt.Errorf("find database pod: the primary's name is not a pod name; nothing written")
 	}
-	var n int64
+	id := dbIdentity{pod: name}
+	id.uid, _ = items[0].Str("metadata.uid")
+	found := 0
 	for _, s := range items[0].Items("status.containerStatuses") {
-		r, _ := s.Int("restartCount")
-		n += r
+		if n, _ := s.Str("name"); n != c.Cfg.DBContainer {
+			continue
+		}
+		found++
+		id.restarts, _ = s.Int("restartCount")
+		id.container, _ = s.Str("containerID")
+		if ready, _ := s.Bool("ready"); !ready {
+			return none, fmt.Errorf("find database pod: container %s of %s is not ready; nothing written", c.Cfg.DBContainer, name)
+		}
 	}
 	if ps := d.Problems(); len(ps) > 0 {
-		return "", 0, fmt.Errorf("find database pod: %s; nothing written", ps[0].Words())
+		return none, fmt.Errorf("find database pod: %s; nothing written", ps[0].Words())
 	}
-	return name, n, nil
+	if found != 1 {
+		return none, fmt.Errorf("find database pod: %d statuses for container %s; nothing written", found, c.Cfg.DBContainer)
+	}
+	return id, nil
 }
 
 // missingContracted lists contracted streams and relations the live lists

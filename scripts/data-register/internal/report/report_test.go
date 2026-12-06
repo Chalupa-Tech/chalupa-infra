@@ -98,7 +98,7 @@ func TestCapListIncludesAtCap(t *testing.T) {
 	s := &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"o": over, "u": unread},
 		Volumes: []snapshot.Volume{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "volume", Text: "ns/full"},
 			Capacity: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 99), DaysToFull: value.NA(value.Days, value.NoGrowth)}}}
-	out := Render(Input{Contracts: []*contract.Contract{ctr("o", "nats", "over", "none", "none", "none"), ctr("u", "platform", "unread", "none", "none", "none")}, Snapshot: s})
+	out := render(Input{Contracts: []*contract.Contract{ctr("o", "nats", "over", "none", "none", "none"), ctr("u", "platform", "unread", "none", "none", "none")}, Snapshot: s})
 	cap := section(t, out, "A cap within")
 	for _, want := range []string{"[over](#o): stream max_bytes 1.0 GiB: at the cap now, 104% used", "volume ns/full: full now", "Not checked", "[unread](#u): limit used not read"} {
 		if !strings.Contains(cap, want) {
@@ -114,7 +114,7 @@ func TestCapListIncludesAtCap(t *testing.T) {
 // headed them "No reader" and "No loss signal", as findings.
 func TestListsSayContractsRecord(t *testing.T) {
 	c := ctr("u", "nats", "unsure", "unknown", "unknown", "unknown")
-	out := Render(Input{Contracts: []*contract.Contract{c}})
+	out := render(Input{Contracts: []*contract.Contract{c}})
 	for _, h := range []string{"## No reader", "## No loss signal", "## A loss signal no alert reads"} {
 		if strings.Contains(out, h+"\n") {
 			t.Errorf("heading %q states a claim as a finding", h)
@@ -198,7 +198,7 @@ func TestClaimsChecked(t *testing.T) {
 			t.Errorf("%s: %s, want %s", k, got[k], v)
 		}
 	}
-	out := Render(Input{Contracts: []*contract.Contract{c}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"n": d}}})
+	out := render(Input{Contracts: []*contract.Contract{c}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"n": d}}})
 	if s := section(t, out, "Claims the cluster contradicts"); !strings.Contains(s, "consumer.filters of other is z.>, cluster y.>") || !strings.Contains(s, "maxAge is 48h, cluster not read") {
 		t.Errorf("claims section:\n%s", s)
 	}
@@ -216,7 +216,7 @@ func TestNotReadIsSaid(t *testing.T) {
 			Capacity: value.Unread(value.Bytes, value.Missing), Used: value.Unread(value.Bytes, value.LocalPath)}},
 		Nodes:    []snapshot.Node{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "node", Text: "a"}, Ready: value.UnreadWord("node.ready", value.Missing), RootSize: value.Unread(value.Bytes, value.NoSample)}},
 		Database: &snapshot.Database{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "database", Text: "market"}, Bytes: value.Unread(value.Bytes, value.ReadFailed)}}
-	out := Render(Input{Snapshot: s})
+	out := render(Input{Snapshot: s})
 	for _, want := range []string{"-allow-errors", "PersistentVolumeClaim list could not be read", "node list could not be read",
 		"| n/v |", "used not read (local-path volume", "| a | not read | not read |", "Database `market`: not read (the read failed)"} {
 		if !strings.Contains(out, want) {
@@ -230,7 +230,7 @@ func TestNotReadIsSaid(t *testing.T) {
 
 func TestPartlyAlertedLossSignal(t *testing.T) {
 	c := ctr("p", "timescaledb", "partial", []any{"x"}, "a counter by reason", "none for a and b; AnAlert covers c only")
-	out := Render(Input{Contracts: []*contract.Contract{c}})
+	out := render(Input{Contracts: []*contract.Contract{c}})
 	if !strings.Contains(out, "the contract records its alerts as: none for a and b; AnAlert covers c only") {
 		t.Fatal("a partly alerted signal must say which reasons no alert reads")
 	}
@@ -240,7 +240,7 @@ func TestClaimsAndMeasurementsApart(t *testing.T) {
 	c := ctr("a", "timescaledb", "t", []any{"x"}, "s", "A")
 	d := snapshot.NewDataset("x")
 	d.Facts = []value.Fact{value.F("view.stores-nothing")}
-	out := Render(Input{Contracts: []*contract.Contract{c}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"a": d}}})
+	out := render(Input{Contracts: []*contract.Contract{c}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"a": d}}})
 	ci, mi := strings.Index(out, "**Contract claims**"), strings.Index(out, "**Measured**")
 	if ci < 0 || mi < ci {
 		t.Fatal("per-dataset claims must come before, and apart from, measurements")
@@ -250,5 +250,50 @@ func TestClaimsAndMeasurementsApart(t *testing.T) {
 	}
 	if !strings.Contains(out, "Readers (claimed)") || !strings.Contains(out, "Loss signal (claimed)") {
 		t.Fatal("summary columns from the contract must say claimed")
+	}
+}
+
+// A contract whose measure changed after the collection shows nothing of
+// the old measurement: review #12, #21.
+// render is Render with each test dataset collected for its contract's
+// measure, as collect would have it.
+func render(in Input) string {
+	if in.Snapshot != nil {
+		for _, c := range in.Contracts {
+			if d := in.Snapshot.Datasets[c.ID]; d != nil {
+				d.Selector = c.Measure().Selector()
+			}
+		}
+	}
+	return Render(in)
+}
+
+func TestChangedSelectorShowsNoMeasurement(t *testing.T) {
+	cs, err := contract.LoadAll("../../../../data-contracts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ev *contract.Contract
+	for _, c := range cs {
+		if c.Measure().Target == "EVENTS" {
+			ev = c
+		}
+	}
+	d := snapshot.NewDataset(ev.Measure().Selector())
+	d.Rows = value.Of(value.Count, 7654321)
+	s := &snapshot.Snapshot{CollectedAt: "2026-12-05T12:00:00Z", Datasets: map[string]*snapshot.Dataset{ev.ID: d}}
+	if out := Render(Input{Contracts: []*contract.Contract{ev}, Snapshot: s}); !strings.Contains(out, "7,654,321") {
+		t.Fatal("the test reaches no measured row count")
+	}
+	for i, p := range ev.Custom {
+		if p.Property == "measure" {
+			ev.Custom[i].Value = map[string]any{"kind": "nats-stream", "target": "SCHWAB_MARKET"}
+		}
+	}
+	if ev.Measure().Target != "SCHWAB_MARKET" {
+		t.Fatalf("measure not changed: %v", ev.Measure())
+	}
+	if out := Render(Input{Contracts: []*contract.Contract{ev}, Snapshot: s}); strings.Contains(out, "7,654,321") {
+		t.Fatal("a measurement of the old target is shown under the changed contract")
 	}
 }

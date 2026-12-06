@@ -383,18 +383,23 @@ func TestFetcherNotJSONBodyIsProblem(t *testing.T) {
 	}
 }
 
+// A named get whose answer is another object, in name or namespace, or has
+// no identity, is no answer: no recipe reads it.
 func TestKubeNamedGetMismatch(t *testing.T) {
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"metadata":{"name":"other"}}`)}}
-	m := f.Mark()
-	d, p := f.Kube("one", "ns", "pod", "mine")
-	if p != nil || d == nil {
-		t.Fatalf("%v", p)
+	for _, body := range []string{`{"metadata":{"name":"other","namespace":"ns"}}`, `{"metadata":{"name":"mine","namespace":"other"}}`,
+		`{"metadata":{"namespace":"ns"}}`, `{"spec":{}}`} {
+		f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
+		m := f.Mark()
+		if d, p := f.Kube("one", "ns", "pod", "mine"); p == nil || d != nil {
+			t.Fatalf("%s: answer for another object accepted", body)
+		}
+		if got := f.ProblemsSince(m); len(got) != 1 || got[0].Kind != Shape {
+			t.Errorf("%s: got %v", body, got)
+		}
 	}
-	if d.OK() {
-		t.Error("answer for another object accepted")
-	}
-	if got := f.ProblemsSince(m); len(got) != 1 || got[0].Kind != Shape {
-		t.Errorf("got %v", got)
+	f := &Fetcher{R: &fakeRunner{body: []byte(`{"metadata":{"name":"mine","namespace":"ns"}}`)}}
+	if d, p := f.Kube("one", "ns", "pod", "mine"); p != nil || !d.OK() {
+		t.Fatalf("the object asked for refused: %v", p)
 	}
 }
 
@@ -406,5 +411,26 @@ func TestCallAccess(t *testing.T) {
 	}
 	if !f.Calls[0].Access()["items[].a"] {
 		t.Errorf("access: %v", f.Calls[0].Access())
+	}
+}
+
+// A response with a repeated key, or anything after the document, is not
+// read: which of two values a reader would take is a guess.
+func TestDecodeRefusesAmbiguousJSON(t *testing.T) {
+	for _, b := range []string{
+		`{"cluster":{"leader":"nats-0","leader":"nats-1"}}`,
+		`{"a":1,"a":1}`,
+		`[{"x":{"y":1,"y":2}}]`,
+		`{"a":1} {"a":2}`,
+		`{"a":1}]`,
+	} {
+		if d, p := Decode("r", []byte(b)); p == nil {
+			t.Errorf("%s decoded: %v", b, d)
+		}
+	}
+	for _, b := range []string{`{"a":{"a":1},"b":[{"a":1},{"a":2}]}`, `{"a":1}` + "\n", `[1,"a","a"]`, `{"k":"k","v":{"k":1}}`} {
+		if _, p := Decode("r", []byte(b)); p != nil {
+			t.Errorf("%s refused: %v", b, p)
+		}
 	}
 }

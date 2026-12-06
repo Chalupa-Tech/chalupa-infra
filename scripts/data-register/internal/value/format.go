@@ -99,6 +99,7 @@ var reasonWords = map[Reason]string{
 	RowSecurity:    "row-level security",
 	PlannerStats:   "planner statistics",
 	Follower:       "from a follower",
+	Conflict:       "the answers conflict",
 	NotExposed:     "not exposed",
 	LocalPath:      "local-path volume: the kubelet reports the node's filesystem",
 	NoGrowth:       "no growth",

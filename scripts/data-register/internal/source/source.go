@@ -216,9 +216,17 @@ func (f *Fetcher) Kube(read, ns, resource, name string) (*Doc, *Problem) {
 	}
 	d, p := f.kubeArgs(read, append(args, "-o", "json")...)
 	if p == nil && name != "" {
-		// A named get answers for that object, or the answer is not one.
-		if n, ok := d.Str("metadata.name"); ok && n != name {
-			d.fail("metadata.name", "another object")
+		// A named get answers for that object, or it is no answer: a recipe
+		// never reads a document whose identity is not the one asked for.
+		n, _ := d.Str("metadata.name")
+		same := n == name
+		if ns != "" && ns != "-" {
+			got, _ := d.Str("metadata.namespace")
+			same = same && got == ns
+		}
+		if !same {
+			f.logf("%s: the response is not the object asked for", read)
+			return nil, f.failed(&Problem{Read: read, Kind: Shape})
 		}
 	}
 	return d, p

@@ -22,14 +22,12 @@ var sentinelRe = regexp.MustCompile(`(?i)acct.?9999.?secret`)
 // every one is the name of an object the operator created, read from the
 // API server or the PostgreSQL catalog, and checked for shape.
 var nameKindsFromObjects = map[string]string{
-	"volume":        "namespace/name of a PersistentVolumeClaim, from the API server",
+	"volume":        "namespace/name of a PersistentVolumeClaim in a namespace the register covers, from the API server",
 	"namespace":     "a namespace, from the API server",
 	"node":          "a node, from the API server",
 	"storage-class": "a StorageClass, from the API server",
 	"owner":         "kind/name of a pod's owner, from the API server",
 	"workload":      "namespace/container, kept only when the API server lists that pod",
-	"relation":      "a relation in the PostgreSQL catalog, which migrations create",
-	"proc":          "a job procedure in the PostgreSQL catalog",
 	"database":      "the database name, from configuration",
 	"server":        "a NATS server name, matched against configuration",
 }

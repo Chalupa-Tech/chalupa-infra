@@ -53,6 +53,15 @@ var kinds = map[string]bool{"table": true, "hypertable": true, "view": true, "ma
 
 // LoadCatalog reads CatalogFile. A missing, malformed or empty catalog is
 // an error: coverage cannot be judged without it.
+// Names lists the catalog's relations.
+func (c *Catalog) Names() []string {
+	var out []string
+	for _, r := range c.Relations {
+		out = append(out, r.Name)
+	}
+	return out
+}
+
 func LoadCatalog(root string) (*Catalog, error) {
 	b, err := os.ReadFile(filepath.Join(root, CatalogFile))
 	if err != nil {
