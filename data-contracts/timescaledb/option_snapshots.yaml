@@ -63,7 +63,7 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
-    value: { signal: "marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed)", alert: "none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row)" }
+    value: { signal: "marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed)", alert: "none on the counters; NatsConsumerBacklog only for a message redelivered for ever" }
   - property: alerts
     value:
       - none on the table
