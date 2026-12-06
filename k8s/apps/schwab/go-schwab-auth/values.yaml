@@ -1,7 +1,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-schwab-auth
-  tag: v0.8.1
+  tag: v0.8.2
 
 vault:
   addr: "http://openbao.openbao.svc.cluster.local:8200"
