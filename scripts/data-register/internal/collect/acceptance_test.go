@@ -392,3 +392,48 @@ func TestUnreadOldestGivesNoRate(t *testing.T) {
 		t.Errorf("rows a day %v", d.RowsPerDay)
 	}
 }
+
+// Codex 345/2 #1: a job that has never run has no statistics, and its
+// failures are null: that is not a fault, and the catalog still reads.
+func TestNeverRunJobReads(t *testing.T) {
+	w := &world{edit: rewrite("sql jobs", func(v any) any {
+		r := v.([]any)[0].(map[string]any)
+		r["has_stats"], r["failures"], r["last_success"], r["last_status"] = false, nil, nil, nil
+		return v
+	})}
+	s := run(t, w)
+	if len(s.Warnings) != 0 {
+		t.Errorf("warnings %v", s.Warnings)
+	}
+	if len(s.Jobs) == 0 || s.Jobs[0].TotalFailures.State != value.NotApplicable {
+		t.Fatalf("jobs %d, first %+v", len(s.Jobs), s.Jobs)
+	}
+	for _, j := range s.Jobs[1:] {
+		if !j.TotalFailures.Known() {
+			t.Errorf("another job's failures %v", j.TotalFailures)
+		}
+	}
+}
+
+// Codex 345/2 #1: a Pending claim has no capacity yet; the other volumes
+// still read.
+func TestPendingClaimReads(t *testing.T) {
+	w := &world{edit: rewrite("pvcs", func(v any) any {
+		it := v.(map[string]any)["items"].([]any)[0].(map[string]any)
+		it["status"] = map[string]any{"phase": "Pending"}
+		return v
+	})}
+	s := run(t, w)
+	known := 0
+	for _, v := range s.Volumes {
+		if v.Capacity.Known() {
+			known++
+		}
+	}
+	if len(s.Volumes) < 2 || known != len(s.Volumes)-1 {
+		t.Errorf("%d volumes, %d with a capacity", len(s.Volumes), known)
+	}
+	if len(s.Warnings) != 0 { // a warning blocks the command's write
+		t.Errorf("warnings %v", s.Warnings)
+	}
+}

@@ -258,6 +258,16 @@ func When(flag, then, otherwise Value) Value {
 	return keep(otherwise, flag)
 }
 
+// WhenRead is When for a branch that reads a field: then runs only once
+// flag is known true, so a field absent where it does not apply is never
+// read.
+func WhenRead(flag Value, then func() Value, otherwise Value) Value {
+	if !isFlag(flag) || *flag.Num == 0 {
+		return When(flag, Value{Kind: otherwise.Kind, Set: otherwise.Set}, otherwise)
+	}
+	return keep(then(), flag)
+}
+
 // CountTrue is how many flags are true: not read when any is not known.
 func CountTrue(fs ...Value) Value {
 	n := 0

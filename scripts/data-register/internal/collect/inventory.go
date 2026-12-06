@@ -396,7 +396,7 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 		Hypertable:    r.OptName(c.names, value.NRelation, "hypertable", ""),
 		LastSuccess:   r.OptTime("last_success"),
 		LastStatus:    r.OptEnum("last_status", "job.status"),
-		TotalFailures: value.When(stats, r.Num("failures", value.Count), value.NA(value.Count, "")),
+		TotalFailures: value.WhenRead(stats, func() value.Value { return r.Num("failures", value.Count) }, value.NA(value.Count, "")),
 		Paused:        r.OptEnum("paused", "job.paused"),
 		Settings:      map[string]value.Value{}}
 	if !j.Policy.Known() {
@@ -666,7 +666,7 @@ func (c *Collector) readVolumes() {
 			v.Owner = value.NAName(value.NOwner)
 		}
 		// a claim not yet bound has no capacity
-		v.Capacity = value.When(value.Is(v.Phase, "Bound"), it.Quantity("status.capacity.storage"), value.NA(value.Bytes, value.Empty))
+		v.Capacity = value.WhenRead(value.Is(v.Phase, "Bound"), func() value.Value { return it.Quantity("status.capacity.storage") }, value.NA(value.Bytes, value.Empty))
 		// A local-path volume is a host directory: the kubelet reports the
 		// node's whole filesystem for it, not the volume.
 		v.Used = value.When(nominal, value.Unread(value.Bytes, value.LocalPath), get(now, k, value.NoSample))
