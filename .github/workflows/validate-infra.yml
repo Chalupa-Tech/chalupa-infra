@@ -11,6 +11,8 @@ on:
       - 'k8s/apps/schwab/timescaledb/**'
       - 'data-contracts/**'
       - 'scripts/data-register/**'
+      - 'k8s/apps/**'
+      - 'scripts/chart-images/**'
   pull_request:
     branches: [main]
     paths:
@@ -21,6 +23,8 @@ on:
       - 'k8s/apps/schwab/timescaledb/**'
       - 'data-contracts/**'
       - 'scripts/data-register/**'
+      - 'k8s/apps/**'
+      - 'scripts/chart-images/**'
 
 jobs:
   changes:

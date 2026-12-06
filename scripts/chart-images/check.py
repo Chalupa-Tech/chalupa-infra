@@ -6,8 +6,10 @@ ours, or the release image on another tag, is not moved by a release and falls
 behind. A service with more than one program builds them all into its one image
 and picks one with the container's `command`.
 
-The chart is rendered with its own values, and every `image:` string in the
-result is checked. A template that those values switch off is not seen.
+The chart is rendered with its own values, and again with image.tag replaced
+as a release would replace it, so that a tag written out by hand is caught even
+while it equals today's. Every `image:` string in the second result is checked.
+A template that the chart's values switch off is not seen.
 
 Usage: check.py CHART_DIR...
 """
@@ -19,6 +21,7 @@ import sys
 import yaml
 
 OWN = re.compile(r"(^|/)chalupa-tech/")
+NEXT_TAG = "v0.0.0-next-release"
 
 
 def images(node):
@@ -33,21 +36,39 @@ def images(node):
             yield from images(value)
 
 
-def release_image(chart):
-    with open(os.path.join(chart, "values.yaml")) as f:
-        image = (yaml.safe_load(f) or {}).get("image") or {}
-    parts = [image.get(k) for k in ("registry", "repository", "tag")]
-    return "{}/{}:{}".format(*parts) if all(parts) else None
+def own_images(chart, *helm_args):
+    run = subprocess.run(["helm", "template", "check", chart, *helm_args], capture_output=True, text=True)
+    if run.returncode != 0:
+        raise RuntimeError(f"helm template failed: {run.stderr.strip()}")
+    return {ref for doc in yaml.safe_load_all(run.stdout) for ref in images(doc) if OWN.search(ref)}
+
+
+def release_repository(chart):
+    """registry/repository of the image a release moves, or None."""
+    path = os.path.join(chart, "values.yaml")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        values = yaml.safe_load(f)
+    image = values.get("image") if isinstance(values, dict) else None
+    if not isinstance(image, dict) or not all(image.get(k) for k in ("registry", "repository", "tag")):
+        return None
+    return f"{image['registry']}/{image['repository']}"
 
 
 def problems(chart):
-    run = subprocess.run(["helm", "template", "check", chart], capture_output=True, text=True)
-    if run.returncode != 0:
-        return [f"helm template failed: {run.stderr.strip()}"]
-    release = release_image(chart)
-    own = {ref for doc in yaml.safe_load_all(run.stdout) for ref in images(doc) if OWN.search(ref)}
-    expected = f"the release image {release}" if release else "set by image.registry, .repository and .tag"
-    return [f"runs {ref}, which is not {expected}" for ref in sorted(own - {release})]
+    try:
+        own = own_images(chart)
+        if not own:
+            return []
+        repository = release_repository(chart)
+        if repository is None:
+            return [f"runs {ref}, but values.yaml does not set image.registry, .repository and .tag" for ref in sorted(own)]
+        expected = f"{repository}:{NEXT_TAG}"
+        moved = own_images(chart, "--set-string", f"image.tag={NEXT_TAG}")
+    except RuntimeError as err:
+        return [str(err)]
+    return [f"after a release of {NEXT_TAG} still runs {ref}, not {expected}" for ref in sorted(moved - {expected})]
 
 
 def main(charts):
