@@ -365,7 +365,17 @@ if out="$(migrate 2>&1)"; then fail "012 accepted a 3-day candles policy: $out";
 grep -q "exactly one compression policy, at 30 days" <<<"$out" || fail "wrong failure for a conflicting policy: $out"
 [ "$(policy candles)" = "3 days" ] || fail "012 changed the conflicting policy: $(policy candles)"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '012'")" = 0 ] || fail "012 was recorded after failing"
-sql "SELECT remove_compression_policy('candles')" >/dev/null
+# A paused 30-day policy is not accepted either: add_compression_policy leaves it paused.
+sql "SELECT remove_compression_policy('candles'); SELECT add_compression_policy('candles', INTERVAL '30 days')" >/dev/null
+sql "SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression' AND hypertable_name = 'candles'" >/dev/null
+if out="$(migrate 2>&1)"; then fail "012 accepted a paused candles policy: $out"; fi
+grep -q "exactly one compression policy, at 30 days and scheduled" <<<"$out" || fail "wrong failure for a paused policy: $out"
+sql "SELECT alter_job(job_id, scheduled => true) FROM timescaledb_information.jobs WHERE proc_name = 'policy_compression' AND hypertable_name = 'candles'" >/dev/null
+# The same 30 days written by another IntervalStyle (stored as P30D) is accepted.
+sql "SELECT remove_compression_policy('candles'); SET intervalstyle = 'iso_8601'; SELECT add_compression_policy('candles', INTERVAL '30 days')" >/dev/null
+[ "$(policy candles)" = "P30D" ] || fail "fixture: candles policy is $(policy candles)"
+out="$(migrate)" || fail "012 rejected a 30-day policy stored as P30D: $out"
+sql "SELECT remove_compression_policy('candles'); DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '012'" >/dev/null
 out="$(migrate)" || fail "run after removing the conflicting policy: $out"
 [ "$(policy candles)" = "30 days" ] || fail "candles policy after the fix: $(policy candles)"
 
