@@ -52,6 +52,15 @@ PY
 probe "a chart relation with no contract" "no contract: table or view public.uncovered_probe"
 
 keep "$cat_file"
+python3 -I - "$cat_file" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+c["relations"].append({"name": "public.marketstore_", "kind": "table"})
+json.dump(c, open(sys.argv[1], "w"))
+PY
+probe "a relation named like another contract's physical name" "no contract: table or view public.marketstore_"
+
+keep "$cat_file"
 rm "$cat_file"
 probe "a missing catalog" "schema-catalog.json"
 

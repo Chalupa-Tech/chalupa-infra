@@ -134,6 +134,9 @@ func (n *names) Set(v string) error { *n = append(*n, v); return nil }
 
 var retire names
 
+// sqlKinds are the measure kinds of database contracts.
+var sqlKinds = map[string]bool{"table": true, "hypertable": true, "view": true, "cagg": true}
+
 var allowErrors bool
 
 // unknownRetired is an error for a -retire name that is neither a stream nor
@@ -274,8 +277,12 @@ func build(root string) (*state, error) {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s also used by %s", r, c.ID, prev))
 		}
 		ids[c.ID] = r
-		for _, x := range c.Relations() {
-			covered[x] = true
+		// Only a database contract covers a relation: another contract's
+		// physical names (a metric prefix, a volume) name something else.
+		if sqlKinds[c.Measure().Kind] {
+			for _, x := range c.Relations() {
+				covered[x] = true
+			}
 		}
 		if m := c.Measure(); m.Kind == "nats-stream" {
 			streams[m.Target] = true

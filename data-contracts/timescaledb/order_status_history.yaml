@@ -47,7 +47,7 @@ customProperties:
     value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
   - property: readers
     value:
-      - "none (grep of go-notify, go-schwab-accounts-and-trading, scripts/dashboards and k8s finds no reader)"
+      - "go-market-store's own writer, Store.AppendOrderStatus (internal/store/account.go:115), which reads each order's latest row to decide whether a snapshot is a state change; no other reader (grep of go-notify, go-schwab-accounts-and-trading, scripts/dashboards and k8s)"
   - property: clock
     value: { event: observed_at, receipt: received_at } # observed_at is the feed's envelope timestamp of the first snapshot showing the state
   - property: policy

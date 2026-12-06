@@ -55,6 +55,7 @@ jobs:
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
               - 'data-contracts/schema-catalog.json'
+              - 'k8s/bootstrap/user-apps-appset.yaml'
               - '.github/workflows/validate-infra.yml'
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
@@ -65,6 +66,8 @@ jobs:
               - 'scripts/data-register/**'
               - 'scripts/ci-tests/data-register-test.sh'
               - 'k8s/apps/schwab/timescaledb/**'
+              - 'k8s/platform/nats/**'
+              - 'k8s/bootstrap/**'
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - '.github/workflows/validate-infra.yml'
 

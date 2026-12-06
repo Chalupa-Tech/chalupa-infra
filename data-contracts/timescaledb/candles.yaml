@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`).
   usage: Read by go-paper-trader's warm-up and the backtest CLI, by the reconciliation views and the Schwab Trading dashboard.
-  limitations: Two series for the same instant can coexist under different `source` values and are not the same series (quote bars sit on UTC boundaries); the table has no 1h or 30m rows from quotes and no 1h row from Schwab; the bar's receipt time is not stored.
+  limitations: Two series for the same instant can coexist under different `source` values and are not the same series (quote bars sit on UTC boundaries); the table has no 30m rows from quotes and no 1h rows from Schwab; the bar's receipt time is not stored.
 servers:
   - server: timescaledb
     type: postgresql

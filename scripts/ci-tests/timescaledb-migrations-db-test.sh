@@ -84,6 +84,36 @@ os.makedirs(os.environ["OUT"])
 for i, sql in enumerate(steps):
     open(os.path.join(os.environ["OUT"], f"{i:02d}.sql"), "w").write(sql + "\n")
 PY
+# The test runs files/migrate.sh over migrations/*.sql from the checkout; that is
+# only the deployed path if the rendered PostSync Job runs exactly that: one hook
+# Job, one container, command bash /scripts/migrate.sh, no args or init containers,
+# and its two ConfigMaps hold the same files byte for byte. Anything else fails here.
+RENDER="$work/render.yaml" CHART="$chart" python3 -I - <<'PY'
+import glob, os, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d]
+hooks = [d for d in docs if (d.get("metadata", {}).get("annotations") or {}).get("argocd.argoproj.io/hook")
+         or (d.get("metadata", {}).get("annotations") or {}).get("helm.sh/hook")]
+jobs = [d for d in docs if d["kind"] in ("Job", "CronJob")]
+if len(hooks) != 1 or hooks != jobs or hooks[0]["kind"] != "Job":
+    sys.exit(f"expected exactly one hook, the migration Job; found hooks {[d['kind'] + '/' + d['metadata']['name'] for d in hooks]} and jobs {[d['metadata']['name'] for d in jobs]}")
+spec = hooks[0]["spec"]["template"]["spec"]
+cs = spec.get("containers") or []
+if spec.get("initContainers") or len(cs) != 1 or cs[0].get("command") != ["bash", "/scripts/migrate.sh"] or cs[0].get("args"):
+    sys.exit("the migration Job does not run exactly: bash /scripts/migrate.sh")
+env = {e["name"]: e.get("value") for e in cs[0].get("env") or []}
+mounts = {m["mountPath"]: m["name"] for m in cs[0].get("volumeMounts") or []}
+vols = {v["name"]: (v.get("configMap") or {}).get("name") for v in spec.get("volumes") or []}
+if env.get("MIGRATIONS_DIR") != "/migrations" or set(mounts) != {"/scripts", "/migrations"}:
+    sys.exit("the migration Job's mounts or MIGRATIONS_DIR differ from what this test runs")
+cms = {d["metadata"]["name"]: d.get("data") or {} for d in docs if d["kind"] == "ConfigMap"}
+chart = os.environ["CHART"]
+want_mig = {os.path.basename(f): open(f).read() for f in glob.glob(os.path.join(chart, "migrations", "*.sql"))}
+if cms.get(vols.get(mounts["/migrations"])) != want_mig:
+    sys.exit("the Job's migrations ConfigMap differs from migrations/*.sql")
+if cms.get(vols.get(mounts["/scripts"])) != {"migrate.sh": open(os.path.join(chart, "files", "migrate.sh")).read()}:
+    sys.exit("the Job's script ConfigMap differs from files/migrate.sh")
+PY
+
 for f in "$work"/boot/*.sql; do
   psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f "$f" >/dev/null || fail "bootstrap step $(basename "$f")"
 done

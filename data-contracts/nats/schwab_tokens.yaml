@@ -7,7 +7,7 @@ status: active
 domain: platform
 description:
   purpose: Schwab OAuth token lifecycle events (expiring, refreshed, failed, expired) published by go-schwab-auth.
-  usage: go-notify takes each message once and posts a Discord notification; a refreshed event is acknowledged without a post.
+  usage: go-notify posts a Discord notification per message and acknowledges it after the post; a failed post is negatively acknowledged and redelivered (go-notify internal/nats/subscriber.go:151), so a notification can repeat; a refreshed event is acknowledged without a post.
   limitations: A work queue, so an acknowledged message is deleted; the stream is normally near empty. Events carry the re-auth URL of the registration, no token.
 servers:
   - server: nats

@@ -61,7 +61,7 @@ customProperties:
       - "go-paper-trader, plain subscription to market.quote.<symbol> (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:813)"
       - "go-event-feed, last message of market.account for the held symbols (cmd/event-feed/main.go:97)"
   - property: clock
-    value: { event: "envelope timestamp, go-schwab-feed's time.Now().UTC() when the message is built (internal/feed/publisher.go:87); options use the chain's fetchedAt (internal/feed/scheduler.go:276); no Schwab source time in the envelope", receipt: "none stamped by us; the NATS server stores its own message time, which no consumer reads" }
+    value: { event: "envelope timestamp, go-schwab-feed's time.Now().UTC() when the message is built (internal/feed/publisher.go:87); options use the chain's fetchedAt (internal/feed/scheduler.go:276); no Schwab source time in the envelope", receipt: "none stamped by us; the NATS server stores its own message time, which the market-store-account consumer records as the stream time of a rejected message (go-market-store internal/consumer/account.go:101); no other consumer reads it" }
   - property: policy
     value:
       retention: { declared: "max_age 48h, max_bytes 536870912, limits retention (go-platform streams/streams.go:44-76, MarketConfig)", live: "48h, 536870912 bytes, discard old, R3" }

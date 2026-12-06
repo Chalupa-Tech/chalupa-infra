@@ -1683,11 +1683,11 @@ func (c *Collector) vlDataset(d *Dataset) error {
 	}
 	switch {
 	case body == "":
-		d.Details = append(d.Details, "most lines in the last day by stream: not read (empty response)")
+		d.Details = append(d.Details, "most lines in the last day by namespace and container: not read (empty response)")
 	case parsed == 0:
 		return fmt.Errorf("log query: no line of %d could be read", unparsed)
 	default:
-		d.Details = append(d.Details, "most lines in the last day by stream: "+strings.Join(top, "; "))
+		d.Details = append(d.Details, "most lines in the last day by namespace and container: "+strings.Join(top, "; "))
 	}
 	if unparsed > 0 {
 		return fmt.Errorf("log query: %d lines could not be read", unparsed)
