@@ -147,7 +147,7 @@ func TestSentinels(t *testing.T) {
 		body, _ := (&world{}).answer(routeOf(call.Args))
 		for _, ft := range sentinelFaults(body) {
 			runs++
-			c := &Collector{R: &faulted{w: &world{}, target: i, fault: ft.apply}, Cfg: DefaultConfig, Contracts: contracts(), Now: hc.Now}
+			c := &Collector{R: &faulted{w: &world{}, target: i, fault: ft.apply}, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
 			s, err := c.Collect()
 			if err != nil {
 				if sentinelRe.MatchString(err.Error()) {

@@ -40,12 +40,10 @@ type fault struct {
 	apply func([]byte) ([]byte, error)
 }
 
-// bodyParts splits a psql answer into its guard line and its JSON.
+// bodyParts splits an answer of several JSON lines (a psql answer: token,
+// rows, token; a LogsQL answer) into its documents.
 func bodyParts(b []byte) (prefix []byte, docs [][]byte) {
 	s := string(b)
-	if strings.HasPrefix(s, "1\n") {
-		return []byte("1\n"), [][]byte{[]byte(s[2:])}
-	}
 	if strings.Count(strings.TrimSpace(s), "\n") > 0 && strings.HasPrefix(strings.TrimSpace(s), "{") {
 		var out [][]byte
 		for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
@@ -273,7 +271,7 @@ func diff(h, f any, path string, excused func(string) bool, out *[]string) {
 	if hIsMap && fIsMap && isValue(hm) && isValue(fm) {
 		hb, _ := json.Marshal(hm)
 		fb, _ := json.Marshal(fm)
-		if !bytes.Equal(hb, fb) && known(fm) && !tableNotRead(path) {
+		if !bytes.Equal(hb, fb) && known(fm) && !tableNotRead(path) && !(downgradeOK && downgrade(hm, fm)) {
 			*out = append(*out, fmt.Sprintf("%s: %s became %s", path, hb, fb))
 		}
 		return
@@ -323,6 +321,17 @@ func diff(h, f any, path string, excused func(string) bool, out *[]string) {
 	}
 }
 
+// downgradeOK lets a value keep its number or text at lower trust
+// (measured to provisional or estimate): the generator's oracle.
+var downgradeOK bool
+
+func downgrade(h, f map[string]any) bool {
+	if h["state"] != "measured" || (f["state"] != "provisional" && f["state"] != "estimate") {
+		return false
+	}
+	return fmt.Sprint(h["num"]) == fmt.Sprint(f["num"]) && fmt.Sprint(h["text"]) == fmt.Sprint(f["text"])
+}
+
 // notRead holds, for the run being compared, whether the volume and node
 // tables are marked not read: the report then says in bold that the table
 // is empty or partial, so its rows prove nothing either way.
@@ -359,9 +368,12 @@ func excuser(f map[string]any) func(string) bool {
 // validAbsent are fields whose absence everywhere is still a real cluster,
 // so deleting them may change the output without a problem.
 var validAbsent = map[string]string{
-	"backups items[].status":          "a Backup the operator has not started has no status, and no phase",
-	"etcd items[].status":             "a snapshot file still being written has no status and is not ready",
-	"longhorn-engines items[].status": "an engine just created has no replica modes yet",
+	"backups items[].status":                               "a Backup the operator has not started has no status, and no phase",
+	"etcd items[].status":                                  "a snapshot file still being written has no status and is not ready",
+	"longhorn-engines items[].status":                      "an engine just created has no replica modes yet",
+	"jsz nats-0 account_details[].stream_detail[].cluster": "a copy with no cluster block names no leader: the stream's counts are then provisional",
+	"jsz nats-1 account_details[].stream_detail[].cluster": "a copy with no cluster block names no leader: the stream's counts are then provisional",
+	"jsz nats-2 account_details[].stream_detail[].cluster": "a copy with no cluster block names no leader: the stream's counts are then provisional",
 }
 
 func TestFaultInjection(t *testing.T) {
@@ -375,11 +387,12 @@ func TestFaultInjection(t *testing.T) {
 	calls := hc.Calls()
 	runs, failures := 0, 0
 	for i, call := range calls {
-		body, _ := (&world{}).answer(routeOf(call.Args))
+		// the answer as the world serves it: completed, and bracketed
+		body, _ := (&world{}).Kubectl(call.Args...)
 		for _, ft := range faultsFor(body, call.Access()) {
 			runs++
 			fw := &faulted{w: &world{}, target: i, fault: ft.apply}
-			c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Now: hc.Now}
+			c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
 			s, err := c.Collect()
 			name := fmt.Sprintf("call %d %s (%s), fault %q [%s]", i, call.Read, routeOf(call.Args), ft.name, ft.class)
 			if err != nil {

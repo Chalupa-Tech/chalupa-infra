@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,5 +108,20 @@ func TestStreamsInTheRepository(t *testing.T) {
 		if s[want] == "" {
 			t.Errorf("stream %s not found in the alert rules: %v", want, s)
 		}
+	}
+}
+
+func TestLoadNames(t *testing.T) {
+	n, err := LoadNames("../../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range value.SiteKinds {
+		if len(n[k]) == 0 {
+			t.Errorf("no %s names", k)
+		}
+	}
+	if !n[value.NVolume]["schwab-ddowell/timescaledb-1"] {
+		t.Error("the database volume is not declared")
 	}
 }

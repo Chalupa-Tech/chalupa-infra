@@ -54,7 +54,7 @@ func TestCase3RebuildingReplicaIsNotHealthy(t *testing.T) {
 		return v
 	})}
 	s := run(t, w)
-	v := s.Volume("schwab-ddowell/timescaledb-1")
+	v, _ := s.Volume("schwab-ddowell/timescaledb-1")
 	if v.Healthy.F() != 1 || v.Rebuilding.F() != 1 || v.Replicas.F() != 2 {
 		t.Fatalf("healthy %v rebuilding %v of %v", v.Healthy, v.Rebuilding, v.Replicas)
 	}
@@ -83,7 +83,7 @@ func TestCase4FollowerCountsAreProvisional(t *testing.T) {
 		return b, nil
 	}
 	s := run(t, w)
-	st := s.Stream("SCHWAB_MARKET")
+	st, _ := s.Stream("SCHWAB_MARKET")
 	if st.Messages.State != value.Provisional || st.Bytes.State != value.Provisional || st.Leader.Known() {
 		t.Fatalf("messages %v bytes %v leader %v", st.Messages, st.Bytes, st.Leader)
 	}
@@ -281,7 +281,7 @@ func TestCompetingLeaders(t *testing.T) {
 			return v
 		})(r, b)
 	}}
-	st := run(t, w).Stream("SCHWAB_MARKET")
+	st, _ := run(t, w).Stream("SCHWAB_MARKET")
 	if st.Messages.Known() || st.Bytes.Known() || st.Leader.Known() || st.Messages.Why != value.Conflict {
 		t.Fatalf("messages %v bytes %v leader %v", st.Messages, st.Bytes, st.Leader)
 	}
@@ -306,14 +306,14 @@ func TestLonghornHealthNeedsActiveEngineAndKnownModes(t *testing.T) {
 			return v
 		})}
 	}
-	v := run(t, edit(func(e map[string]any) {
+	v, _ := run(t, edit(func(e map[string]any) {
 		e["status"] = map[string]any{"replicaModeMap": map[string]any{"r1": "RW", "r2": "XX"}}
 	})).
 		Volume("schwab-ddowell/timescaledb-1")
 	if v.Healthy.Known() || v.Rebuilding.Known() {
 		t.Errorf("unknown mode: healthy %v rebuilding %v", v.Healthy, v.Rebuilding)
 	}
-	v = run(t, edit(func(e map[string]any) { delete(e["spec"].(map[string]any), "active") })).Volume("schwab-ddowell/timescaledb-1")
+	v, _ = run(t, edit(func(e map[string]any) { delete(e["spec"].(map[string]any), "active") })).Volume("schwab-ddowell/timescaledb-1")
 	if v.Healthy.Known() {
 		t.Errorf("engine with no active flag: healthy %v", v.Healthy)
 	}
@@ -352,15 +352,95 @@ func TestNamesOutsideScope(t *testing.T) {
 			return b, nil
 		}
 		return rewrite(r, func(v any) any {
-			return append(v.([]any), map[string]any{"name": "public.private_feed", "kind": "table", "bytes": 8192, "rows": 1, "rls": false})
+			return append(v.([]any), map[string]any{"name": "public.private_feed", "oid": "29999", "kind": "table", "bytes": 8192, "rows": 1, "not_analyzed": false, "rls": false})
 		})(r, b)
 	}
 	s := run(t, w)
-	if s.Volume("other-tenant/undeclared-claim-123") != nil {
+	if v, _ := s.Volume("other-tenant/undeclared-claim-123"); v != nil {
 		t.Error("another tenant's volume is listed")
 	}
 	b, _ := json.Marshal(s)
 	if strings.Contains(string(b), "undeclared-claim-123") || strings.Contains(string(b), "private_feed") {
 		t.Error("an undeclared name reached the snapshot")
+	}
+}
+
+// e2#59, e4#37: a leader's follower list shorter than the configured
+// replicas does not give a measured total.
+func TestShortReplicaListIsNotATotal(t *testing.T) {
+	w := &world{edit: rewrite("jsz nats-0", func(v any) any {
+		for _, s := range v.(map[string]any)["account_details"].([]any)[0].(map[string]any)["stream_detail"].([]any) {
+			cl := s.(map[string]any)["cluster"].(map[string]any)
+			cl["replicas"] = cl["replicas"].([]any)[:1]
+		}
+		return v
+	})}
+	st, _ := run(t, w).Stream("EVENTS") // nats-0 leads EVENTS
+	if st.ReplicasTotal.Known() || st.ReplicasCurrent.Known() {
+		t.Errorf("total %v current %v", st.ReplicasTotal, st.ReplicasCurrent)
+	}
+}
+
+// e2#58: a table whose oldest row cannot be read has no known rate: its
+// age decides the window the rows span.
+func TestUnreadOldestGivesNoRate(t *testing.T) {
+	w := &world{edit: rewrite("sql time-range public.quotes", func(v any) any {
+		v.([]any)[0].(map[string]any)["oldest"] = "not a time"
+		return v
+	})}
+	if d := run(t, w).Datasets["db.quotes"]; d.RowsPerDay.Known() {
+		t.Errorf("rows a day %v", d.RowsPerDay)
+	}
+}
+
+// Codex 345/2 #1: a job that has never run has no statistics, and its
+// failures are null: that is not a fault, and the catalog still reads.
+func TestNeverRunJobReads(t *testing.T) {
+	w := &world{edit: rewrite("sql jobs", func(v any) any {
+		r := v.([]any)[0].(map[string]any)
+		r["has_stats"], r["failures"], r["last_success"], r["last_status"] = false, nil, nil, nil
+		return v
+	})}
+	s := run(t, w)
+	if len(s.Warnings) != 0 {
+		t.Errorf("warnings %v", s.Warnings)
+	}
+	if len(s.Jobs) == 0 || s.Jobs[0].TotalFailures.State != value.NotApplicable {
+		t.Fatalf("jobs %d, first %+v", len(s.Jobs), s.Jobs)
+	}
+	for _, j := range s.Jobs[1:] {
+		if !j.TotalFailures.Known() {
+			t.Errorf("another job's failures %v", j.TotalFailures)
+		}
+	}
+}
+
+// Codex 345/2 #1: a Pending claim has no capacity yet; the other volumes
+// still read.
+func TestPendingClaimReads(t *testing.T) {
+	w := &world{edit: rewrite("pvcs", func(v any) any {
+		it := v.(map[string]any)["items"].([]any)[0].(map[string]any)
+		it["status"] = map[string]any{"phase": "Pending"}
+		return v
+	})}
+	pending := w.edit // and its PV does not name it yet (pre-binding)
+	w.edit = func(r string, b []byte) ([]byte, error) {
+		if r == "pvs" {
+			b = []byte(strings.Replace(string(b), `"claimRef"`, `"x"`, 1))
+		}
+		return pending(r, b)
+	}
+	s := run(t, w)
+	known := 0
+	for _, v := range s.Volumes {
+		if v.Capacity.Known() {
+			known++
+		}
+	}
+	if len(s.Volumes) < 2 || known != len(s.Volumes)-1 {
+		t.Errorf("%d volumes, %d with a capacity", len(s.Volumes), known)
+	}
+	if len(s.Warnings) != 0 { // a warning blocks the command's write
+		t.Errorf("warnings %v", s.Warnings)
 	}
 }

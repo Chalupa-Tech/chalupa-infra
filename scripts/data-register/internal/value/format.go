@@ -109,6 +109,8 @@ var reasonWords = map[Reason]string{
 	FilledVolume:   "the store may still be filling",
 	UsedNotLimited: "nominal",
 	PerRow:         "at the current bytes per row",
+	Indeterminate:  "the owner reports it unknown",
+	Stale:          "describes an older generation",
 }
 
 func why(r Reason) string {

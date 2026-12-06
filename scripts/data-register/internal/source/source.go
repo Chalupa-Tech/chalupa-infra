@@ -8,6 +8,7 @@ package source
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Runner runs kubectl. Tests substitute a fake.
@@ -25,21 +27,72 @@ type Runner interface {
 
 // Kubectl runs the real kubectl. What kubectl wrote to stderr, and what it
 // wrote to stdout before it failed, go to Log; the error carries the exit
-// status only.
-type Kubectl struct{ Log io.Writer }
+// status only. Every call is bounded in time and in size (brief P9):
+// PostgreSQL's statement timeout bounds a statement, not the kubectl
+// connection or an exec stream (Q7a).
+type Kubectl struct {
+	Log io.Writer
+	// Timeout bounds each call (DefaultTimeout when zero); MaxBytes bounds
+	// what one call may write to stdout (DefaultMaxBytes when zero).
+	Timeout  time.Duration
+	MaxBytes int64
+	// Bin is the program run (kubectl when empty); tests substitute one.
+	Bin string
+}
+
+const (
+	DefaultTimeout  = 60 * time.Second
+	DefaultMaxBytes = 64 << 20
+)
+
+var errTooLarge = errors.New("output over the size limit")
+
+// capped is a writer that refuses to grow past max.
+type capped struct {
+	buf bytes.Buffer
+	max int64
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if int64(c.buf.Len()+len(p)) > c.max {
+		return 0, errTooLarge
+	}
+	return c.buf.Write(p)
+}
 
 func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
-	cmd := exec.Command("kubectl", args...)
+	timeout, max, bin := k.Timeout, k.MaxBytes, k.Bin
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	if max <= 0 {
+		max = DefaultMaxBytes
+	}
+	if bin == "" {
+		bin = "kubectl"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = time.Second // do not wait on a child that keeps the pipe open
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	stdout := &capped{max: max}
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	err := cmd.Run()
+	out := stdout.buf.Bytes()
+	switch {
+	case ctx.Err() != nil:
+		err = fmt.Errorf("no answer within %s", timeout)
+	case errors.Is(err, errTooLarge) || int64(stdout.buf.Len()) >= max:
+		err = errTooLarge
+	}
 	if err != nil {
 		if k.Log != nil {
 			fmt.Fprintf(k.Log, "kubectl %s: %v\n%s\n%s\n", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()), strings.TrimSpace(string(out)))
 		}
 		return nil, fmt.Errorf("kubectl failed: %w", err)
 	}
-	return out, nil
+	return bytes.Clone(out), nil
 }
 
 // ProblemKind is what went wrong with a read. A fixed set.
@@ -56,10 +109,12 @@ const (
 	Missing   ProblemKind = "not-found" // the object the contract names is not there
 	Mismatch  ProblemKind = "mismatch"  // the object is not the kind the contract says
 	Inventory ProblemKind = "inventory" // a shared list this dataset needs was not read
+	Partial   ProblemKind = "partial"   // the answer says it may be incomplete
+	Moved     ProblemKind = "moved"     // what the reads describe changed between them
 )
 
 var problemKinds = map[ProblemKind]bool{Failed: true, NotJSON: true, Shape: true, Status: true, Ambiguous: true,
-	Guarded: true, Empty: true, Missing: true, Mismatch: true, Inventory: true}
+	Guarded: true, Empty: true, Missing: true, Mismatch: true, Inventory: true, Partial: true, Moved: true}
 
 // Problem is one read that went wrong. Read is the read's fixed id.
 type Problem struct {
@@ -79,6 +134,7 @@ func (p Problem) Words() string {
 		Failed: "the read failed", NotJSON: "the response was not JSON", Shape: "a field was absent, null or of the wrong type",
 		Status: "the query did not succeed", Ambiguous: "more than one sample where one was expected", Guarded: "the read guard refused the scan",
 		Empty: "the response was empty", Missing: "not found", Mismatch: "not the kind the contract says", Inventory: "a shared list it needs was not read",
+		Partial: "the answer said it may be incomplete", Moved: "what it read changed between reads",
 	}[p.Kind]
 	return p.Read + ": " + w
 }
@@ -111,6 +167,12 @@ type Fetcher struct {
 	Lookback string
 	Calls    []Call
 	tracked  []tracked
+	// server is the first SQL bracket's server token; Moved is set when a
+	// later read came from another server process (see Query).
+	server string
+	Moved  bool
+	// natsIDs maps each NATS server_id seen to the server it answered for.
+	natsIDs map[string]string
 }
 
 // tracked is a result whose problems are known only once a recipe has read
@@ -195,46 +257,6 @@ func (f *Fetcher) run(read string, args ...string) ([]byte, *Problem) {
 		return nil, f.failed(&Problem{Read: read, Kind: Failed})
 	}
 	return out, nil
-}
-
-// Kube reads `kubectl get` of a resource as JSON. ns empty is every
-// namespace; name empty is the list.
-func (f *Fetcher) Kube(read, ns, resource, name string) (*Doc, *Problem) {
-	args := []string{"get", resource}
-	if name != "" {
-		args = append(args, name)
-	}
-	switch ns {
-	case "":
-		if name == "" {
-			args = append(args, "-A")
-		}
-	case "-":
-		// cluster-scoped
-	default:
-		args = append([]string{"-n", ns}, args...)
-	}
-	d, p := f.kubeArgs(read, append(args, "-o", "json")...)
-	if p == nil && name != "" {
-		// A named get answers for that object, or it is no answer: a recipe
-		// never reads a document whose identity is not the one asked for.
-		n, _ := d.Str("metadata.name")
-		same := n == name
-		if ns != "" && ns != "-" {
-			got, _ := d.Str("metadata.namespace")
-			same = same && got == ns
-		}
-		if !same {
-			f.logf("%s: the response is not the object asked for", read)
-			return nil, f.failed(&Problem{Read: read, Kind: Shape})
-		}
-	}
-	return d, p
-}
-
-// KubeSelect reads `kubectl get` with a label selector.
-func (f *Fetcher) KubeSelect(read, ns, resource, selector string) (*Doc, *Problem) {
-	return f.kubeArgs(read, "-n", ns, "get", resource, "-l", selector, "-o", "json")
 }
 
 func (f *Fetcher) kubeArgs(read string, args ...string) (*Doc, *Problem) {

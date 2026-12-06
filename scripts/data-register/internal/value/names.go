@@ -3,6 +3,7 @@ package value
 import (
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -15,12 +16,16 @@ var Words = map[string][]string{
 	"relation.kind":       {"hypertable", "table", "cagg", "view", "matview", "foreign"},
 	"longhorn.robustness": {"healthy", "degraded", "faulted", "unknown"},
 	"longhorn.state":      {"attached", "detached", "attaching", "detaching", "creating", "deleting"},
-	"pvc.phase":           {"Bound", "Pending", "Lost"},
-	"node.ready":          {"True", "False", "Unknown"},
-	"job.status":          {"Success", "Failed", "Started", "Scheduled"},
-	"job.policy":          {"retention", "compression", "refresh", "other"},
-	"job.setting":         {"drop_after", "drop_created_before", "compress_after", "compress_created_before", "start_offset", "end_offset", "max_runtime"},
-	"job.paused":          {"not scheduled", "next start infinity"},
+	// A replica's mode in its engine's replicaModeMap (O4a).
+	"longhorn.mode": {"RW", "WO", "ERR"},
+	"pvc.phase":     {"Bound", "Pending", "Lost"},
+	"pod.phase":     {"Pending", "Running", "Succeeded", "Failed", "Unknown"},
+	"api.status":    {"success", "error"},
+	"node.ready":    {"True", "False", "Unknown"},
+	"job.status":    {"Success", "Failed", "Started", "Scheduled"},
+	"job.policy":    {"retention", "compression", "refresh", "other"},
+	"job.setting":   {"drop_after", "drop_created_before", "compress_after", "compress_created_before", "start_offset", "end_offset", "max_runtime"},
+	"job.paused":    {"not scheduled", "next start infinity"},
 	// CNPG Backup phases (api/v1 backup_types.go).
 	"backup.phase":      {"pending", "started", "running", "finalizing", "completed", "failed", "walArchivingFailing"},
 	"snapshot.location": {"local", "s3"},
@@ -36,15 +41,92 @@ var Words = map[string][]string{
 
 // wordPatterns check the sets whose members are a shape rather than a list.
 var wordPatterns = map[string]*regexp.Regexp{
-	"duration-flag": regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[hdwy]?$`),
-	// Five numeric cron fields or a named schedule.
-	"cron": regexp.MustCompile(`^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|[0-9*/,?-]+( [0-9*/,?-]+){4})$`),
 	// PostgreSQL interval output.
 	"interval": regexp.MustCompile(`^(-?[0-9]+ (years?|mons?|days?|hours?|mins?|secs?)|[+-]?[0-9]+:[0-9]{2}:[0-9]{2}(\.[0-9]+)?)( (-?[0-9]+ (years?|mons?|days?|hours?|mins?|secs?)|[+-]?[0-9]+:[0-9]{2}:[0-9]{2}(\.[0-9]+)?))*$`),
 }
 
+// canonical parses the sets whose members are values rather than names:
+// a member is the text the parser writes back, never the remote text, and
+// a value out of its range is not a member (brief P10: e2#83, e4#20, e4#32,
+// e4#54, e4#70).
+var canonical = map[string]func(string) (string, bool){
+	"duration-flag": canonDuration,
+	"cron":          canonCron,
+}
+
+// canonDuration is a VictoriaMetrics duration flag: a number and an
+// optional unit (h, d, w, y; none is months), at most 100 years.
+func canonDuration(s string) (string, bool) {
+	m := reDuration.FindStringSubmatch(s)
+	if m == nil {
+		return "", false
+	}
+	f, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return "", false
+	}
+	hours := map[string]float64{"h": 1, "d": 24, "w": 24 * 7, "y": 24 * 365, "": 24 * 31}[m[2]]
+	if f*hours > 100*24*365 {
+		return "", false
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64) + m[2], true
+}
+
+var reDuration = regexp.MustCompile(`^([0-9]{1,6}(?:\.[0-9]{1,3})?)([hdwy]?)$`)
+
+// canonCron is a five-field cron schedule whose every field is in range,
+// or a named schedule.
+func canonCron(s string) (string, bool) {
+	if named[s] {
+		return s, true
+	}
+	fields := strings.Fields(s)
+	if len(fields) != 5 || len(s) > 100 {
+		return "", false
+	}
+	limits := [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
+	for i, f := range fields {
+		if !cronField(f, limits[i][0], limits[i][1]) {
+			return "", false
+		}
+	}
+	return strings.Join(fields, " "), true
+}
+
+var named = map[string]bool{"@yearly": true, "@annually": true, "@monthly": true, "@weekly": true, "@daily": true, "@midnight": true, "@hourly": true}
+
+func cronField(f string, lo, hi int) bool {
+	for _, part := range strings.Split(f, ",") {
+		rng, step, hasStep := strings.Cut(part, "/")
+		if hasStep {
+			n, err := strconv.Atoi(step)
+			if err != nil || n < 1 || n > hi {
+				return false
+			}
+		}
+		if rng == "*" || rng == "?" {
+			continue
+		}
+		a, b, isRange := strings.Cut(rng, "-")
+		x, err1 := strconv.Atoi(a)
+		y := x
+		var err2 error
+		if isRange {
+			y, err2 = strconv.Atoi(b)
+		}
+		if err1 != nil || err2 != nil || x < lo || y > hi || x > y {
+			return false
+		}
+	}
+	return true
+}
+
 // InSet reports s as a member of the word set.
 func InSet(set, s string) bool {
+	if c, ok := canonical[set]; ok {
+		_, ok := c(s)
+		return ok
+	}
 	if re, ok := wordPatterns[set]; ok {
 		return len(s) <= 100 && re.MatchString(s)
 	}
@@ -79,6 +161,9 @@ func W(set, s string) Value {
 	}
 	if !InSet(set, s) {
 		return Value{State: Withheld, Kind: Word, Set: set, Why: Unrecognised}
+	}
+	if c, ok := canonical[set]; ok {
+		s, _ = c(s)
 	}
 	return Value{State: Measured, Kind: Word, Set: set, Text: s}
 }
@@ -157,8 +242,16 @@ type Declared struct {
 	Consumers map[string]map[string]bool // stream -> consumer names its contract declares
 	Subjects  map[string]map[string]bool // stream -> subjects and filters its contract declares
 	Relations map[string]bool            // relations database contracts name
-	Workloads map[string]bool            // namespace/container of running pods (collect only)
+	// Site is the cluster's own names the repository declares
+	// (data-contracts/names.json): nodes, servers, storage classes,
+	// volumes, owners and workloads. A name of one of those kinds not
+	// listed is withheld, and counted where it is used. Nil checks shape
+	// only.
+	Site map[NameKind]map[string]bool
 }
+
+// SiteKinds are the kinds of name data-contracts/names.json declares.
+var SiteKinds = []NameKind{NNode, NOwner, NServer, NStorageClass, NVolume, NWorkload}
 
 // Names checks names when they are made.
 type Names struct{ D *Declared }
@@ -189,8 +282,8 @@ func (n Names) declared(k NameKind, s, scope string) bool {
 		return d.Consumers[scope][s]
 	case NSubject:
 		return d.Subjects[scope][s]
-	case NWorkload:
-		return d.Workloads == nil || d.Workloads[s]
+	case NNode, NOwner, NServer, NStorageClass, NVolume, NWorkload:
+		return d.Site == nil || d.Site[k][s]
 	case NRelation:
 		// a contract or the schema catalog (the repository's migrations)
 		// declares it, or TimescaleDB generated it from a number

@@ -285,8 +285,8 @@ func TestW(t *testing.T) {
 
 func TestNamesN(t *testing.T) {
 	n := Names{D: &Declared{
-		Streams:   map[string]bool{"TRADES": true},
-		Workloads: map[string]bool{"ns/app": true},
+		Streams: map[string]bool{"TRADES": true},
+		Site:    map[NameKind]map[string]bool{NWorkload: {"ns/app": true}},
 	}}
 	if v := n.N(NStream, "TRADES", ""); v.State != Measured || v.Text != "TRADES" {
 		t.Errorf("declared stream: %v", v)
@@ -300,10 +300,10 @@ func TestNamesN(t *testing.T) {
 	if v := n.N(NWorkload, "ns/other", ""); v.State != Withheld {
 		t.Errorf("unlisted workload: %v", v)
 	}
-	// Workloads nil means any workload of the right shape.
+	// Site nil means any workload of the right shape.
 	open := Names{D: &Declared{}}
 	if v := open.N(NWorkload, "ns/other", ""); v.State != Measured {
-		t.Errorf("nil Workloads: %v", v)
+		t.Errorf("nil Site: %v", v)
 	}
 	// shape is checked even with nil Declared
 	if v := (Names{}).N(NNamespace, "Bad Name", ""); v.State != Withheld {

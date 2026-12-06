@@ -93,6 +93,11 @@ func root(t *testing.T, m *snapshot.Snapshot, contracts map[string]string) strin
 		}
 	}
 	put(inventory.CatalogFile, `{"source":"s","timescaledb":"x","relations":[{"name":"public.x","kind":"table"}]}`)
+	names, err := os.ReadFile("../../../../" + inventory.NamesFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(inventory.NamesFile, string(names))
 	for _, f := range inventory.AlertRuleSources {
 		put(f, rulesFile)
 	}

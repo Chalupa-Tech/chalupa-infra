@@ -36,11 +36,22 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 	if ok && st != "success" {
 		return nil, f.failed(&Problem{Read: read, Kind: Status})
 	}
+	// An answer that says it may be incomplete is not taken as whole:
+	// Prometheus' warnings (Q1), VictoriaMetrics' isPartial (Q2a).
+	if ws := d.OptItems("warnings"); len(ws) > 0 {
+		return nil, f.failed(&Problem{Read: read, Kind: Partial})
+	}
+	if partial, _ := d.OptBool("isPartial"); partial {
+		return nil, f.failed(&Problem{Read: read, Kind: Partial})
+	}
 	if rt, ok := d.Str("data.resultType"); ok && rt != "vector" {
 		d.fail("data.resultType", "not a vector")
 	}
 	v := &Vector{Read: read, doc: d}
 	for _, r := range d.Items("data.result") {
+		// Every sample carries its metric object, empty for an aggregate:
+		// a sample without one cannot be told from another (e2#38).
+		r.At("metric")
 		labels, _ := r.StrMap("metric")
 		pair := r.Items("value")
 		if len(pair) != 2 {
@@ -119,28 +130,39 @@ func (v *Vector) Label(i int, name string) (string, bool) {
 	return s, true
 }
 
-// Keyed is each sample's value keyed by its labels joined with "/". A
-// sample missing one is a shape problem and a repeated key ambiguous; the
-// samples affected are left out, and the read's problems say so.
+// Keyed is each sample's value keyed by its labels joined with "/" (see
+// KeyedBy).
 func (v *Vector) Keyed(labels ...string) map[string]float64 {
+	return v.KeyedBy(func(get func(string) (string, bool)) (string, bool) {
+		parts := make([]string, len(labels))
+		for j, l := range labels {
+			s, ok := get(l)
+			if !ok {
+				return "", false
+			}
+			parts[j] = s
+		}
+		return strings.Join(parts, "/"), true
+	}, labels...)
+}
+
+// KeyedBy is each sample's value under the key made from its labels. A
+// sample whose key cannot be made is a shape problem, and then no key is
+// trusted: the unidentifiable sample may be any of them (e2#39). Two
+// samples with one key, including a key derived from labels that differ
+// (an IP cut from two instances, e2#32), are ambiguous and both left out.
+func (v *Vector) KeyedBy(key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]float64 {
 	out := map[string]float64{}
 	if v == nil {
 		return out
 	}
 	dup := map[string]bool{}
 	for i, s := range v.Samples {
-		parts := make([]string, len(labels))
-		ok := true
-		for j, l := range labels {
-			parts[j], ok = v.Label(i, l)
-			if !ok {
-				break
-			}
-		}
+		k, ok := key(func(l string) (string, bool) { return v.Label(i, l) })
 		if !ok {
-			continue
+			v.bad(Shape)
+			return map[string]float64{}
 		}
-		k := strings.Join(parts, "/")
 		if _, seen := out[k]; seen || dup[k] {
 			v.bad(Ambiguous)
 			dup[k] = true
@@ -195,6 +217,19 @@ func (f *Fetcher) Text(read, path string) (*Families, *Problem) {
 		f.logf("%s: exposition does not parse: %v", read, err)
 		return nil, f.failed(&Problem{Read: read, Kind: NotJSON})
 	}
+	// A series (name and label set) exposed twice is ambiguous: summing
+	// both would double it (e2#40, e4#41).
+	for name, mf := range fam {
+		seen := map[string]bool{}
+		for _, m := range mf.Metric {
+			k := seriesKey(m)
+			if seen[k] {
+				f.logf("%s: series %s exposed twice", read, name)
+				return nil, f.failed(&Problem{Read: read, Kind: Ambiguous})
+			}
+			seen[k] = true
+		}
+	}
 	return &Families{Read: read, fam: fam}, nil
 }
 
@@ -209,6 +244,15 @@ func parseText(b []byte) (fam map[string]*dto.MetricFamily, err error) {
 	}()
 	parser := expfmt.NewTextParser(model.UTF8Validation)
 	return parser.TextToMetricFamilies(bytes.NewReader(b))
+}
+
+func seriesKey(m *dto.Metric) string {
+	var parts []string
+	for _, l := range m.Label {
+		parts = append(parts, l.GetName()+"\x00"+l.GetValue())
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "\x01")
 }
 
 func sampleValue(m *dto.Metric) (float64, bool) {
@@ -277,20 +321,22 @@ func (fs *Families) Label(name string, match map[string]string, key string) (str
 	if !ok {
 		return "", false
 	}
-	var found []string
+	// exactly one matching sample, and it carries the label (e2#41)
+	var hits []*dto.Metric
 	for _, m := range mf.Metric {
 		if labelsMatch(m, match) {
-			for _, l := range m.Label {
-				if l.GetName() == key {
-					found = append(found, l.GetValue())
-				}
-			}
+			hits = append(hits, m)
 		}
 	}
-	if len(found) != 1 {
+	if len(hits) != 1 {
 		return "", false
 	}
-	return found[0], true
+	for _, l := range hits[0].Label {
+		if l.GetName() == key {
+			return l.GetValue(), true
+		}
+	}
+	return "", false
 }
 
 func labelsMatch(m *dto.Metric, match map[string]string) bool {

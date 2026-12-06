@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
+	names "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/inventory"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
 // world is a healthy fake cluster: every read the collector makes has an
@@ -22,6 +24,10 @@ type world struct {
 	restarts []int64
 	pods     []string
 	uids     []string
+	// started is the database server's successive start times, one per
+	// SQL read; tokens edits a SQL answer after its bracket is added.
+	started []string
+	tokens  func(route string, body []byte) ([]byte, error)
 }
 
 // next takes the head of a sequence, keeping the last for later calls.
@@ -50,9 +56,12 @@ func routeOf(args []string) string {
 	switch {
 	case strings.Contains(j, "cnpg.io/instanceRole=primary"):
 		return "db-primary"
-	case strings.Contains(j, "/jsz"):
+	case strings.Contains(j, "/jsz"), strings.Contains(j, "/varz"):
 		for _, s := range []string{"nats-0", "nats-1", "nats-2"} {
 			if strings.Contains(j, "/pods/"+s+":") {
+				if strings.Contains(j, "/varz") {
+					return "varz " + s
+				}
 				return "jsz " + s
 			}
 		}
@@ -82,10 +91,14 @@ func routeOf(args []string) string {
 		return "logsql"
 	case strings.Contains(j, "/metrics"):
 		return "vt-metrics"
-	case strings.HasPrefix(j, "get pods -A"):
+	case strings.HasPrefix(j, "get pods "):
 		return "pods"
-	case strings.HasPrefix(j, "get pvc -A"):
+	case strings.HasPrefix(j, "get persistentvolumeclaims "):
 		return "pvcs"
+	case strings.HasPrefix(j, "get persistentvolumes "):
+		return "pvs"
+	case strings.HasPrefix(j, "get replicasets.apps "):
+		return "replicasets"
 	case strings.Contains(j, "volumes.longhorn.io"):
 		return "longhorn-volumes"
 	case strings.Contains(j, "engines.longhorn.io"):
@@ -100,9 +113,9 @@ func routeOf(args []string) string {
 		return "backups"
 	case strings.Contains(j, "clusters.postgresql.cnpg.io"):
 		return "cnpg-cluster"
-	case strings.Contains(j, "get cronjob"):
+	case strings.Contains(j, "get cronjobs.batch"):
 		return "cronjob"
-	case strings.Contains(j, "get jobs"):
+	case strings.Contains(j, "get jobs.batch"):
 		return "jobs"
 	case strings.Contains(j, "etcdsnapshotfiles"):
 		return "etcd"
@@ -126,11 +139,175 @@ func (w *world) Kubectl(args ...string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	body = complete(r, args, body)
 	if w.edit != nil {
-		return w.edit(r, body)
+		if body, err = w.edit(r, body); err != nil {
+			return body, err
+		}
+		body = complete(r, args, body) // objects an edit added
+
+	}
+	if strings.HasPrefix(r, "sql ") {
+		// psql prints the bracket token, the rows, the token again
+		tok := w.token(r)
+		body = []byte(tok + "\n" + string(body) + "\n" + tok + "\n")
+		if w.tokens != nil {
+			return w.tokens(r, body)
+		}
 	}
 	return body, nil
 }
+
+// token is the bracket token the database prints around a read: the
+// server's start time and the database's oid, and for a guarded scan the
+// target's oid as the catalog gives it.
+func (w *world) token(r string) string {
+	t := obj{"started": next(&w.started, "2026-12-01T00:00:00.000000Z"), "db": "16384"}
+	if strings.HasPrefix(r, "sql count ") || strings.HasPrefix(r, "sql time-range ") {
+		target := r[strings.LastIndex(r, " ")+1:]
+		t["rel"], t["parts"], t["guard"] = oidOf(target), arr{oidOf(target)}, true
+	}
+	return string(js(t))
+}
+
+// oidOf is a relation's oid in the world's catalog.
+func oidOf(name string) string {
+	var rows []obj
+	_ = json.Unmarshal(fixed["sql catalog"], &rows)
+	for i, r := range rows {
+		if r["name"] == name {
+			return fmt.Sprint(20000 + i)
+		}
+	}
+	return "0"
+}
+
+// complete gives the world's Kubernetes objects what the API server
+// writes on every object (kind, uid, namespace, controller references
+// with uids) and serves what is derived from them (PersistentVolumes,
+// ReplicaSets, a NATS server's /varz), so the fixtures stay short.
+func complete(r string, args []string, body []byte) []byte {
+	kinds := map[string]string{"pods": "Pod", "pvcs": "PersistentVolumeClaim", "pvs": "PersistentVolume", "replicasets": "ReplicaSet",
+		"longhorn-volumes": "Volume", "longhorn-engines": "Engine", "longhorn-nodes": "Node", "nodes": "Node",
+		"backups": "Backup", "scheduled-backups": "ScheduledBackup", "cnpg-cluster": "Cluster", "cronjob": "CronJob", "jobs": "Job",
+		"etcd": "ETCDSnapshotFile", "db-primary": "Pod"}
+	kind, ok := kinds[r]
+	if !ok {
+		return body
+	}
+	cluster := r == "pvs" || r == "nodes" || r == "etcd"
+	ns := ""
+	for i, a := range args {
+		if a == "-n" && i+1 < len(args) {
+			ns = args[i+1]
+		}
+	}
+	var v obj
+	if json.Unmarshal(body, &v) != nil {
+		return body
+	}
+	fill := func(i int, o obj) {
+		if _, ok := o["kind"]; !ok {
+			o["kind"] = kind
+		}
+		md, _ := o["metadata"].(obj)
+		if md == nil {
+			md = obj{}
+			o["metadata"] = md
+		}
+		if _, ok := md["name"]; !ok {
+			md["name"] = fmt.Sprintf("%s-%d", strings.ToLower(kind), i)
+		}
+		if _, ok := md["namespace"]; !ok && !cluster {
+			md["namespace"] = ns
+		}
+		if _, ok := md["uid"]; !ok {
+			md["uid"] = uidOf(kind, fmt.Sprint(md["namespace"]), fmt.Sprint(md["name"]))
+		}
+		if r == "db-primary" {
+			md["labels"] = obj{"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "primary"}
+		}
+		refs, _ := md["ownerReferences"].([]any)
+		for _, x := range refs {
+			ref := x.(obj)
+			if _, ok := ref["controller"]; !ok {
+				ref["controller"] = true
+			}
+			if _, ok := ref["uid"]; !ok {
+				ref["uid"] = uidOf(fmt.Sprint(ref["kind"]), fmt.Sprint(md["namespace"]), fmt.Sprint(ref["name"]))
+			}
+		}
+	}
+	if items, ok := v["items"].([]any); ok {
+		for i, x := range items {
+			if o, ok := x.(obj); ok {
+				fill(i, o)
+			}
+		}
+	} else {
+		fill(0, v)
+	}
+	return js(v)
+}
+
+func uidOf(kind, ns, name string) string { return "uid-" + kind + "-" + ns + "-" + name }
+
+// derived answers the reads the fixtures imply: a PersistentVolume for
+// every bound claim (a Longhorn CSI volume when a Longhorn volume's
+// kubernetesStatus names the claim, a host path otherwise), and the
+// ReplicaSet behind every pod a ReplicaSet owns, controlled by its
+// Deployment.
+func derived(r string) ([]byte, bool) {
+	switch r {
+	case "pvs":
+		var pvcs, lh obj
+		_ = json.Unmarshal(fixed["pvcs"], &pvcs)
+		_ = json.Unmarshal(fixed["longhorn-volumes"], &lh)
+		handle := map[string]string{}
+		for _, x := range lh["items"].([]any) {
+			v := x.(obj)
+			if ks, ok := v["status"].(obj)["kubernetesStatus"].(obj); ok {
+				handle[fmt.Sprint(ks["namespace"])+"/"+fmt.Sprint(ks["pvcName"])] = v["metadata"].(obj)["name"].(string)
+			}
+		}
+		items := arr{}
+		for _, x := range pvcs["items"].([]any) {
+			c := x.(obj)
+			md := c["metadata"].(obj)
+			ns, name := md["namespace"].(string), md["name"].(string)
+			pv := obj{"metadata": obj{"name": pvName(ns, name)}, "spec": obj{"claimRef": obj{"namespace": ns, "name": name, "uid": uidOf("PersistentVolumeClaim", ns, name)}}}
+			if h, ok := handle[ns+"/"+name]; ok {
+				pv["spec"].(obj)["csi"] = obj{"driver": "driver.longhorn.io", "volumeHandle": h}
+			} else {
+				pv["spec"].(obj)["hostPath"] = obj{"path": "/var/lib/rancher/k3s/storage/" + name}
+			}
+			items = append(items, pv)
+		}
+		return js(obj{"items": items}), true
+	case "replicasets":
+		var pods obj
+		_ = json.Unmarshal(fixed["pods"], &pods)
+		items := arr{}
+		for _, x := range pods["items"].([]any) {
+			md := x.(obj)["metadata"].(obj)
+			refs, _ := md["ownerReferences"].([]any)
+			for _, y := range refs {
+				ref := y.(obj)
+				if ref["kind"] != "ReplicaSet" {
+					continue
+				}
+				n := ref["name"].(string)
+				dep := n[:strings.LastIndex(n, "-")]
+				items = append(items, obj{"metadata": obj{"name": n, "namespace": md["namespace"],
+					"ownerReferences": arr{obj{"kind": "Deployment", "name": dep}}}})
+			}
+		}
+		return js(obj{"items": items}), true
+	}
+	return nil, false
+}
+
+func pvName(ns, name string) string { return "pv-" + ns + "-" + name }
 
 func ts(t time.Time) string      { return t.UTC().Format(time.RFC3339) }
 func ago(d time.Duration) string { return ts(now.Add(-d)) }
@@ -203,6 +380,9 @@ func (w *world) answer(r string) ([]byte, error) {
 			obj{"name": "postgres", "restartCount": n, "ready": true, "containerID": "containerd://p-" + uid}}}}}}), nil
 	case strings.HasPrefix(r, "jsz "):
 		return js(jsz(strings.TrimPrefix(r, "jsz "))), nil
+	case strings.HasPrefix(r, "varz "):
+		s := strings.TrimPrefix(r, "varz ")
+		return js(obj{"server_name": s, "server_id": "SRV" + s}), nil
 	case strings.HasPrefix(r, "promql "):
 		q := strings.TrimPrefix(r, "promql ")
 		for _, a := range promAnswers {
@@ -215,19 +395,20 @@ func (w *world) answer(r string) ([]byte, error) {
 	if b, ok := fixed[r]; ok {
 		return b, nil
 	}
+	if b, ok := derived(r); ok {
+		return b, nil
+	}
 	switch {
 	case strings.HasPrefix(r, "sql count "):
-		return guarded(js(arr{obj{"n": 1200}})), nil
+		return js(arr{obj{"n": 1200}}), nil
 	case strings.HasPrefix(r, "sql time-range public.orders"):
 		// a young table: its oldest row is 2 days old
-		return []byte("1\n" + string(js(arr{obj{"last7": 400, "oldest": ago(2 * day), "newest": ago(time.Hour)}}))), nil
+		return js(arr{obj{"last7": 400, "oldest": ago(2 * day), "newest": ago(time.Hour)}}), nil
 	case strings.HasPrefix(r, "sql time-range "):
-		return []byte("1\n" + string(js(arr{obj{"last7": 7000000, "oldest": ago(400 * day), "newest": ago(time.Minute)}}))), nil
+		return js(arr{obj{"last7": 7000000, "oldest": ago(400 * day), "newest": ago(time.Minute)}}), nil
 	}
 	return nil, fmt.Errorf("no answer for %s", r)
 }
-
-func guarded(b []byte) []byte { return append([]byte("1\n"), b...) }
 
 func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxBytes int64, consumers arr) obj {
 	reps := arr{}
@@ -250,7 +431,7 @@ func jszConsumer(name, leader string, filters []string, pending int64) obj {
 }
 
 func jsz(server string) obj {
-	return obj{"server_id": "SRV" + server, "account_details": arr{obj{"stream_detail": arr{
+	return obj{"server_id": "SRV" + server, "account_details": arr{obj{"name": "$G", "stream_detail": arr{
 		jszStream(server, "EVENTS", "nats-0", []string{"events.>"}, 10000, 134000000, 134217728,
 			arr{jszConsumer("market-store-events", "nats-0", []string{"events.>"}, 0)}),
 		jszStream(server, "SCHWAB_MARKET", "nats-2", []string{"market.quote.>", "market.option.>"}, 900000, 290000000, 1073741824,
@@ -260,9 +441,17 @@ func jsz(server string) obj {
 	}}}}
 }
 
+// tsJob is a row of the jobs query; every job here has run, so it has stats.
+func tsJob(id int, proc, policy string, hypertable any, every int, paused, lastSuccess, lastStatus any, failures int, settings any) obj {
+	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "every": every, "paused": paused,
+		"last_success": lastSuccess, "last_status": lastStatus, "failures": failures, "has_stats": true, "settings": settings}
+}
+
+func setting(k string, s any) obj { return obj{"k": k, "s": s} }
+
 func pvc(ns, name, sc, capacity string, created time.Duration) obj {
 	return obj{"metadata": obj{"namespace": ns, "name": name, "creationTimestamp": ago(created)},
-		"spec": obj{"storageClassName": sc}, "status": obj{"phase": "Bound", "capacity": obj{"storage": capacity}}}
+		"spec": obj{"storageClassName": sc, "volumeName": pvName(ns, name)}, "status": obj{"phase": "Bound", "capacity": obj{"storage": capacity}}}
 }
 
 func lhVolume(name, ns, pvc, state string, replicas int) obj {
@@ -279,7 +468,8 @@ func node(name, ip string) obj {
 	return obj{"metadata": obj{"name": name}, "status": obj{
 		"conditions": arr{obj{"type": "MemoryPressure", "status": "False"}, obj{"type": "Ready", "status": "True"}},
 		"addresses":  arr{obj{"type": "InternalIP", "address": ip}, obj{"type": "Hostname", "address": name}},
-		"images":     arr{obj{"sizeBytes": 100000000}, obj{"sizeBytes": 50000000}}}}
+		"images": arr{obj{"names": arr{"docker.io/library/a@sha256:1", "docker.io/library/a:1"}, "sizeBytes": 100000000},
+			obj{"names": arr{"docker.io/library/b@sha256:2"}, "sizeBytes": 50000000}}}}
 }
 
 func pod(ns, name, phase, owner string, containers []string, claims ...string) obj {
@@ -334,24 +524,20 @@ flag{name="retentionPeriod", value="3d", is_set="true"} 1
 
 var fixed = map[string][]byte{
 	"sql catalog": js(arr{
-		obj{"name": "migrations.schema_migrations", "kind": "table", "bytes": 16384, "rows": 9, "rls": false},
-		obj{"name": "public.account_ledger", "kind": "table", "bytes": 81920, "rows": 30, "rls": true},
-		obj{"name": "public.candles_1h", "kind": "cagg", "bytes": 50000000, "rows": nil, "rls": false},
-		obj{"name": "public.events_current", "kind": "view", "bytes": 0, "rows": nil, "rls": false},
-		obj{"name": "public.orders", "kind": "table", "bytes": 245760, "rows": -1, "rls": false},
-		obj{"name": "public.quotes", "kind": "hypertable", "bytes": 2000000000, "rows": 150000000, "rls": false},
+		obj{"name": "migrations.schema_migrations", "oid": "20000", "kind": "table", "bytes": 16384, "rows": 9, "not_analyzed": false, "rls": false},
+		obj{"name": "public.account_ledger", "oid": "20001", "kind": "table", "bytes": 81920, "rows": 30, "not_analyzed": false, "rls": true},
+		obj{"name": "public.candles_1h", "oid": "20002", "kind": "cagg", "bytes": 50000000, "rows": nil, "not_analyzed": false, "rls": false},
+		obj{"name": "public.events_current", "oid": "20003", "kind": "view", "bytes": 0, "rows": nil, "not_analyzed": false, "rls": false},
+		obj{"name": "public.orders", "oid": "20004", "kind": "table", "bytes": 245760, "rows": nil, "not_analyzed": true, "rls": false},
+		obj{"name": "public.quotes", "oid": "20005", "kind": "hypertable", "bytes": 2000000000, "rows": 150000000, "not_analyzed": false, "rls": false},
 	}),
 	"sql jobs": js(arr{
-		obj{"id": 1, "schema": "_timescaledb_functions", "proc": "policy_telemetry", "hypertable": nil, "every": 86400, "scheduled": true, "never": false,
-			"last_success": ago(day), "last_status": "Success", "failures": 22, "settings": obj{}, "setting_keys": arr{}},
-		obj{"id": 1001, "schema": "_timescaledb_functions", "proc": "policy_compression", "hypertable": "public.quotes", "every": 43200, "scheduled": true, "never": false,
-			"last_success": ago(6 * time.Hour), "last_status": "Success", "failures": 0, "settings": obj{"compress_after": 604800}, "setting_keys": arr{"compress_after"}},
-		obj{"id": 1002, "schema": "_timescaledb_functions", "proc": "policy_retention", "hypertable": "public.quotes", "every": 86400, "scheduled": false, "never": false,
-			"last_success": nil, "last_status": nil, "failures": 0, "settings": obj{"drop_after": 129600}, "setting_keys": arr{"drop_after"}},
-		obj{"id": 1004, "schema": "_timescaledb_functions", "proc": "policy_refresh_continuous_aggregate", "hypertable": "_timescaledb_internal._materialized_hypertable_5", "every": 300, "scheduled": true, "never": false,
-			"last_success": ago(5 * time.Minute), "last_status": "Success", "failures": 1, "settings": obj{"start_offset": 86400, "end_offset": 300}, "setting_keys": arr{"end_offset", "start_offset"}},
-		obj{"id": 1005, "schema": "public", "proc": "merge_quote_candles", "hypertable": nil, "every": 3600, "scheduled": true, "never": false,
-			"last_success": ago(time.Hour), "last_status": "Failed", "failures": 3, "settings": nil, "setting_keys": nil},
+		tsJob(1, "policy_telemetry", "other", nil, 86400, nil, ago(day), "Success", 22, arr{}),
+		tsJob(1001, "policy_compression", "compression", "public.quotes", 43200, nil, ago(6*time.Hour), "Success", 0, arr{setting("compress_after", 604800)}),
+		tsJob(1002, "policy_retention", "retention", "public.quotes", 86400, "not scheduled", nil, nil, 0, arr{setting("drop_after", 129600)}),
+		tsJob(1004, "policy_refresh_continuous_aggregate", "refresh", "_timescaledb_internal._materialized_hypertable_5", 300, nil, ago(5*time.Minute), "Success", 1,
+			arr{setting("end_offset", 300), setting("start_offset", 86400)}),
+		tsJob(1005, "merge_quote_candles", "other", nil, 3600, nil, ago(time.Hour), "Failed", 3, nil),
 	}),
 	"sql caggs":       js(arr{obj{"view": "public.candles_1h", "mat": "_timescaledb_internal._materialized_hypertable_5"}}),
 	"sql compression": js(arr{obj{"ht": "public.quotes", "chunks": 60, "compressed": 58, "before": 9000000000, "after": 1800000000}}),
@@ -470,5 +656,14 @@ func contracts() []*contract.Contract {
 }
 
 func collector(w *world) *Collector {
-	return &Collector{R: w, Cfg: DefaultConfig, Contracts: contracts(), Now: func() time.Time { return now }}
+	return &Collector{R: w, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: func() time.Time { return now }}
+}
+
+// site is the repository's declared names.
+func site() map[value.NameKind]map[string]bool {
+	n, err := names.LoadNames("../../../..")
+	if err != nil {
+		panic(err)
+	}
+	return n
 }

@@ -1,6 +1,9 @@
 package source
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"strings"
 )
 
@@ -18,34 +21,108 @@ const sqlPrelude = "set role pg_read_all_data; set search_path = pg_catalog; "
 // PGOptions makes every statement read-only with a 30 s timeout.
 const PGOptions = "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=30000"
 
+// Guard names the table a scan reads and what must hold for it to be read
+// (see Guard): its time column, and the oid the catalog read gave it, so a
+// table replaced under the same name since then is not scanned as the one
+// the catalog measured (e4#42).
+type Guard struct {
+	Target, TimeCol, OID string
+}
+
 // Query runs one SELECT read-only and returns its rows as one JSON array of
 // objects, made by PostgreSQL itself (jsonb_agg), so no field is split or
-// parsed by hand. guard, when given, is a statement run first in the same
-// session that must print exactly 1 (see Guard).
-func (f *Fetcher) Query(read string, db SQL, guard, query string) (*Doc, *Problem) {
+// parsed by hand.
+//
+// The SELECT is bracketed (brief P8): the same session prints a token
+// before and after it, and the three answers are read as a stream of JSON
+// values, never split on lines (P10). The token is the server's start time
+// (an in-place restart keeps the pod, O9a; Q5) and the database's oid, and
+// for a guarded scan the target's oid and every descendant's (an ATTACH
+// PARTITION does not wait for the scan's lock, Q4a; Q4b). Tokens that
+// differ before and after, or from the first token this Fetcher saw, or a
+// target oid other than the catalog's, make the read a Moved problem: the
+// rows may describe two moments or two servers.
+func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Problem) {
+	tok := sqlToken(g)
 	stmt := sqlPrelude
-	if guard != "" {
-		stmt += guard + "; "
+	if g != nil {
+		stmt += "lock table " + QuoteIdent(g.Target) + " in access share mode; "
 	}
-	stmt += "select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) from (" + query + ") t"
+	stmt += tok + "; select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) from (" + query + ") t; " + tok
 	out, p := f.run(read, "-n", db.Namespace, "exec", db.Pod, "-c", db.Container, "--",
 		"env", PGOptions, "psql", "-X", "-q", "-d", db.Database, "-At", "-v", "ON_ERROR_STOP=1", "-c", stmt)
 	if p != nil {
 		return nil, p
 	}
-	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
-	if guard != "" {
-		if len(lines) != 2 || lines[0] != "1" {
-			f.logf("%s: guard output not the one row 1", read)
-			return nil, f.failed(&Problem{Read: read, Kind: Guarded})
-		}
-		lines = lines[1:]
-	}
-	if len(lines) != 1 {
-		f.logf("%s: %d output lines, want 1", read, len(lines))
+	vals, ok := jsonStream(out)
+	if !ok || len(vals) != 3 {
+		f.logf("%s: %d JSON values in the answer, want 3", read, len(vals))
 		return nil, f.failed(&Problem{Read: read, Kind: NotJSON})
 	}
-	return f.decode(read, []byte(lines[0]))
+	before, after := string(vals[0]), string(vals[2])
+	if before != after {
+		f.logf("%s: the server or the table changed during the read", read)
+		return nil, f.failed(&Problem{Read: read, Kind: Moved})
+	}
+	td, tp := f.decode(read, vals[0])
+	if tp != nil {
+		return nil, tp
+	}
+	started, ok1 := td.Str("started")
+	dbOID, ok2 := td.Str("db")
+	if !ok1 || !ok2 || started == "" || dbOID == "" {
+		return nil, f.failed(&Problem{Read: read, Kind: Shape})
+	}
+	server := started + "/" + dbOID
+	switch {
+	case f.server == "":
+		f.server = server
+	case f.server != server:
+		f.logf("%s: another server process than the first read's", read)
+		f.Moved = true
+		return nil, f.failed(&Problem{Read: read, Kind: Moved})
+	}
+	if g != nil {
+		rel, _ := td.Str("rel")
+		if g.OID == "" || rel != g.OID {
+			f.logf("%s: %s is not the relation the catalog read", read, g.Target)
+			return nil, f.failed(&Problem{Read: read, Kind: Moved})
+		}
+	}
+	return f.decode(read, vals[1])
+}
+
+// jsonStream splits a body into its top-level JSON values, whatever
+// whitespace or line endings separate them.
+func jsonStream(b []byte) ([][]byte, bool) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	var out [][]byte
+	for {
+		var m json.RawMessage
+		err := dec.Decode(&m)
+		if err == io.EOF {
+			return out, true
+		}
+		if err != nil {
+			return out, false
+		}
+		out = append(out, m)
+	}
+}
+
+// sqlToken is the statement that prints the bracket token; for a guarded
+// scan it also runs the guard, which fails the statement (and so the whole
+// session, ON_ERROR_STOP) when the target is not safe to scan.
+func sqlToken(g *Guard) string {
+	fields := `'started', to_char(pg_postmaster_start_time() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ` +
+		`'db', (select oid::text from pg_database where datname = current_database())`
+	if g != nil {
+		lit := Literal(QuoteIdent(g.Target))
+		fields += `, 'rel', ` + lit + `::regclass::oid::text, 'parts', (with recursive t(relid) as (select ` + lit +
+			`::regclass::oid union select i.inhrelid from pg_catalog.pg_inherits i join t on i.inhparent = t.relid) ` +
+			`select jsonb_agg(relid::text order by relid) from t), 'guard', ` + guardCheck(g.Target, g.TimeCol)
+	}
+	return "select jsonb_build_object(" + fields + ")"
 }
 
 // QuoteIdent quotes a schema.name for SQL.
@@ -60,13 +137,14 @@ func QuoteIdent(s string) string {
 // Literal quotes a string for SQL.
 func Literal(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
-// Guard is the statement that makes a scan of an application-owned table
-// safe: it takes the ACCESS SHARE lock a SELECT takes anyway (so the
-// relation cannot be swapped before the scan), then checks that it is a
-// plain or partitioned table without row-level security, none of whose
-// descendants (partitions, inherited tables, chunks) is foreign or has it, and, when given, that the time column has a
-// built-in date or time type. Otherwise it fails before any row is read.
-func Guard(target, timeCol string) string {
+// guardCheck is the expression that makes a scan of an application-owned
+// table safe: true when it is a plain or partitioned table without
+// row-level security, none of whose descendants (partitions, inherited
+// tables, chunks) is foreign or has it, and, when given, whose time column
+// has a built-in date or time type; otherwise it raises an error before any
+// row is read. Query takes the ACCESS SHARE lock a SELECT takes anyway
+// first, so the relation cannot be dropped or swapped during the read.
+func guardCheck(target, timeCol string) string {
 	lit := Literal(QuoteIdent(target))
 	// Every descendant, through partitioning or plain inheritance (a
 	// hypertable's chunks are inherited): a scan of the table reads them all.
@@ -78,6 +156,6 @@ func Guard(target, timeCol string) string {
 		from += " join pg_attribute a on a.attrelid = c.oid"
 		cond += " and a.attname = " + Literal(timeCol) + " and not a.attisdropped and a.atttypid in ('timestamptz'::regtype, 'timestamp'::regtype, 'date'::regtype)"
 	}
-	return "lock table " + QuoteIdent(target) + " in access share mode; select case when exists (select 1 from " + from + " where " + cond + ") then 1 " +
-		"else (select " + Literal("guard: "+target+" is not a plain table with a built-in time column") + "::text)::int4 end"
+	return "(case when exists (select 1 from " + from + " where " + cond + ") then true " +
+		"else (select " + Literal("guard: "+target+" is not a plain table with a built-in time column") + "::text)::bool end)"
 }

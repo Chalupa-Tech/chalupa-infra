@@ -1,0 +1,57 @@
+{
+  "about": "The cluster's own names the data register may write (brief 2026-12-read-layer-primitives, open decision 1: declared in the repo). Collect and seal accept a node, NATS server, storage class, volume (namespace/claim), owner (Kind/name of the controller holding a volume) or log workload (namespace/container) only when it is listed here; any other is withheld and counted where it is used, never named. Add a name here in the same change that adds the thing to the cluster.",
+  "nodes": [
+    "dpi1",
+    "dpi2",
+    "dpi3",
+    "fw1",
+    "oracle1",
+    "tpi1"
+  ],
+  "servers": [
+    "nats-0",
+    "nats-1",
+    "nats-2"
+  ],
+  "storage-classes": [
+    "local-path",
+    "longhorn",
+    "longhorn-database",
+    "longhorn-single"
+  ],
+  "volumes": [
+    "nats/nats-js-nats-0",
+    "nats/nats-js-nats-1",
+    "nats/nats-js-nats-2",
+    "observability/observability-grafana",
+    "observability/server-volume-victoria-logs-victoria-logs-single-server-0",
+    "observability/server-volume-victoria-traces-vt-single-server-0",
+    "observability/vmsingle-vmstack",
+    "openbao/data-openbao-0",
+    "openbao/data-openbao-1",
+    "openbao/data-openbao-2",
+    "schwab-ddowell/timescaledb-1"
+  ],
+  "owners": [
+    "Cluster/timescaledb",
+    "Deployment/observability-grafana",
+    "Deployment/vmsingle-vmstack",
+    "StatefulSet/nats",
+    "StatefulSet/openbao",
+    "StatefulSet/victoria-logs-victoria-logs-single-server",
+    "StatefulSet/victoria-traces-vt-single-server"
+  ],
+  "workloads": [
+    "argo-rollouts/argo-rollouts",
+    "argocd/application-controller",
+    "argocd/notifications-controller",
+    "argocd/repo-server",
+    "kube-system/coredns",
+    "longhorn-system/longhorn-manager",
+    "observability/grafana",
+    "observability/opentelemetry-collector",
+    "observability/operator",
+    "schwab-ddowell/go-market-store",
+    "schwab-ddowell/go-paper-trader"
+  ]
+}
