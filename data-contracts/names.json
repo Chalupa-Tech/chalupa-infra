@@ -48,6 +48,7 @@
     "argocd/repo-server",
     "kube-system/coredns",
     "longhorn-system/longhorn-manager",
+    "observability/grafana",
     "observability/opentelemetry-collector",
     "observability/operator",
     "schwab-ddowell/go-market-store",
