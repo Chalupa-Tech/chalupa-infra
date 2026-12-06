@@ -243,7 +243,7 @@ jobs:
           if BASE_SHA=$(git rev-parse --verify --quiet "HEAD^2^{commit}" >/dev/null && git rev-parse "HEAD^1"); then
             :
           else
-            BASE_SHA=$(git rev-parse "origin/${BASE_REF}")
+            BASE_SHA=$(git merge-base "origin/${BASE_REF}" HEAD)
           fi
           CHANGED_FILE="$RUNNER_TEMP/changed-paths"
           git diff --name-only -z --no-renames "$BASE_SHA" HEAD > "$CHANGED_FILE"
@@ -295,9 +295,9 @@ jobs:
           # The gate reads sections of the whole file, never a diff: the lines
           # under `## [Unreleased]` (the release workflow's own count of
           # pending entries) before and after the PR. They must be empty, which
-          # is what cutting a numbered heading leaves, or unchanged, which is
-          # an earlier deferred batch this PR does not touch. Anything else is
-          # an entry the release workflow will not ship.
+          # is what cutting a numbered heading leaves, or free of added lines,
+          # which is an earlier deferred batch this PR keeps or trims. Anything
+          # else is an entry the release workflow will not ship.
           unreleased() {
             awk '/^##[[:space:]]+\[Unreleased\]/{f=1;next} /^##[[:space:]]+\[/{f=0} f && NF'
           }
@@ -308,8 +308,11 @@ jobs:
             echo "Nothing is left under [Unreleased]: the PR cuts a release or adds no entries."
             exit 0
           fi
-          if [ "$HEAD_UNRELEASED" = "$BASE_UNRELEASED" ]; then
-            echo "This PR leaves [Unreleased] as it was: gate satisfied."
+          # Lines only removed or kept (an entry withdrawn from a deferred
+          # batch) add nothing to the release backlog.
+          ADDED=$(comm -13 <(printf '%s\n' "$BASE_UNRELEASED" | sort -u) <(printf '%s\n' "$HEAD_UNRELEASED" | sort -u))
+          if [ -z "$ADDED" ]; then
+            echo "This PR adds nothing under [Unreleased]: gate satisfied."
             exit 0
           fi
 
