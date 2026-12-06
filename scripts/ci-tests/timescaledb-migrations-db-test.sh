@@ -114,15 +114,17 @@ SELECT jsonb_pretty(jsonb_build_object(
                           WHEN a.view_name IS NOT NULL THEN 'cagg'
                           WHEN c.relkind = 'v' THEN 'view'
                           WHEN c.relkind = 'm' THEN 'matview'
+                          WHEN c.relkind = 'f' THEN 'foreign'
                           ELSE 'table' END)
            ORDER BY n.nspname, c.relname), '[]'::jsonb)
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN timescaledb_information.hypertables h ON h.hypertable_schema = n.nspname AND h.hypertable_name = c.relname
     LEFT JOIN timescaledb_information.continuous_aggregates a ON a.view_schema = n.nspname AND a.view_name = c.relname
-    WHERE c.relkind IN ('r', 'v', 'm', 'p')
-      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-      AND n.nspname !~ '^(_timescaledb|timescaledb_|pg_)'),
+    -- TimescaleDB's own schemas by name; a user schema with a similar name is included.
+    WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f')
+      AND n.nspname NOT IN ('information_schema', 'timescaledb_information', 'timescaledb_experimental')
+      AND n.nspname !~ '^(pg_|_timescaledb_)'),
   'policies', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
              'table', j.hypertable_schema || '.' || j.hypertable_name,

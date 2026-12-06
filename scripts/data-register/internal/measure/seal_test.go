@@ -200,7 +200,7 @@ func TestSealRules(t *testing.T) {
 			{Name: "EVENTS", Subjects: []string{"events.>", "secret.subject"}, Retention: "limits", Discard: "bogus", FirstTime: "2026-12-05T11:00:00Z",
 				Consumers: []Consumer{{Name: "market-store-events", Filters: []string{"events.>"}, LastActive: "x"}, {Name: "zzz"}, {Name: "aaa"}}},
 			{Name: "zzz-stream"}, {Name: "aaa-stream"}},
-		Relations: []Relation{{Name: "public.t", Kind: "table"}, {Name: "Public.Weird", Kind: "view"}, {Name: "public.Bad-Name", Kind: "foreign"}, {Name: "x", Kind: "matview", RowsBasis: "other"}},
+		Relations: []Relation{{Name: "public.t", Kind: "table"}, {Name: "Public.Weird", Kind: "view"}, {Name: "public.Bad-Name", Kind: "sequence"}, {Name: "x", Kind: "matview", RowsBasis: "other"}},
 		Jobs: []Job{{Proc: "policy_retention", Schedule: "1 day 02:00:00", Config: `{"drop_after":"7 days"}`, LastStatus: "Failed"},
 			{Proc: "My Job; ACCT-9999-SECRET", Schedule: "soon", Config: `{"drop_after":"x"}`, LastStatus: "oops", Paused: "because", Hypertable: "public.t"}},
 		Volumes: []Volume{{Namespace: "ns", Name: "data-0", Owner: "StatefulSet/db", StorageClass: "longhorn", Robustness: "healthy", State: "attached"},
@@ -784,5 +784,19 @@ func TestSealedFieldTableIsSorted(t *testing.T) {
 		if !strings.Contains(k, ".") || k[0] < 'A' || k[0] > 'Z' {
 			t.Errorf("odd key %q", k)
 		}
+	}
+}
+
+func TestCronAndZeroTimeShapes(t *testing.T) {
+	for in, want := range map[string]string{
+		"30 3 * * *": "30 3 * * *", "@daily": "@daily", "0 */6 * * 1-5": "0 */6 * * 1-5",
+		"30 3 * * acct secret": unrecognised, "@acct": unrecognised, "CRON_TZ=UTC 0 0 * * *": unrecognised,
+	} {
+		if got := cronText(in); got != want {
+			t.Errorf("cronText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := readableTime("0001-01-01T00:00:00Z"); got != "" {
+		t.Errorf("the zero time must read as no time, got %q", got)
 	}
 }

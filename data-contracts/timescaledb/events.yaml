@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: Every news, earnings, analyst, insider and prediction-market item go-event-feed publishes, append-only; a revision is a new row whose supersedes names the row it revises.
   usage: Read by go-notify for its earnings digest and by a Grafana panel; meant as point-in-time research history through known_at.
-  limitations: Insider-trade lines were dropped between EVENTS and this table before go-event-feed v0.4.0 (market-data phase 21). A restart of go-event-feed republishes unchanged items, which the store skips as unchanged. Not read by the backtest or any strategy code.
+  limitations: Insider-trade lines are dropped between EVENTS and this table (market-data phase 21) until go-event-feed v0.4.0 runs; the cluster runs v0.3.2 (k8s/apps/schwab/go-event-feed/values.yaml). A restart of go-event-feed republishes unchanged items, which the store skips as unchanged. Not read by the backtest or any strategy code.
 servers:
   - server: timescaledb
     type: postgresql
@@ -56,7 +56,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "skipped messages are counted by reason, marketstore_event_messages_skipped_total (go-market-store internal/metrics/metrics.go:116); insider lines lost before v0.4.0, replay pending", timeliness: "EventFeedPollerStale per poller", uniqueness: "primary key (event_id, received_at); the store takes an advisory lock per (source, source_event_id) and skips a message whose content hash equals the head's (internal/store/events.go:48-80); no unique constraint on the key", validity: "the consumer skips undecodable, wrong-version, missing-field and bad-hash messages and counts them; payload is unchecked jsonb" }
+    value: { completeness: "skipped messages are counted by reason, marketstore_event_messages_skipped_total (go-market-store internal/metrics/metrics.go:116); insider lines still lost: go-event-feed v0.4.0 is not deployed (the cluster runs v0.3.2), and replay is pending", timeliness: "EventFeedPollerStale per poller", uniqueness: "primary key (event_id, received_at); the store takes an advisory lock per (source, source_event_id) and skips a message whose content hash equals the head's (internal/store/events.go:48-80); no unique constraint on the key", validity: "the consumer skips undecodable, wrong-version, missing-field and bad-hash messages and counts them; payload is unchecked jsonb" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

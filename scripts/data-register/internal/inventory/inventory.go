@@ -43,7 +43,7 @@ type PolicyEntry struct {
 	Scheduled bool   `json:"scheduled"`
 }
 
-var kinds = map[string]bool{"table": true, "hypertable": true, "view": true, "matview": true, "cagg": true}
+var kinds = map[string]bool{"table": true, "hypertable": true, "view": true, "matview": true, "cagg": true, "foreign": true}
 
 // LoadCatalog reads CatalogFile. A missing, malformed or empty catalog is
 // an error: coverage cannot be judged without it.

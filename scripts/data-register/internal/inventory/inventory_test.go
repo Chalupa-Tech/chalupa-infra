@@ -21,7 +21,7 @@ func write(t *testing.T, root, rel, body string) {
 func TestLoadCatalog(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, CatalogFile, `{"source": "x", "timescaledb": "2.19.3",
-	  "relations": [{"name": "public.quotes", "kind": "hypertable"}],
+	  "relations": [{"name": "public.quotes", "kind": "hypertable"}, {"name": "remote.ledger", "kind": "foreign"}],
 	  "policies": [{"table": "public.quotes", "policy": "compression", "interval": "7 days", "scheduled": true},
 	               {"table": "public.orders", "policy": "retention", "interval": "1 year", "scheduled": false}]}`)
 	c, err := LoadCatalog(root)

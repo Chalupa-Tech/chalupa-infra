@@ -133,7 +133,9 @@ var (
 	reDBName   = regexp.MustCompile(`^[a-z_][a-z0-9_$]*$`)
 	reSelector = regexp.MustCompile(`^[a-z0-9-]+\|[A-Za-z0-9_.,/: *>-]*\|[A-Za-z0-9_.]*$`)
 	reInterval = regexp.MustCompile(`^(-?[0-9]+ (years?|mons?|days?|hours?|mins?|secs?)|[+-]?[0-9]+:[0-9]{2}:[0-9]{2}(\.[0-9]+)?)( (-?[0-9]+ (years?|mons?|days?|hours?|mins?|secs?)|[+-]?[0-9]+:[0-9]{2}:[0-9]{2}(\.[0-9]+)?))*$`)
-	reCron     = regexp.MustCompile(`^(@[a-z]+|[0-9*/,?LW#-]+( [0-9*/,?LW#A-Za-z-]+){4,5})$`)
+	// Five numeric cron fields or a named schedule; month and weekday names
+	// and anything else read as unrecognised.
+	reCron = regexp.MustCompile(`^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|[0-9*/,?-]+( [0-9*/,?-]+){4})$`)
 )
 
 func dnsName(s string) bool { return len(s) <= 253 && reDNS.MatchString(s) }
@@ -143,8 +145,12 @@ func readableTime(s string) string {
 	if s == "" || s == unreadable {
 		return s
 	}
-	if _, err := time.Parse(time.RFC3339Nano, s); err != nil {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
 		return unreadable
+	}
+	if t.Year() <= 1 {
+		return "" // Go's and NATS's zero time: no time at all (an empty stream)
 	}
 	return s
 }
@@ -192,7 +198,7 @@ func procSet() map[string]bool {
 var rules = map[string]rule{
 	"time":     {fixed: unreadable, empty: true, ok: func(s string, _ *Allowed) bool { return readableTime(s) == s }},
 	"composed": {ok: func(string, *Allowed) bool { return true }},
-	"relKind":  enumRule(false, "hypertable", "table", "cagg", "view", "matview"),
+	"relKind":  enumRule(false, "hypertable", "table", "cagg", "view", "matview", "foreign"),
 	"basis":    enumRule(true, "estimate", "not analyzed"),
 	"retain":   enumRule(false, "limits", "interest", "workqueue"),
 	"discard":  enumRule(false, "old", "new"),

@@ -163,3 +163,11 @@ func TestNotReadIsSaid(t *testing.T) {
 		}
 	}
 }
+
+func TestPartlyAlertedLossSignal(t *testing.T) {
+	c := ctr("p", "timescaledb", "partial", []any{"x"}, "a counter by reason", "none for a and b; AnAlert covers c only")
+	out := Render(Input{Contracts: []*contract.Contract{c}, Measured: &measure.Measured{}})
+	if !strings.Contains(out, "alerts, as the contract records them: none for a and b; AnAlert covers c only") {
+		t.Fatal("a partly alerted signal must say which reasons no alert reads")
+	}
+}

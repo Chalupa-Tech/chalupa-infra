@@ -108,6 +108,11 @@ func Render(in Input) string {
 			return false, ""
 		}
 		if contract.IsNone(al) {
+			if strings.ToLower(strings.TrimSpace(contract.Text(al))) != "none" {
+				// The contract says more than "none" (which reasons, what does
+				// alert): show its words, not the signal's.
+				return true, "alerts, as the contract records them: " + contract.Text(al)
+			}
 			return true, contract.Text(sig)
 		}
 		if contract.IsUnknown(al) {

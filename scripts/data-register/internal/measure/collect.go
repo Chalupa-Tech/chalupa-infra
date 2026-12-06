@@ -786,6 +786,7 @@ select n.nspname || '.' || c.relname,
             when ca.mat is not null then 'cagg'
             when c.relkind = 'v' then 'view'
             when c.relkind = 'm' then 'matview'
+            when c.relkind = 'f' then 'foreign'
             else 'table' end,
        case when c.oid in (select oid from ht) then public.hypertable_size(c.oid::regclass)
             when ca.mat is not null then public.hypertable_size(ca.mat)
@@ -796,9 +797,9 @@ select n.nspname || '.' || c.relname,
 from pg_class c
 join pg_namespace n on n.oid = c.relnamespace
 left join ca on ca.view_schema = n.nspname and ca.view_name = c.relname
-where c.relkind in ('r', 'v', 'm', 'p')
-  and n.nspname not in ('pg_catalog', 'information_schema')
-  and n.nspname !~ '^(_timescaledb|timescaledb_|pg_)'
+where c.relkind in ('r', 'v', 'm', 'p', 'f')
+  and n.nspname not in ('information_schema', 'timescaledb_information', 'timescaledb_experimental')
+  and n.nspname !~ '^(pg_|_timescaledb_)'
 order by 1`)
 	if err != nil {
 		return err
