@@ -468,7 +468,8 @@ func node(name, ip string) obj {
 	return obj{"metadata": obj{"name": name}, "status": obj{
 		"conditions": arr{obj{"type": "MemoryPressure", "status": "False"}, obj{"type": "Ready", "status": "True"}},
 		"addresses":  arr{obj{"type": "InternalIP", "address": ip}, obj{"type": "Hostname", "address": name}},
-		"images":     arr{obj{"sizeBytes": 100000000}, obj{"sizeBytes": 50000000}}}}
+		"images": arr{obj{"names": arr{"docker.io/library/a@sha256:1", "docker.io/library/a:1"}, "sizeBytes": 100000000},
+			obj{"names": arr{"docker.io/library/b@sha256:2"}, "sizeBytes": 50000000}}}}
 }
 
 func pod(ns, name, phase, owner string, containers []string, claims ...string) obj {

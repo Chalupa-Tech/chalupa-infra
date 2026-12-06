@@ -291,6 +291,10 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 		problem(d, "jsz", source.Missing)
 		return
 	}
+	if st.Messages.Why == value.Conflict {
+		// a copy listed twice, or copies that name different leaders
+		problem(d, "jsz", source.Ambiguous)
+	}
 	d.Rows, d.Bytes = st.Messages, st.Bytes
 	d.Oldest = value.When(value.Positive(st.Messages), st.FirstTime, value.NA(value.Time, value.Empty))
 	d.Facts = append(d.Facts, value.F("stream.config", "retention", st.Retention, "maxAge", st.MaxAge, "discard", st.Discard, "replicas", st.Replicas),
@@ -474,7 +478,14 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	var other []value.Value
-	for _, l := range lines {
+	// each workload once: a line repeated is not twice the lines
+	byWorkload := source.IndexBy(lines, true, source.ByJoined("namespace", "container"))
+	for _, k := range byWorkload.Keys() {
+		l, lk := byWorkload.Get(k)
+		if lk != value.Found {
+			problem(d, "logsql:top-workloads", source.Ambiguous)
+			continue
+		}
 		n := l.NumText("rows", value.Count)
 		w := l.JoinedName(c.names, value.NWorkload, "", "namespace", "container")
 		if w.State != value.Measured {
@@ -547,6 +558,10 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 				counts[ph.Text]++
 			} else {
 				other++ // no phase yet, or one outside CloudNativePG's
+			}
+			if ph.State == value.NotRead {
+				// a phase that cannot be read may be completed
+				completed = append(completed, value.Unread(value.Time, ph.Why))
 			}
 			if value.Is(ph, "completed").True() {
 				completed = append(completed, b.Time("status.stoppedAt"))

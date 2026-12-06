@@ -160,8 +160,11 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			for _, r := range reps {
 				ok = append(ok, value.And(r.OptFlag("current", false), value.Not(r.OptFlag("offline", false))))
 			}
-			st.ReplicasCurrent = value.Sum(value.Count, value.CountTrue(ok...), value.Of(value.Count, 1))
-			st.ReplicasTotal = value.Sum(value.Count, s.Len(reps, -1), value.Of(value.Count, 1))
+			// each follower once, by name: one listed twice is not two
+			byName := source.IndexBy(reps, s.OK(), source.ByField("name"))
+			followers := value.CountOf(len(byName.Keys()), byName.Whole(), int64(len(reps)))
+			st.ReplicasCurrent = value.When(value.AtLeast(followers, 0), value.Sum(value.Count, value.CountTrue(ok...), value.Of(value.Count, 1)), followers)
+			st.ReplicasTotal = value.Sum(value.Count, followers, value.Of(value.Count, 1))
 		}
 	}
 	// each copy's consumers, by name
@@ -331,7 +334,11 @@ order by 1`)
 	if p != nil {
 		return fmt.Errorf("%s", p.Words())
 	}
-	for _, r := range jobs.Elems() {
+	rowsJ := jobs.Elems()
+	if ids := source.IndexBy(rowsJ, jobs.OK(), source.ByNumber("id")); len(ids.Keys()) != len(rowsJ) {
+		jobs.Fail("", "a job listed twice")
+	}
+	for _, r := range rowsJ {
 		c.s.Jobs = append(c.s.Jobs, c.job(r))
 	}
 
@@ -388,6 +395,11 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 		TotalFailures: value.When(stats, r.Num("failures", value.Count), value.NA(value.Count, "")),
 		Paused:        r.OptEnum("paused", "job.paused"),
 		Settings:      map[string]value.Value{}}
+	if !j.Policy.Known() {
+		// the policy word is the query's own: another is a fault in the read
+		r.Fail("policy", "not a policy word")
+		return j
+	}
 	need, builtin := policySettings[j.Policy.Text]
 	if !builtin {
 		return j
@@ -700,6 +712,8 @@ func (c *Collector) longhornOf(pvc *source.Doc, pvs, lh *source.Index, lp *sourc
 	case value.Absent:
 		return all("", true) // not bound: no volume behind it yet
 	default:
+		// the claim and the volume do not name each other
+		pvc.Fail("spec.volumeName", "not the volume bound to this claim")
 		return all(l.Why(), false)
 	}
 	driver, handle, l := source.CSIHandle(pv)
@@ -778,12 +792,14 @@ func (c *Collector) readNodes() {
 		ready := n.Condition("status.conditions", "Ready")
 		nd := snapshot.Node{Name: c.names.N(value.NNode, name, ""),
 			Ready: value.When(ready, value.W("node.ready", "True"), value.W("node.ready", "False"))}
+		// each image once, by its first name: one listed twice is not two
 		imgs := n.Items("status.images")
+		byName := source.IndexBy(imgs, n.OK(), source.ByFirst("names"))
 		var sizes []value.Value
 		for _, im := range imgs {
 			sizes = append(sizes, im.Num("sizeBytes", value.Bytes))
 		}
-		nd.ImageCount = n.Len(imgs, -1)
+		nd.ImageCount = value.CountOf(len(byName.Keys()), byName.Whole() && n.OK(), int64(len(imgs)))
 		nd.ImageBytes = value.When(value.Positive(nd.ImageCount), value.Sum(value.Bytes, sizes...), value.Of(value.Bytes, 0))
 		addr, al := source.NodeIP(n)
 		nd.RootSize, nd.RootAvail = pick(size, addr, al), pick(avail, addr, al)

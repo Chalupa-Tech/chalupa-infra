@@ -3,6 +3,7 @@ package source
 import (
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
@@ -193,6 +194,43 @@ func ByField(path string) func(*Doc) (string, bool) {
 	return func(d *Doc) (string, bool) {
 		s, ok := d.Str(path)
 		return s, ok && s != ""
+	}
+}
+
+// ByFirst keys items by the first string of the array at path (an image
+// by its first name).
+func ByFirst(path string) func(*Doc) (string, bool) {
+	return func(d *Doc) (string, bool) {
+		ns := d.Items(path)
+		if len(ns) == 0 {
+			return "", false
+		}
+		s, ok := ns[0].strSelf()
+		return s, ok && s != ""
+	}
+}
+
+// ByNumber keys items by a required whole number (a job by its id).
+func ByNumber(path string) func(*Doc) (string, bool) {
+	return func(d *Doc) (string, bool) {
+		n, ok := d.Int(path)
+		return strconv.FormatInt(n, 10), ok
+	}
+}
+
+// ByJoined keys items by required strings joined with "/" (a workload by
+// namespace and container).
+func ByJoined(paths ...string) func(*Doc) (string, bool) {
+	return func(d *Doc) (string, bool) {
+		parts := make([]string, len(paths))
+		for i, p := range paths {
+			s, ok := d.Str(p)
+			if !ok {
+				return "", false
+			}
+			parts[i] = s
+		}
+		return strings.Join(parts, "/"), true
 	}
 }
 
