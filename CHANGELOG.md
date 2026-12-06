@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (platform phase-105, release deploy rerun and inputs)
+
+- **A rerun of an older release's deploy job no longer lowers the deployed tag.**
+  The deploy job compares its version with the tag on chalupa-infra's main and stops, with a notice, when main already runs that version or a newer one.
+- **`release-reusable.yml` and `build-push-reusable.yml` pass caller inputs to shell only through `env:`**, and check `image_name`, `values_path` and `version` before any tag, push or PR.
+  An input written into a `run:` block as `${{ }}` was shell source.
+- **One build per release.** The release run pushes its tag with `GITHUB_TOKEN`, which starts no workflow run, so the caller's tag-triggered `build-push.yml` no longer builds and pushes the same `<image>:v<version>` again (go-schwab-auth v0.8.3 was pushed twice, with different digests).
+  `build-push.yml` still builds a tag a person pushes.
+- **The deploy job checks that the registry tag is the digest the release run built**, and the deploy PR names that digest and links the calling repo's release.
+- `scripts/ci-tests/release-deploy-test.sh` runs these jobs against throwaway repos through `scripts/ci-tests/workflow-job.py`, which expands `${{ }}` as GitHub does.
+
 ### Added (market-data phase-21 — insider-trade lines)
 
 - **`EventsKeyCollision` alert** while go-market-store's last same-poll key collision (`marketstore_event_last_collision_timestamp_seconds`, counted in `marketstore_event_messages_skipped_total{reason="same_received_at"}`) is under an hour old: one go-event-feed poll gave two items one key, and only the first was stored.

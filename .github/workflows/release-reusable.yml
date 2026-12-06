@@ -41,6 +41,25 @@ jobs:
       new_release: ${{ steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false' }}
       version: ${{ steps.detect_version.outputs.version }}
     steps:
+      # Caller inputs reach shell only through env: GitHub expands ${{ }} in
+      # a run: block into the script text before bash reads it, so an input
+      # written there is shell source. Check them here, before this run tags,
+      # pushes or opens anything.
+      - name: Validate inputs
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          VALUES_PATH: ${{ inputs.values_path }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            echo "::error::image_name '$IMAGE_NAME' is not a registry repository name (lowercase letters, digits, '.', '_', '-')."
+            exit 1
+          fi
+          if [[ ! "$VALUES_PATH" =~ ^k8s/[A-Za-z0-9._/-]+\.ya?ml$ || "$VALUES_PATH" == *..* || "$VALUES_PATH" == *//* ]]; then
+            echo "::error::values_path '$VALUES_PATH' is not a .yaml path under k8s/ in chalupa-infra."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -305,8 +324,9 @@ jobs:
       - name: Check if Tag Exists
         id: check_tag
         if: steps.detect_version.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.detect_version.outputs.version }}
         run: |
-          VERSION="${{ steps.detect_version.outputs.version }}"
           if [[ -z "$VERSION" ]]; then
             echo "::error::Version is empty — cannot check tag."
             exit 1
@@ -323,14 +343,28 @@ jobs:
             echo "exists=false" >> $GITHUB_OUTPUT
           fi
 
+      # The build-push job below is the only build of a release. Push the tag
+      # with this job's GITHUB_TOKEN, not the GH_PAT the checkout stored:
+      # GitHub starts no workflow run for a push made with GITHUB_TOKEN, so
+      # the caller's build-push.yml (on: push: tags: v*) does not build and
+      # push the same <image>:v<version> a second time. A tag a person pushes
+      # still starts build-push.yml, the manual recovery path.
       - name: Create Tag
         if: steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.detect_version.outputs.version }}
+          JOB_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${{ steps.detect_version.outputs.version }}"
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" -m "Release v$VERSION"
-          git push origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          # actions/checkout@v4 stores the PAT as this header; drop it so the
+          # push sends only the job token.
+          git config --local --unset-all 'http.https://github.com/.extraheader' || true
+          AUTH=$(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH}" \
+            push origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
 
       - name: Create Release
         if: steps.detect_version.outputs.skip == 'false' && steps.check_tag.outputs.exists == 'false'
@@ -359,6 +393,12 @@ jobs:
     needs: [release, build-push]
     if: needs.release.outputs.new_release == 'true'
     runs-on: ubuntu-latest
+    env:
+      IMAGE_NAME: ${{ inputs.image_name }}
+      VALUES_PATH: ${{ inputs.values_path }}
+      VERSION: v${{ needs.release.outputs.version }}
+      DIGEST: ${{ needs.build-push.outputs.digest }}
+      SOURCE_REPO: ${{ github.repository }}
     steps:
       - name: Checkout chalupa-infra
         uses: actions/checkout@v4
@@ -366,7 +406,73 @@ jobs:
           repository: Chalupa-Tech/chalupa-infra
           token: ${{ secrets.GH_PAT }}
 
+      # "Re-run failed jobs" on an older release reuses that release's
+      # version, and this job checks out chalupa-infra's main as it is now.
+      # Deploy only when main runs an older version: when it already runs
+      # this one or a newer one, stop with a notice, so a rerun can never
+      # lower the deployed tag. Two deploy PRs opened before either merges
+      # edit the same line, so the second conflicts and cannot merge.
+      - name: Check the deployed tag
+        id: deployed
+        run: |
+          set -euo pipefail
+          # Checked again here: a rerun of this job alone skips the release
+          # job's check, and nothing below may run on an unchecked value.
+          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            echo "::error::image_name '$IMAGE_NAME' is not a registry repository name."
+            exit 1
+          fi
+          if [[ ! "$VALUES_PATH" =~ ^k8s/[A-Za-z0-9._/-]+\.ya?ml$ || "$VALUES_PATH" == *..* || "$VALUES_PATH" == *//* ]]; then
+            echo "::error::values_path '$VALUES_PATH' is not a .yaml path under k8s/."
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Release version '$VERSION' is not vX.Y.Z."
+            exit 1
+          fi
+          NEW=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+          if [[ ! -f "$VALUES_PATH" ]]; then
+            echo "::error::$VALUES_PATH does not exist on chalupa-infra main."
+            exit 1
+          fi
+          # The tag update below rewrites every two-space 'tag:' line; one
+          # chart image means exactly one such line.
+          LINES=$(grep -cE '^  tag:' "$VALUES_PATH" || true)
+          if [[ "$LINES" != 1 ]]; then
+            echo "::error::$VALUES_PATH has $LINES two-space 'tag:' lines; the deploy step rewrites exactly one."
+            exit 1
+          fi
+          CURRENT=$(sed -nE 's/^  tag:[[:space:]]*["'\'']?([^"'\''#[:space:]]*).*/\1/p' "$VALUES_PATH")
+          echo "chalupa-infra main runs $IMAGE_NAME $CURRENT; this release is $VERSION."
+          if [[ "$CURRENT" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            CUR=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+            CMP=0
+            for i in 0 1 2; do
+              if (( 10#${CUR[i]} > 10#${NEW[i]} )); then CMP=1; break; fi
+              if (( 10#${CUR[i]} < 10#${NEW[i]} )); then CMP=-1; break; fi
+            done
+            if (( CMP >= 0 )); then
+              if (( CMP == 0 )); then
+                REASON="chalupa-infra main already runs $IMAGE_NAME $VERSION."
+              else
+                REASON="chalupa-infra main runs $IMAGE_NAME $CURRENT, newer than $VERSION; this release is superseded."
+              fi
+              echo "::notice title=No deploy::$REASON"
+              {
+                echo "### No deploy"
+                echo ""
+                echo "$REASON"
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "::warning title=Unversioned tag replaced::$VALUES_PATH holds '$CURRENT', not vX.Y.Z; replacing it with $VERSION."
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
       - name: Join Tailscale network
+        if: steps.deployed.outputs.skip == 'false'
         uses: tailscale/github-action@v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -375,45 +481,67 @@ jobs:
           args: "--accept-dns=false"
 
       - name: Add Gitea to /etc/hosts
+        if: steps.deployed.outputs.skip == 'false'
         run: |
           GITEA_IP=$(tailscale ip -4 gitea.tailbecff0.ts.net 2>/dev/null || tailscale status --json | jq -r '.Peer[] | select(.HostName=="gitea") | .TailscaleIPs[0]')
           echo "${GITEA_IP} gitea.tailbecff0.ts.net" | sudo tee -a /etc/hosts
 
-      - name: Verify image exists in registry
+      # The tag must still name the image the build-push job built: another
+      # push of the same tag (a rebuild) would put a different image behind
+      # this PR. The digest is the sha256 of the manifest bytes the registry
+      # serves for the tag.
+      - name: Verify the image is the one this run built
+        if: steps.deployed.outputs.skip == 'false'
+        env:
+          GITEA_USER: ${{ secrets.GITEA_REGISTRY_USER }}
+          GITEA_PASS: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
         run: |
-          VERSION="v${{ needs.release.outputs.version }}"
-          IMAGE="gitea.tailbecff0.ts.net/chalupa-tech/${{ inputs.image_name }}:${VERSION}"
-          echo "Verifying image: $IMAGE"
-          # Use curl to check the registry API (no docker login needed for existence check)
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            -u "${{ secrets.GITEA_REGISTRY_USER }}:${{ secrets.GITEA_REGISTRY_PASSWORD }}" \
-            "https://gitea.tailbecff0.ts.net/v2/chalupa-tech/${{ inputs.image_name }}/manifests/${VERSION}")
-          if [ "$HTTP_STATUS" != "200" ]; then
-            echo "::error::Image $IMAGE not found in registry (HTTP $HTTP_STATUS). Aborting deploy."
+          set -euo pipefail
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::The build-push job reported no image digest ('$DIGEST')."
             exit 1
           fi
-          echo "Image verified (HTTP $HTTP_STATUS)."
+          IMAGE="gitea.tailbecff0.ts.net/chalupa-tech/${IMAGE_NAME}:${VERSION}"
+          MANIFEST=$(mktemp "${RUNNER_TEMP}/manifest.XXXXXX")
+          STATUS=$(curl -sS -o "$MANIFEST" -w '%{http_code}' \
+            -u "${GITEA_USER}:${GITEA_PASS}" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+            -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+            -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://gitea.tailbecff0.ts.net/v2/chalupa-tech/${IMAGE_NAME}/manifests/${VERSION}" || echo "000")
+          if [[ "$STATUS" != "200" ]]; then
+            echo "::error::Image $IMAGE not found in registry (HTTP $STATUS). Aborting deploy."
+            exit 1
+          fi
+          GOT="sha256:$(sha256sum "$MANIFEST" | cut -d' ' -f1)"
+          if [[ "$GOT" != "$DIGEST" ]]; then
+            echo "::error::$IMAGE is $GOT, but this run built $DIGEST: the tag was pushed again after the build. Aborting deploy."
+            exit 1
+          fi
+          echo "Image verified: $IMAGE is $DIGEST."
 
       - name: Update image tag
+        if: steps.deployed.outputs.skip == 'false'
         run: |
-          VERSION="v${{ needs.release.outputs.version }}"
-          VALUES_FILE="${{ inputs.values_path }}"
-          sed -i "s|^  tag:.*|  tag: ${VERSION}|" "$VALUES_FILE"
-          echo "Updated $VALUES_FILE to tag: $VERSION"
-          cat "$VALUES_FILE"
+          set -euo pipefail
+          sed -i "s|^  tag:.*|  tag: ${VERSION}|" "$VALUES_PATH"
+          echo "Updated $VALUES_PATH to tag: $VERSION"
+          cat "$VALUES_PATH"
 
       - name: Create PR and merge
+        if: steps.deployed.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
         run: |
-          VERSION="v${{ needs.release.outputs.version }}"
-          BRANCH="ci/${{ inputs.image_name }}-${VERSION}"
+          set -euo pipefail
+          BRANCH="ci/${IMAGE_NAME}-${VERSION}"
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
           git add -A
-          git commit -m "deploy: ${{ inputs.image_name }} ${VERSION}"
+          git commit -m "deploy: ${IMAGE_NAME} ${VERSION}"
           # Force: a rerun after a failed earlier attempt finds the branch.
           git push --force origin "HEAD:refs/heads/$BRANCH"
 
@@ -421,9 +549,12 @@ jobs:
           # targets main: gh pr merge merges into the PR's own base.
           PR_URL=$(gh pr list --head "$BRANCH" --base main --state open --json url --jq '.[0].url // empty')
           if [[ -z "$PR_URL" ]]; then
+            BODY="Automated image tag bump from [${SOURCE_REPO} ${VERSION}](https://github.com/${SOURCE_REPO}/releases/tag/${VERSION}).
+
+          Image \`gitea.tailbecff0.ts.net/chalupa-tech/${IMAGE_NAME}:${VERSION}\` is \`${DIGEST}\`, the image the release run built, checked in the registry before this PR."
             PR_URL=$(gh pr create \
-              --title "deploy: ${{ inputs.image_name }} ${VERSION}" \
-              --body "Automated image tag bump from [${{ inputs.image_name }} ${VERSION}](https://github.com/Chalupa-Tech/${{ inputs.image_name }}/releases/tag/${VERSION})." \
+              --title "deploy: ${IMAGE_NAME} ${VERSION}" \
+              --body "$BODY" \
               --head "$BRANCH" \
               --base main)
           fi

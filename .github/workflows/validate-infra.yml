@@ -54,7 +54,10 @@ jobs:
               - 'ansible/**'
             release:
               - '.github/workflows/release-reusable.yml'
+              - '.github/workflows/build-push-reusable.yml'
               - 'scripts/ci-tests/release-detect-version-test.sh'
+              - 'scripts/ci-tests/release-deploy-test.sh'
+              - 'scripts/ci-tests/workflow-job.py'
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
@@ -95,6 +98,9 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           git config --global init.defaultBranch main
           scripts/ci-tests/release-detect-version-test.sh
+
+      - name: Test the deploy job, tag push and input handling
+        run: scripts/ci-tests/release-deploy-test.sh
 
   chart-images-test:
     name: Chart Images Check
