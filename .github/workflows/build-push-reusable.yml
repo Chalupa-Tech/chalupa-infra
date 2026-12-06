@@ -39,12 +39,61 @@ on:
         required: true
       GH_PAT:
         required: false
+    outputs:
+      digest:
+        description: 'Digest (sha256:...) of the image pushed under every tag of this build'
+        value: ${{ jobs.build-push.outputs.digest }}
 
 jobs:
   build-push:
     name: Build & Push Multi-Arch Image
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    # Inputs reach shell only through env: GitHub expands ${{ }} in a run:
+    # block into the script text before bash reads it.
+    env:
+      IMAGE_NAME: ${{ inputs.image_name }}
+      VERSION_INPUT: ${{ inputs.version }}
     steps:
+      # Before checkout, network enrollment and registry login.
+      - name: Validate inputs and resolve the version
+        id: meta
+        run: |
+          set -euo pipefail
+          # Docker's grammar for a repository path component.
+          if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]]; then
+            echo "::error::image_name '$IMAGE_NAME' is not a registry repository name."
+            exit 1
+          fi
+
+          SHA_SHORT=$(echo "$GITHUB_SHA" | head -c 7)
+          echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
+
+          # Version from explicit input, tag ref, or empty
+          if [[ "${GITHUB_REF:-}" == refs/tags/v ]]; then
+            echo "::error::Tag 'v' names no version."
+            exit 1
+          fi
+          VERSION=""
+          if [ -n "$VERSION_INPUT" ]; then
+            VERSION="$VERSION_INPUT"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "has_version=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # It becomes the Docker tag v<version>: check it against Docker's
+          # tag grammar before the tag list is built (a ',' would add a tag).
+          if [[ ! "v$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Version '$VERSION' does not make a valid Docker tag 'v$VERSION'."
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "has_version=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
 
       # Join Tailscale with --accept-dns=false so the host keeps public DNS
@@ -86,36 +135,23 @@ jobs:
           username: ${{ secrets.GITEA_REGISTRY_USER }}
           password: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
 
-      - name: Extract metadata
-        id: meta
-        run: |
-          SHA_SHORT=$(echo "${{ github.sha }}" | head -c 7)
-          echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
-
-          # Version from explicit input, tag ref, or empty
-          if [ -n "${{ inputs.version }}" ]; then
-            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
-            echo "has_version=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/v}"
-            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-            echo "has_version=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_version=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Build tag list
         id: tags
+        env:
+          SHA_SHORT: ${{ steps.meta.outputs.sha_short }}
+          HAS_VERSION: ${{ steps.meta.outputs.has_version }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          REGISTRY="gitea.tailbecff0.ts.net/chalupa-tech/${{ inputs.image_name }}"
-          TAGS="${REGISTRY}:${{ steps.meta.outputs.sha_short }}"
+          REGISTRY="gitea.tailbecff0.ts.net/chalupa-tech/${IMAGE_NAME}"
+          TAGS="${REGISTRY}:${SHA_SHORT}"
           TAGS="${TAGS},${REGISTRY}:latest"
-          if [ "${{ steps.meta.outputs.has_version }}" = "true" ]; then
-            TAGS="${TAGS},${REGISTRY}:v${{ steps.meta.outputs.version }}"
+          if [ "$HAS_VERSION" = "true" ]; then
+            TAGS="${TAGS},${REGISTRY}:v${VERSION}"
           fi
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ${{ inputs.context }}
@@ -142,10 +178,11 @@ jobs:
         env:
           GITEA_USER: ${{ secrets.GITEA_REGISTRY_USER }}
           GITEA_PASS: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          TAG="v${{ steps.meta.outputs.version }}"
-          IMAGE="gitea.tailbecff0.ts.net/chalupa-tech/${{ inputs.image_name }}:${TAG}"
+          TAG="v${VERSION}"
+          IMAGE="gitea.tailbecff0.ts.net/chalupa-tech/${IMAGE_NAME}:${TAG}"
           echo "Verifying $IMAGE is reachable..."
           status=$(curl -sS -o /dev/null -w '%{http_code}' \
             -u "${GITEA_USER}:${GITEA_PASS}" \
@@ -153,7 +190,7 @@ jobs:
             -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
             -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
             -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
-            "https://gitea.tailbecff0.ts.net/v2/chalupa-tech/${{ inputs.image_name }}/manifests/${TAG}" || echo "000")
+            "https://gitea.tailbecff0.ts.net/v2/chalupa-tech/${IMAGE_NAME}/manifests/${TAG}" || echo "000")
           if [ "$status" != "200" ]; then
             echo "::error::Image $IMAGE was NOT found in Gitea after push (HTTP $status)."
             echo "::error::This is the bug class that bit sessions 68 + 100."

@@ -24,17 +24,6 @@ if len(steps) != 1:
 print(steps[0]["run"])
 PY
 
-python3 - "$WF" > "$WORK/deploy.sh" <<'PY'
-import sys, yaml
-wf = yaml.safe_load(open(sys.argv[1]))
-steps = [s for s in wf["jobs"]["deploy"]["steps"] if s.get("name") == "Create PR and merge"]
-if len(steps) != 1:
-    sys.exit("expected exactly one deploy step named 'Create PR and merge'")
-print(steps[0]["run"]
-      .replace("${{ needs.release.outputs.version }}", "0.7.0")
-      .replace("${{ inputs.image_name }}", "go-notify"))
-PY
-
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -95,16 +84,6 @@ run_step() {
   GITHUB_OUTPUT="$CASE_DIR/out" GITHUB_STEP_SUMMARY="$CASE_DIR/sum" \
     GH_LOG="$CASE_DIR/gh" REPO=o/r PATH="$WORK/bin:$PATH" \
     bash -e "$WORK/step.sh" > "$CASE_DIR/log" 2>&1
-  RC=$?
-  set -e
-}
-
-# run_deploy: run the deploy job's "Create PR and merge" step in the current repo.
-run_deploy() {
-  : > "$CASE_DIR/gh"
-  set +e
-  GH_LOG="$CASE_DIR/gh" PATH="$WORK/bin:$PATH" \
-    bash -e "$WORK/deploy.sh" > "$CASE_DIR/log" 2>&1
   RC=$?
   set -e
 }
@@ -238,12 +217,25 @@ check "exit 0" rc_is 0
 check "promotion PR opened" has gh "gh pr create"
 check "no deferral" lacks sum "waits for its tag"
 
-# 8. No commits since the tag: notice only.
+# 8. No commits since the tag, and the tagged version sits under an empty
+# [Unreleased]: HEAD is the tagged commit, so this is a rerun of the run that
+# tagged it. Hand the version on; 'Check if Tag Exists' resumes it if it has
+# no GitHub release and otherwise releases nothing.
 new_case nothing
 run_step
 check "exit 0" rc_is 0
+check "hands on the tagged version" has out "version=0.13.0"
+check "not skipped here" has out "skip=false"
+
+# 8b. No commits since the tag, with entries under [Unreleased]: notice only.
+new_case nothing-with-entries
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+git add -A; git commit -q --amend --no-edit; git tag -f -a v0.13.0 -m v0.13.0 >/dev/null
+run_step
+check "exit 0" rc_is 0
 check "skip" has out "skip=true"
-check "notice, not warning" has log "::notice title=No release::No commits since v0.13.0."
+check "notice" has log "No commits since v0.13.0."
 
 # 9. Empty [Unreleased] above an untagged version, untyped subject.
 new_case orphan-untyped
@@ -327,83 +319,7 @@ check "error shown" has log "auto merge is not allowed"
 check "no direct merge" lacks gh "--squash --delete-branch"
 check "only the --auto attempt" bash -c "[[ \$(grep -c 'gh pr merge' '$CASE_DIR/gh') == 1 ]]"
 
-# 12. Deploy PR already clean: --auto refused, merge directly.
-new_case deploy-clean
-echo "  tag: v0.6.0" > values.yaml
-git add -A; git commit -qm base
-echo "  tag: v0.7.0" > values.yaml
-GH_AUTO_ERR="$CLEAN_ERR" run_deploy
-check "exit 0" rc_is 0
-check "direct merge" has gh "gh pr merge https://github.com/o/r/pull/42 --squash --delete-branch"
-
-# 13. Deploy PR: --auto accepted, no direct merge.
-new_case deploy-auto
-echo "  tag: v0.6.0" > values.yaml
-git add -A; git commit -qm base
-echo "  tag: v0.7.0" > values.yaml
-run_deploy
-check "exit 0" rc_is 0
-check "auto merge" has gh "gh pr merge https://github.com/o/r/pull/42 --squash --auto"
-check "no direct merge" lacks gh "--delete-branch"
-
-# 14. Deploy PR: any other --auto refusal fails the step.
-new_case deploy-other-err
-echo "  tag: v0.6.0" > values.yaml
-git add -A; git commit -qm base
-echo "  tag: v0.7.0" > values.yaml
-GH_AUTO_ERR="GraphQL: Resource not accessible by personal access token" run_deploy
-check "exit 1" rc_is 1
-check "error shown" has log "Resource not accessible"
-check "no direct merge" lacks gh "--delete-branch"
-
-# stale_deploy_branch: leave a diverged ci/go-notify-v0.7.0 on origin, as a
-# failed earlier run does (it pushed the branch, then died before the merge).
-stale_deploy_branch() {
-  git push -q origin main
-  git switch -q -c ci/go-notify-v0.7.0
-  echo "  tag: v0.7.0 # stale attempt" > values.yaml
-  git add -A; git commit -qm "deploy: go-notify v0.7.0 (earlier attempt)"
-  git push -q origin ci/go-notify-v0.7.0
-  git switch -q main
-  # A rerun is a fresh checkout: the branch exists on origin only.
-  git branch -q -D ci/go-notify-v0.7.0
-}
-
-# 15. Rerun after a failed run: the branch is already on origin.
-new_case deploy-existing-branch
-echo "  tag: v0.6.0" > values.yaml
-git add -A; git commit -qm base
-stale_deploy_branch
-echo "  tag: v0.7.0" > values.yaml
-run_deploy
-check "exit 0" rc_is 0
-check "branch on origin holds this run's tag" bash -c \
-  "git --git-dir='$CASE_DIR/origin.git' show ci/go-notify-v0.7.0:values.yaml | grep -qx '  tag: v0.7.0'"
-check "auto merge" has gh "gh pr merge https://github.com/o/r/pull/42 --squash --auto"
-
-# 16. Rerun after a failed run: the PR for the branch is still open.
-new_case deploy-existing-pr
-echo "  tag: v0.6.0" > values.yaml
-git add -A; git commit -qm base
-echo "  tag: v0.7.0" > values.yaml
-GH_EXISTING_PR=https://github.com/o/r/pull/7 run_deploy
-check "exit 0" rc_is 0
-check "looks for the branch's open PR into main only" has gh "gh pr list --head ci/go-notify-v0.7.0 --base main --state open"
-check "no second PR" lacks gh "gh pr create"
-check "merges the existing PR" has gh "gh pr merge https://github.com/o/r/pull/7 --squash --auto"
-
-# 17. Both at once, and the existing PR is already clean.
-new_case deploy-rerun-clean
-echo "  tag: v0.6.0" > values.yaml
-git add -A; git commit -qm base
-stale_deploy_branch
-echo "  tag: v0.7.0" > values.yaml
-GH_EXISTING_PR=https://github.com/o/r/pull/7 GH_AUTO_ERR="$CLEAN_ERR" run_deploy
-check "exit 0" rc_is 0
-check "no second PR" lacks gh "gh pr create"
-check "direct merge of the existing PR" has gh "gh pr merge https://github.com/o/r/pull/7 --squash --delete-branch"
-
-# 18. Promotion lookup: an open PR from the promotion branch that targets
+# 12. Promotion lookup: an open PR from the promotion branch that targets
 # another base is not reused or merged; a PR into main is created instead.
 new_case promote-other-base
 changelog "### Added

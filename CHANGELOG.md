@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (platform phase-105, release deploy rerun and inputs)
+
+- **A rerun of an older release's deploy job no longer lowers the deployed tag.**
+  The deploy job reads `.image.tag` on chalupa-infra's main and stops, with a notice, when main already runs that version or a newer one; a tag that is not `vX.Y.Z` stops it with an error, for a person to set.
+  It also stops when the chart's `.image.registry`/`.image.repository` is not the image the release built.
+  It compares again just before opening the PR, and stops if main moved in between.
+  Old runs keep the old deploy logic on "Re-run failed jobs", and main has no required checks that could stop their merge (register R49).
+- **`release-reusable.yml` and `build-push-reusable.yml` pass caller inputs to shell only through `env:`**, and check them before any tag, push or PR: `image_name` and `values_path` at the start of the release run, the Docker tag `v<version>` (from the input or the pushed ref) before the build.
+  An input written into a `run:` block as `${{ }}` was shell source.
+- **One build per release.** The release run pushes its tag with `GITHUB_TOKEN`, which starts no workflow run, so the caller's tag-triggered `build-push.yml` no longer builds and pushes the same `<image>:v<version>` again (go-schwab-auth v0.8.3 was pushed twice, with different digests).
+  `build-push.yml` still builds a tag a person pushes.
+  A rerun that finds its tag on the same commit with no GitHub release resumes the release, build and deploy, since that tag push started no build.
+- **The deploy job checks that the registry tag is the digest the release run built**; the deploy PR names that digest and links the calling repo's release, a reused PR gets its body rewritten, and both merges name the commit the job pushed (`--match-head-commit`).
+- `scripts/ci-tests/release-deploy-test.sh` runs these jobs against throwaway repos through `scripts/ci-tests/workflow-job.py`, which expands `${{ }}` into `run:` blocks as GitHub does (a documented subset of the expression language), and checks the job wiring it does not run.
+
 ### Added (market-data phase-21 — insider-trade lines)
 
 - **`EventsKeyCollision` alert** while go-market-store's last same-poll key collision (`marketstore_event_last_collision_timestamp_seconds`, counted in `marketstore_event_messages_skipped_total{reason="same_received_at"}`) is under an hour old: one go-event-feed poll gave two items one key, and only the first was stored.
