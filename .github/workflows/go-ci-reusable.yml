@@ -1,0 +1,198 @@
+---
+name: Reusable Go CI
+
+# Called from each Go service's .github/workflows/ci.yml:
+#
+#   jobs:
+#     ci:
+#       uses: Chalupa-Tech/chalupa-infra/.github/workflows/go-ci-reusable.yml@main
+#       secrets: inherit
+#
+# The caller must trigger on pull_request with
+# types: [opened, edited, synchronize, reopened], because the pr-title job
+# reads the title and has to run again when it is edited.
+#
+# Job names are the ones the repos' branch protection requires today
+# ("Build & Test", "Enforce Changelog"). GitHub reports a job of a called
+# workflow as "<caller job id> / <job name>", so a caller whose job id is
+# `ci` is reported as "ci / Build & Test".
+
+on:
+  workflow_call:
+    inputs:
+      go_version:
+        description: 'Go toolchain version for setup-go'
+        required: false
+        type: string
+        default: '1.25.6'
+      run_build:
+        description: 'Run the Build & Test job. go-repo-template has no Go code and passes false.'
+        required: false
+        type: boolean
+        default: true
+      race:
+        description: 'Run go test with the race detector'
+        required: false
+        type: boolean
+        default: true
+      lint:
+        description: 'Run golangci-lint as the Lint job'
+        required: false
+        type: boolean
+        default: true
+      golangci_lint_version:
+        description: 'golangci-lint version the Lint job installs'
+        required: false
+        type: string
+        default: 'v2.15.0'
+      timescaledb_image:
+        description: 'When set, start this TimescaleDB image on localhost:5432 (user postgres, password ci) before the tests'
+        required: false
+        type: string
+        default: ''
+      test_env:
+        description: 'Extra environment for the test step, one KEY=VALUE per line'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      GH_PAT:
+        description: 'Lets go build fetch private Chalupa-Tech modules'
+        required: false
+
+jobs:
+  pr-title:
+    name: Conventional PR Title
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Validate PR title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # Required by the auto-promote tier-2 logic in
+          # chalupa-infra/.github/workflows/release-reusable.yml: the
+          # squash-merge subject (which is the PR title by default) is
+          # what the reusable scans for conventional-commits prefixes
+          # to derive the next version. Untyped subjects classify as
+          # "none" and skip release silently, exactly the failure
+          # mode that motivated this gate.
+          #
+          # Accepted types: feat | fix | chore | docs | ci | test |
+          # refactor | perf | build | style | revert. Optional scope
+          # in parens; optional `!` for breaking changes.
+          RE='^(feat|fix|chore|docs|ci|test|refactor|perf|build|style|revert)(\([^)]+\))?!?:[[:space:]].+'
+          if [[ "$TITLE" =~ $RE ]]; then
+            echo "PR title OK: $TITLE"
+          else
+            echo "::error::PR title must follow Conventional Commits:"
+            echo "::error::  <type>[(scope)][!]: <subject>"
+            echo "::error::Accepted types: feat, fix, chore, docs, ci, test, refactor, perf, build, style, revert"
+            echo "::error::Got: $TITLE"
+            exit 1
+          fi
+
+  build-and-test:
+    name: Build & Test
+    if: inputs.run_build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ inputs.go_version }}
+
+      - name: Configure Git for Private Modules
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        if: env.GH_PAT != ''
+        run: |
+          git config --global url."https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech".insteadOf "https://github.com/Chalupa-Tech"
+
+      - name: Start TimescaleDB
+        if: inputs.timescaledb_image != ''
+        env:
+          IMAGE: ${{ inputs.timescaledb_image }}
+        run: |
+          docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=ci "$IMAGE"
+          for _ in $(seq 1 30); do
+            if docker exec timescaledb pg_isready -U postgres; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::TimescaleDB did not become ready"
+          docker logs timescaledb
+          exit 1
+
+      - name: Build
+        run: go build -v ./...
+
+      - name: Test
+        env:
+          TEST_ENV: ${{ inputs.test_env }}
+          RACE: ${{ inputs.race }}
+        run: |
+          # test_env arrives through env, never expanded into this script:
+          # a value is data, not shell source.
+          while IFS= read -r line; do
+            [ -n "$line" ] && export "$line"
+          done <<< "$TEST_ENV"
+          if [ "$RACE" = "true" ]; then
+            go test -race -v ./...
+          else
+            go test -v ./...
+          fi
+
+  lint:
+    name: Lint
+    if: inputs.run_build && inputs.lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ inputs.go_version }}
+
+      - name: Configure Git for Private Modules
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        if: env.GH_PAT != ''
+        run: |
+          git config --global url."https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech".insteadOf "https://github.com/Chalupa-Tech"
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ inputs.golangci_lint_version }}
+
+  check-changelog:
+    name: Enforce Changelog
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for Changelog modifications
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          CHANGED=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+
+          # Skip enforcement if only CI/workflow files changed
+          if echo "$CHANGED" | grep -qvE '^\.(github|gitignore)'; then
+            if echo "$CHANGED" | grep -q "CHANGELOG.md"; then
+              echo "CHANGELOG.md has been modified."
+            else
+              echo "::error::CHANGELOG.md must be modified in every PR."
+              exit 1
+            fi
+          else
+            echo "Only CI/config files changed, skipping changelog requirement."
+          fi
