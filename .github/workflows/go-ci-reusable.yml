@@ -117,8 +117,10 @@ jobs:
           IMAGE: ${{ inputs.timescaledb_image }}
         run: |
           docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=ci "$IMAGE"
+          # Probe over TCP: the image's temporary init server listens on its
+          # Unix socket only, and the tests connect over the published port.
           for _ in $(seq 1 30); do
-            if docker exec timescaledb pg_isready -U postgres; then
+            if docker exec timescaledb pg_isready -h 127.0.0.1 -p 5432 -U postgres; then
               exit 0
             fi
             sleep 2
@@ -137,10 +139,19 @@ jobs:
         run: |
           # test_env arrives through env, never expanded into this script:
           # a value is data, not shell source.
+          # Only keys of the form *_TEST_* are taken, so an input cannot change
+          # RACE, GOFLAGS, PATH or anything else that decides what runs.
+          RACE_FLAG="$RACE"
           while IFS= read -r line; do
-            [ -n "$line" ] && export "$line"
+            [ -z "$line" ] && continue
+            key="${line%%=*}"
+            if [[ ! "$key" =~ ^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*_TEST_[A-Z0-9_]+$ ]]; then
+              echo "::error::test_env key '$key' is not a *_TEST_* variable name."
+              exit 1
+            fi
+            export "$line"
           done <<< "$TEST_ENV"
-          if [ "$RACE" = "true" ]; then
+          if [ "$RACE_FLAG" = "true" ]; then
             go test -race -v ./...
           else
             go test -v ./...
@@ -164,6 +175,17 @@ jobs:
         if: env.GH_PAT != ''
         run: |
           git config --global url."https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech".insteadOf "https://github.com/Chalupa-Tech"
+
+      # Fetch modules while the token is configured, then drop it, so the
+      # third-party lint action below never runs with the credential in git config.
+      - name: Download modules, then remove the credential
+        run: |
+          go mod download
+          if [ -n "$GH_PAT" ]; then
+            git config --global --unset-all url."https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech".insteadOf
+          fi
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
