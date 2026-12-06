@@ -374,8 +374,10 @@ func build(root string) (*state, error) {
 	for _, r := range cat.Relations {
 		need[r.Name] = "the chart creates it: " + inventory.CatalogFile
 	}
+	withheldR := 0
 	for _, x := range s.measured.Relations {
 		if x.Name.State != value.Measured {
+			withheldR++ // a live relation nothing declares: uncovered, its name not written
 			continue
 		}
 		if _, ok := need[x.Name.Text]; !ok {
@@ -412,6 +414,9 @@ func build(root string) (*state, error) {
 	}
 	if withheld > 0 {
 		s.uncovered = append(s.uncovered, fmt.Sprintf("%d live streams no contract declares (names withheld; the collect log has them)", withheld))
+	}
+	if withheldR > 0 {
+		s.uncovered = append(s.uncovered, fmt.Sprintf("%d live tables or views no contract or %s declares (names withheld)", withheldR, inventory.CatalogFile))
 	}
 	sort.Strings(s.uncovered)
 

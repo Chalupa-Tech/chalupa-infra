@@ -230,3 +230,17 @@ func TestSealChecksNamesInEveryState(t *testing.T) {
 		}
 	}
 }
+
+// Review round 2 #1, #12: a live relation whose name is withheld because
+// nothing declares it is still uncovered.
+func TestWithheldRelationIsUncovered(t *testing.T) {
+	m := &snapshot.Snapshot{CollectedAt: "2026-12-05T12:00:00Z", Streams: []snapshot.Stream{stream("A")},
+		Relations: []snapshot.Relation{relation("public.x", "table"), {Name: value.Value{State: value.Withheld, Kind: value.Name, Set: "relation", Why: value.Unreviewed}}}}
+	s, err := build(root(t, m, map[string]string{"timescaledb/x.yaml": strings.Replace(tableContract, "KIND", "table", 1)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(s.uncovered, "\n"); !strings.Contains(got, "1 live tables or views") {
+		t.Fatalf("uncovered:\n%s", got)
+	}
+}

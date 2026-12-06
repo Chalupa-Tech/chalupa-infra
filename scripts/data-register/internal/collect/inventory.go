@@ -146,6 +146,9 @@ func (c *Collector) stream(name string, copies []jszCopy) snapshot.Stream {
 		}
 		return v
 	}
+	if !c.names.N(value.NStream, name, "").Known() {
+		c.logf("stream %q: no contract declares it; its name is withheld from measured.json", name)
+	}
 	st := snapshot.Stream{
 		Name:      c.names.N(value.NStream, name, ""),
 		Retention: s.Word("config.retention", "stream.retention"),
@@ -293,6 +296,9 @@ order by 1`)
 		}
 		if n, ok := r.Str("name"); ok {
 			rel.Name = c.names.N(value.NRelation, n, "")
+			if !rel.Name.Known() {
+				c.logf("relation %q: no contract or catalog declares it; its name is withheld from measured.json", n)
+			}
 		}
 		rls, _ := r.Bool("rls")
 		rel.RowSecurity = value.Bool(rls)
