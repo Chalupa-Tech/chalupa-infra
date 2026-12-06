@@ -76,6 +76,10 @@ jobs:
             VERSION="$VERSION_INPUT"
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
+            if [ -z "$VERSION" ]; then
+              echo "::error::Tag 'v' names no version."
+              exit 1
+            fi
           fi
           if [ -z "$VERSION" ]; then
             echo "has_version=false" >> "$GITHUB_OUTPUT"

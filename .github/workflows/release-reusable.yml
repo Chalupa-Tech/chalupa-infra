@@ -338,14 +338,18 @@ jobs:
             echo "::error::Version is empty — cannot check tag."
             exit 1
           fi
-          # A tag on this commit with no GitHub release is an earlier attempt
-          # of this run that stopped after pushing the tag. Its push started
-          # no build (see Create Tag), so resume: release, build and deploy.
+          # A tag on this commit that names this run (Create Tag writes
+          # 'release-run: <run id>' into it, and a rerun keeps the run id)
+          # and has no GitHub release is an earlier attempt of this run that
+          # stopped after pushing the tag. Its push started no build (see
+          # Create Tag), so resume: release, build and deploy. A tag pushed
+          # by a person started build-push.yml and is theirs to finish.
           # Create Release is this job's last step, so a release means the
           # job finished and the build-push job owns the rest.
           RESUME=false
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null 2>&1 \
-             && [[ "$(git rev-parse "v$VERSION^{commit}")" == "$(git rev-parse HEAD)" ]]; then
+             && [[ "$(git rev-parse "v$VERSION^{commit}")" == "$(git rev-parse HEAD)" ]] \
+             && git tag -l --format='%(contents)' "v$VERSION" | grep -qxF "release-run: $GITHUB_RUN_ID"; then
             if OUT=$(gh api "repos/$REPO/releases/tags/v$VERSION" 2>&1); then
               :
             elif [[ "$OUT" == *"HTTP 404"* ]]; then
@@ -389,7 +393,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$VERSION" -m "Release v$VERSION"
+          git tag -a "v$VERSION" -m "Release v$VERSION" -m "release-run: $GITHUB_RUN_ID"
           # actions/checkout@v4 stores the PAT as this header; drop it so the
           # push sends only the job token.
           git config --local --unset-all 'http.https://github.com/.extraheader' || true

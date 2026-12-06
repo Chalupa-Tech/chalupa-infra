@@ -39,8 +39,14 @@ case "$1 $2" in
       [[ "${args[i]}" == --jq ]] && q="${args[i+1]}"
       [[ "${args[i]}" == --json ]] && fields="${args[i+1]}"
     done
+    # gh refuses a field `gh pr list --json` does not have.
+    known=" additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url "
+    for f in ${fields//,/ }; do
+      [[ "$known" == *" $f "* ]] || { echo "Unknown JSON field: \"$f\"" >&2; exit 1; }
+    done
     proj=$(sed 's/[^,][^,]*/"&": .&/g' <<< "$fields")
-    jq -c "map({$proj})" <<< "$json" | jq -r "$q" ;;
+    set -o pipefail
+    jq -c "map({$proj})" <<< "$json" | jq -r "$q" || exit 1 ;;
   "pr create") echo "https://github.com/o/r/pull/42" ;;
   "api repos/"*)
     # GH_RELEASE_MISSING: the release lookup answers 404.
@@ -154,7 +160,7 @@ run_job() {
   set +e
   GH_LOG="$CASE_DIR/gh" GIT_LOG="$CASE_DIR/git" CURL_LOG="$CASE_DIR/curl" \
     GITHUB_STEP_SUMMARY="$CASE_DIR/sum" JOB_OUTPUTS="$CASE_DIR/outputs.json" RUNNER_TEMP="$CASE_DIR" \
-    GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 \
+    GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID=4242 \
     PATH="$WORK/bin:$PATH" \
     python3 "$RUNNER" "$1" "$2" "$CASE_DIR/ctx.json" --skip "Add Gitea to /etc/hosts" \
     > "$CASE_DIR/log" 2>&1
@@ -469,6 +475,13 @@ for ref in 'refs/tags/v0.7.1,other' 'refs/tags/v0.7.1/preview'; do
   check "no registry check" lacks curl "manifests"
 done
 
+# 15b2. A bare 'v' tag names no version.
+new_infra build-bare-v v0.6.0
+ctx go-notify "$VALUES" ""
+GITHUB_REF=refs/tags/v run_job "$WF_BUILD" build-push
+check "exit 1" rc_is 1
+check "says why" has log "names no version"
+
 # 15c. A branch dispatch with no version builds the sha and latest tags only.
 new_infra build-branch-dispatch v0.6.0
 ctx go-notify "$VALUES" ""
@@ -506,7 +519,7 @@ check "Create Release will run" bash -c "grep -qF '\"exists\": \"false\"' '$CASE
 # 16b. Rerun after an attempt that pushed the tag and stopped before the
 # GitHub release: resume (release, build, deploy) without pushing the tag again.
 new_service release-resume
-git tag -a v0.14.0 -m v0.14.0; git push -q origin refs/tags/v0.14.0
+git tag -a v0.14.0 -m "Release v0.14.0" -m "release-run: 4242"; git push -q origin refs/tags/v0.14.0
 ctx go-notify "$VALUES" ""
 GH_RELEASE_MISSING=1 run_job "$WF" release
 check "exit 0" rc_is 0
@@ -518,11 +531,29 @@ check "no second tag push" lacks git "push:"
 new_service release-resume-empty-unreleased
 printf '# Changelog\n\n## [Unreleased]\n\n## [0.14.0] - 2026-12-06\n- new\n\n## [0.13.0] - 2026-05-18\n- old\n' > CHANGELOG.md
 git add -A; git commit -qm "release: v0.14.0 (#6)"
-git tag -a v0.14.0 -m v0.14.0; git push -q origin refs/tags/v0.14.0
+git tag -a v0.14.0 -m "Release v0.14.0" -m "release-run: 4242"; git push -q origin refs/tags/v0.14.0
 ctx go-notify "$VALUES" ""
 GH_RELEASE_MISSING=1 run_job "$WF" release
 check "exit 0" rc_is 0
 check "resumes" bash -c "grep -qF '\"tagged\": \"true\"' '$CASE_DIR/outputs.json' && grep -qF '\"exists\": \"false\"' '$CASE_DIR/outputs.json'"
+
+# 16e. A tag on this commit that a person pushed (no release-run line for this
+# run) is not resumed: it started build-push.yml, and a second build would
+# race it.
+new_service release-manual-tag
+git tag -a v0.14.0 -m "v0.14.0"; git push -q origin refs/tags/v0.14.0
+ctx go-notify "$VALUES" ""
+GH_RELEASE_MISSING=1 run_job "$WF" release
+check "exit 0" rc_is 0
+check "no release, no build" bash -c "grep -qF '\"exists\": \"true\"' '$CASE_DIR/outputs.json'"
+check "no tag push" lacks git "push:"
+
+# 16f. The tag this run pushes names the run.
+new_service release-tag-names-run
+ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 0" rc_is 0
+check "tag names the run" bash -c "git --git-dir='$CASE_DIR/origin.git' tag -l --format='%(contents)' v0.14.0 | grep -qxF 'release-run: 4242'"
 
 # 16c. The tag and its release exist: nothing to do.
 new_service release-done
