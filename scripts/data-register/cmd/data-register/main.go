@@ -92,7 +92,7 @@ func collect(root string, allow bool) error {
 	if err != nil {
 		return err
 	}
-	c := &measure.Collector{R: measure.Kubectl{}, Cfg: measure.DefaultConfig, Contracts: cs, Log: os.Stderr}
+	c := &measure.Collector{R: measure.Kubectl{Log: os.Stderr}, Cfg: measure.DefaultConfig, Contracts: cs, Log: os.Stderr}
 	m, err := c.Collect()
 	if err != nil {
 		return err
@@ -195,12 +195,13 @@ func vanished(old, cur *measure.Measured, retired []string) []string {
 	}
 	var out []string
 	for _, s := range old.Streams {
-		if !ok[s.Name] {
+		// A placeholder stands for a value that was not written: it names nothing to retire.
+		if !ok[s.Name] && !strings.HasPrefix(s.Name, "(") {
 			out = append(out, "stream "+s.Name)
 		}
 	}
 	for _, r := range old.Relations {
-		if !ok[r.Name] {
+		if !ok[r.Name] && !strings.HasPrefix(r.Name, "(") {
 			out = append(out, "relation "+r.Name)
 		}
 	}
@@ -240,6 +241,11 @@ func build(root string) (*state, error) {
 	s.contracts = cs
 	if s.measured, err = loadMeasured(mpath); err != nil {
 		return nil, err
+	}
+	// A hand-edited or old snapshot is sealed before anything reads it, so
+	// nothing that failed the checks reaches the report.
+	if n := measure.Seal(s.measured, measure.AllowedFrom(cs)); n > 0 {
+		s.problems = append(s.problems, fmt.Sprintf("data-contracts/measured.json holds %d values that failed the checks: run collect", n))
 	}
 	// Service-created tables and every stream are known only from the
 	// snapshot, so check cannot pass without one.

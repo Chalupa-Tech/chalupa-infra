@@ -3,6 +3,7 @@ package measure
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -23,20 +24,23 @@ type Runner interface {
 	Kubectl(args ...string) ([]byte, error)
 }
 
-// Kubectl runs the real kubectl.
-type Kubectl struct{}
+// Kubectl runs the real kubectl. What kubectl wrote to stderr, and what it
+// wrote to stdout before it failed, go to Log (the collector's local log,
+// never a committed file); the error it returns carries the exit status only.
+type Kubectl struct {
+	Log io.Writer
+}
 
-func (Kubectl) Kubectl(args ...string) ([]byte, error) {
+func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
 	cmd := exec.Command("kubectl", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		short := args
-		if len(short) > 4 {
-			short = short[:4]
+		if k.Log != nil {
+			fmt.Fprintf(k.Log, "kubectl %s: %v\n%s\n%s\n", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()), strings.TrimSpace(string(out)))
 		}
-		return nil, fmt.Errorf("kubectl %s ...: %w: %s", strings.Join(short, " "), err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("kubectl failed: %w", err)
 	}
 	return out, nil
 }
@@ -89,6 +93,60 @@ type Collector struct {
 type compression struct {
 	chunks, compressed int64
 	before, after      int64
+}
+
+// kubectl runs one call. Whatever the runner says about a failure goes to
+// the local log only; the error returned is made of fixed words, the verb and
+// resource or path this collector built, and the exit status, so no remote
+// text reaches a dataset's errors or a warning.
+func (c *Collector) kubectl(args ...string) ([]byte, error) {
+	out, err := c.R.Kubectl(args...)
+	if err == nil {
+		return out, nil
+	}
+	c.logf("%s: %v", describeCall(args), err)
+	status := "no exit status"
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		status = fmt.Sprintf("exit status %d", ee.ExitCode())
+	}
+	return nil, fmt.Errorf("kubectl %s failed (%s)", describeCall(args), status)
+}
+
+// describeCall names a call from the words the collector put in it: the verb
+// and the resource, or the --raw path, or psql in the database pod.
+func describeCall(args []string) string {
+	for i, a := range args {
+		switch a {
+		case "--raw":
+			if i+1 < len(args) {
+				return "get --raw " + args[i+1]
+			}
+		case "exec":
+			if i+1 < len(args) {
+				return "exec psql in " + args[i+1]
+			}
+		case "get":
+			for _, r := range args[i+1:] {
+				if !strings.HasPrefix(r, "-") {
+					return "get " + r
+				}
+			}
+			return "get"
+		}
+	}
+	return "call"
+}
+
+// decode reads a JSON response. A decode error can quote the response, so it
+// goes to the local log and the error returned says only that the shape was
+// not the expected one.
+func (c *Collector) decode(out []byte, v any, what string) error {
+	if err := json.Unmarshal(out, v); err != nil {
+		c.logf("%s: %v", what, err)
+		return fmt.Errorf("%s: response is not the expected JSON", what)
+	}
+	return nil
 }
 
 func (c *Collector) logf(f string, a ...any) {
@@ -189,6 +247,9 @@ func (c *Collector) Collect() (*Measured, error) {
 	if after > before {
 		return nil, fmt.Errorf("STOP: database pod %s restart count rose from %d to %d during collection; nothing written", pod, before, after)
 	}
+	if n := SealLogged(c.m, AllowedFrom(c.Contracts), c.Log); n > 0 {
+		c.logf("sealed %d values that failed the checks", n)
+	}
 	return c.m, nil
 }
 
@@ -277,15 +338,15 @@ func (c *Collector) dataset(d *Dataset, ms contract.Measure) {
 // ---- kubectl helpers
 
 func (c *Collector) getJSON(v any, args ...string) error {
-	out, err := c.R.Kubectl(append(args, "-o", "json")...)
+	out, err := c.kubectl(append(args, "-o", "json")...)
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(out, v)
+	return c.decode(out, v, "kubectl "+describeCall(args))
 }
 
 func (c *Collector) raw(path string) ([]byte, error) {
-	return c.R.Kubectl("get", "--raw", path)
+	return c.kubectl("get", "--raw", path)
 }
 
 func (c *Collector) findDBPod() (string, int64, error) {
@@ -308,6 +369,9 @@ func (c *Collector) findDBPod() (string, int64, error) {
 		return "", 0, fmt.Errorf("find database pod: %d primaries", len(pods.Items))
 	}
 	p := pods.Items[0]
+	if !dnsName(p.Metadata.Name) {
+		return "", 0, fmt.Errorf("find database pod: the primary's name is not a pod name")
+	}
 	var n int64
 	for _, s := range p.Status.ContainerStatuses {
 		n += s.RestartCount
@@ -323,7 +387,7 @@ const sqlPrelude = "set role pg_read_all_data; set search_path = pg_catalog; "
 
 // psql runs one statement read-only with a 30 s timeout; rows split on \x1f.
 func (c *Collector) psql(sql string) ([][]string, error) {
-	out, err := c.R.Kubectl("-n", c.Cfg.DBNamespace, "exec", c.dbPod, "-c", "postgres", "--",
+	out, err := c.kubectl("-n", c.Cfg.DBNamespace, "exec", c.dbPod, "-c", "postgres", "--",
 		"env", "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=30000",
 		"psql", "-X", "-q", "-d", c.Cfg.DBName, "-At", "-F", "\x1f", "-v", "ON_ERROR_STOP=1", "-c", sqlPrelude+sql)
 	if err != nil {
@@ -358,11 +422,11 @@ func (c *Collector) vmQuery(q string) ([]sample, error) {
 			}
 		}
 	}
-	if err := json.Unmarshal(out, &r); err != nil {
+	if err := c.decode(out, &r, "query "+q); err != nil {
 		return nil, err
 	}
 	if r.Status != "success" {
-		return nil, fmt.Errorf("query %s: status %s", q, r.Status)
+		return nil, fmt.Errorf("query %s: status is not success", q)
 	}
 	var s []sample
 	dropped := 0
@@ -482,8 +546,8 @@ func (c *Collector) collectStreams() error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		var j jsz
-		if err := json.Unmarshal(out, &j); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+		if err := c.decode(out, &j, path); err != nil {
+			return err
 		}
 		server := serverOf(path)
 		if j.ServerID == "" {
@@ -510,11 +574,12 @@ func (c *Collector) collectStreams() error {
 			}
 		}
 		st := Stream{
-			Name: s.Name, Subjects: c.subjects(s.Config.Subjects), Retention: s.Config.Retention,
-			MaxAgeH: float64(s.Config.MaxAge) / 3.6e12, MaxBytes: s.Config.MaxBytes,
-			Discard: s.Config.Discard, Replicas: s.Config.NumReplicas,
-			Messages: s.State.Messages, Bytes: s.State.Bytes, FirstTime: s.State.FirstTS,
-			StateFrom: from,
+			Name: s.Name, Subjects: c.subjects(s.Config.Subjects),
+			Retention: fixedWord(s.Config.Retention, "limits", "interest", "workqueue"),
+			MaxAgeH:   float64(s.Config.MaxAge) / 3.6e12, MaxBytes: s.Config.MaxBytes,
+			Discard: fixedWord(s.Config.Discard, "old", "new"), Replicas: s.Config.NumReplicas,
+			Messages: s.State.Messages, Bytes: s.State.Bytes, FirstTime: readableTime(s.State.FirstTS),
+			StateFrom: serverName(from),
 		}
 		if from == "" && s.Config.NumReplicas > 1 {
 			st.StateFrom = "a replica (leader not read)"
@@ -543,7 +608,7 @@ func (c *Collector) collectStreams() error {
 				f = append([]string{kk.Config.FilterSubject}, f...)
 			}
 			cons := Consumer{Name: c.safe(kk.Name), Filters: c.subjects(f), Pending: kk.NumPending,
-				AckPending: kk.NumAckPending, LastActive: kk.Delivered.LastActive, StateFrom: kfrom,
+				AckPending: kk.NumAckPending, LastActive: readableTime(kk.Delivered.LastActive), StateFrom: serverName(kfrom),
 				Durable: kk.Config.DurableName != "", Paused: kk.Paused}
 			if kfrom == "" && s.Config.NumReplicas > 1 {
 				cons.StateFrom = "a replica (leader not read)"
@@ -568,17 +633,29 @@ func (c *Collector) subjects(in []string) []string {
 
 // safe returns s if it appears whole in a contract file, else <unreviewed>.
 func (c *Collector) safe(s string) string {
-	for i := 0; ; {
-		k := strings.Index(c.reviewed[i:], s)
-		if k < 0 || s == "" {
-			return "<unreviewed>"
-		}
-		a, b := i+k, i+k+len(s)
-		if (a == 0 || !nameByte(c.reviewed[a-1])) && (b == len(c.reviewed) || !nameByte(c.reviewed[b])) {
+	if tokenIn(c.reviewed, s) {
+		return s
+	}
+	return "<unreviewed>"
+}
+
+// fixedWord is s if it is one of the words, else "(unrecognised)": a value
+// read from a response is written only when it is a known enum member.
+func fixedWord(s string, words ...string) string {
+	for _, w := range words {
+		if s == w {
 			return s
 		}
-		i = a + 1
 	}
+	return unrecognised
+}
+
+// serverName is a NATS server name (a pod name) or empty.
+func serverName(s string) string {
+	if s == "" || dnsName(s) {
+		return s
+	}
+	return "(unreviewed name 1)"
 }
 
 func nameByte(b byte) bool {
@@ -734,7 +811,7 @@ order by 1`)
 		if err != nil {
 			return fmt.Errorf("catalog row for %s: size: %w", c.safe(r[0]), err)
 		}
-		rel := Relation{Name: r[0], Kind: r[1], Bytes: bytes, RowSecurity: r[4] == "t"}
+		rel := Relation{Name: r[0], Kind: fixedWord(r[1], "hypertable", "table", "cagg", "view", "matview"), Bytes: bytes, RowSecurity: r[4] == "t"}
 		if r[3] != "" {
 			n, err := atoi(r[3])
 			if err != nil {
@@ -778,8 +855,9 @@ order by 1`)
 		if err != nil {
 			return fmt.Errorf("job %d: total failures: %w", id, err)
 		}
-		c.m.Jobs = append(c.m.Jobs, Job{ID: int(id), Proc: r[1], Hypertable: r[2], Schedule: r[3],
-			Config: cfg, LastSuccess: r[5], LastStatus: r[6], TotalFailures: failures, Paused: paused(r[9], r[10])})
+		c.m.Jobs = append(c.m.Jobs, Job{ID: int(id), Proc: jobProc(r[1]), Hypertable: r[2], Schedule: intervalText(r[3]),
+			Config: cfg, LastSuccess: readableTime(r[5]), LastStatus: fixedWord(r[6], "", "Success", "Failed", "Started", "Scheduled"),
+			TotalFailures: failures, Paused: paused(r[9], r[10])})
 	}
 
 	c.matByCA = map[string]string{}
@@ -946,7 +1024,7 @@ func (c *Collector) relationDataset(d *Dataset, ms contract.Measure) error {
 	}
 	perDay := float64(last7) / 7
 	d.RowsPerDay = &perDay
-	d.Oldest, d.Newest = rows[0][1], rows[0][2]
+	d.Oldest, d.Newest = readableTime(rows[0][1]), readableTime(rows[0][2])
 	if d.Rows != nil && *d.Rows > 0 {
 		d.BytesPerDay = fptr(perDay * float64(rel.Bytes) / float64(*d.Rows))
 	}
@@ -986,7 +1064,9 @@ func policySettings(raw string) string {
 	for _, k := range []string{"drop_after", "compress_after", "compress_created_before", "start_offset", "end_offset", "max_runtime"} {
 		switch v := in[k].(type) {
 		case string:
-			if len(v) <= 40 {
+			// A policy setting is a PostgreSQL interval: anything else
+			// in this field is not written.
+			if len(v) <= 40 && reInterval.MatchString(v) {
 				out[k] = v
 			}
 		case float64:
@@ -998,6 +1078,15 @@ func policySettings(raw string) string {
 	}
 	b, _ := json.Marshal(out)
 	return string(b)
+}
+
+// jobProc is a TimescaleDB procedure name, else "(unrecognised)": a custom
+// job's procedure is the application's own name.
+func jobProc(s string) string {
+	if procSet()[s] || reDBName.MatchString(s) {
+		return s
+	}
+	return unrecognised
 }
 
 var builtinPolicy = map[string]bool{"policy_retention": true, "policy_compression": true,
@@ -1102,7 +1191,7 @@ func (c *Collector) collectVolumes(owners map[string]string) error {
 	for _, p := range pvcs.Items {
 		k := p.Metadata.Namespace + "/" + p.Metadata.Name
 		v := &Volume{Namespace: p.Metadata.Namespace, Name: p.Metadata.Name, StorageClass: p.Spec.StorageClassName,
-			Created: p.Metadata.CreationTimestamp, Owner: owners[k]}
+			Created: readableTime(p.Metadata.CreationTimestamp), Owner: owners[k]}
 		if n, ok := quantity(p.Status.Capacity["storage"]); ok {
 			v.Capacity = n
 		} else {
@@ -1192,7 +1281,9 @@ func (c *Collector) pvcOwners() (map[string]string, error) {
 			continue // Succeeded and Failed pods hold no volume and run nothing
 		}
 		for _, k := range append(p.Spec.Containers, p.Spec.InitContainers...) {
-			c.workloads[p.Metadata.Namespace+"/"+k.Name] = true
+			if dnsName(p.Metadata.Namespace) && dnsName(k.Name) {
+				c.workloads[p.Metadata.Namespace+"/"+k.Name] = true
+			}
 		}
 		owner := "Pod/" + p.Metadata.Name
 		if len(p.Metadata.OwnerReferences) > 0 {
@@ -1499,7 +1590,7 @@ func (c *Collector) vmDataset(d *Dataset) error {
 			} `json:"seriesCountByMetricName"`
 		}
 	}
-	if err := json.Unmarshal(out, &t); err != nil {
+	if err := c.decode(out, &t, "tsdb status"); err != nil {
 		return err
 	}
 	if t.Status != "success" || t.Data == nil {
@@ -1508,8 +1599,11 @@ func (c *Collector) vmDataset(d *Dataset) error {
 	d.Rows = ptr(t.Data.TotalSeries)
 	d.Details = append(d.Details, fmt.Sprintf("%d active series today (rows column)", t.Data.TotalSeries))
 	var top []string
-	for _, x := range t.Data.SeriesCountByMetricName {
-		top = append(top, fmt.Sprintf("%s %d", x.Name, x.Value))
+	for i, x := range t.Data.SeriesCountByMetricName {
+		if i == 10 {
+			break
+		}
+		top = append(top, fmt.Sprintf("%s %d", metricName(x.Name), x.Value))
 	}
 	d.Details = append(d.Details, "most series: "+strings.Join(top, ", "))
 	return nil
@@ -1728,20 +1822,26 @@ func (c *Collector) cnpgDataset(d *Dataset, target string) error {
 		return err
 	}
 	n, failed := 0, 0
+	unread := false
 	for _, b := range bs.Items {
 		if b.Spec.Cluster.Name != cluster {
 			continue
 		}
 		n++
 		if b.Status.Phase == "completed" {
-			if b.Status.StoppedAt > d.LastSuccess {
-				d.LastSuccess = b.Status.StoppedAt
+			if t := readableTime(b.Status.StoppedAt); t == unreadable {
+				unread = true
+			} else if t > d.LastSuccess {
+				d.LastSuccess = t
 			}
 		} else if b.Status.Phase == "failed" {
 			failed++
 		}
 	}
 	d.Rows = ptr(int64(n))
+	if unread {
+		d.Errors = append(d.Errors, "a completed backup has an unreadable time")
+	}
 	d.Details = append(d.Details, fmt.Sprintf("%d Backup objects, %d failed", n, failed))
 	if d.LastSuccess == "" {
 		d.Details = append(d.Details, "last success: never")
@@ -1757,9 +1857,9 @@ func (c *Collector) cnpgDataset(d *Dataset, target string) error {
 	if err := c.getJSON(&cl, "-n", ns, "get", "clusters.postgresql.cnpg.io", cluster); err != nil {
 		return err
 	}
-	d.Oldest = cl.Status.FirstRecoverabilityPoint
+	d.Oldest = readableTime(cl.Status.FirstRecoverabilityPoint)
 	if cl.Status.LastFailedBackup != "" {
-		d.Details = append(d.Details, "last failed backup "+cl.Status.LastFailedBackup)
+		d.Details = append(d.Details, "last failed backup "+readableTime(cl.Status.LastFailedBackup))
 	}
 	archiving := false
 	for _, cd := range cl.Status.Conditions {
@@ -1806,11 +1906,14 @@ func (c *Collector) cronjobDataset(d *Dataset, target string) error {
 	if err := c.getJSON(&cj, "-n", ns, "get", "cronjob", name); err != nil {
 		return err
 	}
-	d.LastSuccess = cj.Status.LastSuccessfulTime
-	if d.LastSuccess == "" {
+	d.LastSuccess = readableTime(cj.Status.LastSuccessfulTime)
+	if d.LastSuccess == unreadable {
+		d.LastSuccess = ""
+		d.Errors = append(d.Errors, "the last successful time is unreadable")
+	} else if d.LastSuccess == "" {
 		d.Details = append(d.Details, "last success: never")
 	}
-	s := fmt.Sprintf("schedule %q, last scheduled %s", cj.Spec.Schedule, orDash(cj.Status.LastScheduleTime))
+	s := fmt.Sprintf("schedule %q, last scheduled %s", cronText(cj.Spec.Schedule), orDash(readableTime(cj.Status.LastScheduleTime)))
 	if cj.Spec.Suspend {
 		s += ", SUSPENDED"
 	}
@@ -1858,6 +1961,14 @@ func (c *Collector) cronjobDataset(d *Dataset, target string) error {
 	return nil
 }
 
+// cronText is a cron expression in its documented shape, else "(unrecognised)".
+func cronText(s string) string {
+	if len(s) > 100 || !reCron.MatchString(s) {
+		return unrecognised
+	}
+	return s
+}
+
 func (c *Collector) etcdDataset(d *Dataset) error {
 	var fs struct {
 		Items []struct {
@@ -1881,7 +1992,7 @@ func (c *Collector) etcdDataset(d *Dataset) error {
 	}
 	by := map[string]*agg{}
 	var total, ready int64
-	notReady, badSize := 0, 0
+	notReady, badSize, badTime := 0, 0, 0
 	for _, f := range fs.Items {
 		if f.Status.ReadyToUse == nil || !*f.Status.ReadyToUse {
 			notReady++ // a failed or unfinished snapshot is no recovery point
@@ -1902,11 +2013,16 @@ func (c *Collector) etcdDataset(d *Dataset) error {
 		}
 		by[kind].bytes += sz
 		total += sz
-		if f.Status.CreationTime > d.LastSuccess {
-			d.LastSuccess = f.Status.CreationTime
+		if t := readableTime(f.Status.CreationTime); t == unreadable {
+			badTime++
+		} else if t > d.LastSuccess {
+			d.LastSuccess = t
 		}
 	}
 	d.Rows, d.Bytes = ptr(ready), ptr(total)
+	if badTime > 0 {
+		d.Errors = append(d.Errors, fmt.Sprintf("time: unreadable for %d of %d snapshots", badTime, ready))
+	}
 	if badSize > 0 {
 		d.Bytes = nil
 		d.Details = append(d.Details, fmt.Sprintf("size: unreadable for %d of %d snapshots", badSize, ready))

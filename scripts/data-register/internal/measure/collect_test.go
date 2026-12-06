@@ -207,7 +207,9 @@ func TestStreamsFromEveryServer(t *testing.T) {
 	f := &fake{restarts: []int64{5}, answers: []answer{
 		{"nats-1:8222", `{"server_id":"SRV","account_details":[{"stream_detail":[{"name":"ONLY_ON_1","config":{},"state":{}}]}]}`},
 	}}
-	m, err := collector(f).Collect()
+	// A stream no contract names is written as a placeholder, so the two
+	// streams this test looks for are contracted.
+	m, err := collector(f, streamContract("S"), streamContract("ONLY_ON_1")).Collect()
 	if err != nil {
 		t.Fatal(err)
 	}
