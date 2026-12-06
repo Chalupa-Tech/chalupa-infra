@@ -48,15 +48,64 @@ func TestLoadCatalog(t *testing.T) {
 	}
 }
 
+func rules(exprs ...string) string {
+	s := "apiVersion: operator.victoriametrics.com/v1beta1\nkind: VMRule\nspec:\n  groups:\n    - name: g\n      rules:\n"
+	for i, e := range exprs {
+		s += "        - alert: A" + string(rune('a'+i)) + "\n          expr: |\n            " + e + "\n" +
+			"          annotations:\n            summary: \"on {{ \"{{\" }} $labels.stream_name {{ \"}}\" }}\"\n"
+	}
+	return s
+}
+
 func TestStreams(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, AlertRuleSources[0], `expr: nats_stream_total_messages{stream_name="EVENTS"} > 0`)
+	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
 	s, err := Streams(root)
 	if err != nil || s["EVENTS"] == "" {
 		t.Fatalf("%v %v", s, err)
 	}
-	write(t, root, AlertRuleSources[0], `expr: up == 0`)
+	write(t, root, AlertRuleSources[0], rules(`up == 0`))
 	if _, err := Streams(root); err == nil {
 		t.Fatal("a rule file naming no stream must fail")
+	}
+}
+
+// Acceptance case 7: a stream named only in a regular-expression matcher is
+// a stream the alert rules name; phase 1's pattern took only stream_name="X"
+// and missed it. A matcher whose streams cannot be listed is an error.
+func TestStreamsRegexMatcher(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, AlertRuleSources[0], rules(
+		`nats_stream_total_messages{stream_name="EVENTS"} > 0`,
+		`max by (stream_name) (nats_consumer_num_pending{stream_name=~"SCHWAB_MARKET|HIDDEN"}) > 10`,
+		`absent(nats_stream_total_messages{stream_name!="OTHER"})`))
+	s, err := Streams(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"EVENTS", "SCHWAB_MARKET", "HIDDEN", "OTHER"} {
+		if s[want] == "" {
+			t.Errorf("stream %s not found: %v", want, s)
+		}
+	}
+	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name=~"SCHWAB_.*"} > 0`))
+	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "cannot be listed") {
+		t.Fatalf("an unlistable matcher must fail: %v", err)
+	}
+	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name="A"`))
+	if _, err := Streams(root); err == nil {
+		t.Fatal("an expression that does not parse must fail")
+	}
+}
+
+func TestStreamsInTheRepository(t *testing.T) {
+	s, err := Streams("../../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"EVENTS", "SCHWAB_MARKET", "SCHWAB_TOKENS"} {
+		if s[want] == "" {
+			t.Errorf("stream %s not found in the alert rules: %v", want, s)
+		}
 	}
 }

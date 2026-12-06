@@ -77,6 +77,8 @@ func routeOf(args []string) string {
 		return "longhorn-volumes"
 	case strings.Contains(j, "engines.longhorn.io"):
 		return "longhorn-engines"
+	case strings.Contains(j, "nodes.longhorn.io"):
+		return "longhorn-nodes"
 	case strings.HasPrefix(j, "get nodes"):
 		return "nodes"
 	case strings.Contains(j, "scheduledbackups.postgresql.cnpg.io"):
@@ -377,7 +379,9 @@ var fixed = map[string][]byte{
 		engine("pvc-1", obj{"r1": "RW", "r2": "RW"}), engine("pvc-2", obj{"r3": "RW", "r4": "RW"}),
 		engine("pvc-3", obj{"r5": "RW", "r6": "RW"}), engine("pvc-4", obj{"r7": "RW", "r8": "RW"}),
 	}}),
-	"nodes": js(obj{"items": arr{node("dpi1", "10.0.0.1"), node("tpi1", "10.0.0.2")}}),
+	"nodes": js(obj{"items": arr{node("dpi1", "10.0.0.1"), node("tpi1", "10.0.0.2"), node("fw1", "10.0.0.3")}}),
+	// fw1 is a node Longhorn does not manage
+	"longhorn-nodes": js(obj{"items": arr{obj{"metadata": obj{"name": "dpi1"}}, obj{"metadata": obj{"name": "tpi1"}}}}),
 	"backups": js(obj{"items": arr{
 		backup("timescaledb", "completed", 2*day), backup("timescaledb", "completed", day), backup("timescaledb", "failed", 3*day),
 		backup("other", "completed", time.Hour),

@@ -160,6 +160,9 @@ SELECT jsonb_pretty(jsonb_build_object(
              'table', j.hypertable_schema || '.' || j.hypertable_name,
              'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' ELSE 'compression' END,
              'interval', coalesce(j.config ->> 'drop_after', j.config ->> 'compress_after'),
+             -- PostgreSQL's own seconds, so the register never parses an interval
+             'seconds', CASE WHEN pg_input_is_valid(coalesce(j.config ->> 'drop_after', j.config ->> 'compress_after'), 'interval')
+                             THEN extract(epoch FROM coalesce(j.config ->> 'drop_after', j.config ->> 'compress_after')::interval)::bigint END,
              'scheduled', j.scheduled)
            ORDER BY j.hypertable_schema, j.hypertable_name, j.proc_name), '[]'::jsonb)
     FROM timescaledb_information.jobs j

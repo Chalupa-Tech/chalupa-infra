@@ -4,48 +4,56 @@
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
+      "seconds": 604800,
       "table": "public.events"
     },
     {
       "interval": "90 days",
       "policy": "retention",
       "scheduled": true,
+      "seconds": 7776000,
       "table": "public.movers"
     },
     {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
+      "seconds": 604800,
       "table": "public.option_snapshots"
     },
     {
       "interval": "1 year",
       "policy": "retention",
       "scheduled": true,
+      "seconds": 31557600,
       "table": "public.orders"
     },
     {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
+      "seconds": 604800,
       "table": "public.position_snapshots"
     },
     {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
+      "seconds": 604800,
       "table": "public.quotes"
     },
     {
       "interval": "30 days",
       "policy": "retention",
       "scheduled": true,
+      "seconds": 2592000,
       "table": "public.quotes"
     },
     {
       "interval": "2 years",
       "policy": "retention",
       "scheduled": true,
+      "seconds": 63115200,
       "table": "public.transactions"
     }
   ],

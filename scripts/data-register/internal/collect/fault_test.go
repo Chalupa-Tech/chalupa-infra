@@ -273,7 +273,7 @@ func diff(h, f any, path string, excused func(string) bool, out *[]string) {
 	if hIsMap && fIsMap && isValue(hm) && isValue(fm) {
 		hb, _ := json.Marshal(hm)
 		fb, _ := json.Marshal(fm)
-		if !bytes.Equal(hb, fb) && known(fm) {
+		if !bytes.Equal(hb, fb) && known(fm) && !tableNotRead(path) {
 			*out = append(*out, fmt.Sprintf("%s: %s became %s", path, hb, fb))
 		}
 		return
@@ -321,6 +321,20 @@ func diff(h, f any, path string, excused func(string) bool, out *[]string) {
 			*out = append(*out, fmt.Sprintf("%s: %s became %s", path, hb, fb))
 		}
 	}
+}
+
+// notRead holds, for the run being compared, whether the volume and node
+// tables are marked not read: the report then says in bold that the table
+// is empty or partial, so its rows prove nothing either way.
+var notRead = map[string]bool{}
+
+func tableNotRead(path string) bool {
+	for _, t := range []string{"volumes", "nodes"} {
+		if strings.HasPrefix(path, "/"+t+"[") && notRead[t] {
+			return true
+		}
+	}
+	return false
 }
 
 // excuser allows a structural change under a dataset that records a
@@ -376,6 +390,7 @@ func TestFaultInjection(t *testing.T) {
 				continue
 			}
 			ftree := tree(s)
+			notRead["volumes"], notRead["nodes"] = s.VolumesNotRead, s.NodesNotRead
 			var bad []string
 			if strings.HasPrefix(ft.name, "delete ") && validAbsent[routeOf(call.Args)+" "+strings.TrimPrefix(ft.name, "delete ")] != "" {
 				continue

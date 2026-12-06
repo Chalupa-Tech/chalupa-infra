@@ -66,3 +66,11 @@ customProperties:
     value: operational
   - property: measure
     value: { kind: nats-stream, target: SCHWAB_TOKENS }
+  - property: claims # each checked against the collection; values from the declarations cited in transport and policy
+    value:
+      - { measure: stream.subjects.subjects, equals: ["schwab.token.>"] }
+      - { measure: stream.config.retention, equals: workqueue }
+      - { measure: stream.config.maxAge, equals: 6h }
+      - { measure: stream.config.replicas, equals: 3 }
+      - { measure: consumer.kind, subject: go-notify, equals: durable }
+      - { measure: consumer.filters, subject: go-notify, equals: ["schwab.token.>"] }

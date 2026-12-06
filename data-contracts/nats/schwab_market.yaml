@@ -82,3 +82,16 @@ customProperties:
     value: personal financial # the stream also carries public market data; account, orders and transactions set the level
   - property: measure
     value: { kind: nats-stream, target: SCHWAB_MARKET }
+  - property: claims # each checked against the collection; values from the declarations cited in transport and policy
+    value:
+      - { measure: stream.subjects.subjects, equals: ["market.>"] }
+      - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.maxAge, equals: 48h }
+      - { measure: stream.config.discard, equals: old }
+      - { measure: stream.config.replicas, equals: 3 }
+      - { measure: consumer.kind, subject: market-store, equals: durable }
+      - { measure: consumer.filters, subject: market-store, equals: ["market.history.>", "market.quote.>", "market.orders", "market.transactions", "market.movers.>"] }
+      - { measure: consumer.kind, subject: market-store-options, equals: durable }
+      - { measure: consumer.filters, subject: market-store-options, equals: ["market.options.>"] }
+      - { measure: consumer.kind, subject: market-store-account, equals: durable }
+      - { measure: consumer.filters, subject: market-store-account, equals: ["market.account", "market.orders"] }

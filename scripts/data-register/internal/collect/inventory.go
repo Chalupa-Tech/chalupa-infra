@@ -591,6 +591,9 @@ func (c *Collector) readVolumes() {
 		return out
 	}
 	now, d7, d30 := used(""), used(" offset 7d"), used(" offset 30d")
+	// No volume at all 30 days back is the metrics store's retention, not a
+	// failed read: the column does not apply.
+	noHistory30 := d30 != nil && len(d30) == 0
 	get := func(m map[string]value.Value, k string, absent value.Reason) value.Value {
 		if m == nil {
 			return value.Unread(value.Bytes, value.ReadFailed)
@@ -631,6 +634,9 @@ func (c *Collector) readVolumes() {
 		} else {
 			v.Growth7d = value.Minus(value.Bytes, v.Used, get(d7, k, value.NoSample))
 			v.Growth30d = value.Minus(value.Bytes, v.Used, get(d30, k, value.NoSample))
+			if noHistory30 {
+				v.Growth30d = value.NA(value.Bytes, value.NoSample)
+			}
 		}
 		v.DaysToFull = value.NA(value.Days, value.NoGrowth)
 		switch {
@@ -704,6 +710,20 @@ func (c *Collector) readNodes() {
 		}
 		return value.Unread(value.Bytes, value.NoSample)
 	}
+	// Which nodes Longhorn manages is an object list, not an inference from
+	// which nodes a metric happens to have.
+	var lhNodes map[string]bool
+	if ln, p := c.src.Kube("kube:longhorn-nodes", "longhorn-system", "nodes.longhorn.io", ""); p == nil {
+		lhNodes = map[string]bool{}
+		for _, x := range ln.Items("items") {
+			if n, ok := x.Str("metadata.name"); ok {
+				lhNodes[n] = true
+			}
+		}
+		if !ln.OK() {
+			lhNodes = nil
+		}
+	}
 	for _, n := range nodes.Items("items") {
 		name, _ := n.Str("metadata.name")
 		nd := snapshot.Node{Name: c.names.N(value.NNode, name, ""), Ready: value.UnreadWord("node.ready", value.Missing)}
@@ -730,7 +750,14 @@ func (c *Collector) readNodes() {
 			}
 		}
 		nd.RootSize, nd.RootAvail = pick(size, ip), pick(avail, ip)
-		nd.LonghornCap, nd.LonghornUsage = pick(lcap, name), pick(luse, name)
+		switch {
+		case lhNodes == nil:
+			nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, value.ReadFailed), value.Unread(value.Bytes, value.ReadFailed)
+		case !lhNodes[name]:
+			nd.LonghornCap, nd.LonghornUsage = value.NA(value.Bytes, ""), value.NA(value.Bytes, "") // not a Longhorn node
+		default:
+			nd.LonghornCap, nd.LonghornUsage = pick(lcap, name), pick(luse, name)
+		}
 		c.s.Nodes = append(c.s.Nodes, nd)
 	}
 	sort.Slice(c.s.Nodes, func(i, j int) bool { return c.s.Nodes[i].Name.Text < c.s.Nodes[j].Name.Text })

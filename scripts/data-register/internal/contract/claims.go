@@ -2,13 +2,17 @@ package contract
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
 // Claim is one checkable statement a contract makes: that what the
-// collector measures as Measure (a fact key and slot, "stream.config.maxAge",
-// or a dataset column, "dataset.rows") equals Equals. Subject picks one fact
+// collector measures as Measure (a fact key and slot, "stream.config.maxAge")
+// equals Equals. Subject picks one fact
 // when the fact is about one of several things (a consumer, a volume).
 type Claim struct {
 	Measure string
@@ -67,7 +71,7 @@ func (c *Contract) Claims() (out []Claim, problems []string) {
 			}
 		}
 		if cl.Measure == "" || !strings.Contains(cl.Measure, ".") {
-			problems = append(problems, fmt.Sprintf("claims[%d].measure must be fact-key.slot or dataset.column", i))
+			problems = append(problems, fmt.Sprintf("claims[%d].measure must be fact-key.slot", i))
 		}
 		if cl.Equals == nil {
 			problems = append(problems, fmt.Sprintf("claims[%d] has no equals", i))
@@ -108,4 +112,154 @@ func (c *Contract) StreamNames() (subjects, consumers map[string]bool) {
 		}
 	}
 	return subjects, consumers
+}
+
+// validateClaims checks every claim against the phrase table: its measure
+// names a fact key and one of its slots, its subject is given exactly when
+// the fact has a subject slot, and its equals is a value of the slot's kind
+// in the grammar Seconds and the word sets define.
+func validateClaims(c *Contract) []string {
+	cls, probs := c.Claims()
+	for i, cl := range cls {
+		ph, ok := value.Phrases[value.Key(cl.Key())]
+		if !ok {
+			probs = append(probs, fmt.Sprintf("claims[%d].measure %q: no fact %q", i, cl.Measure, cl.Key()))
+			continue
+		}
+		var slot *value.Slot
+		for j := range ph.Slots {
+			if ph.Slots[j].Name == cl.Slot() {
+				slot = &ph.Slots[j]
+			}
+		}
+		if slot == nil {
+			probs = append(probs, fmt.Sprintf("claims[%d].measure %q: fact %s has no slot %q", i, cl.Measure, cl.Key(), cl.Slot()))
+			continue
+		}
+		if ph.Subject != "" && cl.Subject == "" {
+			probs = append(probs, fmt.Sprintf("claims[%d]: fact %s is about one %s: give a subject", i, cl.Key(), ph.Subject))
+		}
+		if ph.Subject == "" && cl.Subject != "" {
+			probs = append(probs, fmt.Sprintf("claims[%d]: fact %s has no subject", i, cl.Key()))
+		}
+		if why := EqualsFits(*slot, cl.Equals); why != "" {
+			probs = append(probs, fmt.Sprintf("claims[%d].equals: %s", i, why))
+		}
+	}
+	sort.Strings(probs)
+	return probs
+}
+
+// EqualsFits says why a claim's equals is not a value of the slot's kind,
+// or "" when it is.
+func EqualsFits(s value.Slot, eq any) string {
+	switch s.Kind {
+	case value.Count, value.Bytes, value.PerDay, value.BytesDay, value.Days, value.Fraction:
+		switch x := eq.(type) {
+		case int, int64, float64:
+			return ""
+		case string:
+			if s.Kind == value.Bytes {
+				if _, ok := ParseBytes(x); ok {
+					return ""
+				}
+			}
+		}
+		return fmt.Sprintf("%v is not a number", eq)
+	case value.Seconds:
+		if x, ok := eq.(string); ok {
+			if _, _, ok := Seconds(x); ok {
+				return ""
+			}
+		}
+		return fmt.Sprintf("%v is not a duration such as \"168h\", \"7 days\" or \"unlimited\"", eq)
+	case value.Word:
+		if x, ok := eq.(string); ok && value.InSet(s.Set, x) {
+			return ""
+		}
+		return fmt.Sprintf("%v is not a word of %s", eq, s.Set)
+	case value.Name:
+		if _, ok := eq.(string); ok {
+			return ""
+		}
+		return fmt.Sprintf("%v is not a name", eq)
+	case value.Flag:
+		if _, ok := eq.(bool); ok {
+			return ""
+		}
+		return fmt.Sprintf("%v is not true or false", eq)
+	case value.List:
+		if l, ok := eq.([]any); ok {
+			for _, x := range l {
+				if _, isStr := x.(string); !isStr {
+					return fmt.Sprintf("%v is not a string", x)
+				}
+			}
+			return ""
+		}
+		return fmt.Sprintf("%v is not a list", eq)
+	}
+	return "a " + string(s.Kind) + " cannot be claimed: it changes with every collection"
+}
+
+// durationUnits are the units a contract may write a duration in. A year
+// is 365.25 days and a month 30, the lengths PostgreSQL's extract(epoch)
+// gives them, so a contract's "1 y" equals a live "1 year" interval.
+var durationUnits = map[string]float64{
+	"s": 1, "sec": 1, "second": 1, "seconds": 1,
+	"min": 60, "minute": 60, "minutes": 60,
+	"h": 3600, "hour": 3600, "hours": 3600,
+	"d": 86400, "day": 86400, "days": 86400,
+	"w": 604800, "week": 604800, "weeks": 604800,
+	"mon": 2592000, "month": 2592000, "months": 2592000,
+	"y": 31557600, "year": 31557600, "years": 31557600,
+}
+
+var reDuration = regexp.MustCompile(`^(\d+(?:\.\d+)?) ?([a-z]+)$`)
+
+// Seconds reads a duration in our contracts' grammar: one number and one
+// unit ("168h", "7 days", "0.25 d"), or "unlimited". It is the grammar of
+// our own files; a duration read from a source arrives in seconds.
+func Seconds(s string) (sec float64, unlimited bool, ok bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "unlimited" {
+		return 0, true, true
+	}
+	m := reDuration.FindStringSubmatch(s)
+	if m == nil {
+		return 0, false, false
+	}
+	u, known := durationUnits[m[2]]
+	n, err := strconv.ParseFloat(m[1], 64)
+	if !known || err != nil {
+		return 0, false, false
+	}
+	return n * u, false, true
+}
+
+// RetentionSeconds is the slaProperties retention in seconds; ok is false
+// when the contract states none or states it outside the grammar.
+func (c *Contract) RetentionSeconds() (sec float64, unlimited bool, ok bool) {
+	r := strings.TrimSpace(c.Retention())
+	if r == "" || IsUnknown(r) {
+		return 0, false, false
+	}
+	return Seconds(r)
+}
+
+var reBytes = regexp.MustCompile(`^(\d+)(Ki|Mi|Gi|Ti|K|M|G|T)?$`)
+
+// ParseBytes reads a byte count in a contract: an integer with an optional
+// Kubernetes-style suffix ("512Mi").
+func ParseBytes(s string) (float64, bool) {
+	m := reBytes.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0, false
+	}
+	mult := map[string]float64{"": 1, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40}[m[2]]
+	return n * mult, true
 }

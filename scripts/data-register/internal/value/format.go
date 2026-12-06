@@ -64,7 +64,12 @@ func bare(v Value) string {
 			return "yes"
 		}
 		return "no"
-	case Time, Word, Name:
+	case Word:
+		if w, ok := display[v.Set][v.Text]; ok {
+			return w
+		}
+		return v.Text
+	case Time, Name:
 		return v.Text
 	case List:
 		parts := make([]string, 0, len(v.Items))
@@ -77,6 +82,12 @@ func bare(v Value) string {
 		return strings.Join(parts, ", ")
 	}
 	return "(unrecognised)"
+}
+
+// display is how a word whose identifier is not English reads.
+var display = map[string]map[string]string{
+	"limit": {"stream-max-bytes": "stream max_bytes", "volume-capacity": "volume capacity", "volume-nominal": "nominal volume capacity",
+		"store-disk-cap": "store disk cap", "database-volume": "database volume"},
 }
 
 var reasonWords = map[Reason]string{

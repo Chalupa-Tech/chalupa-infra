@@ -7,15 +7,20 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/collect"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/inventory"
-	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/measure"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/report"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
 const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors] collect|report|check
@@ -45,7 +50,7 @@ func main() {
 	var err error
 	switch flag.Arg(0) {
 	case "collect":
-		err = collect(r, allowErrors)
+		err = runCollect(r, allowErrors)
 	case "report":
 		err = writeReport(r)
 	case "check":
@@ -86,18 +91,18 @@ func paths(root string) (dir, measured, rep string) {
 	return dir, filepath.Join(dir, "measured.json"), filepath.Join(dir, "REPORT.md")
 }
 
-func collect(root string, allow bool) error {
+func runCollect(root string, allow bool) error {
 	dir, mpath, _ := paths(root)
 	cs, err := contract.LoadAll(dir)
 	if err != nil {
 		return err
 	}
-	c := &measure.Collector{R: measure.Kubectl{Log: os.Stderr}, Cfg: measure.DefaultConfig, Contracts: cs, Log: os.Stderr}
+	c := &collect.Collector{R: source.Kubectl{Log: os.Stderr}, Cfg: collect.DefaultConfig, Contracts: cs, Now: time.Now, Log: os.Stderr}
 	m, err := c.Collect()
 	if err != nil {
 		return err
 	}
-	old, err := loadMeasured(mpath)
+	old, err := priorNames(mpath)
 	if err != nil {
 		return err
 	}
@@ -123,7 +128,7 @@ func collect(root string, allow bool) error {
 	if err := os.WriteFile(mpath, append(b, '\n'), 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "wrote %s (%d datasets, %d warnings)\n", mpath, len(m.Datasets), len(m.Warnings))
+	fmt.Fprintf(os.Stderr, "wrote %s (%d datasets, %d warnings, %d kubectl calls)\n", mpath, len(m.Datasets), len(m.Warnings), len(c.Calls()))
 	return nil
 }
 
@@ -134,20 +139,60 @@ func (n *names) Set(v string) error { *n = append(*n, v); return nil }
 
 var retire names
 
-// sqlKinds are the measure kinds of database contracts.
-var sqlKinds = map[string]bool{"table": true, "hypertable": true, "view": true, "cagg": true}
-
 var allowErrors bool
+
+// prior is the stream and relation names of the last snapshot.
+type prior struct{ streams, relations []string }
+
+// priorNames reads the names in the last measured.json, in this collector's
+// shape or phase 1's (a name was a plain string then), for the vanished
+// check alone: they are compared, never written.
+func priorNames(path string) (prior, error) {
+	var p prior
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return p, nil
+	}
+	if err != nil {
+		return p, err
+	}
+	var raw struct {
+		Streams   []struct{ Name json.RawMessage } `json:"streams"`
+		Relations []struct{ Name json.RawMessage } `json:"relations"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return p, fmt.Errorf("%s: %w", path, err)
+	}
+	name := func(r json.RawMessage) string {
+		var s string
+		if json.Unmarshal(r, &s) == nil {
+			return s
+		}
+		var v value.Value
+		if json.Unmarshal(r, &v) == nil && v.State == value.Measured {
+			return v.Text
+		}
+		return "" // withheld or unreadable: names nothing
+	}
+	for _, s := range raw.Streams {
+		if n := name(s.Name); n != "" {
+			p.streams = append(p.streams, n)
+		}
+	}
+	for _, r := range raw.Relations {
+		if n := name(r.Name); n != "" {
+			p.relations = append(p.relations, n)
+		}
+	}
+	return p, nil
+}
 
 // unknownRetired is an error for a -retire name that is neither a stream nor
 // a relation in the previous snapshot: it would retire nothing.
-func unknownRetired(old *measure.Measured, retired []string) error {
+func unknownRetired(old prior, retired []string) error {
 	known := map[string]bool{}
-	for _, s := range old.Streams {
-		known[s.Name] = true
-	}
-	for _, r := range old.Relations {
-		known[r.Name] = true
+	for _, s := range append(append([]string{}, old.streams...), old.relations...) {
+		known[s] = true
 	}
 	var bad []string
 	for _, r := range retired {
@@ -161,8 +206,8 @@ func unknownRetired(old *measure.Measured, retired []string) error {
 	return nil
 }
 
-// measuredProblems lists every dataset error and every run warning.
-func measuredProblems(m *measure.Measured) []string {
+// measuredProblems lists every dataset problem and every run warning.
+func measuredProblems(m *snapshot.Snapshot) []string {
 	var out []string
 	ids := make([]string, 0, len(m.Datasets))
 	for id := range m.Datasets {
@@ -171,64 +216,72 @@ func measuredProblems(m *measure.Measured) []string {
 	sort.Strings(ids)
 	for _, id := range ids {
 		if d := m.Datasets[id]; d != nil {
-			for _, e := range d.Errors {
-				out = append(out, "dataset "+id+": "+e)
+			for _, p := range d.Problems {
+				out = append(out, "dataset "+id+": "+p.Words())
 			}
 		}
 	}
 	for _, w := range m.Warnings {
-		out = append(out, "warning: "+w)
+		out = append(out, "warning: "+w.Words())
 	}
 	return out
 }
 
 // vanished lists streams and relations the previous snapshot had that the
 // new one lacks and were not retired, so a partial read cannot quietly
-// drop a dataset still awaiting a contract.
-func vanished(old, cur *measure.Measured, retired []string) []string {
+// drop a dataset still awaiting a contract. A name the new snapshot
+// withholds (no contract declares it) is not vanished: it is still there.
+func vanished(old prior, cur *snapshot.Snapshot, retired []string) []string {
 	ok := map[string]bool{}
 	for _, r := range retired {
 		ok[r] = true
 	}
+	withheld := 0
 	for _, s := range cur.Streams {
-		ok[s.Name] = true
-	}
-	for _, r := range cur.Relations {
-		ok[r.Name] = true
-	}
-	var out []string
-	for _, s := range old.Streams {
-		// A placeholder stands for a value that was not written: it names nothing to retire.
-		if !ok[s.Name] && !strings.HasPrefix(s.Name, "(") {
-			out = append(out, "stream "+s.Name)
+		ok[s.Name.Text] = true
+		if s.Name.State == value.Withheld {
+			withheld++
 		}
 	}
-	for _, r := range old.Relations {
-		if !ok[r.Name] && !strings.HasPrefix(r.Name, "(") {
-			out = append(out, "relation "+r.Name)
+	for _, r := range cur.Relations {
+		ok[r.Name.Text] = true
+	}
+	var out []string
+	for _, s := range old.streams {
+		if !ok[s] {
+			if withheld > 0 {
+				withheld-- // possibly this one, under a name no contract declares now
+				continue
+			}
+			out = append(out, "stream "+s)
+		}
+	}
+	for _, r := range old.relations {
+		if !ok[r] {
+			out = append(out, "relation "+r)
 		}
 	}
 	return out
 }
 
-func loadMeasured(path string) (*measure.Measured, error) {
+func loadSnapshot(path string) (*snapshot.Snapshot, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return &measure.Measured{}, nil
+		return &snapshot.Snapshot{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var m measure.Measured
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	var s snapshot.Snapshot
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, fmt.Errorf("%s is not a snapshot of this collector (%v): run collect", path, err)
 	}
-	return &m, nil
+	return &s, nil
 }
 
 type state struct {
 	contracts []*contract.Contract
-	measured  *measure.Measured
+	measured  *snapshot.Snapshot
 	problems  []string
 	uncovered []string
 	declared  []report.Declared
@@ -242,12 +295,13 @@ func build(root string) (*state, error) {
 		s.problems = append(s.problems, err.Error())
 	}
 	s.contracts = cs
-	if s.measured, err = loadMeasured(mpath); err != nil {
-		return nil, err
+	if s.measured, err = loadSnapshot(mpath); err != nil {
+		s.problems = append(s.problems, err.Error())
+		s.measured = &snapshot.Snapshot{}
 	}
 	// A hand-edited or old snapshot is sealed before anything reads it, so
 	// nothing that failed the checks reaches the report.
-	if n := measure.Seal(s.measured, measure.AllowedFrom(cs)); n > 0 {
+	if n := snapshot.Seal(s.measured, collect.Declared(cs), io.Discard); n > 0 {
 		s.problems = append(s.problems, fmt.Sprintf("data-contracts/measured.json holds %d values that failed the checks: run collect", n))
 	}
 	// Service-created tables and every stream are known only from the
@@ -260,6 +314,20 @@ func build(root string) (*state, error) {
 			s.problems = append(s.problems, "data-contracts/measured.json: "+p+": run collect")
 		}
 	}
+	cat, err := inventory.LoadCatalog(root)
+	if err != nil {
+		return nil, err
+	}
+	catKind := map[string]string{}
+	for _, r := range cat.Relations {
+		catKind[r.Name] = r.Kind
+	}
+	liveKind := map[string]string{}
+	for _, r := range s.measured.Relations {
+		if r.Name.State == value.Measured && r.Kind.Known() {
+			liveKind[r.Name.Text] = r.Kind.Text
+		}
+	}
 	ids := map[string]string{}
 	covered := map[string]bool{}
 	streams := map[string]bool{}
@@ -268,10 +336,11 @@ func build(root string) (*state, error) {
 		for _, p := range contract.Validate(c) {
 			s.problems = append(s.problems, r+": "+p)
 		}
+		ms := c.Measure()
 		if d, ok := s.measured.Datasets[c.ID]; !ok || d == nil {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s has no entry in measured.json: run collect", r, c.ID))
-		} else if d.Selector != c.Measure().Selector() {
-			s.problems = append(s.problems, fmt.Sprintf("%s: measured for %q, contract now says %q: run collect", r, d.Selector, c.Measure().Selector()))
+		} else if d.Selector != ms.Selector() {
+			s.problems = append(s.problems, fmt.Sprintf("%s: measured for %q, contract now says %q: run collect", r, d.Selector, ms.Selector()))
 		}
 		if prev, ok := ids[c.ID]; ok {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s also used by %s", r, c.ID, prev))
@@ -279,27 +348,34 @@ func build(root string) (*state, error) {
 		ids[c.ID] = r
 		// Only a database contract covers a relation: another contract's
 		// physical names (a metric prefix, a volume) name something else.
-		if sqlKinds[c.Measure().Kind] {
+		if collect.SQLKinds[ms.Kind] {
 			for _, x := range c.Relations() {
 				covered[x] = true
 			}
+			// Acceptance case 6: the measure kind is the kind the catalog
+			// and the live database give the target.
+			for from, kinds := range map[string]map[string]string{inventory.CatalogFile: catKind, "the live database": liveKind} {
+				if k, ok := kinds[ms.Target]; ok && k != ms.Kind {
+					s.problems = append(s.problems, fmt.Sprintf("%s: measure kind %s, but %s has %s a %s", r, ms.Kind, from, ms.Target, k))
+				}
+			}
 		}
-		if m := c.Measure(); m.Kind == "nats-stream" {
-			streams[m.Target] = true
+		if ms.Kind == "nats-stream" {
+			streams[ms.Target] = true
 		}
 	}
+	sort.Strings(s.problems)
 
 	need := map[string]string{}
-	cat, err := inventory.LoadCatalog(root)
-	if err != nil {
-		return nil, err
-	}
 	for _, r := range cat.Relations {
 		need[r.Name] = "the chart creates it: " + inventory.CatalogFile
 	}
 	for _, x := range s.measured.Relations {
-		if _, ok := need[x.Name]; !ok {
-			need[x.Name] = "live " + x.Kind + " in measured.json"
+		if x.Name.State != value.Measured {
+			continue
+		}
+		if _, ok := need[x.Name.Text]; !ok {
+			need[x.Name.Text] = "live " + value.Format(x.Kind) + " in measured.json"
 		}
 	}
 	for n, why := range need {
@@ -315,9 +391,14 @@ func build(root string) (*state, error) {
 	for n, f := range alertStreams {
 		needS[n] = "named in " + f
 	}
+	withheld := 0
 	for _, x := range s.measured.Streams {
-		if _, ok := needS[x.Name]; !ok {
-			needS[x.Name] = "live in measured.json"
+		if x.Name.State != value.Measured {
+			withheld++ // a live stream no contract declares: its name is not written
+			continue
+		}
+		if _, ok := needS[x.Name.Text]; !ok {
+			needS[x.Name.Text] = "live in measured.json"
 		}
 	}
 	for n, why := range needS {
@@ -325,16 +406,23 @@ func build(root string) (*state, error) {
 			s.uncovered = append(s.uncovered, fmt.Sprintf("stream %s (%s)", n, why))
 		}
 	}
+	if withheld > 0 {
+		s.uncovered = append(s.uncovered, fmt.Sprintf("%d live streams no contract declares (names withheld; the collect log has them)", withheld))
+	}
 	sort.Strings(s.uncovered)
 
 	for _, p := range cat.ScheduledPolicies() {
-		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Interval: p.Interval, File: inventory.CatalogFile})
+		sec := value.Unread(value.Seconds, value.NotExposed)
+		if p.Seconds != nil {
+			sec = value.Of(value.Seconds, float64(*p.Seconds))
+		}
+		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Seconds: sec, File: inventory.CatalogFile})
 	}
 	return s, nil
 }
 
 func (s *state) render() string {
-	return report.Render(report.Input{Contracts: s.contracts, Measured: s.measured, Declared: s.declared, Uncovered: s.uncovered})
+	return report.Render(report.Input{Contracts: s.contracts, Snapshot: s.measured, Declared: s.declared, Uncovered: s.uncovered})
 }
 
 func writeReport(root string) error {
