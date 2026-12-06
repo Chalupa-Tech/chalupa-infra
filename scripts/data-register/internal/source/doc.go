@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"math"
+	"math/big"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +27,28 @@ type Doc struct {
 	v    any
 	path string
 	s    *sink
+	// prov marks a document read from a copy that is not the source of
+	// truth (a NATS follower): every value made from it is provisional, not
+	// only the ones a recipe remembers to mark (brief P6, e2#24, e4#36).
+	prov bool
+}
+
+// Provisional marks d and everything read through it as from a follower.
+func (d *Doc) Provisional() *Doc {
+	if d == nil {
+		return nil
+	}
+	c := *d
+	c.prov = true
+	return &c
+}
+
+// state gives a value made from d d's provenance.
+func (d *Doc) state(v value.Value) value.Value {
+	if d != nil && d.prov {
+		return value.As(v, value.Provisional, value.Follower)
+	}
+	return v
 }
 
 type sink struct {
@@ -187,15 +211,23 @@ func (d *Doc) req(path string) (any, string, bool) {
 	return v, full, ok
 }
 
+// opt reads an optional field. ok is false when it is absent or null;
+// bad is true when something on the way is not an object, which is a
+// problem: an optional accessor then answers "not read", never "absent".
 func (d *Doc) opt(path string) (any, string, bool) {
+	v, full, ok, _ := d.optBad(path)
+	return v, full, ok
+}
+
+func (d *Doc) optBad(path string) (any, string, bool, bool) {
 	v, full, ok, bad := d.lookup(path, false)
 	if bad {
 		d.fail(full, "not an object on the way")
 	}
-	return v, full, ok
+	return v, full, ok, bad
 }
 
-func (d *Doc) child(v any, path string) *Doc { return &Doc{v: v, path: path, s: d.s} }
+func (d *Doc) child(v any, path string) *Doc { return &Doc{v: v, path: path, s: d.s, prov: d.prov} }
 
 // Has reports a present, non-null field without requiring it.
 func (d *Doc) Has(path string) bool { _, _, ok := d.opt(path); return ok }
@@ -224,7 +256,7 @@ func (d *Doc) Items(path string) []*Doc {
 
 // OptItems is the array at path, empty when absent.
 func (d *Doc) OptItems(path string) []*Doc {
-	v, full, ok := d.opt(path)
+	v, full, ok, _ := d.optBad(path)
 	if !ok {
 		return nil
 	}
@@ -270,9 +302,9 @@ func (d *Doc) Str(path string) (string, bool) {
 // OptStr is the string at path; absent is "" and ok. A present non-string
 // is a problem and not ok.
 func (d *Doc) OptStr(path string) (string, bool) {
-	v, full, ok := d.opt(path)
+	v, full, ok, bad := d.optBad(path)
 	if !ok {
-		return "", true
+		return "", !bad
 	}
 	s, isStr := v.(string)
 	if !isStr {
@@ -284,7 +316,7 @@ func (d *Doc) OptStr(path string) (string, bool) {
 
 // StrMap is an object of strings at path; absent is empty.
 func (d *Doc) StrMap(path string) (map[string]string, bool) {
-	v, full, ok := d.opt(path)
+	v, full, ok, bad := d.optBad(path)
 	// The map's entries are data, not fields: removing one is another
 	// valid answer, which the fault test must not treat as a fault.
 	if _, seen := d.s.access[full+".*"]; !seen {
@@ -292,7 +324,7 @@ func (d *Doc) StrMap(path string) (map[string]string, bool) {
 	}
 	out := map[string]string{}
 	if !ok {
-		return out, true
+		return out, !bad
 	}
 	m, isMap := v.(map[string]any)
 	if !isMap {
@@ -326,9 +358,9 @@ func (d *Doc) Bool(path string) (bool, bool) {
 
 // OptBool is the boolean at path; absent is false.
 func (d *Doc) OptBool(path string) (bool, bool) {
-	v, full, ok := d.opt(path)
+	v, full, ok, bad := d.optBad(path)
 	if !ok {
-		return false, true
+		return false, !bad
 	}
 	b, isB := v.(bool)
 	if !isB {
@@ -364,30 +396,40 @@ func (d *Doc) Float(path string) (float64, bool) {
 	return f, true
 }
 
-// Int is the whole number at path (required).
+// Int is the whole number at path (required), read from the number's own
+// text: never through a float, which rounds above 2^53 (finding e2#65).
 func (d *Doc) Int(path string) (int64, bool) {
-	f, ok := d.Float(path)
+	v, full, ok := d.req(path)
 	if !ok {
 		return 0, false
 	}
-	if f != math.Trunc(f) || math.Abs(f) > 1<<53 {
-		d.fail(join(d.path, path), "not a whole number")
+	n, isNum := v.(json.Number)
+	if !isNum {
+		d.fail(full, "not a number")
 		return 0, false
 	}
-	return int64(f), true
+	i, err := strconv.ParseInt(string(n), 10, 64)
+	if err != nil {
+		d.fail(full, "not a whole number in range")
+		return 0, false
+	}
+	return i, true
 }
 
 // OptInt is the whole number at path; absent is def.
 func (d *Doc) OptInt(path string, def int64) (int64, bool) {
-	if !d.Has(path) {
-		return def, true
+	_, _, ok, bad := d.optBad(path)
+	if !ok {
+		return def, !bad
 	}
 	return d.Int(path)
 }
 
 // Num is the number at path as a measured value of kind k; a negative
 // count or size is malformed.
-func (d *Doc) Num(path string, k value.Kind) value.Value {
+func (d *Doc) Num(path string, k value.Kind) value.Value { return d.state(d.num0(path, k)) }
+
+func (d *Doc) num0(path string, k value.Kind) value.Value {
 	f, ok := d.Float(path)
 	if !ok {
 		return value.Unread(k, value.Missing)
@@ -407,7 +449,15 @@ func (d *Doc) Num(path string, k value.Kind) value.Value {
 
 // OptNum is Num with absence meaning the value given.
 func (d *Doc) OptNum(path string, k value.Kind, absent value.Value) value.Value {
-	if !d.Has(path) {
+	return d.state(d.optNum0(path, k, absent))
+}
+
+func (d *Doc) optNum0(path string, k value.Kind, absent value.Value) value.Value {
+	_, _, ok, bad := d.optBad(path)
+	if bad {
+		return value.Unread(k, value.Missing)
+	}
+	if !ok {
 		return absent
 	}
 	return d.Num(path, k)
@@ -415,7 +465,9 @@ func (d *Doc) OptNum(path string, k value.Kind, absent value.Value) value.Value 
 
 // Time is the RFC 3339 time at path (required). The zero time some APIs
 // write for "none" is not applicable, not a moment.
-func (d *Doc) Time(path string) value.Value {
+func (d *Doc) Time(path string) value.Value { return d.state(d.time0(path)) }
+
+func (d *Doc) time0(path string) value.Value {
 	s, ok := d.Str(path)
 	if !ok {
 		return value.Unread(value.Time, value.Missing)
@@ -424,7 +476,9 @@ func (d *Doc) Time(path string) value.Value {
 }
 
 // OptTime is the time at path; absent or empty is "never" (not applicable).
-func (d *Doc) OptTime(path string) value.Value {
+func (d *Doc) OptTime(path string) value.Value { return d.state(d.optTime0(path)) }
+
+func (d *Doc) optTime0(path string) value.Value {
 	s, ok := d.OptStr(path)
 	if !ok {
 		return value.Unread(value.Time, value.Missing)
@@ -446,7 +500,9 @@ func (d *Doc) timeOf(path, s string) value.Value {
 
 // Word is the string at path as a word of set (required); a string outside
 // the set is withheld, not a problem: the response is well formed.
-func (d *Doc) Word(path, set string) value.Value {
+func (d *Doc) Word(path, set string) value.Value { return d.state(d.word0(path, set)) }
+
+func (d *Doc) word0(path, set string) value.Value {
 	s, ok := d.Str(path)
 	if !ok {
 		return value.UnreadWord(set, value.Missing)
@@ -456,6 +512,10 @@ func (d *Doc) Word(path, set string) value.Value {
 
 // OptWord is Word with absence meaning the word given.
 func (d *Doc) OptWord(path, set, absent string) value.Value {
+	return d.state(d.optWord0(path, set, absent))
+}
+
+func (d *Doc) optWord0(path, set, absent string) value.Value {
 	s, ok := d.OptStr(path)
 	if !ok {
 		return value.UnreadWord(set, value.Missing)
@@ -468,6 +528,10 @@ func (d *Doc) OptWord(path, set, absent string) value.Value {
 
 // Name is the string at path as a checked name (required).
 func (d *Doc) Name(n value.Names, k value.NameKind, path, scope string) value.Value {
+	return d.state(d.name0(n, k, path, scope))
+}
+
+func (d *Doc) name0(n value.Names, k value.NameKind, path, scope string) value.Value {
 	s, ok := d.Str(path)
 	if !ok {
 		return value.UnreadName(k, value.Missing)
@@ -477,6 +541,10 @@ func (d *Doc) Name(n value.Names, k value.NameKind, path, scope string) value.Va
 
 // SelfName is the document itself (an array element) as a checked name.
 func (d *Doc) SelfName(n value.Names, k value.NameKind, scope string) value.Value {
+	return d.state(d.selfName0(n, k, scope))
+}
+
+func (d *Doc) selfName0(n value.Names, k value.NameKind, scope string) value.Value {
 	s, ok := d.strSelf()
 	if !ok {
 		return value.UnreadName(k, value.Missing)
@@ -500,7 +568,9 @@ func (d *Doc) SelfWord(set string) (string, bool) {
 func (d *Doc) Fail(path, what string) { d.fail(join(d.path, path), what) }
 
 // Quantity is a Kubernetes quantity string at path as bytes (required).
-func (d *Doc) Quantity(path string) value.Value {
+func (d *Doc) Quantity(path string) value.Value { return d.state(d.quantity0(path)) }
+
+func (d *Doc) quantity0(path string) value.Value {
 	s, ok := d.Str(path)
 	if !ok {
 		return value.Unread(value.Bytes, value.Missing)
@@ -513,27 +583,81 @@ func (d *Doc) Quantity(path string) value.Value {
 	return value.Of(value.Bytes, float64(n))
 }
 
-// ParseQuantity parses a Kubernetes quantity: a plain or decimal number with
-// an optional k, M, G, T, P, E or Ki, Mi, Gi, Ti, Pi, Ei suffix.
+// ParseQuantity parses a Kubernetes quantity in the full grammar of
+// k8s.io/apimachinery's resource.Quantity (brief source K8):
+//
+//	<quantity>        ::= <signedNumber><suffix>
+//	<number>          ::= <digits> | <digits>.<digits> | <digits>. | .<digits>
+//	<suffix>          ::= <binarySI> | <decimalExponent> | <decimalSI>
+//	<binarySI>        ::= Ki | Mi | Gi | Ti | Pi | Ei
+//	<decimalSI>       ::= n | u | m | "" | k | M | G | T | P | E
+//	<decimalExponent> ::= "e" <signedNumber> | "E" <signedNumber>
+//
+// in exact arithmetic, and returns it as whole bytes rounded up, as
+// Quantity.Value does. A negative quantity or one beyond int64 is not a size.
 func ParseQuantity(s string) (int64, bool) {
-	s = strings.TrimSpace(s)
-	mult := map[string]float64{
-		"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "Pi": 1 << 50, "Ei": 1 << 60,
-		"k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18,
+	r, ok := quantity(s)
+	if !ok || r.Sign() < 0 {
+		return 0, false
 	}
-	num, m := s, 1.0
-	for _, suf := range []string{"Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "k", "M", "G", "T", "P", "E"} {
-		if strings.HasSuffix(s, suf) {
-			num, m = strings.TrimSuffix(s, suf), mult[suf]
-			break
+	// round up to a whole number
+	q, m := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
+	if m.Sign() != 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	if !q.IsInt64() {
+		return 0, false
+	}
+	return q.Int64(), true
+}
+
+var (
+	reQuantity = regexp.MustCompile(`^([+-]?)([0-9]*)(?:\.([0-9]*))?(Ki|Mi|Gi|Ti|Pi|Ei|[eE][+-]?[0-9]+|[numkMGTPE]?)$`)
+	binarySI   = map[string]int64{"Ki": 10, "Mi": 20, "Gi": 30, "Ti": 40, "Pi": 50, "Ei": 60}
+	decimalSI  = map[string]int64{"n": -9, "u": -6, "m": -3, "": 0, "k": 3, "M": 6, "G": 9, "T": 12, "P": 15, "E": 18}
+)
+
+func quantity(s string) (*big.Rat, bool) {
+	m := reQuantity.FindStringSubmatch(s)
+	if m == nil || (m[2] == "" && m[3] == "") || len(s) > 64 {
+		return nil, false
+	}
+	r, ok := new(big.Rat).SetString(m[2] + "." + m[3] + "0")
+	if m[2] == "" {
+		r, ok = new(big.Rat).SetString("0." + m[3])
+	}
+	if !ok {
+		return nil, false
+	}
+	if m[1] == "-" {
+		r.Neg(r)
+	}
+	pow := func(base, exp int64) *big.Rat {
+		x := new(big.Int).Exp(big.NewInt(base), big.NewInt(abs(exp)), nil)
+		if exp < 0 {
+			return new(big.Rat).SetFrac(big.NewInt(1), x)
 		}
+		return new(big.Rat).SetInt(x)
 	}
-	if num == "" || strings.ContainsAny(num, "eE") {
-		return 0, false
+	suf := m[4]
+	switch {
+	case binarySI[suf] != 0:
+		r.Mul(r, pow(2, binarySI[suf]))
+	case len(suf) > 1 && (suf[0] == 'e' || suf[0] == 'E'):
+		e, err := strconv.ParseInt(suf[1:], 10, 64)
+		if err != nil || abs(e) > 64 {
+			return nil, false
+		}
+		r.Mul(r, pow(10, e))
+	default:
+		r.Mul(r, pow(10, decimalSI[suf]))
 	}
-	v, err := strconv.ParseFloat(num, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v*m >= math.MaxInt64 {
-		return 0, false
+	return r, true
+}
+
+func abs(x int64) int64 {
+	if x < 0 {
+		return -x
 	}
-	return int64(v * m), true
+	return x
 }

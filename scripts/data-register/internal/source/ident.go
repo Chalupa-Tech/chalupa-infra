@@ -1,0 +1,486 @@
+package source
+
+import (
+	"net/url"
+	"sort"
+	"strings"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
+)
+
+// Identity, uniqueness, binding and conditions. A recipe never compares an
+// object's name, uid, owner or condition text itself: these functions do,
+// and each answers "not known" rather than guess (brief
+// 2026-12-read-layer-primitives, P1 to P4).
+
+// Res is a Kubernetes resource the collector reads and the kind its objects
+// carry: a response whose objects are of another kind is no answer.
+type Res struct {
+	Name, Kind string
+	// Cluster is true for a cluster-scoped resource.
+	Cluster bool
+}
+
+var (
+	Pods              = Res{Name: "pods", Kind: "Pod"}
+	PVCs              = Res{Name: "persistentvolumeclaims", Kind: "PersistentVolumeClaim"}
+	PVs               = Res{Name: "persistentvolumes", Kind: "PersistentVolume", Cluster: true}
+	Nodes             = Res{Name: "nodes", Kind: "Node", Cluster: true}
+	Jobs              = Res{Name: "jobs.batch", Kind: "Job"}
+	CronJobs          = Res{Name: "cronjobs.batch", Kind: "CronJob"}
+	ReplicaSets       = Res{Name: "replicasets.apps", Kind: "ReplicaSet"}
+	LonghornVolumes   = Res{Name: "volumes.longhorn.io", Kind: "Volume"}
+	LonghornEngines   = Res{Name: "engines.longhorn.io", Kind: "Engine"}
+	LonghornNodes     = Res{Name: "nodes.longhorn.io", Kind: "Node"}
+	CNPGClusters      = Res{Name: "clusters.postgresql.cnpg.io", Kind: "Cluster"}
+	CNPGBackups       = Res{Name: "backups.postgresql.cnpg.io", Kind: "Backup"}
+	CNPGScheduled     = Res{Name: "scheduledbackups.postgresql.cnpg.io", Kind: "ScheduledBackup"}
+	EtcdSnapshotFiles = Res{Name: "etcdsnapshotfiles.k3s.cattle.io", Kind: "ETCDSnapshotFile", Cluster: true}
+)
+
+// object is one object's identity as the API server reports it.
+type object struct{ kind, ns, name, uid string }
+
+func readObject(d *Doc) (object, bool) {
+	var o object
+	var ok1, ok2, ok3 bool
+	o.kind, ok1 = d.Str("kind")
+	o.name, ok2 = d.Str("metadata.name")
+	o.uid, ok3 = d.Str("metadata.uid")
+	ns, ok4 := d.OptStr("metadata.namespace")
+	o.ns = ns
+	return o, ok1 && ok2 && ok3 && ok4 && o.kind != "" && o.name != "" && o.uid != ""
+}
+
+// identityFault says why a response's objects are not the ones asked for,
+// or "" when they are: each object of the resource's kind, with a name and
+// a uid, in the namespace asked for (none when cluster-scoped), every uid
+// and every namespace/name once, and the labels the selector named.
+func identityFault(r Res, ns string, sel map[string]string, objs []*Doc) string {
+	uids, keys := map[string]bool{}, map[string]bool{}
+	for _, d := range objs {
+		o, ok := readObject(d)
+		switch {
+		case !ok:
+			return "an object without kind, name or uid"
+		case o.kind != r.Kind:
+			return "an object of another kind"
+		case r.Cluster && o.ns != "":
+			return "a namespaced object from a cluster-scoped read"
+		case !r.Cluster && o.ns == "":
+			return "an object without a namespace"
+		case !r.Cluster && ns != "" && o.ns != ns:
+			return "an object from another namespace"
+		case uids[o.uid]:
+			return "two objects with one uid"
+		case keys[o.ns+"/"+o.name]:
+			return "two objects with one name"
+		}
+		uids[o.uid], keys[o.ns+"/"+o.name] = true, true
+		if len(sel) > 0 {
+			labels, lok := d.StrMap("metadata.labels")
+			if !lok {
+				return "unreadable labels"
+			}
+			for k, v := range sel {
+				if labels[k] != v {
+					return "an object the selector does not match"
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (f *Fetcher) kube(read string, r Res, ns, name string, sel map[string]string, args []string) (*Doc, *Problem) {
+	d, p := f.kubeArgs(read, args...)
+	if p != nil {
+		return nil, p
+	}
+	var objs []*Doc
+	if name != "" {
+		objs = []*Doc{d}
+		if n, _ := d.Str("metadata.name"); n != name {
+			f.logf("%s: the response is not the object asked for", read)
+			return nil, f.failed(&Problem{Read: read, Kind: Shape})
+		}
+	} else {
+		objs = d.Items("items")
+	}
+	if why := identityFault(r, ns, sel, objs); why != "" {
+		f.logf("%s: %s", read, why)
+		kind := Shape
+		if strings.HasPrefix(why, "two objects") {
+			kind = Ambiguous
+		}
+		return nil, f.failed(&Problem{Read: read, Kind: kind})
+	}
+	return d, nil
+}
+
+func nsArgs(r Res, ns string, args []string) []string {
+	switch {
+	case r.Cluster:
+		return args
+	case ns == "":
+		return append(args, "-A")
+	}
+	return append([]string{"-n", ns}, args...)
+}
+
+// Kube reads a list of r's objects as JSON (ns empty is every namespace).
+// Every object must prove its identity (identityFault) or the read fails.
+func (f *Fetcher) Kube(read string, r Res, ns string) (*Doc, *Problem) {
+	return f.kube(read, r, ns, "", nil, nsArgs(r, ns, []string{"get", r.Name, "-o", "json"}))
+}
+
+// KubeGet reads one named object; it must be the object asked for.
+func (f *Fetcher) KubeGet(read string, r Res, ns, name string) (*Doc, *Problem) {
+	args := []string{"get", r.Name, name, "-o", "json"}
+	if !r.Cluster {
+		args = append([]string{"-n", ns}, args...)
+	}
+	return f.kube(read, r, ns, name, nil, args)
+}
+
+// KubeSelect reads r's objects in ns matching every label in sel; an object
+// the selector does not match fails the read.
+func (f *Fetcher) KubeSelect(read string, r Res, ns string, sel map[string]string) (*Doc, *Problem) {
+	var parts []string
+	for k, v := range sel {
+		parts = append(parts, k+"="+v)
+	}
+	sort.Strings(parts)
+	return f.kube(read, r, ns, "", sel, []string{"-n", ns, "get", r.Name, "-l", strings.Join(parts, ","), "-o", "json"})
+}
+
+// ---- exactly one
+
+// Index finds objects by a key that must name exactly one of them.
+type Index struct {
+	by    map[string][]*Doc
+	whole bool
+}
+
+// IndexBy indexes items by key. An item whose key cannot be read leaves the
+// index incomplete: a lookup that finds nothing then cannot say "absent".
+// whole is whether the list itself was read whole (its Doc was OK).
+func IndexBy(items []*Doc, whole bool, key func(*Doc) (string, bool)) *Index {
+	x := &Index{by: map[string][]*Doc{}, whole: whole}
+	for _, it := range items {
+		k, ok := key(it)
+		if !ok || k == "" {
+			x.whole = false
+			continue
+		}
+		x.by[k] = append(x.by[k], it)
+	}
+	return x
+}
+
+// ByName keys objects by metadata.name.
+func ByName(d *Doc) (string, bool) { return d.Str("metadata.name") }
+
+// ByNamespacedName keys objects by namespace/name.
+func ByNamespacedName(d *Doc) (string, bool) {
+	ns, ok1 := d.Str("metadata.namespace")
+	n, ok2 := d.Str("metadata.name")
+	return ns + "/" + n, ok1 && ok2 && ns != "" && n != ""
+}
+
+// ByField keys items by a required, non-empty string field.
+func ByField(path string) func(*Doc) (string, bool) {
+	return func(d *Doc) (string, bool) {
+		s, ok := d.Str(path)
+		return s, ok && s != ""
+	}
+}
+
+// Get is the one item with key k.
+func (x *Index) Get(k string) (*Doc, value.Lookup) {
+	switch ds := x.by[k]; {
+	case len(ds) == 1:
+		return ds[0], value.Found
+	case len(ds) > 1:
+		return nil, value.Ambiguous
+	case !x.whole:
+		return nil, value.Incomplete
+	}
+	return nil, value.Absent
+}
+
+// Keys lists the keys in order; a key held by two items is listed once.
+func (x *Index) Keys() []string {
+	out := make([]string, 0, len(x.by))
+	for k := range x.by {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Whole reports that every item had a readable key.
+func (x *Index) Whole() bool { return x.whole }
+
+// ---- closed words and conditions
+
+// Enum is the string at path as a word of a closed set: a word outside it
+// is not read (unrecognised), never a default; the response itself is well
+// formed, so it is not a problem.
+func (d *Doc) Enum(path, set string) value.Value { return d.state(d.enum0(path, set)) }
+
+func (d *Doc) enum0(path, set string) value.Value {
+	s, ok := d.Str(path)
+	if !ok {
+		return value.UnreadWord(set, value.Missing)
+	}
+	if !value.InSet(set, s) {
+		return value.UnreadWord(set, value.Unrecognised)
+	}
+	return value.W(set, s)
+}
+
+// Condition is the condition of type typ in the conditions list at path, as
+// a flag: True or False; Unknown and absent are not read (the owner does
+// not know, K2); two conditions of one type are a conflict; one written
+// for an older generation of the object than its current one is stale (K1).
+func (d *Doc) Condition(path, typ string) value.Value { return d.state(d.condition0(path, typ)) }
+
+func (d *Doc) condition0(path, typ string) value.Value {
+	var hits []*Doc
+	for _, c := range d.OptItems(path) {
+		t, ok := c.Str("type")
+		if !ok {
+			return value.Unread(value.Flag, value.Missing)
+		}
+		if t == typ {
+			hits = append(hits, c)
+		}
+	}
+	switch {
+	case !d.OK():
+		return value.Unread(value.Flag, value.Missing)
+	case len(hits) == 0:
+		return value.Unread(value.Flag, value.Indeterminate)
+	case len(hits) > 1:
+		return value.Unread(value.Flag, value.Conflict)
+	}
+	c := hits[0]
+	st, ok := c.Str("status")
+	if !ok {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	if c.Has("observedGeneration") {
+		og, ok1 := c.Int("observedGeneration")
+		gen, ok2 := d.Int("metadata.generation")
+		if !ok1 || !ok2 {
+			return value.Unread(value.Flag, value.Missing)
+		}
+		if og < gen {
+			return value.Unread(value.Flag, value.Stale)
+		}
+	}
+	switch st {
+	case "True":
+		return value.Bool(true)
+	case "False":
+		return value.Bool(false)
+	case "Unknown":
+		return value.Unread(value.Flag, value.Indeterminate)
+	default:
+		c.Fail("status", "not True, False or Unknown")
+		return value.Unread(value.Flag, value.Missing)
+	}
+}
+
+// ---- references
+
+// Ref is a reference one object holds to another.
+type Ref struct{ Kind, Name, UID string }
+
+// Controller is the one ownerReferences entry with controller true (at most
+// one may have it, K4), complete with kind, name and uid. None is Absent;
+// a malformed list is Incomplete; two controllers are Ambiguous.
+func (d *Doc) Controller() (Ref, value.Lookup) {
+	var out []Ref
+	for _, o := range d.OptItems("metadata.ownerReferences") {
+		c, ok := o.OptBool("controller")
+		if !ok {
+			return Ref{}, value.Incomplete
+		}
+		if !c {
+			continue
+		}
+		var r Ref
+		var ok1, ok2, ok3 bool
+		r.Kind, ok1 = o.Str("kind")
+		r.Name, ok2 = o.Str("name")
+		r.UID, ok3 = o.Str("uid")
+		if !ok1 || !ok2 || !ok3 || r.Kind == "" || r.Name == "" || r.UID == "" {
+			return Ref{}, value.Incomplete
+		}
+		out = append(out, r)
+	}
+	switch {
+	case !d.OK():
+		return Ref{}, value.Incomplete
+	case len(out) > 1:
+		return Ref{}, value.Ambiguous
+	case len(out) == 0:
+		return Ref{}, value.Absent
+	}
+	return out[0], value.Found
+}
+
+// ControlledBy is the flag "owner is child's controller": the reference's
+// kind, name and uid all match the owner's own, and they are in one
+// namespace. A reference that cannot be read is not known.
+func ControlledBy(child, owner *Doc) value.Value {
+	r, l := child.Controller()
+	switch l {
+	case value.Absent:
+		return value.Bool(false)
+	case value.Found:
+	default:
+		return value.Unread(value.Flag, l.Why())
+	}
+	o, ok := readObject(owner)
+	cns, ok2 := child.OptStr("metadata.namespace")
+	if !ok || !ok2 {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	if r.UID != o.uid {
+		return value.Bool(false)
+	}
+	// the uid is the owner's: anything else that differs is a contradiction
+	if r.Kind != o.kind || r.Name != o.name || cns != o.ns {
+		return value.Unread(value.Flag, value.Conflict)
+	}
+	return value.Bool(true)
+}
+
+// BoundPV is the PersistentVolume a claim is bound to: the one the claim's
+// spec.volumeName names (K5), whose claimRef points back at this claim by
+// namespace, name and uid. A volume whose claimRef names another claim is a
+// conflict; a claim with no volumeName is Absent.
+func BoundPV(pvc *Doc, pvs *Index) (*Doc, value.Lookup) {
+	vn, ok := pvc.OptStr("spec.volumeName")
+	if !ok {
+		return nil, value.Incomplete
+	}
+	if vn == "" {
+		return nil, value.Absent
+	}
+	pv, l := pvs.Get(vn)
+	if l != value.Found {
+		return nil, l
+	}
+	c, ok := readObject(pvc)
+	if !ok {
+		return nil, value.Incomplete
+	}
+	rns, ok1 := pv.Str("spec.claimRef.namespace")
+	rn, ok2 := pv.Str("spec.claimRef.name")
+	ru, ok3 := pv.Str("spec.claimRef.uid")
+	if !ok1 || !ok2 || !ok3 {
+		return nil, value.Incomplete
+	}
+	if rns != c.ns || rn != c.name || ru != c.uid {
+		return nil, value.Ambiguous
+	}
+	return pv, value.Found
+}
+
+// CSIHandle is the CSI volume handle of a PersistentVolume and its driver;
+// a volume that is not CSI has none.
+func CSIHandle(pv *Doc) (driver, handle string, l value.Lookup) {
+	if !pv.Has("spec.csi") {
+		return "", "", value.Absent
+	}
+	dr, ok1 := pv.Str("spec.csi.driver")
+	h, ok2 := pv.Str("spec.csi.volumeHandle")
+	if !ok1 || !ok2 || dr == "" || h == "" {
+		return "", "", value.Incomplete
+	}
+	return dr, h, value.Found
+}
+
+// ---- NATS servers
+
+// NATS reads one NATS server's /jsz for account acc through base (a pod
+// proxy path), and proves the answer is that server's (brief P1): /varz
+// from the same endpoint must name the configured server (O1b) and carry
+// the server_id /jsz carries (O1a), no two configured servers may share a
+// server_id, and /jsz must describe exactly the one account asked for.
+func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
+	vz, p := f.RawJSON(read+":varz", base+"/varz")
+	if p != nil {
+		return nil, p
+	}
+	name, ok1 := vz.Str("server_name")
+	vid, ok2 := vz.Str("server_id")
+	if !ok1 || !ok2 || vid == "" {
+		return nil, f.failed(&Problem{Read: read, Kind: Shape})
+	}
+	if name != server {
+		f.logf("%s: the endpoint for %s answered as another server", read, server)
+		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
+	}
+	d, p := f.RawJSON(read, base+"/jsz?acc="+url.QueryEscape(acc)+"&streams=true&consumers=true&config=true")
+	if p != nil {
+		return nil, p
+	}
+	jid, ok := d.Str("server_id")
+	if !ok || jid != vid {
+		f.logf("%s: /jsz and /varz of %s are from different servers", read, server)
+		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
+	}
+	if f.natsIDs == nil {
+		f.natsIDs = map[string]string{}
+	}
+	if other, seen := f.natsIDs[jid]; seen && other != server {
+		f.logf("%s: %s and %s answered with one server_id", read, other, server)
+		return nil, f.failed(&Problem{Read: read, Kind: Ambiguous})
+	}
+	f.natsIDs[jid] = server
+	accts := d.Items("account_details")
+	if len(accts) != 1 {
+		return nil, f.failed(&Problem{Read: read, Kind: Shape})
+	}
+	if n, ok := accts[0].Str("name"); !ok || n != acc {
+		f.logf("%s: /jsz described another account", read)
+		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
+	}
+	return accts[0], nil
+}
+
+// Flag is the boolean at path as a flag (required): not read when absent
+// or malformed, provisional from a follower's document.
+func (d *Doc) Flag(path string) value.Value {
+	b, ok := d.Bool(path)
+	if !ok {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	return d.state(value.Bool(b))
+}
+
+// OptFlag is Flag with absence meaning the flag given; a present field of
+// the wrong type, or the wrong shape on the way, is not read.
+func (d *Doc) OptFlag(path string, absent bool) value.Value {
+	b, ok := d.OptBool(path)
+	if !ok {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	if !d.Has(path) {
+		b = absent
+	}
+	return d.state(value.Bool(b))
+}
+
+// Len is the number of items in the array at path as a count, when the
+// array and every item were read whole; declared (-1 for none) is the size
+// the object itself says the list has, which a shorter or longer list
+// contradicts (P7: e2#25, e2#59, e4#18, e4#37).
+func (d *Doc) Len(items []*Doc, declared int64) value.Value {
+	return d.state(value.CountOf(len(items), d.OK(), declared))
+}

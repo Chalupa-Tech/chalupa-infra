@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
@@ -115,10 +116,12 @@ func TestScalar(t *testing.T) {
 	}
 }
 
+// A sample whose key cannot be read may be any key's, so no key is
+// trusted (finding e2#39; this test used to keep the other sample).
 func TestKeyedMissingLabelIsShape(t *testing.T) {
 	v, f, m := ok(t, body(sample(`"a":"1"`, "1"), sample(`"b":"x"`, "2")))
 	got := v.Keyed("a")
-	if len(got) != 1 || got["1"] != 1 {
+	if len(got) != 0 {
 		t.Errorf("keyed: %v", got)
 	}
 	ps := f.ProblemsSince(m)
@@ -280,5 +283,66 @@ func TestFamiliesFailedCall(t *testing.T) {
 	}
 	if got := f.ProblemsSince(m); len(got) != 1 || got[0].Kind != Failed {
 		t.Errorf("problems %v", got)
+	}
+}
+
+// An answer that says it may be incomplete is not read (P7): e2#37.
+func TestVectorPartialAnswer(t *testing.T) {
+	for _, b := range []string{
+		`{"status":"success","warnings":["some shards did not answer"],"data":{"resultType":"vector","result":[` + sample(``, "1") + `]}}`,
+		`{"status":"success","isPartial":true,"data":{"resultType":"vector","result":[` + sample(``, "1") + `]}}`,
+	} {
+		if v, p, _, _ := vec(t, b); p == nil || p.Kind != Partial || v != nil {
+			t.Errorf("%s: %v", b, p)
+		}
+	}
+	if _, p, _, _ := vec(t, `{"status":"success","isPartial":false,"warnings":[],"data":{"resultType":"vector","result":[]}}`); p != nil {
+		t.Errorf("a whole answer refused: %v", p)
+	}
+}
+
+// A sample without its metric object is not read (P1): e2#38.
+func TestVectorSampleNeedsMetric(t *testing.T) {
+	if _, p, _, _ := vec(t, `{"status":"success","data":{"resultType":"vector","result":[{"value":[1,"7"]}]}}`); p == nil {
+		t.Error("a sample with no metric object read")
+	}
+	if v, p, _, _ := vec(t, body(sample(``, "7"))); p != nil || v.Scalar(value.Count).F() != 7 {
+		t.Errorf("an aggregate's empty metric refused: %v", p)
+	}
+}
+
+// A key derived from labels that differ collides: both are left out and
+// the read is ambiguous (P3): e2#32, e2#64, e4#45.
+func TestKeyedByDerivedCollision(t *testing.T) {
+	v, f, m := ok(t, body(sample(`"instance":"10.0.0.1:9100"`, "1"), sample(`"instance":"10.0.0.1:9101"`, "2"), sample(`"instance":"10.0.0.2:9100"`, "3")))
+	ip := func(get func(string) (string, bool)) (string, bool) {
+		s, ok := get("instance")
+		h, _, _ := strings.Cut(s, ":")
+		return h, ok
+	}
+	got := v.KeyedBy(ip, "instance")
+	if _, ok := got["10.0.0.1"]; ok || got["10.0.0.2"] != 3 {
+		t.Errorf("keyed: %v", got)
+	}
+	if ps := f.ProblemsSince(m); len(ps) != 1 || ps[0].Kind != Ambiguous {
+		t.Errorf("problems: %v", ps)
+	}
+}
+
+// A series exposed twice is ambiguous; a flag sample that does not carry
+// the label asked for does not let another one answer (P3): e2#40, e2#41,
+// e4#41.
+func TestExpositionDuplicates(t *testing.T) {
+	f := &Fetcher{R: &fakeRunner{body: []byte("vt_data_size_bytes{type=\"a\"} 10\nvt_data_size_bytes{type=\"a\"} 20\n")}}
+	if _, p := f.Text("t", "/metrics"); p == nil || p.Kind != Ambiguous {
+		t.Errorf("duplicate series: %v", p)
+	}
+	f = &Fetcher{R: &fakeRunner{body: []byte("flag{name=\"cap\",value=\"10GB\"} 1\nflag{name=\"cap\"} 1\n")}}
+	fs, p := f.Text("t", "/metrics")
+	if p != nil {
+		t.Fatal(p)
+	}
+	if s, ok := fs.Label("flag", map[string]string{"name": "cap"}, "value"); ok {
+		t.Errorf("ambiguous flag answered %q", s)
 	}
 }

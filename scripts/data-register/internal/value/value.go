@@ -99,12 +99,16 @@ const (
 	UsedNotLimited Reason = "nominal"          // a claim size the storage does not enforce
 	PerRow         Reason = "per-row"          // at the current bytes per row
 	Conflict       Reason = "conflict"         // sources disagree, or which object answers is ambiguous
+	Indeterminate  Reason = "indeterminate"    // the owner itself says it does not know (a condition with status Unknown, or none)
+	Stale          Reason = "stale"            // describes an older generation of the object than the current one
+	Unlimited      Reason = "unlimited"        // a limit the owner records as none: known, and compared as such
 )
 
 var reasons = map[Reason]bool{ReadFailed: true, NoSample: true, Missing: true, Partial: true, NotAnalyzed: true,
 	RowSecurity: true, PlannerStats: true, Follower: true, NotExposed: true, LocalPath: true, Unrecognised: true,
 	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, FilledVolume: true,
-	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true, Conflict: true}
+	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true, Conflict: true,
+	Indeterminate: true, Stale: true, Unlimited: true}
 
 // ValidReason reports a reason above or none.
 func ValidReason(r Reason) bool { return r == "" || reasons[r] }
@@ -130,14 +134,24 @@ func num(k Kind, s State, v float64, why Reason) Value {
 	return Value{State: s, Kind: k, Num: &v, Why: why}
 }
 
-// Of is a measured number of kind k.
-func Of(k Kind, v float64) Value { return num(k, Measured, v, "") }
+// Of is a measured number of kind k. A count or size read from a source
+// is whole, not negative and within float64's exact integers; anything
+// else is malformed, not a measurement (finding e2#80). Arithmetic on
+// values (a growth, a difference) may go negative; it uses num directly.
+func Of(k Kind, v float64) Value { return reading(k, Measured, v, "") }
 
 // Est is an estimated number of kind k, with the reason it is one.
-func Est(k Kind, v float64, why Reason) Value { return num(k, Estimate, v, why) }
+func Est(k Kind, v float64, why Reason) Value { return reading(k, Estimate, v, why) }
 
 // Prov is a provisional number of kind k (read from a follower).
-func Prov(k Kind, v float64) Value { return num(k, Provisional, v, Follower) }
+func Prov(k Kind, v float64) Value { return reading(k, Provisional, v, Follower) }
+
+func reading(k Kind, s State, v float64, why Reason) Value {
+	if (k == Count || k == Bytes) && (v < 0 || v != math.Trunc(v) || v > 1<<53) {
+		return Unread(k, Missing)
+	}
+	return num(k, s, v, why)
+}
 
 // Unread is a value of kind k that was not read, and why.
 func Unread(k Kind, why Reason) Value { return Value{State: NotRead, Kind: k, Why: why} }

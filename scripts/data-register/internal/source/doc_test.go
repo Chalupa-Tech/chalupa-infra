@@ -289,17 +289,21 @@ func TestAtAndItemsWrongType(t *testing.T) {
 	}
 }
 
+// The whole Kubernetes quantity grammar (K8), not a subset: exponents and
+// milli are valid, and a fraction of a byte rounds up as Quantity.Value
+// does, never down to a measured zero (finding e2#88).
 func TestParseQuantity(t *testing.T) {
 	ok := map[string]int64{
 		"1Gi": 1 << 30, "500M": 500_000_000, "12Mi": 12 << 20, "0": 0, "1.5Ki": 1536,
-		"2k": 2000, "100": 100, "1Ti": 1 << 40,
+		"2k": 2000, "100": 100, "1Ti": 1 << 40, "1e3": 1000, "12e6": 12_000_000, "1E3": 1000,
+		"500m": 1, "1500m": 2, "1E": 1_000_000_000_000_000_000, ".5k": 500, "5.": 5, "+3": 3, "2e-1": 1,
 	}
 	for s, want := range ok {
 		if got, good := ParseQuantity(s); !good || got != want {
 			t.Errorf("%q: got %d %v want %d", s, got, good, want)
 		}
 	}
-	for _, s := range []string{"", "garbage", "Gi", "1e3", "-1Gi", "1XB", "1.2.3", "10Zi", "9999Ei", "NaN", "Inf", "1 Gi"} {
+	for _, s := range []string{"", "garbage", "Gi", "1e", "e3", ".", "-1Gi", "1XB", "1.2.3", "10Zi", "9999Ei", "NaN", "Inf", "1 Gi"} {
 		if got, good := ParseQuantity(s); good {
 			t.Errorf("%q accepted as %d", s, got)
 		}
@@ -359,7 +363,7 @@ func TestFetcherFailedCall(t *testing.T) {
 	var log strings.Builder
 	f := &Fetcher{R: &fakeRunner{err: errors.New("boom secret-detail")}, Log: &log}
 	m := f.Mark()
-	d, p := f.Kube("pods", "ns", "pods", "")
+	d, p := f.Kube("pods", Pods, "ns")
 	if d != nil || p == nil || p.Kind != Failed || p.Read != "pods" {
 		t.Fatalf("got %v %v", d, p)
 	}
@@ -386,26 +390,26 @@ func TestFetcherNotJSONBodyIsProblem(t *testing.T) {
 // A named get whose answer is another object, in name or namespace, or has
 // no identity, is no answer: no recipe reads it.
 func TestKubeNamedGetMismatch(t *testing.T) {
-	for _, body := range []string{`{"metadata":{"name":"other","namespace":"ns"}}`, `{"metadata":{"name":"mine","namespace":"other"}}`,
-		`{"metadata":{"namespace":"ns"}}`, `{"spec":{}}`} {
+	for _, body := range []string{`{"kind":"Pod","metadata":{"name":"other","namespace":"ns","uid":"u"}}`, `{"kind":"Pod","metadata":{"name":"mine","namespace":"other","uid":"u"}}`,
+		`{"kind":"Pod","metadata":{"namespace":"ns","uid":"u"}}`, `{"spec":{}}`} {
 		f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
 		m := f.Mark()
-		if d, p := f.Kube("one", "ns", "pod", "mine"); p == nil || d != nil {
+		if d, p := f.KubeGet("one", Pods, "ns", "mine"); p == nil || d != nil {
 			t.Fatalf("%s: answer for another object accepted", body)
 		}
 		if got := f.ProblemsSince(m); len(got) != 1 || got[0].Kind != Shape {
 			t.Errorf("%s: got %v", body, got)
 		}
 	}
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"metadata":{"name":"mine","namespace":"ns"}}`)}}
-	if d, p := f.Kube("one", "ns", "pod", "mine"); p != nil || !d.OK() {
+	f := &Fetcher{R: &fakeRunner{body: []byte(`{"kind":"Pod","metadata":{"name":"mine","namespace":"ns","uid":"u"}}`)}}
+	if d, p := f.KubeGet("one", Pods, "ns", "mine"); p != nil || !d.OK() {
 		t.Fatalf("the object asked for refused: %v", p)
 	}
 }
 
 func TestCallAccess(t *testing.T) {
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"items":[{"a":"1"}]}`)}}
-	d, _ := f.Kube("r", "ns", "pods", "")
+	f := &Fetcher{R: &fakeRunner{body: []byte(`{"items":[{"kind":"Pod","metadata":{"namespace":"ns","name":"p","uid":"u"},"a":"1"}]}`)}}
+	d, _ := f.Kube("r", Pods, "ns")
 	for _, it := range d.Items("items") {
 		it.Str("a")
 	}
