@@ -4,7 +4,7 @@ image:
   # The token-expiration-watcher CronJob runs from this image too. Releases up
   # to v0.8.1 lack its binary: to roll back that far, also revert the commit
   # that moved the CronJob onto this image.
-  tag: v0.8.2
+  tag: v0.8.3
 
 vault:
   addr: "http://openbao.openbao.svc.cluster.local:8200"
