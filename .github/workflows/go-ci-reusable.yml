@@ -12,6 +12,9 @@ name: Reusable Go CI
 # The caller must trigger on pull_request with
 # types: [opened, edited, synchronize, reopened], because the pr-title job
 # reads the title and has to run again when it is edited.
+# A caller that sets changelog_release_gate: true must also list `labeled` and
+# `unlabeled`, because the gate reads the release-deferred label and has to run
+# again when it is added or removed.
 #
 # Job names are the ones the repos' branch protection requires today
 # ("Build & Test", "Enforce Changelog"). GitHub reports a job of a called
@@ -57,7 +60,7 @@ on:
         type: string
         default: ''
       changelog_release_gate:
-        description: 'Enforce Changelog also fails a PR that adds lines under [Unreleased] without cutting a numbered release heading, unless it carries the release-deferred label'
+        description: 'Enforce Changelog also fails a PR that adds lines under [Unreleased] without cutting a numbered release heading, unless it carries the release-deferred label (the caller must trigger on labeled and unlabeled too)'
         required: false
         type: boolean
         default: false
@@ -87,10 +90,11 @@ jobs:
           # Accepted types: feat | fix | chore | docs | ci | test |
           # refactor | perf | build | style | revert. Optional scope
           # in parens; optional `!` for breaking changes.
-          # Also accepted: `release: vX.Y.Z`, the subject release-reusable.yml
-          # tells people to use for a manual release.
+          # Also accepted: `release: vX.Y.Z` (numeric only, as the release
+          # workflow reads), the subject release-reusable.yml tells people to
+          # use for a manual release.
           RE='^(feat|fix|chore|docs|ci|test|refactor|perf|build|style|revert)(\([^)]+\))?!?:[[:space:]].+'
-          RELEASE_RE='^release:[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'
+          RELEASE_RE='^release:[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+$'
           if [[ "$TITLE" =~ $RE || "$TITLE" =~ $RELEASE_RE ]]; then
             echo "PR title OK: $TITLE"
           else
@@ -229,8 +233,10 @@ jobs:
           set -euo pipefail
           # Paths are read NUL-delimited and compared whole: a nested
           # docs/CHANGELOG.md or a file named .gitignored must not count.
+          # --no-renames lists both sides of a move, so a file moved into
+          # .github/ still counts as a change to its old path.
           CHANGED_FILE="$RUNNER_TEMP/changed-paths"
-          git diff --name-only -z "origin/${BASE_REF}...HEAD" > "$CHANGED_FILE"
+          git diff --name-only -z --no-renames "origin/${BASE_REF}...HEAD" > "$CHANGED_FILE"
 
           NEEDS_CHANGELOG=false
           HAS_CHANGELOG=false
@@ -252,6 +258,11 @@ jobs:
             echo "::error::CHANGELOG.md must be modified in every PR."
             exit 1
           fi
+          # Deleting the changelog is a change to it, but not the one wanted.
+          if [ ! -f CHANGELOG.md ]; then
+            echo "::error::CHANGELOG.md must exist after the PR."
+            exit 1
+          fi
           echo "CHANGELOG.md has been modified."
 
           if [ "$RELEASE_GATE" != "true" ]; then
@@ -270,18 +281,27 @@ jobs:
             exit 0
           fi
 
-          # Did this PR add any new numbered version heading?
-          ADDED_VERSION_HEADINGS=$(git diff "origin/${BASE_REF}...HEAD" -- CHANGELOG.md \
-            | grep -cE '^\+##\s+\[[0-9]+\.[0-9]+\.[0-9]+\]' || true)
-          if [ "$ADDED_VERSION_HEADINGS" -gt 0 ]; then
-            echo "PR cuts a new release ($ADDED_VERSION_HEADINGS new ## [X.Y.Z] heading(s))."
+          # Did this PR introduce a numbered version that the base did not
+          # have? Compared as version tokens, so fixing the date of a
+          # historical heading does not count as cutting a release.
+          VERSION_RE='^##[[:space:]]+\[[0-9]+\.[0-9]+\.[0-9]+\]'
+          BASE_VERSIONS="$RUNNER_TEMP/base-versions"
+          HEAD_VERSIONS="$RUNNER_TEMP/head-versions"
+          { git show "origin/${BASE_REF}:CHANGELOG.md" 2>/dev/null || true; } \
+            | { grep -oE "$VERSION_RE" || true; } | sort -u > "$BASE_VERSIONS"
+          { grep -oE "$VERSION_RE" CHANGELOG.md || true; } | sort -u > "$HEAD_VERSIONS"
+          NEW_VERSIONS=$(comm -13 "$BASE_VERSIONS" "$HEAD_VERSIONS" | wc -l | tr -d ' ')
+          if [ "$NEW_VERSIONS" -gt 0 ]; then
+            echo "PR cuts a new release ($NEW_VERSIONS new ## [X.Y.Z] heading(s))."
             exit 0
           fi
 
           # Did this PR add substantive lines (non-blank) under
           # `## [Unreleased]` (between that heading and the next
-          # numbered version heading)?
-          UNRELEASED_DIFF=$(git diff "origin/${BASE_REF}...HEAD" -- CHANGELOG.md \
+          # numbered version heading)? The diff carries the whole file as
+          # context (-U), so the [Unreleased] heading is always in it, however
+          # far above the added line.
+          UNRELEASED_DIFF=$(git diff -U1000000 "origin/${BASE_REF}...HEAD" -- CHANGELOG.md \
             | awk '
               /^@@/ { in_unrel=0 }
               /^[+ ]## \[Unreleased\]/ { in_unrel=1; next }
