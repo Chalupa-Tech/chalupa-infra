@@ -87,13 +87,13 @@ Something would show the loss, but only to someone who looks.
 - [candle_backfill_gaps](#timescaledb-market-public-candle-backfill-gaps) (timescaledb): the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard
 - [candles](#timescaledb-market-public-candles) (timescaledb): alerts, as the contract records them: none on rows; CronJobFailed for a failed backfill run
 - [events](#timescaledb-market-public-events) (timescaledb): alerts, as the contract records them: none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only
-- [movers](#timescaledb-market-public-movers) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
-- [option_snapshots](#timescaledb-market-public-option-snapshots) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
+- [movers](#timescaledb-market-public-movers) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row)
+- [option_snapshots](#timescaledb-market-public-option-snapshots) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row)
 - [order_status_history](#timescaledb-market-public-order-status-history) (timescaledb): marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
-- [orders](#timescaledb-market-public-orders) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
+- [orders](#timescaledb-market-public-orders) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row)
 - [position_snapshots](#timescaledb-market-public-position-snapshots) (timescaledb): marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
-- [quotes](#timescaledb-market-public-quotes) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
-- [transactions](#timescaledb-market-public-transactions) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
+- [quotes](#timescaledb-market-public-quotes) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row)
+- [transactions](#timescaledb-market-public-transactions) (timescaledb): alerts, as the contract records them: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row)
 - [victorialogs](#victorialogs-victoria-logs-single-observability-logs) (observability): alerts, as the contract records them: none: LogIngestSpike fires on too many lines, not on lost ones
 - [victoriatraces](#victoriatraces-vt-single-observability-traces) (observability): vt_rows_dropped_total on the store's own /metrics, which VictoriaMetrics does not scrape
 
@@ -652,7 +652,7 @@ Limitations: Append-only with no key, so a redelivered message duplicates rows. 
 | Aging | tier: hot, until: 90d; tier: deleted, after: 90d |
 | Quality | completeness: none, timeliness: none, uniqueness: none, validity: none; FAULT measured 2026-12-05: change and change_pct are zero or null in all 6,350 rows, and go-schwab-feed maps the screener change to ChangePct only (internal/schwab/client.go movers) (phase 2) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_events_failed_total{type="movers"}, marketstore_records_written_total{type="movers"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
+| Loss signal | signal: marketstore_events_failed_total{type="movers"}, marketstore_records_written_total{type="movers"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row) |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | 90 d |
@@ -695,7 +695,7 @@ Limitations: Partial chains are possible when a multi-part publish fails after r
 | Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |
 | Quality | completeness: counters for contracts dropped by the moneyness filter and snapshots skipped, in go-schwab-feed (internal/metrics/metrics.go:128-147), timeliness: none, uniqueness: unique key (symbol, snapshot_at, expiry, strike, type); a redelivered message inserts nothing (internal/store/store.go:296), validity: consumer skips wrong-version and undecodable messages and bad contracts, counted by reason (internal/consumer/options.go:112-169) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
+| Loss signal | signal: marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed), alert: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row) |
 | Alerts | none on the table; transport only, durable market-store-options: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -778,7 +778,7 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 | Aging | tier: hot, until: 1y; tier: deleted, after: 1y |
 | Quality | completeness: none, timeliness: none, uniqueness: unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_events_failed_total{type="orders"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
+| Loss signal | signal: marketstore_events_failed_total{type="orders"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row) |
 | Alerts | none on the table; transport only, durables market-store and market-store-account: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | personal financial |
 | Retention | 1 y |
@@ -1154,7 +1154,7 @@ Limitations: No receipt stamp and no primary key; `time` is the only clock and d
 | Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |
 | Quality | completeness: unknown, timeliness: unknown, uniqueness: none, validity: unknown |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_events_failed_total{type="quote"}, marketstore_records_written_total{type="quote"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
+| Loss signal | signal: marketstore_events_failed_total{type="quote"}, marketstore_records_written_total{type="quote"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row) |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -1238,7 +1238,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 | Aging | tier: hot, until: 2y; tier: deleted, after: 2y |
 | Quality | completeness: none, timeliness: none, uniqueness: unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_events_failed_total{type="transactions"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
+| Loss signal | signal: marketstore_events_failed_total{type="transactions"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog when a durable holds over 1,000 pending messages that do not drain, or a message is redelivered for ever (consumer level, not per lost row) |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | personal financial |
 | Retention | 2 y |

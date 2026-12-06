@@ -94,7 +94,7 @@ docs = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d]
 hooks = [d for d in docs if (d.get("metadata", {}).get("annotations") or {}).get("argocd.argoproj.io/hook")
          or (d.get("metadata", {}).get("annotations") or {}).get("helm.sh/hook")]
 jobs = [d for d in docs if d["kind"] in ("Job", "CronJob")]
-if len(hooks) != 1 or hooks != jobs or hooks[0]["kind"] != "Job":
+if len(hooks) != 1 or hooks != jobs or hooks[0]["kind"] != "Job" or hooks[0]["spec"].get("suspend"):
     sys.exit(f"expected exactly one hook, the migration Job; found hooks {[d['kind'] + '/' + d['metadata']['name'] for d in hooks]} and jobs {[d['metadata']['name'] for d in jobs]}")
 spec = hooks[0]["spec"]["template"]["spec"]
 cs = spec.get("containers") or []

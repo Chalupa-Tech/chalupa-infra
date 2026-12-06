@@ -924,7 +924,7 @@ func quoteIdent(s string) string {
 // fails before any row is read.
 func (c *Collector) psqlScan(target, timeCol, sql string) ([][]string, error) {
 	lit := strings.ReplaceAll(quoteIdent(target), "'", "''")
-	cond := fmt.Sprintf("c.oid = '%s'::regclass and c.relkind in ('r', 'p') and not c.relrowsecurity", lit)
+	cond := fmt.Sprintf("c.oid = '%s'::regclass and c.relkind in ('r', 'p') and not c.relrowsecurity and not exists (select 1 from pg_catalog.pg_partition_tree(c.oid) t join pg_catalog.pg_class f on f.oid = t.relid where f.relkind = 'f')", lit)
 	from := "pg_class c"
 	if timeCol != "" {
 		from += " join pg_attribute a on a.attrelid = c.oid"
