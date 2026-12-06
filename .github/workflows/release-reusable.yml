@@ -352,7 +352,7 @@ jobs:
              && [[ "$(git cat-file -t "refs/tags/v$VERSION")" == "tag" ]] \
              && git tag -l --format='%(contents)' "v$VERSION" | grep -qxF "release-run: $GITHUB_RUN_ID"; then
             if OUT=$(gh api "repos/$REPO/releases/tags/v$VERSION" 2>&1); then
-              echo "::notice title=Released::v$VERSION was tagged by this run and has a GitHub release. If it has no image (the release was created but its step failed), delete the GitHub release and rerun: this run then resumes the build and deploy."
+              echo "::notice title=Released::v$VERSION was tagged by this run and has a GitHub release, so this run builds nothing. If gitea has no v$VERSION image, build it by hand from the tag."
             elif [[ "$OUT" == *"HTTP 404"* ]]; then
               RESUME=true
             else
