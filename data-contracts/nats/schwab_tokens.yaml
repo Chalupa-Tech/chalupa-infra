@@ -1,0 +1,68 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.schwab_tokens
+name: SCHWAB_TOKENS
+version: 1.0.0
+status: active
+domain: platform
+description:
+  purpose: Schwab OAuth token lifecycle events (expiring, refreshed, failed, expired) published by go-schwab-auth.
+  usage: go-notify posts a Discord notification per message and acknowledges it after the post; a failed post is negatively acknowledged and redelivered (go-notify internal/nats/subscriber.go:151), so a notification can repeat; a refreshed event is acknowledged without a post.
+  limitations: A work queue, so an acknowledged message is deleted; the stream is normally near empty. Events carry the re-auth URL of the registration, no token.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: SCHWAB_TOKENS
+schema:
+  - name: schwab.token.expiring
+    physicalName: schwab.token.expiring
+    physicalType: subject
+    description: Token expires within 24 hours; published by go-schwab-auth, Publisher.TokenExpiring (internal/events/publisher.go:113).
+  - name: schwab.token.refreshed
+    physicalName: schwab.token.refreshed
+    physicalType: subject
+    description: A refresh succeeded; published by go-schwab-auth, Publisher.TokenRefreshed (internal/events/publisher.go:119).
+  - name: schwab.token.failed
+    physicalName: schwab.token.failed
+    physicalType: subject
+    description: A refresh failed; published by go-schwab-auth, Publisher.TokenFailed (internal/events/publisher.go:125).
+  - name: schwab.token.expired
+    physicalName: schwab.token.expired
+    physicalType: subject
+    description: The token has expired; published by go-schwab-auth, Publisher.TokenExpired (internal/events/publisher.go:131).
+slaProperties:
+  - { property: retention, value: 0.25, unit: d, description: "max_age 6h, no byte limit, work queue" }
+customProperties:
+  - property: replaceability
+    value: buffer # a notification queue
+  - property: producer
+    value: go-schwab-auth, events.Publisher.publish (internal/events/publisher.go:86), called by the scheduler (internal/scheduler/scheduler.go) and the re-auth callback (cmd/server/main.go:304); go-notify also declares the stream (internal/nats/subscriber.go:76)
+  - property: transport
+    value: stream SCHWAB_TOKENS, subjects schwab.token.>, work queue, durable go-notify (filter schwab.token.>, AckExplicit; go-notify internal/nats/subscriber.go:101)
+  - property: readers
+    value:
+      - go-notify token subscriber (go-notify internal/nats/subscriber.go)
+  - property: clock
+    value: { event: "TokenEvent.timestamp, go-schwab-auth's time.Now().UTC() (internal/scheduler/scheduler.go:159)", receipt: "none stamped by us; the NATS server stores its own message time" }
+  - property: policy
+    value:
+      retention: { declared: "max_age 6h, work queue, no byte limit (go-platform streams/streams.go:31-41, TokensConfig)", live: "6h, no byte limit, workqueue, R3" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "6h or until acknowledged" }, { tier: deleted, after: "6h or on acknowledgement" }]
+  - property: quality
+    value: { completeness: none, timeliness: "NatsConsumerNotPulling and NatsConsumerBacklog on go-notify", uniqueness: none, validity: "go-notify acknowledges an undecodable message and logs it (internal/nats/subscriber.go:110)" }
+  - property: backup
+    value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable go-notify (alert-rules.yaml)"
+      - "SchwabAuthDown, SchwabRefreshFailureSpike, SchwabAccessTokenExpiringSoon read the source, not the stream (alert-rules.yaml)"
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: nats-stream, target: SCHWAB_TOKENS }

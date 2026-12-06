@@ -1,0 +1,69 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: cronjob.openbao.offsite-copy.b2
+name: offsite-b2
+version: 1.0.0
+status: active
+domain: backups
+description:
+  purpose: Keeps a second copy of the three fw1 MinIO backup buckets (openbao-snapshots, etcd-snapshots, cnpg-backups) off-site in Backblaze B2, encrypted with rclone crypt.
+  usage: Recovery source if fw1 and the cluster are both lost. Checked by scripts/backups/offsite-check.sh with a read-only key.
+  limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
+servers:
+  - server: backblaze-b2
+    type: custom
+    host: Backblaze B2 # one private bucket with Object Lock; name in k8s/platform/openbao/values.yaml:94
+    serviceName: rclone crypt remote over b2
+  - server: minio-fw1
+    type: custom
+    host: 192.168.2.51
+    port: 9000
+    serviceName: MinIO on fw1, source buckets
+schema:
+  - name: openbao-snapshots
+    physicalName: offsite:openbao-snapshots
+    physicalType: object-prefix
+    description: Copied first, max 30m.
+  - name: etcd-snapshots
+    physicalName: offsite:etcd-snapshots
+    physicalType: object-prefix
+    description: Max 1h.
+  - name: cnpg-backups
+    physicalName: offsite:cnpg-backups
+    physicalType: object-prefix
+    description: Max 4h; the largest.
+slaProperties:
+  - { property: retention, value: 30, unit: d, description: "bucket default Object Lock governance 30 days; lifecycle hides after 30 days and deletes 7 days after hiding, so about 37 days (k8s/platform/openbao/values.yaml:90-93, set on the bucket by the operator and not read live)" }
+customProperties:
+  - property: replaceability
+    value: derived # a copy of the backups, which are copies
+  - property: producer
+    value: CronJob offsite-copy, schedule "30 5 * * *" (k8s/platform/openbao/values.yaml:82, templates/offsite-copy-cronjob.yaml), pinned to zone site-dpi next to fw1
+  - property: transport
+    value: direct, rclone copy MinIO to B2 over HTTPS, --transfers 2
+  - property: readers
+    value:
+      - scripts/backups/offsite-check.sh, run by hand with the read-only key
+      - restore by hand
+  - property: clock
+    value: { event: object modification time, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: "Object Lock 30d, lifecycle hide 30d then delete 7d (comment at k8s/platform/openbao/values.yaml:90-93)", live: "unknown" } # B2 was not contacted
+      compression: { declared: none, live: none }
+  - property: aging
+    value: [{ tier: hot, until: 30d }, { tier: hidden, after: 30d }, { tier: deleted, after: 37d }]
+  - property: quality
+    value: { completeness: the job exits non-zero if any bucket copy fails, timeliness: BackupsUnhealthy needs a success in 48h, uniqueness: none, validity: offsite-check.sh by hand }
+  - property: backup
+    value: none # this is the last copy
+  - property: lossSignal
+    value: { signal: "kube_cronjob_status_last_successful_time{cronjob=\"offsite-copy\"}", alert: "BackupsUnhealthy; CronJobFailed for a failed run" }
+  - property: alerts
+    value:
+      - BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380)
+      - CronJobFailed (alert-rules.yaml:517)
+  - property: sensitivity
+    value: secret # carries etcd snapshots and OpenBao snapshots; encrypted by rclone crypt before it leaves
+  - property: measure
+    value: { kind: cronjob, target: openbao/offsite-copy }

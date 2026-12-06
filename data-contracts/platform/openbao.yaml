@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: openbao.openbao.raft.secrets
+name: openbao
+version: 1.0.0
+status: active
+domain: platform
+description:
+  purpose: The cluster's runtime secret store, three-node Raft HA. Mounts are named only; no path or value appears in this file.
+  usage: Read by External Secrets Operator, by the platform CronJobs and mint jobs through Kubernetes auth, and by operators.
+  limitations: Lost quorum seals the cluster's secret delivery; auto-unseal is a single point of failure (see memory reference_openbao).
+servers:
+  - server: openbao
+    type: custom
+    host: openbao.openbao.svc
+    port: 8200
+    serviceName: openbao # StatefulSet of 3, PVCs data-openbao-0, -1, -2 (1Gi, local-path); Raft path /openbao/data (k8s/platform/openbao/values.yaml:17)
+schema:
+  - name: secret
+    physicalName: mount secret/
+    physicalType: kv-mount
+    description: KV mount holding application and platform secrets.
+  - name: auth/kubernetes
+    physicalName: mount auth/kubernetes
+    physicalType: auth-mount
+    description: Kubernetes auth roles used by the CronJobs and ESO.
+slaProperties:
+  - { property: retention, value: unlimited, description: secrets are kept until deleted; the raft log is compacted by OpenBao itself }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # secrets that were generated in OpenBao have no other copy; those copied from Ansible Vault could be reloaded
+  - property: producer
+    value: operators and the openbao_setup Ansible role, plus mint jobs
+  - property: transport
+    value: direct, HTTP API
+  - property: readers
+    value:
+      - External Secrets Operator (k8s/platform/external-secrets)
+      - openbao-snapshot and offsite-copy CronJobs (k8s/platform/openbao/templates)
+      - observability mint jobs (k8s/platform/observability/templates)
+      - service pods through ExternalSecrets
+  - property: clock
+    value: { event: none, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: { declared: none, live: none }
+  - property: aging
+    value: [{ tier: hot, until: never }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: none, validity: none }
+  - property: backup
+    value: daily Raft snapshot to MinIO on fw1 (backups/openbao-snapshots.yaml), copied off-site to B2 (backups/offsite-b2.yaml)
+  - property: lossSignal
+    value: { signal: "none for the raft data; the snapshot job's last success", alert: "BackupsUnhealthy, for the snapshot job only" }
+  - property: alerts
+    value:
+      - BackupsUnhealthy (alert-rules.yaml:380)
+  - property: sensitivity
+    value: secret
+  - property: measure
+    value: { kind: pvc, target: openbao/data-openbao-0 } # data-openbao-1 and data-openbao-2 hold the same Raft data; the collector reads one target

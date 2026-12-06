@@ -1,0 +1,144 @@
+{
+  "policies": [
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "table": "public.events"
+    },
+    {
+      "interval": "90 days",
+      "policy": "retention",
+      "scheduled": true,
+      "table": "public.movers"
+    },
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "table": "public.option_snapshots"
+    },
+    {
+      "interval": "1 year",
+      "policy": "retention",
+      "scheduled": true,
+      "table": "public.orders"
+    },
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "table": "public.position_snapshots"
+    },
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "table": "public.quotes"
+    },
+    {
+      "interval": "30 days",
+      "policy": "retention",
+      "scheduled": true,
+      "table": "public.quotes"
+    },
+    {
+      "interval": "2 years",
+      "policy": "retention",
+      "scheduled": true,
+      "table": "public.transactions"
+    }
+  ],
+  "relations": [
+    {
+      "kind": "table",
+      "name": "migrations.schema_migrations"
+    },
+    {
+      "kind": "table",
+      "name": "public.account_message_rejects"
+    },
+    {
+      "kind": "table",
+      "name": "public.account_snapshots"
+    },
+    {
+      "kind": "view",
+      "name": "public.candle_backfill_gaps"
+    },
+    {
+      "kind": "view",
+      "name": "public.candle_backfill_gaps_1d"
+    },
+    {
+      "kind": "view",
+      "name": "public.candle_backfill_gaps_1h"
+    },
+    {
+      "kind": "view",
+      "name": "public.candle_source_variance"
+    },
+    {
+      "kind": "view",
+      "name": "public.candle_source_variance_1d"
+    },
+    {
+      "kind": "view",
+      "name": "public.candle_source_variance_1h"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.candles"
+    },
+    {
+      "kind": "cagg",
+      "name": "public.candles_1d"
+    },
+    {
+      "kind": "cagg",
+      "name": "public.candles_1h"
+    },
+    {
+      "kind": "cagg",
+      "name": "public.candles_from_quotes"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.events"
+    },
+    {
+      "kind": "view",
+      "name": "public.events_current"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.movers"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.option_snapshots"
+    },
+    {
+      "kind": "table",
+      "name": "public.order_status_history"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.orders"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.position_snapshots"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.quotes"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.transactions"
+    }
+  ],
+  "source": "k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh",
+  "timescaledb": "2.19.3"
+}

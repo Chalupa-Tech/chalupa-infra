@@ -1,0 +1,69 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.candle_backfill_gaps
+name: candle_backfill_gaps
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: Quote-derived candles that have no matching Schwab price-history bar after the expected backfill delay, at 5m, 1h and 1d.
+  usage: The reconciliation check of the quote-to-candle chain; a row is a bar the nightly backfill has not (yet) produced a counterpart for.
+  limitations: Plain views over candles, computed on every read. Each only looks at days or hours where Schwab history exists for some symbol, so a symbol or day with no Schwab bars at all is not listed (the 5m view needs a Schwab 5m bar on the same Chicago day; the 1h view needs a 30m bar in that hour). The 1d view compares the UTC date of the quote bar with the Chicago date of the Schwab bar.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: candle_backfill_gaps
+    physicalName: public.candle_backfill_gaps
+    physicalType: view # 5m; quote bars older than 4 hours with volume > 0
+    properties: &gapcols
+      - { name: time, physicalType: timestamptz, description: start of the quote-derived bar }
+      - { name: symbol, physicalType: text }
+      - { name: frequency, physicalType: text }
+      - { name: quote_close, physicalType: float8 }
+      - { name: age, physicalType: interval, description: now() - time }
+  - name: candle_backfill_gaps_1h
+    physicalName: public.candle_backfill_gaps_1h
+    physicalType: view # 1h; quote bars older than 4 hours with volume > 0; counterpart is two 30m Schwab bars
+    properties: *gapcols
+  - name: candle_backfill_gaps_1d
+    physicalName: public.candle_backfill_gaps_1d
+    physicalType: view # 1d; quote bars older than 2 days
+    properties: *gapcols
+slaProperties:
+  - { property: retention, value: unlimited, description: stores nothing; follows candles }
+customProperties:
+  - property: replaceability
+    value: derived # recomputed from candles on every read
+  - property: producer
+    value: none, plain views defined by migration 001 (k8s/apps/schwab/timescaledb/migrations/001_candle_reconciliation_views.sql)
+  - property: transport
+    value: direct, a query over candles
+  - property: readers
+    value:
+      - Schwab Trading dashboard panel "Backfill Gaps" (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:586), the three views chosen by the recon_freq variable
+  - property: clock
+    value: { event: time (start of the quote-derived bar; age is measured from it), receipt: none }
+  - property: policy
+    value:
+      retention: none
+      compression: none
+  - property: aging
+    value: none # stores nothing; rows appear and disappear as candles changes
+  - property: quality
+    value: { completeness: these views are the completeness check on the quote-derived candles, timeliness: unknown, uniqueness: none, validity: none }
+  - property: backup
+    value: none # a view stores nothing; the definition is in migration 001 in git
+  - property: lossSignal
+    value: { signal: "the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard", alert: "none" }
+  - property: alerts
+    value:
+      - none on the views
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.candle_backfill_gaps }

@@ -1,0 +1,73 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.position_snapshots
+name: position_snapshots
+version: 1.0.0
+status: active
+domain: account-history
+description:
+  purpose: "One row per position in every account message: the live account's holdings every 15 minutes, every message stored."
+  usage: "go-notify reads it for the morning message and close summary."
+  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Hypertable with 30-day chunks. `item` is the index in the message's position list, so no two positions collide. A one-off backfill (origin = metrics) leaves some columns NULL."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: position_snapshots
+    physicalName: public.position_snapshots
+    physicalType: table # a hypertable, 30-day chunks (009_live_account_history.sql make_hypertable_30d); ODCS has no hypertable type
+    properties:
+      - { name: time, physicalType: timestamptz, required: true, partitioned: true } # the feed's envelope timestamp
+      - { name: source, physicalType: text, required: true }
+      - { name: origin, physicalType: text, required: true }
+      - { name: received_at, physicalType: timestamptz, required: true }
+      - { name: item, physicalType: int2, required: true } # index in the message's position list
+      - { name: symbol, physicalType: text, required: true } # OCC symbol for an option
+      - { name: asset_type, physicalType: text }
+      - { name: quantity, physicalType: float8 }
+      - { name: long_quantity, physicalType: float8 }
+      - { name: short_quantity, physicalType: float8 }
+      - { name: current_price, physicalType: float8 }
+      - { name: average_price, physicalType: float8 }
+      - { name: market_value, physicalType: float8 }
+      - { name: day_gain_loss, physicalType: float8 }
+      - { name: day_gain_loss_pct, physicalType: float8 }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database; migration 009 declares none" }
+customProperties:
+  - property: replaceability
+    value: "irreplaceable" # migration 009 says this history cannot be re-fetched (009_live_account_history.sql:2); whether Schwab can re-serve any window of it was not checked
+  - property: producer
+    value: "go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go)"
+  - property: transport
+    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+  - property: readers
+    value:
+      - "go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql)"
+      - "no dashboard or infra file reads it (grep of scripts/dashboards and k8s)"
+  - property: clock
+    value: { event: time, receipt: received_at } # time is the feed's envelope timestamp; received_at is when the writer stored the row
+  - property: policy
+    value:
+      retention: { declared: "none (009_live_account_history.sql:2)", live: "none" }
+      compression: { declared: "7 days, segmentby source and symbol (009_live_account_history.sql add_policy_7d)", live: "7 days" }
+  - property: aging
+    value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "unknown", timeliness: "unknown", uniqueness: "unique index (source, time, item) position_snapshots_key", validity: "NOT NULL columns only" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490)"
+  - property: sensitivity
+    value: "personal financial"
+  - property: measure
+    value: { kind: hypertable, target: public.position_snapshots, timeColumn: time }

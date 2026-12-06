@@ -1,0 +1,74 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.option_snapshots
+name: option_snapshots
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: Option chain snapshots of the watched underlyings, one row per contract per snapshot, kept as research history.
+  usage: Shown as a row count on the Schwab Trading dashboard; no service or backtest reads it yet.
+  limitations: Partial chains are possible when a multi-part publish fails after retries (go-schwab-feed internal/metrics/metrics.go option_snapshot_publish_failures_total). Prices are 4-byte reals.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: option_snapshots
+    physicalName: public.option_snapshots
+    physicalType: table # a hypertable, 1-day chunks; ODCS has no hypertable type
+    properties:
+      - { name: snapshot_at, physicalType: timestamptz, required: true, partitioned: true }
+      - { name: received_at, physicalType: timestamptz, required: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: expiry, physicalType: date, required: true }
+      - { name: strike, physicalType: float4, required: true }
+      - { name: type, physicalType: char, required: true, description: C or P }
+      - { name: bid, physicalType: float4 }
+      - { name: ask, physicalType: float4 }
+      - { name: volume, physicalType: int4 }
+      - { name: open_interest, physicalType: int4 }
+      - { name: iv, physicalType: float4 }
+      - { name: delta, physicalType: float4 }
+      - { name: underlying_bid, physicalType: float4 }
+      - { name: underlying_ask, physicalType: float4 }
+      - { name: underlying_last, physicalType: float4 }
+      - { name: trigger, physicalType: text, required: true, description: interval or 1545 or close }
+      - { name: source, physicalType: text, required: true, classification: internal } # the Schwab registration name
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job in the live database }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # Schwab's chain is a live snapshot; migrations/004_option_snapshots.sql:4 "research history that cannot be re-fetched"
+  - property: producer
+    value: go-market-store, Store.InsertOptionSnapshots (internal/store/store.go:247) from OptionsConsumer.Handle (internal/consumer/options.go:99); chains fetched by go-schwab-feed (internal/feed/scheduler.go:276)
+  - property: transport
+    value: NATS stream SCHWAB_MARKET, subjects market.options.>, durable market-store-options; published by go-schwab-feed
+  - property: readers
+    value:
+      - Grafana panel Recorded rows per source per day, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
+  - property: clock
+    value: { event: "snapshot_at, the envelope timestamp: go-schwab-feed's fetchedAt, taken before the chain is fetched (internal/feed/scheduler.go:276, options.go:151); Schwab gives no quote time per contract", receipt: "received_at, go-market-store's clock when it consumes the message (internal/consumer/options.go:106)" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/004_option_snapshots.sql:4), live: none }
+      compression: { declared: "7 days (migrations/004_option_snapshots.sql add_compression_policy, segmentby symbol)", live: "7 days" }
+  - property: aging
+    value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "counters for contracts dropped by the moneyness filter and snapshots skipped, in go-schwab-feed (internal/metrics/metrics.go:128-147)", timeliness: none, uniqueness: "unique key (symbol, snapshot_at, expiry, strike, type); a redelivered message inserts nothing (internal/store/store.go:296)", validity: "consumer skips wrong-version and undecodable messages and bad contracts, counted by reason (internal/consumer/options.go:112-169)" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_option_messages_skipped_total{reason}, marketstore_option_messages_failed_total (go-market-store internal/metrics/metrics.go); option_snapshot_publish_failures_total (go-schwab-feed)", alert: "none on the counters; NatsConsumerBacklog only for a message redelivered for ever" }
+  - property: alerts
+    value:
+      - none on the table
+      - "transport only, durable market-store-options: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: hypertable, target: public.option_snapshots, timeColumn: snapshot_at }

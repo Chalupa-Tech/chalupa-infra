@@ -1,0 +1,86 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: victoriametrics.vmsingle-vmstack.observability.metrics
+name: victoriametrics
+version: 1.0.0
+status: active
+domain: observability
+description:
+  purpose: Time series scraped from our services, from NATS, TimescaleDB, the k3s control plane and the nodes, plus alert and recording-rule results.
+  usage: Read by Grafana dashboards, by vmalert for every alert rule, and by the Grafana MCP used from Claude sessions.
+  limitations: Single replica on a Longhorn volume set to 2 replicas (its StorageClass longhorn-single defaults to 1; 2 running on 2026-12-05) with no backup; a lost volume loses all history. Service metrics carry account figures (see the schwab_account_ and schwab_position_ objects).
+servers:
+  - server: vmsingle-vmstack
+    type: custom
+    host: vmsingle-vmstack.observability.svc
+    port: 8428
+    serviceName: vmsingle-vmstack # VMSingle from the victoria-metrics-k8s-stack chart, PVC vmsingle-vmstack 20Gi on longhorn-single
+schema:
+  - name: go-schwab-feed
+    physicalName: schwab_feed_ # also schwab_quote_*, schwab_account_*, schwab_position_*, option_snapshot_*
+    physicalType: metric-prefix
+    description: Scrape job go-schwab-feed (VMServiceScrape, namespace schwab-ddowell). Poll counts and durations, watchlist size, NATS publishes, and per-symbol quote, account and position gauges.
+  - name: go-schwab-auth
+    physicalName: schwab_auth_
+    physicalType: metric-prefix
+    description: Scrape job go-schwab-auth. Token expiry, refresh counts and durations.
+  - name: go-market-store
+    physicalName: marketstore_
+    physicalType: metric-prefix
+    description: Scrape job go-market-store. Rows written, events processed, consumer pending and ack-pending, last event time.
+  - name: go-event-feed
+    physicalName: eventfeed_
+    physicalType: metric-prefix
+    description: Scrape job go-event-feed. Requests by code, events published and unchanged, last success time, poll duration.
+  - name: go-notify
+    physicalName: go_notify_
+    physicalType: metric-prefix
+    description: Scrape job go-notify-subscriber. Discord messages sent by kind and level.
+  - name: go-paper-trader
+    physicalName: paper_
+    physicalType: metric-prefix
+    description: Scrape job go-paper-trader (service built from go-schwab-accounts-and-trading). Equity, cash, positions, orders, fills, fill quality and persist durations.
+  - name: go-telemetry-mesh
+    physicalName: telemetry_mesh_
+    physicalType: metric-prefix
+    description: Scrape job telemetry-mesh (namespace telemetry-mesh). Probe results and durations, peers discovered, cluster health.
+  - name: go-platform natsconn
+    physicalName: natsconn_
+    physicalType: metric-prefix
+    description: Shared go-platform natsconn metrics (connected, disconnects, async errors, consume errors, consumer recreations), exported by every service that uses natsconn and so scraped under each service's job.
+slaProperties:
+  - { property: retention, value: 14, unit: d, description: "-retentionPeriod flag on vmsingle, read live from /flags; no size cap" }
+customProperties:
+  - property: replaceability
+    value: operational
+  - property: producer
+    value: vmagent-vmstack scrapes VMServiceScrape, VMPodScrape and VMNodeScrape targets; the otel collector remote-writes traces_span_metrics_* (k8s/platform/otel-collector/values.yaml:61); vmalert writes ALERTS series
+  - property: transport
+    value: direct, pull scrape by vmagent; remote write from the otel collector to /api/v1/write
+  - property: readers
+    value:
+      - Grafana dashboards (k8s/platform/observability/files/*.json)
+      - vmalert rule evaluation (k8s/platform/observability/templates/alert-rules.yaml)
+      - Grafana MCP from Claude sessions
+  - property: clock
+    value: { event: sample timestamp set by vmagent at scrape, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 14d (k8s/platform/observability/values.yaml:12 retentionPeriod), live: 14d }
+      compression: { declared: none, live: VictoriaMetrics built-in block compression only }
+  - property: aging
+    value: [{ tier: hot, until: 14d }, { tier: deleted, after: 14d }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: none, validity: none }
+  - property: backup
+    value: none # volume set to 2 Longhorn replicas (StorageClass longhorn-single defaults to 1, k8s/platform/observability/values.yaml:38); no Longhorn recurring job or backup target
+  - property: lossSignal
+    value: { signal: "absent current samples; vmagent persistent queue backlog (vm_persistentqueue_bytes_pending); vm_rows_ignored_total, vm_rows_invalid_total", alert: "MetricsPipelineStale (alert-rules.yaml) for a stalled pipeline; none on ignored or invalid rows" }
+  - property: alerts
+    value:
+      - scrape failures TooManyScrapeErrors (k8s/platform/observability/values.yaml:289)
+      - per-service rules in k8s/platform/observability/templates/alert-rules.yaml
+  - property: sensitivity
+    value: personal financial # schwab_account_value, schwab_account_buying_power, schwab_account_day_gain_loss and schwab_position_* are account figures; the rest is operational
+  - property: measure
+    value: { kind: victoriametrics, target: observability/vmsingle-vmstack }

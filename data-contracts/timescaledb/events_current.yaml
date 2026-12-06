@@ -1,0 +1,53 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.events_current
+name: events_current
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: The events table without rows that a later row supersedes, and without old-id insider lines once their per-line copies exist.
+  usage: A convenience view for readers who want the current version of each item.
+  limitations: Nothing in the service code reads it; go-notify reads events directly. It scans events with an anti-join, so it is only as fast as the table.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: events_current
+    physicalName: public.events_current
+    physicalType: view # same columns as events
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows events }
+customProperties:
+  - property: replaceability
+    value: derived # from events (migrations/011_events_current_insider_lines.sql)
+  - property: producer
+    value: none # a view over events, defined in migrations/005_events.sql and redefined in migrations/011_events_current_insider_lines.sql
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value: none # no reader found in any service repo at origin/main or in the Grafana dashboards under k8s/
+  - property: clock
+    value: { event: "known_at, inherited from events", receipt: "received_at, inherited from events" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows events" }]
+  - property: quality
+    value: { completeness: unknown, timeliness: none, uniqueness: "one row per item version nothing supersedes; the insider hiding rule is a heuristic (migrations/011_events_current_insider_lines.sql:12-17)", validity: none }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention (the definition travels with the database)"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.events_current }

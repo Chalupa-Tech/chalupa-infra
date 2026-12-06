@@ -1,0 +1,72 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.order_status_history
+name: order_status_history
+version: 1.0.0
+status: active
+domain: account-history
+description:
+  purpose: "One row per change of a live order's status or filled quantity, keyed on the order's business key."
+  usage: "No reader found: go-notify reads the separate orders table, not this one."
+  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. observed_at is the feed's timestamp of the snapshot that first showed the state, so it can lag the real change."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: order_status_history
+    physicalName: public.order_status_history
+    physicalType: table
+    properties:
+      - { name: source, physicalType: text, required: true }
+      - { name: order_id, physicalType: int8, required: true }
+      - { name: observed_at, physicalType: timestamptz, required: true } # feed timestamp of the snapshot that first showed this state
+      - { name: origin, physicalType: text, required: true }
+      - { name: received_at, physicalType: timestamptz, required: true }
+      - { name: symbol, physicalType: text }
+      - { name: side, physicalType: text }
+      - { name: order_type, physicalType: text }
+      - { name: status, physicalType: text }
+      - { name: quantity, physicalType: float8 }
+      - { name: filled_qty, physicalType: float8 }
+      - { name: price, physicalType: float8 }
+      - { name: filled_price, physicalType: float8 }
+      - { name: entered_time, physicalType: timestamptz }
+      - { name: close_time, physicalType: timestamptz }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database; migration 009 declares none" }
+customProperties:
+  - property: replaceability
+    value: "irreplaceable" # migration 009 says this history cannot be re-fetched (009_live_account_history.sql:2); whether Schwab can re-serve any window of it was not checked
+  - property: producer
+    value: "go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go)"
+  - property: transport
+    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+  - property: readers
+    value:
+      - "go-market-store's own writer, Store.AppendOrderStatus (internal/store/account.go:115), which reads each order's latest row to decide whether a snapshot is a state change; no other reader (grep of go-notify, go-schwab-accounts-and-trading, scripts/dashboards and k8s)"
+  - property: clock
+    value: { event: observed_at, receipt: received_at } # observed_at is the feed's envelope timestamp of the first snapshot showing the state
+  - property: policy
+    value:
+      retention: { declared: "none (009_live_account_history.sql:2)", live: "none" }
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "unknown", timeliness: "unknown", uniqueness: "primary key (source, order_id, observed_at)", validity: "NOT NULL columns only" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490)"
+  - property: sensitivity
+    value: "personal financial"
+  - property: measure
+    value: { kind: table, target: public.order_status_history, timeColumn: observed_at }

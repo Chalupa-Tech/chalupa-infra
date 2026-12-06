@@ -8,7 +8,9 @@ on:
       - '**.yaml'
       - '**.sh'
       - 'scripts/raspberrypi-k3s/ansible/**'
-      - 'k8s/apps/schwab/timescaledb/migrations/**'
+      - 'k8s/apps/schwab/timescaledb/**'
+      - 'data-contracts/**'
+      - 'scripts/data-register/**'
   pull_request:
     branches: [main]
     paths:
@@ -16,7 +18,9 @@ on:
       - '**.yaml'
       - '**.sh'
       - 'scripts/raspberrypi-k3s/ansible/**'
-      - 'k8s/apps/schwab/timescaledb/migrations/**'
+      - 'k8s/apps/schwab/timescaledb/**'
+      - 'data-contracts/**'
+      - 'scripts/data-register/**'
 
 jobs:
   changes:
@@ -29,6 +33,7 @@ jobs:
       release: ${{ steps.filter.outputs.release }}
       timescaledb: ${{ steps.filter.outputs.timescaledb }}
       alertrules: ${{ steps.filter.outputs.alertrules }}
+      dataregister: ${{ steps.filter.outputs.dataregister }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -48,9 +53,22 @@ jobs:
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
+              - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
+              - 'data-contracts/schema-catalog.json'
+              - 'k8s/bootstrap/user-apps-appset.yaml'
+              - '.github/workflows/validate-infra.yml'
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
+              - '.github/workflows/validate-infra.yml'
+            dataregister:
+              - 'data-contracts/**'
+              - 'scripts/data-register/**'
+              - 'scripts/ci-tests/data-register-test.sh'
+              - 'k8s/apps/schwab/timescaledb/**'
+              - 'k8s/platform/nats/**'
+              - 'k8s/bootstrap/**'
+              - 'k8s/platform/observability/templates/alert-rules.yaml'
               - '.github/workflows/validate-infra.yml'
 
   release-workflow-test:
@@ -109,6 +127,23 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/nats-alert-rules-test.sh
+
+  data-register-test:
+    name: Dataset Register Test
+    needs: changes
+    if: needs.changes.outputs.dataregister == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/data-register/go.mod
+          cache-dependency-path: scripts/data-register/go.sum
+
+      - name: Every stream and table has a contract, and REPORT.md is current
+        run: scripts/ci-tests/data-register-test.sh
 
   timescaledb-migrations-db-test:
     name: TimescaleDB Migrations DB Test

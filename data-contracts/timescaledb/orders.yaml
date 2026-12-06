@@ -1,0 +1,71 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.orders
+name: orders
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: Orders of the live Schwab account as the feed last saw them, one row per order, updated while the order changes.
+  usage: Read by go-notify for the filled-orders part of its digest and by the Recent Orders panel of the Schwab Trading dashboard.
+  limitations: Personal financial data, no value is recorded in this contract. The feed fetches orders entered in the last 7 days, at most 100, for the first linked account only (go-schwab-feed internal/schwab/client.go:536-545). The go-notify comment says the table keeps a row per order and snapshot time; the upsert keeps one row per order.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: orders
+    physicalName: public.orders
+    physicalType: table # a hypertable, 7-day chunks; ODCS has no hypertable type
+    properties:
+      - { name: time, physicalType: timestamptz, required: true, partitioned: true, description: the order's entered time }
+      - { name: order_id, physicalType: int8, required: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: side, physicalType: text }
+      - { name: order_type, physicalType: text }
+      - { name: status, physicalType: text }
+      - { name: quantity, physicalType: float8 }
+      - { name: filled_qty, physicalType: float8 }
+      - { name: price, physicalType: float8 }
+      - { name: filled_price, physicalType: float8 }
+      - { name: entered_time, physicalType: timestamptz }
+      - { name: filled_time, physicalType: timestamptz, description: set from Schwab's close time }
+      - { name: source, physicalType: text, classification: internal } # the Schwab registration name
+slaProperties:
+  - { property: retention, value: 1, unit: y, description: retention job in the live database }
+customProperties:
+  - property: replaceability
+    value: refetchable-until 7 days after entry # the feed's poll window (go-schwab-feed internal/schwab/client.go:536); what Schwab itself serves further back was not checked
+  - property: producer
+    value: go-market-store, Store.UpsertOrders (internal/store/store.go:107) from Consumer.handleOrders (internal/consumer/consumer.go); polled by go-schwab-feed pollOrders every 5 minutes (internal/feed/scheduler.go:388)
+  - property: transport
+    value: NATS stream SCHWAB_MARKET, subject market.orders, durable market-store (table); the market-store-account durable also reads market.orders for the live account history; published by go-schwab-feed
+  - property: readers
+    value:
+      - go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22)
+      - Grafana panel Recent Orders, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
+  - property: clock
+    value: { event: "time, set to the order's entered_time from Schwab (go-market-store internal/store/store.go:115); filled_time is Schwab's close time", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 1 year (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:205 add_retention_policy), live: 1 year }
+      compression: { declared: none, live: none }
+  - property: aging
+    value: [{ tier: hot, until: 1y }, { tier: deleted, after: 1y }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: "unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150)", validity: none }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_events_failed_total{type=\"orders\"} (go-market-store internal/consumer/consumer.go)", alert: "none on the counters; NatsConsumerBacklog only for a message redelivered for ever" }
+  - property: alerts
+    value:
+      - none on the table
+      - "transport only, durables market-store and market-store-account: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
+  - property: sensitivity
+    value: personal financial
+  - property: measure
+    value: { kind: hypertable, target: public.orders, timeColumn: time }

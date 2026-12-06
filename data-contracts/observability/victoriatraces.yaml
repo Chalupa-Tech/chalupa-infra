@@ -1,0 +1,80 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: victoriatraces.vt-single.observability.traces
+name: victoriatraces
+version: 1.0.0
+status: active
+domain: observability
+description:
+  purpose: Distributed trace spans sent by our Go services through the otel collector.
+  usage: Read through the VictoriaTraces Grafana datasource, the traces-explorer, trace-detail and otel-apm dashboards.
+  limitations: Three days and 5GiB at most, whichever binds first; no backup.
+servers:
+  - server: victoria-traces-vt-single-server
+    type: custom
+    host: victoria-traces-vt-single-server.observability.svc
+    port: 10428
+    serviceName: victoria-traces-vt-single-server # StatefulSet, PVC 8Gi on longhorn (2 replicas)
+schema:
+  - name: go-event-feed
+    physicalName: service go-event-feed
+    physicalType: trace-service
+    description: Service names with traces, read live from the Jaeger-compatible /select/jaeger/api/services.
+  - name: go-market-store
+    physicalName: service go-market-store
+    physicalType: trace-service
+    description: Sends traces.
+  - name: go-notify
+    physicalName: service go-notify
+    physicalType: trace-service
+    description: Sends traces.
+  - name: go-schwab-auth
+    physicalName: service go-schwab-auth
+    physicalType: trace-service
+    description: Sends traces.
+  - name: go-schwab-auth-token-watcher
+    physicalName: service go-schwab-auth-token-watcher
+    physicalType: trace-service
+    description: Sends traces (the token-expiration-watcher CronJob).
+  - name: go-schwab-feed
+    physicalName: service go-schwab-feed
+    physicalType: trace-service
+    description: Sends traces.
+  - name: go-telemetry-mesh
+    physicalName: service go-telemetry-mesh
+    physicalType: trace-service
+    description: Sends traces.
+slaProperties:
+  - { property: retention, value: 3, unit: d, description: "-retentionPeriod flag, plus -retention.maxDiskSpaceUsageBytes 5GiB, both read by the collector from its /metrics flag lines" }
+customProperties:
+  - property: replaceability
+    value: operational
+  - property: producer
+    value: the otel collector DaemonSet (k8s/platform/otel-collector/values.yaml:57-59 exporter otlp_http to /insert/opentelemetry) receiving OTLP on 4317 and 4318; go-paper-trader is not in the live service list
+  - property: transport
+    value: direct, OTLP from the services to the collector on the node, then OTLP/HTTP to VictoriaTraces; the collector also derives traces_span_metrics_* and remote-writes them to VictoriaMetrics (values.yaml:75-82)
+  - property: readers
+    value:
+      - Grafana VictoriaTraces datasource (k8s/platform/observability/templates/victoriatraces-datasource.yaml)
+      - dashboards traces-explorer.json, trace-detail.json and otel-apm.json (k8s/platform/observability/files)
+  - property: clock
+    value: { event: span start time, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 3d and 5GiB (k8s/platform/victoria-traces/values.yaml:11-12), live: 3d and 5GiB }
+      compression: { declared: none, live: VictoriaTraces built-in only }
+  - property: aging
+    value: [{ tier: hot, until: 3d }, { tier: deleted, after: 3d }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: none, validity: none }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: "vt_rows_dropped_total on the store's own /metrics, which VictoriaMetrics does not scrape", alert: "none" }
+  - property: alerts
+    value:
+      - none on the store
+  - property: sensitivity
+    value: operational # span attributes may carry request details; no scan has been made
+  - property: measure
+    value: { kind: victoriatraces, target: observability/victoria-traces-vt-single-server }

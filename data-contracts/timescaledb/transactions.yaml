@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.transactions
+name: transactions
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: Trade transactions of the live Schwab account, one row per transaction.
+  usage: Feeds the Cumulative P&L panel of the Schwab Trading dashboard.
+  limitations: Personal financial data, no value is recorded in this contract. Only transactions of type TRADE, the last 30 days at each poll, first linked account only (go-schwab-feed internal/schwab/client.go:625-640).
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: transactions
+    physicalName: public.transactions
+    physicalType: table # a hypertable, 7-day chunks; ODCS has no hypertable type
+    properties:
+      - { name: time, physicalType: timestamptz, required: true, partitioned: true, description: the transaction's trade date }
+      - { name: transaction_id, physicalType: int8, required: true }
+      - { name: symbol, physicalType: text }
+      - { name: type, physicalType: text }
+      - { name: amount, physicalType: float8 }
+      - { name: net_amount, physicalType: float8 }
+      - { name: description, physicalType: text }
+      - { name: trade_date, physicalType: timestamptz }
+      - { name: settle_date, physicalType: timestamptz }
+      - { name: source, physicalType: text, classification: internal } # the Schwab registration name
+slaProperties:
+  - { property: retention, value: 2, unit: y, description: retention job in the live database }
+customProperties:
+  - property: replaceability
+    value: refetchable-until 30 days after the trade # the feed's poll window (go-schwab-feed internal/schwab/client.go:625); what Schwab itself serves further back was not checked
+  - property: producer
+    value: go-market-store, Store.UpsertTransactions (internal/store/store.go:165) from Consumer.handleTransactions (internal/consumer/consumer.go); polled by go-schwab-feed pollTransactions every hour (internal/feed/scheduler.go:410)
+  - property: transport
+    value: NATS stream SCHWAB_MARKET, subject market.transactions, durable market-store; published by go-schwab-feed
+  - property: readers
+    value:
+      - Grafana panel Cumulative P&L, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
+  - property: clock
+    value: { event: "time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173)", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 2 years (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:222 add_retention_policy), live: 2 years }
+      compression: { declared: none, live: none }
+  - property: aging
+    value: [{ tier: hot, until: 2y }, { tier: deleted, after: 2y }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: "unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206)", validity: none }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_events_failed_total{type=\"transactions\"} (go-market-store internal/consumer/consumer.go)", alert: "none on the counters; NatsConsumerBacklog only for a message redelivered for ever" }
+  - property: alerts
+    value:
+      - none on the table
+      - "transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
+  - property: sensitivity
+    value: personal financial
+  - property: measure
+    value: { kind: hypertable, target: public.transactions, timeColumn: time }

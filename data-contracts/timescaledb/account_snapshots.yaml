@@ -1,0 +1,68 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.account_snapshots
+name: account_snapshots
+version: 1.0.0
+status: active
+domain: account-history
+description:
+  purpose: "One row per account message (every 15 minutes): headline account values of the live account, the full account number not kept."
+  usage: "go-notify reads it for each holding's weight in its messages."
+  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table by design: at most 96 rows a day at one message every 15 minutes; the register measures the actual rate, which is lower. A one-off end-of-day backfill from the feed's gauges (origin = metrics) leaves some columns NULL."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: account_snapshots
+    physicalName: public.account_snapshots
+    physicalType: table
+    properties:
+      - { name: time, physicalType: timestamptz, required: true } # the feed's envelope timestamp
+      - { name: source, physicalType: text, required: true }
+      - { name: origin, physicalType: text, required: true } # stream or metrics
+      - { name: received_at, physicalType: timestamptz, required: true }
+      - { name: account_number_last4, physicalType: text }
+      - { name: total_value, physicalType: float8 }
+      - { name: day_gain_loss, physicalType: float8 }
+      - { name: buying_power, physicalType: float8 }
+      - { name: available_funds, physicalType: float8 }
+      - { name: maintenance_req, physicalType: float8 }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database; migration 009 declares none" }
+customProperties:
+  - property: replaceability
+    value: "irreplaceable" # migration 009 says this history cannot be re-fetched (009_live_account_history.sql:2); whether Schwab can re-serve any window of it was not checked
+  - property: producer
+    value: "go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go)"
+  - property: transport
+    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+  - property: readers
+    value:
+      - "go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql)"
+      - "no dashboard or infra file reads it (grep of scripts/dashboards and k8s)"
+  - property: clock
+    value: { event: time, receipt: received_at } # time is the feed's envelope timestamp; received_at is when the writer stored the row
+  - property: policy
+    value:
+      retention: { declared: "none (009_live_account_history.sql:2)", live: "none" }
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "unknown", timeliness: "unknown", uniqueness: "primary key (source, time)", validity: "NOT NULL columns only" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490)"
+  - property: sensitivity
+    value: "personal financial"
+  - property: measure
+    value: { kind: table, target: public.account_snapshots, timeColumn: time }

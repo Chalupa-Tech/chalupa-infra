@@ -1,0 +1,59 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: grafana.observability-grafana.observability.sqlite
+name: grafana
+version: 1.0.0
+status: active
+domain: observability
+description:
+  purpose: "Grafana's own SQLite database (grafana.db): service accounts and their tokens, folders, UI-saved dashboards, annotations, user preferences and OIDC user records."
+  usage: Read and written by Grafana only. Provisioned dashboards do not live here.
+  limitations: One replica, Recreate strategy, a Longhorn volume with 2 replicas (its StorageClass longhorn-single defaults to 1; the volume is set to 2, 2 running on 2026-12-05); no backup of the database.
+servers:
+  - server: observability-grafana
+    type: custom
+    host: observability-grafana.observability.svc
+    port: 80
+    serviceName: observability-grafana # Deployment, PVC observability-grafana 10Gi on longhorn-single, mounted at /var/lib/grafana
+schema:
+  - name: grafana.db
+    physicalName: /var/lib/grafana/grafana.db
+    physicalType: sqlite
+    description: Service accounts and tokens, folders, UI-saved dashboards, annotations, preferences. The claude-desktop Viewer service account is re-minted by a PostSync job only when absent (k8s/platform/observability/templates/grafana-sa-mint-claude-desktop-job.yaml).
+  - name: provisioned dashboards
+    physicalName: ConfigMaps labelled grafana_dashboard=1
+    physicalType: configmap
+    description: Dashboards are code, rendered from k8s/platform/observability/files/*.json and templates/*-dashboard.yaml and loaded by the dashboards sidecar (values.yaml:105). They are rebuilt from git, not from the database.
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention setting; the database grows with annotations and UI-saved content }
+customProperties:
+  - property: replaceability
+    value: derived # dashboards, datasources and the admin login are rebuilt from git and secrets; UI-saved dashboards, annotations and tokens other than claude-desktop are not
+  - property: producer
+    value: Grafana, written through its UI and API
+  - property: transport
+    value: direct
+  - property: readers
+    value:
+      - Grafana itself
+  - property: clock
+    value: { event: none, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: { declared: none, live: none }
+  - property: aging
+    value: [{ tier: hot, until: never }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: none, validity: none }
+  - property: backup
+    value: none # volume set to 2 Longhorn replicas (StorageClass longhorn-single defaults to 1, k8s/platform/observability/values.yaml:71); no Longhorn recurring job exists live
+  - property: lossSignal
+    value: { signal: "none for the content; longhorn_volume_robustness for the volume", alert: "LonghornVolumeFaulted, LonghornVolumeDegraded, for the volume only" }
+  - property: alerts
+    value:
+      - LonghornVolumeFaulted, LonghornVolumeDegraded
+  - property: sensitivity
+    value: operational # holds service account token hashes and OIDC user emails
+  - property: measure
+    value: { kind: pvc, target: observability/observability-grafana }

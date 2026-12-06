@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.account_message_rejects
+name: account_message_rejects
+version: 1.0.0
+status: active
+domain: account-history
+description:
+  purpose: "Quarantine of market.account and market.orders messages the writer cannot store as rows, kept byte for byte for replay after the stream drops them."
+  usage: "Expected to stay empty; read by hand when a rejection counter moves."
+  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. The body column holds the raw message, which is account data: it is personal financial even though no row is expected."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: account_message_rejects
+    physicalName: public.account_message_rejects
+    physicalType: table
+    properties:
+      - { name: stream_time, physicalType: timestamptz, required: true } # when the stream stored it
+      - { name: stream_seq, physicalType: int8, required: true } # with stream_time, the identity
+      - { name: subject, physicalType: text, required: true }
+      - { name: reason, physicalType: text, required: true }
+      - { name: error, physicalType: text }
+      - { name: body, physicalType: bytea, required: true } # the raw message
+      - { name: received_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database; migration 009 declares none" }
+customProperties:
+  - property: replaceability
+    value: "irreplaceable" # holds messages the stream may drop; whether the stream still has them was not checked
+  - property: producer
+    value: "go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178)"
+  - property: transport
+    value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
+  - property: readers
+    value:
+      - "none in code; read by hand (migration 009 comment says expected to stay empty)"
+  - property: clock
+    value: { event: stream_time, receipt: received_at } # stream_time is when JetStream stored the message
+  - property: policy
+    value:
+      retention: { declared: "none (009_live_account_history.sql:2)", live: "none" }
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (stream_time, stream_seq)", validity: "none" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go)", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490)"
+  - property: sensitivity
+    value: "personal financial"
+  - property: measure
+    value: { kind: table, target: public.account_message_rejects, timeColumn: stream_time }

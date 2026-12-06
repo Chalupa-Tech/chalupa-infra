@@ -1,0 +1,66 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.movers
+name: movers
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: Top movers of three indices ($SPX, $DJI, $COMPX) as Schwab reports them, one row per mover per poll.
+  usage: Shown in the Top Movers panel of the Schwab Trading dashboard.
+  limitations: "Append-only with no key, so a redelivered message duplicates rows. go-schwab-feed puts Schwab's change into change_pct and leaves change at 0 (internal/schwab/client.go:720), so change is not populated by the code; not checked against the data."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: movers
+    physicalName: public.movers
+    physicalType: table # a hypertable, 7-day chunks; ODCS has no hypertable type
+    properties:
+      - { name: time, physicalType: timestamptz, required: true, partitioned: true }
+      - { name: index_symbol, physicalType: text, required: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: description, physicalType: text }
+      - { name: direction, physicalType: text }
+      - { name: change, physicalType: float8 }
+      - { name: change_pct, physicalType: float8 }
+      - { name: volume, physicalType: int8 }
+      - { name: source, physicalType: text, classification: internal } # the Schwab registration name
+slaProperties:
+  - { property: retention, value: 90, unit: d, description: retention job in the live database }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # the Schwab movers call takes an index and no date (go-schwab-feed internal/schwab/client.go:701)
+  - property: producer
+    value: go-market-store, Store.InsertMovers (internal/store/store.go:221) from Consumer.handleMovers (internal/consumer/consumer.go); polled by go-schwab-feed pollMovers every 30 minutes in market hours (internal/feed/scheduler.go)
+  - property: transport
+    value: NATS stream SCHWAB_MARKET, subjects market.movers.>, durable market-store; published by go-schwab-feed
+  - property: readers
+    value:
+      - Grafana panel Top Movers, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
+  - property: clock
+    value: { event: "time, the NATS envelope timestamp, go-schwab-feed's time when it built the message (internal/feed/publisher.go:87); Schwab gives no time", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: 90 days (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:237 add_retention_policy), live: 90 days }
+      compression: { declared: none, live: none }
+  - property: aging
+    value: [{ tier: hot, until: 90d }, { tier: deleted, after: 90d }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: none, validity: "none; FAULT measured 2026-12-05: change and change_pct are zero or null in all 6,350 rows, and go-schwab-feed maps the screener change to ChangePct only (internal/schwab/client.go movers) (phase 2)" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "marketstore_events_failed_total{type=\"movers\"}, marketstore_records_written_total{type=\"movers\"} (go-market-store internal/consumer/consumer.go)", alert: "none on the counters; NatsConsumerBacklog only for a message redelivered for ever" }
+  - property: alerts
+    value:
+      - none on the table
+      - "transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: hypertable, target: public.movers, timeColumn: time }

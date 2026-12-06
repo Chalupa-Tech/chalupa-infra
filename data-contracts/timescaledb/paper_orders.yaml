@@ -1,0 +1,76 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.paper_orders
+name: paper_orders
+version: 1.0.0
+status: active
+domain: paper-trading
+description:
+  purpose: "Current state of every order of a simulated paper book, one row per order, updated on each transition."
+  usage: "Strategies and dashboards read an order's current state in one lookup."
+  limitations: "Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:254 in go-schwab-accounts-and-trading), not by a migration. Plain table (about 278 MB) updated in place, so it has no history of its own. Paper books are simulated."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: paper_orders
+    physicalName: public.paper_orders
+    physicalType: table
+    properties:
+      - { name: book_id, physicalType: text, required: true }
+      - { name: client_order_id, physicalType: text, required: true }
+      - { name: broker_order_id, physicalType: int8, required: true }
+      - { name: state, physicalType: text, required: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: side, physicalType: text, required: true }
+      - { name: order_type, physicalType: text, required: true }
+      - { name: quantity, physicalType: float8, required: true }
+      - { name: filled_quantity, physicalType: float8, required: true }
+      - { name: avg_fill_price, physicalType: float8 }
+      - { name: reject_reason, physicalType: text }
+      - { name: strategy, physicalType: text, required: true }
+      - { name: created_at, physicalType: timestamptz, required: true }
+      - { name: last_updated_at, physicalType: timestamptz, required: true }
+      - { name: limit_price, physicalType: float8 }
+      - { name: stop_price, physicalType: float8 }
+      - { name: time_in_force, physicalType: text, required: true }
+      - { name: stop_triggered, physicalType: bool, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database" }
+customProperties:
+  - property: replaceability
+    value: "derived" # a projection rebuildable from paper_order_events (schema.sql:243-244); EnsureSchema also backfills one filled row per paper_fills row (BackfillOrderProjectionFromFills)
+  - property: producer
+    value: "go-paper-trader, Store.UpsertOrderProjection and AppendOrderEventAndProjection (go-schwab-accounts-and-trading internal/store/store.go:798, :856)"
+  - property: transport
+    value: "direct, pgx upsert"
+  - property: readers
+    value:
+      - "go-paper-trader order queries and reconcile (go-schwab-accounts-and-trading internal/store/store.go:1042, :1112, :1162)"
+      - "Grafana dashboard paper-trading, generated from scripts/dashboards (chalupa-infra, panels in k8s/apps/schwab/go-paper-trader/files/paper-trading.json) (rows/working_orders.go)"
+  - property: clock
+    value: { event: last_updated_at, receipt: none } # created_at is the first transition; both on the trader's clock
+  - property: policy
+    value:
+      retention: "none"
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (book_id, client_order_id), schema.sql:269", validity: "NOT NULL columns only" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml)"
+  - property: sensitivity
+    value: "operational" # a simulated book: no real account, order or money; decided from content
+  - property: measure
+    value: { kind: table, target: public.paper_orders, timeColumn: last_updated_at }

@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.paper_cash_adjustments
+name: paper_cash_adjustments
+version: 1.0.0
+status: active
+domain: paper-trading
+description:
+  purpose: "Event log of non-trade cash movements of a paper book: operator journal entries, dividend credits, fee debits."
+  usage: "go-paper-trader restore folds adjustments with seq above the snapshot's last_adjustment_seq into cash; rebuild-projections reads them."
+  limitations: "Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:347 in go-schwab-accounts-and-trading), not by a migration. Plain table, append-only. Amounts are of a simulated book. No dashboard reads it."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: paper_cash_adjustments
+    physicalName: public.paper_cash_adjustments
+    physicalType: table
+    properties:
+      - { name: seq, physicalType: int8, required: true } # BIGSERIAL, the replay boundary; unique
+      - { name: adjustment_id, physicalType: text, required: true }
+      - { name: book_id, physicalType: text, required: true }
+      - { name: time, physicalType: timestamptz, required: true } # caller-supplied, may be backdated
+      - { name: amount_usd, physicalType: float8, required: true }
+      - { name: reason, physicalType: text, required: true }
+      - { name: operator, physicalType: text, required: true }
+      - { name: metadata, physicalType: jsonb }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database" }
+customProperties:
+  - property: replaceability
+    value: "irreplaceable" # canonical event log for non-trade cash; cash is derived from fills plus these rows (schema.sql:298-303); nothing else holds them
+  - property: producer
+    value: "go-paper-trader, Store.AppendCashAdjustment (go-schwab-accounts-and-trading internal/store/store.go:1337); the calling command was not traced"
+  - property: transport
+    value: "direct, pgx insert"
+  - property: readers
+    value:
+      - "go-paper-trader restore, Store.AdjustmentsSinceSeq (go-schwab-accounts-and-trading internal/store/store.go:1437)"
+      - "rebuild-projections (go-schwab-accounts-and-trading cmd/rebuild-projections/main.go:228)"
+      - "no dashboard or infra file reads it (grep of scripts/dashboards and k8s)"
+  - property: clock
+    value: { event: time, receipt: none } # caller-supplied, may be backdated; seq is the authoritative order (schema.sql:329-338)
+  - property: policy
+    value:
+      retention: "none"
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (book_id, adjustment_id) and unique seq, schema.sql:356,362", validity: "NOT NULL columns only" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - "none on the table"
+      - "PaperTrader* alerts read process metrics only, not this table (k8s/platform/observability/templates/alert-rules.yaml)"
+  - property: sensitivity
+    value: "operational" # a simulated book: no real account, order or money; decided from content
+  - property: measure
+    value: { kind: table, target: public.paper_cash_adjustments, timeColumn: time }

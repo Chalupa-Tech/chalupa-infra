@@ -1,0 +1,76 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.candle_source_variance
+name: candle_source_variance
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: How far a quote-derived bar's close, high and low sit from the matching Schwab price-history bar, as a fraction of the Schwab value, at 5m, 1h and 1d.
+  usage: The reconciliation check of the quote-to-candle chain; read for the size of the disagreement between the two sources.
+  limitations: Plain views over candles, computed on every read, and only for bars where both sources exist. The 5m view admits sources `quote` and `quote-derived`, but no code in the repos writes `quote-derived`. The 1h view builds the Schwab hour from two 30m bars (HAVING count = 2). The 1d view matches the Chicago date of the Schwab bar to the UTC date of the quote bar.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: candle_source_variance
+    physicalName: public.candle_source_variance
+    physicalType: view # 5m; joined on time, symbol, frequency
+    properties: &varcols
+      - { name: time, physicalType: timestamptz, description: "bar start; the Schwab bar's time in the 5m and 1d views, the quote bar's in the 1h view" }
+      - { name: symbol, physicalType: text }
+      - { name: frequency, physicalType: text }
+      - { name: hist_close, physicalType: float8 }
+      - { name: quote_close, physicalType: float8 }
+      - { name: hist_high, physicalType: float8 }
+      - { name: quote_high, physicalType: float8 }
+      - { name: hist_low, physicalType: float8 }
+      - { name: quote_low, physicalType: float8 }
+      - { name: close_variance, physicalType: float8, description: "abs(hist - quote) / abs(hist), null when hist is 0" }
+      - { name: high_variance, physicalType: float8 }
+      - { name: low_variance, physicalType: float8 }
+  - name: candle_source_variance_1h
+    physicalName: public.candle_source_variance_1h
+    physicalType: view # 1h; Schwab hour built from two 30m bars
+    properties: *varcols
+  - name: candle_source_variance_1d
+    physicalName: public.candle_source_variance_1d
+    physicalType: view # 1d; joined on calendar date
+    properties: *varcols
+slaProperties:
+  - { property: retention, value: unlimited, description: stores nothing; follows candles }
+customProperties:
+  - property: replaceability
+    value: derived # recomputed from candles on every read
+  - property: producer
+    value: none, plain views defined by migration 001 (k8s/apps/schwab/timescaledb/migrations/001_candle_reconciliation_views.sql)
+  - property: transport
+    value: direct, a query over candles
+  - property: readers
+    value:
+      - Schwab Trading dashboard panel "Source Variance (%)" (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:451), the three views chosen by the recon_freq variable
+  - property: clock
+    value: { event: time (bar start), receipt: none }
+  - property: policy
+    value:
+      retention: none
+      compression: none
+  - property: aging
+    value: none # stores nothing; rows follow candles
+  - property: quality
+    value: { completeness: unknown, timeliness: unknown, uniqueness: none, validity: these views are the agreement check between quote-derived and Schwab bars }
+  - property: backup
+    value: none # a view stores nothing; the definition is in migration 001 in git
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value:
+      - none on the views
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.candle_source_variance }
