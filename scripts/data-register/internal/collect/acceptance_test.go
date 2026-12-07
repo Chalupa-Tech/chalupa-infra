@@ -317,6 +317,15 @@ func TestLonghornHealthNeedsActiveEngineAndKnownModes(t *testing.T) {
 	if v.Healthy.Known() {
 		t.Errorf("engine with no active flag: healthy %v", v.Healthy)
 	}
+	// two active engines for one volume: which one's modes count is not known
+	v, _ = run(t, &world{edit: rewrite("longhorn-engines", func(v any) any {
+		m := v.(map[string]any)
+		m["items"] = append(m["items"].([]any), engine("pvc-1", map[string]any{"r1": "RW", "r9": "RW", "r2": "RW"}))
+		return v
+	})}).Volume("schwab-ddowell/timescaledb-1")
+	if v.Healthy.Known() {
+		t.Errorf("two active engines: healthy %v", v.Healthy)
+	}
 }
 
 // Review #5, #10, #15: a named read answered by another object gives none
@@ -442,5 +451,50 @@ func TestPendingClaimReads(t *testing.T) {
 	}
 	if len(s.Warnings) != 0 { // a warning blocks the command's write
 		t.Errorf("warnings %v", s.Warnings)
+	}
+}
+
+// e4#73: a claim's owner is the one every pod holding it agrees on, not the
+// owner of whichever pod is listed first.
+func TestClaimOwnerNeedsAgreement(t *testing.T) {
+	for _, name := range []string{"aaa-other", "zzz-other"} {
+		w := &world{edit: rewrite("pods", func(v any) any {
+			items := v.(map[string]any)["items"].([]any)
+			p := clone(pod("schwab-ddowell", name, "Running", "StatefulSet/other", []string{"x"}, "timescaledb-1"))
+			v.(map[string]any)["items"] = append(items, p)
+			return v
+		})}
+		v, _ := run(t, w).Volume("schwab-ddowell/timescaledb-1")
+		if v == nil || v.Owner.Known() {
+			t.Errorf("%s: two pods with different owners hold the claim, and its owner reads %v", name, v)
+		}
+	}
+}
+
+// e4#19: a recovery location is local or S3 by its scheme; any other text
+// is no location, so it is counted under none.
+func TestEtcdUnknownLocation(t *testing.T) {
+	w := &world{edit: rewrite("etcd", func(v any) any {
+		for _, x := range v.(map[string]any)["items"].([]any) {
+			spec := x.(map[string]any)["spec"].(map[string]any)
+			if spec["location"] == "s3://bucket/c" {
+				spec["location"] = "ftp://bucket/c"
+			}
+			if spec["location"] == "file:///var/lib/rancher/k3s/server/db/snapshots/c" {
+				spec["location"] = "nfs://var/lib/rancher/k3s/server/db/snapshots/c"
+			}
+		}
+		return v
+	})}
+	d := run(t, w).Datasets["backups.etcd"]
+	for _, f := range factsOf(d, "etcd.node") {
+		if f.Args["node"].Text == "dpi3" && f.Args["count"].Known() && f.Args["count"].F() != 0 {
+			t.Errorf("dpi3's only local snapshot moved to an unknown scheme, and it still counts %v", f.Args["count"])
+		}
+	}
+	for _, f := range factsOf(d, "etcd.location") {
+		if f.Args["location"].Text == "s3" {
+			t.Errorf("the S3 snapshot moved to ftp, and S3 still counts %v", f.Args["count"])
+		}
 	}
 }

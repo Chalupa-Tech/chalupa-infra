@@ -86,8 +86,17 @@ func restoreAndRun(t *testing.T, r restoration) (failed bool, out string) {
 	if err := os.WriteFile(ovPath, ov, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(goTool(), "test", "-count=1", "-overlay", ovPath, "-run", r.run, "./"+r.pkg)
+	// -short: the restored run does not itself restore defects
+	cmd := exec.Command(goTool(), "test", "-short", "-count=1", "-timeout=5m", "-overlay", ovPath, "-run", r.run, "./"+r.pkg)
 	cmd.Dir = root
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "DATA_REGISTER_RESTORE=") && !strings.HasPrefix(e, overlayEnv+"=") {
+			cmd.Env = append(cmd.Env, e)
+		}
+	}
+	// a test that reads source files itself (the static check) reads them
+	// through the same overlay
+	cmd.Env = append(cmd.Env, overlayEnv+"="+ovPath)
 	b, err := cmd.CombinedOutput()
 	out = string(b)
 	if err != nil && !strings.Contains(out, "--- FAIL") {
@@ -96,6 +105,29 @@ func restoreAndRun(t *testing.T, r restoration) (failed bool, out string) {
 	}
 	return err != nil, out
 }
+
+// firstWinsFile restores first-row-wins: of several items with one key,
+// the first is taken and the rest dropped unseen.
+var firstWinsFile = map[string]string{"internal/collect/zz_restored.go": `package collect
+
+import "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
+
+func firstWins(items []*source.Doc) []*source.Doc { return firstWinsBy(items, "name") }
+
+func firstWinsBy(items []*source.Doc, path string) []*source.Doc {
+	seen := map[string]bool{}
+	var out []*source.Doc
+	for _, it := range items {
+		n, _ := it.Str(path)
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, it)
+	}
+	return out
+}
+`}
 
 // brokenCollectors are the collectors Codex review 345 #15 built to show
 // the old oracle passing wrong answers: the generator must fail on each.
@@ -111,24 +143,7 @@ var brokenCollectors = []restoration{
 				`mine := source.IndexBy(s.OptItems("consumer_detail"), s.OK(), source.ByField("name"))`,
 				`mine := source.IndexBy(firstWins(s.OptItems("consumer_detail")), s.OK(), source.ByField("name"))`},
 		},
-		add: map[string]string{"internal/collect/zz_restored.go": `package collect
-
-import "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
-
-func firstWins(items []*source.Doc) []*source.Doc {
-	seen := map[string]bool{}
-	var out []*source.Doc
-	for _, it := range items {
-		n, _ := it.Str("name")
-		if seen[n] {
-			continue
-		}
-		seen[n] = true
-		out = append(out, it)
-	}
-	return out
-}
-`},
+		add: firstWinsFile,
 	},
 	{
 		id:  "the VictoriaMetrics status gate off",
