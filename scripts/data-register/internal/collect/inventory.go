@@ -435,14 +435,24 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 			j.Settings[k] = value.Unread(value.Seconds, l.Why())
 		}
 	}
+	// exactly one of each group defines the policy: two (data age and
+	// creation age) leave which one TimescaleDB applies to its code, so
+	// neither is read (Codex review 369 #6)
 	for _, group := range need {
-		found := false
+		var present []string
 		for _, k := range group {
-			_, l := set.Get(k)
-			found = found || l == value.Found
+			if _, l := set.Get(k); l == value.Found {
+				present = append(present, k)
+			}
 		}
-		if !found {
+		switch len(present) {
+		case 0:
 			r.Fail("settings", "the policy's defining setting is missing")
+		case 1:
+		default:
+			for _, k := range present {
+				j.Settings[k] = value.Unread(value.Seconds, value.Conflict)
+			}
 		}
 	}
 	return j

@@ -188,6 +188,21 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", "`node_filesystem_size_bytes{mountpoint=\"/\"}`", "`max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"})`")}},
 	{[]string{"e4#63"}, "two nodes with one address both joined", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
 		edits: one("internal/collect/inventory.go", "\t\tif al == value.Found && byAddr[addr] > 1 {\n", "\t\tif false {\n")}},
+	// ---- Codex review 369 (session 369)
+	{[]string{"369#9"}, "the largest metric's name optional and a nameless row published", restoration{pkg: pCollect, run: "^TestLargestMetricNeedsItsName$",
+		edits: []srcEdit{{"internal/source/read.go", "\ts, ok := d.str(path)\n\tif ok && s == \"\" {", "\ts, ok := d.optStr(path)\n\tif ok && s == \"\" {"},
+			{"internal/collect/recipes.go", "\t\t\tif !named {\n", "\t\t\tif false && !named {\n"}}}},
+	{[]string{"369#5"}, "a Helm action outside an annotation or label value read", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "actionOutsideText(&node, \"\"); where != \"\" {", "actionOutsideText(&node, \"\"); false && where != \"\" {")}},
+	{[]string{"369#5"}, "a rule without an expression read", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "if strings.TrimSpace(r.Expr) == \"\" || (r.Alert == \"\") == (r.Record == \"\") {", "if false {")}},
+	{[]string{"369#6"}, "catalog keys matched without regard to case", restoration{pkg: pInv, run: "^TestLoadCatalog$",
+		edits: one("internal/inventory/inventory.go", "\t\t\t\tif !keys[ks] {\n", "\t\t\t\tif !keys[strings.ToLower(ks)] {\n")}},
+	{[]string{"369#6"}, "an unstated schedule read as paused", restoration{pkg: pInv, run: "^TestLoadCatalog$",
+		edits: []srcEdit{{"internal/inventory/inventory.go", "\t\tif p.Scheduled == nil {\n", "\t\tif false {\n"},
+			{"internal/inventory/inventory.go", "\t\tif *p.Scheduled {\n", "\t\tif p.Scheduled != nil && *p.Scheduled {\n"}}}},
+	{[]string{"369#6"}, "a live job with both defining settings read", restoration{pkg: pCollect, run: "^TestPolicyWithTwoDefiningSettings$",
+		edits: one("internal/collect/inventory.go", "\t\tdefault:\n\t\t\tfor _, k := range present {\n\t\t\t\tj.Settings[k] = value.Unread(value.Seconds, value.Conflict)\n\t\t\t}\n", "\t\tdefault:\n")}},
 }
 
 func TestRestoredDefects(t *testing.T) {

@@ -634,3 +634,46 @@ func TestMetricAttribution(t *testing.T) {
 		}
 	}
 }
+
+// Codex review 369 #9: the largest metric's row must say which metric it
+// is; a row without its name is a malformed answer, not a count.
+func TestLargestMetricNeedsItsName(t *testing.T) {
+	d := run(t, &world{edit: rewrite("vm-tsdb", func(v any) any {
+		rows := v.(map[string]any)["data"].(map[string]any)["seriesCountByMetricName"].([]any)
+		delete(rows[0].(map[string]any), "name")
+		return v
+	})}).Datasets["obs.vm"]
+	if !hasProblem(d, "vm-tsdb", "shape") {
+		t.Errorf("no problem for a nameless top metric: %v", d.Problems)
+	}
+	for _, f := range factsOf(d, "vm.largest-metric") {
+		if f.Args["series"].Known() {
+			t.Errorf("a nameless row is published as the largest metric: %v", f.Args["series"])
+		}
+	}
+}
+
+// Codex review 369 #6: a policy whose config names both data age and
+// creation age is not read as either.
+func TestPolicyWithTwoDefiningSettings(t *testing.T) {
+	s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
+		for _, j := range v.([]any) {
+			jm := j.(map[string]any)
+			if jm["proc"] == "policy_compression" {
+				jm["settings"] = []any{map[string]any{"k": "compress_after", "s": 604800}, map[string]any{"k": "compress_created_before", "s": 86400}}
+			}
+		}
+		return v
+	})})
+	for _, j := range s.Jobs {
+		if j.Policy.Text == "compression" {
+			for _, k := range []string{"compress_after", "compress_created_before"} {
+				if v := j.Settings[k]; v.Known() || v.Why != value.Conflict {
+					t.Errorf("%s with both settings present: %v", k, v)
+				}
+			}
+			return
+		}
+	}
+	t.Fatal("no compression job")
+}

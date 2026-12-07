@@ -458,6 +458,8 @@ func Drift(declared []Declared, jobs []snapshot.Job) []string {
 				}
 			}
 			switch {
+			case other != "" && ok:
+				out = append(out, head+", the live job names both "+key+" and "+other+": which one applies is not known")
 			case other != "":
 				// a policy by creation age is not one by data age, whatever
 				// the two durations

@@ -55,9 +55,16 @@ type PolicyEntry struct {
 	// PostgreSQL's extract(epoch), unrounded, as live collection reads it;
 	// an explicit null when the setting is not an interval. It must be
 	// present: a missing field is not that null.
-	Seconds   json.RawMessage `json:"seconds"`
-	Scheduled bool            `json:"scheduled"`
+	Seconds json.RawMessage `json:"seconds"`
+	// explicit: a policy whose schedule is not stated is not known paused
+	Scheduled *bool `json:"scheduled"`
 }
+
+// catalogKeys are the catalog's keys, spelled exactly: Go's decoder
+// matches field names without regard to case, so "Seconds" beside
+// "seconds" would be two keys to oneDocument and one to the decoder.
+var catalogKeys = map[string]bool{"source": true, "timescaledb": true, "relations": true, "policies": true,
+	"name": true, "kind": true, "table": true, "policy": true, "setting": true, "interval": true, "seconds": true, "scheduled": true}
 
 // settings are the keys that can define each policy.
 var settings = map[string][]string{
@@ -88,7 +95,7 @@ func LoadCatalog(root string) (*Catalog, error) {
 	}
 	// one document whose every object has unique keys: Go's decoder keeps
 	// the last of two keys and stops after the first value
-	if err := oneDocument(b); err != nil {
+	if err := oneDocument(b, catalogKeys); err != nil {
 		return nil, fmt.Errorf("%s: %w", CatalogFile, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -117,6 +124,9 @@ func LoadCatalog(root string) (*Catalog, error) {
 		}
 		if !slices.Contains(settings[p.Policy], p.Setting) {
 			return nil, fmt.Errorf("%s: %s %s: setting %q does not define a %s policy", CatalogFile, p.Table, p.Policy, p.Setting, p.Policy)
+		}
+		if p.Scheduled == nil {
+			return nil, fmt.Errorf("%s: %s %s: scheduled is not stated", CatalogFile, p.Table, p.Policy)
 		}
 		if len(p.Seconds) == 0 {
 			return nil, fmt.Errorf("%s: %s %s: no seconds (null when the setting is not an interval)", CatalogFile, p.Table, p.Policy)
@@ -151,7 +161,7 @@ func (p PolicyEntry) seconds() (*float64, error) {
 
 // oneDocument requires b to hold exactly one JSON value in which no
 // object repeats a key.
-func oneDocument(b []byte) error {
+func oneDocument(b []byte, keys map[string]bool) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var value func() error
@@ -169,6 +179,9 @@ func oneDocument(b []byte) error {
 					return err
 				}
 				ks := k.(string)
+				if !keys[ks] {
+					return fmt.Errorf("key %q is not one of the catalog's keys, spelled exactly", ks)
+				}
 				if seen[ks] {
 					return fmt.Errorf("key %q repeated in one object", ks)
 				}
@@ -213,7 +226,7 @@ type Policy struct {
 func (c *Catalog) ScheduledPolicies() []Policy {
 	var out []Policy
 	for _, p := range c.Policies {
-		if p.Scheduled {
+		if *p.Scheduled {
 			sec, _ := p.seconds() // LoadCatalog checked it
 			out = append(out, Policy{Table: p.Table, Kind: p.Policy, Setting: p.Setting, Interval: p.Interval, Seconds: sec})
 		}
@@ -240,6 +253,10 @@ var AlertRuleSources = []string{
 var directive = regexp.MustCompile(`\{\{.*?\}\}`)
 
 const helmAction = "HELM_ACTION_NOT_RENDERED"
+
+// rawAction is an action that prints a raw string literal on one line,
+// whose text may itself hold braces.
+var rawAction = regexp.MustCompile("\\{\\{-?\\s*`[^`\\n]*`\\s*-?\\}\\}")
 
 type vmrule struct {
 	Kind string `yaml:"kind"`
@@ -269,20 +286,39 @@ func Streams(root string) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		// The escapes that print braces come first: their own text holds "}}".
-		b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte(`{{ "{{" }}`), []byte("X")), []byte(`{{ "}}" }}`), []byte("X"))
+		// The escapes that print braces come first: their own text holds
+		// "}}". Every action, escapes included, becomes helmAction, and an
+		// action left open at the end of its line is refused: what it
+		// renders spans lines the reader cannot see.
+		b = rawAction.ReplaceAll(b, []byte(helmAction))
+		b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte(`{{ "{{" }}`), []byte(helmAction)), []byte(`{{ "}}" }}`), []byte(helmAction))
 		b = directive.ReplaceAll(b, []byte(helmAction))
+		for i, line := range bytes.Split(b, []byte("\n")) {
+			if bytes.Contains(line, []byte("{{")) || bytes.Contains(line, []byte("}}")) {
+				return nil, fmt.Errorf("%s:%d: a Helm action that does not close on its line: what it renders cannot be read", f, i+1)
+			}
+		}
 		// every document of the file, to its end: a second VMRule is as
 		// deployed as the first
 		dec := yaml.NewDecoder(bytes.NewReader(b))
 		n := 0
 		for i := 0; ; i++ {
-			var doc vmrule
-			err := dec.Decode(&doc)
+			var node yaml.Node
+			err := dec.Decode(&node)
 			if err == io.EOF {
 				break
 			}
 			if err != nil {
+				return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
+			}
+			// an action may stand only inside an annotation or label value:
+			// anywhere else (a key, an expression, the rules' structure) the
+			// rendered document is not the one read
+			if where := actionOutsideText(&node, ""); where != "" {
+				return nil, fmt.Errorf("%s: document %d: a Helm action at %s: the rules deployed are not the ones checked", f, i+1, where)
+			}
+			var doc vmrule
+			if err := node.Decode(&doc); err != nil {
 				return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
 			}
 			if doc.Kind != "VMRule" {
@@ -290,6 +326,9 @@ func Streams(root string) (map[string]string, error) {
 			}
 			for _, g := range doc.Spec.Groups {
 				for _, r := range g.Rules {
+					if strings.TrimSpace(r.Expr) == "" || (r.Alert == "") == (r.Record == "") {
+						return nil, fmt.Errorf("%s: a rule %s%s without one expression and one alert or record name", f, r.Alert, r.Record)
+					}
 					if strings.Contains(r.Expr, helmAction) {
 						return nil, fmt.Errorf("%s: rule %s%s: a Helm action in the expression: the expression deployed is not the one checked", f, r.Alert, r.Record)
 					}
@@ -349,6 +388,43 @@ func streamMatchers(expr string) ([]string, error) {
 		}
 	})
 	return names, bad
+}
+
+// actionOutsideText is the path of the first helmAction that is not
+// inside the value of an annotations or labels entry, or "".
+func actionOutsideText(n *yaml.Node, path string) string {
+	switch n.Kind {
+	case yaml.DocumentNode, yaml.SequenceNode:
+		for i, c := range n.Content {
+			if w := actionOutsideText(c, fmt.Sprintf("%s[%d]", path, i)); w != "" {
+				return w
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := n.Content[i], n.Content[i+1]
+			if strings.Contains(k.Value, helmAction) {
+				return path + "/" + k.Value
+			}
+			if (k.Value == "annotations" || k.Value == "labels") && v.Kind == yaml.MappingNode {
+				// keys stay plain text; values may be templated
+				for j := 0; j+1 < len(v.Content); j += 2 {
+					if strings.Contains(v.Content[j].Value, helmAction) || v.Content[j+1].Kind != yaml.ScalarNode {
+						return path + "/" + k.Value + "/" + v.Content[j].Value
+					}
+				}
+				continue
+			}
+			if w := actionOutsideText(v, path+"/"+k.Value); w != "" {
+				return w
+			}
+		}
+	case yaml.ScalarNode:
+		if strings.Contains(n.Value, helmAction) {
+			return path
+		}
+	}
+	return ""
 }
 
 // maxNames bounds the names one matcher may stand for.

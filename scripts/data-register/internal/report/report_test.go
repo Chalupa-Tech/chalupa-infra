@@ -313,14 +313,17 @@ func TestDriftBySetting(t *testing.T) {
 		job("retention", "public.switched", map[string]value.Value{"drop_created_before": sec(2592000)}, ""),
 		job("compression", "public.half", map[string]value.Value{"compress_after": sec(5400.5)}, ""),
 		job("compression", "public.hours", map[string]value.Value{"compress_after": sec(5401)}, ""),
+		job("retention", "public.both", map[string]value.Value{"drop_after": value.Unread(value.Seconds, value.Conflict), "drop_created_before": value.Unread(value.Seconds, value.Conflict)}, ""),
 	}
 	got := Drift([]Declared{
 		{Table: "public.created", Policy: "retention", Setting: "drop_created_before", Others: ret, Seconds: sec(2592000), File: "f"},
 		{Table: "public.switched", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(2592000), File: "f"},
 		{Table: "public.half", Policy: "compression", Setting: "compress_after", Others: comp, Seconds: sec(5400.5), File: "f"},
 		{Table: "public.hours", Policy: "compression", Setting: "compress_after", Others: comp, Seconds: sec(5400), File: "f"},
+		{Table: "public.both", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(86400), File: "f"},
 	}, jobs)
 	want := []string{
+		"public.both: retention drop_after 1 day declared in `f`, the live job names both drop_after and drop_created_before: which one applies is not known",
 		"public.hours: compression compress_after 90 min declared in `f`, live job has 2 h (5401 s, declared 5400 s)",
 		"public.switched: retention drop_after 30 days declared in `f`, the live job is defined by drop_created_before (30 days)",
 	}

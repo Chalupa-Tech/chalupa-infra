@@ -57,6 +57,10 @@ func TestLoadCatalog(t *testing.T) {
 		"no setting":         pol(`, "seconds": 86400`),
 		"another's setting":  pol(`, "setting": "compress_after", "seconds": 86400`),
 		"repeated inner key": `{"relations": [{"name": "public.a", "name": "public.b", "kind": "table"}]}`,
+		// Codex review 369 #6: keys spelled exactly, the schedule stated
+		"case-variant key":    pol(`, "setting": "drop_after", "seconds": 86400, "Seconds": 1`),
+		"schedule not stated": `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "seconds": 1}]}`,
+		"null schedule":       `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "seconds": 1, "scheduled": null}]}`,
 	} {
 		write(t, root, CatalogFile, body)
 		if _, err := LoadCatalog(root); err == nil {
@@ -137,6 +141,26 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name="{{ .Values.stream }}"} > 0`))
 	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "Helm action") {
 		t.Errorf("a templated expression is checked as something it is not: %v", err)
+	}
+	// Codex review 369 #5: an action anywhere but an annotation or label
+	// value changes what is deployed without changing what is read
+	head := "apiVersion: operator.victoriametrics.com/v1beta1\nkind: VMRule\nspec:\n  groups:\n    - name: g\n      rules:\n" +
+		"        - alert: A\n          expr: nats_stream_total_messages{stream_name=\"EVENTS\"} > 0\n"
+	for name, body := range map[string]string{
+		"an action supplying a rule key": head + "        - alert: B\n          {{ .Values.exprLine }}\n",
+		"an action as a whole rule":      head + "        {{- include \"rule\" . }}\n",
+		"a multi-line action":            head + "          annotations:\n            summary: \"{{ if .Values.x\n            }}y{{ end }}\"\n",
+		"a rule without an expression":   head + "        - alert: B\n          for: 5m\n",
+		"an action in a label key":       head + "          labels:\n            \"{{ .Values.k }}\": v\n",
+	} {
+		write(t, root, AlertRuleSources[0], body)
+		if _, err := Streams(root); err == nil {
+			t.Errorf("%s: read as the rules deployed", name)
+		}
+	}
+	write(t, root, AlertRuleSources[0], head+"          labels:\n            severity: \"{{ .Values.severity }}\"\n          annotations:\n            summary: {{`{{ $labels.x }}`}}\n")
+	if _, err := Streams(root); err != nil {
+		t.Errorf("an action in a label or annotation value: %v", err)
 	}
 	for re, want := range map[string][]string{
 		`(?:EVENTS|SCHWAB_MARKET)`:    {"EVENTS", "SCHWAB_MARKET"},

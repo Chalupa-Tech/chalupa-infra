@@ -312,11 +312,19 @@ func (d *Doc) Token(path string) (Token, bool) {
 	return Token{s}, ok && s != ""
 }
 
-// LogText writes the string at path to the local log, after prefix and
-// before suffix: text chosen by the cluster reaches the log, never the
-// snapshot.
-func (f *Fetcher) LogText(d *Doc, path, prefix, suffix string) {
-	if s, ok := d.optStr(path); ok && s != "" {
+// LogText reports whether the required string at path is there, and
+// writes it to the local log after prefix and before suffix: text chosen
+// by the cluster reaches the log, never the snapshot.
+func (f *Fetcher) LogText(d *Doc, path, prefix, suffix string) bool {
+	// the field is required: a row without it is a malformed answer, and
+	// the read records the problem as any required field does
+	s, ok := d.str(path)
+	if ok && s == "" {
+		d.fail(path, "empty")
+		ok = false
+	}
+	if ok {
 		f.logf("%s: %q %s", prefix, s, suffix)
 	}
+	return ok
 }

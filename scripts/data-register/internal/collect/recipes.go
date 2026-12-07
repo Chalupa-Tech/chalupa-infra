@@ -445,10 +445,15 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 	// Metric names are chosen by exporters: they go to the local log only.
 	for i, x := range t.Items("data.seriesCountByMetricName") {
 		n := x.Num("value", value.Count)
+		named := c.src.LogText(x, "name", fmt.Sprintf("tsdb top metric %d", i+1), value.Format(n))
 		if i == 0 {
+			// a count that cannot say which metric it is is not the largest
+			// metric's
+			if !named {
+				n = value.Unread(value.Count, value.Missing)
+			}
 			d.Facts = append(d.Facts, value.F("vm.largest-metric", "series", n))
 		}
-		c.src.LogText(x, "name", fmt.Sprintf("tsdb top metric %d", i+1), value.Format(n))
 	}
 }
 

@@ -169,11 +169,11 @@ SELECT jsonb_pretty(jsonb_build_object(
              'scheduled', j.scheduled)
            ORDER BY j.hypertable_schema, j.hypertable_name, j.proc_name), '[]'::jsonb)
     FROM timescaledb_information.jobs j
-    CROSS JOIN LATERAL (SELECT CASE
-             WHEN j.config ? 'drop_after' THEN 'drop_after'
-             WHEN j.config ? 'drop_created_before' THEN 'drop_created_before'
-             WHEN j.config ? 'compress_after' THEN 'compress_after'
-             WHEN j.config ? 'compress_created_before' THEN 'compress_created_before' END AS setting) k
+    -- the one defining key; null when there is none or more than one, and
+    -- the register refuses a catalog with a null setting
+    CROSS JOIN LATERAL (SELECT CASE WHEN count(*) = 1 THEN min(key) END AS setting
+             FROM unnest(array['drop_after', 'drop_created_before', 'compress_after', 'compress_created_before']) AS key
+             WHERE j.config ? key) k
     WHERE j.proc_schema = '_timescaledb_functions'
       AND j.proc_name IN ('policy_retention', 'policy_compression'))));
 SQL
