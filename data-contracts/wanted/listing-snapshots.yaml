@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.listing-snapshots
+name: LISTING_SNAPSHOTS
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "Our own point-in-time history of which tickers were listed on each day, from the Nasdaq Trader directory and EDGAR submissions ticker metadata."
+  usage: "Universe membership as of any month, so a scored stock-month uses only stocks listed then. The source lists only today, so each unrecorded day is lost."
+customProperties:
+  - property: source
+    value: { what: "Nasdaq Trader symbol directory files and EDGAR submissions ticker metadata", where: "1f [IX4e; SC5]; 1f section 9, row 3", terms: "unknown: read before building (1f section 6)" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "learning-curve protocol, breadth arm (sufficiency 3.3, arm 1): universe membership as of each scored month", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 2, basis: "data-sufficiency brief section 4 row 2 and section 5 hand-off, second", override: none }
+  - property: backfillable
+    value: { answer: "no", reason: "current-only lists; each day not recorded is lost (1f section 9, row 3)" }
+  - property: owner
+    value: { collector: "go-event-feed (market-data owns the repo), a daily snapshot collector", storage: "events stream, then the events table, with received_at and the source's effective date", scoped: "no" }
+  - property: gate
+    value: "1f section 6 checks on both sources"
+  - property: measurement
+    value: "none yet: recorded because it cannot be backfilled; tested once two years exist (sufficiency 4, row 2)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: ["events.nasdaq_trader.>", "events.edgar_ticker.>"] }

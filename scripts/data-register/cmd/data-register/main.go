@@ -21,6 +21,7 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/wanted"
 )
 
 const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors] collect|report|check
@@ -289,10 +290,21 @@ func loadSnapshot(path string) (*snapshot.Snapshot, error) {
 
 type state struct {
 	contracts []*contract.Contract
+	wanted    []*wanted.Entry
 	measured  *snapshot.Snapshot
 	problems  []string
 	uncovered []string
 	declared  []report.Declared
+	// blockers are the problems that make a report misstate the register: a
+	// contract or entry that did not load or validate, a duplicate, a subject
+	// that cannot be matched, a wanted entry whose dataset now exists. A
+	// report is not written while any stands; they are in problems too.
+	blockers []string
+}
+
+func (s *state) block(msgs ...string) {
+	s.problems = append(s.problems, msgs...)
+	s.blockers = append(s.blockers, msgs...)
 }
 
 func build(root string) (*state, error) {
@@ -300,9 +312,12 @@ func build(root string) (*state, error) {
 	s := &state{}
 	cs, err := contract.LoadAll(dir)
 	if err != nil {
-		s.problems = append(s.problems, err.Error())
+		s.block(err.Error())
 	}
 	s.contracts = cs
+	if s.wanted, err = wanted.LoadAll(dir); err != nil {
+		s.block(err.Error())
+	}
 	if s.measured, err = loadSnapshot(mpath); err != nil {
 		s.problems = append(s.problems, err.Error())
 		s.measured = &snapshot.Snapshot{}
@@ -428,6 +443,62 @@ func build(root string) (*state, error) {
 	}
 	sort.Strings(s.uncovered)
 
+	// Wanted entries: valid on their own, and none of them already held.
+	for _, e := range s.wanted {
+		for _, p := range wanted.Validate(e) {
+			s.block(e.RelPath + ": " + p)
+		}
+	}
+	s.block(wanted.Duplicates(s.wanted)...)
+	ex := wanted.Existing{Streams: map[string]string{}, Tables: map[string]string{}, Subjects: map[string]string{}, Names: map[string]string{}}
+	for n := range streams {
+		ex.Streams[n] = "a collected contract measures it"
+	}
+	for n, f := range alertStreams {
+		ex.Streams[n] = "named in " + f
+	}
+	for _, x := range s.measured.Streams {
+		if x.Name.State == value.Measured {
+			ex.Streams[x.Name.Text] = "live in measured.json"
+		}
+	}
+	for _, r := range cat.Relations {
+		ex.Tables[r.Name] = "the chart creates it: " + inventory.CatalogFile
+	}
+	for _, x := range s.measured.Relations {
+		if x.Name.State == value.Measured {
+			ex.Tables[x.Name.Text] = "live in measured.json"
+		}
+	}
+	for _, c := range cs {
+		r, _ := filepath.Rel(root, c.Path)
+		// Only a database contract names tables, and only a stream's schema names
+		// subjects: another contract's physical names (a metric prefix, a table
+		// called like a subject) name something else.
+		ms := c.Measure()
+		if collect.SQLKinds[ms.Kind] {
+			for _, x := range c.TableNames() {
+				ex.Tables[x] = "a collected contract covers it: " + r
+			}
+		}
+		if ms.Kind == "nats-stream" {
+			for _, o := range c.Schema {
+				if o.PhysicalName == "" || o.PhysicalType != "subject" {
+					continue
+				}
+				if err := wanted.ValidSubjectPattern(o.PhysicalName); err != nil {
+					s.block(fmt.Sprintf("%s: schema subject %q is not a valid subject: %v", r, o.PhysicalName, err))
+					continue
+				}
+				ex.Subjects[o.PhysicalName] = r
+			}
+		}
+		ex.Names[strings.ToLower(c.Name)] = r
+		ex.Names[strings.ToLower(c.ID)] = r
+	}
+	s.block(wanted.Promoted(s.wanted, ex)...)
+	sort.Strings(s.problems)
+
 	for _, p := range cat.ScheduledPolicies() {
 		sec := value.Unread(value.Seconds, value.NotExposed)
 		if p.Seconds != nil {
@@ -439,7 +510,7 @@ func build(root string) (*state, error) {
 }
 
 func (s *state) render() string {
-	return report.Render(report.Input{Contracts: s.contracts, Snapshot: s.measured, Declared: s.declared, Uncovered: s.uncovered})
+	return report.Render(report.Input{Contracts: s.contracts, Wanted: s.wanted, Snapshot: s.measured, Declared: s.declared, Uncovered: s.uncovered})
 }
 
 func writeReport(root string) error {
@@ -448,10 +519,15 @@ func writeReport(root string) error {
 	if err != nil {
 		return err
 	}
+	// A report built from inputs that did not load or validate would omit a held
+	// dataset, or list one as unheld and unmeasured: keep the last one.
+	if len(s.blockers) > 0 {
+		return fmt.Errorf("data-register report: %d problems that would make it misstate the register; REPORT.md not written:\n  %s", len(s.blockers), strings.Join(s.blockers, "\n  "))
+	}
 	if err := os.WriteFile(rpath, []byte(s.render()), 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "wrote %s (%d contracts)\n", rpath, len(s.contracts))
+	fmt.Fprintf(os.Stderr, "wrote %s (%d contracts, %d wanted)\n", rpath, len(s.contracts), len(s.wanted))
 	for _, p := range s.problems {
 		fmt.Fprintln(os.Stderr, "problem:", p)
 	}
@@ -480,6 +556,6 @@ func check(root string) error {
 	if len(probs) > 0 {
 		return fmt.Errorf("data-register check: %d problems\n  %s", len(probs), strings.Join(probs, "\n  "))
 	}
-	fmt.Printf("data-register check: %d contracts, every stream and table covered, report current\n", len(s.contracts))
+	fmt.Printf("data-register check: %d contracts and %d wanted entries, every stream and table covered, report current\n", len(s.contracts), len(s.wanted))
 	return nil
 }

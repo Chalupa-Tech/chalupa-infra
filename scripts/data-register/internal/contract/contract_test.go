@@ -145,3 +145,18 @@ func TestYmlContractIsAnError(t *testing.T) {
 		t.Fatalf("want a .yml error, got %v", err)
 	}
 }
+
+func TestTableNamesSkipsIndexesAndOtherObjects(t *testing.T) {
+	c := &Contract{Schema: []Object{
+		{PhysicalName: "public.candles", PhysicalType: "table"},
+		{PhysicalName: "candles_1d", PhysicalType: "view"},
+		{PhysicalName: "public.candles_idx", PhysicalType: "index"},
+		{PhysicalName: "events.finnhub.headline", PhysicalType: "subject"},
+		{PhysicalName: "", PhysicalType: "table"},
+		{PhysicalName: "marketstore_", PhysicalType: "metric"},
+	}}
+	got := strings.Join(c.TableNames(), ",")
+	if got != "public.candles,public.candles_1d" {
+		t.Fatalf("TableNames = %s", got)
+	}
+}

@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.osap-predictors
+name: OSAP_PREDICTORS
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "The Open Source Asset Pricing published predictor set, built without CRSP."
+  usage: "The published-predictors group in the source arm; expected to add little after decay and to be a baseline, not an edge (1f section 8)."
+customProperties:
+  - property: source
+    value: { what: "Open Source Asset Pricing predictor download", where: "1f [PA4b]", terms: "unknown: read before building (1f section 6)" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "source arm, published-predictors group (sufficiency 3.3, arm 3)", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 6, basis: "data-sufficiency brief section 4 row 4 and section 5 hand-off, fourth", override: none }
+  - property: backfillable
+    value: { answer: "yes", reason: "one download of the published set (1f [PA4b])" }
+  - property: owner
+    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "1f section 6 check"
+  - property: measurement
+    value: "source arm, published-predictors group (sufficiency 3.3, arm 3)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

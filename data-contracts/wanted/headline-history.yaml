@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.headline-history
+name: HEADLINE_HISTORY
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "Company news headline history, backward from today."
+  usage: "The news leg (N1) needs headlines with their publication times before the collector began."
+customProperties:
+  - property: source
+    value: { what: "a headline history source: Massive's news plan or Finnhub's premium tiers", where: "1c [GP7a]; phase 1 D9", terms: "unknown: the plans' prices are open checks (data-needs brief hand-off)" }
+  - property: cost
+    value: "unknown"
+  - property: servesPlan
+    value: { plan: "the news leg, N1 (news-signals); not the learning-curve protocol", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 12, basis: "data-needs brief section 5 item 6 and hand-off to 1d", override: none }
+  - property: backfillable
+    value: { answer: "unknown", reason: "not checked" }
+  - property: owner
+    value: { collector: "none until bought; then scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "N1's leg is reached, and the plans are priced (data-needs brief section 5, item 6)"
+  - property: measurement
+    value: "none yet: priced when the leg is reached"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

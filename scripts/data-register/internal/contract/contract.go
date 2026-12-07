@@ -4,7 +4,6 @@
 package contract
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/strict"
 )
 
 // Labels every contract must carry, in report order.
@@ -128,23 +127,43 @@ func (c *Contract) Relations() []string {
 	return out
 }
 
+// TableNames lists the schema.name of the schema objects that are a table or
+// a view, which is what a database contract holds beside its indexes and
+// other objects: only these name a dataset.
+func (c *Contract) TableNames() []string {
+	var out []string
+	for _, o := range c.Schema {
+		if o.PhysicalName == "" || (o.PhysicalType != "table" && o.PhysicalType != "view") {
+			continue
+		}
+		n := o.PhysicalName
+		if !strings.Contains(n, ".") {
+			n = "public." + n
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
 // Load reads one contract, rejecting keys outside our subset.
 func Load(path string) (*Contract, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(b))
-	dec.KnownFields(true)
 	var c Contract
-	if err := dec.Decode(&c); err != nil {
+	if err := strict.YAML(b, &c, true); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	c.Path = path
 	return &c, nil
 }
 
-// LoadAll reads every *.yaml under dir, sorted by path.
+// WantedDir is the directory under data-contracts/ that holds wanted
+// entries; LoadAll does not read it.
+const WantedDir = "wanted"
+
+// LoadAll reads every *.yaml under dir, sorted by path, except the wanted/ directory.
 func LoadAll(dir string) ([]*Contract, error) {
 	var paths []string
 	var ymlErrs []error
@@ -153,6 +172,10 @@ func LoadAll(dir string) ([]*Contract, error) {
 			return err
 		}
 		if d.IsDir() {
+			// Wanted entries are datasets we do not hold: package wanted loads them.
+			if filepath.Clean(p) == filepath.Join(dir, WantedDir) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		switch {

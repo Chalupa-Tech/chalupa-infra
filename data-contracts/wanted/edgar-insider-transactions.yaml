@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.edgar-insider-transactions
+name: EDGAR_INSIDER_TRANSACTIONS
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "Insider transactions from EDGAR filings, from 2006."
+  usage: "An event feature group for the source arm; the Finnhub insider feed carries only recent lines."
+customProperties:
+  - property: source
+    value: { what: "EDGAR insider transaction filings and data sets", where: "1c [EPE4a]", terms: "unknown: 10 requests a second at most (1c [EPE3a])" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "source arm, event-features group (sufficiency 3.3, arm 3)", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 5, basis: "data-needs brief hand-off to 1d (EDGAR dates, insider and statement data sets)", override: none }
+  - property: backfillable
+    value: { answer: "yes", reason: "public filings from 2006 (1c [EPE4a])" }
+  - property: owner
+    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "the 1f section 6 checks"
+  - property: measurement
+    value: "source arm, event-features group (sufficiency 3.3, arm 3)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

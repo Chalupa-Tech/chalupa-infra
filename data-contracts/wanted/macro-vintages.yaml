@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.macro-vintages
+name: MACRO_VINTAGES
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "Macro series as first published (ALFRED and Philadelphia Fed vintages), with factor returns."
+  usage: "The macro interactions of the reference model; each vintage is what was known on its date."
+customProperties:
+  - property: source
+    value: { what: "ALFRED through the FRED API, Philadelphia Fed real-time data, factor returns", where: "1f [MR2b]", terms: "unknown: one request per series per vintage date (1f [MR2b])" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "source arm, macro group (sufficiency 3.3, arm 3)", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 7, basis: "data-sufficiency brief section 4 row 5 and section 5 hand-off, fifth", override: none }
+  - property: backfillable
+    value: { answer: "yes", reason: "vintages are kept by their publishers" }
+  - property: owner
+    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "1f section 6 check"
+  - property: measurement
+    value: "source arm, macro group (sufficiency 3.3, arm 3)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

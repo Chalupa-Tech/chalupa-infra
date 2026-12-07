@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.daily-prices-with-corporate-actions
+name: DAILY_PRICES_WITH_CORPORATE_ACTIONS
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "Wide daily prices for the whole liquid universe, with raw prices, adjustment factors and the corporate actions needed to adjust them."
+  usage: "The labels for every model and the price-derived baseline features; the breadth arm runs on it. Free prices cannot be used without the corporate actions (sufficiency brief section 4, row 1)."
+customProperties:
+  - property: source
+    value: { what: "Alpaca Basic daily bars from 2016; Massive Basic as a fallback (2 years, 5 calls a minute)", where: "1f [PX2a]; 1f section 11a", terms: "unknown: Alpaca's rate limit and terms not checked (sufficiency brief section 4, row 1)" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "learning-curve protocol, breadth arm (sufficiency 3.3, arm 1); the labels for every arm", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 1, basis: "data-sufficiency brief section 4 row 1 and section 5 hand-off, first", override: none }
+  - property: backfillable
+    value: { answer: "yes", reason: "a daily price history is refetchable; free history reaches back to 2016, so a 5-year rolling window cannot be scored (sufficiency 3.3, arm 2)" }
+  - property: owner
+    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "1f section 6 check for a free price source the session can reach (data-needs brief section 5, item 1)"
+  - property: measurement
+    value: "breadth arm (sufficiency 3.3, arm 1)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

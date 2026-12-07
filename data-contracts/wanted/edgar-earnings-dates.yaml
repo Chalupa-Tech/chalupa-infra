@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.edgar-earnings-dates
+name: EDGAR_EARNINGS_DATES
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "Earnings release dates from 8-K Item 2.02 filings, through the EDGAR indexes that run from 1994Q3, with each filing's acceptance time."
+  usage: "The announcement dates and times event studies and the earnings leg need; phase 2a stops if they do not reach back ten years."
+customProperties:
+  - property: source
+    value: { what: "EDGAR 8-K Item 2.02 filings and the quarterly and daily filing indexes", where: "1c [EPE2b; EPE2c; EPE3a]; 1f [SC7; SC4]", terms: "unknown: 10 requests a second at most (1c [EPE3a])" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "source arm, event features (sufficiency 3.3, arm 3); the earnings leg of news-signals phase 2a", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 3, basis: "data-needs brief section 5 item 3 and section hand-off to 1d; sufficiency section 4 row 3 (filings index, news-signals phase 1j)", override: none }
+  - property: backfillable
+    value: { answer: "yes", reason: "the filing indexes are public history from 1994Q3 (1c [EPE3a])" }
+  - property: owner
+    value: { collector: "news-signals phase 1j filings index, then scheduled batch job (not yet scoped)", storage: "unknown: 1j decides; research panels are Parquet (roadmap section 8)", scoped: "no" }
+  - property: gate
+    value: "the two checks phase 2a stops on: Item 2.02 filings reach back ten years, and acceptance time against release time (data-needs brief section 5, item 3)"
+  - property: measurement
+    value: "source arm, event-features group (sufficiency 3.3, arm 3)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }
