@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -118,6 +119,11 @@ func Load(p string) (*Entry, error) {
 	var e Entry
 	if err := dec.Decode(&e); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	// One entry per file: a second document would be read by nothing.
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: more than one YAML document in a wanted file (or malformed text after the first): one entry per file", p)
 	}
 	e.Path = p
 	return &e, nil
@@ -397,7 +403,7 @@ func Promoted(es []*Entry, ex Existing) []string {
 		sort.Strings(names)
 		for _, pat := range subjects {
 			for _, n := range names {
-				if matchSubject(pat, n) {
+				if subjectsOverlap(pat, n) {
 					hit("subject", n, ex.Subjects[n])
 				}
 			}
@@ -429,19 +435,27 @@ func Duplicates(es []*Entry) []string {
 	return out
 }
 
-// matchSubject reports whether name matches a NATS-style pattern: tokens
-// split on dots, * stands for exactly one token and > (last) for one or more.
-func matchSubject(pattern, name string) bool {
-	p, n := strings.Split(pattern, "."), strings.Split(name, ".")
-	for i, tok := range p {
-		if tok == ">" && i == len(p)-1 {
-			return len(n) > i
-		}
-		if i >= len(n) || (tok != "*" && tok != n[i]) {
+// subjectsOverlap reports whether two NATS-style subjects, either of which
+// may hold wildcards, can match a common name: tokens split on dots, * is
+// exactly one token and > (last) is one or more. A collected contract's
+// schema may name a wildcard, and a wanted entry may name a concrete subject
+// that wildcard covers, so both sides are patterns.
+func subjectsOverlap(a, b string) bool {
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; ; i++ {
+		switch {
+		case i == len(x) && i == len(y):
+			return true
+		case i == len(x) || i == len(y):
+			return false // one ended; > needs a token, so it cannot cover nothing
+		case x[i] == ">" || y[i] == ">":
+			return true
+		case x[i] == "*" || y[i] == "*" || x[i] == y[i]:
+			continue
+		default:
 			return false
 		}
 	}
-	return len(p) == len(n)
 }
 
 func validSubjectPattern(p string) error {

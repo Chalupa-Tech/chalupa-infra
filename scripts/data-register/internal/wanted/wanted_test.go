@@ -183,3 +183,49 @@ func TestLoadRejectsSourceDeclaration(t *testing.T) {
 		t.Errorf("no wanted directory: %v %v", es, err)
 	}
 }
+
+func TestSubjectsOverlap(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"events.nasdaq.*", "events.nasdaq.listing", true},
+		{"events.nasdaq.listing", "events.nasdaq.*", true}, // the collected side may be the wildcard
+		{"events.nasdaq.snapshot.>", "events.nasdaq.snapshot.daily", true},
+		{"events.nasdaq.snapshot.daily", "events.nasdaq.snapshot.>", true},
+		{"events.>", "events.finnhub.headline", true},
+		{"events.*.headline", "events.finnhub.*", true},
+		{"events.nasdaq.*", "events.nasdaq.listing.extra", false}, // * is one token
+		{"events.nasdaq.>", "events.nasdaq", false},               // > needs a token
+		{"events.nasdaq", "events.nasdaq.>", false},
+		{"events.a", "events.b", false},
+		{"events.a.b", "events.a", false},
+	} {
+		if got := subjectsOverlap(c.a, c.b); got != c.want {
+			t.Errorf("subjectsOverlap(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestLoadRejectsASecondDocument(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "wanted"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "wanted", "osap-predictors.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tail := range map[string]string{
+		"a second entry":  "---\n" + string(b),
+		"malformed after": "---\n: : not yaml [\n",
+		"a bare document": "---\nservers:\n  - server: x\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "wanted", "x.yaml"), []byte(string(b)+tail), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadAll(dir); err == nil || !strings.Contains(err.Error(), "more than one YAML document") {
+			t.Errorf("%s: want a load error about a second document, got %v", name, err)
+		}
+	}
+}

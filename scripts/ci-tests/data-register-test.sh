@@ -129,4 +129,50 @@ keep "$snap"
 rm "$snap"
 probe "a wanted entry deleted without the report" "REPORT.md is stale"
 
+# A second YAML document in a wanted file would be read by nothing.
+keep "$snap"
+printf -- '---\nservers:\n  - server: nats\n' >>"$snap"
+probe "a second document in a wanted file" "more than one YAML document"
+
+# stays NAME: the check must still pass (the entry is not held), then restore.
+# The entry's words are in REPORT.md, so the report is regenerated for the
+# probe and put back after it.
+stays() {
+  local out rep="$copy/data-contracts/REPORT.md"
+  cp "$rep" "$work/kept-report"
+  "$work/data-register" -root "$copy" report 2>/dev/null || true
+  out="$(reg 2>&1)" || fail "$1: check failed: $out"
+  restore
+  cp "$work/kept-report" "$rep"
+  reg >/dev/null 2>&1 || fail "$1: the copy does not pass after the probe was undone"
+}
+# A metric prefix is not a table, and a SQL table is not a subject.
+keep "$snap"
+sed -i.bak 's/tables: \[\]/tables: ["public.marketstore_"]/' "$snap" && rm -f "$snap.bak"
+stays "a wanted table named like another contract's physical name"
+keep "$snap"
+sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["public.events"]/' "$snap" && rm -f "$snap.bak"
+stays "a wanted subject named like a SQL table"
+
+# A concrete wanted subject that a collected contract's wildcard subject covers.
+nats="$copy/data-contracts/nats/events.yaml"
+cp "$nats" "$work/kept-nats"
+python3 -I - "$nats" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace("schema:\n", "schema:\n  - name: events.nasdaq_trader.snapshot.>\n    physicalName: events.nasdaq_trader.snapshot.>\n    physicalType: subject\n    description: probe\n", 1)
+open(p, "w").write(s)
+PY
+keep "$snap"
+sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["events.nasdaq_trader.snapshot.daily"]/' "$snap" && rm -f "$snap.bak"
+# Two files change here, so this is probe() written out with both restored.
+if out="$(reg 2>&1)"; then
+  fail "a wanted subject a collected wildcard covers: check passed"
+fi
+grep -qF -- "now exists as subject events.nasdaq_trader.snapshot.>" <<<"$out" || fail "a wanted subject a collected wildcard covers: check failed without saying so: $out"
+restore
+cp "$work/kept-nats" "$nats"
+reg >/dev/null 2>&1 || fail "the copy does not pass after the wildcard probe was undone"
+
 echo "data-register test: ok"

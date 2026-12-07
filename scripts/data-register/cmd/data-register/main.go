@@ -462,12 +462,20 @@ func build(root string) (*state, error) {
 	}
 	for _, c := range cs {
 		r, _ := filepath.Rel(root, c.Path)
-		for _, x := range c.Relations() {
-			ex.Tables[x] = "a collected contract covers it: " + r
+		// Only a database contract names tables, and only a stream's schema names
+		// subjects: another contract's physical names (a metric prefix, a table
+		// called like a subject) name something else.
+		ms := c.Measure()
+		if collect.SQLKinds[ms.Kind] {
+			for _, x := range c.Relations() {
+				ex.Tables[x] = "a collected contract covers it: " + r
+			}
 		}
-		for _, o := range c.Schema {
-			if o.PhysicalName != "" {
-				ex.Subjects[o.PhysicalName] = r
+		if ms.Kind == "nats-stream" {
+			for _, o := range c.Schema {
+				if o.PhysicalName != "" && o.PhysicalType == "subject" {
+					ex.Subjects[o.PhysicalName] = r
+				}
 			}
 		}
 		ex.Names[strings.ToLower(c.Name)] = r
