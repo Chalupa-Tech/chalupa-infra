@@ -186,7 +186,9 @@ func Filter(items []*Doc, path, want string) (out []*Doc, ok bool) {
 // when a volume entry cannot be read.
 func Claims(pod *Doc) (out []string, ok bool) {
 	ns, ok := pod.Str("metadata.namespace")
-	if !ok {
+	if _, _, spec := pod.req("spec"); !ok || !spec {
+		// every pod has a spec: one without is no answer, not a pod
+		// holding no volume
 		return nil, false
 	}
 	for _, v := range pod.OptItems("spec.volumes") {
@@ -244,6 +246,9 @@ func (v *Vector) ValuesBy(k value.Kind, key func(get func(string) (string, bool)
 }
 
 func asValues(k value.Kind, m map[string]float64) map[string]value.Value {
+	if m == nil {
+		return nil // the answer could not be keyed: nothing in it is read
+	}
 	out := make(map[string]value.Value, len(m))
 	for key, x := range m {
 		out[key] = value.Of(k, x)

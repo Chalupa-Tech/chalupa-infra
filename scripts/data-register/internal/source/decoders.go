@@ -152,16 +152,18 @@ func (v *Vector) Keyed(labels ...string) map[string]float64 {
 // samples with one key, including a key derived from labels that differ
 // (an IP cut from two instances, e2#32), are ambiguous and both left out.
 func (v *Vector) KeyedBy(key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]float64 {
-	out := map[string]float64{}
 	if v == nil {
-		return out
+		return nil
 	}
+	out := map[string]float64{}
 	dup := map[string]bool{}
 	for i, s := range v.Samples {
 		k, ok := key(func(l string) (string, bool) { return v.Label(i, l) })
 		if !ok {
+			// nil, not empty: an answer that cannot be keyed is not an
+			// answer with no series in it
 			v.bad(Shape)
-			return map[string]float64{}
+			return nil
 		}
 		if _, seen := out[k]; seen || dup[k] {
 			v.bad(Ambiguous)
@@ -216,6 +218,11 @@ func (f *Fetcher) Text(read, path string) (*Families, *Problem) {
 	if err != nil {
 		f.logf("%s: exposition does not parse: %v", read, err)
 		return nil, f.failed(&Problem{Read: read, Kind: NotJSON})
+	}
+	// Every exporter exposes its own metrics: an empty exposition is no
+	// answer, not one in which nothing is exposed.
+	if len(fam) == 0 {
+		return nil, f.failed(&Problem{Read: read, Kind: Empty})
 	}
 	// A series (name and label set) exposed twice is ambiguous: summing
 	// both would double it (e2#40, e4#41).

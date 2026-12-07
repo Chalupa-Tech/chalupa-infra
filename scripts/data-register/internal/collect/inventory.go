@@ -109,12 +109,13 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	}
 	replicas := value.Agree(value.Count, each(func(d *source.Doc) value.Value { return d.Num("config.num_replicas", value.Count) })...)
 	s := copies[0].D
+	single := len(copies) == 1 && named == "" && value.Not(value.AtLeast(replicas, 2)).True()
 	switch {
 	case conflict:
 		// configuration only: the counts are not read
 	case l == value.Found:
 		s = lead.D
-	case len(copies) == 1 && named == "" && value.Not(value.AtLeast(replicas, 2)).True():
+	case single:
 		// one copy of a stream with one replica, naming no other leader: it
 		// is the stream
 	default:
@@ -151,7 +152,16 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	if conflict {
 		st.Leader, st.FirstTime = value.UnreadName(value.NServer, value.Conflict), value.Unread(value.Time, value.Conflict)
 	}
-	st.ReplicasCurrent, st.ReplicasTotal = value.NA(value.Count, ""), value.NA(value.Count, "")
+	// No leader's report, or copies that disagree: the replica list is not
+	// known, which is not the same as a stream with one replica.
+	switch {
+	case conflict:
+		st.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Conflict), value.Unread(value.Count, value.Conflict)
+	case l == value.Found || single:
+		st.ReplicasCurrent, st.ReplicasTotal = value.NA(value.Count, ""), value.NA(value.Count, "")
+	default:
+		st.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Follower), value.Unread(value.Count, value.Follower)
+	}
 	if l == value.Found && !conflict {
 		st.Leader = c.names.N(value.NServer, lead.Server, "")
 		if reps := s.OptItems("cluster.replicas"); len(reps) > 0 {
@@ -290,7 +300,7 @@ order by 1`)
 	withheld := 0
 	for _, r := range rows {
 		// reltuples is -1 on a table never analyzed: unknown, not 0.
-		est := r.OptNum("rows", value.Count, value.NA(value.Count, ""))
+		est := r.NumOrNull("rows", value.Count, value.NA(value.Count, ""))
 		if est.Known() {
 			est = value.As(est, value.Estimate, value.PlannerStats)
 		}
@@ -416,7 +426,7 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 	for _, k := range value.Words["job.setting"] {
 		switch x, l := set.Get(k); l {
 		case value.Found:
-			j.Settings[k] = x.OptNum("s", value.Seconds, value.NA(value.Seconds, ""))
+			j.Settings[k] = x.NumOrNull("s", value.Seconds, value.NA(value.Seconds, ""))
 		case value.Absent:
 		default:
 			j.Settings[k] = value.Unread(value.Seconds, l.Why())
@@ -799,14 +809,16 @@ func (c *Collector) readNodes() {
 		ready := n.Condition("status.conditions", "Ready")
 		nd := snapshot.Node{Name: c.names.N(value.NNode, name, ""),
 			Ready: value.When(ready, value.W("node.ready", "True"), value.W("node.ready", "False"))}
-		// each image once, by its first name: one listed twice is not two
+		// each image once, by every name it has: entries sharing any name
+		// are one image listed twice, or two images claiming one name, and
+		// neither is a count
 		imgs := n.Items("status.images")
-		byName := source.IndexBy(imgs, n.OK(), source.ByFirst("names"))
+		groups, whole := source.Group(imgs, n.OK(), source.Aliases("names"))
 		var sizes []value.Value
 		for _, im := range imgs {
 			sizes = append(sizes, im.Num("sizeBytes", value.Bytes))
 		}
-		nd.ImageCount = value.CountOf(len(byName.Keys()), byName.Whole() && n.OK(), int64(len(imgs)))
+		nd.ImageCount = value.CountOf(len(groups), whole, int64(len(imgs)))
 		nd.ImageBytes = value.When(value.Positive(nd.ImageCount), value.Sum(value.Bytes, sizes...), value.Of(value.Bytes, 0))
 		addr, al := source.NodeIP(n)
 		nd.RootSize, nd.RootAvail = pick(size, addr, al), pick(avail, addr, al)
@@ -815,7 +827,18 @@ func (c *Collector) readNodes() {
 		} else {
 			switch _, l := lhNodes.Get(name); l {
 			case value.Absent:
-				nd.LonghornCap, nd.LonghornUsage = value.NA(value.Bytes, ""), value.NA(value.Bytes, "") // not a Longhorn node
+				// not a Longhorn node, unless Longhorn's own metrics report a
+				// disk on it: then the list and the metrics disagree
+				_, hasCap := lcap[name]
+				_, hasUse := luse[name]
+				switch {
+				case hasCap || hasUse:
+					nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, value.Conflict), value.Unread(value.Bytes, value.Conflict)
+				case lcap == nil || luse == nil:
+					nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, value.ReadFailed), value.Unread(value.Bytes, value.ReadFailed)
+				default:
+					nd.LonghornCap, nd.LonghornUsage = value.NA(value.Bytes, ""), value.NA(value.Bytes, "")
+				}
 			default:
 				nd.LonghornCap, nd.LonghornUsage = pick(lcap, name, l), pick(luse, name, l)
 			}

@@ -2,10 +2,13 @@ package collect
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
@@ -13,13 +16,27 @@ import (
 // The generator (brief 2026-12-read-layer-primitives, "The generator"):
 // faults that keep every answer well formed and make it wrong. The fault
 // injection test deletes and garbles fields; these duplicate, rename,
-// swap and empty them, the way a real cluster answers wrongly.
+// swap, contradict and empty them, the way a real cluster answers wrongly.
 //
-// Its oracle, value by value: a value the fault invalidates is not read in
-// the faulted run, or the run stops. A value that differs from the healthy
-// run and still reads as known fails the test, unless it is the same
-// value at lower trust (measured to provisional or estimate). A dataset
-// whose facts change must carry the problem that says why.
+// Its oracle has two parts (phase 1h, Codex review 345 #15).
+//
+// The principle (violations, oracle_test.go): a value that changed must
+// read as not known, unless it is the same payload at lower trust or
+// allowedKnownChange names it with a reason; a row added or lost needs a
+// problem naming the faulted read where it lives.
+//
+// The expectations (testdata/generator.json): for every mutation, the
+// values it invalidates and what each becomes, or that the run stops.
+// A collector must invalidate every value named there and change nothing
+// else; an answer that is unchanged where a value must be invalidated
+// fails. The file is written from a reviewed collector with
+// -update-generator, and its diff is the review of what a change to the
+// collector does to wrong answers. TestBrokenCollectors (broken_test.go)
+// proves the expectations fail collectors with known defects restored.
+
+var updateGenerator = flag.Bool("update-generator", false, "rewrite testdata/generator.json from this collector")
+
+const generatorFile = "testdata/generator.json"
 
 // mutation is one well-formed wrong answer.
 type mutation struct {
@@ -27,19 +44,25 @@ type mutation struct {
 	apply func(any) (any, bool) // false: does not apply to this body
 }
 
-// wordValues are the strings that are words of a closed set the register
-// keeps: replacing one with a word outside the set is an unknown enum.
-func wordValues() map[string]bool {
-	out := map[string]bool{}
-	for set, ws := range value.Words {
+// wordSet is the closed set a word belongs to, for the sets the register
+// reads (limit and job.setting are chosen by the collector, not read).
+func wordSet(s string) []string {
+	var sets []string
+	for set := range value.Words {
+		sets = append(sets, set)
+	}
+	sort.Strings(sets)
+	for _, set := range sets {
 		if strings.HasPrefix(set, "limit") || set == "job.setting" {
-			continue // chosen by the collector, not read
+			continue
 		}
-		for _, w := range ws {
-			out[w] = true
+		for _, w := range value.Words[set] {
+			if w == s {
+				return value.Words[set]
+			}
 		}
 	}
-	return out
+	return nil
 }
 
 func clone(v any) any {
@@ -79,32 +102,117 @@ func at(v any, p string, f func(any) any) any {
 	return edit(v, "", p, func(e any) (any, bool) { return f(e), true })
 }
 
-// bump changes every number except an identity (id), so a copy bumped is
-// the same thing saying something else.
-func bump(v any) any {
+// identityKeys name what an entry is, not what it says: a disagreeing
+// copy keeps them, so it is the same thing saying something else.
+var identityKeys = map[string]bool{"metadata": true, "name": true, "id": true, "uid": true, "namespace": true,
+	"kind": true, "apiVersion": true, "type": true, "stream_name": true, "server_id": true, "server_name": true,
+	"metric": true, "view": true, "ht": true}
+
+// alternatives collects, per key, every distinct string the body holds
+// under that key: a disagreeing copy says another of them (another
+// server as leader, another subject), so it stays well formed.
+func alternatives(v any, key string, out map[string][]string) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			alternatives(e, k, out)
+		}
+	case []any:
+		for _, e := range x {
+			alternatives(e, key, out)
+		}
+	case string:
+		for _, s := range out[key] {
+			if s == x {
+				return
+			}
+		}
+		out[key] = append(out[key], x)
+	}
+}
+
+func other(s string, among []string) (string, bool) {
+	for i, w := range among {
+		if w == s {
+			for j := 1; j < len(among); j++ {
+				if o := among[(i+j)%len(among)]; o != s {
+					return o, true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// disagree changes everything an entry says except its identity: every
+// number, flag, time, word (to another of its set) and string (to another
+// the body holds under the same key).
+func disagree(v any, key string, alts map[string][]string) any {
 	switch x := v.(type) {
 	case map[string]any:
 		out := map[string]any{}
 		for k, e := range x {
-			if k == "id" {
+			if identityKeys[k] {
 				out[k] = e
 				continue
 			}
-			out[k] = bump(e)
+			out[k] = disagree(e, k, alts)
 		}
 		return out
 	case []any:
 		out := make([]any, len(x))
 		for i, e := range x {
-			out[i] = bump(e)
+			out[i] = disagree(e, key, alts)
 		}
 		return out
 	case json.Number:
 		if f, err := x.Float64(); err == nil {
 			return json.Number(fmt.Sprint(f + 1))
 		}
+	case bool:
+		return !x
+	case string:
+		if t, err := time.Parse(time.RFC3339Nano, x); err == nil {
+			return t.Add(time.Hour).Format(time.RFC3339Nano)
+		}
+		if o, ok := other(x, wordSet(x)); ok {
+			return o
+		}
+		if o, ok := other(x, alts[key]); ok {
+			return o
+		}
 	}
 	return v
+}
+
+// rename gives an entry another identity: its name, or every label of a
+// series, or the relation it describes.
+func rename(e any) (any, bool) {
+	m, ok := clone(e).(map[string]any)
+	if !ok {
+		return e, false
+	}
+	if md, ok := m["metadata"].(map[string]any); ok {
+		if n, ok := md["name"].(string); ok {
+			md["name"] = n + "-renamed"
+			return m, true
+		}
+	}
+	for _, k := range []string{"name", "ht", "view", "hypertable"} {
+		if n, ok := m[k].(string); ok {
+			m[k] = n + "-renamed"
+			return m, true
+		}
+	}
+	if ls, ok := m["metric"].(map[string]any); ok && len(ls) > 0 {
+		for k, l := range ls {
+			if s, ok := l.(string); ok && k != "__name__" {
+				ls[k] = s + "-renamed"
+			}
+		}
+		return m, true
+	}
+	return e, false
 }
 
 func mutationsFor(route string, docs []any) []mutation {
@@ -118,14 +226,18 @@ func mutationsFor(route string, docs []any) []mutation {
 		ps = append(ps, p)
 	}
 	sort.Strings(ps)
+	alts := map[string][]string{}
+	for _, d := range docs {
+		alternatives(d, "", alts)
+	}
 	for _, p := range ps {
 		p := p
-		// a list entry twice, and twice with every number changed: the same
+		// a list entry twice, and twice saying something else: the same
 		// thing reported twice, or two things under one identity
-		for _, disagree := range []bool{false, true} {
-			disagree := disagree
+		for _, dis := range []bool{false, true} {
+			dis := dis
 			name := "duplicate " + p
-			if disagree {
+			if dis {
 				name = "disagreeing duplicate " + p
 			}
 			ms = append(ms, mutation{name, func(v any) (any, bool) {
@@ -136,14 +248,31 @@ func mutationsFor(route string, docs []any) []mutation {
 						return e
 					}
 					extra := clone(a[0])
-					if disagree {
-						extra = bump(extra)
+					if dis {
+						extra = disagree(extra, "", alts)
 					}
 					applied = true
 					return append(append([]any{}, a...), extra)
 				}), applied
 			}})
 		}
+		// the first entry under another identity: what it described is
+		// gone, and something undeclared is there
+		ms = append(ms, mutation{"renamed " + p, func(v any) (any, bool) {
+			applied := false
+			return at(v, p, func(e any) any {
+				a, ok := e.([]any)
+				if !ok || len(a) == 0 {
+					return e
+				}
+				r, ok := rename(a[0])
+				if !ok {
+					return e
+				}
+				applied = true
+				return append([]any{r}, a[1:]...)
+			}), applied
+		}})
 		// two entries trade uids: every reference by uid now points at the
 		// other one
 		ms = append(ms, mutation{"swapped uids " + p, func(v any) (any, bool) {
@@ -195,7 +324,6 @@ func mutationsFor(route string, docs []any) []mutation {
 		return walk(v), applied
 	}})
 	// a word of a closed set replaced by one outside it
-	words := wordValues()
 	ms = append(ms, mutation{"unknown words", func(v any) (any, bool) {
 		applied := false
 		var walk func(any) any
@@ -204,7 +332,7 @@ func mutationsFor(route string, docs []any) []mutation {
 			case map[string]any:
 				out := map[string]any{}
 				for k, e := range y {
-					if s, ok := e.(string); ok && words[s] && k != "name" && k != "kind" {
+					if s, ok := e.(string); ok && wordSet(s) != nil && k != "name" && k != "kind" {
 						out[k], applied = s+"Unheard", true
 						continue
 					}
@@ -222,6 +350,26 @@ func mutationsFor(route string, docs []any) []mutation {
 		}
 		return walk(v), applied
 	}})
+	// an API answer that says it did not succeed, or may be incomplete,
+	// with its data intact (Q1, Q2a)
+	for _, f := range []struct {
+		name string
+		set  func(map[string]any)
+	}{
+		{"status error", func(m map[string]any) { m["status"] = "error" }},
+		{"warnings", func(m map[string]any) { m["warnings"] = []any{"some series were dropped"} }},
+		{"isPartial", func(m map[string]any) { m["isPartial"] = true }},
+	} {
+		f := f
+		ms = append(ms, mutation{"answer: " + f.name, func(v any) (any, bool) {
+			m, ok := clone(v).(map[string]any)
+			if !ok || m["status"] != "success" {
+				return v, false
+			}
+			f.set(m)
+			return m, true
+		}})
+	}
 	return ms
 }
 
@@ -258,27 +406,50 @@ func streamFaults(route string, docs []any) []mutation {
 		}
 	}
 	if strings.HasPrefix(route, "jsz ") && len(docs) == 1 {
+		alts := map[string][]string{}
+		alternatives(docs[0], "", alts)
 		ms = append(ms, mutation{"disagreeing copy: stream config", func(any) (any, bool) {
-			return []any{at(clone(docs[0]), "account_details[].stream_detail[].config", bump)}, true
+			return []any{at(clone(docs[0]), "account_details[].stream_detail[].config", func(e any) any { return disagree(e, "config", alts) })}, true
 		}})
 	}
 	return ms
 }
 
-// allowedKnownChange lists mutations under which a known value may change,
-// with the reason the new value is right.
-var allowedKnownChange = map[string]string{
-	"jobs emptied conditions": "a Job whose pods ended before Kubernetes wrote its terminal condition is unfinished (K7); the fixture's status.succeeded is a count, not a verdict",
+// allowedKnownChange names, per mutation, the values that may change and
+// still read as known, each with the reason the new value is right.
+var allowedKnownChange = map[string]map[string]string{
+	"sql chunk-span | renamed ": {
+		"/datasets/db.quotes/bytesPerDay": "with no compressed-chunk span for the hypertable, bytes per day is the per-row estimate, made from the relation's own size and rows and labelled planner-stats",
+	},
+	"jobs | emptied conditions": {
+		"/datasets/backups.openbao/facts[cron.latest]/args/run": "a Job whose pods ended before Kubernetes wrote its terminal condition is unfinished (K7); the fixture's status.succeeded is a count, not a verdict",
+	},
 }
 
-func TestGenerator(t *testing.T) {
+// expectation is what one mutation must do: stop the run, or change
+// exactly these leaves to these payloads ("" is lost).
+type expectation struct {
+	Stops   bool              `json:"stops,omitempty"`
+	Changes map[string]string `json:"changes,omitempty"`
+}
+
+// generated is one generated fault: the call it replaces and its body.
+type generated struct {
+	key   string // route | mutation, unique
+	call  int
+	read  string
+	route string
+	body  []byte
+}
+
+// generate lists every generated fault of a healthy fake collection.
+func generate(t *testing.T) ([]generated, *Collector) {
 	hc := collector(&world{})
-	healthy, err := hc.Collect()
-	if err != nil {
+	if _, err := hc.Collect(); err != nil {
 		t.Fatal(err)
 	}
-	ht := tree(healthy)
-	runs, failures, stopped := 0, 0, 0
+	var out []generated
+	seen := map[string]int{}
 	for i, call := range hc.Calls() {
 		route := routeOf(call.Args)
 		body, _ := (&world{}).Kubectl(call.Args...)
@@ -325,72 +496,130 @@ func TestGenerator(t *testing.T) {
 		}
 		ms = append(ms, streamFaults(route, docs)...)
 		for _, m := range ms {
-			out, ok := m.apply(nil)
+			v, ok := m.apply(nil)
 			if !ok {
 				continue
 			}
-			faultedBody := rebuildDocs(out.([]any))
-			runs++
-			fw := &faulted{w: &world{}, target: i, fault: func([]byte) ([]byte, error) { return faultedBody, nil }}
-			c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
-			s, err := c.Collect()
-			name := fmt.Sprintf("call %d %s (%s), %s", i, call.Read, route, m.name)
-			if err != nil {
-				stopped++
-				continue
+			key := route + " | " + m.name
+			if seen[key]++; seen[key] > 1 {
+				key = fmt.Sprintf("%s #%d", key, seen[key])
 			}
-			if why := allowedKnownChange[route+" "+m.name]; why != "" {
-				continue
+			out = append(out, generated{key: key, call: i, read: call.Read, route: route, body: rebuildDocs(v.([]any))})
+		}
+	}
+	return out, hc
+}
+
+func readExpectations(t *testing.T) map[string]expectation {
+	b, err := os.ReadFile(generatorFile)
+	if err != nil {
+		t.Fatalf("%v: run go test -run TestGenerator -update-generator", err)
+	}
+	var ex map[string]expectation
+	if err := json.Unmarshal(b, &ex); err != nil {
+		t.Fatal(err)
+	}
+	return ex
+}
+
+// meets checks one faulted run against its expectation: every value the
+// expectation invalidates is not known (or is the expected payload), a
+// row it loses is lost or not known, a problem it adds is there, and
+// every other leaf is unchanged.
+func meets(ex expectation, h, f flat) []string {
+	var bad []string
+	got := changes(h, f)
+	for p, want := range ex.Changes {
+		fv, changed := got[p]
+		switch {
+		case changed && fv == want:
+		case want == "" && changed && (fv == "" || leafNotKnown(fv)):
+		case leafNotKnown(want) && changed && fv != "" && leafNotKnown(fv):
+		case !changed:
+			bad = append(bad, fmt.Sprintf("%s: unchanged (%s), must become %s", p, h[p], orLost(want)))
+		default:
+			bad = append(bad, fmt.Sprintf("%s: became %s, must become %s", p, orLost(fv), orLost(want)))
+		}
+	}
+	for p, fv := range got {
+		if _, ok := ex.Changes[p]; !ok {
+			bad = append(bad, fmt.Sprintf("%s: %s became %s, and nothing expects it to change", p, orLost(h[p]), orLost(fv)))
+		}
+	}
+	sort.Strings(bad)
+	return bad
+}
+
+func orLost(s string) string {
+	if s == "" {
+		return "(absent)"
+	}
+	return s
+}
+
+func TestGenerator(t *testing.T) {
+	gs, hc := generate(t)
+	healthy, _ := collector(&world{}).Collect()
+	h := flatten(tree(healthy))
+	var ex map[string]expectation
+	if !*updateGenerator {
+		ex = readExpectations(t)
+	}
+	got := map[string]expectation{}
+	stopped, failures, invalidating := 0, 0, 0
+	for _, g := range gs {
+		body := g.body
+		fw := &faulted{w: &world{}, target: g.call, fault: func([]byte) ([]byte, error) { return body, nil }}
+		c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
+		s, err := c.Collect()
+		var bad []string
+		if err != nil {
+			stopped++
+			got[g.key] = expectation{Stops: true}
+		} else {
+			f := flatten(tree(s))
+			e := expectation{Changes: changes(h, f)}
+			got[g.key] = e
+			if len(e.Changes) > 0 {
+				invalidating++
 			}
-			ft := tree(s)
-			notRead["volumes"], notRead["nodes"] = s.VolumesNotRead, s.NodesNotRead
-			var bad []string
-			downgradeOK = true
-			ex := excuser(ft)
-			diff(ht, ft, "", func(p string) bool { return ex(p) || saysWhy(ht, ft, p) }, &bad)
-			downgradeOK = false
-			if len(bad) > 0 {
-				failures++
-				sort.Strings(bad)
-				if len(bad) > 40 {
-					bad = append(bad[:40], fmt.Sprintf("... %d more", len(bad)-40))
+			bad = violations(h, f, g.read, strings.Contains(g.key, "| renamed "), allowedKnownChange[g.key])
+			if want, ok := ex[g.key]; ok && !*updateGenerator {
+				if want.Stops {
+					bad = append(bad, "the run must stop, and it answered")
+				} else {
+					bad = append(bad, meets(want, h, f)...)
 				}
-				t.Errorf("%s:\n  %s", name, strings.Join(bad, "\n  "))
 			}
 		}
-	}
-	t.Logf("%d calls, %d generated faults, %d stopped the run, %d failed the oracle", len(hc.Calls()), runs, stopped, failures)
-	if runs < 200 {
-		t.Errorf("only %d generated faults", runs)
-	}
-}
-
-// saysWhy excuses a structural change under a dataset that is visibly less
-// known than in the healthy run: it holds more values that are not read.
-func saysWhy(h, f map[string]any, p string) bool {
-	parts := strings.Split(p, "/")
-	if len(parts) < 3 || parts[1] != "datasets" {
-		return false
-	}
-	hd, _ := h["datasets"].(map[string]any)[parts[2]]
-	fd, _ := f["datasets"].(map[string]any)[parts[2]]
-	return unread(fd) > unread(hd)
-}
-
-func unread(v any) int {
-	n := 0
-	switch x := v.(type) {
-	case map[string]any:
-		if isValue(x) && (x["state"] == "not-read" || x["state"] == "withheld") {
-			return 1
+		if _, ok := ex[g.key]; !ok && !*updateGenerator {
+			bad = append(bad, "no expectation: run go test -run TestGenerator -update-generator and review the diff")
 		}
-		for _, e := range x {
-			n += unread(e)
-		}
-	case []any:
-		for _, e := range x {
-			n += unread(e)
+		if len(bad) > 0 {
+			failures++
+			if len(bad) > 40 {
+				bad = append(bad[:40], fmt.Sprintf("... %d more", len(bad)-40))
+			}
+			t.Errorf("call %d %s, %s:\n  %s", g.call, g.read, g.key, strings.Join(bad, "\n  "))
 		}
 	}
-	return n
+	for k := range ex {
+		if _, ok := got[k]; !ok {
+			t.Errorf("%s: expected in %s, but no longer generated", k, generatorFile)
+		}
+	}
+	t.Logf("%d calls, %d generated faults, %d stopped the run, %d changed the answer, %d failed the oracle",
+		len(hc.Calls()), len(gs), stopped, invalidating, failures)
+	if len(gs) < 200 {
+		t.Errorf("only %d generated faults", len(gs))
+	}
+	if *updateGenerator && failures == 0 {
+		b, _ := json.MarshalIndent(got, "", " ")
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(generatorFile, append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -197,17 +197,76 @@ func ByField(path string) func(*Doc) (string, bool) {
 	}
 }
 
-// ByFirst keys items by the first string of the array at path (an image
-// by its first name).
-func ByFirst(path string) func(*Doc) (string, bool) {
-	return func(d *Doc) (string, bool) {
+// Aliases keys an item by every string of the array at path (an image by
+// each name it is listed under); none, or one that is not a string, and
+// the item cannot be keyed.
+func Aliases(path string) func(*Doc) ([]string, bool) {
+	return func(d *Doc) ([]string, bool) {
 		ns := d.Items(path)
 		if len(ns) == 0 {
-			return "", false
+			return nil, false
 		}
-		s, ok := ns[0].strSelf()
-		return s, ok && s != ""
+		out := make([]string, 0, len(ns))
+		for _, x := range ns {
+			s, ok := x.strSelf()
+			if !ok || s == "" {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
 	}
+}
+
+// Group joins items that share any key: one group is one thing, however
+// many names it has (Codex review 345 #7: a first name alone lets two
+// entries sharing an alias count twice). whole is false when an item
+// could not be keyed or the list itself was not read whole.
+func Group(items []*Doc, whole bool, keys func(*Doc) ([]string, bool)) (groups [][]*Doc, complete bool) {
+	parent := make([]int, len(items))
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	owner := map[string]int{}
+	keyed := make([]bool, len(items))
+	for i, it := range items {
+		ks, ok := keys(it)
+		if !ok {
+			whole = false
+			continue
+		}
+		keyed[i] = true
+		for _, k := range ks {
+			if j, seen := owner[k]; seen {
+				parent[find(i)] = find(j)
+			} else {
+				owner[k] = i
+			}
+		}
+	}
+	at := map[int]int{}
+	for i, it := range items {
+		if !keyed[i] {
+			continue
+		}
+		r := find(i)
+		g, ok := at[r]
+		if !ok {
+			g = len(groups)
+			at[r] = g
+			groups = append(groups, nil)
+		}
+		groups[g] = append(groups[g], it)
+	}
+	return groups, whole
 }
 
 // ByNumber keys items by a required whole number (a job by its id).
@@ -410,7 +469,13 @@ func BoundPV(pvc *Doc, pvs *Index) (*Doc, value.Lookup) {
 		return nil, value.Absent
 	}
 	pv, l := pvs.Get(vn)
-	if l != value.Found {
+	switch l {
+	case value.Found:
+	case value.Absent:
+		// the claim names a volume the list does not hold: the claim and
+		// the list disagree, which is not a claim with no volume
+		return nil, value.Incomplete
+	default:
 		return nil, l
 	}
 	c, ok := readObject(pvc)

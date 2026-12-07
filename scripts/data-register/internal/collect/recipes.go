@@ -602,7 +602,13 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	if d.LastSuccess.State == value.NotApplicable {
 		d.Facts = append(d.Facts, value.F("last-success.never"))
 	}
-	d.Oldest = cl.OptTime("status.firstRecoverabilityPoint")
+	// absent status is no answer (above), not a cluster with no
+	// recoverability point yet
+	if cl.OK() {
+		d.Oldest = cl.OptTime("status.firstRecoverabilityPoint")
+	} else {
+		d.Oldest = value.Unread(value.Time, value.Missing)
+	}
 	if lf := cl.OptTime("status.lastFailedBackup"); lf.Known() {
 		d.Facts = append(d.Facts, value.F("backup.last-failed", "time", lf))
 	}
