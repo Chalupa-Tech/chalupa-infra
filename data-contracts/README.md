@@ -69,6 +69,33 @@ Account data is personal financial data: no account number, balance, position or
 | `cronjob` | `namespace/name` | last schedule and last successful run |
 | `etcd-snapshots` | `-` | `ETCDSnapshotFile` objects: count, size, newest |
 
+## Wanted datasets
+
+`wanted/` holds one file per dataset we intend to acquire and do not hold, so `REPORT.md` shows what we hold and what we are seeking in one place.
+It is its own directory: the collected loader skips it, and a wanted entry is not a contract.
+It has no source declaration (`servers`, `schema`, `slaProperties` and the `measure` label are refused), so the collector measures nothing for it, and the report's Rows and Size columns say "not collected, nothing measured" instead of showing a blank.
+The ranked list comes from `workstreams/data-estate/briefs/2026-12-data-needs.md` (phase 1c) and `2026-12-data-sufficiency.md` sections 4 and 5 (phase 1g) in chalupa-brain.
+
+`status` is `wanted` (free, or no price found) or `priced` (a paid source with a price and no purchase; the operator decided on 2026-12-06 to keep things free for now).
+`priced` needs a `cost` that starts with `priced, not bought`, and that cost needs `priced`.
+Write `unknown` when nobody has looked, and `none` where there is none; never guess.
+
+| Label | What it holds |
+|---|---|
+| `source` | `{ what, where, terms }`: the source, the brief ids that checked it, and whether its terms permit the use |
+| `cost` | `free`, `unknown`, or `priced, not bought: <price and where it was found>` |
+| `servesPlan` | `{ plan, workstream }`: the plan or learning-curve arm (sufficiency brief 3.3) that would test it |
+| `priority` | `{ rank, basis, override }`: the rank from phase 1c and 1g and where it comes from; `override` is `none`, or `{ rank, by, date, reason }` set by the operator, and the report sorts on it |
+| `backfillable` | `{ answer: yes\|no\|unknown, reason }`; `no` means each day not recorded is lost |
+| `owner` | `{ collector, storage, scoped }`: who would bring it in and where it would land |
+| `gate` | the check that must pass before it is built or bought |
+| `measurement` | what would show the source helps |
+| `appearsAs` | `{ streams, tables, subjectsLike }`: the names the dataset will have once it exists; each a list, empty when it will have no such name |
+
+`check` fails an entry that is missing a label or has a malformed one, and one whose `appearsAs` now matches a stream (live, in an alert rule or measured by a contract), a table or view (in the chart catalog, live, or covered by a contract) or a subject in a collected contract's schema (`*` stands for one dot-separated token, `>` for the rest), or whose `name` or `id` is a collected contract's.
+Promote it then: write the collected contract and delete the wanted file.
+`appearsAs` is a prediction of the names: a dataset that will be Parquet files, or whose names are not yet known, lists none, and CI cannot see it arrive, so promote it by hand when it does.
+
 ## How the collector reads
 
 `scripts/data-register` reads the cluster through one shared layer, so a new dataset of an existing kind needs a contract and no code.

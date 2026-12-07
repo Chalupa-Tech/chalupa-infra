@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.iborrowdesk-borrow-fees
+name: IBORROWDESK_BORROW_FEES
+version: 0.1.0
+status: priced
+domain: data-estate
+description:
+  purpose: "Borrow fees for shorting."
+  usage: "Needed only if the book shorts; priced when a short leg is reached."
+customProperties:
+  - property: source
+    value: { what: "IBorrowDesk", where: "1c [GP4b]", terms: "unknown" }
+  - property: cost
+    value: "priced, not bought: $29 a month (1c [GP4b])"
+  - property: servesPlan
+    value: { plan: "any short leg of the news-signals plans", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 11, basis: "data-needs brief section 5 item 6; sufficiency section 4 paid tier", override: none }
+  - property: backfillable
+    value: { answer: "unknown", reason: "not checked" }
+  - property: owner
+    value: { collector: "none until bought; then scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "a short leg is reached (data-needs brief section 5, item 6)"
+  - property: measurement
+    value: "none yet: priced only when its leg is reached"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

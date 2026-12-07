@@ -79,4 +79,168 @@ keep "$copy/data-contracts/nats/events.yaml"
 rm "$copy/data-contracts/nats/events.yaml"
 probe "stream EVENTS uncovered" "no contract: stream EVENTS"
 
+# Wanted entries (data-contracts/wanted/): datasets we intend to acquire.
+# Each rule has a probe: the check must fail for that rule's reason.
+wdir="$copy/data-contracts/wanted"
+snap="$wdir/listing-snapshots.yaml"
+norg="$wdir/norgate-survivorship-free-prices.yaml"
+
+keep "$snap"
+sed -i.bak 's/- property: cost$/- property: costt/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry without a cost label" "missing label cost"
+
+keep "$snap"
+printf '  - property: measure\n    value: { kind: table, target: public.x }\n' >>"$snap"
+probe "a wanted entry carrying a measure" "label measure is not a wanted label"
+
+keep "$snap"
+printf 'servers:\n  - server: nats\n' >>"$snap"
+probe "a wanted entry carrying a source declaration" "field servers not found"
+
+keep "$snap"
+sed -i.bak 's/^status: wanted/status: active/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry with a collected status" 'status "active"'
+
+keep "$norg"
+sed -i.bak 's/^status: priced/status: wanted/' "$norg" && rm -f "$norg.bak"
+probe "a priced cost on a wanted status" "status must be priced"
+
+keep "$snap"
+sed -i.bak 's/streams: \[\]/streams: ["EVENTS"]/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry whose stream exists" "now exists as stream EVENTS"
+
+keep "$snap"
+sed -i.bak 's/tables: \[\]/tables: ["public.candles"]/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry whose table exists" "now exists as table or view public.candles"
+
+keep "$snap"
+sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["events.finnhub.*"]/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry whose subject exists" "now exists as subject events.finnhub.headline"
+
+keep "$snap"
+sed -i.bak 's/^name: LISTING_SNAPSHOTS/name: EVENTS/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry named like a collected contract" "now exists as contract EVENTS"
+
+keep "$snap"
+sed -i.bak 's/^  purpose: "Our own/  purpose: "Changed: our own/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry changed without the report" "REPORT.md is stale"
+
+keep "$snap"
+rm "$snap"
+probe "a wanted entry deleted without the report" "REPORT.md is stale"
+
+# A second YAML document in a wanted file would be read by nothing.
+keep "$snap"
+printf -- '---\nservers:\n  - server: nats\n' >>"$snap"
+probe "a second document in a wanted file" "more than one YAML document"
+
+# stays NAME: the check must still pass (the entry is not held), then restore.
+# The entry's words are in REPORT.md, so the report is regenerated for the
+# probe and put back after it.
+stays() {
+  local out rep="$copy/data-contracts/REPORT.md"
+  cp "$rep" "$work/kept-report"
+  "$work/data-register" -root "$copy" report 2>/dev/null || true
+  out="$(reg 2>&1)" || fail "$1: check failed: $out"
+  restore
+  cp "$work/kept-report" "$rep"
+  reg >/dev/null 2>&1 || fail "$1: the copy does not pass after the probe was undone"
+}
+# A metric prefix is not a table, and a SQL table is not a subject.
+keep "$snap"
+sed -i.bak 's/tables: \[\]/tables: ["public.marketstore_"]/' "$snap" && rm -f "$snap.bak"
+stays "a wanted table named like another contract's physical name"
+keep "$snap"
+sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["public.events"]/' "$snap" && rm -f "$snap.bak"
+stays "a wanted subject named like a SQL table"
+
+nats="$copy/data-contracts/nats/events.yaml"
+cp "$nats" "$work/kept-nats"
+declare_subject() { # adds a subject object to the copy's EVENTS contract
+  python3 -I - "$nats" "$1" <<'PY'
+import sys
+p, subj = sys.argv[1], sys.argv[2]
+s = open(p).read()
+s = s.replace("schema:\n", "schema:\n  - name: " + subj + "\n    physicalName: " + subj + "\n    physicalType: subject\n    description: probe\n", 1)
+open(p, "w").write(s)
+PY
+}
+
+# The shipped listing entry, unchanged, against a four-token subject and a
+# three-token one declared by the collected EVENTS contract.
+for subj in events.nasdaq_trader.snapshot.daily events.nasdaq_trader.listing events.edgar_ticker.latest.all events.nasdaq_trader.snapshot.\>; do
+  declare_subject "$subj"
+  if out="$(reg 2>&1)"; then fail "the shipped listing entry against $subj: check passed"; fi
+  grep -qF -- "now exists as subject $subj" <<<"$out" || fail "the shipped listing entry against $subj: failed without saying so: $out"
+  # report must refuse and leave the last REPORT.md as it was.
+  before="$(cksum <"$copy/data-contracts/REPORT.md")"
+  if "$work/data-register" -root "$copy" report >/dev/null 2>&1; then fail "report wrote over REPORT.md while $subj promotes an entry"; fi
+  [ "$before" = "$(cksum <"$copy/data-contracts/REPORT.md")" ] || fail "report changed REPORT.md while $subj promotes an entry"
+  cp "$work/kept-nats" "$nats"
+done
+reg >/dev/null 2>&1 || fail "the copy does not pass after the shipped-entry probes"
+
+# A routing wildcard that the stream accepts is no evidence that listing data
+# arrived: declaring events.> in EVENTS leaves the entry wanted. The report
+# changes with the contract, so it is regenerated for the probe and put back.
+declare_subject 'events.>'
+cp "$copy/data-contracts/REPORT.md" "$work/kept-report"
+"$work/data-register" -root "$copy" report 2>/dev/null || true
+out="$(reg 2>&1)" || fail "a collected routing wildcard promoted a wanted entry: $out"
+cp "$work/kept-nats" "$nats"
+cp "$work/kept-report" "$copy/data-contracts/REPORT.md"
+reg >/dev/null 2>&1 || fail "the copy does not pass after the routing-wildcard probe was undone"
+
+# report writes nothing when a contract or a wanted entry did not load: it would
+# omit a held dataset or list it as wanted, and the last REPORT.md stays.
+refuses() {
+  local before
+  before="$(cksum <"$copy/data-contracts/REPORT.md")"
+  if "$work/data-register" -root "$copy" report >/dev/null 2>&1; then fail "$1: report wrote REPORT.md"; fi
+  [ "$before" = "$(cksum <"$copy/data-contracts/REPORT.md")" ] || fail "$1: report changed REPORT.md"
+}
+keep "$copy/data-contracts/nats/events.yaml"
+sed -i.bak 's/^status: active/statuz: active/' "$copy/data-contracts/nats/events.yaml" && rm -f "$copy/data-contracts/nats/events.yaml.bak"
+refuses "a collected contract that does not load"
+probe "a collected contract with an unknown key" "statuz"
+keep "$snap"
+printf 'statuz: x\n' >>"$snap"
+refuses "a wanted entry that does not load"
+probe "a wanted entry with an unknown key" "statuz"
+
+# A malformed name in a wanted entry would match nothing, so it is refused.
+keep "$snap"
+sed -i.bak 's/streams: \[\]/streams: ["EVENTS "]/' "$snap" && rm -f "$snap.bak"
+refuses "a wanted entry that does not validate"
+probe "a wanted stream name with a trailing space" "appearsAs.streams"
+
+# A second document or value in a repository file would be read by nothing.
+keep "$copy/data-contracts/nats/events.yaml"
+printf -- '---\nx: 1\n' >>"$copy/data-contracts/nats/events.yaml"
+probe "a second document in a collected contract" "more than one YAML document"
+keep "$cat_file"
+printf '{}\n' >>"$cat_file"
+probe "a second value in the chart catalog" "more than one JSON value"
+
+# An index object in a database contract names no dataset: a wanted table
+# called like it is still wanted. Two files change and the report with them.
+candles="$copy/data-contracts/timescaledb/candles.yaml"
+cp "$candles" "$work/kept-candles"
+python3 -I - "$candles" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace("schema:\n", "schema:\n  - name: zz_index\n    physicalName: public.zz_index\n    physicalType: index\n    description: probe\n", 1)
+open(p, "w").write(s)
+PY
+keep "$snap"
+sed -i.bak 's/tables: \[\]/tables: ["public.zz_index"]/' "$snap" && rm -f "$snap.bak"
+cp "$copy/data-contracts/REPORT.md" "$work/kept-report"
+"$work/data-register" -root "$copy" report 2>/dev/null || true
+out="$(reg 2>&1)" || fail "a wanted table named like an index object: check failed: $out"
+restore
+cp "$work/kept-candles" "$candles"
+cp "$work/kept-report" "$copy/data-contracts/REPORT.md"
+reg >/dev/null 2>&1 || fail "the copy does not pass after the index probe was undone"
+
 echo "data-register test: ok"

@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.kalshi-history
+name: KALSHI_HISTORY
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "Settled Kalshi earnings markets and their price history, backward from today."
+  usage: "The event record backward, for the resolution study."
+customProperties:
+  - property: source
+    value: { what: "Kalshi historical market-data endpoints", where: "1c [EPK1a; EPK1b]", terms: "unknown: feasibility check first" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "the resolution study (data-needs brief); not the learning-curve protocol", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 9, basis: "data-sufficiency brief section 4 row 7; data-needs brief hand-off to 1d", override: none }
+  - property: backfillable
+    value: { answer: "unknown", reason: "the feasibility check counts what each historical endpoint returns (data-needs brief section 5, item 4)" }
+  - property: owner
+    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "the Kalshi backfill feasibility check (data-needs brief section 5, item 4)"
+  - property: measurement
+    value: "the resolution study (1c)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

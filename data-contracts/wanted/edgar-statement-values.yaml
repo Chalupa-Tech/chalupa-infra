@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.edgar-statement-values
+name: EDGAR_STATEMENT_VALUES
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "Financial statement values as filed, from EDGAR bulk files, with each value's filing date."
+  usage: "The fundamentals feature group in the source arm."
+customProperties:
+  - property: source
+    value: { what: "EDGAR bulk statement data sets, nightly and monthly files", where: "1f [SC7; SC4]", terms: "unknown: 10 requests a second at most (1c [EPE3a])" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "source arm, fundamentals group (sufficiency 3.3, arm 3)", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 4, basis: "data-sufficiency brief section 4 row 3 and section 5 hand-off, third; data-needs brief hand-off to 1d", override: none }
+  - property: backfillable
+    value: { answer: "yes", reason: "bulk statement files are public history" }
+  - property: owner
+    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "1f section 6 checks; EDGAR must pass them before Sharadar is considered (sufficiency section 4, paid tier)"
+  - property: measurement
+    value: "source arm, fundamentals group (sufficiency 3.3, arm 3)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

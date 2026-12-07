@@ -1,12 +1,11 @@
 package inventory
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/strict"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
@@ -30,10 +29,8 @@ func LoadNames(root string) (map[value.NameKind]map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	var f namesFile
-	if err := dec.Decode(&f); err != nil {
+	if err := strict.JSON(b, &f, true); err != nil {
 		return nil, fmt.Errorf("%s: %w", NamesFile, err)
 	}
 	out := map[value.NameKind]map[string]bool{}
