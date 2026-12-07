@@ -174,6 +174,20 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/recipes.go", "\t\tif ns, _, _ := strings.Cut(k, \"/\"); !inScope[ns] {\n", "\t\tif ns, _, _ := strings.Cut(k, \"/\"); false && !inScope[ns] {\n")}},
 	{[]string{"e4#3", "e4#7", "e4#11", "e4#22", "e6#3"}, "a declared workload named without running", restoration{pkg: pCollect, run: "^TestLogScope$",
 		edits: one("internal/collect/recipes.go", "\t\tif !c.inv.running[k] {\n", "\t\tif false && !c.inv.running[k] {\n")}},
+	// ---- P6 metric attribution (session 369, Codex review 345 #3)
+	{[]string{"e4#24", "e4#43"}, "each query evaluated at its own time", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
+		edits: one("internal/source/source.go", "\tif f.At != 0 {\n\t\tq += \"&time=\"", "\tif false {\n\t\tq += \"&time=\"")}},
+	{[]string{"e4#24", "e4#43"}, "a sample evaluated at another time accepted", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
+		edits: one("internal/source/decoders.go", "\t\t} else if f.At != 0 && t != float64(f.At) {\n", "\t\t} else if false && t != float64(f.At) {\n")}},
+	{[]string{"e4#24", "e4#43"}, "the database size a maximum across instances", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
+		edits: []srcEdit{{"internal/collect/inventory.go", "c.src.PromQL(\"promql:database-size\", c.Cfg.VMBase, sel)", "c.src.PromQL(\"promql:database-size\", c.Cfg.VMBase, \"max(\"+sel+\")\")"},
+			{"internal/collect/inventory.go", ",pod=%q}`, c.Cfg.DB.Database, c.Cfg.DB.Namespace, c.Cfg.DB.Pod)", "}`, c.Cfg.DB.Database, c.Cfg.DB.Namespace)"}}}},
+	{[]string{"e2#66", "e4#39"}, "a recreated claim's growth from its predecessor's samples", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
+		edits: one("internal/collect/inventory.go", "\t\t\tcase age < days:\n", "\t\t\tcase false && age < days:\n")}},
+	{[]string{"e4#63"}, "node filesystems a maximum by address", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
+		edits: one("internal/collect/inventory.go", "`node_filesystem_size_bytes{mountpoint=\"/\"}`", "`max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"})`")}},
+	{[]string{"e4#63"}, "two nodes with one address both joined", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
+		edits: one("internal/collect/inventory.go", "\t\tif al == value.Found && byAddr[addr] > 1 {\n", "\t\tif false {\n")}},
 }
 
 func TestRestoredDefects(t *testing.T) {

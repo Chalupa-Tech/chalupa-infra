@@ -146,10 +146,12 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 		return nil, fmt.Errorf("no declared site names (data-contracts/names.json); nothing written")
 	}
 	lookback := c.Cfg.Lookback
-	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback}
+	// one instant for the whole collection: every metric is evaluated at it
+	at := c.Now().Truncate(time.Second)
+	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback, At: at.Unix()}
 	decl := Declared(c.Contracts, c.Catalog, c.Site)
 	c.names = value.Names{D: decl}
-	c.s = &snapshot.Snapshot{CollectedAt: c.Now().UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
+	c.s = &snapshot.Snapshot{CollectedAt: at.UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
 	c.inv = inventory{}
 
 	before, err := c.dbPod()

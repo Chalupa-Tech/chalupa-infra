@@ -355,7 +355,7 @@ var promAnswers = []struct {
 	{`node_filesystem_avail_bytes`, vector(sample("100000000000", "instance", "10.0.0.1:9100"), sample("90000000000", "instance", "10.0.0.2:9100"))},
 	{`longhorn_disk_capacity_bytes`, vector(sample("200000000000", "node", "tpi1"), sample("200000000000", "node", "dpi1"))},
 	{`longhorn_disk_usage_bytes`, vector(sample("50000000000", "node", "tpi1"), sample("60000000000", "node", "dpi1"))},
-	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell"} offset 7d`, vector(sample("2000000000"))},
+	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000"))},
 	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000"))},
 	{`nats_stream_last_seq{stream_name="EVENTS"}`, vector(sample("2000"))},
 	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET"}`, vector(sample("500000"))},

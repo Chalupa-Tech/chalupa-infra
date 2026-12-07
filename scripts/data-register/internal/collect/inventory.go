@@ -698,11 +698,25 @@ func (c *Collector) readVolumes() {
 		// A local-path volume is a host directory: the kubelet reports the
 		// node's whole filesystem for it, not the volume.
 		v.Used = value.When(nominal, value.Unread(value.Bytes, value.LocalPath), get(now, k, value.NoSample))
-		g30 := value.Minus(value.Bytes, v.Used, get(d30, k, value.NoSample))
+		// A sample from before the claim was created is its predecessor's,
+		// under the same name: growth reaches back only within this claim's
+		// own life, and a claim whose creation cannot be read has no known
+		// history (Codex review 345 #3, e2#66, e4#39).
+		past := func(m map[string]value.Value, days float64) value.Value {
+			age, ok := c.ageDays(v.Created)
+			switch {
+			case !ok:
+				return value.Unread(value.Bytes, value.Missing)
+			case age < days:
+				return value.NA(value.Bytes, value.Young)
+			}
+			return get(m, k, value.NoSample)
+		}
+		g30 := value.Minus(value.Bytes, v.Used, past(d30, 30))
 		if noHistory30 {
 			g30 = value.NA(value.Bytes, value.NoSample)
 		}
-		v.Growth7d = value.When(nominal, value.NA(value.Bytes, ""), value.Minus(value.Bytes, v.Used, get(d7, k, value.NoSample)))
+		v.Growth7d = value.When(nominal, value.NA(value.Bytes, ""), value.Minus(value.Bytes, v.Used, past(d7, 7)))
 		v.Growth30d = value.When(nominal, value.NA(value.Bytes, ""), g30)
 		v.DaysToFull = value.When(nominal, value.NA(value.Days, value.NoGrowth),
 			value.When(value.Positive(v.Growth7d),
@@ -796,8 +810,11 @@ func (c *Collector) readNodes() {
 	}
 	byIP := func(v *source.Vector) map[string]value.Value { return v.ValuesBy(value.Bytes, ip, "instance") }
 	byNode := func(v *source.Vector) map[string]value.Value { return v.Values(value.Bytes, "node") }
-	size := by("promql:root-size", `max by (instance) (node_filesystem_size_bytes{mountpoint="/"})`, byIP)
-	avail := by("promql:root-avail", `max by (instance) (node_filesystem_avail_bytes{mountpoint="/"})`, byIP)
+	// Each series as scraped, not a maximum by address: two exporters
+	// answering for one address are ambiguous, never the larger of the two
+	// (Codex review 345 #3).
+	size := by("promql:root-size", `node_filesystem_size_bytes{mountpoint="/"}`, byIP)
+	avail := by("promql:root-avail", `node_filesystem_avail_bytes{mountpoint="/"}`, byIP)
 	lcap := by("promql:longhorn-disk-cap", `sum by (node) (longhorn_disk_capacity_bytes)`, byNode)
 	luse := by("promql:longhorn-disk-used", `sum by (node) (longhorn_disk_usage_bytes)`, byNode)
 	pick := func(m map[string]value.Value, k string, l value.Lookup) value.Value {
@@ -819,6 +836,16 @@ func (c *Collector) readNodes() {
 		lhNodes = source.IndexBy(ln.Items("items"), ln.OK(), source.ByName)
 	}
 	idx := source.IndexBy(nodes.Items("items"), nodes.OK(), source.ByName)
+	// an address two nodes report is no one node's: its series cannot be
+	// joined to either
+	byAddr := map[string]int{}
+	for _, name := range idx.Keys() {
+		if n, l := idx.Get(name); l == value.Found {
+			if a, al := source.NodeIP(n); al == value.Found {
+				byAddr[a]++
+			}
+		}
+	}
 	for _, name := range idx.Keys() {
 		n, l := idx.Get(name)
 		if l != value.Found {
@@ -839,6 +866,9 @@ func (c *Collector) readNodes() {
 		nd.ImageCount = value.CountOf(len(groups), whole, int64(len(imgs)))
 		nd.ImageBytes = value.When(value.Positive(nd.ImageCount), value.Sum(value.Bytes, sizes...), value.Of(value.Bytes, 0))
 		addr, al := source.NodeIP(n)
+		if al == value.Found && byAddr[addr] > 1 {
+			al = value.Ambiguous
+		}
 		nd.RootSize, nd.RootAvail = pick(size, addr, al), pick(avail, addr, al)
 		if lhNodes == nil {
 			nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, value.ReadFailed), value.Unread(value.Bytes, value.ReadFailed)
@@ -873,13 +903,17 @@ func (c *Collector) readNodes() {
 func (c *Collector) readDatabase() {
 	db := &snapshot.Database{Name: c.names.N(value.NDatabase, c.Cfg.DB.Database, ""),
 		Volume: c.names.N(value.NVolume, c.Cfg.DB.Namespace+"/"+c.Cfg.DB.Pod, "")}
-	sel := fmt.Sprintf(`cnpg_pg_database_size_bytes{datname=%q,namespace=%q}`, c.Cfg.DB.Database, c.Cfg.DB.Namespace)
-	now, p := c.src.PromQL("promql:database-size", c.Cfg.VMBase, "max("+sel+")")
+	// The primary's own series, not the largest of every instance and
+	// cluster in the namespace: one series, from the pod whose volume the
+	// snapshot names, now and 7 days ago (Codex review 345 #3, e4#24,
+	// e4#43). Two series are ambiguous, not a maximum.
+	sel := fmt.Sprintf(`cnpg_pg_database_size_bytes{datname=%q,namespace=%q,pod=%q}`, c.Cfg.DB.Database, c.Cfg.DB.Namespace, c.Cfg.DB.Pod)
+	now, p := c.src.PromQL("promql:database-size", c.Cfg.VMBase, sel)
 	if p != nil {
 		c.warn(*p)
 	}
 	db.Bytes = now.Scalar(value.Bytes)
-	old, p := c.src.PromQL("promql:database-size-7d", c.Cfg.VMBase, "max("+sel+" offset 7d)")
+	old, p := c.src.PromQL("promql:database-size-7d", c.Cfg.VMBase, sel+" offset 7d")
 	if p != nil {
 		c.warn(*p)
 	}

@@ -58,8 +58,11 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			r.fail(r.path+".value", "not a pair")
 			continue
 		}
-		if _, isNum := number(pair[0].v); !isNum { // the evaluation time: a number, not used
+		// the evaluation time: a number, and the one asked for
+		if t, isNum := number(pair[0].v); !isNum {
 			pair[0].fail(pair[0].path, "not a number")
+		} else if f.At != 0 && t != float64(f.At) {
+			pair[0].fail(pair[0].path, "evaluated at another time than the one asked")
 		}
 		s, ok := pair[1].strSelf()
 		if !ok {

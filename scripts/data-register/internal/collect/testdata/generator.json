@@ -1309,6 +1309,93 @@
    "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": ""
   }
  },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | answer: isPartial": {
+  "changes": {
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size-7d partial]": "{\"kind\":\"partial\",\"read\":\"promql:database-size-7d\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | answer: status error": {
+  "changes": {
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size-7d status]": "{\"kind\":\"status\",\"read\":\"promql:database-size-7d\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | answer: warnings": {
+  "changes": {
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size-7d partial]": "{\"kind\":\"partial\",\"read\":\"promql:database-size-7d\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | disagreeing duplicate data.result": {
+  "changes": {
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | duplicate data.result": {
+  "changes": {
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | evaluated at another time": {
+  "changes": {
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size-7d shape]": "{\"kind\":\"shape\",\"read\":\"promql:database-size-7d\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | unknown words": {
+  "changes": {
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size-7d status]": "{\"kind\":\"status\",\"read\":\"promql:database-size-7d\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | answer: isPartial": {
+  "changes": {
+   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size partial]": "{\"kind\":\"partial\",\"read\":\"promql:database-size\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | answer: status error": {
+  "changes": {
+   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size status]": "{\"kind\":\"status\",\"read\":\"promql:database-size\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | answer: warnings": {
+  "changes": {
+   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size partial]": "{\"kind\":\"partial\",\"read\":\"promql:database-size\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | disagreeing duplicate data.result": {
+  "changes": {
+   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | duplicate data.result": {
+  "changes": {
+   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | evaluated at another time": {
+  "changes": {
+   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size shape]": "{\"kind\":\"shape\",\"read\":\"promql:database-size\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | unknown words": {
+  "changes": {
+   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:database-size status]": "{\"kind\":\"status\",\"read\":\"promql:database-size\"}"
+  }
+ },
  "promql flag{name=\"retentionPeriod\",job=\"victoria-logs-victoria-logs-single-server\"} | answer: isPartial": {
   "changes": {
    "/datasets/obs.vl/facts[store.retention-flag]/args/flag": "{\"kind\":\"word\",\"set\":\"duration-flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
@@ -1337,6 +1424,12 @@
   "changes": {
    "/datasets/obs.vl/facts[store.retention-flag]/args/flag": "{\"kind\":\"word\",\"set\":\"duration-flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/datasets/obs.vl/problems[promql:retention-flag ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:retention-flag\"}"
+  }
+ },
+ "promql flag{name=\"retentionPeriod\",job=\"victoria-logs-victoria-logs-single-server\"} | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.retention-flag]/args/flag": "{\"kind\":\"word\",\"set\":\"duration-flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:retention-flag shape]": "{\"kind\":\"shape\",\"read\":\"promql:retention-flag\"}"
   }
  },
  "promql flag{name=\"retentionPeriod\",job=\"victoria-logs-victoria-logs-single-server\"} | renamed data.result": {
@@ -1380,6 +1473,12 @@
    "/datasets/obs.vm/problems[promql:retention-flag ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:retention-flag\"}"
   }
  },
+ "promql flag{name=\"retentionPeriod\",job=\"vmsingle-vmstack\"} | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vm/facts[store.retention-flag]/args/flag": "{\"kind\":\"word\",\"set\":\"duration-flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:retention-flag shape]": "{\"kind\":\"shape\",\"read\":\"promql:retention-flag\"}"
+  }
+ },
  "promql flag{name=\"retentionPeriod\",job=\"vmsingle-vmstack\"} | renamed data.result": {
   "changes": {
    "/datasets/obs.vm/facts[store.retention-flag]/args/flag": "{\"kind\":\"word\",\"set\":\"duration-flag\",\"state\":\"withheld\",\"why\":\"unrecognised\"}"
@@ -1391,96 +1490,6 @@
    "/datasets/obs.vm/problems[promql:retention-flag status]": "{\"kind\":\"status\",\"read\":\"promql:retention-flag\"}"
   }
  },
- "promql max by (instance) (node_filesystem_avail_bytes{mountpoint=\"/\"}) | answer: isPartial": {
-  "changes": {
-   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:root-avail partial]": "{\"kind\":\"partial\",\"read\":\"promql:root-avail\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_avail_bytes{mountpoint=\"/\"}) | answer: status error": {
-  "changes": {
-   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:root-avail status]": "{\"kind\":\"status\",\"read\":\"promql:root-avail\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_avail_bytes{mountpoint=\"/\"}) | answer: warnings": {
-  "changes": {
-   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:root-avail partial]": "{\"kind\":\"partial\",\"read\":\"promql:root-avail\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_avail_bytes{mountpoint=\"/\"}) | disagreeing duplicate data.result": {
-  "changes": {
-   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
-   "/warnings[promql:root-avail ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:root-avail\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_avail_bytes{mountpoint=\"/\"}) | duplicate data.result": {
-  "changes": {
-   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
-   "/warnings[promql:root-avail ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:root-avail\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_avail_bytes{mountpoint=\"/\"}) | renamed data.result": {},
- "promql max by (instance) (node_filesystem_avail_bytes{mountpoint=\"/\"}) | unknown words": {
-  "changes": {
-   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:root-avail status]": "{\"kind\":\"status\",\"read\":\"promql:root-avail\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"}) | answer: isPartial": {
-  "changes": {
-   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:root-size partial]": "{\"kind\":\"partial\",\"read\":\"promql:root-size\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"}) | answer: status error": {
-  "changes": {
-   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:root-size status]": "{\"kind\":\"status\",\"read\":\"promql:root-size\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"}) | answer: warnings": {
-  "changes": {
-   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:root-size partial]": "{\"kind\":\"partial\",\"read\":\"promql:root-size\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"}) | disagreeing duplicate data.result": {
-  "changes": {
-   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
-   "/warnings[promql:root-size ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:root-size\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"}) | duplicate data.result": {
-  "changes": {
-   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
-   "/warnings[promql:root-size ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:root-size\"}"
-  }
- },
- "promql max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"}) | renamed data.result": {},
- "promql max by (instance) (node_filesystem_size_bytes{mountpoint=\"/\"}) | unknown words": {
-  "changes": {
-   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:root-size status]": "{\"kind\":\"status\",\"read\":\"promql:root-size\"}"
-  }
- },
  "promql max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\"} offset 30d) | answer: isPartial": {
   "changes": {
    "/datasets/obs.vl/problems[promql:volume-used-offset-30d partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used-offset-30d\"}",
@@ -1488,7 +1497,6 @@
    "/datasets/obs.vt/problems[promql:volume-used-offset-30d partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used-offset-30d\"}",
    "/datasets/platform.openbao/problems[promql:volume-used-offset-30d partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used-offset-30d\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used-offset-30d partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used-offset-30d\"}"
@@ -1501,7 +1509,6 @@
    "/datasets/obs.vt/problems[promql:volume-used-offset-30d status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used-offset-30d\"}",
    "/datasets/platform.openbao/problems[promql:volume-used-offset-30d status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used-offset-30d\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used-offset-30d status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used-offset-30d\"}"
@@ -1514,7 +1521,6 @@
    "/datasets/obs.vt/problems[promql:volume-used-offset-30d partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used-offset-30d\"}",
    "/datasets/platform.openbao/problems[promql:volume-used-offset-30d partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used-offset-30d\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used-offset-30d partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used-offset-30d\"}"
@@ -1540,6 +1546,18 @@
    "/warnings[promql:volume-used-offset-30d ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-used-offset-30d\"}"
   }
  },
+ "promql max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\"} offset 30d) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:volume-used-offset-30d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-30d\"}",
+   "/datasets/obs.vm/problems[promql:volume-used-offset-30d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-30d\"}",
+   "/datasets/obs.vt/problems[promql:volume-used-offset-30d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-30d\"}",
+   "/datasets/platform.openbao/problems[promql:volume-used-offset-30d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-30d\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-used-offset-30d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-30d\"}"
+  }
+ },
  "promql max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\"} offset 30d) | renamed data.result": {
   "changes": {
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}"
@@ -1552,7 +1570,6 @@
    "/datasets/obs.vt/problems[promql:volume-used-offset-30d status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used-offset-30d\"}",
    "/datasets/platform.openbao/problems[promql:volume-used-offset-30d status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used-offset-30d\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used-offset-30d status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used-offset-30d\"}"
@@ -1658,6 +1675,32 @@
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/warnings[promql:volume-used-offset-7d ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-used-offset-7d\"}"
+  }
+ },
+ "promql max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\"} offset 7d) | evaluated at another time": {
+  "changes": {
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:volume-used-offset-7d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-7d\"}",
+   "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:volume-used-offset-7d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-7d\"}",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/problems[promql:volume-used-offset-7d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-7d\"}",
+   "/datasets/platform.openbao/problems[promql:volume-used-offset-7d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-7d\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-used-offset-7d shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used-offset-7d\"}"
   }
  },
  "promql max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\"} offset 7d) | renamed data.result": {
@@ -1844,6 +1887,47 @@
    "/warnings[promql:volume-used ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-used\"}"
   }
  },
+ "promql max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\"}) | evaluated at another time": {
+  "changes": {
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:volume-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used\"}",
+   "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:volume-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used\"}",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[volume(observability/server-volume-victoria-traces-vt-single-server-0)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
+   "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
+   "/datasets/obs.vt/problems[promql:volume-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used\"}",
+   "/datasets/platform.openbao/problems[promql:volume-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used\"}"
+  }
+ },
  "promql max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\"}) | renamed data.result": {
   "changes": {
    "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
@@ -1894,80 +1978,6 @@
    "/warnings[promql:volume-used status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used\"}"
   }
  },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"} offset 7d) | answer: isPartial": {
-  "changes": {
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:database-size-7d partial]": "{\"kind\":\"partial\",\"read\":\"promql:database-size-7d\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"} offset 7d) | answer: status error": {
-  "changes": {
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:database-size-7d status]": "{\"kind\":\"status\",\"read\":\"promql:database-size-7d\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"} offset 7d) | answer: warnings": {
-  "changes": {
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:database-size-7d partial]": "{\"kind\":\"partial\",\"read\":\"promql:database-size-7d\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"} offset 7d) | disagreeing duplicate data.result": {
-  "changes": {
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"} offset 7d) | duplicate data.result": {
-  "changes": {
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"} offset 7d) | unknown words": {
-  "changes": {
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:database-size-7d status]": "{\"kind\":\"status\",\"read\":\"promql:database-size-7d\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"}) | answer: isPartial": {
-  "changes": {
-   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:database-size partial]": "{\"kind\":\"partial\",\"read\":\"promql:database-size\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"}) | answer: status error": {
-  "changes": {
-   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:database-size status]": "{\"kind\":\"status\",\"read\":\"promql:database-size\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"}) | answer: warnings": {
-  "changes": {
-   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:database-size partial]": "{\"kind\":\"partial\",\"read\":\"promql:database-size\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"}) | disagreeing duplicate data.result": {
-  "changes": {
-   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"}) | duplicate data.result": {
-  "changes": {
-   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}"
-  }
- },
- "promql max(cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\"}) | unknown words": {
-  "changes": {
-   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/warnings[promql:database-size status]": "{\"kind\":\"status\",\"read\":\"promql:database-size\"}"
-  }
- },
  "promql max(increase(nats_stream_last_seq{stream_name=\"EVENTS\"}[1d])) | answer: isPartial": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
@@ -2001,6 +2011,13 @@
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/nats.events/problems[promql:stream-rate ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
+  }
+ },
+ "promql max(increase(nats_stream_last_seq{stream_name=\"EVENTS\"}[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/nats.events/problems[promql:stream-rate shape]": "{\"kind\":\"shape\",\"read\":\"promql:stream-rate\"}",
+   "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
  "promql max(increase(nats_stream_last_seq{stream_name=\"EVENTS\"}[1d])) | unknown words": {
@@ -2050,6 +2067,14 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
+ "promql max(increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\"}[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/nats.market/problems[promql:stream-rate shape]": "{\"kind\":\"shape\",\"read\":\"promql:stream-rate\"}",
+   "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
  "promql max(increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\"}[1d])) | unknown words": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
@@ -2093,6 +2118,13 @@
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
+ "promql max(increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\"}[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/nats.tokens/problems[promql:stream-rate shape]": "{\"kind\":\"shape\",\"read\":\"promql:stream-rate\"}",
+   "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
  "promql max(increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\"}[1d])) | unknown words": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
@@ -2130,10 +2162,122 @@
    "/datasets/obs.vl/problems[promql:vl-oldest ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-oldest\"}"
   }
  },
+ "promql min(vl_storage_log_min_timestamp_seconds) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/oldest": "{\"kind\":\"time\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:vl-oldest shape]": "{\"kind\":\"shape\",\"read\":\"promql:vl-oldest\"}"
+  }
+ },
  "promql min(vl_storage_log_min_timestamp_seconds) | unknown words": {
   "changes": {
    "/datasets/obs.vl/oldest": "{\"kind\":\"time\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/problems[promql:vl-oldest status]": "{\"kind\":\"status\",\"read\":\"promql:vl-oldest\"}"
+  }
+ },
+ "promql node_filesystem_avail_bytes{mountpoint=\"/\"} | answer: isPartial": {
+  "changes": {
+   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-avail partial]": "{\"kind\":\"partial\",\"read\":\"promql:root-avail\"}"
+  }
+ },
+ "promql node_filesystem_avail_bytes{mountpoint=\"/\"} | answer: status error": {
+  "changes": {
+   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-avail status]": "{\"kind\":\"status\",\"read\":\"promql:root-avail\"}"
+  }
+ },
+ "promql node_filesystem_avail_bytes{mountpoint=\"/\"} | answer: warnings": {
+  "changes": {
+   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-avail partial]": "{\"kind\":\"partial\",\"read\":\"promql:root-avail\"}"
+  }
+ },
+ "promql node_filesystem_avail_bytes{mountpoint=\"/\"} | disagreeing duplicate data.result": {
+  "changes": {
+   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/warnings[promql:root-avail ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:root-avail\"}"
+  }
+ },
+ "promql node_filesystem_avail_bytes{mountpoint=\"/\"} | duplicate data.result": {
+  "changes": {
+   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/warnings[promql:root-avail ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:root-avail\"}"
+  }
+ },
+ "promql node_filesystem_avail_bytes{mountpoint=\"/\"} | evaluated at another time": {
+  "changes": {
+   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-avail shape]": "{\"kind\":\"shape\",\"read\":\"promql:root-avail\"}"
+  }
+ },
+ "promql node_filesystem_avail_bytes{mountpoint=\"/\"} | renamed data.result": {},
+ "promql node_filesystem_avail_bytes{mountpoint=\"/\"} | unknown words": {
+  "changes": {
+   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-avail status]": "{\"kind\":\"status\",\"read\":\"promql:root-avail\"}"
+  }
+ },
+ "promql node_filesystem_size_bytes{mountpoint=\"/\"} | answer: isPartial": {
+  "changes": {
+   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-size partial]": "{\"kind\":\"partial\",\"read\":\"promql:root-size\"}"
+  }
+ },
+ "promql node_filesystem_size_bytes{mountpoint=\"/\"} | answer: status error": {
+  "changes": {
+   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-size status]": "{\"kind\":\"status\",\"read\":\"promql:root-size\"}"
+  }
+ },
+ "promql node_filesystem_size_bytes{mountpoint=\"/\"} | answer: warnings": {
+  "changes": {
+   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-size partial]": "{\"kind\":\"partial\",\"read\":\"promql:root-size\"}"
+  }
+ },
+ "promql node_filesystem_size_bytes{mountpoint=\"/\"} | disagreeing duplicate data.result": {
+  "changes": {
+   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/warnings[promql:root-size ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:root-size\"}"
+  }
+ },
+ "promql node_filesystem_size_bytes{mountpoint=\"/\"} | duplicate data.result": {
+  "changes": {
+   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/warnings[promql:root-size ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:root-size\"}"
+  }
+ },
+ "promql node_filesystem_size_bytes{mountpoint=\"/\"} | evaluated at another time": {
+  "changes": {
+   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-size shape]": "{\"kind\":\"shape\",\"read\":\"promql:root-size\"}"
+  }
+ },
+ "promql node_filesystem_size_bytes{mountpoint=\"/\"} | renamed data.result": {},
+ "promql node_filesystem_size_bytes{mountpoint=\"/\"} | unknown words": {
+  "changes": {
+   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:root-size status]": "{\"kind\":\"status\",\"read\":\"promql:root-size\"}"
   }
  },
  "promql sum by (node) (longhorn_disk_capacity_bytes) | answer: isPartial": {
@@ -2173,6 +2317,15 @@
   "changes": {
    "/nodes[tpi1]/longhornCapacity": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/warnings[promql:longhorn-disk-cap ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:longhorn-disk-cap\"}"
+  }
+ },
+ "promql sum by (node) (longhorn_disk_capacity_bytes) | evaluated at another time": {
+  "changes": {
+   "/nodes[dpi1]/longhornCapacity": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/longhornCapacity": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/longhornUsage": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/longhornCapacity": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:longhorn-disk-cap shape]": "{\"kind\":\"shape\",\"read\":\"promql:longhorn-disk-cap\"}"
   }
  },
  "promql sum by (node) (longhorn_disk_capacity_bytes) | renamed data.result": {
@@ -2228,6 +2381,15 @@
    "/warnings[promql:longhorn-disk-used ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:longhorn-disk-used\"}"
   }
  },
+ "promql sum by (node) (longhorn_disk_usage_bytes) | evaluated at another time": {
+  "changes": {
+   "/nodes[dpi1]/longhornUsage": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/longhornCapacity": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[fw1]/longhornUsage": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/nodes[tpi1]/longhornUsage": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:longhorn-disk-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:longhorn-disk-used\"}"
+  }
+ },
  "promql sum by (node) (longhorn_disk_usage_bytes) | renamed data.result": {
   "changes": {
    "/nodes[tpi1]/longhornUsage": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}"
@@ -2272,6 +2434,12 @@
    "/datasets/obs.vl/problems[promql:vl-ingest ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-ingest\"}"
   }
  },
+ "promql sum(increase(vl_bytes_ingested_total[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest shape]": "{\"kind\":\"shape\",\"read\":\"promql:vl-ingest\"}"
+  }
+ },
  "promql sum(increase(vl_bytes_ingested_total[1d])) | unknown words": {
   "changes": {
    "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
@@ -2306,6 +2474,12 @@
   "changes": {
    "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/obs.vl/problems[promql:vl-dropped ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-dropped\"}"
+  }
+ },
+ "promql sum(increase(vl_rows_dropped_total[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped shape]": "{\"kind\":\"shape\",\"read\":\"promql:vl-dropped\"}"
   }
  },
  "promql sum(increase(vl_rows_dropped_total[1d])) | unknown words": {
@@ -2344,6 +2518,12 @@
    "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
+ "promql sum(increase(vl_rows_ingested_total[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows shape]": "{\"kind\":\"shape\",\"read\":\"promql:vl-rows\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
+  }
+ },
  "promql sum(increase(vl_rows_ingested_total[1d])) | unknown words": {
   "changes": {
    "/datasets/obs.vl/problems[promql:vl-rows status]": "{\"kind\":\"status\",\"read\":\"promql:vl-rows\"}",
@@ -2378,6 +2558,12 @@
   "changes": {
    "/datasets/obs.vm/problems[promql:vm-rows ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vm-rows\"}",
    "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
+  }
+ },
+ "promql sum(increase(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows shape]": "{\"kind\":\"shape\",\"read\":\"promql:vm-rows\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
  "promql sum(increase(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | unknown words": {
@@ -2416,6 +2602,12 @@
    "/datasets/obs.vl/problems[promql:vl-size ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-size\"}"
   }
  },
+ "promql sum(vl_data_size_bytes) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:vl-size shape]": "{\"kind\":\"shape\",\"read\":\"promql:vl-size\"}"
+  }
+ },
  "promql sum(vl_data_size_bytes) | unknown words": {
   "changes": {
    "/datasets/obs.vl/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
@@ -2450,6 +2642,12 @@
   "changes": {
    "/datasets/obs.vm/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/obs.vm/problems[promql:vm-size ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vm-size\"}"
+  }
+ },
+ "promql sum(vm_data_size_bytes{job=\"vmsingle-vmstack\"}) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vm/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:vm-size shape]": "{\"kind\":\"shape\",\"read\":\"promql:vm-size\"}"
   }
  },
  "promql sum(vm_data_size_bytes{job=\"vmsingle-vmstack\"}) | unknown words": {

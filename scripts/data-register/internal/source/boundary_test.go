@@ -30,6 +30,7 @@ var rawAllowed = map[string]string{
 	"Doc.OK":           "whether the document read whole: the state, not content",
 	"Families.Names":   "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Families.Read":    "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Fetcher.At":       "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Fetcher.Lookback": "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Fetcher.Moved":    "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Guard.OID":        "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",

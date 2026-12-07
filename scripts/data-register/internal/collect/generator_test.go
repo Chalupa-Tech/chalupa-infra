@@ -156,6 +156,12 @@ func disagree(v any, key string, alts map[string][]string) any {
 				out[k] = e
 				continue
 			}
+			// a sample's evaluation time is the query's, not the sample's:
+			// "evaluated at another time" varies it on its own
+			if pair, ok := e.([]any); ok && k == "value" && len(pair) == 2 {
+				out[k] = []any{pair[0], disagree(pair[1], k, alts)}
+				continue
+			}
 			out[k] = disagree(e, k, alts)
 		}
 		return out
@@ -322,6 +328,29 @@ func mutationsFor(route string, docs []any) []mutation {
 			return x
 		}
 		return walk(v), applied
+	}})
+	// a metric answer evaluated a minute away from the instant asked: its
+	// values cannot be joined with the others (Codex review 345 #3)
+	ms = append(ms, mutation{"evaluated at another time", func(v any) (any, bool) {
+		applied := false
+		return at(v, "data.result", func(e any) any {
+			a, ok := e.([]any)
+			if !ok {
+				return e
+			}
+			a = clone(a).([]any)
+			for _, r := range a {
+				m, _ := r.(map[string]any)
+				if pair, ok := m["value"].([]any); ok && len(pair) == 2 {
+					if t, ok := pair[0].(json.Number); ok {
+						if f, err := t.Float64(); err == nil {
+							pair[0], applied = json.Number(fmt.Sprint(f+60)), true
+						}
+					}
+				}
+			}
+			return a
+		}), applied
 	}})
 	// a word of a closed set replaced by one outside it
 	ms = append(ms, mutation{"unknown words", func(v any) (any, bool) {

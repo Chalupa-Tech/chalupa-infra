@@ -1,7 +1,9 @@
 package collect
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -559,4 +561,76 @@ func hasProblem(d *snapshot.Dataset, read, kind string) bool {
 		}
 	}
 	return false
+}
+
+// Codex review 345 #3: metrics joined or subtracted must describe one
+// object at one instant.
+func TestMetricAttribution(t *testing.T) {
+	c := collector(&world{})
+	s, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range c.Calls() {
+		if !strings.HasPrefix(routeOf(call.Args), "promql ") {
+			continue
+		}
+		q, _ := url.QueryUnescape(strings.Join(call.Args, " "))
+		// one evaluation time for every query: the collection's instant
+		if !strings.Contains(q, fmt.Sprintf("&time=%d", now.Unix())) {
+			t.Errorf("%s: not pinned to the collection's instant: %s", call.Read, q)
+		}
+		// the database size is the primary's own series, not a maximum;
+		// node filesystems are each series as scraped
+		switch call.Read {
+		case "promql:database-size", "promql:database-size-7d":
+			if strings.Contains(q, "max(") || !strings.Contains(q, `pod="timescaledb-1"`) {
+				t.Errorf("%s: not the primary's own series: %s", call.Read, q)
+			}
+		case "promql:root-size", "promql:root-avail":
+			if strings.Contains(q, "max by") {
+				t.Errorf("%s: a maximum by address: %s", call.Read, q)
+			}
+		}
+	}
+	if g := s.Database.Growth7d; !g.Known() || g.F() != 600000000 {
+		t.Errorf("database growth: %v", g)
+	}
+	// a sample evaluated at another instant is not joined with the rest
+	at := func() *world {
+		return &world{edit: func(r string, b []byte) ([]byte, error) {
+			if !strings.HasPrefix(r, "promql ") || !bytes.Contains(b, []byte("2600000000")) {
+				return b, nil
+			}
+			return bytes.ReplaceAll(b, []byte(fmt.Sprint(now.Unix())), []byte(fmt.Sprint(now.Unix()-60))), nil
+		}}
+	}
+	if b := run(t, at()).Database.Bytes; b.Known() {
+		t.Errorf("a size evaluated a minute early: %v", b)
+	}
+	// two series for the primary: ambiguous, not the larger
+	two := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if strings.HasPrefix(r, "promql ") && bytes.Contains(b, []byte(`"2600000000"`)) {
+			return vector(sample("2600000000", "pod", "timescaledb-1"), sample("9000000000", "pod", "timescaledb-1", "cluster", "other")), nil
+		}
+		return b, nil
+	}}
+	if b := run(t, two).Database.Bytes; b.Known() {
+		t.Errorf("two series for the primary: %v", b)
+	}
+	// a claim younger than the window has no growth over it: what the name
+	// held before was its predecessor's
+	if v, _ := s.Volume("observability/server-volume-victoria-traces-vt-single-server-0"); v == nil || v.Growth30d.Known() || v.Growth30d.Why != value.Young {
+		t.Errorf("a 20-day-old claim's 30-day growth: %v", v)
+	}
+	// two nodes reporting one address: neither is joined to its series
+	shared := &world{edit: rewrite("nodes", func(v any) any {
+		v.(map[string]any)["items"] = []any{clone(node("dpi1", "10.0.0.1")), clone(node("tpi1", "10.0.0.1")), clone(node("fw1", "10.0.0.3"))}
+		return v
+	})}
+	for _, n := range run(t, shared).Nodes {
+		if (n.Name.Text == "dpi1" || n.Name.Text == "tpi1") && n.RootSize.Known() {
+			t.Errorf("%s shares its address and reads %v", n.Name.Text, n.RootSize)
+		}
+	}
 }
