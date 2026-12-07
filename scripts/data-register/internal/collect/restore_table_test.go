@@ -167,6 +167,13 @@ var restoredDefects = []cited{
 			{"internal/inventory/inventory.go", "\tif string(p.Seconds) == \"null\" {\n", "\tif string(p.Seconds) == \"null\" || len(p.Seconds) == 0 {\n"}}}},
 	{[]string{"e4#71"}, "two policies of one kind on one table accepted", restoration{pkg: pInv, run: "^TestLoadCatalog$",
 		edits: one("internal/inventory/inventory.go", "\t\tif pols[k] {\n", "\t\tif false {\n")}},
+	// ---- P12 log scope (session 369, Codex review 345 #9)
+	{[]string{"e4#3", "e4#7", "e4#11", "e4#22", "e6#3"}, "the log query not filtered to the register's namespaces", restoration{pkg: pCollect, run: "^TestLogScope$",
+		edits: one("internal/collect/recipes.go", "`_time:1d namespace:in(%s) | stats", "`_time:1d %.0s| stats")}},
+	{[]string{"e4#3", "e4#7", "e4#11", "e4#22", "e6#3"}, "a line from another namespace counted", restoration{pkg: pCollect, run: "^TestLogScope$",
+		edits: one("internal/collect/recipes.go", "\t\tif ns, _, _ := strings.Cut(k, \"/\"); !inScope[ns] {\n", "\t\tif ns, _, _ := strings.Cut(k, \"/\"); false && !inScope[ns] {\n")}},
+	{[]string{"e4#3", "e4#7", "e4#11", "e4#22", "e6#3"}, "a declared workload named without running", restoration{pkg: pCollect, run: "^TestLogScope$",
+		edits: one("internal/collect/recipes.go", "\t\tif !c.inv.running[k] {\n", "\t\tif false && !c.inv.running[k] {\n")}},
 }
 
 func TestRestoredDefects(t *testing.T) {

@@ -2,6 +2,7 @@ package collect
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -497,4 +498,65 @@ func TestEtcdUnknownLocation(t *testing.T) {
 			t.Errorf("the S3 snapshot moved to ftp, and S3 still counts %v", f.Args["count"])
 		}
 	}
+}
+
+// #9, P12 (e4#3, e4#7, e4#11, e4#22, e6#3): the log inventory asks only
+// for the register's namespaces, refuses an answer that holds another, and
+// names only a declared workload the API server lists as running.
+func TestLogScope(t *testing.T) {
+	c := collector(&world{})
+	s, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	for _, call := range c.Calls() {
+		if routeOf(call.Args) == "logsql" {
+			q, _ := url.QueryUnescape(strings.Join(call.Args, " "))
+			asked = strings.Contains(q, `namespace:in("schwab-ddowell", "nats", "observability", "openbao")`)
+		}
+	}
+	if !asked {
+		t.Error("the log query is not filtered to the register's namespaces")
+	}
+	d := s.Datasets["obs.vl"]
+	if len(factsOf(d, "log.workload")) != 1 || len(factsOf(d, "log.other")) != 1 {
+		t.Fatalf("healthy: %v", d.Facts)
+	}
+	logs := func(body string) *snapshot.Dataset {
+		return run(t, &world{edit: func(r string, b []byte) ([]byte, error) {
+			if r == "logsql" {
+				return []byte(body), nil
+			}
+			return b, nil
+		}}).Datasets["obs.vl"]
+	}
+	d = logs(`{"rows":"10","namespace":"schwab-ddowell","container":"go-paper-trader"}
+{"rows":"5","namespace":"argocd","container":"notifications-controller"}
+`)
+	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "mismatch") {
+		t.Errorf("a line from another namespace: facts %v problems %v", d.Facts, d.Problems)
+	}
+	// a declared workload in scope whose pod is not running: counted, not named
+	d = run(t, &world{edit: rewrite("pods", func(v any) any {
+		for _, p := range v.(map[string]any)["items"].([]any) {
+			pm := p.(map[string]any)
+			if pm["metadata"].(map[string]any)["name"] == "go-paper-trader-7d9f-abcde" {
+				pm["status"] = map[string]any{"phase": "Pending"}
+			}
+		}
+		return v
+	})}).Datasets["obs.vl"]
+	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
+		t.Errorf("a workload not running is named: %v", d.Facts)
+	}
+}
+
+func hasProblem(d *snapshot.Dataset, read, kind string) bool {
+	for _, p := range d.Problems {
+		if p.Read == read && string(p.Kind) == kind {
+			return true
+		}
+	}
+	return false
 }

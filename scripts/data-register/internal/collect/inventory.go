@@ -18,6 +18,9 @@ type inventory struct {
 	chunks *source.Index          // hypertable -> compressed chunks' bytes and span
 	caggs  *source.Index          // cagg -> row naming its materialization hypertable
 	owners map[string]value.Value // namespace/claim -> owner of the pods that mount it
+	// running: namespace/container of every container of a Running pod in
+	// the register's scope, as the API server lists them
+	running map[string]bool
 	// volumes: the volume list was read; volProblems are the problems of
 	// every read the volume table was built from, which each dataset
 	// measured from a volume carries.
@@ -471,6 +474,11 @@ func (c *Collector) readPods() error {
 	rss := source.IndexBy(rsl.Items("items"), rsl.OK(), source.ByNamespacedName)
 	idx := source.IndexBy(pods.Items("items"), pods.OK(), source.ByNamespacedName)
 	held := map[string][]value.Value{}
+	running := map[string]bool{}
+	inScope := map[string]bool{}
+	for _, ns := range c.Cfg.Scope {
+		inScope[ns] = true
+	}
 	for _, key := range idx.Keys() {
 		pod, l := idx.Get(key)
 		if l != value.Found {
@@ -485,6 +493,15 @@ func (c *Collector) readPods() error {
 		if !ok {
 			return fmt.Errorf("pod %s: its volumes could not be read", key)
 		}
+		if ns, _, _ := strings.Cut(key, "/"); inScope[ns] && value.Is(pod.Enum("status.phase", "pod.phase"), "Running").True() {
+			cs := source.IndexBy(pod.Items("spec.containers"), pod.OK(), source.ByField("name"))
+			if !cs.Whole() {
+				return fmt.Errorf("pod %s: its containers could not be read", key)
+			}
+			for _, ct := range cs.Keys() {
+				running[ns+"/"+ct] = true
+			}
+		}
 		owner := c.ownerOf(key, pod, rss)
 		for _, cl := range claims {
 			held[cl] = append(held[cl], owner)
@@ -493,6 +510,7 @@ func (c *Collector) readPods() error {
 	if ps := pods.Problems(); len(ps) > 0 {
 		return fmt.Errorf("%s", ps[0].Words())
 	}
+	c.inv.running = running
 	c.inv.owners = map[string]value.Value{}
 	for cl, os := range held {
 		c.inv.owners[cl] = value.Agree(value.Name, os...)

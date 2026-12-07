@@ -31,7 +31,7 @@ import (
 // else; an answer that is unchanged where a value must be invalidated
 // fails. The file is written from a reviewed collector with
 // -update-generator, and its diff is the review of what a change to the
-// collector does to wrong answers. TestBrokenCollectors (broken_test.go)
+// collector does to wrong answers. TestBrokenCollectors (restore_test.go)
 // proves the expectations fail collectors with known defects restored.
 
 var updateGenerator = flag.Bool("update-generator", false, "rewrite testdata/generator.json from this collector")
@@ -418,6 +418,9 @@ func streamFaults(route string, docs []any) []mutation {
 // allowedKnownChange names, per mutation, the values that may change and
 // still read as known, each with the reason the new value is right.
 var allowedKnownChange = map[string]map[string]string{
+	"pods | renamed items[].spec.containers": {"/datasets/obs.vl/facts[log.other]/args/lines": "a workload is named only while the API server lists its container running in scope; a pods answer that no longer shows go-paper-trader running moves its lines from the named workload into the lines counted, not named, which is what log.other is"},
+	"logsql | disagreeing duplicate ":        {"/datasets/obs.vl/facts[log.other]/args/lines": "the duplicate is a line for an in-scope container that is not running: it is counted, not named, which is what log.other is, and nothing in the answer can show a line the store returns false"},
+	"pods | unknown words":                   {"/datasets/obs.vl/facts[log.other]/args/lines": "a workload is named only while the API server lists its container running in scope; a pods answer that no longer shows go-paper-trader running moves its lines from the named workload into the lines counted, not named, which is what log.other is"},
 	"sql chunk-span | renamed ": {
 		"/datasets/db.quotes/bytesPerDay": "with no compressed-chunk span for the hypertable, bytes per day is the per-row estimate, made from the relation's own size and rows and labelled planner-stats",
 	},

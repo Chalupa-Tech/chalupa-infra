@@ -597,7 +597,7 @@ var fixed = map[string][]byte{
 	"vm-tsdb": js(obj{"status": "success", "data": obj{"totalSeries": 120000,
 		"seriesCountByMetricName": arr{obj{"name": "kube_pod_status_phase", "value": 600}, obj{"name": "up", "value": 40}}}}),
 	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","container":"go-paper-trader"}
-{"rows":"92708","namespace":"argocd","container":"notifications-controller"}
+{"rows":"92708","namespace":"observability","container":"vector"}
 `),
 	"vt-metrics": []byte(fmt.Sprintf(vtMetrics, now.Add(-10*day).Unix())),
 }

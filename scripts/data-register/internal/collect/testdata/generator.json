@@ -808,8 +808,7 @@
  },
  "logsql | disagreeing duplicate ": {
   "changes": {
-   "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"num\":92708,\"state\":\"measured\"}",
-   "/datasets/obs.vl/facts[log.other]/key": "\"log.other\""
+   "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"num\":185416,\"state\":\"measured\"}"
   }
  },
  "logsql | duplicate ": {
@@ -1292,10 +1291,24 @@
    "/volumes[schwab-ddowell/timescaledb-1]/owner": "{\"kind\":\"name\",\"set\":\"owner\",\"state\":\"not-read\",\"why\":\"partial\"}"
   }
  },
- "pods | renamed items[].spec.containers": {},
+ "pods | renamed items[].spec.containers": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"num\":967074,\"state\":\"measured\"}",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": ""
+  }
+ },
  "pods | renamed items[].spec.volumes": {},
  "pods | swapped uids items": {},
- "pods | unknown words": {},
+ "pods | unknown words": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"num\":967074,\"state\":\"measured\"}",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": ""
+  }
+ },
  "promql flag{name=\"retentionPeriod\",job=\"victoria-logs-victoria-logs-single-server\"} | answer: isPartial": {
   "changes": {
    "/datasets/obs.vl/facts[store.retention-flag]/args/flag": "{\"kind\":\"word\",\"set\":\"duration-flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",

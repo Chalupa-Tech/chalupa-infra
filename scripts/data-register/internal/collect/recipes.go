@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -466,9 +467,18 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	c.flag(d, "victoria-logs-victoria-logs-single-server")
 	c.storeVolume(d, "observability/server-volume-victoria-logs-victoria-logs-single-server-0")
 	// Grouped by workload, not by stream: a producer can put anything in a
-	// stream label, and only namespace/container pairs the API server lists
-	// as running are written.
-	q := `_time:1d | stats by (namespace, container) count() rows | sort by (rows desc) | limit 10`
+	// stream label. The query asks only for the register's namespaces, and
+	// a line from another namespace means the filter was not applied: the
+	// answer is refused, never counted. Only namespace/container pairs the
+	// API server lists as running in scope are named (and only if
+	// declared); any other in-scope line is counted, not named (#9, P12).
+	scope := make([]string, len(c.Cfg.Scope))
+	inScope := map[string]bool{}
+	for i, ns := range c.Cfg.Scope {
+		scope[i] = strconv.Quote(ns)
+		inScope[ns] = true
+	}
+	q := fmt.Sprintf(`_time:1d namespace:in(%s) | stats by (namespace, container) count() rows | sort by (rows desc) | limit 10`, strings.Join(scope, ", "))
 	lines, p := c.src.Lines("logsql:top-workloads", c.Cfg.VLBase+"/select/logsql/query?query="+url.QueryEscape(q))
 	if p != nil {
 		return
@@ -481,6 +491,13 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	var other []value.Value
 	// each workload once: a line repeated is not twice the lines
 	byWorkload := source.IndexBy(lines, true, source.ByJoined("namespace", "container"))
+	// the whole answer is in scope, or none of it is used
+	for _, k := range byWorkload.Keys() {
+		if ns, _, _ := strings.Cut(k, "/"); !inScope[ns] {
+			problem(d, "logsql:top-workloads", source.Mismatch)
+			return
+		}
+	}
 	for _, k := range byWorkload.Keys() {
 		l, lk := byWorkload.Get(k)
 		if lk != value.Found {
@@ -489,6 +506,9 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 		}
 		n := l.NumText("rows", value.Count)
 		w := l.JoinedName(c.names, value.NWorkload, "", "namespace", "container")
+		if !c.inv.running[k] {
+			w = value.UnreadName(value.NWorkload, value.Missing)
+		}
 		if w.State != value.Measured {
 			other = append(other, n)
 			continue
