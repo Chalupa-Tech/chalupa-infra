@@ -365,7 +365,12 @@ func build(root string) (*state, error) {
 		}
 		ms := c.Measure()
 		if d, ok := s.measured.Datasets[c.ID]; c.Proposed() {
-			// written ahead of its dataset: nothing to measure until it is deployed
+			// Written ahead of its dataset: nothing to measure until it is
+			// deployed. Once a collection sees it live the status has to move on,
+			// so a forgotten proposal cannot hide a dataset for long.
+			if live := liveTargets(s.measured, c); len(live) > 0 {
+				s.problems = append(s.problems, fmt.Sprintf("%s: proposed, but %s now live in measured.json: set status active and run collect", r, strings.Join(live, ", ")))
+			}
 		} else if !ok || d == nil {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s has no entry in measured.json: run collect", r, c.ID))
 		} else if d.Selector != ms.Selector() {
@@ -560,4 +565,27 @@ func check(root string) error {
 	}
 	fmt.Printf("data-register check: %d contracts and %d wanted entries, every stream and table covered, report current\n", len(s.contracts), len(s.wanted))
 	return nil
+}
+
+// liveTargets names what a contract describes that the last collection found.
+func liveTargets(m *snapshot.Snapshot, c *contract.Contract) []string {
+	var out []string
+	ms := c.Measure()
+	if ms.Kind == "nats-stream" {
+		for _, x := range m.Streams {
+			if x.Name.State == value.Measured && x.Name.Text == ms.Target {
+				out = append(out, "stream "+ms.Target)
+			}
+		}
+	}
+	if collect.SQLKinds[ms.Kind] {
+		for _, want := range c.Relations() {
+			for _, x := range m.Relations {
+				if x.Name.State == value.Measured && x.Name.Text == want {
+					out = append(out, "relation "+want)
+				}
+			}
+		}
+	}
+	return out
 }

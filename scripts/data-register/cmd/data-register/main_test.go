@@ -266,3 +266,18 @@ func TestProposedContractNeedsNoMeasuredEntry(t *testing.T) {
 		}
 	}
 }
+
+// A proposed contract whose table a collection has since found is overdue.
+func TestProposedContractOverdueOnceLive(t *testing.T) {
+	c := strings.Replace(strings.Replace(tableContract, "KIND", "table", 1), "status: active", "status: proposed", 1)
+	for name, rels := range map[string][]snapshot.Relation{"absent": nil, "live": {relation("public.x", "table")}} {
+		s, err := build(root(t, &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}, Relations: rels}, map[string]string{"timescaledb/x.yaml": c}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(strings.Join(s.problems, "\n"), "proposed, but relation public.x now live")
+		if got != (name == "live") {
+			t.Errorf("%s: overdue flagged %v\n%v", name, got, s.problems)
+		}
+	}
+}
