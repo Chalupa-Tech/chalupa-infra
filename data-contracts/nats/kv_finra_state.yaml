@@ -1,0 +1,54 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kv_finra_state
+name: KV_FINRA_STATE
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: The key-value bucket FINRA_STATE (JetStream stream KV_FINRA_STATE) in which go-event-feed records each FINRA settlement date it has published whole, so a restart does not pull the history again.
+  usage: Read and written only by go-event-feed (key date.<YYYY-MM-DD>, value the rows read, FINRA's record-total and the completion time).
+  limitations: Losing the bucket makes go-event-feed pull every date again; the store's ON CONFLICT DO NOTHING absorbs the repeat, at the cost of publishing about 4 million rows once more. History 1, file storage, no age limit.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KV_FINRA_STATE
+schema:
+  - name: $KV.FINRA_STATE.date.<settlement date>
+    physicalName: $KV.FINRA_STATE.>
+    physicalType: subject
+    description: One key per settlement date published whole; written by go-event-feed (internal/publisher/finra.go).
+slaProperties:
+  - { property: retention, value: unlimited, description: no max_age; the bucket is small (about 214 keys) }
+customProperties:
+  - property: replaceability
+    value: derived # rebuilt by pulling every date again
+  - property: producer
+    value: go-event-feed, FinraState.MarkComplete (internal/publisher/finra.go)
+  - property: transport
+    value: direct # a key-value bucket on JetStream; no consumer
+  - property: readers
+    value:
+      - go-event-feed, FinraState.Completed (internal/publisher/finra.go)
+  - property: clock
+    value: { event: "the settlement date in the key", receipt: "completed_at in the value" }
+  - property: policy
+    value:
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/finra.go)", live: unknown (not deployed yet) }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: "one value per key", validity: "an unreadable value counts as a date not done" }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: none, alert: none }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: nats-stream, target: KV_FINRA_STATE }

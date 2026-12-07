@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-estate phase 1i5, FINRA short-interest collector)
+
+- **Migration `013_finra_short_interest.sql`**: plain table `finra_short_interest` (key `(settlement_date, symbol, row_hash)`, every version of a row kept) and view `finra_short_interest_latest`, written by go-market-store's new `market-store-finra` consumer from the new `FINRA` stream. Kept apart from every other table so a purge under FINRA's terms is one statement.
+- **go-event-feed chart**: a second ExternalSecret `go-event-feed-finra` reads `client_id` and `client_secret` from `secret/data/schwab-ddowell/finra/public-credential` (`vault.finraSecretPath`), and the Deployment passes them as `FINRA_CLIENT_ID` and `FINRA_CLIENT_SECRET`. The new image (next release of go-event-feed) refuses to start without them, so this change merges before that release; the image tag is bumped by the release's deploy PR, not here.
+- `NatsConsumerNotPulling` also fires when `market-store-finra` on `FINRA` reports no leader for 10 minutes; `nats-alert-rules.test.yaml` carries the healthy series.
+- Data contracts for `finra_short_interest`, `finra_short_interest_latest`, stream `FINRA` and bucket stream `KV_FINRA_STATE`, and the two relations in `schema-catalog.json` (written by hand from the migration; `timescaledb-migrations-db-test.sh` compares them with a fresh database). `measured.json` and `REPORT.md` need `collect` and `report` before `data-register check` passes: the contracts name objects the cluster does not hold yet.
+
 ### Added (market-data phase 18, compress candles)
 
 - **Migration `012_compress_candles.sql` compresses `candles` chunks older than 30 days** (`compress_segmentby = 'symbol, frequency'`, `compress_orderby = 'time DESC'`), bound to the extension's own `add_compression_policy` as in 007 and 008. The 30 days leave a month beyond the 7-day window the daily merge job rewrites. It follows go-market-store v0.11.3, whose upsert sends only new or changed candles, so the nightly backfill no longer locks or decompresses compressed chunks. No data is dropped.

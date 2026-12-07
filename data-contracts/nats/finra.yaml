@@ -1,0 +1,56 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.finra
+name: FINRA
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: FINRA short-interest rows pulled by go-event-feed, held until go-market-store writes them to finra_short_interest.
+  usage: One durable consumer, market-store-finra, writes the finra_short_interest table. Nothing else reads the stream.
+  limitations: Declared by go-event-feed (internal/finra/message.go), not by go-platform's streams package. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap with discard new makes go-event-feed's publishes fail when the stream is full, which stops the pull instead of dropping rows. The first run publishes about 4 million rows.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: FINRA
+schema:
+  - name: finra.short_interest
+    physicalName: finra.short_interest
+    physicalType: subject
+    description: One FINRA consolidatedShortInterest row per message; published by go-event-feed (internal/pollers/finra.go).
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 268435456 with discard new" }
+customProperties:
+  - property: replaceability
+    value: buffer # a transport buffer; the finra_short_interest table is the store
+  - property: producer
+    value: go-event-feed, poller finra_short_interest (internal/pollers/finra.go); it declares the stream with CreateOrUpdateStream (internal/publisher/finra.go)
+  - property: transport
+    value: stream FINRA, subjects finra.>, durable market-store-finra (filter finra.>, DeliverAll, explicit ack; go-market-store internal/consumer/finra.go); message ID dedup window 2 minutes
+  - property: readers
+    value:
+      - go-market-store FINRA consumer, market-store-finra (go-market-store internal/consumer/finra.go)
+  - property: clock
+    value: { event: "settlement_date in the message", receipt: "received_at, go-event-feed's time when the FINRA response arrived" }
+  - property: policy
+    value:
+      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-event-feed internal/finra/message.go, StreamConfig)", live: unknown (not deployed yet) }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "acknowledged by market-store-finra" }, { tier: deleted, after: "acknowledgement" }]
+  - property: quality
+    value: { completeness: "go-event-feed's FINRA_STATE bucket records a settlement date only when the rows published equal FINRA's record-total", timeliness: "EventFeedPollerStale for poller finra_short_interest", uniqueness: "Nats-Msg-Id over sha256(settlement_date|symbol|row_hash), dedup window 2 minutes", validity: "none on the stream; the consumer rejects bad messages by reason" }
+  - property: backup
+    value: none # the NATS volume is a Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+  - property: lossSignal
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total", alert: "none" }
+  - property: alerts
+    value:
+      - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-finra (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: nats-stream, target: FINRA }

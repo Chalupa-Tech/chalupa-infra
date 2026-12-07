@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.finra_short_interest
+name: finra_short_interest
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: FINRA's twice-monthly consolidated short interest per symbol (otcMarket group, dataset consolidatedShortInterest), every version of every row kept so a backtest can ask what was known at a time.
+  usage: Written by go-market-store from the FINRA stream. No reader yet; meant as point-in-time research input (a short-interest feature), taking rows with received_at <= t and the newest per (settlement_date, symbol), which the view finra_short_interest_latest gives for the present.
+  limitations: received_at is when go-event-feed first got that version, not FINRA's publication date, so a settlement date first pulled long after it was published is dated late; the first run (2026-12) stamps all of FINRA's history with one run's times. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply; the operator treats the stack's use as non-commercial for now (data-estate brief 1f, section 9). The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_interest. Whether symbolCode is unique within a date was not checked; the key allows two rows of one symbol and date when their values differ.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: finra_short_interest
+    physicalName: public.finra_short_interest
+    physicalType: table # plain table: about 22,000 rows a settlement date, 24 dates a year
+    properties:
+      - { name: settlement_date, physicalType: date, required: true, primaryKey: true }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, description: FINRA's symbolCode }
+      - { name: current_short_position, physicalType: int8 }
+      - { name: previous_short_position, physicalType: int8 }
+      - { name: avg_daily_volume, physicalType: int8 }
+      - { name: days_to_cover, physicalType: numeric }
+      - { name: revision_flag, physicalType: text, description: null when FINRA sent none }
+      - { name: change_percent, physicalType: numeric }
+      - { name: row_hash, physicalType: text, required: true, primaryKey: true, description: "sha256 of the eight values, 64 hex characters; a revised row has another hash" }
+      - { name: received_at, physicalType: timestamptz, required: true, description: first time this version reached go-event-feed }
+      - { name: source, physicalType: text, required: true, description: finra.otcMarket.consolidatedShortInterest }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; FINRA's window is rolling and the history cannot be re-fetched }
+customProperties:
+  - property: replaceability
+    value: refetchable-until FINRA's rolling window ends # the partitions list ran from 2017-12-29 to 2026-11-13 when read (session 371); FINRA says the catalogue holds five rolling years, so older dates may leave the source; received_at itself cannot be re-fetched
+  - property: producer
+    value: go-market-store, Store.InsertFinraRow (internal/store/finra.go) from FinraConsumer.Handle (internal/consumer/finra.go); originates in go-event-feed, poller finra_short_interest (internal/pollers/finra.go)
+  - property: transport
+    value: NATS stream FINRA, subject finra.short_interest, durable market-store-finra; published by go-event-feed
+  - property: readers
+    value: none # no service or dashboard reads it yet
+  - property: clock
+    value: { event: "settlement_date, FINRA's settlement date of the short position", receipt: "received_at, the time go-event-feed received the page that held this version of the row; FINRA's publication date is not recorded" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/013_finra_short_interest.sql), live: unknown (not applied yet) }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "go-event-feed records a settlement date only when the rows read equal FINRA's record-total header, and counts dates that differ (eventfeed_finra_dates_incomplete_total)", timeliness: "EventFeedPollerStale for poller finra_short_interest, a daily run", uniqueness: "primary key (settlement_date, symbol, row_hash); go-event-feed counts a repeated symbolCode within a date (eventfeed_finra_duplicate_rows_total)", validity: "the consumer skips and counts messages of another version, undecodable, missing a field, with a bad hash, date or whole number (marketstore_finra_messages_skipped_total{reason})" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_dates_incomplete_total", alert: "none" }
+  - property: alerts
+    value:
+      - "EventFeedPollerStale, producer side"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-finra (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # licensed by FINRA's terms, non-commercial use
+  - property: measure
+    value: { kind: table, target: public.finra_short_interest }
