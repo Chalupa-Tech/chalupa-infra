@@ -281,3 +281,15 @@ func TestProposedContractOverdueOnceLive(t *testing.T) {
 		}
 	}
 }
+
+// Only a kind the live inventory can see may be proposed.
+func TestProposedNeedsAKindThatCanBeSeenLive(t *testing.T) {
+	c := strings.Replace(strings.Replace(tableContract, "KIND", "prometheus-metric", 1), "status: active", "status: proposed", 1)
+	s, err := build(root(t, &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}}, map[string]string{"timescaledb/x.yaml": c}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(s.problems, "\n"), "has no live check to end it") {
+		t.Fatalf("problems %v", s.problems)
+	}
+}

@@ -368,6 +368,9 @@ func build(root string) (*state, error) {
 			// Written ahead of its dataset: nothing to measure until it is
 			// deployed. Once a collection sees it live the status has to move on,
 			// so a forgotten proposal cannot hide a dataset for long.
+			if ms.Kind != "nats-stream" && !collect.SQLKinds[ms.Kind] {
+				s.problems = append(s.problems, fmt.Sprintf("%s: status proposed is for a stream or a database object; measure kind %q has no live check to end it", r, ms.Kind))
+			}
 			if live := liveTargets(s.measured, c); len(live) > 0 {
 				s.problems = append(s.problems, fmt.Sprintf("%s: proposed, but %s now live in measured.json: set status active and run collect", r, strings.Join(live, ", ")))
 			}
