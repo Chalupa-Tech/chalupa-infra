@@ -296,21 +296,28 @@ type state struct {
 	uncovered []string
 	declared  []report.Declared
 	promoted  []string // wanted entries whose dataset now exists; the report would misstate them
+	loadErrs  []string // a contract, wanted entry or snapshot that did not load: the report would omit it
 }
 
 func build(root string) (*state, error) {
 	dir, mpath, _ := paths(root)
 	s := &state{}
+	// What did not load is a problem for check and a reason report writes nothing:
+	// a report built without it would omit a held dataset or list it as wanted.
+	loadFailed := func(err error) {
+		s.problems = append(s.problems, err.Error())
+		s.loadErrs = append(s.loadErrs, err.Error())
+	}
 	cs, err := contract.LoadAll(dir)
 	if err != nil {
-		s.problems = append(s.problems, err.Error())
+		loadFailed(err)
 	}
 	s.contracts = cs
 	if s.wanted, err = wanted.LoadAll(dir); err != nil {
-		s.problems = append(s.problems, err.Error())
+		loadFailed(err)
 	}
 	if s.measured, err = loadSnapshot(mpath); err != nil {
-		s.problems = append(s.problems, err.Error())
+		loadFailed(err)
 		s.measured = &snapshot.Snapshot{}
 	}
 	cat, err := inventory.LoadCatalog(root)
@@ -511,9 +518,10 @@ func writeReport(root string) error {
 	if err != nil {
 		return err
 	}
-	// The report would list a held dataset as unheld and unmeasured: keep the last one.
-	if len(s.promoted) > 0 {
-		return fmt.Errorf("data-register report: %d wanted entries are now held; REPORT.md not written:\n  %s", len(s.promoted), strings.Join(s.promoted, "\n  "))
+	// A report built from what loaded would omit a held dataset, or list one as
+	// unheld and unmeasured: keep the last one.
+	if blockers := append(append([]string{}, s.loadErrs...), s.promoted...); len(blockers) > 0 {
+		return fmt.Errorf("data-register report: %d problems that would make it misstate the register; REPORT.md not written:\n  %s", len(blockers), strings.Join(blockers, "\n  "))
 	}
 	if err := os.WriteFile(rpath, []byte(s.render()), 0o644); err != nil {
 		return err

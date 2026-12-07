@@ -195,6 +195,23 @@ PY
 done
 reg >/dev/null 2>&1 || fail "the copy does not pass after the shipped-entry probes"
 
+# report writes nothing when a contract or a wanted entry did not load: it would
+# omit a held dataset or list it as wanted, and the last REPORT.md stays.
+refuses() {
+  local before
+  before="$(cksum <"$copy/data-contracts/REPORT.md")"
+  if "$work/data-register" -root "$copy" report >/dev/null 2>&1; then fail "$1: report wrote REPORT.md"; fi
+  [ "$before" = "$(cksum <"$copy/data-contracts/REPORT.md")" ] || fail "$1: report changed REPORT.md"
+}
+keep "$copy/data-contracts/nats/events.yaml"
+sed -i.bak 's/^status: active/statuz: active/' "$copy/data-contracts/nats/events.yaml" && rm -f "$copy/data-contracts/nats/events.yaml.bak"
+refuses "a collected contract that does not load"
+probe "a collected contract with an unknown key" "statuz"
+keep "$snap"
+printf 'statuz: x\n' >>"$snap"
+refuses "a wanted entry that does not load"
+probe "a wanted entry with an unknown key" "statuz"
+
 # A malformed name in a wanted entry would match nothing, so it is refused.
 keep "$snap"
 sed -i.bak 's/streams: \[\]/streams: ["EVENTS "]/' "$snap" && rm -f "$snap.bak"
