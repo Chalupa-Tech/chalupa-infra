@@ -230,6 +230,14 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/recipes.go", "\t\t\tother = append(other, value.Unread(value.Count, value.Conflict))\n", "")}},
 	{[]string{"369e4#5"}, "the first metric row taken as the largest", restoration{pkg: pCollect, run: "^TestLogAndRankingEdges$",
 		edits: one("internal/collect/recipes.go", "case largest.Known() && n.F() > largest.F():", "case false && largest.Known() && n.F() > largest.F():")}},
+	{[]string{"369e4-sweep"}, "anchors, aliases and tags read", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "if n.Kind == yaml.AliasNode || n.Anchor != \"\" || n.Style&yaml.TaggedStyle != 0 {", "if false && (n.Kind == yaml.AliasNode || n.Anchor != \"\" || n.Style&yaml.TaggedStyle != 0) {")}},
+	{[]string{"369e4-sweep"}, "templated labels at any depth", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "v.Kind == yaml.MappingNode && ruleLevel.MatchString(path) {", "v.Kind == yaml.MappingNode && (ruleLevel.MatchString(path) || true) {")}},
+	{[]string{"369e4-sweep"}, "a raw action in a plain scalar", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "if strings.Contains(vv.Value, rawPlaceholder) && vv.Style", "if false && strings.Contains(vv.Value, rawPlaceholder) && vv.Style")}},
+	{[]string{"369e4-sweep"}, "unquoted and trimming value actions", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "var valueAction = regexp.MustCompile(`^\\{\\{[ \\t]*\\.[A-Za-z0-9_.]+[ \\t]*\\|[ \\t]*quote[ \\t]*\\}\\}$`)", "var valueAction = regexp.MustCompile(`^\\{\\{-?[ \\t]*\\.[A-Za-z0-9_.]+([ \\t]*\\|[ \\t]*quote)?[ \\t]*-?\\}\\}$`)")}},
 }
 
 func TestRestoredDefects(t *testing.T) {

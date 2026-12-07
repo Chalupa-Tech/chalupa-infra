@@ -158,13 +158,22 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 		"an action in a comment":          head + "        # {{ if .Values.x }}\n        - alert: B\n          expr: nats_stream_total_messages{stream_name=\"SECOND\"} > 0\n        # {{ end }}\n",
 		"a value action in a comment":     head + "        # {{ .Values.rules }}\n",
 		"a raw action across lines":       head + "          annotations:\n            a: {{\n`x`}}\n",
+		// the sweep of entry 4's classes
+		"a value action unquoted":        head + "          annotations:\n            a: {{ .Values.a }}\n",
+		"a value action that trims":      head + "          annotations:\n            a: x {{ .Values.a | quote -}}\n",
+		"an anchor and alias":            head + "          annotations:\n            a: &x b\n            c: *x\n",
+		"an expression reused by alias":  strings.Replace(head, "expr: nats", "expr: &e nats", 1) + "        - alert: B\n          expr: *e\n",
+		"a merge key":                    head + "          annotations:\n            <<: {a: b}\n",
+		"an explicit tag":                head + "          annotations:\n            a: !!str b\n",
+		"an action in metadata labels":   strings.Replace(head, "kind: VMRule\n", "kind: VMRule\nmetadata:\n  labels:\n    sel: {{ .Values.sel | quote }}\n", 1),
+		"a raw action in a plain scalar": head + "          annotations:\n            a: x {{`y: z`}}\n",
 	} {
 		write(t, root, AlertRuleSources[0], body)
 		if _, err := Streams(root); err == nil {
 			t.Errorf("%s: read as the rules deployed", name)
 		}
 	}
-	write(t, root, AlertRuleSources[0], head+"          labels:\n            severity: \"{{ .Values.severity }}\"\n          annotations:\n            summary: {{`{{ $labels.x }}`}}\n")
+	write(t, root, AlertRuleSources[0], head+"          labels:\n            severity: {{ .Values.severity | quote }}\n          annotations:\n            summary: >-\n              {{`{{ $labels.x }}`}}\n")
 	if _, err := Streams(root); err != nil {
 		t.Errorf("an action in a label or annotation value: %v", err)
 	}

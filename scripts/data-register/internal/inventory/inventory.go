@@ -262,7 +262,14 @@ var rawAction = regexp.MustCompile("\\{\\{-?[ \\t]*`[^`\\n]*`[ \\t]*-?\\}\\}")
 // optionally quoted. Control actions (if, with, range, include, ...) can
 // add or remove rules wherever they stand, so they are refused anywhere
 // (Codex review 369 entry 4 #1).
-var valueAction = regexp.MustCompile(`^\{\{-?[ \t]*\.[A-Za-z0-9_.]+([ \t]*\|[ \t]*quote)?[ \t]*-?\}\}$`)
+// It must be quoted (a value holding a newline, ": " or "#" would
+// change the structure) and may not trim the whitespace around it (a
+// trim joins the next line into the value).
+var valueAction = regexp.MustCompile(`^\{\{[ \t]*\.[A-Za-z0-9_.]+[ \t]*\|[ \t]*quote[ \t]*\}\}$`)
+
+// rawPlaceholder stands for a raw-string action: helmAction, so every
+// check for an action sees it, marked so its place can be checked too.
+const rawPlaceholder = helmAction + "_RAW"
 
 // commentLine is a line whose text from some point on is a YAML comment.
 var commentLine = regexp.MustCompile(`(^|[ \t])#`)
@@ -299,7 +306,7 @@ func Streams(root string) (map[string]string, error) {
 		// "}}". Every action, escapes included, becomes helmAction, and an
 		// action left open at the end of its line is refused: what it
 		// renders spans lines the reader cannot see.
-		b = rawAction.ReplaceAll(b, []byte(helmAction))
+		b = rawAction.ReplaceAll(b, []byte(rawPlaceholder))
 		b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte(`{{ "{{" }}`), []byte(helmAction)), []byte(`{{ "}}" }}`), []byte(helmAction))
 		for i, line := range bytes.Split(b, []byte("\n")) {
 			for _, a := range directive.FindAll(line, -1) {
@@ -411,9 +418,18 @@ func streamMatchers(expr string) ([]string, error) {
 	return names, bad
 }
 
+// ruleLevel is the path of one rule: spec.groups[i].rules[j].
+var ruleLevel = regexp.MustCompile(`^\[\d+\]/spec/groups\[\d+\]/rules\[\d+\]$`)
+
 // actionOutsideText is the path of the first helmAction that is not
 // inside the value of an annotations or labels entry, or "".
 func actionOutsideText(n *yaml.Node, path string) string {
+	// plain YAML only: an anchor, alias, explicit tag or merge key makes
+	// what the operator reads depend on resolution this walk does not
+	// repeat (entry 4 sweep)
+	if n.Kind == yaml.AliasNode || n.Anchor != "" || n.Style&yaml.TaggedStyle != 0 {
+		return path + " (an anchor, alias or tag)"
+	}
 	switch n.Kind {
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for i, c := range n.Content {
@@ -424,14 +440,25 @@ func actionOutsideText(n *yaml.Node, path string) string {
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
-			if strings.Contains(k.Value, helmAction) {
+			if strings.Contains(k.Value, helmAction) || k.Value == "<<" || k.Kind != yaml.ScalarNode {
 				return path + "/" + k.Value
 			}
-			if (k.Value == "annotations" || k.Value == "labels") && v.Kind == yaml.MappingNode {
-				// keys stay plain text; values may be templated
+			// a rule's own annotations and labels only: metadata.labels
+			// decide which VMAlert selects the rules
+			if (k.Value == "annotations" || k.Value == "labels") && v.Kind == yaml.MappingNode && ruleLevel.MatchString(path) {
+				// keys stay plain text; values may be templated, and a
+				// raw action only inside a block scalar, where its text
+				// cannot reach the structure
 				for j := 0; j+1 < len(v.Content); j += 2 {
-					if strings.Contains(v.Content[j].Value, helmAction) || v.Content[j+1].Kind != yaml.ScalarNode {
-						return path + "/" + k.Value + "/" + v.Content[j].Value
+					vk, vv := v.Content[j], v.Content[j+1]
+					if w := actionOutsideText(vk, path+"/"+k.Value); w != "" {
+						return w
+					}
+					if strings.Contains(vk.Value, helmAction) || vv.Kind != yaml.ScalarNode || vv.Anchor != "" || vv.Style&yaml.TaggedStyle != 0 {
+						return path + "/" + k.Value + "/" + vk.Value
+					}
+					if strings.Contains(vv.Value, rawPlaceholder) && vv.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
+						return path + "/" + k.Value + "/" + vk.Value + " (a raw action outside a block scalar)"
 					}
 				}
 				continue
