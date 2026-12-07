@@ -610,6 +610,12 @@ func TestGenerator(t *testing.T) {
 		if err != nil {
 			stopped++
 			got[g.key] = expectation{Stops: true}
+			// a fault expected to answer that stops the run is a change
+			// too: a collector that stops on everything must not pass
+			// (Codex review 369 #3)
+			if want, ok := ex[g.key]; ok && !want.Stops && !*updateGenerator {
+				bad = append(bad, fmt.Sprintf("the run must answer, and it stopped: %v", err))
+			}
 		} else {
 			f := flatten(tree(s))
 			e := expectation{Changes: changes(h, f)}

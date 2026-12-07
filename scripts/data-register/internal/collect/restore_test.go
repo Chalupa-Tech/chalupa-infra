@@ -146,6 +146,15 @@ var brokenCollectors = []restoration{
 		add: firstWinsFile,
 	},
 	{
+		// Codex review 369 #3: stopping where an answer was expected is a
+		// change the generator must see
+		id:  "every warning stops the run",
+		pkg: "internal/collect", run: "^TestGenerator$",
+		edits: []srcEdit{{"internal/collect/collect.go",
+			"\treturn c.s, nil\n}",
+			"\tif len(c.s.Warnings) > 0 {\n\t\treturn nil, fmt.Errorf(\"warned\")\n\t}\n\treturn c.s, nil\n}"}},
+	},
+	{
 		id:  "the VictoriaMetrics status gate off",
 		pkg: "internal/collect", run: "^TestGenerator$",
 		edits: []srcEdit{{"internal/collect/recipes.go",

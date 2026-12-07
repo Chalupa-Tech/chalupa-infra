@@ -715,3 +715,18 @@ func TestPolicyWithTwoDefiningSettings(t *testing.T) {
 	}
 	t.Fatal("no compression job")
 }
+
+// e4#48: a Cluster the operator has not reconciled (no status) is no
+// answer: its recoverability window is not read, and the read says so.
+func TestClusterWithoutStatus(t *testing.T) {
+	d := run(t, &world{edit: rewrite("cnpg-cluster", func(v any) any {
+		delete(v.(map[string]any), "status")
+		return v
+	})}).Datasets["backups.cnpg"]
+	if !hasProblem(d, "kube:cnpg-cluster", "shape") {
+		t.Errorf("no problem for a Cluster without status: %v", d.Problems)
+	}
+	if d.Oldest.Known() {
+		t.Errorf("an unreconciled Cluster's oldest recovery point is known: %v", d.Oldest)
+	}
+}
