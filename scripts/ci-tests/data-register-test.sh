@@ -154,37 +154,22 @@ keep "$snap"
 sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["public.events"]/' "$snap" && rm -f "$snap.bak"
 stays "a wanted subject named like a SQL table"
 
-# A concrete wanted subject that a collected contract's wildcard subject covers.
 nats="$copy/data-contracts/nats/events.yaml"
 cp "$nats" "$work/kept-nats"
-python3 -I - "$nats" <<'PY'
-import sys
-p = sys.argv[1]
-s = open(p).read()
-s = s.replace("schema:\n", "schema:\n  - name: events.nasdaq_trader.snapshot.>\n    physicalName: events.nasdaq_trader.snapshot.>\n    physicalType: subject\n    description: probe\n", 1)
-open(p, "w").write(s)
-PY
-keep "$snap"
-sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["events.nasdaq_trader.snapshot.daily"]/' "$snap" && rm -f "$snap.bak"
-# Two files change here, so this is probe() written out with both restored.
-if out="$(reg 2>&1)"; then
-  fail "a wanted subject a collected wildcard covers: check passed"
-fi
-grep -qF -- "now exists as subject events.nasdaq_trader.snapshot.>" <<<"$out" || fail "a wanted subject a collected wildcard covers: check failed without saying so: $out"
-restore
-cp "$work/kept-nats" "$nats"
-reg >/dev/null 2>&1 || fail "the copy does not pass after the wildcard probe was undone"
-
-# The shipped listing entry, unchanged, against a four-token subject and a
-# three-token one declared by the collected EVENTS contract.
-for subj in events.nasdaq_trader.snapshot.daily events.nasdaq_trader.listing events.edgar_ticker.latest.all; do
-  python3 -I - "$nats" "$subj" <<'PY'
+declare_subject() { # adds a subject object to the copy's EVENTS contract
+  python3 -I - "$nats" "$1" <<'PY'
 import sys
 p, subj = sys.argv[1], sys.argv[2]
 s = open(p).read()
 s = s.replace("schema:\n", "schema:\n  - name: " + subj + "\n    physicalName: " + subj + "\n    physicalType: subject\n    description: probe\n", 1)
 open(p, "w").write(s)
 PY
+}
+
+# The shipped listing entry, unchanged, against a four-token subject and a
+# three-token one declared by the collected EVENTS contract.
+for subj in events.nasdaq_trader.snapshot.daily events.nasdaq_trader.listing events.edgar_ticker.latest.all events.nasdaq_trader.snapshot.\>; do
+  declare_subject "$subj"
   if out="$(reg 2>&1)"; then fail "the shipped listing entry against $subj: check passed"; fi
   grep -qF -- "now exists as subject $subj" <<<"$out" || fail "the shipped listing entry against $subj: failed without saying so: $out"
   # report must refuse and leave the last REPORT.md as it was.
@@ -194,6 +179,17 @@ PY
   cp "$work/kept-nats" "$nats"
 done
 reg >/dev/null 2>&1 || fail "the copy does not pass after the shipped-entry probes"
+
+# A routing wildcard that the stream accepts is no evidence that listing data
+# arrived: declaring events.> in EVENTS leaves the entry wanted. The report
+# changes with the contract, so it is regenerated for the probe and put back.
+declare_subject 'events.>'
+cp "$copy/data-contracts/REPORT.md" "$work/kept-report"
+"$work/data-register" -root "$copy" report 2>/dev/null || true
+out="$(reg 2>&1)" || fail "a collected routing wildcard promoted a wanted entry: $out"
+cp "$work/kept-nats" "$nats"
+cp "$work/kept-report" "$copy/data-contracts/REPORT.md"
+reg >/dev/null 2>&1 || fail "the copy does not pass after the routing-wildcard probe was undone"
 
 # report writes nothing when a contract or a wanted entry did not load: it would
 # omit a held dataset or list it as wanted, and the last REPORT.md stays.
@@ -215,6 +211,7 @@ probe "a wanted entry with an unknown key" "statuz"
 # A malformed name in a wanted entry would match nothing, so it is refused.
 keep "$snap"
 sed -i.bak 's/streams: \[\]/streams: ["EVENTS "]/' "$snap" && rm -f "$snap.bak"
+refuses "a wanted entry that does not validate"
 probe "a wanted stream name with a trailing space" "appearsAs.streams"
 
 # A second document or value in a repository file would be read by nothing.

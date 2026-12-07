@@ -295,29 +295,31 @@ type state struct {
 	problems  []string
 	uncovered []string
 	declared  []report.Declared
-	promoted  []string // wanted entries whose dataset now exists; the report would misstate them
-	loadErrs  []string // a contract, wanted entry or snapshot that did not load: the report would omit it
+	// blockers are the problems that make a report misstate the register: a
+	// contract or entry that did not load or validate, a duplicate, a subject
+	// that cannot be matched, a wanted entry whose dataset now exists. A
+	// report is not written while any stands; they are in problems too.
+	blockers []string
+}
+
+func (s *state) block(msgs ...string) {
+	s.problems = append(s.problems, msgs...)
+	s.blockers = append(s.blockers, msgs...)
 }
 
 func build(root string) (*state, error) {
 	dir, mpath, _ := paths(root)
 	s := &state{}
-	// What did not load is a problem for check and a reason report writes nothing:
-	// a report built without it would omit a held dataset or list it as wanted.
-	loadFailed := func(err error) {
-		s.problems = append(s.problems, err.Error())
-		s.loadErrs = append(s.loadErrs, err.Error())
-	}
 	cs, err := contract.LoadAll(dir)
 	if err != nil {
-		loadFailed(err)
+		s.block(err.Error())
 	}
 	s.contracts = cs
 	if s.wanted, err = wanted.LoadAll(dir); err != nil {
-		loadFailed(err)
+		s.block(err.Error())
 	}
 	if s.measured, err = loadSnapshot(mpath); err != nil {
-		loadFailed(err)
+		s.problems = append(s.problems, err.Error())
 		s.measured = &snapshot.Snapshot{}
 	}
 	cat, err := inventory.LoadCatalog(root)
@@ -444,10 +446,10 @@ func build(root string) (*state, error) {
 	// Wanted entries: valid on their own, and none of them already held.
 	for _, e := range s.wanted {
 		for _, p := range wanted.Validate(e) {
-			s.problems = append(s.problems, e.RelPath+": "+p)
+			s.block(e.RelPath + ": " + p)
 		}
 	}
-	s.problems = append(s.problems, wanted.Duplicates(s.wanted)...)
+	s.block(wanted.Duplicates(s.wanted)...)
 	ex := wanted.Existing{Streams: map[string]string{}, Tables: map[string]string{}, Subjects: map[string]string{}, Names: map[string]string{}}
 	for n := range streams {
 		ex.Streams[n] = "a collected contract measures it"
@@ -485,7 +487,7 @@ func build(root string) (*state, error) {
 					continue
 				}
 				if err := wanted.ValidSubjectPattern(o.PhysicalName); err != nil {
-					s.problems = append(s.problems, fmt.Sprintf("%s: schema subject %q is not a valid subject: %v", r, o.PhysicalName, err))
+					s.block(fmt.Sprintf("%s: schema subject %q is not a valid subject: %v", r, o.PhysicalName, err))
 					continue
 				}
 				ex.Subjects[o.PhysicalName] = r
@@ -494,8 +496,7 @@ func build(root string) (*state, error) {
 		ex.Names[strings.ToLower(c.Name)] = r
 		ex.Names[strings.ToLower(c.ID)] = r
 	}
-	s.promoted = wanted.Promoted(s.wanted, ex)
-	s.problems = append(s.problems, s.promoted...)
+	s.block(wanted.Promoted(s.wanted, ex)...)
 	sort.Strings(s.problems)
 
 	for _, p := range cat.ScheduledPolicies() {
@@ -518,10 +519,10 @@ func writeReport(root string) error {
 	if err != nil {
 		return err
 	}
-	// A report built from what loaded would omit a held dataset, or list one as
-	// unheld and unmeasured: keep the last one.
-	if blockers := append(append([]string{}, s.loadErrs...), s.promoted...); len(blockers) > 0 {
-		return fmt.Errorf("data-register report: %d problems that would make it misstate the register; REPORT.md not written:\n  %s", len(blockers), strings.Join(blockers, "\n  "))
+	// A report built from inputs that did not load or validate would omit a held
+	// dataset, or list one as unheld and unmeasured: keep the last one.
+	if len(s.blockers) > 0 {
+		return fmt.Errorf("data-register report: %d problems that would make it misstate the register; REPORT.md not written:\n  %s", len(s.blockers), strings.Join(s.blockers, "\n  "))
 	}
 	if err := os.WriteFile(rpath, []byte(s.render()), 0o644); err != nil {
 		return err

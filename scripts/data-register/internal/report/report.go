@@ -623,7 +623,8 @@ func (r *rep) wanted(es []*wanted.Entry) {
 		return
 	}
 	r.w("Datasets we intend to acquire and do not hold, in the order of their priority: the rank from phase 1c and 1g, or the operator's override.\n")
-	r.w("Nothing is read for them: the collector has no source to measure, so the measurement columns say %q, and an entry whose dataset now exists fails `check` until it is promoted to a contract above.\n", NotCollected)
+	r.w("Nothing is read for them: the collector has no source to measure, so the measurement columns say %q.\n", NotCollected)
+	r.w("`check` fails an entry whose dataset now exists only where the entry lists names to watch (the Watched column); an entry that lists none is promoted to a contract by hand, and this report cannot tell whether its dataset has arrived.\n")
 	r.w("Every other column is what the entry says.\n\n")
 	sorted := append([]*wanted.Entry(nil), es...)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -632,15 +633,15 @@ func (r *rep) wanted(es []*wanted.Entry) {
 		}
 		return sorted[i].Name < sorted[j].Name
 	})
-	r.w("| Rank | Dataset | Status | Cost | Plan served | Backfillable | Owner | Rows | Size |\n")
-	r.w("|---:|---|---|---|---|---|---|---|---|\n")
+	r.w("| Rank | Dataset | Status | Cost | Plan served | Backfillable | Owner | Watched | Rows | Size |\n")
+	r.w("|---:|---|---|---|---|---|---|---|---|---|\n")
 	for _, e := range sorted {
 		plan, _ := e.Label("servesPlan")
 		cost, _ := e.Label("cost")
 		back := e.Field("backfillable", "answer")
-		r.w("| %s | [%s](#wanted-%s) | %s | %s | %s | %s | %s | %s | %s |\n",
+		r.w("| %s | [%s](#wanted-%s) | %s | %s | %s | %s | %s | %s | %s | %s |\n",
 			r.claimed(rankCell(e)), e.Name, strings.ToLower(e.Name), r.claimed(e.Status), r.claimed(contract.Text(cost)),
-			r.claimed(planOf(plan)), r.claimed(back), r.claimed(e.Field("owner", "collector")), NotCollected, NotCollected)
+			r.claimed(planOf(plan)), r.claimed(back), r.claimed(e.Field("owner", "collector")), r.claimed(watchedCell(e)), NotCollected, NotCollected)
 	}
 	r.w("\n")
 	for _, e := range sorted {
@@ -659,6 +660,14 @@ func (r *rep) wanted(es []*wanted.Entry) {
 		}
 		r.w("- measured: %s\n\n", NotCollected)
 	}
+}
+
+// watchedCell says whether check can see the dataset arrive.
+func watchedCell(e *wanted.Entry) string {
+	if n := e.Watched(); n > 0 {
+		return fmt.Sprintf("%d names", n)
+	}
+	return "by hand"
 }
 
 func rankCell(e *wanted.Entry) string {

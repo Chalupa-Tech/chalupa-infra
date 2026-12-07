@@ -144,6 +144,10 @@ func TestPromoted(t *testing.T) {
 	if p := Promoted(es, ex); len(p) != 1 || !strings.Contains(p[0], "events.nasdaq_trader.listing") || !strings.Contains(p[0], snap.Name) {
 		t.Fatalf("a subject matching a pattern: %v", p)
 	}
+	ex.Subjects = map[string]string{"events.>": "x"} // routing, not data
+	if p := Promoted(es, ex); len(p) != 0 {
+		t.Fatalf("a routing wildcard promoted an entry: %v", p)
+	}
 	ex.Subjects = map[string]string{"events.nasdaq_trader.snapshot.daily": "x"} // the shipped pattern ends in >, any depth
 	if p := Promoted(es, ex); len(p) != 1 {
 		t.Fatalf("a deeper subject under the shipped prefix: %v", p)
@@ -188,25 +192,28 @@ func TestLoadRejectsSourceDeclaration(t *testing.T) {
 	}
 }
 
-func TestSubjectsOverlap(t *testing.T) {
+func TestSubjectWithin(t *testing.T) {
 	for _, c := range []struct {
-		a, b string
-		want bool
+		collected, wanted string
+		want              bool
 	}{
-		{"events.nasdaq.*", "events.nasdaq.listing", true},
-		{"events.nasdaq.listing", "events.nasdaq.*", true}, // the collected side may be the wildcard
-		{"events.nasdaq.snapshot.>", "events.nasdaq.snapshot.daily", true},
-		{"events.nasdaq.snapshot.daily", "events.nasdaq.snapshot.>", true},
-		{"events.>", "events.finnhub.headline", true},
-		{"events.*.headline", "events.finnhub.*", true},
-		{"events.nasdaq.*", "events.nasdaq.listing.extra", false}, // * is one token
-		{"events.nasdaq.>", "events.nasdaq", false},               // > needs a token
-		{"events.nasdaq", "events.nasdaq.>", false},
+		{"events.nasdaq.listing", "events.nasdaq.*", true},
+		{"events.nasdaq.snapshot.daily", "events.nasdaq.>", true},
+		{"events.nasdaq.snapshot.>", "events.nasdaq.>", true}, // narrower than the family
+		{"events.nasdaq.>", "events.nasdaq.>", true},
+		{"events.nasdaq.*", "events.nasdaq.>", true},
+		{"events.nasdaq.listing", "events.nasdaq.listing", true},
+		{"events.nasdaq.*", "events.nasdaq.listing", false}, // broader than the wanted subject
+		{"events.>", "events.nasdaq.>", false},              // a routing wildcard
+		{"events.>", "events.nasdaq.listing", false},
+		{"events.nasdaq.>", "events.nasdaq.*", false},
+		{"events.nasdaq.listing.extra", "events.nasdaq.*", false}, // * is one token
+		{"events.nasdaq", "events.nasdaq.>", false},               // > needs a token
+		{"events.nasdaq.x", "events.nasdaq", false},
 		{"events.a", "events.b", false},
-		{"events.a.b", "events.a", false},
 	} {
-		if got := subjectsOverlap(c.a, c.b); got != c.want {
-			t.Errorf("subjectsOverlap(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		if got := subjectWithin(c.collected, c.wanted); got != c.want {
+			t.Errorf("subjectWithin(%q, %q) = %v, want %v", c.collected, c.wanted, got, c.want)
 		}
 	}
 }

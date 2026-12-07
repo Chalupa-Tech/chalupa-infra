@@ -106,6 +106,13 @@ func (e *Entry) AppearsAs() (streams, tables, subjects []string) {
 	return list("streams"), list("tables"), list("subjectsLike")
 }
 
+// Watched is how many names check compares the entry against; 0 means check
+// cannot see the dataset arrive and it is promoted by hand.
+func (e *Entry) Watched() int {
+	s, t, u := e.AppearsAs()
+	return len(s) + len(t) + len(u)
+}
+
 // Load reads one entry, rejecting any key outside the subset: a source
 // declaration (servers, schema, slaProperties) is a key it does not have.
 func Load(p string) (*Entry, error) {
@@ -409,7 +416,7 @@ func Promoted(es []*Entry, ex Existing) []string {
 		sort.Strings(names)
 		for _, pat := range subjects {
 			for _, n := range names {
-				if subjectsOverlap(pat, n) {
+				if subjectWithin(n, pat) {
 					hit("subject", n, ex.Subjects[n])
 				}
 			}
@@ -441,22 +448,25 @@ func Duplicates(es []*Entry) []string {
 	return out
 }
 
-// subjectsOverlap reports whether two NATS-style subjects, either of which
-// may hold wildcards, can match a common name: tokens split on dots, * is
-// exactly one token and > (last) is one or more. A collected contract's
-// schema may name a wildcard, and a wanted entry may name a concrete subject
-// that wildcard covers, so both sides are patterns.
-func subjectsOverlap(a, b string) bool {
-	x, y := strings.Split(a, "."), strings.Split(b, ".")
+// subjectWithin reports whether every subject the collected subject p can
+// match, p being a concrete subject or a narrower pattern, lies inside the
+// family w names: tokens split on dots, * is exactly one token and > (last)
+// one or more. A collected pattern broader than the wanted family is routing
+// (a stream that accepts events.> holds no listing data because of it), so it
+// is not evidence that the dataset arrived.
+func subjectWithin(p, w string) bool {
+	x, y := strings.Split(p, "."), strings.Split(w, ".")
 	for i := 0; ; i++ {
 		switch {
+		case i < len(y) && y[i] == ">":
+			return i < len(x) // > takes one or more tokens, whatever they are
 		case i == len(x) && i == len(y):
 			return true
-		case i == len(x) || i == len(y):
-			return false // one ended; > needs a token, so it cannot cover nothing
-		case x[i] == ">" || y[i] == ">":
-			return true
-		case x[i] == "*" || y[i] == "*" || x[i] == y[i]:
+		case i >= len(x) || i >= len(y):
+			return false
+		case x[i] == ">":
+			return false // p matches more than w's single token here
+		case y[i] == "*" || x[i] == y[i]:
 			continue
 		default:
 			return false
