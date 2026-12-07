@@ -121,8 +121,8 @@ None.
 
 Retention and compression the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs; intervals compared in seconds as PostgreSQL computes them.
 
-- public.candles: compression 30 days declared in `data-contracts/schema-catalog.json`, no live job
-- public.quotes: retention 30 days declared in `data-contracts/schema-catalog.json`, no live job
+- public.candles: compression compress_after 30 days declared in `data-contracts/schema-catalog.json`, no live job
+- public.quotes: retention drop_after 30 days declared in `data-contracts/schema-catalog.json`, no live job
 
 ## Datasets
 
