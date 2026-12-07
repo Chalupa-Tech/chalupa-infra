@@ -27,7 +27,7 @@ Every row marked caught or partly names a defect restored in `internal/collect/r
 `DATA_REGISTER_RESTORE=1 go test -run TestRestoredDefects ./internal/collect` restores each through `go test -overlay` and requires the cited test to fail; in session 369 all 51 did.
 Rows whose credit did not hold were corrected or given a test: e2#49 (the size cap), e4#63 (the generator, not the primitive's test), e4#73, e4#19 and e4#38.
 
-Totals: caught 32, fixed 4, open 57, partly 31, primitive 12.
+Totals: caught 48, fixed 4, open 45, partly 27, primitive 12.
 
 | Finding | Pattern | Title | State | Caught by, or why not |
 |---|---|---|---|---|
@@ -41,11 +41,11 @@ Totals: caught 32, fixed 4, open 57, partly 31, primitive 12.
 | e4#29 | P1 | Kubernetes list reads accept conflicting object identities | caught | `TestKubeIdentity` |
 | e4#30 | P1 | The NATS read lost its nonempty server identity check | caught | `TestNATSIdentity` |
 | e4#34 | P1 | NATS authority is assigned without verifying the account or server | caught | `TestNATSIdentity` |
-| e2#66 | P2 | A recreated PVC can inherit its predecessor's growth history | open | the history-sample check against `creationTimestamp` was not built |
-| e4#3 | P2 | The log workload inventory publishes names and activity from other tenants | partly | `TestBoundPV`; Codex review 345 #9: the log query is not filtered to the register's namespaces; declaring a name is not proof of scope |
+| e2#66 | P2 | A recreated PVC can inherit its predecessor's growth history | caught | `TestMetricAttribution` (session 369): growth reaches back only within the claim's own life (a sample older than the claim is its predecessor's) |
+| e4#3 | P2 | The log workload inventory publishes names and activity from other tenants | caught | `TestLogScope` (session 369): the log query asks only for the register's namespaces, an answer holding another is refused, and a workload is named only if declared and running in scope; `TestNamesN` |
 | e4#8 | P2 | Longhorn health can be attributed to the wrong bound volume | primitive | `TestBoundPV`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
 | e4#15 | P2 | CronJob ownership accepts incomplete and contradictory references | caught | `TestControlledBy` |
-| e4#39 | P2 | PVC growth can compare two different incarnations of a claim | open | the history-sample check against `creationTimestamp` was not built |
+| e4#39 | P2 | PVC growth can compare two different incarnations of a claim | caught | `TestMetricAttribution` (session 369): growth reaches back only within the claim's own life (a sample older than the claim is its predecessor's) |
 | e4#50 | P2 | CronJob run selection accepts incomplete or contradictory ownership | primitive | `TestControlledBy`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
 | e4#73 | P2 | PVC owners depend on list order and inferred Deployment names | caught | `TestClaimOwnerNeedsAgreement` (pods listed in either order with different owners); `TestControlledBy` (owners compared by uid); the Deployment is read from the ReplicaSet's own controller reference |
 | e2#32 | P3 | Node disk metrics resolve ambiguous matches by overwrite | caught | `TestKeyedByDerivedCollision` |
@@ -60,7 +60,7 @@ Totals: caught 32, fixed 4, open 57, partly 31, primitive 12.
 | e4#55 | P3 | etcd identity conflicts are incomplete and can be silent | caught | `TestKubeIdentity` (two objects with one name refuse the read); `TestGenerator` duplicate items on the etcd read |
 | e4#56 | P3 | Ambiguous inventory lookups silently choose the first row | primitive | `TestIndex`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
 | e4#57 | P3 | NATS consumer measurements survive a duplicate consumer identity | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored first-row-wins for duplicate consumers fails it |
-| e4#63 | P3 | Node disk measurements depend on address and sample order | caught | `TestGenerator` (a node with a second InternalIP); `source.NodeIP` takes exactly one InternalIP. `TestKeyedByDerivedCollision` covers only the primitive: it passes with the site restored |
+| e4#63 | P3 | Node disk measurements depend on address and sample order | caught | `TestGenerator` (a node with a second InternalIP); `TestMetricAttribution` (no maximum by address; an address two nodes report joins neither); `source.NodeIP` takes exactly one InternalIP. `TestKeyedByDerivedCollision` covers only the primitive: it passes with the site restored |
 | e4#67 | P3 | Node condition and image decoding publishes values after a conflict or shape error | caught | `TestCondition`; images are grouped by shared alias (`source.Group`), and restored first-name keys fail `TestGenerator` |
 | e2#45 | P4 | Missing backup phase can hide a newer successful backup | partly | an unrecognised phase is not read and blocks the last success; an absent phase is still read as not started, as CloudNativePG writes it |
 | e2#54 | P4 | CNPG can report a definite archiving failure from an unknown condition | primitive | `TestCondition`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
@@ -71,10 +71,10 @@ Totals: caught 32, fixed 4, open 57, partly 31, primitive 12.
 | e4#38 | P5 | Longhorn counts partial or stale engine modes as current health | partly | `TestLonghornHealthNeedsActiveEngineAndKnownModes`: two active engines, and an unknown mode, each make health not read; stale modes are not detected |
 | e4#49 | P5 | Conflicting Job conditions can report success | caught | `TestDecide` |
 | e2#24 | P6 | Follower state becomes measured cap and configuration facts | partly | `TestFlagsKeepTheirInputsState`, `TestProvisionalDoc`; Codex review 345 #12: Decide, Min and Latest keep only the chosen input's provenance |
-| e2#60 | P6 | The NATS rate query can use a follower or a different account | open | metric reads still take `max` across instances |
-| e4#24 | P6 | The database size query can switch instances between samples | open | metric reads still take `max` across instances |
+| e2#60 | P6 | The NATS rate query can use a follower or a different account | open | the NATS rate still takes a maximum by stream name without account or leader identity (next prompt) |
+| e4#24 | P6 | The database size query can switch instances between samples | caught | `TestMetricAttribution` (session 369): one evaluation time for every query, verified on each sample; the database size is the primary pod's own series, not a maximum |
 | e4#36 | P6 | Follower activity is published as a measured timestamp and pause state | caught | `TestProvisionalDoc` |
-| e4#43 | P6 | Database size can come from a different PostgreSQL cluster | open | metric reads still take `max` across instances |
+| e4#43 | P6 | Database size can come from a different PostgreSQL cluster | caught | `TestMetricAttribution` (session 369): one evaluation time for every query, verified on each sample; the database size is the primary pod's own series, not a maximum |
 | e2#25 | P7 | An incomplete JetStream replica roster can look fully current | partly | `TestCountOf`; Codex review 345 #5: an index with an unkeyable row still answers Found; rosters are not reconciled to the owner's expected members |
 | e2#28 | P7 | A partial multi-PVC read produces a measured subtotal | fixed | a claim not found adds a not-read part to the total (`pvc`); no finding-specific test |
 | e2#29 | P7 | Missing TimescaleDB job statistics turn into zero failures | fixed | a job without statistics has not-applicable failures (`has_stats`); no finding-specific test |
@@ -104,24 +104,24 @@ Totals: caught 32, fixed 4, open 57, partly 31, primitive 12.
 | e2#57 | P9 | The seven-day SQL count includes future rows | caught | `TestStaticCheck` rule query-one-bound, now on the rendered query: constant text and `source.Ident` pieces only, both bounds on the same column in either interval spelling; `TestStaticCheckFlagsBadCode` holds each bypass |
 | e2#70 | P9 | The SQL read layer does not enforce the advertised seven-day window or scan budget | partly | `TestKubectlIsBounded`: every call has a deadline and an output cap; Codex review 345 #13: stderr is not capped and no server-side scan budget exists |
 | e2#65 | P10 | Integer decoding loses precision before checking it | partly | `TestIntExact`; Codex review 345 #10: Num and OptNum convert through float64 before checking |
-| e2#78 | P10 | Alert coverage ignores subsequent YAML documents | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
-| e2#79 | P10 | Coverage manually reparses regular-expression matchers | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
+| e2#78 | P10 | Alert coverage ignores subsequent YAML documents | caught | `TestStreamsReadWhatIsDeployed` (session 369): every YAML document is read, and each must be a VMRule |
+| e2#79 | P10 | Coverage manually reparses regular-expression matchers | caught | `TestStreamsReadWhatIsDeployed` (session 369): a matcher's names come from the regex parse tree, so `(?:A\|B)` and factored alternations are listed; repeats and case folding are not |
 | e2#80 | P10 | Numeric values accept invalid counts and sizes as measured | partly | `TestReadingsAreWellFormed`; Codex review 345 #10: Num and OptNum convert through float64 before checking |
 | e2#82 | P10 | Guarded SQL reads still parse psql output framing by hand | partly | `TestQueryReadsAJSONStream`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
 | e2#83 | P10 | Raw remote duration and cron strings pass through pattern-based word sets | partly | `TestCanonicalWords`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
 | e2#84 | P10 | The SQL adapter still hand-parses psql output framing | partly | `TestQueryReadsAJSONStream`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
-| e2#85 | P10 | Catalog seconds lose precision before drift comparison | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
+| e2#85 | P10 | Catalog seconds lose precision before drift comparison | caught | `TestLoadCatalog`: seconds are kept as PostgreSQL computed them (the catalog query no longer casts to bigint) |
 | e2#88 | P10 | The quantity reader implements only a subset of the Kubernetes grammar | partly | `TestParseQuantity`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
-| e2#90 | P10 | CI rounds policy seconds that live collection keeps fractional | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
+| e2#90 | P10 | CI rounds policy seconds that live collection keeps fractional | partly | the CI catalog query now uses the live read's JSON type rule and unrounded seconds; no local test runs that SQL (the database test in CI diffs its output against the committed catalog) |
 | e2#92 | P10 | SQL output still uses hand-parsed line framing | partly | `TestQueryReadsAJSONStream`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
-| e2#93 | P10 | The catalog and formatter lose duration precision | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
+| e2#93 | P10 | The catalog and formatter lose duration precision | caught | `TestLoadCatalog` (fractional seconds kept); `TestDriftBySetting`: when the report rounds either duration, the exact seconds follow |
 | e4#20 | P10 | Regex-shaped cluster strings are persisted as fixed words | partly | `TestCanonicalWords`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
 | e4#32 | P10 | A character pattern can publish malformed cluster text as a schedule | partly | `TestCanonicalWords`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
-| e4#46 | P10 | Regex substitution changes the alert expressions being checked | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
+| e4#46 | P10 | Regex substitution changes the alert expressions being checked | caught | `TestStreamsReadWhatIsDeployed` (session 369): a Helm action inside an expression is refused, not replaced |
 | e4#54 | P10 | Pattern-backed word sets publish raw cluster text | partly | `TestCanonicalWords`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
-| e4#61 | P10 | Creation-age policies lose their defining setting in drift reports | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
+| e4#61 | P10 | Creation-age policies lose their defining setting in drift reports | caught | `TestDriftBySetting`, `TestLoadCatalog`: the catalog names the setting that defines each policy, and drift compares that setting; a job defined by the other one is drift |
 | e4#70 | P10 | Retention and schedule facts preserve raw cluster text through pattern-backed words | partly | `TestCanonicalWords`; Codex review 345 #11: the ported grammars cover a subset of the owners' and differ at the edges |
-| e4#71 | P10 | Ambiguous schema catalogs silently replace the policy baseline | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
+| e4#71 | P10 | Ambiguous schema catalogs silently replace the policy baseline | caught | `TestLoadCatalog`: one document with unique keys, seconds present (null when not an interval), one policy of a kind per table |
 | e2#73 | P11 | Sealing accepts valid values in incompatible fields and the report panics | open | P11 (seal by field) was not built: split after P10, as agreed |
 | e2#74 | P11 | An invalid list can be published as a known empty list | open | P11 (seal by field) was not built: split after P10, as agreed |
 | e4#16 | P11 | Offline validation accepts conflicting JSON and invalid field types | open | P11 (seal by field) was not built: split after P10, as agreed |
@@ -137,12 +137,12 @@ Totals: caught 32, fixed 4, open 57, partly 31, primitive 12.
 | e4#72 | P11 | Job procedure declarations ignore the schema when naming routines | open | P11 (seal by field) was not built: split after P10, as agreed |
 | e4#75 | P11 | Declared mixed-case SQL identifiers are still withheld | open | P11 (seal by field) was not built: split after P10, as agreed |
 | e2#67 | P12 | An unrelated withheld stream can hide a vanished stream | open | report and check scope wording was not built |
-| e4#7 | P12 | Excluded tenant workloads reach both committed artifacts | partly | declared names (`data-contracts/names.json`, `TestLoadNames`, `TestNamesN`): an undeclared workload is counted, not named; Codex review 345 #9: the log query is not filtered to the register's namespaces; declaring a name is not proof of scope |
-| e4#11 | P12 | VictoriaLogs publishes workloads outside the register’s tenant scope | partly | declared names: an undeclared workload is counted, not named; Codex review 345 #9: the log query is not filtered to the register's namespaces; declaring a name is not proof of scope |
-| e4#22 | P12 | The log workload breakdown crosses the register's namespace boundary | partly | declared names: an undeclared workload is counted, not named; Codex review 345 #9: the log query is not filtered to the register's namespaces; declaring a name is not proof of scope |
+| e4#7 | P12 | Excluded tenant workloads reach both committed artifacts | caught | `TestLogScope` (session 369): the log query asks only for the register's namespaces, an answer holding another is refused, and a workload is named only if declared and running in scope; `TestNamesN` |
+| e4#11 | P12 | VictoriaLogs publishes workloads outside the register’s tenant scope | caught | `TestLogScope` (session 369): the log query asks only for the register's namespaces, an answer holding another is refused, and a workload is named only if declared and running in scope; `TestNamesN` |
+| e4#22 | P12 | The log workload breakdown crosses the register's namespace boundary | caught | `TestLogScope` (session 369): the log query asks only for the register's namespaces, an answer holding another is refused, and a workload is named only if declared and running in scope; `TestNamesN` |
 | e4#77 | P12 | The volume table describes a scoped inventory as cluster-wide | open | report and check scope wording was not built |
 | e6#1 | P12 | Inventory exclusions can leave undeclared live objects invisible to check | open | report and check scope wording was not built |
-| e6#3 | P12 | The log workload inventory publishes names and activity from other tenants | partly | declared names: an undeclared workload is counted, not named; Codex review 345 #9: the log query is not filtered to the register's namespaces; declaring a name is not proof of scope |
+| e6#3 | P12 | The log workload inventory publishes names and activity from other tenants | caught | `TestLogScope` (session 369): the log query asks only for the register's namespaces, an answer holding another is refused, and a workload is named only if declared and running in scope; `TestNamesN` |
 | e2#35 | P13 | A linear capacity projection is recorded as measured | open | P13 (claims and the report) was not built: split after P10, as agreed |
 | e2#42 | P13 | Changed EVENTS filters disappear from the contradiction list | open | P13 (claims and the report) was not built: split after P10, as agreed |
 | e2#43 | P13 | Claim validation accepts assertions that cannot be evaluated | open | P13 (claims and the report) was not built: split after P10, as agreed |
