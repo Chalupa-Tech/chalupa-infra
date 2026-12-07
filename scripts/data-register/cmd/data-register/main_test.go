@@ -249,3 +249,47 @@ func TestWithheldRelationIsUncovered(t *testing.T) {
 		t.Fatalf("uncovered:\n%s", got)
 	}
 }
+
+// A contract written ahead of its dataset (status proposed) needs no
+// measured.json entry; once active it does, and the check says so.
+func TestProposedContractNeedsNoMeasuredEntry(t *testing.T) {
+	m := &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}}
+	c := strings.Replace(tableContract, "KIND", "table", 1)
+	for status, want := range map[string]bool{"proposed": false, "active": true} {
+		s, err := build(root(t, m, map[string]string{"timescaledb/x.yaml": strings.Replace(c, "status: active", "status: "+status, 1)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(strings.Join(s.problems, "\n"), "has no entry in measured.json")
+		if got != want {
+			t.Errorf("status %s: missing-entry problem %v, want %v\n%v", status, got, want, s.problems)
+		}
+	}
+}
+
+// A proposed contract whose table a collection has since found is overdue.
+func TestProposedContractOverdueOnceLive(t *testing.T) {
+	c := strings.Replace(strings.Replace(tableContract, "KIND", "table", 1), "status: active", "status: proposed", 1)
+	for name, rels := range map[string][]snapshot.Relation{"absent": nil, "live": {relation("public.x", "table")}} {
+		s, err := build(root(t, &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}, Relations: rels}, map[string]string{"timescaledb/x.yaml": c}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(strings.Join(s.problems, "\n"), "proposed, but relation public.x now live")
+		if got != (name == "live") {
+			t.Errorf("%s: overdue flagged %v\n%v", name, got, s.problems)
+		}
+	}
+}
+
+// Only a kind the live inventory can see may be proposed.
+func TestProposedNeedsAKindThatCanBeSeenLive(t *testing.T) {
+	c := strings.Replace(strings.Replace(tableContract, "KIND", "prometheus-metric", 1), "status: active", "status: proposed", 1)
+	s, err := build(root(t, &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}}, map[string]string{"timescaledb/x.yaml": c}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(s.problems, "\n"), "has no live check to end it") {
+		t.Fatalf("problems %v", s.problems)
+	}
+}

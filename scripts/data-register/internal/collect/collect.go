@@ -184,6 +184,10 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	c.readDatabase()
 
 	for _, k := range c.Contracts {
+		if k.Proposed() {
+			c.logf("dataset %s: proposed, not measured", k.ID)
+			continue
+		}
 		ms := k.Measure()
 		c.logf("dataset %s (%s)", k.ID, ms.Kind)
 		d := snapshot.NewDataset(ms.Selector())
@@ -279,6 +283,9 @@ func (c *Collector) dbPod() (dbIdentity, error) {
 func (c *Collector) missingContracted() []string {
 	var out []string
 	for _, k := range c.Contracts {
+		if k.Proposed() {
+			continue
+		}
 		m := k.Measure()
 		switch {
 		case m.Kind == "nats-stream":

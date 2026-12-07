@@ -20,6 +20,10 @@ feed:
 
 vault:
   secretPath: "secret/data/schwab-ddowell/finnhub"
+  # The FINRA API Public credential, properties client_id and client_secret
+  # (written by the operator in data-estate phase 1i). Read by the namespace's
+  # default ServiceAccount through app-schwab-ddowell-policy, so no OpenBao change.
+  finraSecretPath: "secret/data/schwab-ddowell/finra/public-credential"
 
 # v0.1.1 decodes the 22 MB Kalshi series list as it arrives; v0.1.0 held it whole
 # and was OOMKilled at 128Mi on 2026-12-02. Measured over the first six minutes of

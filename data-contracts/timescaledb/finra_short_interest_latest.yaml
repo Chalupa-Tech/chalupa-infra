@@ -1,0 +1,53 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.finra_short_interest_latest
+name: finra_short_interest_latest
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: The newest version of each (settlement_date, symbol) of finra_short_interest.
+  usage: A convenience view for readers who want the present picture; a point-in-time reader queries the table with received_at <= t instead.
+  limitations: Two rows of one symbol and date that arrive in one pull share received_at, and the view then takes the smaller row_hash, which is stable but arbitrary. It sorts the whole table, so it is only as fast as the table.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: finra_short_interest_latest
+    physicalName: public.finra_short_interest_latest
+    physicalType: view # same columns as finra_short_interest
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows finra_short_interest }
+customProperties:
+  - property: replaceability
+    value: derived # from finra_short_interest (migrations/013_finra_short_interest.sql)
+  - property: producer
+    value: none # a view over finra_short_interest
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value: none
+  - property: clock
+    value: { event: "settlement_date, inherited", receipt: "received_at, inherited" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows finra_short_interest" }]
+  - property: quality
+    value: { completeness: unknown, timeliness: none, uniqueness: "one row per (settlement_date, symbol) by construction", validity: none }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention (the definition travels with the database)"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.finra_short_interest_latest }

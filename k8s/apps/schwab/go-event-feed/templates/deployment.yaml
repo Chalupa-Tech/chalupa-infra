@@ -46,6 +46,19 @@ spec:
                 secretKeyRef:
                   name: go-event-feed-finnhub
                   key: FINNHUB_API_KEY
+            # With both set, POLLERS=all (the default here) also runs finra_short_interest.
+            - name: FINRA_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: go-event-feed-finra
+                  key: FINRA_CLIENT_ID
+                  optional: true # absent, the FINRA poller stays off and the others run
+            - name: FINRA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: go-event-feed-finra
+                  key: FINRA_CLIENT_SECRET
+                  optional: true
           ports:
             - containerPort: {{ .Values.metrics.port }}
               name: metrics

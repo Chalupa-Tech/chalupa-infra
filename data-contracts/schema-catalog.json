@@ -135,6 +135,14 @@
       "name": "public.events_current"
     },
     {
+      "kind": "table",
+      "name": "public.finra_short_interest"
+    },
+    {
+      "kind": "view",
+      "name": "public.finra_short_interest_latest"
+    },
+    {
       "kind": "hypertable",
       "name": "public.movers"
     },
