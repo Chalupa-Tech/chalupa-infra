@@ -5,6 +5,7 @@
       "policy": "compression",
       "scheduled": true,
       "seconds": 2592000,
+      "setting": "compress_after",
       "table": "public.candles"
     },
     {
@@ -12,6 +13,7 @@
       "policy": "compression",
       "scheduled": true,
       "seconds": 604800,
+      "setting": "compress_after",
       "table": "public.events"
     },
     {
@@ -19,6 +21,7 @@
       "policy": "retention",
       "scheduled": true,
       "seconds": 7776000,
+      "setting": "drop_after",
       "table": "public.movers"
     },
     {
@@ -26,6 +29,7 @@
       "policy": "compression",
       "scheduled": true,
       "seconds": 604800,
+      "setting": "compress_after",
       "table": "public.option_snapshots"
     },
     {
@@ -33,6 +37,7 @@
       "policy": "retention",
       "scheduled": true,
       "seconds": 31557600,
+      "setting": "drop_after",
       "table": "public.orders"
     },
     {
@@ -40,6 +45,7 @@
       "policy": "compression",
       "scheduled": true,
       "seconds": 604800,
+      "setting": "compress_after",
       "table": "public.position_snapshots"
     },
     {
@@ -47,6 +53,7 @@
       "policy": "compression",
       "scheduled": true,
       "seconds": 604800,
+      "setting": "compress_after",
       "table": "public.quotes"
     },
     {
@@ -54,6 +61,7 @@
       "policy": "retention",
       "scheduled": true,
       "seconds": 2592000,
+      "setting": "drop_after",
       "table": "public.quotes"
     },
     {
@@ -61,6 +69,7 @@
       "policy": "retention",
       "scheduled": true,
       "seconds": 63115200,
+      "setting": "drop_after",
       "table": "public.transactions"
     }
   ],

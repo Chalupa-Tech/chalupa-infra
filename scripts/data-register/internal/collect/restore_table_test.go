@@ -27,6 +27,7 @@ const (
 	pValue   = "internal/value"
 	pCollect = "internal/collect"
 	pInv     = "internal/inventory"
+	pReport  = "internal/report"
 )
 
 func one(file, old, new string) []srcEdit { return []srcEdit{{file, old, new}} }
@@ -144,6 +145,28 @@ var restoredDefects = []cited{
 		edits: one("internal/source/decoders.go", "\tif len(fam) == 0 {\n", "\tif false {\n")}},
 	{[]string{"1h:absent-na"}, "an unkeyable vector read as no series", restoration{pkg: pCollect, run: "^TestFaultInjection$",
 		edits: one("internal/source/decoders.go", "\t\t\tv.bad(Shape)\n\t\t\treturn nil\n", "\t\t\tv.bad(Shape)\n\t\t\treturn map[string]float64{}\n")}},
+	// ---- P10 inventory side (session 369)
+	{[]string{"e2#78"}, "only a rule file's first YAML document read", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "\t\tfor i := 0; ; i++ {\n", "\t\tfor i := 0; i < 1; i++ {\n")}},
+	{[]string{"e4#46"}, "a Helm action in an expression replaced, not refused", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "\t\t\t\t\tif strings.Contains(r.Expr, helmAction) {\n", "\t\t\t\t\tif false {\n")}},
+	{[]string{"e2#79"}, "a matcher split by hand on |", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "\tnames, ok := finite(t.Simplify())\n", "\tnames, ok := strings.Split(strings.TrimSuffix(strings.TrimPrefix(re, \"(\"), \")\"), \"|\"), t != nil\n")}},
+	{[]string{"e2#85", "e2#93"}, "catalog seconds rounded", restoration{pkg: pInv, run: "^TestLoadCatalog$",
+		edits: one("internal/inventory/inventory.go", "\treturn &f, nil\n", "\tf = math.Round(f)\n\treturn &f, nil\n")}},
+	{[]string{"e2#93"}, "a drift line that rounds both durations alike", restoration{pkg: pReport, run: "^TestDriftBySetting$",
+		edits: one("internal/report/report.go", "\tif g == value.Format(want) || value.Rounds(got.F()) || value.Rounds(want.F()) {\n", "\tif g == value.Format(want) {\n")}},
+	{[]string{"e4#61"}, "drift compared by a fixed data-age key", restoration{pkg: pReport, run: "^TestDriftBySetting$",
+		edits: one("internal/report/report.go", "\t\tkey := d.Setting\n", "\t\tkey := map[string]string{\"retention\": \"drop_after\", \"compression\": \"compress_after\"}[d.Policy]\n")}},
+	{[]string{"e4#61"}, "a catalog policy without its setting", restoration{pkg: pInv, run: "^TestLoadCatalog$",
+		edits: one("internal/inventory/inventory.go", "\t\tif !slices.Contains(settings[p.Policy], p.Setting) {\n", "\t\tif false {\n")}},
+	{[]string{"e4#71"}, "repeated keys and a trailing document accepted", restoration{pkg: pInv, run: "^TestLoadCatalog$",
+		edits: one("internal/inventory/inventory.go", "\tif err := oneDocument(b); err != nil {\n", "\tif err := oneDocument(b); false && err != nil {\n")}},
+	{[]string{"e4#71"}, "a missing seconds field read as null", restoration{pkg: pInv, run: "^TestLoadCatalog$",
+		edits: []srcEdit{{"internal/inventory/inventory.go", "\t\tif len(p.Seconds) == 0 {\n", "\t\tif false {\n"},
+			{"internal/inventory/inventory.go", "\tif string(p.Seconds) == \"null\" {\n", "\tif string(p.Seconds) == \"null\" || len(p.Seconds) == 0 {\n"}}}},
+	{[]string{"e4#71"}, "two policies of one kind on one table accepted", restoration{pkg: pInv, run: "^TestLoadCatalog$",
+		edits: one("internal/inventory/inventory.go", "\t\tif pols[k] {\n", "\t\tif false {\n")}},
 }
 
 func TestRestoredDefects(t *testing.T) {

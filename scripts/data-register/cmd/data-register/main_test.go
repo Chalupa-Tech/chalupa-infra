@@ -78,7 +78,7 @@ func TestMeasuredProblemsListsErrorsAndWarnings(t *testing.T) {
 	}
 }
 
-const rulesFile = "spec:\n  groups:\n    - name: g\n      rules:\n        - alert: A\n          expr: x{stream_name=\"A\"} > 0\n"
+const rulesFile = "kind: VMRule\nspec:\n  groups:\n    - name: g\n      rules:\n        - alert: A\n          expr: x{stream_name=\"A\"} > 0\n"
 
 func root(t *testing.T, m *snapshot.Snapshot, contracts map[string]string) string {
 	t.Helper()
