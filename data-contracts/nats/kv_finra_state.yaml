@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: The key-value bucket FINRA_STATE (JetStream stream KV_FINRA_STATE) in which go-event-feed records each FINRA settlement date it has published whole, so a restart does not pull the history again.
   usage: Read and written only by go-event-feed (key date.<YYYY-MM-DD>, value the rows read, FINRA's record-total and the completion time).
-  limitations: Losing the bucket makes go-event-feed pull every date again; the store's ON CONFLICT DO NOTHING absorbs the repeat, at the cost of publishing about 4 million rows once more. History 1, file storage, no age limit.
+  limitations: After a restore of the TimescaleDB database from backup, delete the bucket (nats kv del FINRA_STATE) so go-event-feed pulls every date again, or rows written after the restore point stay missing. Losing the bucket makes go-event-feed pull every date again; the store's ON CONFLICT DO NOTHING absorbs the repeat, at the cost of publishing about 4 million rows once more. History 1, file storage, no age limit.
 servers:
   - server: nats
     type: custom
@@ -16,9 +16,9 @@ servers:
     port: 4222
     stream: KV_FINRA_STATE
 schema:
-  - name: $KV.FINRA_STATE.date.<settlement date>
-    physicalName: $KV.FINRA_STATE.>
-    physicalType: subject
+  - name: date.<settlement date>
+    physicalName: date.*
+    physicalType: subject # a key of the bucket; its subject on the stream is $KV.FINRA_STATE.<key>
     description: One key per settlement date published whole; written by go-event-feed (internal/publisher/finra.go).
 slaProperties:
   - { property: retention, value: unlimited, description: no max_age; the bucket is small (about 214 keys) }

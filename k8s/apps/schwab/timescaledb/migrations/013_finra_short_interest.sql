@@ -2,7 +2,10 @@
 -- stream; go-event-feed pulls it from FINRA's otcMarket group, dataset consolidatedShortInterest.
 --
 -- A separate table, with no value copied into any other table, so that a purge under FINRA's general
--- terms (clause 10.5) is one statement: DELETE FROM finra_short_interest (or DROP TABLE).
+-- terms (clause 10.5) is one statement: DELETE FROM finra_short_interest. Stop the poller first (remove
+-- the FINRA credential from go-event-feed, or POLLERS), let market-store-finra drain the FINRA stream,
+-- and delete the FINRA_STATE bucket so nothing is treated as already stored. DROP TABLE needs CASCADE
+-- for the view.
 -- About 22,000 rows a settlement date, 24 dates a year, so roughly half a million rows a year: a plain
 -- table, no hypertable. No retention policy: FINRA's window is rolling and the history cannot be re-fetched.
 --
@@ -12,6 +15,9 @@
 -- received_at is when go-event-feed first got that version, not FINRA's publication date: a row first
 -- pulled long after its settlement date is dated late. A backtest asks for rows with received_at <= t
 -- and takes the newest per (settlement_date, symbol).
+-- Known limit: a row that goes A, then B, then back to A keeps A's first received_at (the key is the
+-- values' hash), so the newest-received_at rule shows B as the latest version. FINRA is not known to
+-- revert a row; if it does, the key needs a sequence in it.
 CREATE TABLE IF NOT EXISTS public.finra_short_interest (
   settlement_date        date        NOT NULL,
   symbol                 text        NOT NULL,   -- FINRA's symbolCode

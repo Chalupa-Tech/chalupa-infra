@@ -475,7 +475,6 @@ spec:
             or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_MARKET",consumer_name="market-store-account",is_consumer_leader="true"}[10m])
             or absent_over_time(nats_consumer_num_waiting{stream_name="SCHWAB_MARKET",consumer_name="market-store-options",is_consumer_leader="true"}[10m])
             or absent_over_time(nats_consumer_num_waiting{stream_name="EVENTS",consumer_name="market-store-events",is_consumer_leader="true"}[10m])
-            or absent_over_time(nats_consumer_num_waiting{stream_name="FINRA",consumer_name="market-store-finra",is_consumer_leader="true"}[10m])
           for: 5m
           labels:
             severity: warning

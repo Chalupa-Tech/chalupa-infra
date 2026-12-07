@@ -49,7 +49,7 @@ customProperties:
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
-      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-finra (alert-rules.yaml)"
+      - "NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-finra (alert-rules.yaml); NatsConsumerBacklog fires during the first run's backfill if the publisher outpaces the consumer"
   - property: sensitivity
     value: public market data
   - property: measure

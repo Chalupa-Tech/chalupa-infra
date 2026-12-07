@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: FINRA's twice-monthly consolidated short interest per symbol (otcMarket group, dataset consolidatedShortInterest), every version of every row kept so a backtest can ask what was known at a time.
   usage: Written by go-market-store from the FINRA stream. No reader yet; meant as point-in-time research input (a short-interest feature), taking rows with received_at <= t and the newest per (settlement_date, symbol), which the view finra_short_interest_latest gives for the present.
-  limitations: received_at is when go-event-feed first got that version, not FINRA's publication date, so a settlement date first pulled long after it was published is dated late; the first run (2026-12) stamps all of FINRA's history with one run's times. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply; the operator treats the stack's use as non-commercial for now (data-estate brief 1f, section 9). The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_interest. Whether symbolCode is unique within a date was not checked; the key allows two rows of one symbol and date when their values differ.
+  limitations: received_at is when go-event-feed first got that version, not FINRA's publication date, so a settlement date first pulled long after it was published is dated late; the first run (2026-12) stamps all of FINRA's history with one run's times. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply; the operator treats the stack's use as non-commercial for now (data-estate brief 1f, section 9). A row that reverts to values it held before keeps the earlier received_at (the key is the values' hash), so finra_short_interest_latest would show the intermediate version; FINRA is not known to revert a row. After a restore of this database from backup, delete the FINRA_STATE bucket so go-event-feed pulls every date again. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_interest. Whether symbolCode is unique within a date was not checked; the key allows two rows of one symbol and date when their values differ.
 servers:
   - server: timescaledb
     type: postgresql
@@ -60,7 +60,7 @@ customProperties:
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side"
-      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-finra (alert-rules.yaml)"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-finra (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # licensed by FINRA's terms, non-commercial use
   - property: measure

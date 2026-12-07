@@ -52,11 +52,13 @@ spec:
                 secretKeyRef:
                   name: go-event-feed-finra
                   key: FINRA_CLIENT_ID
+                  optional: true # absent, the FINRA poller stays off and the others run
             - name: FINRA_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: go-event-feed-finra
                   key: FINRA_CLIENT_SECRET
+                  optional: true
           ports:
             - containerPort: {{ .Values.metrics.port }}
               name: metrics
