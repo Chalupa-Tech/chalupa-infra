@@ -14,10 +14,20 @@ States:
 The Codex review of this session (evidence entry 2) showed that several rows first marked caught were not: their tests pass with the defect restored, or exercise only the primitive.
 Those rows now say so and name the review finding.
 
-The static check (`internal/collect/lint_test.go`) reported 161 findings on phase 1b's collector (7 raw-read and 6 other rule kinds) and reports none on the migrated one beyond two allowlisted reads.
-The generator (`internal/collect/generator_test.go`) runs 219 well-formed wrong answers against the fake cluster; none fails its oracle.
+The static check (`internal/collect/lint_test.go`) reported 161 findings on phase 1b's collector.
+Session 369 moved it to the package boundary: `source` exports no raw accessor, so a raw read does not compile, and `TestSourceExportsNoRawRead` refuses any export that hands out a bare Go value unless its reason is listed.
+The remaining rules resolve calls through type information and are held by `testdata/lintbad`, code written to each bypass of Codex review 345 #14 (`TestStaticCheckFlagsBadCode`).
+It reports two allowlisted exact matches (an API kind and a CSI driver name).
 
-Totals: caught 23, fixed 4, open 57, partly 40, primitive 12.
+The generator (`internal/collect/generator_test.go`) runs 332 well-formed wrong answers against the fake cluster.
+Each has a committed expectation (`testdata/generator.json`): the run stops, or exactly the named values change, to not read or to a conflict, and nothing else changes.
+`TestBrokenCollectors` requires it to fail on two deliberately broken collectors.
+
+Every row marked caught or partly names a defect restored in `internal/collect/restore_table_test.go`.
+`DATA_REGISTER_RESTORE=1 go test -run TestRestoredDefects ./internal/collect` restores each through `go test -overlay` and requires the cited test to fail; in session 369 all 51 did.
+Rows whose credit did not hold were corrected or given a test: e2#49 (the size cap), e4#63 (the generator, not the primitive's test), e4#73, e4#19 and e4#38.
+
+Totals: caught 32, fixed 4, open 57, partly 31, primitive 12.
 
 | Finding | Pattern | Title | State | Caught by, or why not |
 |---|---|---|---|---|
@@ -37,28 +47,28 @@ Totals: caught 23, fixed 4, open 57, partly 40, primitive 12.
 | e4#15 | P2 | CronJob ownership accepts incomplete and contradictory references | caught | `TestControlledBy` |
 | e4#39 | P2 | PVC growth can compare two different incarnations of a claim | open | the history-sample check against `creationTimestamp` was not built |
 | e4#50 | P2 | CronJob run selection accepts incomplete or contradictory ownership | primitive | `TestControlledBy`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
-| e4#73 | P2 | PVC owners depend on list order and inferred Deployment names | partly | `TestControlledBy`; Codex review 345 #7: owners are compared by kind and name, images by their first alias |
+| e4#73 | P2 | PVC owners depend on list order and inferred Deployment names | caught | `TestClaimOwnerNeedsAgreement` (pods listed in either order with different owners); `TestControlledBy` (owners compared by uid); the Deployment is read from the ReplicaSet's own controller reference |
 | e2#32 | P3 | Node disk metrics resolve ambiguous matches by overwrite | caught | `TestKeyedByDerivedCollision` |
 | e2#40 | P3 | Duplicate Prometheus series inflate disk and ingest readings | caught | `TestExpositionDuplicates` |
 | e2#41 | P3 | A flag label can be accepted from an ambiguous exposition | caught | `TestExpositionDuplicates` |
 | e2#64 | P3 | Node filesystem readings can be selected by map iteration order | caught | `TestKeyedByDerivedCollision` |
-| e4#17 | P3 | Consumer authority can ignore a conflicting duplicate and publish stale state | partly | `TestGenerator`: duplicate and disagreeing duplicate consumer entries (consumers indexed exactly once, `source.Leader`); Codex review 345 #15: the generator still passes with this defect restored (its oracle excuses an unchanged or unrelated-unread answer) |
+| e4#17 | P3 | Consumer authority can ignore a conflicting duplicate and publish stale state | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored first-row-wins for duplicate consumers fails it (the `jsz nats-0` duplicate consumer) |
 | e4#23 | P3 | Duplicate SQL keys silently change continuous-aggregate attribution | primitive | `TestIndex`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
-| e4#35 | P3 | Duplicate consumers bypass the competing-leader check | partly | `TestGenerator`: duplicate consumer entries reach the competing-leader check through `source.Leader`; Codex review 345 #15: the generator still passes with this defect restored (its oracle excuses an unchanged or unrelated-unread answer) |
+| e4#35 | P3 | Duplicate consumers bypass the competing-leader check | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored, a consumer listed twice on another copy that is not a conflict fails it |
 | e4#41 | P3 | VictoriaTraces exposition accepts duplicate series and ambiguous flags | caught | `TestExpositionDuplicates` |
 | e4#45 | P3 | Node filesystem metrics collapse distinct endpoints | caught | `TestKeyedByDerivedCollision` |
 | e4#55 | P3 | etcd identity conflicts are incomplete and can be silent | caught | `TestKubeIdentity` (two objects with one name refuse the read); `TestGenerator` duplicate items on the etcd read |
 | e4#56 | P3 | Ambiguous inventory lookups silently choose the first row | primitive | `TestIndex`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
-| e4#57 | P3 | NATS consumer measurements survive a duplicate consumer identity | partly | `TestGenerator`: a consumer listed twice gives conflict values; Codex review 345 #15: the generator still passes with this defect restored (its oracle excuses an unchanged or unrelated-unread answer) |
-| e4#63 | P3 | Node disk measurements depend on address and sample order | caught | `TestKeyedByDerivedCollision`; `source.NodeIP` takes exactly one InternalIP |
-| e4#67 | P3 | Node condition and image decoding publishes values after a conflict or shape error | partly | `TestCondition`; Codex review 345 #7: owners are compared by kind and name, images by their first alias |
+| e4#57 | P3 | NATS consumer measurements survive a duplicate consumer identity | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored first-row-wins for duplicate consumers fails it |
+| e4#63 | P3 | Node disk measurements depend on address and sample order | caught | `TestGenerator` (a node with a second InternalIP); `source.NodeIP` takes exactly one InternalIP. `TestKeyedByDerivedCollision` covers only the primitive: it passes with the site restored |
+| e4#67 | P3 | Node condition and image decoding publishes values after a conflict or shape error | caught | `TestCondition`; images are grouped by shared alias (`source.Group`), and restored first-name keys fail `TestGenerator` |
 | e2#45 | P4 | Missing backup phase can hide a newer successful backup | partly | an unrecognised phase is not read and blocks the last success; an absent phase is still read as not started, as CloudNativePG writes it |
 | e2#54 | P4 | CNPG can report a definite archiving failure from an unknown condition | primitive | `TestCondition`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
 | e2#63 | P4 | Policy settings conflate invalid intervals with inapplicable values | open | invalid intervals still read as not applicable |
-| e4#19 | P4 | Inconsistent snapshot identities and locations inflate recovery inventory | partly | `TestKubeIdentity`; locations are words of a closed set (`Doc.Scheme`); `TestGenerator` duplicate items; Codex review 345 #8: missing keys, zero-time sentinels, location identity and backup incarnation are not checked |
+| e4#19 | P4 | Inconsistent snapshot identities and locations inflate recovery inventory | partly | `TestKubeIdentity`; `TestEtcdUnknownLocation` (a location of an unknown scheme counts as none); `TestGenerator` duplicate items; Codex review 345 #8: missing keys, zero-time sentinels and backup incarnation are not checked |
 | e2#26 | P5 | Unread backup phases leave last success looking definitive | caught | `TestGenerator`: an unrecognised Backup phase makes the last success not read |
 | e4#14 | P5 | Contradictory Job status still records a successful backup run | caught | `TestDecide` |
-| e4#38 | P5 | Longhorn counts partial or stale engine modes as current health | partly | one active engine per volume (exactly-one index) and closed mode words (`Doc.EnumMap`); stale modes are not detected |
+| e4#38 | P5 | Longhorn counts partial or stale engine modes as current health | partly | `TestLonghornHealthNeedsActiveEngineAndKnownModes`: two active engines, and an unknown mode, each make health not read; stale modes are not detected |
 | e4#49 | P5 | Conflicting Job conditions can report success | caught | `TestDecide` |
 | e2#24 | P6 | Follower state becomes measured cap and configuration facts | partly | `TestFlagsKeepTheirInputsState`, `TestProvisionalDoc`; Codex review 345 #12: Decide, Min and Latest keep only the chosen input's provenance |
 | e2#60 | P6 | The NATS rate query can use a follower or a different account | open | metric reads still take `max` across instances |
@@ -69,12 +79,12 @@ Totals: caught 23, fixed 4, open 57, partly 40, primitive 12.
 | e2#28 | P7 | A partial multi-PVC read produces a measured subtotal | fixed | a claim not found adds a not-read part to the total (`pvc`); no finding-specific test |
 | e2#29 | P7 | Missing TimescaleDB job statistics turn into zero failures | fixed | a job without statistics has not-applicable failures (`has_stats`); no finding-specific test |
 | e2#30 | P7 | Incomplete SQL range results produce measured row rates | primitive | `Doc.One` on the time-range result (no finding-specific test) |
-| e2#33 | P7 | VictoriaMetrics status failure can leave a measured series count | partly | `TestGenerator`: an unrecognised status word on the tsdb read (`Doc.Enum`, `value.Is`); Codex review 345 #15: the generator still passes with this defect restored (its oracle excuses an unchanged or unrelated-unread answer) |
+| e2#33 | P7 | VictoriaMetrics status failure can leave a measured series count | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored, the VictoriaMetrics status gate off fails it (`vm-tsdb` unknown words) |
 | e2#37 | P7 | PromQL partial responses become measured values | caught | `TestVectorPartialAnswer` |
 | e2#47 | P7 | PVC totals omit missing claims and duplicate lookups select the first row | fixed | as e2#28; duplicate lookups are exactly-one (`Snapshot.Volume`) |
 | e2#51 | P7 | Missing JetStream fields become empty subjects and filters | open | an absent subjects list still reads as empty |
 | e2#52 | P7 | A missing PVC disappears from the aggregate | fixed | as e2#28 |
-| e2#55 | P7 | VictoriaMetrics series counts survive a missing success status | partly | `TestGenerator`: an unrecognised status word on the tsdb read (`Doc.Enum`, `value.Is`); Codex review 345 #15: the generator still passes with this defect restored (its oracle excuses an unchanged or unrelated-unread answer) |
+| e2#55 | P7 | VictoriaMetrics series counts survive a missing success status | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored, the VictoriaMetrics status gate off fails it (`vm-tsdb` unknown words) |
 | e2#58 | P7 | An unread oldest timestamp still yields a known row rate | partly | `TestUnreadOldestGivesNoRate`; Codex review 345 #8: missing keys, zero-time sentinels, location identity and backup incarnation are not checked |
 | e2#59 | P7 | A short JetStream replica list masks degraded replication | partly | `TestShortReplicaListIsNotATotal`; Codex review 345 #5: an index with an unkeyable row still answers Found; rosters are not reconciled to the owner's expected members |
 | e4#18 | P7 | A truncated replica list can report every NATS replica current | partly | `TestCountOf`; Codex review 345 #5: an index with an unkeyable row still answers Found; rosters are not reconciled to the owner's expected members |
@@ -82,7 +92,7 @@ Totals: caught 23, fixed 4, open 57, partly 40, primitive 12.
 | e4#37 | P7 | Partial NATS peer data produces measured replica totals | partly | `TestShortReplicaListIsNotATotal`; Codex review 345 #5: an index with an unkeyable row still answers Found; rosters are not reconciled to the owner's expected members |
 | e4#40 | P7 | Malformed optional paths become definite absence | caught | `TestOptionalWrongShapeIsNotAbsent` |
 | e4#44 | P7 | Partitioned tables look empty and trigger the small-table scan | open | a partitioned parent can still trigger the small-table count |
-| e4#48 | P7 | An unreconciled CNPG Cluster still yields a known latest backup | partly | an unreconciled Cluster is a read problem (`status` required); the last success can still come from Backup objects |
+| e4#48 | P7 | An unreconciled CNPG Cluster still yields a known latest backup | partly | an unreconciled Cluster is a read problem (`status` required; restored, `TestFaultInjection` fails); the last success can still come from Backup objects |
 | e4#74 | P7 | An empty exact count can pass collection without a problem | primitive | `Doc.One`: a result that is not exactly one row is a shape problem (no finding-specific test) |
 | e4#10 | P8 | A partition can join the scan after the SQL guard passes | partly | `TestQueryBracket`; Codex review 345 #2: the bracket accepts guard false, checks the oid after the scan, and does not see a detach |
 | e4#13 | P8 | The SQL descendant check can race an attach operation | partly | `TestQueryBracket`; Codex review 345 #2: the bracket accepts guard false, checks the oid after the scan, and does not see a detach |
@@ -90,8 +100,8 @@ Totals: caught 23, fixed 4, open 57, partly 40, primitive 12.
 | e4#47 | P8 | The restart check misses an in-place PostgreSQL restart | caught | `TestQueryBracket` |
 | e2#31 | P9 | The SQL timeout leaves collection itself unbounded | caught | `TestKubectlIsBounded` |
 | e2#48 | P9 | SQL row-rate evidence does not establish the claimed seven-day window | partly | the window is bounded on both sides; the evidence the fact cites is unchanged |
-| e2#49 | P9 | A stuck or oversized kubectl read can block the whole collection | caught | `TestKubectlIsBounded` |
-| e2#57 | P9 | The seven-day SQL count includes future rows | partly | `TestStaticCheck` rule query-one-bound; the 7-day window is bounded on both sides; Codex review 345 #14: the rule sees only literal query text |
+| e2#49 | P9 | A stuck or oversized kubectl read can block the whole collection | caught | `TestKubectlIsBounded`: an endless body with a far deadline is stopped by the output cap (until session 369 the deadline stopped it, so the cap was untested) |
+| e2#57 | P9 | The seven-day SQL count includes future rows | caught | `TestStaticCheck` rule query-one-bound, now on the rendered query: constant text and `source.Ident` pieces only, both bounds on the same column in either interval spelling; `TestStaticCheckFlagsBadCode` holds each bypass |
 | e2#70 | P9 | The SQL read layer does not enforce the advertised seven-day window or scan budget | partly | `TestKubectlIsBounded`: every call has a deadline and an output cap; Codex review 345 #13: stderr is not capped and no server-side scan budget exists |
 | e2#65 | P10 | Integer decoding loses precision before checking it | partly | `TestIntExact`; Codex review 345 #10: Num and OptNum convert through float64 before checking |
 | e2#78 | P10 | Alert coverage ignores subsequent YAML documents | open | the inventory and report side of P10 (YAML documents, alert matchers from the PromQL parser, fractional interval seconds) was not built this session |
@@ -156,4 +166,4 @@ Totals: caught 23, fixed 4, open 57, partly 40, primitive 12.
 | e4#66 | P13 | Claim validation accepts an unlimited value that cannot match | open | P13 (claims and the report) was not built: split after P10, as agreed |
 | e4#69 | P13 | An unlimited max-age claim can never match the API's unlimited value | open | P13 (claims and the report) was not built: split after P10, as agreed |
 | e4#76 | P13 | The report leaves factual contract prose outside its claims label | open | P13 (claims and the report) was not built: split after P10, as agreed |
-| e2#91 | P14 | The fault oracle passes reads that leave invalidated measurements unchanged | partly | `TestGenerator`: its oracle compares value by value; Codex review 345 #15: the generator still passes with this defect restored (its oracle excuses an unchanged or unrelated-unread answer) |
+| e2#91 | P14 | The fault oracle passes reads that leave invalidated measurements unchanged | caught | `TestGenerator` with committed per-fault expectations (`testdata/generator.json`) and a principle check that compares whole payloads by row identity; `TestBrokenCollectors` applies first-row-wins and the status gate off and requires the generator to fail on each |

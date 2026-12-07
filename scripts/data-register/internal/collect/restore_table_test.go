@@ -153,7 +153,7 @@ func TestRestoredDefects(t *testing.T) {
 	type result struct {
 		c             cited
 		failed, other bool
-		otherBy       string
+		otherBy, by   string
 	}
 	var mu sync.Mutex
 	var results []result
@@ -166,19 +166,14 @@ func TestRestoredDefects(t *testing.T) {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				c.restoration.id = strings.Join(c.ids, ",") + " " + c.what
-				failed, _ := restoreAndRun(t, c.restoration)
-				r := result{c: c, failed: failed}
+				failed, out := restoreAndRun(t, c.restoration)
+				r := result{c: c, failed: failed, by: failures(out)}
 				if !failed {
 					// does any test of the module catch it?
 					all := c.restoration
 					all.pkg, all.run = "...", "."
 					other, out := restoreAndRun(t, all)
-					r.other = other
-					for _, l := range strings.Split(out, "\n") {
-						if strings.HasPrefix(strings.TrimSpace(l), "--- FAIL: ") {
-							r.otherBy += strings.TrimPrefix(strings.TrimSpace(l), "--- FAIL: ") + " "
-						}
-					}
+					r.other, r.otherBy = other, failures(out)
 				}
 				mu.Lock()
 				results = append(results, r)
@@ -189,7 +184,7 @@ func TestRestoredDefects(t *testing.T) {
 	sort.Slice(results, func(i, j int) bool { return results[i].c.ids[0] < results[j].c.ids[0] })
 	var b strings.Builder
 	for _, r := range results {
-		verdict := "fails"
+		verdict := "fails: " + r.by
 		if !r.failed {
 			verdict = "PASSES"
 			if r.other {
@@ -201,4 +196,16 @@ func TestRestoredDefects(t *testing.T) {
 		fmt.Fprintf(&b, "%s | %s | %s %s | %s\n", strings.Join(r.c.ids, ","), r.c.what, r.c.pkg, r.c.run, verdict)
 	}
 	t.Logf("\n%s", b.String())
+}
+
+// failures are the top-level tests that failed in go test output.
+func failures(out string) string {
+	var fs []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "--- FAIL: ") {
+			f := strings.Fields(strings.TrimPrefix(l, "--- FAIL: "))
+			fs = append(fs, f[0])
+		}
+	}
+	return strings.Join(fs, " ")
 }
