@@ -144,9 +144,13 @@ func TestPromoted(t *testing.T) {
 	if p := Promoted(es, ex); len(p) != 1 || !strings.Contains(p[0], "events.nasdaq_trader.listing") || !strings.Contains(p[0], snap.Name) {
 		t.Fatalf("a subject matching a pattern: %v", p)
 	}
-	ex.Subjects = map[string]string{"events.nasdaq_trader.listing.extra": "x"} // a * does not cross a dot
+	ex.Subjects = map[string]string{"events.nasdaq_trader.snapshot.daily": "x"} // the shipped pattern ends in >, any depth
+	if p := Promoted(es, ex); len(p) != 1 {
+		t.Fatalf("a deeper subject under the shipped prefix: %v", p)
+	}
+	ex.Subjects = map[string]string{"events.nasdaq_trader": "x"} // > needs a token
 	if p := Promoted(es, ex); len(p) != 0 {
-		t.Fatalf("pattern matched across a dot: %v", p)
+		t.Fatalf("the bare prefix matched a > pattern: %v", p)
 	}
 	es = repoEntries(t)
 	ex = Existing{Names: map[string]string{strings.ToLower(es[0].Name): "data-contracts/x.yaml"}}

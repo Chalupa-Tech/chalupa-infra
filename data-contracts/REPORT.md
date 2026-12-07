@@ -103,7 +103,7 @@ Universe membership as of any month, so a scored stock-month uses only stocks li
 - owner: collector: go-event-feed (market-data owns the repo), a daily snapshot collector, scoped: no, storage: events stream, then the events table, with received_at and the source's effective date
 - gate: 1f section 6 checks on both sources
 - measurement: none yet: recorded because it cannot be backfilled; tested once two years exist (sufficiency 4, row 2)
-- appearsAs: streams: , subjectsLike: events.nasdaq_trader.*; events.edgar_ticker.*, tables:
+- appearsAs: streams: , subjectsLike: events.nasdaq_trader.>; events.edgar_ticker.>, tables:
 - measured: not collected, nothing measured
 
 ### Wanted: EDGAR_EARNINGS_DATES

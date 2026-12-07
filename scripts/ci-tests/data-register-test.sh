@@ -175,6 +175,26 @@ restore
 cp "$work/kept-nats" "$nats"
 reg >/dev/null 2>&1 || fail "the copy does not pass after the wildcard probe was undone"
 
+# The shipped listing entry, unchanged, against a four-token subject and a
+# three-token one declared by the collected EVENTS contract.
+for subj in events.nasdaq_trader.snapshot.daily events.nasdaq_trader.listing events.edgar_ticker.latest.all; do
+  python3 -I - "$nats" "$subj" <<'PY'
+import sys
+p, subj = sys.argv[1], sys.argv[2]
+s = open(p).read()
+s = s.replace("schema:\n", "schema:\n  - name: " + subj + "\n    physicalName: " + subj + "\n    physicalType: subject\n    description: probe\n", 1)
+open(p, "w").write(s)
+PY
+  if out="$(reg 2>&1)"; then fail "the shipped listing entry against $subj: check passed"; fi
+  grep -qF -- "now exists as subject $subj" <<<"$out" || fail "the shipped listing entry against $subj: failed without saying so: $out"
+  # report must refuse and leave the last REPORT.md as it was.
+  before="$(cksum <"$copy/data-contracts/REPORT.md")"
+  if "$work/data-register" -root "$copy" report >/dev/null 2>&1; then fail "report wrote over REPORT.md while $subj promotes an entry"; fi
+  [ "$before" = "$(cksum <"$copy/data-contracts/REPORT.md")" ] || fail "report changed REPORT.md while $subj promotes an entry"
+  cp "$work/kept-nats" "$nats"
+done
+reg >/dev/null 2>&1 || fail "the copy does not pass after the shipped-entry probes"
+
 # A malformed name in a wanted entry would match nothing, so it is refused.
 keep "$snap"
 sed -i.bak 's/streams: \[\]/streams: ["EVENTS "]/' "$snap" && rm -f "$snap.bak"

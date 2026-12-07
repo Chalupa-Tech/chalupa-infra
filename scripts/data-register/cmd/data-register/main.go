@@ -295,6 +295,7 @@ type state struct {
 	problems  []string
 	uncovered []string
 	declared  []report.Declared
+	promoted  []string // wanted entries whose dataset now exists; the report would misstate them
 }
 
 func build(root string) (*state, error) {
@@ -486,7 +487,8 @@ func build(root string) (*state, error) {
 		ex.Names[strings.ToLower(c.Name)] = r
 		ex.Names[strings.ToLower(c.ID)] = r
 	}
-	s.problems = append(s.problems, wanted.Promoted(s.wanted, ex)...)
+	s.promoted = wanted.Promoted(s.wanted, ex)
+	s.problems = append(s.problems, s.promoted...)
 	sort.Strings(s.problems)
 
 	for _, p := range cat.ScheduledPolicies() {
@@ -508,6 +510,10 @@ func writeReport(root string) error {
 	s, err := build(root)
 	if err != nil {
 		return err
+	}
+	// The report would list a held dataset as unheld and unmeasured: keep the last one.
+	if len(s.promoted) > 0 {
+		return fmt.Errorf("data-register report: %d wanted entries are now held; REPORT.md not written:\n  %s", len(s.promoted), strings.Join(s.promoted, "\n  "))
 	}
 	if err := os.WriteFile(rpath, []byte(s.render()), 0o644); err != nil {
 		return err

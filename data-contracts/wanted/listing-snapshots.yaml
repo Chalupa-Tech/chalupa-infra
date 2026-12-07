@@ -26,4 +26,4 @@ customProperties:
   - property: measurement
     value: "none yet: recorded because it cannot be backfilled; tested once two years exist (sufficiency 4, row 2)"
   - property: appearsAs
-    value: { streams: [], tables: [], subjectsLike: ["events.nasdaq_trader.*", "events.edgar_ticker.*"] }
+    value: { streams: [], tables: [], subjectsLike: ["events.nasdaq_trader.>", "events.edgar_ticker.>"] }
