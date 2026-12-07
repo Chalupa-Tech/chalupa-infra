@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.finra_short_interest
 name: finra_short_interest
 version: 1.0.0
-status: active
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
 domain: market-data
 description:
   purpose: FINRA's twice-monthly consolidated short interest per symbol (otcMarket group, dataset consolidatedShortInterest), every version of every row kept so a backtest can ask what was known at a time.

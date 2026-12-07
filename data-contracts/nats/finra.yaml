@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.finra
 name: FINRA
 version: 1.0.0
-status: active
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
 domain: market-data
 description:
   purpose: FINRA short-interest rows pulled by go-event-feed, held until go-market-store writes them to finra_short_interest.

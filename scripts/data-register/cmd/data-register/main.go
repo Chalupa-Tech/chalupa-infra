@@ -364,7 +364,9 @@ func build(root string) (*state, error) {
 			s.problems = append(s.problems, r+": "+p)
 		}
 		ms := c.Measure()
-		if d, ok := s.measured.Datasets[c.ID]; !ok || d == nil {
+		if d, ok := s.measured.Datasets[c.ID]; c.Proposed() {
+			// written ahead of its dataset: nothing to measure until it is deployed
+		} else if !ok || d == nil {
 			s.problems = append(s.problems, fmt.Sprintf("%s: id %s has no entry in measured.json: run collect", r, c.ID))
 		} else if d.Selector != ms.Selector() {
 			s.problems = append(s.problems, fmt.Sprintf("%s: measured for %q, contract now says %q: run collect", r, d.Selector, ms.Selector()))

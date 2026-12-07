@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.finra_short_interest_latest
 name: finra_short_interest_latest
 version: 1.0.0
-status: active
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
 domain: market-data
 description:
   purpose: The newest version of each (settlement_date, symbol) of finra_short_interest.

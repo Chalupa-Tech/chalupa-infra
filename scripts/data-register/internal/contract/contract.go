@@ -207,6 +207,13 @@ func LoadAll(dir string) ([]*Contract, error) {
 	return out, errors.Join(errs...)
 }
 
+// Proposed reports a contract written ahead of its dataset: status "proposed"
+// means the migration or service that creates the dataset ships in the same
+// change, so collect cannot see it yet. collect skips it and check does not
+// ask for a measured.json entry; the change that follows the deploy sets the
+// status to active and commits a collection.
+func (c *Contract) Proposed() bool { return c.Status == "proposed" }
+
 // Validate returns every problem with one contract.
 func Validate(c *Contract) []string {
 	var probs []string

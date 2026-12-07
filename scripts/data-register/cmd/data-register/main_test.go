@@ -249,3 +249,20 @@ func TestWithheldRelationIsUncovered(t *testing.T) {
 		t.Fatalf("uncovered:\n%s", got)
 	}
 }
+
+// A contract written ahead of its dataset (status proposed) needs no
+// measured.json entry; once active it does, and the check says so.
+func TestProposedContractNeedsNoMeasuredEntry(t *testing.T) {
+	m := &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}}
+	c := strings.Replace(tableContract, "KIND", "table", 1)
+	for status, want := range map[string]bool{"proposed": false, "active": true} {
+		s, err := build(root(t, m, map[string]string{"timescaledb/x.yaml": strings.Replace(c, "status: active", "status: "+status, 1)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(strings.Join(s.problems, "\n"), "has no entry in measured.json")
+		if got != want {
+			t.Errorf("status %s: missing-entry problem %v, want %v\n%v", status, got, want, s.problems)
+		}
+	}
+}
