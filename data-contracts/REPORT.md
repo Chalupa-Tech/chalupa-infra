@@ -1372,7 +1372,7 @@ Limitations: No backup. Vector drops what its 1000-event memory buffer cannot ho
 | Log | observability/operator: 8,211 log lines in the last day |
 | Log | schwab-ddowell/go-market-store: 3,229 log lines in the last day |
 | Log | schwab-ddowell/go-paper-trader: 875,297 log lines in the last day |
-| Log | 11,134 log lines in the last day from containers not running now |
+| Log | 11,134 log lines in the last day from the top ten's containers not named: undeclared, not running now, or a name two workloads share |
 
 ### victoriametrics
 

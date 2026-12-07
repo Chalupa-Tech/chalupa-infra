@@ -1267,6 +1267,14 @@
  "pods | disagreeing duplicate items[].metadata.ownerReferences": {},
  "pods | disagreeing duplicate items[].spec.containers": {},
  "pods | disagreeing duplicate items[].spec.volumes": {},
+ "pods | disagreeing duplicate items[].status.containerStatuses": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"num\":967074,\"state\":\"measured\"}",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": ""
+  }
+ },
  "pods | duplicate items": {
   "stops": true
  },
@@ -1281,6 +1289,14 @@
  },
  "pods | duplicate items[].spec.containers": {},
  "pods | duplicate items[].spec.volumes": {},
+ "pods | duplicate items[].status.containerStatuses": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"num\":967074,\"state\":\"measured\"}",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": ""
+  }
+ },
  "pods | renamed items": {},
  "pods | renamed items[].metadata.ownerReferences": {
   "changes": {
@@ -1291,7 +1307,9 @@
    "/volumes[schwab-ddowell/timescaledb-1]/owner": "{\"kind\":\"name\",\"set\":\"owner\",\"state\":\"not-read\",\"why\":\"partial\"}"
   }
  },
- "pods | renamed items[].spec.containers": {
+ "pods | renamed items[].spec.containers": {},
+ "pods | renamed items[].spec.volumes": {},
+ "pods | renamed items[].status.containerStatuses": {
   "changes": {
    "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"num\":967074,\"state\":\"measured\"}",
    "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
@@ -1299,7 +1317,6 @@
    "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": ""
   }
  },
- "pods | renamed items[].spec.volumes": {},
  "pods | swapped uids items": {},
  "pods | unknown words": {
   "changes": {
@@ -1341,6 +1358,11 @@
   "changes": {
    "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:database-size-7d shape]": "{\"kind\":\"shape\",\"read\":\"promql:database-size-7d\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | renamed data.result": {
+  "changes": {
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
  "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} offset 7d | unknown words": {
@@ -1387,6 +1409,12 @@
    "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:database-size shape]": "{\"kind\":\"shape\",\"read\":\"promql:database-size\"}"
+  }
+ },
+ "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | renamed data.result": {
+  "changes": {
+   "/database/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/database/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
  "promql cnpg_pg_database_size_bytes{datname=\"market\",namespace=\"schwab-ddowell\",pod=\"timescaledb-1\"} | unknown words": {

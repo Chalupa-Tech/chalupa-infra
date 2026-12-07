@@ -477,6 +477,8 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	// answer is refused, never counted. Only namespace/container pairs the
 	// API server lists as running in scope are named (and only if
 	// declared); any other in-scope line is counted, not named (#9, P12).
+	// The query groups by container name, not pod: lines of an earlier pod
+	// of the same name are counted with the one running now.
 	scope := make([]string, len(c.Cfg.Scope))
 	inScope := map[string]bool{}
 	for i, ns := range c.Cfg.Scope {
@@ -494,8 +496,14 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	var other []value.Value
-	// each workload once: a line repeated is not twice the lines
+	// each workload once: a line repeated is not twice the lines; a line
+	// with no namespace or container makes the answer not whole, and is
+	// refused before the scope check could miss it
 	byWorkload := source.IndexBy(lines, true, source.ByJoined("namespace", "container"))
+	if !byWorkload.Whole() {
+		problem(d, "logsql:top-workloads", source.Shape)
+		return
+	}
 	// the whole answer is in scope, or none of it is used
 	for _, k := range byWorkload.Keys() {
 		if ns, _, _ := strings.Cut(k, "/"); !inScope[ns] {
@@ -511,7 +519,9 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 		}
 		n := l.NumText("rows", value.Count)
 		w := l.JoinedName(c.names, value.NWorkload, "", "namespace", "container")
-		if !c.inv.running[k] {
+		// named only when one owner runs a ready container of that name
+		// now: a name shared by two owners, or by none, is not a workload
+		if len(c.inv.running[k]) != 1 {
 			w = value.UnreadName(value.NWorkload, value.Missing)
 		}
 		if w.State != value.Measured {

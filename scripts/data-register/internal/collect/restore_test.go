@@ -163,7 +163,7 @@ func TestBrokenCollectors(t *testing.T) {
 		t.Run(r.id, func(t *testing.T) {
 			t.Parallel()
 			failed, out := restoreAndRun(t, r)
-			if !failed {
+			if !failed || !citedFailed(r.run, failures(out)) {
 				t.Errorf("the generator passed a collector with %s restored", r.id)
 				return
 			}

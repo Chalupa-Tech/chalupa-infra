@@ -195,6 +195,23 @@ func (v *Vector) Scalar(k value.Kind) value.Value {
 	return value.Unread(k, value.Missing)
 }
 
+// ScalarOf is Scalar for a series the query named by its labels: the one
+// sample must carry each of them with the value asked for. A sample for
+// another object is a mismatch, and not read (Codex review 369 #1).
+func (v *Vector) ScalarOf(k value.Kind, want map[string]string) value.Value {
+	x := v.Scalar(k)
+	if !x.Known() {
+		return x
+	}
+	for name, w := range want {
+		if got, ok := v.label(0, name); !ok || got != w {
+			v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
+			return value.Unread(k, value.Conflict)
+		}
+	}
+	return x
+}
+
 // By is each sample's value as kind k, keyed by the label (see Keyed).
 func (v *Vector) By(label string, k value.Kind) map[string]value.Value {
 	out := map[string]value.Value{}

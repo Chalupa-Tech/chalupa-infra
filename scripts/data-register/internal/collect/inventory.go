@@ -20,7 +20,9 @@ type inventory struct {
 	owners map[string]value.Value // namespace/claim -> owner of the pods that mount it
 	// running: namespace/container of every container of a Running pod in
 	// the register's scope, as the API server lists them
-	running map[string]bool
+	// running is, per namespace/container, the owners whose pods run a
+	// ready container of that name now
+	running map[string]map[string]bool
 	// volumes: the volume list was read; volProblems are the problems of
 	// every read the volume table was built from, which each dataset
 	// measured from a volume carries.
@@ -484,7 +486,7 @@ func (c *Collector) readPods() error {
 	rss := source.IndexBy(rsl.Items("items"), rsl.OK(), source.ByNamespacedName)
 	idx := source.IndexBy(pods.Items("items"), pods.OK(), source.ByNamespacedName)
 	held := map[string][]value.Value{}
-	running := map[string]bool{}
+	running := map[string]map[string]bool{}
 	inScope := map[string]bool{}
 	for _, ns := range c.Cfg.Scope {
 		inScope[ns] = true
@@ -503,16 +505,29 @@ func (c *Collector) readPods() error {
 		if !ok {
 			return fmt.Errorf("pod %s: its volumes could not be read", key)
 		}
+		owner := c.ownerOf(key, pod, rss)
 		if ns, _, _ := strings.Cut(key, "/"); inScope[ns] && value.Is(pod.Enum("status.phase", "pod.phase"), "Running").True() {
-			cs := source.IndexBy(pod.Items("spec.containers"), pod.OK(), source.ByField("name"))
-			if !cs.Whole() {
-				return fmt.Errorf("pod %s: its containers could not be read", key)
-			}
+			// a container runs when its own status says ready: a Running
+			// pod may hold a container still waiting (Codex review 369 #2)
+			cs := source.IndexBy(pod.OptItems("status.containerStatuses"), pod.OK(), source.ByField("name"))
 			for _, ct := range cs.Keys() {
-				running[ns+"/"+ct] = true
+				s, l := cs.Get(ct)
+				if l != value.Found || !s.Flag("ready").True() {
+					continue
+				}
+				k := ns + "/" + ct
+				if running[k] == nil {
+					running[k] = map[string]bool{}
+				}
+				// an owner that cannot be named counts as one of its own: it
+				// still makes the container name shared
+				who := value.Format(owner)
+				if !owner.Known() {
+					who = "pod " + key
+				}
+				running[k][who] = true
 			}
 		}
-		owner := c.ownerOf(key, pod, rss)
 		for _, cl := range claims {
 			held[cl] = append(held[cl], owner)
 		}
@@ -918,16 +933,18 @@ func (c *Collector) readDatabase() {
 	// snapshot names, now and 7 days ago (Codex review 345 #3, e4#24,
 	// e4#43). Two series are ambiguous, not a maximum.
 	sel := fmt.Sprintf(`cnpg_pg_database_size_bytes{datname=%q,namespace=%q,pod=%q}`, c.Cfg.DB.Database, c.Cfg.DB.Namespace, c.Cfg.DB.Pod)
+	// the answer must be the series asked for, not any singleton
+	asked := map[string]string{"datname": c.Cfg.DB.Database, "namespace": c.Cfg.DB.Namespace, "pod": c.Cfg.DB.Pod}
 	now, p := c.src.PromQL("promql:database-size", c.Cfg.VMBase, sel)
 	if p != nil {
 		c.warn(*p)
 	}
-	db.Bytes = now.Scalar(value.Bytes)
+	db.Bytes = now.ScalarOf(value.Bytes, asked)
 	old, p := c.src.PromQL("promql:database-size-7d", c.Cfg.VMBase, sel+" offset 7d")
 	if p != nil {
 		c.warn(*p)
 	}
-	db.Growth7d = value.Minus(value.Bytes, db.Bytes, old.Scalar(value.Bytes))
+	db.Growth7d = value.Minus(value.Bytes, db.Bytes, old.ScalarOf(value.Bytes, asked))
 	switch v, l := c.s.Volume(c.Cfg.DB.Namespace + "/" + c.Cfg.DB.Pod); l {
 	case value.Found:
 		db.DaysToFull = v.DaysToFull

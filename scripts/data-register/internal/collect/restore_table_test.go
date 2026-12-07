@@ -173,7 +173,7 @@ var restoredDefects = []cited{
 	{[]string{"e4#3", "e4#7", "e4#11", "e4#22", "e6#3"}, "a line from another namespace counted", restoration{pkg: pCollect, run: "^TestLogScope$",
 		edits: one("internal/collect/recipes.go", "\t\tif ns, _, _ := strings.Cut(k, \"/\"); !inScope[ns] {\n", "\t\tif ns, _, _ := strings.Cut(k, \"/\"); false && !inScope[ns] {\n")}},
 	{[]string{"e4#3", "e4#7", "e4#11", "e4#22", "e6#3"}, "a declared workload named without running", restoration{pkg: pCollect, run: "^TestLogScope$",
-		edits: one("internal/collect/recipes.go", "\t\tif !c.inv.running[k] {\n", "\t\tif false && !c.inv.running[k] {\n")}},
+		edits: one("internal/collect/recipes.go", "\t\tif len(c.inv.running[k]) != 1 {\n", "\t\tif false && len(c.inv.running[k]) != 1 {\n")}},
 	// ---- P6 metric attribution (session 369, Codex review 345 #3)
 	{[]string{"e4#24", "e4#43"}, "each query evaluated at its own time", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
 		edits: one("internal/source/source.go", "\tif f.At != 0 {\n\t\tq += \"&time=\"", "\tif false {\n\t\tq += \"&time=\"")}},
@@ -189,6 +189,15 @@ var restoredDefects = []cited{
 	{[]string{"e4#63"}, "two nodes with one address both joined", restoration{pkg: pCollect, run: "^TestMetricAttribution$",
 		edits: one("internal/collect/inventory.go", "\t\tif al == value.Found && byAddr[addr] > 1 {\n", "\t\tif false {\n")}},
 	// ---- Codex review 369 (session 369)
+	{[]string{"369#1"}, "the database accepts any singleton", restoration{pkg: pCollect, run: "^TestGenerator$",
+		edits: []srcEdit{{"internal/collect/inventory.go", "db.Bytes = now.ScalarOf(value.Bytes, asked)", "db.Bytes = now.ScalarOf(value.Bytes, nil); _ = asked"},
+			{"internal/collect/inventory.go", "old.ScalarOf(value.Bytes, asked))", "old.ScalarOf(value.Bytes, map[string]string{}))"}}}},
+	{[]string{"369#2"}, "a Running pod's containers all running", restoration{pkg: pCollect, run: "^TestLogScope$",
+		edits: one("internal/collect/inventory.go", "if l != value.Found || !s.Flag(\"ready\").True() {", "if l != value.Found || false && !s.Flag(\"ready\").True() {")}},
+	{[]string{"369#2"}, "a container name any owner runs is named", restoration{pkg: pCollect, run: "^TestLogScope$",
+		edits: one("internal/collect/recipes.go", "if len(c.inv.running[k]) != 1 {", "if len(c.inv.running[k]) == 0 {")}},
+	{[]string{"369#2"}, "rows without a key dropped before the scope check", restoration{pkg: pCollect, run: "^TestLogScope$",
+		edits: one("internal/collect/recipes.go", "\tif !byWorkload.Whole() {\n\t\tproblem(d, \"logsql:top-workloads\", source.Shape)", "\tif false && !byWorkload.Whole() {\n\t\tproblem(d, \"logsql:top-workloads\", source.Shape)")}},
 	{[]string{"369#9"}, "the largest metric's name optional and a nameless row published", restoration{pkg: pCollect, run: "^TestLargestMetricNeedsItsName$",
 		edits: []srcEdit{{"internal/source/read.go", "\ts, ok := d.str(path)\n\tif ok && s == \"\" {", "\ts, ok := d.optStr(path)\n\tif ok && s == \"\" {"},
 			{"internal/collect/recipes.go", "\t\t\tif !named {\n", "\t\t\tif false && !named {\n"}}}},
@@ -227,6 +236,11 @@ func TestRestoredDefects(t *testing.T) {
 				c.restoration.id = strings.Join(c.ids, ",") + " " + c.what
 				failed, out := restoreAndRun(t, c.restoration)
 				r := result{c: c, failed: failed, by: failures(out)}
+				// the credit is the cited test's: another test failing is
+				// not it (Codex review 369 #10)
+				if failed && !citedFailed(c.run, r.by) {
+					r.failed = false
+				}
 				if !failed {
 					// does any test of the module catch it?
 					all := c.restoration
@@ -245,6 +259,9 @@ func TestRestoredDefects(t *testing.T) {
 	for _, r := range results {
 		verdict := "fails: " + r.by
 		if !r.failed {
+			// a restoration its test does not catch is a credit that does
+			// not hold: the matrix fails, it does not only log
+			t.Errorf("%s %s: the cited test %s does not fail with the defect restored", strings.Join(r.c.ids, ","), r.c.what, r.c.run)
 			verdict = "PASSES"
 			if r.other {
 				verdict += "; caught elsewhere by " + strings.TrimSpace(r.otherBy)
@@ -255,6 +272,21 @@ func TestRestoredDefects(t *testing.T) {
 		fmt.Fprintf(&b, "%s | %s | %s %s | %s\n", strings.Join(r.c.ids, ","), r.c.what, r.c.pkg, r.c.run, verdict)
 	}
 	t.Logf("\n%s", b.String())
+}
+
+// citedFailed reports whether a test named by run (an anchored
+// alternation of test names) is among the failures.
+func citedFailed(run, by string) bool {
+	failed := map[string]bool{}
+	for _, f := range strings.Fields(by) {
+		failed[f] = true
+	}
+	for _, name := range strings.Split(strings.Trim(run, "^$()"), "|") {
+		if failed[strings.Trim(name, "^$")] {
+			return true
+		}
+	}
+	return false
 }
 
 // failures are the top-level tests that failed in go test output.

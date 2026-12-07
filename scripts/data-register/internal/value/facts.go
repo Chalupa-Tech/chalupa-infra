@@ -86,7 +86,7 @@ var Phrases = map[Key]Phrase{
 	"vm.series":            p("rows are the series active on the last whole UTC day", ""),
 	"vm.largest-metric":    p("the largest metric name holds {series} series (names in the collector's local log only)", "", s("series", Count)),
 	"log.workload":         p("{workload}: {lines} log lines in the last day", "workload", name("workload", NWorkload), s("lines", Count)),
-	"log.other":            p("{lines} log lines in the last day from containers not running now", "", s("lines", Count)),
+	"log.other":            p("{lines} log lines in the last day from the top ten's containers not named: undeclared, not running now, or a name two workloads share", "", s("lines", Count)),
 
 	// backups and jobs
 	"backup.phase":        p("{count} Backup objects {phase}", "phase", s("count", Count), word("phase", "backup.phase")),

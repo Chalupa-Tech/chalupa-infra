@@ -552,6 +552,44 @@ func TestLogScope(t *testing.T) {
 	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
 		t.Errorf("a workload not running is named: %v", d.Facts)
 	}
+	// Codex review 369 #2: a Running pod whose container waits does not
+	// run it; a container name two owners share names neither
+	edited := func(f func(items []any) []any) *snapshot.Dataset {
+		return run(t, &world{edit: rewrite("pods", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = f(m["items"].([]any))
+			return v
+		})}).Datasets["obs.vl"]
+	}
+	trader := func(items []any) map[string]any {
+		for _, p := range items {
+			if pm := p.(map[string]any); pm["metadata"].(map[string]any)["name"] == "go-paper-trader-7d9f-abcde" {
+				return pm
+			}
+		}
+		t.Fatal("no go-paper-trader pod")
+		return nil
+	}
+	d = edited(func(items []any) []any {
+		st := trader(items)["status"].(map[string]any)
+		st["containerStatuses"] = []any{map[string]any{"name": "go-paper-trader", "ready": false}}
+		return items
+	})
+	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
+		t.Errorf("a waiting container in a Running pod is named: %v", d.Facts)
+	}
+	d = edited(func(items []any) []any {
+		return append(items, pod("schwab-ddowell", "other-1", "Running", "StatefulSet/other", []string{"go-paper-trader"}))
+	})
+	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
+		t.Errorf("a container name two owners share is named: %v", d.Facts)
+	}
+	d = logs(`{"rows":"10","namespace":"schwab-ddowell","container":"go-paper-trader"}
+{"rows":"5","container":"notifications-controller"}
+`)
+	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "shape") {
+		t.Errorf("a line with no namespace: facts %v problems %v", d.Facts, d.Problems)
+	}
 }
 
 func hasProblem(d *snapshot.Dataset, read, kind string) bool {
