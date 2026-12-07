@@ -22,7 +22,7 @@ func (d *Doc) OptCondition(path, typ string) value.Value {
 
 func (d *Doc) hasCondition(path, typ string) bool {
 	for _, c := range d.OptItems(path) {
-		if t, _ := c.Str("type"); t == typ {
+		if t, _ := c.str("type"); t == typ {
 			return true
 		}
 	}
@@ -31,11 +31,11 @@ func (d *Doc) hasCondition(path, typ string) bool {
 
 // OptEnum is Enum with absence meaning there is no word (not applicable).
 func (d *Doc) OptEnum(path, set string) value.Value {
-	s, ok := d.OptStr(path)
+	s, ok := d.optStr(path)
 	switch {
 	case !ok:
 		return d.state(value.UnreadWord(set, value.Missing))
-	case !d.Has(path) || s == "":
+	case !d.has(path) || s == "":
 		return d.state(value.NAWord(set))
 	case !value.InSet(set, s):
 		return d.state(value.UnreadWord(set, value.Unrecognised))
@@ -79,7 +79,7 @@ func (d *Doc) null(path string) bool {
 // EnumMap is every value of the object at path as a word of set; ok is
 // false when the object is absent.
 func (d *Doc) EnumMap(path, set string) (vs []value.Value, ok bool) {
-	m, ok := d.StrMap(path)
+	m, ok := d.strMap(path)
 	if !ok {
 		return nil, false
 	}
@@ -97,7 +97,7 @@ func (d *Doc) EnumMap(path, set string) (vs []value.Value, ok bool) {
 // and -1 mean none (NATS max_age, max_bytes): none is not applicable,
 // another negative number is malformed. scale converts to the kind's unit.
 func (d *Doc) Cap(path string, k value.Kind, scale float64) value.Value {
-	n, ok := d.Int(path)
+	n, ok := d.integer(path)
 	switch {
 	case !ok:
 		return value.Unread(k, value.Missing)
@@ -112,7 +112,7 @@ func (d *Doc) Cap(path string, k value.Kind, scale float64) value.Value {
 
 // NumText is a whole number the owner writes as a string (LogsQL stats).
 func (d *Doc) NumText(path string, k value.Kind) value.Value {
-	s, ok := d.Str(path)
+	s, ok := d.str(path)
 	if !ok {
 		return value.Unread(k, value.Missing)
 	}
@@ -129,7 +129,7 @@ func (d *Doc) NumText(path string, k value.Kind) value.Value {
 func (d *Doc) JoinedName(n value.Names, k value.NameKind, scope string, paths ...string) value.Value {
 	parts := make([]string, len(paths))
 	for i, p := range paths {
-		s, ok := d.Str(p)
+		s, ok := d.str(p)
 		if !ok {
 			return value.UnreadName(k, value.Missing)
 		}
@@ -141,7 +141,7 @@ func (d *Doc) JoinedName(n value.Names, k value.NameKind, scope string, paths ..
 // Scheme is a snapshot location's kind from its URL scheme: file:// is
 // local, s3:// is s3; any other is not recognised.
 func (d *Doc) Scheme(path string) value.Value {
-	s, ok := d.Str(path)
+	s, ok := d.str(path)
 	if !ok {
 		return value.UnreadWord("snapshot.location", value.Missing)
 	}
@@ -170,7 +170,7 @@ func (d *Doc) One() (*Doc, bool) {
 func Filter(items []*Doc, path, want string) (out []*Doc, ok bool) {
 	ok = true
 	for _, it := range items {
-		s, read := it.Str(path)
+		s, read := it.str(path)
 		if !read {
 			ok = false
 			continue
@@ -185,15 +185,17 @@ func Filter(items []*Doc, path, want string) (out []*Doc, ok bool) {
 // Claims is the namespace/name of every claim a pod mounts; ok is false
 // when a volume entry cannot be read.
 func Claims(pod *Doc) (out []string, ok bool) {
-	ns, ok := pod.Str("metadata.namespace")
-	if !ok {
+	ns, ok := pod.str("metadata.namespace")
+	if _, _, spec := pod.req("spec"); !ok || !spec {
+		// every pod has a spec: one without is no answer, not a pod
+		// holding no volume
 		return nil, false
 	}
 	for _, v := range pod.OptItems("spec.volumes") {
-		if !v.Has("persistentVolumeClaim") {
+		if !v.has("persistentVolumeClaim") {
 			continue
 		}
-		c, read := v.Str("persistentVolumeClaim.claimName")
+		c, read := v.str("persistentVolumeClaim.claimName")
 		if !read || c == "" {
 			ok = false
 			continue
@@ -210,7 +212,7 @@ func NodeIP(n *Doc) (string, value.Lookup) {
 	if l != value.Found {
 		return "", l
 	}
-	ip, ok := a.Str("address")
+	ip, ok := a.str("address")
 	if !ok || ip == "" {
 		return "", value.Incomplete
 	}
@@ -224,7 +226,7 @@ func GuardFor(rels *Index, target, timeCol string) (*Guard, value.Lookup) {
 	if l != value.Found {
 		return nil, l
 	}
-	oid, ok := r.Str("oid")
+	oid, ok := r.str("oid")
 	if !ok || oid == "" {
 		return nil, value.Incomplete
 	}
@@ -235,15 +237,18 @@ func GuardFor(rels *Index, target, timeCol string) (*Guard, value.Lookup) {
 
 // Values is each sample's value of kind k keyed by its labels (see KeyedBy).
 func (v *Vector) Values(k value.Kind, labels ...string) map[string]value.Value {
-	return asValues(k, v.Keyed(labels...))
+	return asValues(k, v.keyed(labels...))
 }
 
 // ValuesBy is KeyedBy with values of kind k.
 func (v *Vector) ValuesBy(k value.Kind, key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]value.Value {
-	return asValues(k, v.KeyedBy(key, labels...))
+	return asValues(k, v.keyedBy(key, labels...))
 }
 
 func asValues(k value.Kind, m map[string]float64) map[string]value.Value {
+	if m == nil {
+		return nil // the answer could not be keyed: nothing in it is read
+	}
 	out := make(map[string]value.Value, len(m))
 	for key, x := range m {
 		out[key] = value.Of(k, x)
@@ -257,7 +262,7 @@ func (v *Vector) OneLabel(label, set string) value.Value {
 	if v == nil {
 		return value.UnreadWord(set, value.ReadFailed)
 	}
-	switch len(v.Samples) {
+	switch len(v.samples) {
 	case 0:
 		return value.UnreadWord(set, value.NoSample)
 	case 1:
@@ -265,7 +270,7 @@ func (v *Vector) OneLabel(label, set string) value.Value {
 		v.bad(Ambiguous)
 		return value.UnreadWord(set, value.Conflict)
 	}
-	s, ok := v.Label(0, label)
+	s, ok := v.label(0, label)
 	if !ok {
 		return value.UnreadWord(set, value.Missing)
 	}
@@ -275,7 +280,7 @@ func (v *Vector) OneLabel(label, set string) value.Value {
 // LabelWord is the key label of the one sample of name matching match, as
 // a word of set (see Label).
 func (fs *Families) LabelWord(name string, match map[string]string, key, set string) value.Value {
-	s, ok := fs.Label(name, match, key)
+	s, ok := fs.label(name, match, key)
 	if !ok {
 		return value.UnreadWord(set, value.NotExposed)
 	}
@@ -286,13 +291,40 @@ func (fs *Families) LabelWord(name string, match map[string]string, key, set str
 // a byte size the owner writes with a trailing B ("10GB"), in the full
 // quantity grammar (P10).
 func (fs *Families) LabelBytes(name string, match map[string]string, key string) value.Value {
-	s, ok := fs.Label(name, match, key)
+	s, ok := fs.label(name, match, key)
 	if !ok {
 		return value.Unread(value.Bytes, value.NotExposed)
 	}
-	n, ok := ParseQuantity(strings.TrimSuffix(s, "B"))
+	n, ok := parseQuantity(strings.TrimSuffix(s, "B"))
 	if !ok {
 		return value.Unread(value.Bytes, value.Unrecognised)
 	}
 	return value.Of(value.Bytes, float64(n))
+}
+
+// Token is an identity token (a container id, a uid) a recipe may compare
+// for equality between two reads, and never read as text.
+type Token struct{ s string }
+
+// Token is the non-empty string at path as a token.
+func (d *Doc) Token(path string) (Token, bool) {
+	s, ok := d.str(path)
+	return Token{s}, ok && s != ""
+}
+
+// LogText reports whether the required string at path is there, and
+// writes it to the local log after prefix and before suffix: text chosen
+// by the cluster reaches the log, never the snapshot.
+func (f *Fetcher) LogText(d *Doc, path, prefix, suffix string) bool {
+	// the field is required: a row without it is a malformed answer, and
+	// the read records the problem as any required field does
+	s, ok := d.str(path)
+	if ok && s == "" {
+		d.fail(path, "empty")
+		ok = false
+	}
+	if ok {
+		f.logf("%s: %q %s", prefix, s, suffix)
+	}
+	return ok
 }

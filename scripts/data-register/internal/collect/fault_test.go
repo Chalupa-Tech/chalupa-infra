@@ -261,110 +261,6 @@ func known(m map[string]any) bool {
 	return false
 }
 
-// diff lists every change between healthy and faulted that is not allowed:
-// a value that changed and still reads as known, or a structural change
-// (a fact, row or entry added or lost) without the problem or flag that
-// says why.
-func diff(h, f any, path string, excused func(string) bool, out *[]string) {
-	hm, hIsMap := h.(map[string]any)
-	fm, fIsMap := f.(map[string]any)
-	if hIsMap && fIsMap && isValue(hm) && isValue(fm) {
-		hb, _ := json.Marshal(hm)
-		fb, _ := json.Marshal(fm)
-		if !bytes.Equal(hb, fb) && known(fm) && !tableNotRead(path) && !(downgradeOK && downgrade(hm, fm)) {
-			*out = append(*out, fmt.Sprintf("%s: %s became %s", path, hb, fb))
-		}
-		return
-	}
-	switch {
-	case hIsMap && fIsMap:
-		keys := map[string]bool{}
-		for k := range hm {
-			keys[k] = true
-		}
-		for k := range fm {
-			keys[k] = true
-		}
-		for k := range keys {
-			p := path + "/" + k
-			_, inH := hm[k]
-			_, inF := fm[k]
-			if inH != inF {
-				if k == "problems" || k == "warnings" || k == "volumesNotRead" || k == "nodesNotRead" || excused(p) {
-					continue
-				}
-				*out = append(*out, p+": present in one run only")
-				continue
-			}
-			diff(hm[k], fm[k], p, excused, out)
-		}
-	default:
-		ha, hIsArr := h.([]any)
-		fa, fIsArr := f.([]any)
-		if hIsArr && fIsArr {
-			if len(ha) != len(fa) {
-				if !excused(path) {
-					*out = append(*out, fmt.Sprintf("%s: %d entries became %d", path, len(ha), len(fa)))
-				}
-				return
-			}
-			for i := range ha {
-				diff(ha[i], fa[i], fmt.Sprintf("%s[%d]", path, i), excused, out)
-			}
-			return
-		}
-		hb, _ := json.Marshal(h)
-		fb, _ := json.Marshal(f)
-		if !bytes.Equal(hb, fb) && !excused(path) {
-			*out = append(*out, fmt.Sprintf("%s: %s became %s", path, hb, fb))
-		}
-	}
-}
-
-// downgradeOK lets a value keep its number or text at lower trust
-// (measured to provisional or estimate): the generator's oracle.
-var downgradeOK bool
-
-func downgrade(h, f map[string]any) bool {
-	if h["state"] != "measured" || (f["state"] != "provisional" && f["state"] != "estimate") {
-		return false
-	}
-	return fmt.Sprint(h["num"]) == fmt.Sprint(f["num"]) && fmt.Sprint(h["text"]) == fmt.Sprint(f["text"])
-}
-
-// notRead holds, for the run being compared, whether the volume and node
-// tables are marked not read: the report then says in bold that the table
-// is empty or partial, so its rows prove nothing either way.
-var notRead = map[string]bool{}
-
-func tableNotRead(path string) bool {
-	for _, t := range []string{"volumes", "nodes"} {
-		if strings.HasPrefix(path, "/"+t+"[") && notRead[t] {
-			return true
-		}
-	}
-	return false
-}
-
-// excuser allows a structural change under a dataset that records a
-// problem, and under the volume or node table when it is marked not read
-// or the run has warnings.
-func excuser(f map[string]any) func(string) bool {
-	return func(p string) bool {
-		parts := strings.Split(p, "/")
-		if len(parts) >= 3 && parts[1] == "datasets" {
-			d, _ := f["datasets"].(map[string]any)[parts[2]].(map[string]any)
-			pr, _ := d["problems"].([]any)
-			return len(pr) > 0
-		}
-		if len(parts) >= 2 && (strings.HasPrefix(parts[1], "volumes") || strings.HasPrefix(parts[1], "nodes")) {
-			w, _ := f["warnings"].([]any)
-			return f["volumesNotRead"] == true || f["nodesNotRead"] == true || len(w) > 0
-		}
-		return false
-	}
-}
-
 // validAbsent are fields whose absence everywhere is still a real cluster,
 // so deleting them may change the output without a problem.
 var validAbsent = map[string]string{
@@ -383,7 +279,7 @@ func TestFaultInjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ht := tree(healthy)
+	ht := flatten(tree(healthy))
 	calls := hc.Calls()
 	runs, failures := 0, 0
 	for i, call := range calls {
@@ -402,8 +298,7 @@ func TestFaultInjection(t *testing.T) {
 				}
 				continue
 			}
-			ftree := tree(s)
-			notRead["volumes"], notRead["nodes"] = s.VolumesNotRead, s.NodesNotRead
+			f := flatten(tree(s))
 			var bad []string
 			if strings.HasPrefix(ft.name, "delete ") && validAbsent[routeOf(call.Args)+" "+strings.TrimPrefix(ft.name, "delete ")] != "" {
 				continue
@@ -412,9 +307,12 @@ func TestFaultInjection(t *testing.T) {
 			case "optional":
 				continue
 			case "unused":
-				diff(ht, ftree, "", func(string) bool { return false }, &bad)
+				for p, fv := range changes(ht, f) {
+					bad = append(bad, fmt.Sprintf("%s: %s became %s, and the field is not read", p, orLost(ht[p]), orLost(fv)))
+				}
+				sort.Strings(bad)
 			default:
-				diff(ht, ftree, "", excuser(ftree), &bad)
+				bad = violations(ht, f, call.Read, false, nil)
 			}
 			if len(bad) > 0 {
 				failures++

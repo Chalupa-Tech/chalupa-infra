@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -165,8 +166,13 @@ type Fetcher struct {
 	// Lookback bounds an instant PromQL query to samples this recent (the
 	// step parameter); older series are not read.
 	Lookback string
-	Calls    []Call
-	tracked  []tracked
+	// At pins every instant PromQL query to one evaluation time (Unix
+	// seconds), and every sample must say it was evaluated then: values
+	// joined or subtracted come from one instant (Codex review 345 #3).
+	// 0 leaves the time to the server.
+	At      int64
+	Calls   []Call
+	tracked []tracked
 	// server is the first SQL bracket's server token; Moved is set when a
 	// later read came from another server process (see Query).
 	server string
@@ -281,13 +287,13 @@ func (f *Fetcher) decode(read string, out []byte) (*Doc, *Problem) {
 }
 
 // Raw reads a path through the API server (a service or pod proxy).
-func (f *Fetcher) Raw(read, path string) ([]byte, *Problem) {
+func (f *Fetcher) raw(read, path string) ([]byte, *Problem) {
 	return f.run(read, "get", "--raw", path)
 }
 
 // RawJSON is Raw decoded as one JSON document.
 func (f *Fetcher) RawJSON(read, path string) (*Doc, *Problem) {
-	out, p := f.Raw(read, path)
+	out, p := f.raw(read, path)
 	if p != nil {
 		return nil, p
 	}
@@ -296,7 +302,7 @@ func (f *Fetcher) RawJSON(read, path string) (*Doc, *Problem) {
 
 // Lines is Raw decoded as JSON lines (LogsQL). An empty body is no lines.
 func (f *Fetcher) Lines(read, path string) ([]*Doc, *Problem) {
-	out, p := f.Raw(read, path)
+	out, p := f.raw(read, path)
 	if p != nil {
 		return nil, p
 	}
@@ -319,6 +325,9 @@ func (f *Fetcher) PromQL(read, base, query string) (*Vector, *Problem) {
 	q := base + "/api/v1/query?query=" + url.QueryEscape(query)
 	if f.Lookback != "" {
 		q += "&step=" + f.Lookback
+	}
+	if f.At != 0 {
+		q += "&time=" + strconv.FormatInt(f.At, 10)
 	}
 	d, p := f.RawJSON(read, q)
 	if p != nil {

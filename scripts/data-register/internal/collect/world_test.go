@@ -355,8 +355,8 @@ var promAnswers = []struct {
 	{`node_filesystem_avail_bytes`, vector(sample("100000000000", "instance", "10.0.0.1:9100"), sample("90000000000", "instance", "10.0.0.2:9100"))},
 	{`longhorn_disk_capacity_bytes`, vector(sample("200000000000", "node", "tpi1"), sample("200000000000", "node", "dpi1"))},
 	{`longhorn_disk_usage_bytes`, vector(sample("50000000000", "node", "tpi1"), sample("60000000000", "node", "dpi1"))},
-	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell"} offset 7d`, vector(sample("2000000000"))},
-	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000"))},
+	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000", dbLabels...))},
+	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000", dbLabels...))},
 	{`nats_stream_last_seq{stream_name="EVENTS"}`, vector(sample("2000"))},
 	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET"}`, vector(sample("500000"))},
 	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS"}`, vector(sample("3"))},
@@ -441,6 +441,9 @@ func jsz(server string) obj {
 	}}}}
 }
 
+// dbLabels are the labels of the primary's database size series.
+var dbLabels = []string{"datname", "market", "namespace", "schwab-ddowell", "pod", "timescaledb-1"}
+
 // tsJob is a row of the jobs query; every job here has run, so it has stats.
 func tsJob(id int, proc, policy string, hypertable any, every int, paused, lastSuccess, lastStatus any, failures int, settings any) obj {
 	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "every": every, "paused": paused,
@@ -473,9 +476,10 @@ func node(name, ip string) obj {
 }
 
 func pod(ns, name, phase, owner string, containers []string, claims ...string) obj {
-	cs := arr{}
+	cs, st := arr{}, arr{}
 	for _, c := range containers {
 		cs = append(cs, obj{"name": c})
+		st = append(st, obj{"name": c, "ready": phase == "Running"})
 	}
 	vols := arr{obj{"name": "tmp", "emptyDir": obj{}}}
 	for _, c := range claims {
@@ -486,7 +490,7 @@ func pod(ns, name, phase, owner string, containers []string, claims ...string) o
 		k, n, _ := strings.Cut(owner, "/")
 		md["ownerReferences"] = arr{obj{"kind": k, "name": n}}
 	}
-	return obj{"metadata": md, "status": obj{"phase": phase}, "spec": obj{"containers": cs, "volumes": vols}}
+	return obj{"metadata": md, "status": obj{"phase": phase, "containerStatuses": st}, "spec": obj{"containers": cs, "volumes": vols}}
 }
 
 func backup(cluster, phase string, stopped time.Duration) obj {
@@ -597,7 +601,7 @@ var fixed = map[string][]byte{
 	"vm-tsdb": js(obj{"status": "success", "data": obj{"totalSeries": 120000,
 		"seriesCountByMetricName": arr{obj{"name": "kube_pod_status_phase", "value": 600}, obj{"name": "up", "value": 40}}}}),
 	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","container":"go-paper-trader"}
-{"rows":"92708","namespace":"argocd","container":"notifications-controller"}
+{"rows":"92708","namespace":"observability","container":"vector"}
 `),
 	"vt-metrics": []byte(fmt.Sprintf(vtMetrics, now.Add(-10*day).Unix())),
 }

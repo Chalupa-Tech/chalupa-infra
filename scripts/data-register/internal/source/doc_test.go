@@ -69,8 +69,8 @@ func TestRequiredAbsentOrNullIsOneShapeProblem(t *testing.T) {
 	}
 
 	for name, f := range map[string]func(*Doc) value.Value{
-		"str absent":  func(d *Doc) value.Value { _, ok := d.Str("nope"); return boolV(ok) },
-		"str null":    func(d *Doc) value.Value { _, ok := d.Str("n"); return boolV(ok) },
+		"str absent":  func(d *Doc) value.Value { _, ok := d.str("nope"); return boolV(ok) },
+		"str null":    func(d *Doc) value.Value { _, ok := d.str("n"); return boolV(ok) },
 		"num null":    func(d *Doc) value.Value { return d.Num("n", value.Count) },
 		"num absent":  func(d *Doc) value.Value { return d.Num("nope", value.Count) },
 		"time absent": func(d *Doc) value.Value { return d.Time("nope") },
@@ -142,13 +142,13 @@ func TestTimeValues(t *testing.T) {
 
 func TestOptAccessors(t *testing.T) {
 	d := mustDecode(t, `{"x":null}`)
-	if s, ok := d.OptStr("absent"); s != "" || !ok {
+	if s, ok := d.optStr("absent"); s != "" || !ok {
 		t.Errorf("OptStr absent: %q %v", s, ok)
 	}
-	if s, ok := d.OptStr("x"); s != "" || !ok {
+	if s, ok := d.optStr("x"); s != "" || !ok {
 		t.Errorf("OptStr null: %q %v", s, ok)
 	}
-	if b, ok := d.OptBool("absent"); b || !ok {
+	if b, ok := d.optBool("absent"); b || !ok {
 		t.Errorf("OptBool absent")
 	}
 	if v := d.OptNum("absent", value.Count, value.NA(value.Count, value.Empty)); v.State != value.NotApplicable {
@@ -157,7 +157,7 @@ func TestOptAccessors(t *testing.T) {
 	if v := d.OptTime("absent"); v.State != value.NotApplicable || v.Why != value.Empty {
 		t.Errorf("OptTime absent: %v", v)
 	}
-	if n, ok := d.OptInt("absent", 9); n != 9 || !ok {
+	if n, ok := d.optInt("absent", 9); n != 9 || !ok {
 		t.Errorf("OptInt absent")
 	}
 	if got := d.OptItems("absent"); len(got) != 0 {
@@ -171,11 +171,11 @@ func TestOptAccessors(t *testing.T) {
 	}
 
 	for name, f := range map[string]func(*Doc){
-		"OptStr":   func(d *Doc) { d.OptStr("v") },
-		"OptBool":  func(d *Doc) { d.OptBool("v") },
+		"OptStr":   func(d *Doc) { d.optStr("v") },
+		"OptBool":  func(d *Doc) { d.optBool("v") },
 		"OptNum":   func(d *Doc) { d.OptNum("v", value.Count, value.NA(value.Count, value.Empty)) },
 		"OptTime":  func(d *Doc) { d.OptTime("v") },
-		"OptInt":   func(d *Doc) { d.OptInt("v", 1) },
+		"OptInt":   func(d *Doc) { d.optInt("v", 1) },
 		"OptItems": func(d *Doc) { d.OptItems("v") },
 		"OptWord":  func(d *Doc) { d.OptWord("v", "pvc.phase", "Bound") },
 	} {
@@ -187,7 +187,7 @@ func TestOptAccessors(t *testing.T) {
 	}
 	// a non-object on the way to an optional field is a problem too
 	d = mustDecode(t, `{"a":"str"}`)
-	d.OptStr("a.b")
+	d.optStr("a.b")
 	if d.OK() {
 		t.Error("optional path through a string: no problem")
 	}
@@ -196,8 +196,8 @@ func TestOptAccessors(t *testing.T) {
 func TestAccessRequiredVsOptional(t *testing.T) {
 	d := mustDecode(t, `{"items":[{"metadata":{"name":"a"},"spec":{"x":"1"}},{"metadata":{"name":"b"}}]}`)
 	for _, it := range d.Items("items") {
-		it.Str("metadata.name")
-		it.OptStr("spec.x")
+		it.str("metadata.name")
+		it.optStr("spec.x")
 	}
 	acc := d.Access()
 	if req, ok := acc["items"]; !ok || !req {
@@ -214,14 +214,14 @@ func TestAccessRequiredVsOptional(t *testing.T) {
 	}
 	// an optional access later made required upgrades the pattern
 	d2 := mustDecode(t, `{"a":"x"}`)
-	d2.OptStr("a")
-	d2.Str("a")
+	d2.optStr("a")
+	d2.str("a")
 	if !d2.Access()["a"] {
 		t.Error("required access did not upgrade optional")
 	}
 	d3 := mustDecode(t, `{"a":"x"}`)
-	d3.Str("a")
-	d3.OptStr("a")
+	d3.str("a")
+	d3.optStr("a")
 	if !d3.Access()["a"] {
 		t.Error("optional access downgraded required")
 	}
@@ -229,19 +229,19 @@ func TestAccessRequiredVsOptional(t *testing.T) {
 
 func TestStrMap(t *testing.T) {
 	d := mustDecode(t, `{"metadata":{"labels":{"a":"1","b":"2"}}}`)
-	m, ok := d.StrMap("metadata.labels")
+	m, ok := d.strMap("metadata.labels")
 	if !ok || m["a"] != "1" || len(m) != 2 {
 		t.Fatalf("got %v %v", m, ok)
 	}
 	if req, seen := d.Access()["metadata.labels.*"]; !seen || req {
 		t.Errorf("access: %v", d.Access())
 	}
-	m, ok = d.StrMap("metadata.annotations")
+	m, ok = d.strMap("metadata.annotations")
 	if !ok || len(m) != 0 || !d.OK() {
 		t.Errorf("absent map: %v %v", m, ok)
 	}
 	d = mustDecode(t, `{"l":{"a":1}}`)
-	if _, ok := d.StrMap("l"); ok || d.OK() {
+	if _, ok := d.strMap("l"); ok || d.OK() {
 		t.Error("non-string entry accepted")
 	}
 }
@@ -299,12 +299,12 @@ func TestParseQuantity(t *testing.T) {
 		"500m": 1, "1500m": 2, "1E": 1_000_000_000_000_000_000, ".5k": 500, "5.": 5, "+3": 3, "2e-1": 1,
 	}
 	for s, want := range ok {
-		if got, good := ParseQuantity(s); !good || got != want {
+		if got, good := parseQuantity(s); !good || got != want {
 			t.Errorf("%q: got %d %v want %d", s, got, good, want)
 		}
 	}
 	for _, s := range []string{"", "garbage", "Gi", "1e", "e3", ".", "-1Gi", "1XB", "1.2.3", "10Zi", "9999Ei", "NaN", "Inf", "1 Gi"} {
-		if got, good := ParseQuantity(s); good {
+		if got, good := parseQuantity(s); good {
 			t.Errorf("%q accepted as %d", s, got)
 		}
 	}
@@ -336,7 +336,7 @@ func TestFetcherMarkProblemsSince(t *testing.T) {
 		t.Fatalf("fresh mark: %v", got)
 	}
 	// a fault found in an earlier doc after the mark counts
-	d1.Str("nope")
+	d1.str("nope")
 	got := f.ProblemsSince(m)
 	if len(got) != 1 || got[0] != (Problem{Read: "early", Kind: Shape}) {
 		t.Fatalf("late fault: %v", got)
@@ -411,7 +411,7 @@ func TestCallAccess(t *testing.T) {
 	f := &Fetcher{R: &fakeRunner{body: []byte(`{"items":[{"kind":"Pod","metadata":{"namespace":"ns","name":"p","uid":"u"},"a":"1"}]}`)}}
 	d, _ := f.Kube("r", Pods, "ns")
 	for _, it := range d.Items("items") {
-		it.Str("a")
+		it.str("a")
 	}
 	if !f.Calls[0].Access()["items[].a"] {
 		t.Errorf("access: %v", f.Calls[0].Access())

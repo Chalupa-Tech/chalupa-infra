@@ -151,7 +151,7 @@ func TestProvenance(t *testing.T) {
 	}
 	world := provenanceWorld(base)
 	in := Input{Contracts: base, Snapshot: world, Marks: true,
-		Declared: []Declared{{Table: "public.quotes", Policy: "retention", Seconds: sec(2592000), File: "catalog"}}}
+		Declared: []Declared{{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(2592000), File: "catalog"}}}
 	orig := Render(in)
 	plain := Render(Input{Contracts: base, Snapshot: world, Declared: in.Declared})
 	if strings.NewReplacer(Open, "", Close, "").Replace(orig) != plain {

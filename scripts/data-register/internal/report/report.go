@@ -14,6 +14,7 @@ import (
 	"math"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,9 +28,12 @@ const CapDays = 30
 
 // Declared is a policy the chart creates for a hypertable, as the CI
 // database test reads it from the catalog; Seconds is PostgreSQL's.
+// Setting is the config key that defines it, one of Others: a policy by
+// data age and one by creation age are different policies.
 type Declared struct {
-	Table, Policy, File string
-	Seconds             value.Value
+	Table, Policy, File, Setting string
+	Others                       []string
+	Seconds                      value.Value
 }
 
 type Input struct {
@@ -437,12 +441,9 @@ func factLabel(k value.Key) string {
 func Drift(declared []Declared, jobs []snapshot.Job) []string {
 	var out []string
 	for _, d := range declared {
-		key := "drop_after"
-		if d.Policy == "compression" {
-			key = "compress_after"
-		}
+		key := d.Setting
 		j := liveJob(jobs, d.Table, d.Policy)
-		head := fmt.Sprintf("%s: %s %s declared in `%s`", d.Table, d.Policy, value.Format(d.Seconds), d.File)
+		head := fmt.Sprintf("%s: %s %s %s declared in `%s`", d.Table, d.Policy, key, value.Format(d.Seconds), d.File)
 		switch {
 		case j == nil:
 			out = append(out, head+", no live job")
@@ -450,18 +451,41 @@ func Drift(declared []Declared, jobs []snapshot.Job) []string {
 			out = append(out, head+", the live job is paused ("+value.Format(j.Paused)+") and does nothing")
 		default:
 			got, ok := j.Settings[key]
+			var other string
+			for _, k := range d.Others {
+				if _, has := j.Settings[k]; has && k != key {
+					other = k
+				}
+			}
 			switch {
+			case other != "" && ok:
+				out = append(out, head+", the live job names both "+key+" and "+other+": which one applies is not known")
+			case other != "":
+				// a policy by creation age is not one by data age, whatever
+				// the two durations
+				out = append(out, head+", the live job is defined by "+other+" ("+value.Format(j.Settings[other])+")")
 			case !ok:
 				out = append(out, head+", the live job has no "+key)
 			case !got.Known() || !d.Seconds.Known():
 				out = append(out, head+", not compared: live "+value.Format(got))
 			case got.F() != d.Seconds.F():
-				out = append(out, head+", live job has "+value.Format(got))
+				out = append(out, head+", live job has "+distinct(got, d.Seconds))
 			}
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// distinct writes got so that it reads differently from want: when the
+// report's rounding writes both alike, or rounds either, the exact seconds
+// follow.
+func distinct(got, want value.Value) string {
+	g := value.Format(got)
+	if g == value.Format(want) || value.Rounds(got.F()) || value.Rounds(want.F()) {
+		g += fmt.Sprintf(" (%s s, declared %s s)", strconv.FormatFloat(got.F(), 'f', -1, 64), strconv.FormatFloat(want.F(), 'f', -1, 64))
+	}
+	return g
 }
 
 func liveJob(jobs []snapshot.Job, table, policy string) *snapshot.Job {

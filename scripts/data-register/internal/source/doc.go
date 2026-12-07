@@ -230,7 +230,7 @@ func (d *Doc) optBad(path string) (any, string, bool, bool) {
 func (d *Doc) child(v any, path string) *Doc { return &Doc{v: v, path: path, s: d.s, prov: d.prov} }
 
 // Has reports a present, non-null field without requiring it.
-func (d *Doc) Has(path string) bool { _, _, ok := d.opt(path); return ok }
+func (d *Doc) has(path string) bool { _, _, ok := d.opt(path); return ok }
 
 // At is the object at path (required).
 func (d *Doc) At(path string) *Doc {
@@ -286,7 +286,7 @@ func (d *Doc) Elems() []*Doc {
 }
 
 // Str is the string at path (required).
-func (d *Doc) Str(path string) (string, bool) {
+func (d *Doc) str(path string) (string, bool) {
 	v, full, ok := d.req(path)
 	if !ok {
 		return "", false
@@ -301,7 +301,7 @@ func (d *Doc) Str(path string) (string, bool) {
 
 // OptStr is the string at path; absent is "" and ok. A present non-string
 // is a problem and not ok.
-func (d *Doc) OptStr(path string) (string, bool) {
+func (d *Doc) optStr(path string) (string, bool) {
 	v, full, ok, bad := d.optBad(path)
 	if !ok {
 		return "", !bad
@@ -315,7 +315,7 @@ func (d *Doc) OptStr(path string) (string, bool) {
 }
 
 // StrMap is an object of strings at path; absent is empty.
-func (d *Doc) StrMap(path string) (map[string]string, bool) {
+func (d *Doc) strMap(path string) (map[string]string, bool) {
 	v, full, ok, bad := d.optBad(path)
 	// The map's entries are data, not fields: removing one is another
 	// valid answer, which the fault test must not treat as a fault.
@@ -343,7 +343,7 @@ func (d *Doc) StrMap(path string) (map[string]string, bool) {
 }
 
 // Bool is the boolean at path (required).
-func (d *Doc) Bool(path string) (bool, bool) {
+func (d *Doc) boolean(path string) (bool, bool) {
 	v, full, ok := d.req(path)
 	if !ok {
 		return false, false
@@ -357,7 +357,7 @@ func (d *Doc) Bool(path string) (bool, bool) {
 }
 
 // OptBool is the boolean at path; absent is false.
-func (d *Doc) OptBool(path string) (bool, bool) {
+func (d *Doc) optBool(path string) (bool, bool) {
 	v, full, ok, bad := d.optBad(path)
 	if !ok {
 		return false, !bad
@@ -383,7 +383,7 @@ func number(v any) (float64, bool) {
 }
 
 // Float is the number at path (required).
-func (d *Doc) Float(path string) (float64, bool) {
+func (d *Doc) float(path string) (float64, bool) {
 	v, full, ok := d.req(path)
 	if !ok {
 		return 0, false
@@ -398,7 +398,7 @@ func (d *Doc) Float(path string) (float64, bool) {
 
 // Int is the whole number at path (required), read from the number's own
 // text: never through a float, which rounds above 2^53 (finding e2#65).
-func (d *Doc) Int(path string) (int64, bool) {
+func (d *Doc) integer(path string) (int64, bool) {
 	v, full, ok := d.req(path)
 	if !ok {
 		return 0, false
@@ -417,12 +417,12 @@ func (d *Doc) Int(path string) (int64, bool) {
 }
 
 // OptInt is the whole number at path; absent is def.
-func (d *Doc) OptInt(path string, def int64) (int64, bool) {
+func (d *Doc) optInt(path string, def int64) (int64, bool) {
 	_, _, ok, bad := d.optBad(path)
 	if !ok {
 		return def, !bad
 	}
-	return d.Int(path)
+	return d.integer(path)
 }
 
 // Num is the number at path as a measured value of kind k; a negative
@@ -430,7 +430,7 @@ func (d *Doc) OptInt(path string, def int64) (int64, bool) {
 func (d *Doc) Num(path string, k value.Kind) value.Value { return d.state(d.num0(path, k)) }
 
 func (d *Doc) num0(path string, k value.Kind) value.Value {
-	f, ok := d.Float(path)
+	f, ok := d.float(path)
 	if !ok {
 		return value.Unread(k, value.Missing)
 	}
@@ -468,7 +468,7 @@ func (d *Doc) optNum0(path string, k value.Kind, absent value.Value) value.Value
 func (d *Doc) Time(path string) value.Value { return d.state(d.time0(path)) }
 
 func (d *Doc) time0(path string) value.Value {
-	s, ok := d.Str(path)
+	s, ok := d.str(path)
 	if !ok {
 		return value.Unread(value.Time, value.Missing)
 	}
@@ -479,7 +479,7 @@ func (d *Doc) time0(path string) value.Value {
 func (d *Doc) OptTime(path string) value.Value { return d.state(d.optTime0(path)) }
 
 func (d *Doc) optTime0(path string) value.Value {
-	s, ok := d.OptStr(path)
+	s, ok := d.optStr(path)
 	if !ok {
 		return value.Unread(value.Time, value.Missing)
 	}
@@ -503,7 +503,7 @@ func (d *Doc) timeOf(path, s string) value.Value {
 func (d *Doc) Word(path, set string) value.Value { return d.state(d.word0(path, set)) }
 
 func (d *Doc) word0(path, set string) value.Value {
-	s, ok := d.Str(path)
+	s, ok := d.str(path)
 	if !ok {
 		return value.UnreadWord(set, value.Missing)
 	}
@@ -516,11 +516,11 @@ func (d *Doc) OptWord(path, set, absent string) value.Value {
 }
 
 func (d *Doc) optWord0(path, set, absent string) value.Value {
-	s, ok := d.OptStr(path)
+	s, ok := d.optStr(path)
 	if !ok {
 		return value.UnreadWord(set, value.Missing)
 	}
-	if !d.Has(path) {
+	if !d.has(path) {
 		s = absent
 	}
 	return value.W(set, s)
@@ -532,7 +532,7 @@ func (d *Doc) Name(n value.Names, k value.NameKind, path, scope string) value.Va
 }
 
 func (d *Doc) name0(n value.Names, k value.NameKind, path, scope string) value.Value {
-	s, ok := d.Str(path)
+	s, ok := d.str(path)
 	if !ok {
 		return value.UnreadName(k, value.Missing)
 	}
@@ -554,7 +554,7 @@ func (d *Doc) selfName0(n value.Names, k value.NameKind, scope string) value.Val
 
 // SelfWord is this element as a word of set (an array of words); a word
 // outside the set is a fault in the read.
-func (d *Doc) SelfWord(set string) (string, bool) {
+func (d *Doc) selfWord(set string) (string, bool) {
 	s, ok := d.strSelf()
 	if ok && !value.InSet(set, s) {
 		d.fail(d.path, "not a word of "+set)
@@ -571,11 +571,11 @@ func (d *Doc) Fail(path, what string) { d.fail(join(d.path, path), what) }
 func (d *Doc) Quantity(path string) value.Value { return d.state(d.quantity0(path)) }
 
 func (d *Doc) quantity0(path string) value.Value {
-	s, ok := d.Str(path)
+	s, ok := d.str(path)
 	if !ok {
 		return value.Unread(value.Bytes, value.Missing)
 	}
-	n, ok := ParseQuantity(s)
+	n, ok := parseQuantity(s)
 	if !ok {
 		d.fail(join(d.path, path), "not a quantity")
 		return value.Unread(value.Bytes, value.Missing)
@@ -583,7 +583,7 @@ func (d *Doc) quantity0(path string) value.Value {
 	return value.Of(value.Bytes, float64(n))
 }
 
-// ParseQuantity parses a Kubernetes quantity in the full grammar of
+// parseQuantity parses a Kubernetes quantity in the full grammar of
 // k8s.io/apimachinery's resource.Quantity (brief source K8):
 //
 //	<quantity>        ::= <signedNumber><suffix>
@@ -595,7 +595,7 @@ func (d *Doc) quantity0(path string) value.Value {
 //
 // in exact arithmetic, and returns it as whole bytes rounded up, as
 // Quantity.Value does. A negative quantity or one beyond int64 is not a size.
-func ParseQuantity(s string) (int64, bool) {
+func parseQuantity(s string) (int64, bool) {
 	r, ok := quantity(s)
 	if !ok || r.Sign() < 0 {
 		return 0, false

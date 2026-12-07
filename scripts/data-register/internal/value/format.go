@@ -183,6 +183,11 @@ func Human(b int64) string {
 
 // Duration writes seconds as days, hours, minutes or seconds, whichever is
 // the largest whole unit.
+// Rounds reports a duration Duration does not write exactly.
+func Rounds(sec float64) bool {
+	return math.Mod(sec, 60) != 0 && (sec >= 3600 || sec != math.Trunc(sec))
+}
+
 func Duration(sec float64) string {
 	switch {
 	case sec == 0:

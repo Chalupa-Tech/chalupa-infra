@@ -1,6 +1,7 @@
 package source
 
 import (
+	"errors"
 	"os/exec"
 	"testing"
 	"time"
@@ -20,8 +21,15 @@ func TestKubectlIsBounded(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("the deadline did not stop the call: %s", d)
 	}
-	if _, err := (Kubectl{Bin: "yes", MaxBytes: 1 << 16, Timeout: 5 * time.Second}).Kubectl(); err == nil {
+	// the deadline is far off, so only the size cap can stop this one
+	start = time.Now()
+	if _, err := (Kubectl{Bin: "yes", MaxBytes: 1 << 16, Timeout: 20 * time.Second}).Kubectl(); err == nil {
 		t.Error("an endless body returned")
+	} else if !errors.Is(err, errTooLarge) {
+		t.Errorf("an endless body stopped, but not by the size cap: %v", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("the size cap did not stop the call: %s", d)
 	}
 	out, err := (Kubectl{Bin: "echo", MaxBytes: 1 << 16}).Kubectl("hello")
 	if err != nil || string(out) != "hello\n" {

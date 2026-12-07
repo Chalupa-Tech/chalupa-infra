@@ -120,7 +120,7 @@ func TestScalar(t *testing.T) {
 // trusted (finding e2#39; this test used to keep the other sample).
 func TestKeyedMissingLabelIsShape(t *testing.T) {
 	v, f, m := ok(t, body(sample(`"a":"1"`, "1"), sample(`"b":"x"`, "2")))
-	got := v.Keyed("a")
+	got := v.keyed("a")
 	if len(got) != 0 {
 		t.Errorf("keyed: %v", got)
 	}
@@ -130,7 +130,7 @@ func TestKeyedMissingLabelIsShape(t *testing.T) {
 	}
 	// an empty label value is as good as missing
 	v, f, m = ok(t, body(sample(`"a":""`, "1")))
-	if got := v.Keyed("a"); len(got) != 0 {
+	if got := v.keyed("a"); len(got) != 0 {
 		t.Errorf("empty label keyed: %v", got)
 	}
 	if ps := f.ProblemsSince(m); len(ps) != 1 || ps[0].Kind != Shape {
@@ -140,7 +140,7 @@ func TestKeyedMissingLabelIsShape(t *testing.T) {
 
 func TestKeyedRepeatedKeyIsAmbiguous(t *testing.T) {
 	v, f, m := ok(t, body(sample(`"a":"1"`, "1"), sample(`"a":"1"`, "2"), sample(`"a":"1"`, "3"), sample(`"a":"2"`, "4")))
-	got := v.Keyed("a")
+	got := v.keyed("a")
 	if _, has := got["1"]; has || got["2"] != 4 || len(got) != 1 {
 		t.Errorf("keyed: %v", got)
 	}
@@ -152,7 +152,7 @@ func TestKeyedRepeatedKeyIsAmbiguous(t *testing.T) {
 
 func TestKeyedMultiLabelAndBy(t *testing.T) {
 	v, f, m := ok(t, body(sample(`"ns":"n","pod":"p"`, "7")))
-	if got := v.Keyed("ns", "pod"); got["n/p"] != 7 {
+	if got := v.keyed("ns", "pod"); got["n/p"] != 7 {
 		t.Errorf("keyed: %v", got)
 	}
 	by := v.By("ns", value.Bytes)
@@ -162,14 +162,14 @@ func TestKeyedMultiLabelAndBy(t *testing.T) {
 	if len(f.ProblemsSince(m)) != 0 {
 		t.Error("problems")
 	}
-	if _, good := v.Label(5, "ns"); good {
+	if _, good := v.label(5, "ns"); good {
 		t.Error("out of range label")
 	}
 }
 
 func TestVectorLabelAccessRecorded(t *testing.T) {
 	v, f, _ := ok(t, body(sample(`"a":"1"`, "1")))
-	v.Keyed("a")
+	v.keyed("a")
 	if !f.Calls[0].Access()["data.result[].metric.a"] {
 		t.Errorf("access: %v", f.Calls[0].Access())
 	}
@@ -223,13 +223,13 @@ m{type="beta",x="3"} 4
 	if got := fs.Sum("m", map[string]string{"type": "alp"}, value.Count); got.State != value.NotApplicable {
 		t.Errorf("exact must not match a substring: %v", got)
 	}
-	if got := fs.Count("m", map[string]string{"type~": "alp"}); got != 2 {
+	if got := fs.count("m", map[string]string{"type~": "alp"}); got != 2 {
 		t.Errorf("count: %d", got)
 	}
-	if l, good := fs.Label("m", map[string]string{"x": "3"}, "type"); !good || l != "beta" {
+	if l, good := fs.label("m", map[string]string{"x": "3"}, "type"); !good || l != "beta" {
 		t.Errorf("label: %q %v", l, good)
 	}
-	if _, good := fs.Label("m", nil, "type"); good {
+	if _, good := fs.label("m", nil, "type"); good {
 		t.Error("label of several samples")
 	}
 }
@@ -320,7 +320,7 @@ func TestKeyedByDerivedCollision(t *testing.T) {
 		h, _, _ := strings.Cut(s, ":")
 		return h, ok
 	}
-	got := v.KeyedBy(ip, "instance")
+	got := v.keyedBy(ip, "instance")
 	if _, ok := got["10.0.0.1"]; ok || got["10.0.0.2"] != 3 {
 		t.Errorf("keyed: %v", got)
 	}
@@ -342,7 +342,7 @@ func TestExpositionDuplicates(t *testing.T) {
 	if p != nil {
 		t.Fatal(p)
 	}
-	if s, ok := fs.Label("flag", map[string]string{"name": "cap"}, "value"); ok {
+	if s, ok := fs.label("flag", map[string]string{"name": "cap"}, "value"); ok {
 		t.Errorf("ambiguous flag answered %q", s)
 	}
 }
