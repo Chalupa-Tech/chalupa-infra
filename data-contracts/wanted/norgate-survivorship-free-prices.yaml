@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.norgate-survivorship-free-prices
+name: NORGATE_SURVIVORSHIP_FREE_PRICES
+version: 0.1.0
+status: priced
+domain: data-estate
+description:
+  purpose: "Wide daily prices with delisted names and historical index constituents, free of survivorship bias."
+  usage: "The input every test shares. Free prices are survivorship-biased (1f section 8); this is the first purchase."
+customProperties:
+  - property: source
+    value: { what: "Norgate Data packages", where: "1c [GP1a; GP1b]", terms: "unknown: constituent depth, delisting returns and export terms are open checks (data-needs brief hand-off)" }
+  - property: cost
+    value: "priced, not bought: $630 or $787.50 a year, by package (1c [GP1a; GP1b])"
+  - property: servesPlan
+    value: { plan: "every arm, once the free screen warrants it (roadmap decision 3); the breadth arm is re-run on it", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 10, basis: "data-needs brief section 5 item 5 and hand-off; sufficiency section 4 paid tier", override: none }
+  - property: backfillable
+    value: { answer: "unknown", reason: "how far back the constituents go is an open check" }
+  - property: owner
+    value: { collector: "none until bought; then scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "priced for the operator only if phase 2a's free screen warrants it or the free source fails (data-needs brief section 5, item 5)"
+  - property: measurement
+    value: "the breadth arm re-run after the first purchase (sufficiency 3.5)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

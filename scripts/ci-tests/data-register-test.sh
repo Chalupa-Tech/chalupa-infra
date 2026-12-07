@@ -79,4 +79,54 @@ keep "$copy/data-contracts/nats/events.yaml"
 rm "$copy/data-contracts/nats/events.yaml"
 probe "stream EVENTS uncovered" "no contract: stream EVENTS"
 
+# Wanted entries (data-contracts/wanted/): datasets we intend to acquire.
+# Each rule has a probe: the check must fail for that rule's reason.
+wdir="$copy/data-contracts/wanted"
+snap="$wdir/listing-snapshots.yaml"
+norg="$wdir/norgate-survivorship-free-prices.yaml"
+
+keep "$snap"
+sed -i.bak 's/- property: cost$/- property: costt/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry without a cost label" "missing label cost"
+
+keep "$snap"
+printf '  - property: measure\n    value: { kind: table, target: public.x }\n' >>"$snap"
+probe "a wanted entry carrying a measure" "label measure is not a wanted label"
+
+keep "$snap"
+printf 'servers:\n  - server: nats\n' >>"$snap"
+probe "a wanted entry carrying a source declaration" "field servers not found"
+
+keep "$snap"
+sed -i.bak 's/^status: wanted/status: active/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry with a collected status" 'status "active"'
+
+keep "$norg"
+sed -i.bak 's/^status: priced/status: wanted/' "$norg" && rm -f "$norg.bak"
+probe "a priced cost on a wanted status" "status must be priced"
+
+keep "$snap"
+sed -i.bak 's/streams: \[\]/streams: ["EVENTS"]/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry whose stream exists" "now exists as stream EVENTS"
+
+keep "$snap"
+sed -i.bak 's/tables: \[\]/tables: ["public.candles"]/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry whose table exists" "now exists as table or view public.candles"
+
+keep "$snap"
+sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["events.finnhub.*"]/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry whose subject exists" "now exists as subject events.finnhub.headline"
+
+keep "$snap"
+sed -i.bak 's/^name: LISTING_SNAPSHOTS/name: EVENTS/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry named like a collected contract" "now exists as contract EVENTS"
+
+keep "$snap"
+sed -i.bak 's/^  purpose: "Our own/  purpose: "Changed: our own/' "$snap" && rm -f "$snap.bak"
+probe "a wanted entry changed without the report" "REPORT.md is stale"
+
+keep "$snap"
+rm "$snap"
+probe "a wanted entry deleted without the report" "REPORT.md is stale"
+
 echo "data-register test: ok"

@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.option-end-of-day-history
+name: OPTION_END_OF_DAY_HISTORY
+version: 0.1.0
+status: priced
+domain: data-estate
+description:
+  purpose: "ORATS end-of-day options history."
+  usage: "The option leg N3, when it is reached."
+customProperties:
+  - property: source
+    value: { what: "ORATS end-of-day options download", where: "1b [OP8b]", terms: "unknown: the $599 download's scope is unclear (1b [OP8b])" }
+  - property: cost
+    value: "priced, not bought: a $599 download whose scope is unclear (1b [OP8b])"
+  - property: servesPlan
+    value: { plan: "the option leg, N3 (news-signals); not the learning-curve protocol", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 13, basis: "data-needs brief section 5 item 6 and hand-off to 1d", override: none }
+  - property: backfillable
+    value: { answer: "unknown", reason: "not checked" }
+  - property: owner
+    value: { collector: "none until bought; then scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+  - property: gate
+    value: "N3's leg is reached (data-needs brief section 5, item 6)"
+  - property: measurement
+    value: "none yet: priced when the leg is reached"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

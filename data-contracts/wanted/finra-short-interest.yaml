@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.finra-short-interest
+name: FINRA_SHORT_INTEREST
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "FINRA short interest, published twice a month."
+  usage: "Short-interest features for the source arm. Blocked until FINRA's terms are read and permit this use."
+customProperties:
+  - property: source
+    value: { what: "FINRA short interest files", where: "1f [SO1a]; 1f section 11a", terms: "unknown: blocked until the terms are read (1f section 11a)" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "source arm, short-interest group (sufficiency 3.3, arm 3)", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 8, basis: "data-sufficiency brief section 4 row 6 and section 5 hand-off, sixth", override: none }
+  - property: backfillable
+    value: { answer: "unknown", reason: "not checked; depends on how far back FINRA's files go and its terms" }
+  - property: owner
+    value: { collector: "go-event-feed (market-data owns the repo) if only a current file is available, else scheduled batch job (not yet scoped)", storage: "unknown: depends on whether history exists", scoped: "no" }
+  - property: gate
+    value: "read FINRA's terms (1f section 11a); phase 1i2 rechecks them"
+  - property: measurement
+    value: "source arm, short-interest group (sufficiency 3.3, arm 3)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }

@@ -21,6 +21,7 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/wanted"
 )
 
 const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors] collect|report|check
@@ -289,6 +290,7 @@ func loadSnapshot(path string) (*snapshot.Snapshot, error) {
 
 type state struct {
 	contracts []*contract.Contract
+	wanted    []*wanted.Entry
 	measured  *snapshot.Snapshot
 	problems  []string
 	uncovered []string
@@ -303,6 +305,9 @@ func build(root string) (*state, error) {
 		s.problems = append(s.problems, err.Error())
 	}
 	s.contracts = cs
+	if s.wanted, err = wanted.LoadAll(dir); err != nil {
+		s.problems = append(s.problems, err.Error())
+	}
 	if s.measured, err = loadSnapshot(mpath); err != nil {
 		s.problems = append(s.problems, err.Error())
 		s.measured = &snapshot.Snapshot{}
@@ -428,6 +433,49 @@ func build(root string) (*state, error) {
 	}
 	sort.Strings(s.uncovered)
 
+	// Wanted entries: valid on their own, and none of them already held.
+	for _, e := range s.wanted {
+		for _, p := range wanted.Validate(e) {
+			s.problems = append(s.problems, e.RelPath+": "+p)
+		}
+	}
+	s.problems = append(s.problems, wanted.Duplicates(s.wanted)...)
+	ex := wanted.Existing{Streams: map[string]string{}, Tables: map[string]string{}, Subjects: map[string]string{}, Names: map[string]string{}}
+	for n := range streams {
+		ex.Streams[n] = "a collected contract measures it"
+	}
+	for n, f := range alertStreams {
+		ex.Streams[n] = "named in " + f
+	}
+	for _, x := range s.measured.Streams {
+		if x.Name.State == value.Measured {
+			ex.Streams[x.Name.Text] = "live in measured.json"
+		}
+	}
+	for _, r := range cat.Relations {
+		ex.Tables[r.Name] = "the chart creates it: " + inventory.CatalogFile
+	}
+	for _, x := range s.measured.Relations {
+		if x.Name.State == value.Measured {
+			ex.Tables[x.Name.Text] = "live in measured.json"
+		}
+	}
+	for _, c := range cs {
+		r, _ := filepath.Rel(root, c.Path)
+		for _, x := range c.Relations() {
+			ex.Tables[x] = "a collected contract covers it: " + r
+		}
+		for _, o := range c.Schema {
+			if o.PhysicalName != "" {
+				ex.Subjects[o.PhysicalName] = r
+			}
+		}
+		ex.Names[strings.ToLower(c.Name)] = r
+		ex.Names[strings.ToLower(c.ID)] = r
+	}
+	s.problems = append(s.problems, wanted.Promoted(s.wanted, ex)...)
+	sort.Strings(s.problems)
+
 	for _, p := range cat.ScheduledPolicies() {
 		sec := value.Unread(value.Seconds, value.NotExposed)
 		if p.Seconds != nil {
@@ -439,7 +487,7 @@ func build(root string) (*state, error) {
 }
 
 func (s *state) render() string {
-	return report.Render(report.Input{Contracts: s.contracts, Snapshot: s.measured, Declared: s.declared, Uncovered: s.uncovered})
+	return report.Render(report.Input{Contracts: s.contracts, Wanted: s.wanted, Snapshot: s.measured, Declared: s.declared, Uncovered: s.uncovered})
 }
 
 func writeReport(root string) error {
@@ -451,7 +499,7 @@ func writeReport(root string) error {
 	if err := os.WriteFile(rpath, []byte(s.render()), 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "wrote %s (%d contracts)\n", rpath, len(s.contracts))
+	fmt.Fprintf(os.Stderr, "wrote %s (%d contracts, %d wanted)\n", rpath, len(s.contracts), len(s.wanted))
 	for _, p := range s.problems {
 		fmt.Fprintln(os.Stderr, "problem:", p)
 	}
@@ -480,6 +528,6 @@ func check(root string) error {
 	if len(probs) > 0 {
 		return fmt.Errorf("data-register check: %d problems\n  %s", len(probs), strings.Join(probs, "\n  "))
 	}
-	fmt.Printf("data-register check: %d contracts, every stream and table covered, report current\n", len(s.contracts))
+	fmt.Printf("data-register check: %d contracts and %d wanted entries, every stream and table covered, report current\n", len(s.contracts), len(s.wanted))
 	return nil
 }

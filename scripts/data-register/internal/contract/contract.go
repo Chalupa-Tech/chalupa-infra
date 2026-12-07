@@ -144,7 +144,11 @@ func Load(path string) (*Contract, error) {
 	return &c, nil
 }
 
-// LoadAll reads every *.yaml under dir, sorted by path.
+// WantedDir is the directory under data-contracts/ that holds wanted
+// entries; LoadAll does not read it.
+const WantedDir = "wanted"
+
+// LoadAll reads every *.yaml under dir, sorted by path, except the wanted/ directory.
 func LoadAll(dir string) ([]*Contract, error) {
 	var paths []string
 	var ymlErrs []error
@@ -153,6 +157,10 @@ func LoadAll(dir string) ([]*Contract, error) {
 			return err
 		}
 		if d.IsDir() {
+			// Wanted entries are datasets we do not hold: package wanted loads them.
+			if filepath.Clean(p) == filepath.Join(dir, WantedDir) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		switch {

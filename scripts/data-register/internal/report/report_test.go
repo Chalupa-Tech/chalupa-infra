@@ -1,12 +1,14 @@
 package report
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/wanted"
 )
 
 func ctr(id, store, name string, readers any, signal, alert string) *contract.Contract {
@@ -295,5 +297,97 @@ func TestChangedSelectorShowsNoMeasurement(t *testing.T) {
 	}
 	if out := Render(Input{Contracts: []*contract.Contract{ev}, Snapshot: s}); strings.Contains(out, "7,654,321") {
 		t.Fatal("a measurement of the old target is shown under the changed contract")
+	}
+}
+
+func TestWantedSectionSaysNotCollected(t *testing.T) {
+	es, err := wanted.LoadAll("../../../../data-contracts")
+	if err != nil || len(es) < 10 {
+		t.Fatalf("%d entries, %v", len(es), err)
+	}
+	out := Render(Input{Wanted: es})
+	sec := out[strings.Index(out, "## Wanted datasets"):]
+	sec = sec[:strings.Index(sec[3:], "\n## ")+3]
+	rows := 0
+	lastRank := 0
+	for _, l := range strings.Split(sec, "\n") {
+		if !strings.HasPrefix(l, "| ") || strings.HasPrefix(l, "| Rank") {
+			continue
+		}
+		rows++
+		if strings.Count(l, NotCollected) != 2 {
+			t.Errorf("a wanted row without both measurement cells saying %q: %s", NotCollected, l)
+		}
+		var n int
+		if _, err := fmt.Sscanf(l, "| %d |", &n); err != nil || n < lastRank {
+			t.Errorf("rows not ranked ascending (%d after %d): %s", n, lastRank, l)
+		}
+		lastRank = n
+	}
+	if rows != len(es) {
+		t.Errorf("%d rows for %d entries", rows, len(es))
+	}
+	if strings.Contains(sec, "| - |") || strings.Contains(sec, "|  |") {
+		t.Error("a blank or dash cell in the wanted section")
+	}
+}
+
+func TestWantedOverrideReordersAndShows(t *testing.T) {
+	es, _ := wanted.LoadAll("../../../../data-contracts")
+	for _, e := range es {
+		if e.Rank() != 13 {
+			continue
+		}
+		for i, p := range e.Custom {
+			if p.Property == "priority" {
+				e.Custom[i].Value = map[string]any{"rank": 13, "basis": "b", "override": map[string]any{"rank": 2, "by": "o", "date": "d", "reason": "r"}}
+			}
+		}
+	}
+	out := Render(Input{Wanted: es})
+	i := strings.Index(out, "| 2 (override) |")
+	j := strings.Index(out, "| 3 | [")
+	if i < 0 || j < 0 || i > j {
+		t.Fatalf("an override to rank 2 should list before rank 3, marked: override at %d, rank 3 at %d", i, j)
+	}
+}
+
+// Every word of a wanted entry is claimed text: with marks on, removing the
+// marks gives the plain report, and rewriting every entry changes only
+// marked text.
+func TestWantedTextIsAllClaimed(t *testing.T) {
+	load := func() []*wanted.Entry {
+		es, err := wanted.LoadAll("../../../../data-contracts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return es
+	}
+	es := load()
+	marked := Render(Input{Wanted: es, Marks: true})
+	plain := Render(Input{Wanted: es})
+	if strings.NewReplacer(Open, "", Close, "").Replace(marked) != plain {
+		t.Fatal("the markers change the report beyond themselves")
+	}
+	es2 := load()
+	for _, e := range es2 {
+		e.Status = "ZZ " + e.Status
+		e.Description["purpose"] = "ZZ"
+		for i, p := range e.Custom {
+			if s, ok := p.Value.(string); ok {
+				e.Custom[i].Value = "ZZ " + s
+			}
+		}
+	}
+	got := Render(Input{Wanted: es2, Marks: true})
+	for _, l := range strings.Split(got, "\n") {
+		if strings.Contains(l, "ZZ") && !strings.Contains(l, Open) {
+			t.Errorf("rewritten entry text outside a mark: %s", l)
+		}
+		if i := strings.Index(l, "ZZ"); i >= 0 {
+			if strings.Count(l[:i], Open) <= strings.Count(l[:i], Close) {
+				t.Errorf("rewritten text not inside a mark: %s", l)
+			}
+		}
 	}
 }
