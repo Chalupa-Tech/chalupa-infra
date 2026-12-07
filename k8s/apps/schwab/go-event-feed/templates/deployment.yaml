@@ -46,8 +46,7 @@ spec:
                 secretKeyRef:
                   name: go-event-feed-finnhub
                   key: FINNHUB_API_KEY
-            # POLLERS is unset, so every poller runs, finra_short_interest included:
-            # without these two the service refuses to start.
+            # With both set, POLLERS=all (the default here) also runs finra_short_interest.
             - name: FINRA_CLIENT_ID
               valueFrom:
                 secretKeyRef:
