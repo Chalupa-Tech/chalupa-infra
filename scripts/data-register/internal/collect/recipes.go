@@ -445,12 +445,23 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 	// Metric names are chosen by exporters: they go to the local log only.
 	// The first row is the largest only if it says which metric it is
 	// and no row of the ranking is larger or unreadable (entry 4 #5).
+	// Every row must name its metric, once (entry 10 #4).
+	rows := t.Items("data.seriesCountByMetricName")
+	unique := source.IndexBy(rows, t.OK(), source.ByField("name"))
+	identified := unique.Whole()
+	for _, key := range unique.Keys() {
+		if _, l := unique.Get(key); l != value.Found {
+			identified = false
+		}
+	}
 	var largest value.Value
-	for i, x := range t.Items("data.seriesCountByMetricName") {
+	for i, x := range rows {
 		n := x.Num("value", value.Count)
 		named := c.src.LogText(x, "name", fmt.Sprintf("tsdb top metric %d", i+1), value.Format(n))
 		switch {
-		case i == 0 && !named:
+		case !identified:
+			largest = value.Unread(value.Count, value.Conflict)
+		case !named:
 			largest = value.Unread(value.Count, value.Missing)
 		case i == 0:
 			largest = n

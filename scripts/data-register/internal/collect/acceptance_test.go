@@ -832,3 +832,59 @@ func TestLogAndRankingEdges(t *testing.T) {
 		}
 	}
 }
+
+// Codex review 369 entry 10 #3 to #5.
+func TestRound3Edges(t *testing.T) {
+	pods := func(f func(p obj)) *snapshot.Dataset {
+		return run(t, &world{edit: rewrite("pods", func(v any) any {
+			m := v.(map[string]any)
+			p := pod("schwab-ddowell", "other-1", "Running", "StatefulSet/other", []string{"sidecar"})
+			f(p)
+			m["items"] = append(m["items"].([]any), p)
+			return v
+		})}).Datasets["obs.vl"]
+	}
+	for name, f := range map[string]func(p obj){
+		"a pod in phase Unknown": func(p obj) {
+			p["status"].(obj)["phase"] = "Unknown"
+			p["spec"].(obj)["containers"] = arr{obj{"name": "go-paper-trader"}}
+			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": false}}
+		},
+		"a ready status the spec does not list": func(p obj) {
+			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": true}}
+		},
+	} {
+		if d := pods(f); len(factsOf(d, "log.workload")) != 0 {
+			t.Errorf("%s in a second owner: the name is published: %v", name, d.Facts)
+		}
+	}
+	for name, edit := range map[string]func(rows []any){
+		"a later row without a name": func(rows []any) { delete(rows[1].(map[string]any), "name") },
+		"a metric named twice":       func(rows []any) { rows[1].(map[string]any)["name"] = rows[0].(map[string]any)["name"] },
+	} {
+		edit := edit
+		vm := run(t, &world{edit: rewrite("vm-tsdb", func(v any) any {
+			edit(v.(map[string]any)["data"].(map[string]any)["seriesCountByMetricName"].([]any))
+			return v
+		})}).Datasets["obs.vm"]
+		for _, f := range factsOf(vm, "vm.largest-metric") {
+			if f.Args["series"].Known() {
+				t.Errorf("%s: largest %v", name, f.Args["series"])
+			}
+		}
+	}
+	// a refresh offset beside a compression key: CI's rule, and the live one
+	s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
+		for _, j := range v.([]any) {
+			if jm := j.(map[string]any); jm["proc"] == "policy_compression" {
+				jm["settings"] = []any{map[string]any{"k": "compress_after", "s": 604800}, map[string]any{"k": "start_offset", "s": 86400}}
+			}
+		}
+		return v
+	})})
+	for _, j := range s.Jobs {
+		if j.Policy.Text == "compression" && !j.Settings["compress_after"].Known() {
+			t.Errorf("compress_after beside a refresh offset differs from CI's rule: %v", j.Settings["compress_after"])
+		}
+	}
+}

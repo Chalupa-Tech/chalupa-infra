@@ -439,8 +439,11 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 			own[k] = true
 		}
 	}
-	for _, groups := range policySettings {
-		for _, group := range groups {
+	// the keys of the two policies the catalog and CI hold: a refresh
+	// offset beside a compression key is not one of them, there or here
+	// (entry 10 #5)
+	for _, p := range []string{"retention", "compression"} {
+		for _, group := range policySettings[p] {
 			for _, k := range group {
 				if _, l := set.Get(k); !own[k] && l != value.Absent {
 					foreign = true
@@ -530,7 +533,9 @@ func (c *Collector) readPods() error {
 		}
 		owner := c.ownerOf(key, pod, rss)
 		phase := pod.Enum("status.phase", "pod.phase")
-		if ns, _, _ := strings.Cut(key, "/"); inScope[ns] && (value.Is(phase, "Running").True() || !phase.Known()) {
+		// Unknown: the node stopped reporting, and the pod may run
+		unsure := !phase.Known() || value.Is(phase, "Unknown").True()
+		if ns, _, _ := strings.Cut(key, "/"); inScope[ns] && (value.Is(phase, "Running").True() || unsure) {
 			// a container runs when its own status says ready: a Running
 			// pod may hold a container still waiting (Codex review 369 #2).
 			// Readiness that cannot be read (no status, two statuses, a
@@ -547,10 +552,23 @@ func (c *Collector) readPods() error {
 			if !owner.Known() {
 				who = "pod " + key
 			}
-			for _, ct := range spec.Keys() {
+			// a status for a container the spec does not list: the answer
+			// contradicts itself, so every container of it may run
+			names := spec.Keys()
+			inSpec := map[string]bool{}
+			for _, ct := range names {
+				inSpec[ct] = true
+			}
+			for _, ct := range st.Keys() {
+				if !inSpec[ct] {
+					unsure = true
+					names = append(names, ct)
+				}
+			}
+			for _, ct := range names {
 				ready := false
 				s, l := st.Get(ct)
-				if l == value.Found && phase.Known() {
+				if l == value.Found && !unsure {
 					f := s.Flag("ready")
 					if f.Known() && !f.True() {
 						continue // confirmed not ready: not running it now

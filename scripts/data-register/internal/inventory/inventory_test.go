@@ -156,7 +156,7 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 		// a comment, a raw action that would span lines
 		"a conditional across two values": head + "          annotations:\n            a: \"{{ if .Values.x }}\"\n            b: \"{{ end }}\"\n",
 		"an action in a comment":          head + "        # {{ if .Values.x }}\n        - alert: B\n          expr: nats_stream_total_messages{stream_name=\"SECOND\"} > 0\n        # {{ end }}\n",
-		"a value action in a comment":     head + "        # {{ .Values.rules }}\n",
+		"a value action in a comment":     head + "        # {{ .Values.rules | quote }}\n",
 		"a raw action across lines":       head + "          annotations:\n            a: {{\n`x`}}\n",
 		// the sweep of entry 4's classes
 		"a value action unquoted":        head + "          annotations:\n            a: {{ .Values.a }}\n",

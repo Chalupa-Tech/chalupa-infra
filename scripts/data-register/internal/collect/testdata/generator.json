@@ -3940,10 +3940,8 @@
  "sql jobs | disagreeing duplicate [].settings": {
   "changes": {
    "/datasets/db.candles_1h/facts[job.setting]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[job.setting#2]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/datasets/db.quotes/facts[job.setting]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/jobs[id=1001]/settings/compress_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/jobs[id=1002]/settings/drop_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/jobs[id=1004]/settings/start_offset": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
@@ -4129,7 +4127,11 @@
    "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
- "vm-tsdb | duplicate data.seriesCountByMetricName": {},
+ "vm-tsdb | duplicate data.seriesCountByMetricName": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}"
+  }
+ },
  "vm-tsdb | renamed data.seriesCountByMetricName": {},
  "vm-tsdb | unknown words": {
   "changes": {
