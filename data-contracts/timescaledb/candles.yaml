@@ -59,7 +59,7 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (configmap-init-sql.yaml "No retention on candles"), live: none }
-      compression: { declared: "30 days (migration 012_compress_candles.sql; segmentby symbol and frequency, orderby time DESC; go-market-store v0.11.3 sends only new or changed rows to the upsert, so the nightly backfill does not reopen chunks)", live: "none until migration 012 is applied; 0 of 81 chunks compressed on 2026-12-03 (chalupa-brain workstreams/market-data/briefs/storage-and-wal-volume-findings.md:69)" }
+      compression: { declared: "30 days (migration 012_compress_candles.sql; segmentby symbol and frequency, orderby time DESC; go-market-store v0.11.3 sends only new or changed rows to the upsert, so the nightly backfill does not reopen chunks)", live: "30 days, job 1032 policy_compression scheduled; segmentby symbol, frequency, orderby time DESC; 78 of 81 chunks compressed on 2026-12-06, 361 MB before and 45 MB after (read-only query, session 362); first nightly backfill under v0.11.3 not yet read (due after 2026-12-07 21:30 ET)" }
   - property: aging
     value: [{ tier: hot, until: 30d }, { tier: compressed, after: 30d }, { tier: deleted, after: never }]
   - property: quality
