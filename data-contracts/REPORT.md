@@ -66,7 +66,7 @@ Every other column is what the entry says.
 | 5 | [EDGAR_INSIDER_TRANSACTIONS](#wanted-edgar_insider_transactions) | wanted | free | source arm, event-features group (sufficiency 3.3, arm 3) | yes | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 6 | [OSAP_PREDICTORS](#wanted-osap_predictors) | wanted | free | source arm, published-predictors group (sufficiency 3.3, arm 3) | yes | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 7 | [MACRO_VINTAGES](#wanted-macro_vintages) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | yes | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
-| 8 | [FINRA_SHORT_INTEREST](#wanted-finra_short_interest) | wanted | free | source arm, short-interest group (sufficiency 3.3, arm 3) | unknown | go-event-feed (market-data owns the repo) if only a current file is available, else scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
+| 8 | [FINRA_SHORT_INTEREST](#wanted-finra_short_interest) | wanted | free | source arm, short-interest group (sufficiency 3.3, arm 3) | yes | go-event-feed (market-data owns the repo), settled in session 374 (1f section 9) | 2 names | not collected, nothing measured | not collected, nothing measured |
 | 9 | [KALSHI_HISTORY](#wanted-kalshi_history) | wanted | free | the resolution study (data-needs brief); not the learning-curve protocol | unknown | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 10 | [NORGATE_SURVIVORSHIP_FREE_PRICES](#wanted-norgate_survivorship_free_prices) | priced | priced, not bought: $630 or $787.50 a year, by package (1c [GP1a; GP1b]) | every arm, once the free screen warrants it (roadmap decision 3); the breadth arm is re-run on it | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 11 | [IBORROWDESK_BORROW_FEES](#wanted-iborrowdesk_borrow_fees) | priced | priced, not bought: $29 a month (1c [GP4b]) | any short leg of the news-signals plans | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
@@ -196,17 +196,17 @@ The macro interactions of the reference model; each vintage is what was known on
 
 FINRA short interest, published twice a month.
 
-Short-interest features for the source arm. Blocked until FINRA's terms are read and permit this use.
+Short-interest features for the source arm. Kept in its own table so a purge under FINRA's general terms clause 10.5 is one statement; every revision is a row with its own received_at.
 
-- source: terms: unknown: blocked until the terms are read (1f section 11a), what: FINRA short interest files, where: 1f [SO1a]; 1f section 11a
+- source: terms: operator decision, 2026-12-07: stays in the free build order; its own purgeable table (1f section 9, clause 10.5); FINRA Specific Terms for Equity Data fetched by the operator in session 371 (1f section 11a), what: FINRA consolidated short interest, one partition per settlement date, where: FINRA Public credential, consolidatedShortInterest; 1f [SO1a]; 1f section 9 and 11a; our measurement finra-limits
 - cost: free
 - servesPlan: plan: source arm, short-interest group (sufficiency 3.3, arm 3), workstream: news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)
 - priority: basis: data-sufficiency brief section 4 row 6 and section 5 hand-off, sixth, override: none, rank: 8
-- backfillable: answer: unknown, reason: not checked; depends on how far back FINRA's files go and its terms
-- owner: collector: go-event-feed (market-data owns the repo) if only a current file is available, else scheduled batch job (not yet scoped), scoped: no, storage: unknown: depends on whether history exists
-- gate: read FINRA's terms (1f section 11a); phase 1i2 rechecks them
+- backfillable: answer: yes, reason: the API served 214 settlement dates from 2017-12-29 to 2026-11-13 (our measurement finra-limits, 1f section 11a)
+- owner: collector: go-event-feed (market-data owns the repo), settled in session 374 (1f section 9), scoped: yes: data-estate phase 1i5, storage: table finra_short_interest written by go-market-store, view finra_short_interest_latest, every revision kept
+- gate: data-estate phase 1i5 builds the collector; its inputs are settled in 1f sections 9 and 11a
 - measurement: source arm, short-interest group (sufficiency 3.3, arm 3)
-- appearsAs: streams: , subjectsLike: , tables:
+- appearsAs: streams: , subjectsLike: , tables: public.finra_short_interest; public.finra_short_interest_latest
 - measured: not collected, nothing measured
 
 ### Wanted: KALSHI_HISTORY
