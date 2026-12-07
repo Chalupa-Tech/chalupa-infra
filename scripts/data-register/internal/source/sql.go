@@ -46,7 +46,7 @@ func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Pro
 	tok := sqlToken(g)
 	stmt := sqlPrelude
 	if g != nil {
-		stmt += "lock table " + QuoteIdent(g.Target) + " in access share mode; "
+		stmt += "lock table " + string(QuoteIdent(g.Target)) + " in access share mode; "
 	}
 	stmt += tok + "; select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) from (" + query + ") t; " + tok
 	out, p := f.run(read, "-n", db.Namespace, "exec", db.Pod, "-c", db.Container, "--",
@@ -68,8 +68,8 @@ func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Pro
 	if tp != nil {
 		return nil, tp
 	}
-	started, ok1 := td.Str("started")
-	dbOID, ok2 := td.Str("db")
+	started, ok1 := td.str("started")
+	dbOID, ok2 := td.str("db")
 	if !ok1 || !ok2 || started == "" || dbOID == "" {
 		return nil, f.failed(&Problem{Read: read, Kind: Shape})
 	}
@@ -83,7 +83,7 @@ func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Pro
 		return nil, f.failed(&Problem{Read: read, Kind: Moved})
 	}
 	if g != nil {
-		rel, _ := td.Str("rel")
+		rel, _ := td.str("rel")
 		if g.OID == "" || rel != g.OID {
 			f.logf("%s: %s is not the relation the catalog read", read, g.Target)
 			return nil, f.failed(&Problem{Read: read, Kind: Moved})
@@ -117,7 +117,7 @@ func sqlToken(g *Guard) string {
 	fields := `'started', to_char(pg_postmaster_start_time() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ` +
 		`'db', (select oid::text from pg_database where datname = current_database())`
 	if g != nil {
-		lit := Literal(QuoteIdent(g.Target))
+		lit := Literal(string(QuoteIdent(g.Target)))
 		fields += `, 'rel', ` + lit + `::regclass::oid::text, 'parts', (with recursive t(relid) as (select ` + lit +
 			`::regclass::oid union select i.inhrelid from pg_catalog.pg_inherits i join t on i.inhparent = t.relid) ` +
 			`select jsonb_agg(relid::text order by relid) from t), 'guard', ` + guardCheck(g.Target, g.TimeCol)
@@ -125,13 +125,18 @@ func sqlToken(g *Guard) string {
 	return "select jsonb_build_object(" + fields + ")"
 }
 
+// Ident is a quoted SQL identifier: the only text a query may hold that
+// is not a constant (collect's static check), since quoting makes it a
+// name and never a clause.
+type Ident string
+
 // QuoteIdent quotes a schema.name for SQL.
-func QuoteIdent(s string) string {
+func QuoteIdent(s string) Ident {
 	parts := strings.Split(s, ".")
 	for i, p := range parts {
 		parts[i] = `"` + strings.ReplaceAll(p, `"`, `""`) + `"`
 	}
-	return strings.Join(parts, ".")
+	return Ident(strings.Join(parts, "."))
 }
 
 // Literal quotes a string for SQL.
@@ -145,7 +150,7 @@ func Literal(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 // row is read. Query takes the ACCESS SHARE lock a SELECT takes anyway
 // first, so the relation cannot be dropped or swapped during the read.
 func guardCheck(target, timeCol string) string {
-	lit := Literal(QuoteIdent(target))
+	lit := Literal(string(QuoteIdent(target)))
 	// Every descendant, through partitioning or plain inheritance (a
 	// hypertable's chunks are inherited): a scan of the table reads them all.
 	cond := "c.oid = " + lit + "::regclass and c.relkind in ('r', 'p') and not c.relrowsecurity and not exists " +

@@ -146,10 +146,12 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 		return nil, fmt.Errorf("no declared site names (data-contracts/names.json); nothing written")
 	}
 	lookback := c.Cfg.Lookback
-	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback}
+	// one instant for the whole collection: every metric is evaluated at it
+	at := c.Now().Truncate(time.Second)
+	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback, At: at.Unix()}
 	decl := Declared(c.Contracts, c.Catalog, c.Site)
 	c.names = value.Names{D: decl}
-	c.s = &snapshot.Snapshot{CollectedAt: c.Now().UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
+	c.s = &snapshot.Snapshot{CollectedAt: at.UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
 	c.inv = inventory{}
 
 	before, err := c.dbPod()
@@ -233,8 +235,9 @@ func merge(a, b []source.Problem) []source.Problem {
 // and its PostgreSQL container (by container id and restart count). The
 // SQL bracket (source.Query) also catches a restart in place.
 type dbIdentity struct {
-	pod, uid, container string
-	restarts            value.Value
+	pod, uid  string
+	container source.Token
+	restarts  value.Value
 }
 
 // dbPod finds the database primary and its PostgreSQL container, which must
@@ -261,11 +264,11 @@ func (c *Collector) dbPod() (dbIdentity, error) {
 		return none, fmt.Errorf("find database pod: no single status for container %s; nothing written", c.Cfg.DBContainer)
 	}
 	id.restarts = s.Num("restartCount", value.Count)
-	id.container, _ = s.Str("containerID")
+	id.container, _ = s.Token("containerID")
 	if !s.Flag("ready").True() {
 		return none, fmt.Errorf("find database pod: container %s of %s is not ready; nothing written", c.Cfg.DBContainer, obj.Name)
 	}
-	if ps := d.Problems(); len(ps) > 0 || !id.restarts.Known() || id.container == "" {
+	if ps := d.Problems(); len(ps) > 0 || !id.restarts.Known() || id.container == (source.Token{}) {
 		return none, fmt.Errorf("find database pod: its identity could not be read; nothing written")
 	}
 	return id, nil

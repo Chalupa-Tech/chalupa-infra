@@ -45,10 +45,10 @@ type object struct{ kind, ns, name, uid string }
 func readObject(d *Doc) (object, bool) {
 	var o object
 	var ok1, ok2, ok3 bool
-	o.kind, ok1 = d.Str("kind")
-	o.name, ok2 = d.Str("metadata.name")
-	o.uid, ok3 = d.Str("metadata.uid")
-	ns, ok4 := d.OptStr("metadata.namespace")
+	o.kind, ok1 = d.str("kind")
+	o.name, ok2 = d.str("metadata.name")
+	o.uid, ok3 = d.str("metadata.uid")
+	ns, ok4 := d.optStr("metadata.namespace")
 	o.ns = ns
 	return o, ok1 && ok2 && ok3 && ok4 && o.kind != "" && o.name != "" && o.uid != ""
 }
@@ -79,7 +79,7 @@ func identityFault(r Res, ns string, sel map[string]string, objs []*Doc) string 
 		}
 		uids[o.uid], keys[o.ns+"/"+o.name] = true, true
 		if len(sel) > 0 {
-			labels, lok := d.StrMap("metadata.labels")
+			labels, lok := d.strMap("metadata.labels")
 			if !lok {
 				return "unreadable labels"
 			}
@@ -101,7 +101,7 @@ func (f *Fetcher) kube(read string, r Res, ns, name string, sel map[string]strin
 	var objs []*Doc
 	if name != "" {
 		objs = []*Doc{d}
-		if n, _ := d.Str("metadata.name"); n != name {
+		if n, _ := d.str("metadata.name"); n != name {
 			f.logf("%s: the response is not the object asked for", read)
 			return nil, f.failed(&Problem{Read: read, Kind: Shape})
 		}
@@ -180,52 +180,113 @@ func IndexBy(items []*Doc, whole bool, key func(*Doc) (string, bool)) *Index {
 }
 
 // ByName keys objects by metadata.name.
-func ByName(d *Doc) (string, bool) { return d.Str("metadata.name") }
+func ByName(d *Doc) (string, bool) { return d.str("metadata.name") }
 
 // ByNamespacedName keys objects by namespace/name.
 func ByNamespacedName(d *Doc) (string, bool) {
-	ns, ok1 := d.Str("metadata.namespace")
-	n, ok2 := d.Str("metadata.name")
+	ns, ok1 := d.str("metadata.namespace")
+	n, ok2 := d.str("metadata.name")
 	return ns + "/" + n, ok1 && ok2 && ns != "" && n != ""
 }
 
 // ByField keys items by a required, non-empty string field.
 func ByField(path string) func(*Doc) (string, bool) {
 	return func(d *Doc) (string, bool) {
-		s, ok := d.Str(path)
+		s, ok := d.str(path)
 		return s, ok && s != ""
 	}
 }
 
-// ByFirst keys items by the first string of the array at path (an image
-// by its first name).
-func ByFirst(path string) func(*Doc) (string, bool) {
-	return func(d *Doc) (string, bool) {
+// Aliases keys an item by every string of the array at path (an image by
+// each name it is listed under); none, or one that is not a string, and
+// the item cannot be keyed.
+func Aliases(path string) func(*Doc) ([]string, bool) {
+	return func(d *Doc) ([]string, bool) {
 		ns := d.Items(path)
 		if len(ns) == 0 {
-			return "", false
+			return nil, false
 		}
-		s, ok := ns[0].strSelf()
-		return s, ok && s != ""
+		out := make([]string, 0, len(ns))
+		for _, x := range ns {
+			s, ok := x.strSelf()
+			if !ok || s == "" {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
 	}
+}
+
+// Group joins items that share any key: one group is one thing, however
+// many names it has (Codex review 345 #7: a first name alone lets two
+// entries sharing an alias count twice). whole is false when an item
+// could not be keyed or the list itself was not read whole.
+func Group(items []*Doc, whole bool, keys func(*Doc) ([]string, bool)) (groups [][]*Doc, complete bool) {
+	parent := make([]int, len(items))
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	owner := map[string]int{}
+	keyed := make([]bool, len(items))
+	for i, it := range items {
+		ks, ok := keys(it)
+		if !ok {
+			whole = false
+			continue
+		}
+		keyed[i] = true
+		for _, k := range ks {
+			if j, seen := owner[k]; seen {
+				parent[find(i)] = find(j)
+			} else {
+				owner[k] = i
+			}
+		}
+	}
+	at := map[int]int{}
+	for i, it := range items {
+		if !keyed[i] {
+			continue
+		}
+		r := find(i)
+		g, ok := at[r]
+		if !ok {
+			g = len(groups)
+			at[r] = g
+			groups = append(groups, nil)
+		}
+		groups[g] = append(groups[g], it)
+	}
+	return groups, whole
 }
 
 // ByNumber keys items by a required whole number (a job by its id).
 func ByNumber(path string) func(*Doc) (string, bool) {
 	return func(d *Doc) (string, bool) {
-		n, ok := d.Int(path)
+		n, ok := d.integer(path)
 		return strconv.FormatInt(n, 10), ok
 	}
 }
 
 // ByJoined keys items by required strings joined with "/" (a workload by
-// namespace and container).
+// namespace and container). A part that is empty or holds the separator
+// cannot be told from another key, so the item is not keyable (Codex
+// review 369 entry 4 #3).
 func ByJoined(paths ...string) func(*Doc) (string, bool) {
 	return func(d *Doc) (string, bool) {
 		parts := make([]string, len(paths))
 		for i, p := range paths {
-			s, ok := d.Str(p)
-			if !ok {
+			s, ok := d.str(p)
+			if !ok || s == "" || strings.Contains(s, "/") {
 				return "", false
 			}
 			parts[i] = s
@@ -268,7 +329,7 @@ func (x *Index) Whole() bool { return x.whole }
 func (d *Doc) Enum(path, set string) value.Value { return d.state(d.enum0(path, set)) }
 
 func (d *Doc) enum0(path, set string) value.Value {
-	s, ok := d.Str(path)
+	s, ok := d.str(path)
 	if !ok {
 		return value.UnreadWord(set, value.Missing)
 	}
@@ -287,7 +348,7 @@ func (d *Doc) Condition(path, typ string) value.Value { return d.state(d.conditi
 func (d *Doc) condition0(path, typ string) value.Value {
 	var hits []*Doc
 	for _, c := range d.OptItems(path) {
-		t, ok := c.Str("type")
+		t, ok := c.str("type")
 		if !ok {
 			return value.Unread(value.Flag, value.Missing)
 		}
@@ -304,13 +365,13 @@ func (d *Doc) condition0(path, typ string) value.Value {
 		return value.Unread(value.Flag, value.Conflict)
 	}
 	c := hits[0]
-	st, ok := c.Str("status")
+	st, ok := c.str("status")
 	if !ok {
 		return value.Unread(value.Flag, value.Missing)
 	}
-	if c.Has("observedGeneration") {
-		og, ok1 := c.Int("observedGeneration")
-		gen, ok2 := d.Int("metadata.generation")
+	if c.has("observedGeneration") {
+		og, ok1 := c.integer("observedGeneration")
+		gen, ok2 := d.integer("metadata.generation")
 		if !ok1 || !ok2 {
 			return value.Unread(value.Flag, value.Missing)
 		}
@@ -342,7 +403,7 @@ type Ref struct{ Kind, Name, UID string }
 func (d *Doc) Controller() (Ref, value.Lookup) {
 	var out []Ref
 	for _, o := range d.OptItems("metadata.ownerReferences") {
-		c, ok := o.OptBool("controller")
+		c, ok := o.optBool("controller")
 		if !ok {
 			return Ref{}, value.Incomplete
 		}
@@ -351,9 +412,9 @@ func (d *Doc) Controller() (Ref, value.Lookup) {
 		}
 		var r Ref
 		var ok1, ok2, ok3 bool
-		r.Kind, ok1 = o.Str("kind")
-		r.Name, ok2 = o.Str("name")
-		r.UID, ok3 = o.Str("uid")
+		r.Kind, ok1 = o.str("kind")
+		r.Name, ok2 = o.str("name")
+		r.UID, ok3 = o.str("uid")
 		if !ok1 || !ok2 || !ok3 || r.Kind == "" || r.Name == "" || r.UID == "" {
 			return Ref{}, value.Incomplete
 		}
@@ -383,7 +444,7 @@ func ControlledBy(child, owner *Doc) value.Value {
 		return value.Unread(value.Flag, l.Why())
 	}
 	o, ok := readObject(owner)
-	cns, ok2 := child.OptStr("metadata.namespace")
+	cns, ok2 := child.optStr("metadata.namespace")
 	if !ok || !ok2 {
 		return value.Unread(value.Flag, value.Missing)
 	}
@@ -402,7 +463,7 @@ func ControlledBy(child, owner *Doc) value.Value {
 // namespace, name and uid. A volume whose claimRef names another claim is a
 // conflict; a claim with no volumeName is Absent.
 func BoundPV(pvc *Doc, pvs *Index) (*Doc, value.Lookup) {
-	vn, ok := pvc.OptStr("spec.volumeName")
+	vn, ok := pvc.optStr("spec.volumeName")
 	if !ok {
 		return nil, value.Incomplete
 	}
@@ -410,16 +471,22 @@ func BoundPV(pvc *Doc, pvs *Index) (*Doc, value.Lookup) {
 		return nil, value.Absent
 	}
 	pv, l := pvs.Get(vn)
-	if l != value.Found {
+	switch l {
+	case value.Found:
+	case value.Absent:
+		// the claim names a volume the list does not hold: the claim and
+		// the list disagree, which is not a claim with no volume
+		return nil, value.Incomplete
+	default:
 		return nil, l
 	}
 	c, ok := readObject(pvc)
 	if !ok {
 		return nil, value.Incomplete
 	}
-	rns, ok1 := pv.Str("spec.claimRef.namespace")
-	rn, ok2 := pv.Str("spec.claimRef.name")
-	ru, ok3 := pv.Str("spec.claimRef.uid")
+	rns, ok1 := pv.str("spec.claimRef.namespace")
+	rn, ok2 := pv.str("spec.claimRef.name")
+	ru, ok3 := pv.str("spec.claimRef.uid")
 	if !ok1 || !ok2 || !ok3 {
 		return nil, value.Incomplete
 	}
@@ -432,11 +499,11 @@ func BoundPV(pvc *Doc, pvs *Index) (*Doc, value.Lookup) {
 // CSIHandle is the CSI volume handle of a PersistentVolume and its driver;
 // a volume that is not CSI has none.
 func CSIHandle(pv *Doc) (driver, handle string, l value.Lookup) {
-	if !pv.Has("spec.csi") {
+	if !pv.has("spec.csi") {
 		return "", "", value.Absent
 	}
-	dr, ok1 := pv.Str("spec.csi.driver")
-	h, ok2 := pv.Str("spec.csi.volumeHandle")
+	dr, ok1 := pv.str("spec.csi.driver")
+	h, ok2 := pv.str("spec.csi.volumeHandle")
 	if !ok1 || !ok2 || dr == "" || h == "" {
 		return "", "", value.Incomplete
 	}
@@ -455,8 +522,8 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 	if p != nil {
 		return nil, p
 	}
-	name, ok1 := vz.Str("server_name")
-	vid, ok2 := vz.Str("server_id")
+	name, ok1 := vz.str("server_name")
+	vid, ok2 := vz.str("server_id")
 	if !ok1 || !ok2 || vid == "" {
 		return nil, f.failed(&Problem{Read: read, Kind: Shape})
 	}
@@ -468,7 +535,7 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 	if p != nil {
 		return nil, p
 	}
-	jid, ok := d.Str("server_id")
+	jid, ok := d.str("server_id")
 	if !ok || jid != vid {
 		f.logf("%s: /jsz and /varz of %s are from different servers", read, server)
 		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
@@ -485,7 +552,7 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 	if len(accts) != 1 {
 		return nil, f.failed(&Problem{Read: read, Kind: Shape})
 	}
-	if n, ok := accts[0].Str("name"); !ok || n != acc {
+	if n, ok := accts[0].str("name"); !ok || n != acc {
 		f.logf("%s: /jsz described another account", read)
 		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
 	}
@@ -495,7 +562,7 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 // Flag is the boolean at path as a flag (required): not read when absent
 // or malformed, provisional from a follower's document.
 func (d *Doc) Flag(path string) value.Value {
-	b, ok := d.Bool(path)
+	b, ok := d.boolean(path)
 	if !ok {
 		return value.Unread(value.Flag, value.Missing)
 	}
@@ -505,11 +572,11 @@ func (d *Doc) Flag(path string) value.Value {
 // OptFlag is Flag with absence meaning the flag given; a present field of
 // the wrong type, or the wrong shape on the way, is not read.
 func (d *Doc) OptFlag(path string, absent bool) value.Value {
-	b, ok := d.OptBool(path)
+	b, ok := d.optBool(path)
 	if !ok {
 		return value.Unread(value.Flag, value.Missing)
 	}
-	if !d.Has(path) {
+	if !d.has(path) {
 		b = absent
 	}
 	return d.state(value.Bool(b))
@@ -526,7 +593,7 @@ func (d *Doc) Len(items []*Doc, declared int64) value.Value {
 // OptName is Name with absence (or an empty string) meaning there is none
 // (not applicable); a field of the wrong type is not read.
 func (d *Doc) OptName(n value.Names, k value.NameKind, path, scope string) value.Value {
-	s, ok := d.OptStr(path)
+	s, ok := d.optStr(path)
 	switch {
 	case !ok:
 		return d.state(value.UnreadName(k, value.Missing))
@@ -539,7 +606,7 @@ func (d *Doc) OptName(n value.Names, k value.NameKind, path, scope string) value
 // NonEmpty is the flag "the string at path is present and not empty"; a
 // field of the wrong type is not known.
 func (d *Doc) NonEmpty(path string) value.Value {
-	s, ok := d.OptStr(path)
+	s, ok := d.optStr(path)
 	if !ok {
 		return value.Unread(value.Flag, value.Missing)
 	}
@@ -565,16 +632,16 @@ type Copy struct {
 // leader equal to its own name). The servers are read one after another,
 // so leadership can move between reads: two self-reports, or copies that
 // name different leaders, are Ambiguous; a leader field that cannot be read
-// is Incomplete; no copy naming a leader is Absent. named is the leader the
-// copies agree on, when one names it and it is not among them (a follower's
-// copy of a stream whose leader was not read).
-func Leader(copies []Copy) (lead Copy, named string, l value.Lookup) {
+// is Incomplete; no copy naming a leader is Absent. named says the copies
+// agree on a leader that is not among them (a follower's copy of a stream
+// whose leader was not read).
+func Leader(copies []Copy) (lead Copy, named bool, l value.Lookup) {
 	names := map[string]bool{}
 	var self []Copy
 	for _, c := range copies {
-		s, ok := c.D.OptStr("cluster.leader")
+		s, ok := c.D.optStr("cluster.leader")
 		if !ok {
-			return Copy{}, "", value.Incomplete
+			return Copy{}, false, value.Incomplete
 		}
 		if s == "" {
 			continue
@@ -586,12 +653,9 @@ func Leader(copies []Copy) (lead Copy, named string, l value.Lookup) {
 	}
 	switch {
 	case len(names) > 1 || len(self) > 1:
-		return Copy{}, "", value.Ambiguous
+		return Copy{}, false, value.Ambiguous
 	case len(self) == 1:
-		return self[0], self[0].Server, value.Found
+		return self[0], false, value.Found
 	}
-	for n := range names {
-		named = n
-	}
-	return Copy{}, named, value.Absent
+	return Copy{}, len(names) == 1, value.Absent
 }

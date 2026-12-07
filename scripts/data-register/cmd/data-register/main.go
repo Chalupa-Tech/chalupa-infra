@@ -502,9 +502,9 @@ func build(root string) (*state, error) {
 	for _, p := range cat.ScheduledPolicies() {
 		sec := value.Unread(value.Seconds, value.NotExposed)
 		if p.Seconds != nil {
-			sec = value.Of(value.Seconds, float64(*p.Seconds))
+			sec = value.Of(value.Seconds, *p.Seconds)
 		}
-		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Seconds: sec, File: inventory.CatalogFile})
+		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Setting: p.Setting, Others: inventory.Settings(p.Kind), Seconds: sec, File: inventory.CatalogFile})
 	}
 	return s, nil
 }

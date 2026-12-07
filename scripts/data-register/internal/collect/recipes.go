@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -122,7 +123,7 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 		d.Rows = value.Unread(value.Count, gl.Why())
 		if gl == value.Found {
 			d.Rows = value.Unread(value.Count, value.ReadFailed)
-			if res, _ := c.src.Query("sql:count", c.Cfg.DB, g, "select count(*) as n from "+source.QuoteIdent(ms.Target)); res != nil {
+			if res, _ := c.src.Query("sql:count", c.Cfg.DB, g, fmt.Sprintf("select count(*) as n from %s", source.QuoteIdent(ms.Target))); res != nil {
 				if row, ok := res.One(); ok {
 					d.Rows = row.Num("n", value.Count)
 				}
@@ -134,9 +135,6 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	t, col := source.QuoteIdent(ms.Target), source.QuoteIdent(ms.TimeColumn)
-	ts := func(e string) string {
-		return fmt.Sprintf(`to_char(%s at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`, e)
-	}
 	d.RowsPerDay = value.Unread(value.PerDay, value.ReadFailed)
 	d.BytesPerDay = value.Unread(value.BytesDay, value.ReadFailed)
 	d.Oldest, d.Newest = value.Unread(value.Time, value.ReadFailed), value.Unread(value.Time, value.ReadFailed)
@@ -148,9 +146,9 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 	// Both ends of the window are bounded: a row stamped in the future is
 	// not a row of the last 7 days.
 	res, _ := c.src.Query("sql:time-range", c.Cfg.DB, g,
-		fmt.Sprintf(`select (select count(*) from %s where %s > now() - interval '7 days' and %s <= now()) as last7,
-  (select %s from %s) as oldest, (select %s from %s) as newest`,
-			t, col, col, ts("min("+col+")"), t, ts("max("+col+")"), t))
+		fmt.Sprintf(`select (select count(*) from %[1]s where %[2]s > now() - interval '7 days' and %[2]s <= now()) as last7,
+  (select to_char(min(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %[1]s) as oldest,
+  (select to_char(max(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %[1]s) as newest`, t, col))
 	if res == nil {
 		return
 	}
@@ -445,14 +443,36 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 	d.Rows = t.Num("data.totalSeries", value.Count)
 	d.Facts = append(d.Facts, value.F("vm.series"))
 	// Metric names are chosen by exporters: they go to the local log only.
-	for i, x := range t.Items("data.seriesCountByMetricName") {
+	// The first row is the largest only if it says which metric it is
+	// and no row of the ranking is larger or unreadable (entry 4 #5).
+	// Every row must name its metric, once (entry 10 #4).
+	rows := t.Items("data.seriesCountByMetricName")
+	unique := source.IndexBy(rows, t.OK(), source.ByField("name"))
+	identified := unique.Whole()
+	for _, key := range unique.Keys() {
+		if _, l := unique.Get(key); l != value.Found {
+			identified = false
+		}
+	}
+	var largest value.Value
+	for i, x := range rows {
 		n := x.Num("value", value.Count)
-		if i == 0 {
-			d.Facts = append(d.Facts, value.F("vm.largest-metric", "series", n))
+		named := c.src.LogText(x, "name", fmt.Sprintf("tsdb top metric %d", i+1), value.Format(n))
+		switch {
+		case !identified:
+			largest = value.Unread(value.Count, value.Conflict)
+		case !named:
+			largest = value.Unread(value.Count, value.Missing)
+		case i == 0:
+			largest = n
+		case !n.Known() && largest.Known():
+			largest = value.Unread(value.Count, value.Partial)
+		case largest.Known() && n.F() > largest.F():
+			largest = value.Unread(value.Count, value.Conflict)
 		}
-		if name, ok := x.Str("name"); ok {
-			c.logf("tsdb top metric %d: %q %s", i+1, name, value.Format(n))
-		}
+	}
+	if largest.Kind != "" {
+		d.Facts = append(d.Facts, value.F("vm.largest-metric", "series", largest))
 	}
 }
 
@@ -471,9 +491,20 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	c.flag(d, "victoria-logs-victoria-logs-single-server")
 	c.storeVolume(d, "observability/server-volume-victoria-logs-victoria-logs-single-server-0")
 	// Grouped by workload, not by stream: a producer can put anything in a
-	// stream label, and only namespace/container pairs the API server lists
-	// as running are written.
-	q := `_time:1d | stats by (namespace, container) count() rows | sort by (rows desc) | limit 10`
+	// stream label. The query asks only for the register's namespaces, and
+	// a line from another namespace means the filter was not applied: the
+	// answer is refused, never counted. Only namespace/container pairs the
+	// API server lists as running in scope are named (and only if
+	// declared); any other in-scope line is counted, not named (#9, P12).
+	// The query groups by container name, not pod: lines of an earlier pod
+	// of the same name are counted with the one running now.
+	scope := make([]string, len(c.Cfg.Scope))
+	inScope := map[string]bool{}
+	for i, ns := range c.Cfg.Scope {
+		scope[i] = strconv.Quote(ns)
+		inScope[ns] = true
+	}
+	q := fmt.Sprintf(`_time:1d namespace:in(%s) | stats by (namespace, container) count() rows | sort by (rows desc) | limit 10`, strings.Join(scope, ", "))
 	lines, p := c.src.Lines("logsql:top-workloads", c.Cfg.VLBase+"/select/logsql/query?query="+url.QueryEscape(q))
 	if p != nil {
 		return
@@ -484,16 +515,38 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	var other []value.Value
-	// each workload once: a line repeated is not twice the lines
+	// each workload once: a line repeated is not twice the lines; a line
+	// with no namespace or container makes the answer not whole, and is
+	// refused before the scope check could miss it
 	byWorkload := source.IndexBy(lines, true, source.ByJoined("namespace", "container"))
+	if !byWorkload.Whole() {
+		problem(d, "logsql:top-workloads", source.Shape)
+		return
+	}
+	// the whole answer is in scope, or none of it is used
+	for _, k := range byWorkload.Keys() {
+		if ns, _, _ := strings.Cut(k, "/"); !inScope[ns] {
+			problem(d, "logsql:top-workloads", source.Mismatch)
+			return
+		}
+	}
 	for _, k := range byWorkload.Keys() {
 		l, lk := byWorkload.Get(k)
 		if lk != value.Found {
+			// a workload with two counts: its lines are not known, so
+			// neither is any total they belong to (entry 4 #5)
 			problem(d, "logsql:top-workloads", source.Ambiguous)
+			other = append(other, value.Unread(value.Count, value.Conflict))
 			continue
 		}
 		n := l.NumText("rows", value.Count)
 		w := l.JoinedName(c.names, value.NWorkload, "", "namespace", "container")
+		// named only when one owner runs a ready container of that name
+		// now and no other owner may: a name shared by two owners, by none,
+		// or by one whose readiness is not read, is not a workload
+		if !onlyReadyOwner(c.inv.running[k]) {
+			w = value.UnreadName(value.NWorkload, value.Missing)
+		}
 		if w.State != value.Measured {
 			other = append(other, n)
 			continue
@@ -505,6 +558,18 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	}
 }
 
+// onlyReadyOwner reports whether exactly one owner may run the container,
+// and it is ready.
+func onlyReadyOwner(owners map[string]bool) bool {
+	if len(owners) != 1 {
+		return false
+	}
+	for _, ready := range owners {
+		return ready
+	}
+	return false
+}
+
 func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	fs, p := c.src.Text("vt-metrics", c.Cfg.VTBase+"/metrics")
 	d.Rows = value.NA(value.Count, value.NotExposed)
@@ -513,7 +578,12 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	d.Bytes = fs.Sum("vt_data_size_bytes", nil, value.Bytes)
-	if fs.Count("process_start_time_seconds", nil) != 1 {
+	switch fs.One("process_start_time_seconds", nil) {
+	case value.Found:
+	case value.Absent:
+		problem(d, "vt-metrics", source.Missing)
+		return
+	default:
 		problem(d, "vt-metrics", source.Ambiguous)
 		return
 	}
@@ -602,7 +672,13 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	if d.LastSuccess.State == value.NotApplicable {
 		d.Facts = append(d.Facts, value.F("last-success.never"))
 	}
-	d.Oldest = cl.OptTime("status.firstRecoverabilityPoint")
+	// absent status is no answer (above), not a cluster with no
+	// recoverability point yet
+	if cl.OK() {
+		d.Oldest = cl.OptTime("status.firstRecoverabilityPoint")
+	} else {
+		d.Oldest = value.Unread(value.Time, value.Missing)
+	}
 	if lf := cl.OptTime("status.lastFailedBackup"); lf.Known() {
 		d.Facts = append(d.Facts, value.F("backup.last-failed", "time", lf))
 	}

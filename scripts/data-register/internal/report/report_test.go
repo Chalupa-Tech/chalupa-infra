@@ -63,8 +63,8 @@ func TestRenderLists(t *testing.T) {
 		Snapshot: &snapshot.Snapshot{CollectedAt: "2026-12-05T12:00:00Z", Datasets: map[string]*snapshot.Dataset{"b": b},
 			Jobs: []snapshot.Job{job("compression", "public.quotes", map[string]value.Value{"compress_after": sec(604800)}, "")}},
 		Declared: []Declared{
-			{Table: "public.quotes", Policy: "retention", Seconds: sec(2592000), File: "init.sql"},
-			{Table: "public.quotes", Policy: "compression", Seconds: sec(604800), File: "init.sql"},
+			{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(2592000), File: "init.sql"},
+			{Table: "public.quotes", Policy: "compression", Setting: "compress_after", Others: comp, Seconds: sec(604800), File: "init.sql"},
 		},
 	}
 	out := Render(in)
@@ -77,7 +77,7 @@ func TestRenderLists(t *testing.T) {
 	if s := section(t, out, "Contracts that record a loss signal no alert reads"); !strings.Contains(s, "full") || strings.Contains(s, "watched") {
 		t.Errorf("unalerted:\n%s", s)
 	}
-	if s := section(t, out, "Declared policy not live"); !strings.Contains(s, "retention 30 days declared") || strings.Contains(s, "compression 7 days") {
+	if s := section(t, out, "Declared policy not live"); !strings.Contains(s, "retention drop_after 30 days declared") || strings.Contains(s, "compression compress_after 7 days") {
 		t.Errorf("drift:\n%s", s)
 	}
 	if Render(in) != out {
@@ -139,16 +139,16 @@ func TestDriftInSeconds(t *testing.T) {
 		job("retention", "public.unread", map[string]value.Value{"drop_after": value.Unread(value.Seconds, value.Missing)}, ""),
 	}
 	got := Drift([]Declared{
-		{Table: "public.orders", Policy: "retention", Seconds: sec(31557600), File: "f"}, // "1 year"
-		{Table: "public.quotes", Policy: "retention", Seconds: sec(129600), File: "f"},   // "1 day 12:00:00" and "36 hours"
-		{Table: "public.movers", Policy: "retention", Seconds: sec(7776000), File: "f"},
-		{Table: "public.paused", Policy: "retention", Seconds: sec(86400), File: "f"},
-		{Table: "public.unread", Policy: "retention", Seconds: sec(86400), File: "f"},
+		{Table: "public.orders", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(31557600), File: "f"}, // "1 year"
+		{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(129600), File: "f"},   // "1 day 12:00:00" and "36 hours"
+		{Table: "public.movers", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(7776000), File: "f"},
+		{Table: "public.paused", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(86400), File: "f"},
+		{Table: "public.unread", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(86400), File: "f"},
 	}, jobs)
 	want := []string{
-		"public.movers: retention 90 days declared in `f`, live job has 1 day",
-		"public.paused: retention 1 day declared in `f`, the live job is paused (not scheduled) and does nothing",
-		"public.unread: retention 1 day declared in `f`, not compared: live not read (a field was missing or malformed)",
+		"public.movers: retention drop_after 90 days declared in `f`, live job has 1 day",
+		"public.paused: retention drop_after 1 day declared in `f`, the live job is paused (not scheduled) and does nothing",
+		"public.unread: retention drop_after 1 day declared in `f`, not compared: live not read (a field was missing or malformed)",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("drift:\n%s", strings.Join(got, "\n"))
@@ -389,5 +389,39 @@ func TestWantedTextIsAllClaimed(t *testing.T) {
 				t.Errorf("rewritten text not inside a mark: %s", l)
 			}
 		}
+	}
+}
+
+var (
+	ret  = []string{"drop_after", "drop_created_before"}
+	comp = []string{"compress_after", "compress_created_before"}
+)
+
+// e4#61: a policy by creation age is compared by its own setting, and one
+// that changed between creation age and data age is drift whatever the
+// durations. e2#93: two durations the report rounds alike still read
+// differently.
+func TestDriftBySetting(t *testing.T) {
+	jobs := []snapshot.Job{
+		job("retention", "public.created", map[string]value.Value{"drop_created_before": sec(2592000)}, ""),
+		job("retention", "public.switched", map[string]value.Value{"drop_created_before": sec(2592000)}, ""),
+		job("compression", "public.half", map[string]value.Value{"compress_after": sec(5400.5)}, ""),
+		job("compression", "public.hours", map[string]value.Value{"compress_after": sec(5401)}, ""),
+		job("retention", "public.both", map[string]value.Value{"drop_after": value.Unread(value.Seconds, value.Conflict), "drop_created_before": value.Unread(value.Seconds, value.Conflict)}, ""),
+	}
+	got := Drift([]Declared{
+		{Table: "public.created", Policy: "retention", Setting: "drop_created_before", Others: ret, Seconds: sec(2592000), File: "f"},
+		{Table: "public.switched", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(2592000), File: "f"},
+		{Table: "public.half", Policy: "compression", Setting: "compress_after", Others: comp, Seconds: sec(5400.5), File: "f"},
+		{Table: "public.hours", Policy: "compression", Setting: "compress_after", Others: comp, Seconds: sec(5400), File: "f"},
+		{Table: "public.both", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(86400), File: "f"},
+	}, jobs)
+	want := []string{
+		"public.both: retention drop_after 1 day declared in `f`, the live job names both drop_after and drop_created_before: which one applies is not known",
+		"public.hours: compression compress_after 90 min declared in `f`, live job has 2 h (5401 s, declared 5400 s)",
+		"public.switched: retention drop_after 30 days declared in `f`, the live job is defined by drop_created_before (30 days)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("drift:\n%s", strings.Join(got, "\n"))
 	}
 }

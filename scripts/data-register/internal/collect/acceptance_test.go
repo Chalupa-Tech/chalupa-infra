@@ -1,7 +1,10 @@
 package collect
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -317,6 +320,15 @@ func TestLonghornHealthNeedsActiveEngineAndKnownModes(t *testing.T) {
 	if v.Healthy.Known() {
 		t.Errorf("engine with no active flag: healthy %v", v.Healthy)
 	}
+	// two active engines for one volume: which one's modes count is not known
+	v, _ = run(t, &world{edit: rewrite("longhorn-engines", func(v any) any {
+		m := v.(map[string]any)
+		m["items"] = append(m["items"].([]any), engine("pvc-1", map[string]any{"r1": "RW", "r9": "RW", "r2": "RW"}))
+		return v
+	})}).Volume("schwab-ddowell/timescaledb-1")
+	if v.Healthy.Known() {
+		t.Errorf("two active engines: healthy %v", v.Healthy)
+	}
 }
 
 // Review #5, #10, #15: a named read answered by another object gives none
@@ -442,5 +454,437 @@ func TestPendingClaimReads(t *testing.T) {
 	}
 	if len(s.Warnings) != 0 { // a warning blocks the command's write
 		t.Errorf("warnings %v", s.Warnings)
+	}
+}
+
+// e4#73: a claim's owner is the one every pod holding it agrees on, not the
+// owner of whichever pod is listed first.
+func TestClaimOwnerNeedsAgreement(t *testing.T) {
+	for _, name := range []string{"aaa-other", "zzz-other"} {
+		w := &world{edit: rewrite("pods", func(v any) any {
+			items := v.(map[string]any)["items"].([]any)
+			p := clone(pod("schwab-ddowell", name, "Running", "StatefulSet/other", []string{"x"}, "timescaledb-1"))
+			v.(map[string]any)["items"] = append(items, p)
+			return v
+		})}
+		v, _ := run(t, w).Volume("schwab-ddowell/timescaledb-1")
+		if v == nil || v.Owner.Known() {
+			t.Errorf("%s: two pods with different owners hold the claim, and its owner reads %v", name, v)
+		}
+	}
+}
+
+// e4#19: a recovery location is local or S3 by its scheme; any other text
+// is no location, so it is counted under none.
+func TestEtcdUnknownLocation(t *testing.T) {
+	w := &world{edit: rewrite("etcd", func(v any) any {
+		for _, x := range v.(map[string]any)["items"].([]any) {
+			spec := x.(map[string]any)["spec"].(map[string]any)
+			if spec["location"] == "s3://bucket/c" {
+				spec["location"] = "ftp://bucket/c"
+			}
+			if spec["location"] == "file:///var/lib/rancher/k3s/server/db/snapshots/c" {
+				spec["location"] = "nfs://var/lib/rancher/k3s/server/db/snapshots/c"
+			}
+		}
+		return v
+	})}
+	d := run(t, w).Datasets["backups.etcd"]
+	for _, f := range factsOf(d, "etcd.node") {
+		if f.Args["node"].Text == "dpi3" && f.Args["count"].Known() && f.Args["count"].F() != 0 {
+			t.Errorf("dpi3's only local snapshot moved to an unknown scheme, and it still counts %v", f.Args["count"])
+		}
+	}
+	for _, f := range factsOf(d, "etcd.location") {
+		if f.Args["location"].Text == "s3" {
+			t.Errorf("the S3 snapshot moved to ftp, and S3 still counts %v", f.Args["count"])
+		}
+	}
+}
+
+// #9, P12 (e4#3, e4#7, e4#11, e4#22, e6#3): the log inventory asks only
+// for the register's namespaces, refuses an answer that holds another, and
+// names only a declared workload the API server lists as running.
+func TestLogScope(t *testing.T) {
+	c := collector(&world{})
+	s, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	for _, call := range c.Calls() {
+		if routeOf(call.Args) == "logsql" {
+			q, _ := url.QueryUnescape(strings.Join(call.Args, " "))
+			asked = strings.Contains(q, `namespace:in("schwab-ddowell", "nats", "observability", "openbao")`)
+		}
+	}
+	if !asked {
+		t.Error("the log query is not filtered to the register's namespaces")
+	}
+	d := s.Datasets["obs.vl"]
+	if len(factsOf(d, "log.workload")) != 1 || len(factsOf(d, "log.other")) != 1 {
+		t.Fatalf("healthy: %v", d.Facts)
+	}
+	logs := func(body string) *snapshot.Dataset {
+		return run(t, &world{edit: func(r string, b []byte) ([]byte, error) {
+			if r == "logsql" {
+				return []byte(body), nil
+			}
+			return b, nil
+		}}).Datasets["obs.vl"]
+	}
+	d = logs(`{"rows":"10","namespace":"schwab-ddowell","container":"go-paper-trader"}
+{"rows":"5","namespace":"argocd","container":"notifications-controller"}
+`)
+	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "mismatch") {
+		t.Errorf("a line from another namespace: facts %v problems %v", d.Facts, d.Problems)
+	}
+	// a declared workload in scope whose pod is not running: counted, not named
+	d = run(t, &world{edit: rewrite("pods", func(v any) any {
+		for _, p := range v.(map[string]any)["items"].([]any) {
+			pm := p.(map[string]any)
+			if pm["metadata"].(map[string]any)["name"] == "go-paper-trader-7d9f-abcde" {
+				pm["status"] = map[string]any{"phase": "Pending"}
+			}
+		}
+		return v
+	})}).Datasets["obs.vl"]
+	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
+		t.Errorf("a workload not running is named: %v", d.Facts)
+	}
+	// Codex review 369 #2: a Running pod whose container waits does not
+	// run it; a container name two owners share names neither
+	edited := func(f func(items []any) []any) *snapshot.Dataset {
+		return run(t, &world{edit: rewrite("pods", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = f(m["items"].([]any))
+			return v
+		})}).Datasets["obs.vl"]
+	}
+	trader := func(items []any) map[string]any {
+		for _, p := range items {
+			if pm := p.(map[string]any); pm["metadata"].(map[string]any)["name"] == "go-paper-trader-7d9f-abcde" {
+				return pm
+			}
+		}
+		t.Fatal("no go-paper-trader pod")
+		return nil
+	}
+	d = edited(func(items []any) []any {
+		st := trader(items)["status"].(map[string]any)
+		st["containerStatuses"] = []any{map[string]any{"name": "go-paper-trader", "ready": false}}
+		return items
+	})
+	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
+		t.Errorf("a waiting container in a Running pod is named: %v", d.Facts)
+	}
+	d = edited(func(items []any) []any {
+		return append(items, pod("schwab-ddowell", "other-1", "Running", "StatefulSet/other", []string{"go-paper-trader"}))
+	})
+	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
+		t.Errorf("a container name two owners share is named: %v", d.Facts)
+	}
+	d = logs(`{"rows":"10","namespace":"schwab-ddowell","container":"go-paper-trader"}
+{"rows":"5","container":"notifications-controller"}
+`)
+	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "shape") {
+		t.Errorf("a line with no namespace: facts %v problems %v", d.Facts, d.Problems)
+	}
+}
+
+func hasProblem(d *snapshot.Dataset, read, kind string) bool {
+	for _, p := range d.Problems {
+		if p.Read == read && string(p.Kind) == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// Codex review 345 #3: metrics joined or subtracted must describe one
+// object at one instant.
+func TestMetricAttribution(t *testing.T) {
+	c := collector(&world{})
+	s, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range c.Calls() {
+		if !strings.HasPrefix(routeOf(call.Args), "promql ") {
+			continue
+		}
+		q, _ := url.QueryUnescape(strings.Join(call.Args, " "))
+		// one evaluation time for every query: the collection's instant
+		if !strings.Contains(q, fmt.Sprintf("&time=%d", now.Unix())) {
+			t.Errorf("%s: not pinned to the collection's instant: %s", call.Read, q)
+		}
+		// the database size is the primary's own series, not a maximum;
+		// node filesystems are each series as scraped
+		switch call.Read {
+		case "promql:database-size", "promql:database-size-7d":
+			if strings.Contains(q, "max(") || !strings.Contains(q, `pod="timescaledb-1"`) {
+				t.Errorf("%s: not the primary's own series: %s", call.Read, q)
+			}
+		case "promql:root-size", "promql:root-avail":
+			if strings.Contains(q, "max by") {
+				t.Errorf("%s: a maximum by address: %s", call.Read, q)
+			}
+		}
+	}
+	if g := s.Database.Growth7d; !g.Known() || g.F() != 600000000 {
+		t.Errorf("database growth: %v", g)
+	}
+	// a sample evaluated at another instant is not joined with the rest
+	at := func() *world {
+		return &world{edit: func(r string, b []byte) ([]byte, error) {
+			if !strings.HasPrefix(r, "promql ") || !bytes.Contains(b, []byte("2600000000")) {
+				return b, nil
+			}
+			return bytes.ReplaceAll(b, []byte(fmt.Sprint(now.Unix())), []byte(fmt.Sprint(now.Unix()-60))), nil
+		}}
+	}
+	if b := run(t, at()).Database.Bytes; b.Known() {
+		t.Errorf("a size evaluated a minute early: %v", b)
+	}
+	// two series for the primary: ambiguous, not the larger
+	two := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if strings.HasPrefix(r, "promql ") && bytes.Contains(b, []byte(`"2600000000"`)) {
+			return vector(sample("2600000000", "pod", "timescaledb-1"), sample("9000000000", "pod", "timescaledb-1", "cluster", "other")), nil
+		}
+		return b, nil
+	}}
+	if b := run(t, two).Database.Bytes; b.Known() {
+		t.Errorf("two series for the primary: %v", b)
+	}
+	// a claim younger than the window has no growth over it: what the name
+	// held before was its predecessor's
+	if v, _ := s.Volume("observability/server-volume-victoria-traces-vt-single-server-0"); v == nil || v.Growth30d.Known() || v.Growth30d.Why != value.Young {
+		t.Errorf("a 20-day-old claim's 30-day growth: %v", v)
+	}
+	// two nodes reporting one address: neither is joined to its series
+	shared := &world{edit: rewrite("nodes", func(v any) any {
+		v.(map[string]any)["items"] = []any{clone(node("dpi1", "10.0.0.1")), clone(node("tpi1", "10.0.0.1")), clone(node("fw1", "10.0.0.3"))}
+		return v
+	})}
+	for _, n := range run(t, shared).Nodes {
+		if (n.Name.Text == "dpi1" || n.Name.Text == "tpi1") && n.RootSize.Known() {
+			t.Errorf("%s shares its address and reads %v", n.Name.Text, n.RootSize)
+		}
+	}
+}
+
+// Codex review 369 #9: the largest metric's row must say which metric it
+// is; a row without its name is a malformed answer, not a count.
+func TestLargestMetricNeedsItsName(t *testing.T) {
+	d := run(t, &world{edit: rewrite("vm-tsdb", func(v any) any {
+		rows := v.(map[string]any)["data"].(map[string]any)["seriesCountByMetricName"].([]any)
+		delete(rows[0].(map[string]any), "name")
+		return v
+	})}).Datasets["obs.vm"]
+	if !hasProblem(d, "vm-tsdb", "shape") {
+		t.Errorf("no problem for a nameless top metric: %v", d.Problems)
+	}
+	for _, f := range factsOf(d, "vm.largest-metric") {
+		if f.Args["series"].Known() {
+			t.Errorf("a nameless row is published as the largest metric: %v", f.Args["series"])
+		}
+	}
+}
+
+// Codex review 369 #6: a policy whose config names both data age and
+// creation age is not read as either.
+func TestPolicyWithTwoDefiningSettings(t *testing.T) {
+	s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
+		for _, j := range v.([]any) {
+			jm := j.(map[string]any)
+			if jm["proc"] == "policy_compression" {
+				jm["settings"] = []any{map[string]any{"k": "compress_after", "s": 604800}, map[string]any{"k": "compress_created_before", "s": 86400}}
+			}
+		}
+		return v
+	})})
+	for _, j := range s.Jobs {
+		if j.Policy.Text == "compression" {
+			for _, k := range []string{"compress_after", "compress_created_before"} {
+				if v := j.Settings[k]; v.Known() || v.Why != value.Conflict {
+					t.Errorf("%s with both settings present: %v", k, v)
+				}
+			}
+			return
+		}
+	}
+	t.Fatal("no compression job")
+}
+
+// e4#48: a Cluster the operator has not reconciled (no status) is no
+// answer: its recoverability window is not read, and the read says so.
+func TestClusterWithoutStatus(t *testing.T) {
+	d := run(t, &world{edit: rewrite("cnpg-cluster", func(v any) any {
+		delete(v.(map[string]any), "status")
+		return v
+	})}).Datasets["backups.cnpg"]
+	if !hasProblem(d, "kube:cnpg-cluster", "shape") {
+		t.Errorf("no problem for a Cluster without status: %v", d.Problems)
+	}
+	if d.Oldest.Known() {
+		t.Errorf("an unreconciled Cluster's oldest recovery point is known: %v", d.Oldest)
+	}
+}
+
+// Codex review 369 entry 4 #2: a defining key of another policy, or a
+// defining key repeated, leaves the policy's settings not known.
+func TestPolicyKeysOneRule(t *testing.T) {
+	setJob := func(settings []any) map[string]value.Value {
+		s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
+			for _, j := range v.([]any) {
+				if jm := j.(map[string]any); jm["proc"] == "policy_compression" {
+					jm["settings"] = settings
+				}
+			}
+			return v
+		})})
+		for _, j := range s.Jobs {
+			if j.Policy.Text == "compression" {
+				return j.Settings
+			}
+		}
+		t.Fatal("no compression job")
+		return nil
+	}
+	set := func(k string, s float64) any { return map[string]any{"k": k, "s": s} }
+	got := setJob([]any{set("compress_after", 604800), set("drop_after", 86400)})
+	if got["compress_after"].Known() {
+		t.Errorf("compression with a retention key: compress_after %v", got["compress_after"])
+	}
+	if _, published := got["drop_after"]; published {
+		t.Errorf("another policy's key is published: %v", got["drop_after"])
+	}
+	got = setJob([]any{set("compress_after", 604800), set("compress_after", 604800), set("compress_created_before", 86400)})
+	if got["compress_created_before"].Known() || got["compress_after"].Known() {
+		t.Errorf("a repeated defining key beside another: %v", got)
+	}
+}
+
+// Codex review 369 entry 4 #3 to #5: the log answer's keys, readiness that
+// cannot be read, and rankings that contradict themselves.
+func TestLogAndRankingEdges(t *testing.T) {
+	logs := func(body string) *snapshot.Dataset {
+		return run(t, &world{edit: func(r string, b []byte) ([]byte, error) {
+			if r == "logsql" {
+				return []byte(body), nil
+			}
+			return b, nil
+		}}).Datasets["obs.vl"]
+	}
+	for name, body := range map[string]string{
+		"an empty container":           `{"rows":"10","namespace":"schwab-ddowell","container":""}` + "\n",
+		"a namespace with a separator": `{"rows":"10","namespace":"schwab-ddowell/other","container":"x"}` + "\n",
+	} {
+		d := logs(body)
+		if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "shape") {
+			t.Errorf("%s: facts %v problems %v", name, d.Facts, d.Problems)
+		}
+	}
+	d := logs(`{"rows":"15","namespace":"schwab-ddowell","container":"x"}
+{"rows":"10","namespace":"schwab-ddowell","container":"x"}
+{"rows":"5","namespace":"schwab-ddowell","container":"y"}
+`)
+	for _, f := range factsOf(d, "log.other") {
+		if f.Args["lines"].Known() {
+			t.Errorf("a total with a conflicting row in it is known: %v", f.Args["lines"])
+		}
+	}
+	// readiness that cannot be read is a possible owner
+	pods := func(f func(items []any) []any) *snapshot.Dataset {
+		return run(t, &world{edit: rewrite("pods", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = f(m["items"].([]any))
+			return v
+		})}).Datasets["obs.vl"]
+	}
+	for name, st := range map[string]any{
+		"conflicting statuses": []any{map[string]any{"name": "go-paper-trader", "ready": true}, map[string]any{"name": "go-paper-trader", "ready": false}},
+		"no status list":       nil,
+	} {
+		st := st
+		d := pods(func(items []any) []any {
+			p := pod("schwab-ddowell", "other-1", "Running", "StatefulSet/other", []string{"go-paper-trader"})
+			if st == nil {
+				delete(p["status"].(obj), "containerStatuses")
+			} else {
+				p["status"].(obj)["containerStatuses"] = st
+			}
+			return append(items, p)
+		})
+		if len(factsOf(d, "log.workload")) != 0 {
+			t.Errorf("%s in a second owner: the name is published: %v", name, d.Facts)
+		}
+	}
+	// the first row of the metric ranking is the largest only if it is
+	vm := run(t, &world{edit: rewrite("vm-tsdb", func(v any) any {
+		rows := v.(map[string]any)["data"].(map[string]any)["seriesCountByMetricName"].([]any)
+		rows[1].(map[string]any)["value"] = 1e9
+		return v
+	})}).Datasets["obs.vm"]
+	for _, f := range factsOf(vm, "vm.largest-metric") {
+		if f.Args["series"].Known() {
+			t.Errorf("a ranking whose second row is larger: largest %v", f.Args["series"])
+		}
+	}
+}
+
+// Codex review 369 entry 10 #3 to #5.
+func TestRound3Edges(t *testing.T) {
+	pods := func(f func(p obj)) *snapshot.Dataset {
+		return run(t, &world{edit: rewrite("pods", func(v any) any {
+			m := v.(map[string]any)
+			p := pod("schwab-ddowell", "other-1", "Running", "StatefulSet/other", []string{"sidecar"})
+			f(p)
+			m["items"] = append(m["items"].([]any), p)
+			return v
+		})}).Datasets["obs.vl"]
+	}
+	for name, f := range map[string]func(p obj){
+		"a pod in phase Unknown": func(p obj) {
+			p["status"].(obj)["phase"] = "Unknown"
+			p["spec"].(obj)["containers"] = arr{obj{"name": "go-paper-trader"}}
+			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": false}}
+		},
+		"a ready status the spec does not list": func(p obj) {
+			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": true}}
+		},
+	} {
+		if d := pods(f); len(factsOf(d, "log.workload")) != 0 {
+			t.Errorf("%s in a second owner: the name is published: %v", name, d.Facts)
+		}
+	}
+	for name, edit := range map[string]func(rows []any){
+		"a later row without a name": func(rows []any) { delete(rows[1].(map[string]any), "name") },
+		"a metric named twice":       func(rows []any) { rows[1].(map[string]any)["name"] = rows[0].(map[string]any)["name"] },
+	} {
+		edit := edit
+		vm := run(t, &world{edit: rewrite("vm-tsdb", func(v any) any {
+			edit(v.(map[string]any)["data"].(map[string]any)["seriesCountByMetricName"].([]any))
+			return v
+		})}).Datasets["obs.vm"]
+		for _, f := range factsOf(vm, "vm.largest-metric") {
+			if f.Args["series"].Known() {
+				t.Errorf("%s: largest %v", name, f.Args["series"])
+			}
+		}
+	}
+	// a refresh offset beside a compression key: CI's rule, and the live one
+	s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
+		for _, j := range v.([]any) {
+			if jm := j.(map[string]any); jm["proc"] == "policy_compression" {
+				jm["settings"] = []any{map[string]any{"k": "compress_after", "s": 604800}, map[string]any{"k": "start_offset", "s": 86400}}
+			}
+		}
+		return v
+	})})
+	for _, j := range s.Jobs {
+		if j.Policy.Text == "compression" && !j.Settings["compress_after"].Known() {
+			t.Errorf("compress_after beside a refresh offset differs from CI's rule: %v", j.Settings["compress_after"])
+		}
 	}
 }

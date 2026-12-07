@@ -159,13 +159,21 @@ SELECT jsonb_pretty(jsonb_build_object(
     SELECT coalesce(jsonb_agg(jsonb_build_object(
              'table', j.hypertable_schema || '.' || j.hypertable_name,
              'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' ELSE 'compression' END,
-             'interval', coalesce(j.config ->> 'drop_after', j.config ->> 'compress_after'),
-             -- PostgreSQL's own seconds, so the register never parses an interval
-             'seconds', CASE WHEN pg_input_is_valid(coalesce(j.config ->> 'drop_after', j.config ->> 'compress_after'), 'interval')
-                             THEN extract(epoch FROM coalesce(j.config ->> 'drop_after', j.config ->> 'compress_after')::interval)::bigint END,
+             -- the config key that defines the policy: data age or creation age
+             'setting', k.setting,
+             'interval', j.config ->> k.setting,
+             -- PostgreSQL's own seconds, unrounded, by the same rule as the
+             -- register's live read: a string that is an interval, else null
+             'seconds', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
+                             THEN trim_scale(extract(epoch FROM (j.config ->> k.setting)::interval)) END,
              'scheduled', j.scheduled)
            ORDER BY j.hypertable_schema, j.hypertable_name, j.proc_name), '[]'::jsonb)
     FROM timescaledb_information.jobs j
+    -- the one defining key; null when there is none or more than one, and
+    -- the register refuses a catalog with a null setting
+    CROSS JOIN LATERAL (SELECT CASE WHEN count(*) = 1 THEN min(key) END AS setting
+             FROM unnest(array['drop_after', 'drop_created_before', 'compress_after', 'compress_created_before']) AS key
+             WHERE j.config ? key) k
     WHERE j.proc_schema = '_timescaledb_functions'
       AND j.proc_name IN ('policy_retention', 'policy_compression'))));
 SQL
