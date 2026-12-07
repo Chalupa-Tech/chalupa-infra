@@ -281,13 +281,13 @@ func (f *Fetcher) decode(read string, out []byte) (*Doc, *Problem) {
 }
 
 // Raw reads a path through the API server (a service or pod proxy).
-func (f *Fetcher) Raw(read, path string) ([]byte, *Problem) {
+func (f *Fetcher) raw(read, path string) ([]byte, *Problem) {
 	return f.run(read, "get", "--raw", path)
 }
 
 // RawJSON is Raw decoded as one JSON document.
 func (f *Fetcher) RawJSON(read, path string) (*Doc, *Problem) {
-	out, p := f.Raw(read, path)
+	out, p := f.raw(read, path)
 	if p != nil {
 		return nil, p
 	}
@@ -296,7 +296,7 @@ func (f *Fetcher) RawJSON(read, path string) (*Doc, *Problem) {
 
 // Lines is Raw decoded as JSON lines (LogsQL). An empty body is no lines.
 func (f *Fetcher) Lines(read, path string) ([]*Doc, *Problem) {
-	out, p := f.Raw(read, path)
+	out, p := f.raw(read, path)
 	if p != nil {
 		return nil, p
 	}

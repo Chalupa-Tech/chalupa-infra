@@ -122,7 +122,7 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 		d.Rows = value.Unread(value.Count, gl.Why())
 		if gl == value.Found {
 			d.Rows = value.Unread(value.Count, value.ReadFailed)
-			if res, _ := c.src.Query("sql:count", c.Cfg.DB, g, "select count(*) as n from "+source.QuoteIdent(ms.Target)); res != nil {
+			if res, _ := c.src.Query("sql:count", c.Cfg.DB, g, fmt.Sprintf("select count(*) as n from %s", source.QuoteIdent(ms.Target))); res != nil {
 				if row, ok := res.One(); ok {
 					d.Rows = row.Num("n", value.Count)
 				}
@@ -134,9 +134,6 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	t, col := source.QuoteIdent(ms.Target), source.QuoteIdent(ms.TimeColumn)
-	ts := func(e string) string {
-		return fmt.Sprintf(`to_char(%s at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`, e)
-	}
 	d.RowsPerDay = value.Unread(value.PerDay, value.ReadFailed)
 	d.BytesPerDay = value.Unread(value.BytesDay, value.ReadFailed)
 	d.Oldest, d.Newest = value.Unread(value.Time, value.ReadFailed), value.Unread(value.Time, value.ReadFailed)
@@ -148,9 +145,9 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 	// Both ends of the window are bounded: a row stamped in the future is
 	// not a row of the last 7 days.
 	res, _ := c.src.Query("sql:time-range", c.Cfg.DB, g,
-		fmt.Sprintf(`select (select count(*) from %s where %s > now() - interval '7 days' and %s <= now()) as last7,
-  (select %s from %s) as oldest, (select %s from %s) as newest`,
-			t, col, col, ts("min("+col+")"), t, ts("max("+col+")"), t))
+		fmt.Sprintf(`select (select count(*) from %[1]s where %[2]s > now() - interval '7 days' and %[2]s <= now()) as last7,
+  (select to_char(min(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %[1]s) as oldest,
+  (select to_char(max(%[2]s) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from %[1]s) as newest`, t, col))
 	if res == nil {
 		return
 	}
@@ -450,9 +447,7 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 		if i == 0 {
 			d.Facts = append(d.Facts, value.F("vm.largest-metric", "series", n))
 		}
-		if name, ok := x.Str("name"); ok {
-			c.logf("tsdb top metric %d: %q %s", i+1, name, value.Format(n))
-		}
+		c.src.LogText(x, "name", fmt.Sprintf("tsdb top metric %d", i+1), value.Format(n))
 	}
 }
 
@@ -513,7 +508,12 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	d.Bytes = fs.Sum("vt_data_size_bytes", nil, value.Bytes)
-	if fs.Count("process_start_time_seconds", nil) != 1 {
+	switch fs.One("process_start_time_seconds", nil) {
+	case value.Found:
+	case value.Absent:
+		problem(d, "vt-metrics", source.Missing)
+		return
+	default:
 		problem(d, "vt-metrics", source.Ambiguous)
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -12,16 +13,25 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 // The static check (brief 2026-12-read-layer-primitives, "The static
-// check"). Recipes decide through the primitives in source and value; this
-// test refuses the raw reads and plain-Go decisions those primitives
-// replace, wherever they appear in this package's non-test code. It
-// type-checks the package with the standard library, so a call is matched
-// by its receiver's type, not its spelling.
+// check"). Recipes decide through the primitives in source and value.
+//
+// A raw read is refused by the compiler: source exports no accessor that
+// hands out response text or a number without its state
+// (TestSourceExportsNoRawRead holds that). This test refuses the plain-Go
+// decisions the primitives replace, wherever they appear in this
+// package's non-test code: function bodies, package initialisers and range
+// expressions alike. It type-checks the package, so a call is matched by
+// the function it resolves to (through an alias, a dot import or a
+// method), not by its spelling, and a constructor taken as a function
+// value is refused because no call through it can be checked.
+// TestStaticCheckFlagsBadCode runs it over testdata/lintbad, code written
+// to each bypass the review found, and requires every marked line flagged.
 //
 // A finding is allowed only through lintAllow, each entry with its reason;
 // an entry that no longer matches anything fails the test, so the list
@@ -31,13 +41,6 @@ const (
 	sourcePkg = "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 	valuePkg  = "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
-
-// rawReads are the accessors that hand a recipe a Go value with no state.
-var rawReads = map[string]map[string]bool{
-	"Doc":      {"Str": true, "OptStr": true, "Bool": true, "OptBool": true, "Int": true, "OptInt": true, "Float": true, "StrMap": true, "Has": true, "SelfWord": true},
-	"Vector":   {"Label": true, "Keyed": true, "KeyedBy": true},
-	"Families": {"Label": true},
-}
 
 // knownCtors make a value that reads as known.
 var knownCtors = map[string]bool{"Of": true, "W": true, "Bool": true, "ListOf": true, "At": true, "Est": true, "Prov": true}
@@ -53,13 +56,53 @@ func (f lintFinding) key() string { return f.file + ":" + f.fn + ":" + f.rule }
 // allowed. The count must match exactly, so a new finding in an allowed
 // function fails too.
 var lintAllow = map[string]allowed{
-	"collect.go:Collector.dbPod:raw-read":           {1, "the container id is an identity token compared for equality between two reads; an empty one stops the run"},
-	"recipes.go:Collector.victoriaMetrics:raw-read": {1, "the top metric name goes to the local log only, never to measured.json"},
+	"inventory.go:Collector.ownerOf:text-compare":    {1, "an exact API kind: only a ReplicaSet is followed to its Deployment, and any other kind goes to the declared-name check, which withholds what the repository does not declare"},
+	"inventory.go:Collector.longhornOf:text-compare": {1, "an exact CSI driver name: any other driver is not Longhorn, so Longhorn's own records do not apply to the volume"},
 }
 
 type allowed struct {
 	n   int
 	why string
+}
+
+// wantRe marks a line of testdata/lintbad the check must flag, with every
+// rule it must report there.
+var wantRe = regexp.MustCompile(`// want ([a-z -]+)$`)
+
+func TestStaticCheckFlagsBadCode(t *testing.T) {
+	dir := filepath.Join("testdata", "lintbad")
+	got, err := lint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	b, err := os.ReadFile(filepath.Join(dir, "bad.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(string(b), "\n") {
+		if m := wantRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			for _, r := range strings.Fields(m[1]) {
+				want[fmt.Sprintf("bad.go:%d %s", i+1, r)] = true
+			}
+		}
+	}
+	if len(want) < 15 {
+		t.Fatalf("only %d marked findings: the fixture did not parse", len(want))
+	}
+	seen := map[string]bool{}
+	for _, f := range got {
+		k := fmt.Sprintf("%s:%d %s", f.file, f.line, f.rule)
+		seen[k] = true
+		if !want[k] {
+			t.Errorf("flagged, not marked: %s (%s)", k, f.fn)
+		}
+	}
+	for k := range want {
+		if !seen[k] {
+			t.Errorf("marked, not flagged: %s", k)
+		}
+	}
 }
 
 func TestStaticCheck(t *testing.T) {
@@ -164,19 +207,27 @@ func lint(dir string) ([]lintFinding, error) {
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	if _, err := conf.Check("collect", fset, files, info); err != nil {
+	if _, err := conf.Check(filepath.Base(dir), fset, files, info); err != nil {
 		return nil, err
 	}
 	l := &linter{fset: fset, info: info}
 	for _, f := range files {
 		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				l.fn = fd.Name.Name
-				if fd.Recv != nil && len(fd.Recv.List) == 1 {
-					l.fn = types.ExprString(fd.Recv.List[0].Type) + "." + l.fn
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Body == nil {
+					continue
+				}
+				l.fn = d.Name.Name
+				if d.Recv != nil && len(d.Recv.List) == 1 {
+					l.fn = types.ExprString(d.Recv.List[0].Type) + "." + l.fn
 					l.fn = strings.TrimPrefix(l.fn, "*")
 				}
-				l.function(fd.Body)
+				l.function(d.Body)
+			case *ast.GenDecl:
+				// a package initialiser decides as a function body does
+				l.fn = "init"
+				l.function(d)
 			}
 		}
 	}
@@ -222,52 +273,154 @@ func (l *linter) method(call *ast.CallExpr) (pkg, typ, name string) {
 	return named.Obj().Pkg().Path(), named.Obj().Name(), sel.Sel.Name
 }
 
+// funcOf is the package function an expression names, however it is
+// spelt: qualified, through an alias or a dot import. A method is not one.
+func (l *linter) funcOf(e ast.Expr) (pkg, name string) {
+	e = ast.Unparen(e)
+	var id *ast.Ident
+	switch x := e.(type) {
+	case *ast.Ident:
+		id = x
+	case *ast.SelectorExpr:
+		id = x.Sel
+	default:
+		return
+	}
+	f, ok := l.info.Uses[id].(*types.Func)
+	if !ok || f.Pkg() == nil || f.Type().(*types.Signature).Recv() != nil {
+		return
+	}
+	return f.Pkg().Path(), f.Name()
+}
+
 // pkgFunc is the package path and name of a call to a package function.
-func (l *linter) pkgFunc(call *ast.CallExpr) (pkg, name string) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return
-	}
-	id, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return
-	}
-	pn, ok := l.info.Uses[id].(*types.PkgName)
-	if !ok {
-		return
-	}
-	return pn.Imported().Path(), sel.Sel.Name
-}
+func (l *linter) pkgFunc(call *ast.CallExpr) (pkg, name string) { return l.funcOf(call.Fun) }
 
-func (l *linter) isRawRead(call *ast.CallExpr) bool {
-	pkg, typ, name := l.method(call)
-	return pkg == sourcePkg && rawReads[typ][name]
-}
-
-// fromResponse reports an expression that carries response text: a raw
-// read, a Value's Text, or a variable assigned from one (tainted).
+// fromResponse reports an expression whose value is response text: a
+// Value's Text; text source hands out as an identity (a call into source,
+// or a field of one of its structs, whose type holds a plain string); a
+// variable assigned from one (tainted); or plain text made from one. It
+// follows only plain strings: a Value or a Doc looked up by a name is not
+// that name's text.
 func (l *linter) fromResponse(e ast.Expr, tainted map[types.Object]bool) bool {
-	found := false
-	ast.Inspect(e, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.CallExpr:
-			if l.isRawRead(x) {
-				found = true
-			}
-		case *ast.SelectorExpr:
-			if x.Sel.Name == "Text" {
-				if tv, ok := l.info.Types[x.X]; ok && isValueType(tv.Type) {
-					found = true
-				}
-			}
-		case *ast.Ident:
-			if o := l.info.Uses[x]; o != nil && tainted[o] {
-				found = true
+	e = ast.Unparen(e)
+	if tv, ok := l.info.Types[e]; !ok || !holdsString(tv.Type) {
+		return false
+	}
+	switch x := e.(type) {
+	case *ast.Ident:
+		o := l.info.Uses[x]
+		return o != nil && tainted[o]
+	case *ast.SelectorExpr:
+		if x.Sel.Name == "Text" {
+			if tv, ok := l.info.Types[x.X]; ok && isValueType(tv.Type) {
+				return true
 			}
 		}
-		return !found
-	})
-	return found
+		if s, ok := l.info.Selections[x]; ok && s.Kind() == types.FieldVal {
+			return fromSource(s.Recv()) && !ourText[typeName(s.Recv())]
+		}
+	case *ast.CallExpr:
+		if l.intoSource(x.Fun) {
+			return !ourText[l.calleeName(x.Fun)]
+		}
+		// text made from response text: a conversion, strings.ToLower, a
+		// Sprintf
+		for _, a := range x.Args {
+			if l.fromResponse(a, tainted) {
+				return true
+			}
+		}
+	case *ast.BinaryExpr:
+		return l.fromResponse(x.X, tainted) || l.fromResponse(x.Y, tainted)
+	case *ast.IndexExpr:
+		return l.fromResponse(x.X, tainted)
+	case *ast.SliceExpr:
+		return l.fromResponse(x.X, tainted)
+	}
+	return false
+}
+
+// ourText are the types and calls of source whose text is this program's
+// own (read ids, configuration, log lines, quoting), not a response's.
+var ourText = map[string]bool{
+	"Problem": true, "Call": true, "SQL": true, "Guard": true, "Kubectl": true, "Fetcher": true,
+	"Literal": true, "Problem.Words": true, "Doc.Detail": true, "Families.Read": true, "Vector.Read": true,
+}
+
+func typeName(t types.Type) string {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	if n, ok := t.(*types.Named); ok {
+		return n.Obj().Name()
+	}
+	return ""
+}
+
+// calleeName is a source call target as Type.Method or Function.
+func (l *linter) calleeName(fun ast.Expr) string {
+	fun = ast.Unparen(fun)
+	if sel, ok := fun.(*ast.SelectorExpr); ok {
+		if s, ok := l.info.Selections[sel]; ok {
+			return typeName(s.Recv()) + "." + sel.Sel.Name
+		}
+		return sel.Sel.Name
+	}
+	if id, ok := fun.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+// intoSource reports a call target in package source: a function, or a
+// method of one of its types.
+func (l *linter) intoSource(fun ast.Expr) bool {
+	fun = ast.Unparen(fun)
+	var id *ast.Ident
+	switch x := fun.(type) {
+	case *ast.Ident:
+		id = x
+	case *ast.SelectorExpr:
+		id = x.Sel
+	default:
+		return false
+	}
+	f, ok := l.info.Uses[id].(*types.Func)
+	return ok && f.Pkg() != nil && f.Pkg().Path() == sourcePkg
+}
+
+func fromSource(t types.Type) bool {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, ok := t.(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == sourcePkg
+}
+
+// holdsString reports a type that is or carries a plain string: a string,
+// a slice or map of them, or a tuple with one.
+func holdsString(t types.Type) bool {
+	switch u := t.(type) {
+	case nil:
+		return false
+	case *types.Tuple:
+		for i := 0; i < u.Len(); i++ {
+			if holdsString(u.At(i).Type()) {
+				return true
+			}
+		}
+		return false
+	case *types.Named:
+		return false // Ident, Token, a Value: a type that says what it is
+	case *types.Basic:
+		return u.Info()&types.IsString != 0
+	case *types.Slice:
+		return holdsString(u.Elem())
+	case *types.Map:
+		return holdsString(u.Key()) || holdsString(u.Elem())
+	}
+	return false
 }
 
 func isValueType(t types.Type) bool {
@@ -296,18 +449,39 @@ func isDocSlice(t types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == sourcePkg && n.Obj().Name() == "Doc"
 }
 
-var reOneBound = regexp.MustCompile(`>=?\s*now\(\)\s*-\s*interval`)
-
-func (l *linter) function(body *ast.BlockStmt) {
+func (l *linter) function(body ast.Node) {
 	tainted := map[types.Object]bool{}
 	// first definitions with a known value, by the expression assigned
 	knownInit := map[string]bool{}
+	// the identifiers called, so that any other use of a function is a
+	// function value
+	called := map[*ast.Ident]bool{}
 	var walk func(n ast.Node, inRange bool)
 	walk = func(n ast.Node, inRange bool) {
 		ast.Inspect(n, func(n ast.Node) bool {
 			switch x := n.(type) {
+			case *ast.Ident:
+				if !called[x] {
+					if pkg, _ := l.funcOf(x); pkg == valuePkg {
+						l.report(x, "func-value")
+					}
+				}
 			case *ast.RangeStmt:
+				if l.fromResponse(x.X, tainted) {
+					for _, kv := range []ast.Expr{x.Key, x.Value} {
+						if id, ok := kv.(*ast.Ident); ok {
+							o := l.info.Defs[id]
+							if o == nil {
+								o = l.info.Uses[id]
+							}
+							if o != nil && holdsString(o.Type()) {
+								tainted[o] = true
+							}
+						}
+					}
+				}
 				if tv, ok := l.info.Types[x.X]; ok && isDocSlice(tv.Type) {
+					walk(x.X, inRange)
 					if x.Key != nil {
 						walk(x.Key, inRange)
 					}
@@ -320,14 +494,20 @@ func (l *linter) function(body *ast.BlockStmt) {
 			case *ast.FuncLit:
 				return true
 			case *ast.CallExpr:
+				switch f := ast.Unparen(x.Fun).(type) {
+				case *ast.Ident:
+					called[f] = true
+				case *ast.SelectorExpr:
+					called[f.Sel] = true
+				}
 				l.call(x)
 			case *ast.AssignStmt:
 				l.assign(x, tainted, knownInit, inRange)
 			case *ast.ValueSpec:
 				for i, name := range x.Names {
 					if i < len(x.Values) {
-						if l.fromResponse(x.Values[i], tainted) {
-							tainted[l.info.Defs[name]] = true
+						if o := l.info.Defs[name]; o != nil && holdsString(o.Type()) && l.fromResponse(x.Values[i], tainted) {
+							tainted[o] = true
 						}
 						if l.known(x.Values[i]) {
 							knownInit[name.Name] = true
@@ -395,9 +575,11 @@ func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownI
 			key = "_"
 		}
 		if id, ok := lhs.(*ast.Ident); ok && rhs != nil && l.fromResponse(rhs, tainted) {
-			if o := l.info.Defs[id]; o != nil {
-				tainted[o] = true
-			} else if o := l.info.Uses[id]; o != nil {
+			o := l.info.Defs[id]
+			if o == nil {
+				o = l.info.Uses[id]
+			}
+			if o != nil && holdsString(o.Type()) {
 				tainted[o] = true
 			}
 		}
@@ -428,9 +610,6 @@ func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownI
 }
 
 func (l *linter) call(x *ast.CallExpr) {
-	if l.isRawRead(x) {
-		l.report(x, "raw-read")
-	}
 	pkg, name := l.pkgFunc(x)
 	if pkg == valuePkg && name == "Bool" {
 		if id, ok := x.Args[0].(*ast.Ident); !ok || (id.Name != "true" && id.Name != "false") {
@@ -447,19 +626,107 @@ func (l *linter) call(x *ast.CallExpr) {
 	}
 	// query text: no coalesce, both bounds on a time window
 	if mpkg, typ, m := l.method(x); mpkg == sourcePkg && typ == "Fetcher" && m == "Query" && len(x.Args) == 4 {
-		var text strings.Builder
-		ast.Inspect(x.Args[3], func(n ast.Node) bool {
-			if bl, ok := n.(*ast.BasicLit); ok && bl.Kind == token.STRING {
-				text.WriteString(bl.Value)
-			}
-			return true
-		})
-		q := text.String()
-		if strings.Contains(q, "coalesce(") {
+		q, ok := l.queryText(x.Args[3])
+		if !ok {
+			l.report(x, "query-not-constant")
+			return
+		}
+		if reCoalesce.MatchString(q) {
 			l.report(x, "query-coalesce")
 		}
-		if reOneBound.MatchString(q) && !strings.Contains(q, "<= now()") {
-			l.report(x, "query-one-bound")
+		for _, m := range reLowerBound.FindAllStringSubmatch(q, -1) {
+			upper := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `\s*<=?\s*now\(\)`)
+			if !upper.MatchString(q) {
+				l.report(x, "query-one-bound")
+				break
+			}
 		}
 	}
+}
+
+var (
+	reCoalesce = regexp.MustCompile(`\b(coalesce|ifnull|nullif)\s*\(`)
+	// a lower bound on a column relative to now, in either spelling of
+	// the interval; the column is the text before the operator
+	reLowerBound = regexp.MustCompile(`(\{[^}]+\}|[a-z_][a-z0-9_."]*)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)`)
+	reVerb       = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)
+	reSpace      = regexp.MustCompile(`\s+`)
+)
+
+// queryText is the text of a query as it is sent, lowercased with its
+// white space folded. Only these pieces make one: a string constant; a
+// source.Ident (a quoted name), rendered {expression} so that two bounds
+// on one column match and bounds on two do not; a number; fmt.Sprintf of
+// a constant format over pieces; and pieces joined with +. A string
+// variable is not a piece: what it holds is not checkable.
+func (l *linter) queryText(e ast.Expr) (string, bool) {
+	s, ok := l.piece(e)
+	return reSpace.ReplaceAllString(strings.ToLower(s), " "), ok
+}
+
+func (l *linter) piece(e ast.Expr) (string, bool) {
+	e = ast.Unparen(e)
+	tv, ok := l.info.Types[e]
+	if !ok {
+		return "", false
+	}
+	if tv.Value != nil && tv.Value.Kind() == constant.String {
+		return constant.StringVal(tv.Value), true
+	}
+	if n, ok := tv.Type.(*types.Named); ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == sourcePkg && n.Obj().Name() == "Ident" {
+		return "{" + types.ExprString(e) + "}", true
+	}
+	if b, ok := tv.Type.Underlying().(*types.Basic); ok && b.Info()&types.IsNumeric != 0 {
+		return "{" + types.ExprString(e) + "}", true
+	}
+	if b, ok := e.(*ast.BinaryExpr); ok && b.Op == token.ADD {
+		x, ok1 := l.piece(b.X)
+		y, ok2 := l.piece(b.Y)
+		return x + y, ok1 && ok2
+	}
+	c, ok := e.(*ast.CallExpr)
+	if !ok || len(c.Args) == 0 {
+		return "", false
+	}
+	if pkg, name := l.pkgFunc(c); pkg != "fmt" || name != "Sprintf" {
+		return "", false
+	}
+	ft, ok := l.info.Types[c.Args[0]]
+	if !ok || ft.Value == nil || ft.Value.Kind() != constant.String {
+		return "", false
+	}
+	args := make([]string, len(c.Args)-1)
+	for i, a := range c.Args[1:] {
+		p, ok := l.piece(a)
+		if !ok {
+			return "", false
+		}
+		args[i] = p
+	}
+	tv = ft
+	next, bad := 0, false
+	out := reVerb.ReplaceAllStringFunc(constant.StringVal(tv.Value), func(v string) string {
+		if v == "%%" {
+			return "%"
+		}
+		i := next
+		if strings.HasPrefix(v, "%[") {
+			n, err := strconv.Atoi(v[2:strings.Index(v, "]")])
+			if err != nil {
+				bad = true
+				return v
+			}
+			i = n - 1
+		}
+		next = i + 1
+		if i < 0 || i >= len(args) {
+			bad = true
+			return v
+		}
+		return args[i]
+	})
+	if bad {
+		return "", false
+	}
+	return out, true
 }

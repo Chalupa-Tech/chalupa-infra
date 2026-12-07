@@ -15,24 +15,24 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
-// Sample is one PromQL result series. Its labels are read through the
+// sample is one PromQL result series. Its labels are read through the
 // vector (Keyed, Label), which checks them and records the access.
-type Sample struct {
+type vsample struct {
 	labels map[string]string
-	V      float64
+	v      float64
 }
 
 // Vector is a decoded instant-query result. Every sample decoded, or the
 // whole read is a problem: a partly readable answer is not taken as whole.
 type Vector struct {
 	Read    string
-	Samples []Sample
+	samples []vsample
 	extra   []Problem
 	doc     *Doc
 }
 
 func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
-	st, ok := d.Str("status")
+	st, ok := d.str("status")
 	if ok && st != "success" {
 		return nil, f.failed(&Problem{Read: read, Kind: Status})
 	}
@@ -41,10 +41,10 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 	if ws := d.OptItems("warnings"); len(ws) > 0 {
 		return nil, f.failed(&Problem{Read: read, Kind: Partial})
 	}
-	if partial, _ := d.OptBool("isPartial"); partial {
+	if partial, _ := d.optBool("isPartial"); partial {
 		return nil, f.failed(&Problem{Read: read, Kind: Partial})
 	}
-	if rt, ok := d.Str("data.resultType"); ok && rt != "vector" {
+	if rt, ok := d.str("data.resultType"); ok && rt != "vector" {
 		d.fail("data.resultType", "not a vector")
 	}
 	v := &Vector{Read: read, doc: d}
@@ -52,7 +52,7 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 		// Every sample carries its metric object, empty for an aggregate:
 		// a sample without one cannot be told from another (e2#38).
 		r.At("metric")
-		labels, _ := r.StrMap("metric")
+		labels, _ := r.strMap("metric")
 		pair := r.Items("value")
 		if len(pair) != 2 {
 			r.fail(r.path+".value", "not a pair")
@@ -70,7 +70,7 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			pair[1].fail(pair[1].path, "not a number")
 			continue
 		}
-		v.Samples = append(v.Samples, Sample{labels: labels, V: x})
+		v.samples = append(v.samples, vsample{labels: labels, v: x})
 	}
 	if ps := d.Problems(); len(ps) > 0 {
 		for _, l := range d.Detail() {
@@ -117,12 +117,12 @@ func (v *Vector) bad(k ProblemKind) {
 }
 
 // Label is sample i's label; a sample without it is a shape problem.
-func (v *Vector) Label(i int, name string) (string, bool) {
-	if v == nil || i >= len(v.Samples) {
+func (v *Vector) label(i int, name string) (string, bool) {
+	if v == nil || i >= len(v.samples) {
 		return "", false
 	}
 	v.doc.s.access["data.result[].metric."+name] = true
-	s := v.Samples[i].labels[name]
+	s := v.samples[i].labels[name]
 	if s == "" {
 		v.bad(Shape)
 		return "", false
@@ -132,8 +132,8 @@ func (v *Vector) Label(i int, name string) (string, bool) {
 
 // Keyed is each sample's value keyed by its labels joined with "/" (see
 // KeyedBy).
-func (v *Vector) Keyed(labels ...string) map[string]float64 {
-	return v.KeyedBy(func(get func(string) (string, bool)) (string, bool) {
+func (v *Vector) keyed(labels ...string) map[string]float64 {
+	return v.keyedBy(func(get func(string) (string, bool)) (string, bool) {
 		parts := make([]string, len(labels))
 		for j, l := range labels {
 			s, ok := get(l)
@@ -151,14 +151,14 @@ func (v *Vector) Keyed(labels ...string) map[string]float64 {
 // trusted: the unidentifiable sample may be any of them (e2#39). Two
 // samples with one key, including a key derived from labels that differ
 // (an IP cut from two instances, e2#32), are ambiguous and both left out.
-func (v *Vector) KeyedBy(key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]float64 {
+func (v *Vector) keyedBy(key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]float64 {
 	if v == nil {
 		return nil
 	}
 	out := map[string]float64{}
 	dup := map[string]bool{}
-	for i, s := range v.Samples {
-		k, ok := key(func(l string) (string, bool) { return v.Label(i, l) })
+	for i, s := range v.samples {
+		k, ok := key(func(l string) (string, bool) { return v.label(i, l) })
 		if !ok {
 			// nil, not empty: an answer that cannot be keyed is not an
 			// answer with no series in it
@@ -171,7 +171,7 @@ func (v *Vector) KeyedBy(key func(get func(string) (string, bool)) (string, bool
 			delete(out, k)
 			continue
 		}
-		out[k] = s.V
+		out[k] = s.v
 	}
 	return out
 }
@@ -182,11 +182,11 @@ func (v *Vector) Scalar(k value.Kind) value.Value {
 	if v == nil {
 		return value.Unread(k, value.ReadFailed)
 	}
-	switch len(v.Samples) {
+	switch len(v.samples) {
 	case 0:
 		return value.Unread(k, value.NoSample)
 	case 1:
-		return value.Of(k, v.Samples[0].V)
+		return value.Of(k, v.samples[0].v)
 	}
 	v.extra = append(v.extra, Problem{Read: v.Read, Kind: Ambiguous})
 	return value.Unread(k, value.Missing)
@@ -195,7 +195,7 @@ func (v *Vector) Scalar(k value.Kind) value.Value {
 // By is each sample's value as kind k, keyed by the label (see Keyed).
 func (v *Vector) By(label string, k value.Kind) map[string]value.Value {
 	out := map[string]value.Value{}
-	for key, x := range v.Keyed(label) {
+	for key, x := range v.keyed(label) {
 		out[key] = value.Of(k, x)
 	}
 	return out
@@ -210,7 +210,7 @@ type Families struct {
 // Text reads a /metrics path and decodes it with the Prometheus text
 // parser, so a sample's timestamp is never taken for its value.
 func (f *Fetcher) Text(read, path string) (*Families, *Problem) {
-	out, p := f.Raw(read, path)
+	out, p := f.raw(read, path)
 	if p != nil {
 		return nil, p
 	}
@@ -302,8 +302,21 @@ func (fs *Families) Sum(name string, match map[string]string, k value.Kind) valu
 	return value.Of(k, total)
 }
 
-// Count is the number of samples of the metric whose labels include match.
-func (fs *Families) Count(name string, match map[string]string) int {
+// One says whether exactly one sample of the metric has labels including
+// match: Found, Absent for none, Ambiguous for several.
+func (fs *Families) One(name string, match map[string]string) value.Lookup {
+	switch fs.count(name, match) {
+	case 0:
+		return value.Absent
+	case 1:
+		return value.Found
+	default:
+		return value.Ambiguous
+	}
+}
+
+// count is the number of samples of the metric whose labels include match.
+func (fs *Families) count(name string, match map[string]string) int {
 	if fs == nil {
 		return 0
 	}
@@ -320,7 +333,7 @@ func (fs *Families) Count(name string, match map[string]string) int {
 
 // Label is the value of label key on the one sample of name whose labels
 // include match; ok is false when there is not exactly one.
-func (fs *Families) Label(name string, match map[string]string, key string) (string, bool) {
+func (fs *Families) label(name string, match map[string]string, key string) (string, bool) {
 	if fs == nil {
 		return "", false
 	}

@@ -109,7 +109,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	}
 	replicas := value.Agree(value.Count, each(func(d *source.Doc) value.Value { return d.Num("config.num_replicas", value.Count) })...)
 	s := copies[0].D
-	single := len(copies) == 1 && named == "" && value.Not(value.AtLeast(replicas, 2)).True()
+	single := len(copies) == 1 && !named && value.Not(value.AtLeast(replicas, 2)).True()
 	switch {
 	case conflict:
 		// configuration only: the counts are not read

@@ -115,10 +115,10 @@ import "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/sou
 func firstWins(items []*source.Doc) []*source.Doc { return firstWinsBy(items, "name") }
 
 func firstWinsBy(items []*source.Doc, path string) []*source.Doc {
-	seen := map[string]bool{}
+	seen := map[source.Token]bool{}
 	var out []*source.Doc
 	for _, it := range items {
-		n, _ := it.Str(path)
+		n, _ := it.Token(path)
 		if seen[n] {
 			continue
 		}

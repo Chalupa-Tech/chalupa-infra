@@ -184,7 +184,7 @@ func TestBoundPV(t *testing.T) {
 	}
 	if pv, l := BoundPV(pvc, pvs(`{"namespace":"ns1","name":"data","uid":"c2"}`)); l != value.Found {
 		t.Errorf("bound: %v", l)
-	} else if n, _ := pv.Str("metadata.name"); n != "pv-new" {
+	} else if n, _ := pv.str("metadata.name"); n != "pv-new" {
 		t.Errorf("bound to %s", n)
 	}
 	// the volume names the claim by name, but an earlier claim's uid
@@ -204,13 +204,13 @@ func TestOptionalWrongShapeIsNotAbsent(t *testing.T) {
 	if v := d.OptTime("status.lastSuccessfulTime"); v.State != value.NotRead {
 		t.Errorf("OptTime under an array: %v", v)
 	}
-	if _, ok := d.OptBool("status.suspend"); ok {
+	if _, ok := d.optBool("status.suspend"); ok {
 		t.Error("OptBool under an array answered")
 	}
-	if _, ok := d.OptStr("status.x"); ok {
+	if _, ok := d.optStr("status.x"); ok {
 		t.Error("OptStr under an array answered")
 	}
-	if _, ok := d.OptInt("status.n", 0); ok {
+	if _, ok := d.optInt("status.n", 0); ok {
 		t.Error("OptInt under an array answered")
 	}
 	if v := d.OptNum("status.n", value.Count, value.Of(value.Count, 0)); v.State != value.NotRead {
@@ -229,16 +229,16 @@ func TestOptionalWrongShapeIsNotAbsent(t *testing.T) {
 // Integers come from the number's own text (finding e2#65).
 func TestIntExact(t *testing.T) {
 	d := mustDecode(t, `{"a":9007199254740993,"b":9072000000000000,"c":1.5,"d":1e3}`)
-	if n, ok := d.Int("a"); !ok || n != 9007199254740993 {
+	if n, ok := d.integer("a"); !ok || n != 9007199254740993 {
 		t.Errorf("2^53+1: %d %v", n, ok)
 	}
-	if n, ok := d.Int("b"); !ok || n != 9072000000000000 {
+	if n, ok := d.integer("b"); !ok || n != 9072000000000000 {
 		t.Errorf("105 days in ns: %d %v", n, ok)
 	}
-	if _, ok := d.Int("c"); ok {
+	if _, ok := d.integer("c"); ok {
 		t.Error("1.5 read as an integer")
 	}
-	if _, ok := d.Int("d"); ok {
+	if _, ok := d.integer("d"); ok {
 		t.Error("1e3 read as an integer")
 	}
 }
