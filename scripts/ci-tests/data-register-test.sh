@@ -175,4 +175,38 @@ restore
 cp "$work/kept-nats" "$nats"
 reg >/dev/null 2>&1 || fail "the copy does not pass after the wildcard probe was undone"
 
+# A malformed name in a wanted entry would match nothing, so it is refused.
+keep "$snap"
+sed -i.bak 's/streams: \[\]/streams: ["EVENTS "]/' "$snap" && rm -f "$snap.bak"
+probe "a wanted stream name with a trailing space" "appearsAs.streams"
+
+# A second document or value in a repository file would be read by nothing.
+keep "$copy/data-contracts/nats/events.yaml"
+printf -- '---\nx: 1\n' >>"$copy/data-contracts/nats/events.yaml"
+probe "a second document in a collected contract" "more than one YAML document"
+keep "$cat_file"
+printf '{}\n' >>"$cat_file"
+probe "a second value in the chart catalog" "more than one JSON value"
+
+# An index object in a database contract names no dataset: a wanted table
+# called like it is still wanted. Two files change and the report with them.
+candles="$copy/data-contracts/timescaledb/candles.yaml"
+cp "$candles" "$work/kept-candles"
+python3 -I - "$candles" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace("schema:\n", "schema:\n  - name: zz_index\n    physicalName: public.zz_index\n    physicalType: index\n    description: probe\n", 1)
+open(p, "w").write(s)
+PY
+keep "$snap"
+sed -i.bak 's/tables: \[\]/tables: ["public.zz_index"]/' "$snap" && rm -f "$snap.bak"
+cp "$copy/data-contracts/REPORT.md" "$work/kept-report"
+"$work/data-register" -root "$copy" report 2>/dev/null || true
+out="$(reg 2>&1)" || fail "a wanted table named like an index object: check failed: $out"
+restore
+cp "$work/kept-candles" "$candles"
+cp "$work/kept-report" "$copy/data-contracts/REPORT.md"
+reg >/dev/null 2>&1 || fail "the copy does not pass after the index probe was undone"
+
 echo "data-register test: ok"

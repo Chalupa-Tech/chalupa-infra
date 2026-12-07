@@ -229,3 +229,54 @@ func TestLoadRejectsASecondDocument(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRejectsMalformedNames(t *testing.T) {
+	appears := func(streams, tables, subjects string) func(*Entry) {
+		return func(e *Entry) {
+			l := func(s string) []any {
+				if s == "" {
+					return []any{}
+				}
+				return []any{s}
+			}
+			set(e, "appearsAs", map[string]any{"streams": l(streams), "tables": l(tables), "subjectsLike": l(subjects)})
+		}
+	}
+	for name, c := range map[string]struct {
+		f    func(*Entry)
+		want string
+	}{
+		"a stream with a trailing space":  {appears("EVENTS ", "", ""), "appearsAs.streams"},
+		"a table with a trailing space":   {appears("", "public.candles ", ""), "appearsAs.tables"},
+		"a subject with a trailing space": {appears("", "", "events.finnhub.headline "), "appearsAs.subjectsLike"},
+		"a table without a schema":        {appears("", "candles", ""), "appearsAs.tables"},
+		"a > before the last token":       {appears("", "", "events.>.headlines"), "must be the last token"},
+		"a * inside a token":              {appears("", "", "events.nas*.x"), "a token must be"},
+		"a name with a pipe":              {func(e *Entry) { e.Name = "Listing | snapshots" }, "name"},
+		"a name with a space":             {func(e *Entry) { e.Name = "Listing snapshots" }, "name"},
+		"an id with a space":              {func(e *Entry) { e.ID = "wanted.x y" }, "id"},
+	} {
+		if probs := mutated(t, c.f); !strings.Contains(strings.Join(probs, "\n"), c.want) {
+			t.Errorf("%s: want a problem containing %q, got %v", name, c.want, probs)
+		}
+	}
+}
+
+// An unreadable directory below wanted/ is an error, not an empty list.
+func TestLoadAllPropagatesTraversalErrors(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "wanted", "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(nested, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(nested, 0o755) })
+	if es, err := LoadAll(dir); err == nil {
+		t.Fatalf("an unreadable nested directory gave %d entries and no error", len(es))
+	}
+}

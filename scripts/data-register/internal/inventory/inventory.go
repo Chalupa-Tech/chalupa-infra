@@ -6,7 +6,6 @@ package inventory
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,8 +15,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/strict"
 	"github.com/VictoriaMetrics/metricsql"
-	"gopkg.in/yaml.v3"
 )
 
 // CatalogFile is the catalog scripts/ci-tests/timescaledb-migrations-db-test.sh
@@ -67,10 +66,8 @@ func LoadCatalog(root string) (*Catalog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w (the TimescaleDB migrations DB test writes it: OUT=%s scripts/ci-tests/timescaledb-migrations-db-test.sh)", CatalogFile, err, CatalogFile)
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	var c Catalog
-	if err := dec.Decode(&c); err != nil {
+	if err := strict.JSON(b, &c, true); err != nil {
 		return nil, fmt.Errorf("%s: %w", CatalogFile, err)
 	}
 	if len(c.Relations) == 0 {
@@ -154,7 +151,7 @@ func Streams(root string) (map[string]string, error) {
 		var doc vmrule
 		// The escapes that print braces come first: their own text holds "}}".
 		b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte(`{{ "{{" }}`), []byte("X")), []byte(`{{ "}}" }}`), []byte("X"))
-		if err := yaml.Unmarshal(directive.ReplaceAll(b, []byte("X")), &doc); err != nil {
+		if err := strict.YAML(directive.ReplaceAll(b, []byte("X")), &doc, false); err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
 		n := 0

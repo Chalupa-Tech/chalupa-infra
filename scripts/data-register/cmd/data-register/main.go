@@ -467,15 +467,20 @@ func build(root string) (*state, error) {
 		// called like a subject) name something else.
 		ms := c.Measure()
 		if collect.SQLKinds[ms.Kind] {
-			for _, x := range c.Relations() {
+			for _, x := range c.TableNames() {
 				ex.Tables[x] = "a collected contract covers it: " + r
 			}
 		}
 		if ms.Kind == "nats-stream" {
 			for _, o := range c.Schema {
-				if o.PhysicalName != "" && o.PhysicalType == "subject" {
-					ex.Subjects[o.PhysicalName] = r
+				if o.PhysicalName == "" || o.PhysicalType != "subject" {
+					continue
 				}
+				if err := wanted.ValidSubjectPattern(o.PhysicalName); err != nil {
+					s.problems = append(s.problems, fmt.Sprintf("%s: schema subject %q is not a valid subject: %v", r, o.PhysicalName, err))
+					continue
+				}
+				ex.Subjects[o.PhysicalName] = r
 			}
 		}
 		ex.Names[strings.ToLower(c.Name)] = r

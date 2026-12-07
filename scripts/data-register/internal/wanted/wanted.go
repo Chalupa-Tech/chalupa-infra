@@ -6,19 +6,18 @@
 package wanted
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"regexp"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/strict"
 )
 
 // Statuses: wanted is a dataset we can build or fetch for free; priced is a
@@ -114,16 +113,9 @@ func Load(p string) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(b))
-	dec.KnownFields(true)
 	var e Entry
-	if err := dec.Decode(&e); err != nil {
+	if err := strict.YAML(b, &e, true); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
-	}
-	// One entry per file: a second document would be read by nothing.
-	var extra yaml.Node
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%s: more than one YAML document in a wanted file (or malformed text after the first): one entry per file", p)
 	}
 	e.Path = p
 	return &e, nil
@@ -133,6 +125,12 @@ func Load(p string) (*Entry, error) {
 // missing directory is no entries.
 func LoadAll(dir string) ([]*Entry, error) {
 	wd := filepath.Join(dir, contract.WantedDir)
+	// Only a missing wanted/ is no entries; an error reading anything below it is an error.
+	if _, err := os.Stat(wd); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
 	var paths []string
 	var errs []error
 	err := filepath.WalkDir(wd, func(p string, d fs.DirEntry, err error) error {
@@ -150,9 +148,6 @@ func LoadAll(dir string) ([]*Entry, error) {
 		}
 		return nil
 	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +185,12 @@ func Validate(e *Entry) []string {
 	}
 	if !strings.HasPrefix(e.ID, "wanted.") {
 		add("id %q must start with \"wanted.\"", e.ID)
+	}
+	if !idShape.MatchString(e.ID) {
+		add("id %q must be dot-separated words of letters, digits, - and _", e.ID)
+	}
+	if !nameShape.MatchString(e.Name) {
+		add("name %q must be a word of letters, digits and _, starting with a letter (it is a link and a heading in REPORT.md)", e.Name)
 	}
 	if e.Status != StatusWanted && e.Status != StatusPriced {
 		add("status %q, want %s or %s", e.Status, StatusWanted, StatusPriced)
@@ -344,12 +345,17 @@ func (e *Entry) validateShapes() []string {
 				}
 			}
 			for _, t := range stringList(m["tables"]) {
-				if !strings.Contains(t, ".") {
-					add("appearsAs.tables %q must be schema.name", t)
+				if !relationShape.MatchString(t) {
+					add("appearsAs.tables %q must be schema.name, of letters, digits, _ and $", t)
+				}
+			}
+			for _, st := range stringList(m["streams"]) {
+				if !streamShape.MatchString(st) {
+					add("appearsAs.streams %q must be a stream name of letters, digits, - and _", st)
 				}
 			}
 			for _, p := range stringList(m["subjectsLike"]) {
-				if err := validSubjectPattern(p); err != nil {
+				if err := ValidSubjectPattern(p); err != nil {
 					add("appearsAs.subjectsLike %q: %v", p, err)
 				}
 			}
@@ -458,16 +464,27 @@ func subjectsOverlap(a, b string) bool {
 	}
 }
 
-func validSubjectPattern(p string) error {
+var (
+	idShape       = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`)
+	nameShape     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+	relationShape = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*\.[A-Za-z_][A-Za-z0-9_$]*$`)
+	streamShape   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	tokenShape    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+// ValidSubjectPattern checks a NATS-style subject or pattern: dot-separated
+// tokens of letters, digits, - and _, where a token may instead be * (one
+// token) or, last, > (one or more).
+func ValidSubjectPattern(p string) error {
 	toks := strings.Split(p, ".")
 	for i, t := range toks {
 		switch {
 		case t == "":
 			return errors.New("has an empty token")
+		case t != "*" && t != ">" && !tokenShape.MatchString(t):
+			return errors.New("a token must be letters, digits, - and _, or * or >")
 		case t == ">" && i != len(toks)-1:
 			return errors.New("> must be the last token")
-		case t != "*" && t != ">" && strings.ContainsAny(t, "*>"):
-			return errors.New("* and > must be a whole token")
 		}
 	}
 	return nil
