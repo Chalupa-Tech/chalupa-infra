@@ -213,6 +213,23 @@ var restoredDefects = []cited{
 			{"internal/inventory/inventory.go", "\t\tif *p.Scheduled {\n", "\t\tif p.Scheduled != nil && *p.Scheduled {\n"}}}},
 	{[]string{"369#6"}, "a live job with both defining settings read", restoration{pkg: pCollect, run: "^TestPolicyWithTwoDefiningSettings$",
 		edits: one("internal/collect/inventory.go", "\t\tdefault:\n\t\t\tfor _, k := range present {\n\t\t\t\tj.Settings[k] = value.Unread(value.Seconds, value.Conflict)\n\t\t\t}\n", "\t\tdefault:\n")}},
+	// ---- Codex review 369 entry 4 (session 369)
+	{[]string{"369e4#1"}, "control actions allowed", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "if !valueAction.Match(a) {", "if false && !valueAction.Match(a) {")}},
+	{[]string{"369e4#1"}, "actions in comments allowed", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "if loc := commentLine.FindIndex(line); loc != nil && (", "if loc := commentLine.FindIndex(line); false && loc != nil && (")}},
+	{[]string{"369e4#2"}, "another policy's defining key ignored", restoration{pkg: pCollect, run: "^TestPolicyKeysOneRule$",
+		edits: one("internal/collect/inventory.go", "if _, l := set.Get(k); !own[k] && l != value.Absent {", "if _, l := set.Get(k); false && !own[k] && l != value.Absent {")}},
+	{[]string{"369e4#2"}, "a repeated defining key counted as absent", restoration{pkg: pCollect, run: "^TestPolicyKeysOneRule$",
+		edits: one("internal/collect/inventory.go", "\t\t\tif _, l := set.Get(k); l != value.Absent {\n\t\t\t\tpresent = append(present, k)", "\t\t\tif _, l := set.Get(k); l == value.Found {\n\t\t\t\tpresent = append(present, k)")}},
+	{[]string{"369e4#3"}, "empty or separator-holding key parts joined", restoration{pkg: pCollect, run: "^TestLogAndRankingEdges$",
+		edits: one("internal/source/ident.go", "if !ok || s == \"\" || strings.Contains(s, \"/\") {", "if !ok {")}},
+	{[]string{"369e4#4"}, "readiness not read counted as not running", restoration{pkg: pCollect, run: "^TestLogAndRankingEdges$",
+		edits: one("internal/collect/inventory.go", "\t\t\t\tif l == value.Found && phase.Known() {\n", "\t\t\t\tif l != value.Found || !phase.Known() {\n\t\t\t\t\tcontinue\n\t\t\t\t}\n\t\t\t\tif true {\n")}},
+	{[]string{"369e4#5"}, "a conflicting log row left out of the total", restoration{pkg: pCollect, run: "^TestLogAndRankingEdges$",
+		edits: one("internal/collect/recipes.go", "\t\t\tother = append(other, value.Unread(value.Count, value.Conflict))\n", "")}},
+	{[]string{"369e4#5"}, "the first metric row taken as the largest", restoration{pkg: pCollect, run: "^TestLogAndRankingEdges$",
+		edits: one("internal/collect/recipes.go", "case largest.Known() && n.F() > largest.F():", "case false && largest.Known() && n.F() > largest.F():")}},
 }
 
 func TestRestoredDefects(t *testing.T) {

@@ -278,13 +278,15 @@ func ByNumber(path string) func(*Doc) (string, bool) {
 }
 
 // ByJoined keys items by required strings joined with "/" (a workload by
-// namespace and container).
+// namespace and container). A part that is empty or holds the separator
+// cannot be told from another key, so the item is not keyable (Codex
+// review 369 entry 4 #3).
 func ByJoined(paths ...string) func(*Doc) (string, bool) {
 	return func(d *Doc) (string, bool) {
 		parts := make([]string, len(paths))
 		for i, p := range paths {
 			s, ok := d.str(p)
-			if !ok {
+			if !ok || s == "" || strings.Contains(s, "/") {
 				return "", false
 			}
 			parts[i] = s

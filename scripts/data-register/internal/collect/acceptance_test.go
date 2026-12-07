@@ -730,3 +730,105 @@ func TestClusterWithoutStatus(t *testing.T) {
 		t.Errorf("an unreconciled Cluster's oldest recovery point is known: %v", d.Oldest)
 	}
 }
+
+// Codex review 369 entry 4 #2: a defining key of another policy, or a
+// defining key repeated, leaves the policy's settings not known.
+func TestPolicyKeysOneRule(t *testing.T) {
+	setJob := func(settings []any) map[string]value.Value {
+		s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
+			for _, j := range v.([]any) {
+				if jm := j.(map[string]any); jm["proc"] == "policy_compression" {
+					jm["settings"] = settings
+				}
+			}
+			return v
+		})})
+		for _, j := range s.Jobs {
+			if j.Policy.Text == "compression" {
+				return j.Settings
+			}
+		}
+		t.Fatal("no compression job")
+		return nil
+	}
+	set := func(k string, s float64) any { return map[string]any{"k": k, "s": s} }
+	got := setJob([]any{set("compress_after", 604800), set("drop_after", 86400)})
+	if got["compress_after"].Known() {
+		t.Errorf("compression with a retention key: compress_after %v", got["compress_after"])
+	}
+	if _, published := got["drop_after"]; published {
+		t.Errorf("another policy's key is published: %v", got["drop_after"])
+	}
+	got = setJob([]any{set("compress_after", 604800), set("compress_after", 604800), set("compress_created_before", 86400)})
+	if got["compress_created_before"].Known() || got["compress_after"].Known() {
+		t.Errorf("a repeated defining key beside another: %v", got)
+	}
+}
+
+// Codex review 369 entry 4 #3 to #5: the log answer's keys, readiness that
+// cannot be read, and rankings that contradict themselves.
+func TestLogAndRankingEdges(t *testing.T) {
+	logs := func(body string) *snapshot.Dataset {
+		return run(t, &world{edit: func(r string, b []byte) ([]byte, error) {
+			if r == "logsql" {
+				return []byte(body), nil
+			}
+			return b, nil
+		}}).Datasets["obs.vl"]
+	}
+	for name, body := range map[string]string{
+		"an empty container":           `{"rows":"10","namespace":"schwab-ddowell","container":""}` + "\n",
+		"a namespace with a separator": `{"rows":"10","namespace":"schwab-ddowell/other","container":"x"}` + "\n",
+	} {
+		d := logs(body)
+		if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "shape") {
+			t.Errorf("%s: facts %v problems %v", name, d.Facts, d.Problems)
+		}
+	}
+	d := logs(`{"rows":"15","namespace":"schwab-ddowell","container":"x"}
+{"rows":"10","namespace":"schwab-ddowell","container":"x"}
+{"rows":"5","namespace":"schwab-ddowell","container":"y"}
+`)
+	for _, f := range factsOf(d, "log.other") {
+		if f.Args["lines"].Known() {
+			t.Errorf("a total with a conflicting row in it is known: %v", f.Args["lines"])
+		}
+	}
+	// readiness that cannot be read is a possible owner
+	pods := func(f func(items []any) []any) *snapshot.Dataset {
+		return run(t, &world{edit: rewrite("pods", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = f(m["items"].([]any))
+			return v
+		})}).Datasets["obs.vl"]
+	}
+	for name, st := range map[string]any{
+		"conflicting statuses": []any{map[string]any{"name": "go-paper-trader", "ready": true}, map[string]any{"name": "go-paper-trader", "ready": false}},
+		"no status list":       nil,
+	} {
+		st := st
+		d := pods(func(items []any) []any {
+			p := pod("schwab-ddowell", "other-1", "Running", "StatefulSet/other", []string{"go-paper-trader"})
+			if st == nil {
+				delete(p["status"].(obj), "containerStatuses")
+			} else {
+				p["status"].(obj)["containerStatuses"] = st
+			}
+			return append(items, p)
+		})
+		if len(factsOf(d, "log.workload")) != 0 {
+			t.Errorf("%s in a second owner: the name is published: %v", name, d.Facts)
+		}
+	}
+	// the first row of the metric ranking is the largest only if it is
+	vm := run(t, &world{edit: rewrite("vm-tsdb", func(v any) any {
+		rows := v.(map[string]any)["data"].(map[string]any)["seriesCountByMetricName"].([]any)
+		rows[1].(map[string]any)["value"] = 1e9
+		return v
+	})}).Datasets["obs.vm"]
+	for _, f := range factsOf(vm, "vm.largest-metric") {
+		if f.Args["series"].Known() {
+			t.Errorf("a ranking whose second row is larger: largest %v", f.Args["series"])
+		}
+	}
+}

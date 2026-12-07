@@ -256,7 +256,16 @@ const helmAction = "HELM_ACTION_NOT_RENDERED"
 
 // rawAction is an action that prints a raw string literal on one line,
 // whose text may itself hold braces.
-var rawAction = regexp.MustCompile("\\{\\{-?\\s*`[^`\\n]*`\\s*-?\\}\\}")
+var rawAction = regexp.MustCompile("\\{\\{-?[ \\t]*`[^`\\n]*`[ \\t]*-?\\}\\}")
+
+// valueAction is the one other action allowed: a plain value reference,
+// optionally quoted. Control actions (if, with, range, include, ...) can
+// add or remove rules wherever they stand, so they are refused anywhere
+// (Codex review 369 entry 4 #1).
+var valueAction = regexp.MustCompile(`^\{\{-?[ \t]*\.[A-Za-z0-9_.]+([ \t]*\|[ \t]*quote)?[ \t]*-?\}\}$`)
+
+// commentLine is a line whose text from some point on is a YAML comment.
+var commentLine = regexp.MustCompile(`(^|[ \t])#`)
 
 type vmrule struct {
 	Kind string `yaml:"kind"`
@@ -292,6 +301,18 @@ func Streams(root string) (map[string]string, error) {
 		// renders spans lines the reader cannot see.
 		b = rawAction.ReplaceAll(b, []byte(helmAction))
 		b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte(`{{ "{{" }}`), []byte(helmAction)), []byte(`{{ "}}" }}`), []byte(helmAction))
+		for i, line := range bytes.Split(b, []byte("\n")) {
+			for _, a := range directive.FindAll(line, -1) {
+				if !valueAction.Match(a) {
+					return nil, fmt.Errorf("%s:%d: a Helm action that is not a plain value reference: what it renders cannot be read", f, i+1)
+				}
+			}
+			// an action in a comment is rendered all the same, and the
+			// comment hides it from the parse
+			if loc := commentLine.FindIndex(line); loc != nil && (bytes.Contains(line[loc[0]:], []byte("{{")) || bytes.Contains(line[loc[0]:], []byte(helmAction))) {
+				return nil, fmt.Errorf("%s:%d: a Helm action in a comment: what it renders cannot be read", f, i+1)
+			}
+		}
 		b = directive.ReplaceAll(b, []byte(helmAction))
 		for i, line := range bytes.Split(b, []byte("\n")) {
 			if bytes.Contains(line, []byte("{{")) || bytes.Contains(line, []byte("}}")) {

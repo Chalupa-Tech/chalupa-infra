@@ -443,17 +443,25 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 	d.Rows = t.Num("data.totalSeries", value.Count)
 	d.Facts = append(d.Facts, value.F("vm.series"))
 	// Metric names are chosen by exporters: they go to the local log only.
+	// The first row is the largest only if it says which metric it is
+	// and no row of the ranking is larger or unreadable (entry 4 #5).
+	var largest value.Value
 	for i, x := range t.Items("data.seriesCountByMetricName") {
 		n := x.Num("value", value.Count)
 		named := c.src.LogText(x, "name", fmt.Sprintf("tsdb top metric %d", i+1), value.Format(n))
-		if i == 0 {
-			// a count that cannot say which metric it is is not the largest
-			// metric's
-			if !named {
-				n = value.Unread(value.Count, value.Missing)
-			}
-			d.Facts = append(d.Facts, value.F("vm.largest-metric", "series", n))
+		switch {
+		case i == 0 && !named:
+			largest = value.Unread(value.Count, value.Missing)
+		case i == 0:
+			largest = n
+		case !n.Known() && largest.Known():
+			largest = value.Unread(value.Count, value.Partial)
+		case largest.Known() && n.F() > largest.F():
+			largest = value.Unread(value.Count, value.Conflict)
 		}
+	}
+	if largest.Kind != "" {
+		d.Facts = append(d.Facts, value.F("vm.largest-metric", "series", largest))
 	}
 }
 
@@ -514,14 +522,18 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	for _, k := range byWorkload.Keys() {
 		l, lk := byWorkload.Get(k)
 		if lk != value.Found {
+			// a workload with two counts: its lines are not known, so
+			// neither is any total they belong to (entry 4 #5)
 			problem(d, "logsql:top-workloads", source.Ambiguous)
+			other = append(other, value.Unread(value.Count, value.Conflict))
 			continue
 		}
 		n := l.NumText("rows", value.Count)
 		w := l.JoinedName(c.names, value.NWorkload, "", "namespace", "container")
 		// named only when one owner runs a ready container of that name
-		// now: a name shared by two owners, or by none, is not a workload
-		if len(c.inv.running[k]) != 1 {
+		// now and no other owner may: a name shared by two owners, by none,
+		// or by one whose readiness is not read, is not a workload
+		if !onlyReadyOwner(c.inv.running[k]) {
 			w = value.UnreadName(value.NWorkload, value.Missing)
 		}
 		if w.State != value.Measured {
@@ -533,6 +545,18 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	if len(other) > 0 {
 		d.Facts = append(d.Facts, value.F("log.other", "lines", value.Sum(value.Count, other...)))
 	}
+}
+
+// onlyReadyOwner reports whether exactly one owner may run the container,
+// and it is ready.
+func onlyReadyOwner(owners map[string]bool) bool {
+	if len(owners) != 1 {
+		return false
+	}
+	for _, ready := range owners {
+		return ready
+	}
+	return false
 }
 
 func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {

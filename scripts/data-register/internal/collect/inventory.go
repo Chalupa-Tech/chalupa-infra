@@ -20,8 +20,9 @@ type inventory struct {
 	owners map[string]value.Value // namespace/claim -> owner of the pods that mount it
 	// running: namespace/container of every container of a Running pod in
 	// the register's scope, as the API server lists them
-	// running is, per namespace/container, the owners whose pods run a
-	// ready container of that name now
+	// running is, per namespace/container, the owners whose pods may run
+	// a container of that name now: true when its status says ready,
+	// false when its readiness cannot be read (it may be running)
 	running map[string]map[string]bool
 	// volumes: the volume list was read; volProblems are the problems of
 	// every read the volume table was built from, which each dataset
@@ -428,7 +429,29 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 	// applicable, and a policy without the setting that defines it is a
 	// fault in the read, not a policy without one.
 	set := source.IndexBy(r.Items("settings"), r.OK(), source.ByField("k"))
+	// Only the policy's own settings are published, and one rule counts
+	// for the catalog, CI and the live read: every defining key of every
+	// policy, every occurrence of it. A key repeated counts as present; a
+	// key of another policy makes this one's not known (entry 4 #2).
+	own, foreign := map[string]bool{}, false
+	for _, group := range need {
+		for _, k := range group {
+			own[k] = true
+		}
+	}
+	for _, groups := range policySettings {
+		for _, group := range groups {
+			for _, k := range group {
+				if _, l := set.Get(k); !own[k] && l != value.Absent {
+					foreign = true
+				}
+			}
+		}
+	}
 	for _, k := range value.Words["job.setting"] {
+		if !own[k] {
+			continue
+		}
 		switch x, l := set.Get(k); l {
 		case value.Found:
 			j.Settings[k] = x.NumOrNull("s", value.Seconds, value.NA(value.Seconds, ""))
@@ -443,14 +466,14 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 	for _, group := range need {
 		var present []string
 		for _, k := range group {
-			if _, l := set.Get(k); l == value.Found {
+			if _, l := set.Get(k); l != value.Absent {
 				present = append(present, k)
 			}
 		}
-		switch len(present) {
-		case 0:
+		switch {
+		case len(present) == 0:
 			r.Fail("settings", "the policy's defining setting is missing")
-		case 1:
+		case len(present) == 1 && !foreign:
 		default:
 			for _, k := range present {
 				j.Settings[k] = value.Unread(value.Seconds, value.Conflict)
@@ -506,26 +529,42 @@ func (c *Collector) readPods() error {
 			return fmt.Errorf("pod %s: its volumes could not be read", key)
 		}
 		owner := c.ownerOf(key, pod, rss)
-		if ns, _, _ := strings.Cut(key, "/"); inScope[ns] && value.Is(pod.Enum("status.phase", "pod.phase"), "Running").True() {
+		phase := pod.Enum("status.phase", "pod.phase")
+		if ns, _, _ := strings.Cut(key, "/"); inScope[ns] && (value.Is(phase, "Running").True() || !phase.Known()) {
 			// a container runs when its own status says ready: a Running
-			// pod may hold a container still waiting (Codex review 369 #2)
-			cs := source.IndexBy(pod.OptItems("status.containerStatuses"), pod.OK(), source.ByField("name"))
-			for _, ct := range cs.Keys() {
-				s, l := cs.Get(ct)
-				if l != value.Found || !s.Flag("ready").True() {
-					continue
+			// pod may hold a container still waiting (Codex review 369 #2).
+			// Readiness that cannot be read (no status, two statuses, a
+			// phase not read) is not "not running": that owner may run it,
+			// so it still makes the name shared (entry 4 #4).
+			spec := source.IndexBy(pod.Items("spec.containers"), pod.OK(), source.ByField("name"))
+			if !spec.Whole() {
+				return fmt.Errorf("pod %s: its containers could not be read", key)
+			}
+			st := source.IndexBy(pod.OptItems("status.containerStatuses"), pod.OK(), source.ByField("name"))
+			// an owner that cannot be named counts as one of its own: it
+			// still makes the container name shared
+			who := value.Format(owner)
+			if !owner.Known() {
+				who = "pod " + key
+			}
+			for _, ct := range spec.Keys() {
+				ready := false
+				s, l := st.Get(ct)
+				if l == value.Found && phase.Known() {
+					f := s.Flag("ready")
+					if f.Known() && !f.True() {
+						continue // confirmed not ready: not running it now
+					}
+					ready = f.True()
 				}
 				k := ns + "/" + ct
 				if running[k] == nil {
 					running[k] = map[string]bool{}
 				}
-				// an owner that cannot be named counts as one of its own: it
-				// still makes the container name shared
-				who := value.Format(owner)
-				if !owner.Known() {
-					who = "pod " + key
+				if prev, seen := running[k][who]; seen {
+					ready = ready && prev
 				}
-				running[k][who] = true
+				running[k][who] = ready
 			}
 		}
 		for _, cl := range claims {

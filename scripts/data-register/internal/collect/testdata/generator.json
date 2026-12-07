@@ -813,6 +813,7 @@
  },
  "logsql | duplicate ": {
   "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
    "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
    "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
@@ -1307,7 +1308,14 @@
    "/volumes[schwab-ddowell/timescaledb-1]/owner": "{\"kind\":\"name\",\"set\":\"owner\",\"state\":\"not-read\",\"why\":\"partial\"}"
   }
  },
- "pods | renamed items[].spec.containers": {},
+ "pods | renamed items[].spec.containers": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "{\"kind\":\"count\",\"num\":967074,\"state\":\"measured\"}",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": ""
+  }
+ },
  "pods | renamed items[].spec.volumes": {},
  "pods | renamed items[].status.containerStatuses": {
   "changes": {
@@ -3930,13 +3938,27 @@
   "stops": true
  },
  "sql jobs | disagreeing duplicate [].settings": {
-  "stops": true
+  "changes": {
+   "/datasets/db.candles_1h/facts[job.setting]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[job.setting#2]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[job.setting]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1001]/settings/compress_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1002]/settings/drop_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1004]/settings/start_offset": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}"
+  }
  },
  "sql jobs | duplicate ": {
   "stops": true
  },
  "sql jobs | duplicate [].settings": {
-  "stops": true
+  "changes": {
+   "/datasets/db.candles_1h/facts[job.setting#2]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[job.setting#2]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[job.setting]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1001]/settings/compress_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1002]/settings/drop_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1004]/settings/end_offset": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}"
+  }
  },
  "sql jobs | unknown words": {
   "stops": true
@@ -4102,7 +4124,11 @@
   }
  },
  "vm-tsdb | answer: warnings": {},
- "vm-tsdb | disagreeing duplicate data.seriesCountByMetricName": {},
+ "vm-tsdb | disagreeing duplicate data.seriesCountByMetricName": {
+  "changes": {
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}"
+  }
+ },
  "vm-tsdb | duplicate data.seriesCountByMetricName": {},
  "vm-tsdb | renamed data.seriesCountByMetricName": {},
  "vm-tsdb | unknown words": {

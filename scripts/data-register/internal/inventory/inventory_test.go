@@ -152,6 +152,12 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 		"a multi-line action":            head + "          annotations:\n            summary: \"{{ if .Values.x\n            }}y{{ end }}\"\n",
 		"a rule without an expression":   head + "        - alert: B\n          for: 5m\n",
 		"an action in a label key":       head + "          labels:\n            \"{{ .Values.k }}\": v\n",
+		// entry 4 #1: a conditional split across two values, an action in
+		// a comment, a raw action that would span lines
+		"a conditional across two values": head + "          annotations:\n            a: \"{{ if .Values.x }}\"\n            b: \"{{ end }}\"\n",
+		"an action in a comment":          head + "        # {{ if .Values.x }}\n        - alert: B\n          expr: nats_stream_total_messages{stream_name=\"SECOND\"} > 0\n        # {{ end }}\n",
+		"a value action in a comment":     head + "        # {{ .Values.rules }}\n",
+		"a raw action across lines":       head + "          annotations:\n            a: {{\n`x`}}\n",
 	} {
 		write(t, root, AlertRuleSources[0], body)
 		if _, err := Streams(root); err == nil {
