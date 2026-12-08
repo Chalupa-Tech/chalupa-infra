@@ -74,6 +74,10 @@ DECLARE
   stored     jsonb;
   first_date date;
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'listing writes need READ COMMITTED: a snapshot taken before the run lock could miss what the last writer committed'
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.run_id::text, 0));
   IF EXISTS (SELECT 1 FROM public.listing_snapshot_runs WHERE run_id = NEW.run_id AND status = 'complete') THEN
     RAISE EXCEPTION 'listing run % is complete: no status row may follow it', NEW.run_id
@@ -122,6 +126,10 @@ DECLARE
   latest     text;
   first_date date;
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'listing writes need READ COMMITTED: a snapshot taken before the run lock could miss what the last writer committed'
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.run_id::text, 0));
   -- The run's status: complete outranks failed outranks loading, then the newest. The identity is
   -- allocated before this trigger takes the lock, so the order of status_id alone could put a late
