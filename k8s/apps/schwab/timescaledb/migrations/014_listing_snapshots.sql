@@ -11,8 +11,11 @@
 -- A reader sees only complete attempts (the two views below, and a pin that names a run_id).
 -- A run has one snapshot date, the one its first status row gives: later status rows and the rows counted
 -- for completion must carry it, and the views join on the pair (run_id, snapshot_date).
--- Both tables are append-only: UPDATE is refused (a status is never edited, a row never changed). DELETE is
--- left open for the purge below and for housekeeping by hand; it is not a path the services use.
+-- Both tables are append-only: UPDATE is refused (a status is never edited, a row never changed), a row is
+-- refused for a run that is closed (its latest status is not `loading`) or dated otherwise than the run, and
+-- `loading` is only ever a run's first status. DELETE of listing rows is left open for the purge below; DELETE
+-- of status rows is refused unless the session says `SET listing.allow_delete = on` (housekeeping by hand;
+-- it is not a path the services use), because deleting the `complete` row would reopen the run.
 -- The trigger enforces the last rules whichever process writes, so the writer cannot get them wrong.
 --
 -- Nasdaq Trader's site terms limit storing its content to personal, non-commercial use, and SEC's
@@ -76,6 +79,10 @@ BEGIN
     RAISE EXCEPTION 'listing run % is complete: no status row may follow it', NEW.run_id
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
+  IF NEW.status = 'loading' AND EXISTS (SELECT 1 FROM public.listing_snapshot_runs WHERE run_id = NEW.run_id) THEN
+    RAISE EXCEPTION 'listing run % already has a status: loading can only be its first', NEW.run_id
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
   SELECT snapshot_date INTO first_date FROM public.listing_snapshot_runs
     WHERE run_id = NEW.run_id ORDER BY status_id LIMIT 1;
   IF FOUND AND first_date IS DISTINCT FROM NEW.snapshot_date THEN
@@ -102,6 +109,54 @@ DROP TRIGGER IF EXISTS listing_snapshot_runs_guard ON public.listing_snapshot_ru
 CREATE TRIGGER listing_snapshot_runs_guard
   BEFORE INSERT ON public.listing_snapshot_runs
   FOR EACH ROW EXECUTE FUNCTION public.listing_snapshot_runs_guard();
+
+-- A row joins a run that is still loading, under the run's own date, under the run's lock (the same one the
+-- writer and the status guard take). A run with no status yet accepts rows: the store writes `loading` first
+-- in the same transaction, and anything else that writes around it is still held to the counts at completion.
+CREATE OR REPLACE FUNCTION public.listing_snapshots_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  latest     text;
+  first_date date;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.run_id::text, 0));
+  SELECT status INTO latest FROM public.listing_snapshot_runs WHERE run_id = NEW.run_id ORDER BY status_id DESC LIMIT 1;
+  IF FOUND THEN
+    IF latest <> 'loading' THEN
+      RAISE EXCEPTION 'listing run % is %: no row may join it', NEW.run_id, latest
+        USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    SELECT snapshot_date INTO first_date FROM public.listing_snapshot_runs WHERE run_id = NEW.run_id ORDER BY status_id LIMIT 1;
+    IF first_date <> NEW.snapshot_date THEN
+      RAISE EXCEPTION 'listing run % is dated %, a row is dated %', NEW.run_id, first_date, NEW.snapshot_date
+        USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS listing_snapshots_guard ON public.listing_snapshots;
+CREATE TRIGGER listing_snapshots_guard
+  BEFORE INSERT ON public.listing_snapshots
+  FOR EACH ROW EXECUTE FUNCTION public.listing_snapshots_guard();
+
+-- Status rows are not deleted (a deleted `complete` row would reopen the run).
+CREATE OR REPLACE FUNCTION public.listing_snapshot_runs_no_delete() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF coalesce(current_setting('listing.allow_delete', true), '') <> 'on' THEN
+    RAISE EXCEPTION 'listing_snapshot_runs rows are not deleted (SET listing.allow_delete = on for housekeeping by hand)'
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS listing_snapshot_runs_no_delete ON public.listing_snapshot_runs;
+CREATE TRIGGER listing_snapshot_runs_no_delete
+  BEFORE DELETE ON public.listing_snapshot_runs
+  FOR EACH ROW EXECUTE FUNCTION public.listing_snapshot_runs_no_delete();
 
 -- Neither table is ever updated.
 CREATE OR REPLACE FUNCTION public.listing_snapshots_no_update() RETURNS trigger
