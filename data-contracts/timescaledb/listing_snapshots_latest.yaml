@@ -1,0 +1,53 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.listing_snapshots_latest
+name: listing_snapshots_latest
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: "The rows of the latest complete run of each snapshot date: the present picture of which stocks were listed on each recorded date."
+  usage: "A convenience view for readers who want one list per date; a point-in-time reader joins listing_snapshots to a run of listing_snapshot_complete_runs chosen by completed_at instead."
+  limitations: "It shows only the newest complete run of a date, so an earlier complete run of the same date is not visible here. A date with no complete run is absent, which is the point. It joins the whole table, so it is only as fast as the table and a date filter."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: listing_snapshots_latest
+    physicalName: public.listing_snapshots_latest
+    physicalType: view # same columns as listing_snapshots
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from listing_snapshot_runs and listing_snapshots (migrations/014_listing_snapshots.sql)
+  - property: producer
+    value: none # a view
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value: none
+  - property: clock
+    value: { event: "snapshot_date, inherited", receipt: "received_at, inherited" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "complete runs only", timeliness: none, uniqueness: "listing_snapshots_latest: one run per date, so (snapshot_date, source, symbol) is unique; listing_snapshot_complete_runs: one row per run (unique partial index)", validity: none }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention" # the definition travels with the database
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.listing_snapshots_latest }

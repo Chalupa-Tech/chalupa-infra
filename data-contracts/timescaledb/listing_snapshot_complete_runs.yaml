@@ -1,0 +1,53 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.listing_snapshot_complete_runs
+name: listing_snapshot_complete_runs
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: "The complete attempts of listing_snapshot_runs: run_id, snapshot_date, the declared row_counts, completed_at and details."
+  usage: "What a reader may trust: join a run from here to listing_snapshots by run_id. A point-in-time read takes the run with the newest completed_at not after the time; a pin names a run_id."
+  limitations: "A date can have several complete runs (two polls on one New York date that both completed); listing_snapshots_latest takes the newest by completed_at."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: listing_snapshot_complete_runs
+    physicalName: public.listing_snapshot_complete_runs
+    physicalType: view # run_id, snapshot_date, row_counts, completed_at, details of the complete rows
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from listing_snapshot_runs and listing_snapshots (migrations/014_listing_snapshots.sql)
+  - property: producer
+    value: none # a view
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value: none
+  - property: clock
+    value: { event: "snapshot_date, inherited", receipt: "completed_at, inherited" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "complete runs only", timeliness: none, uniqueness: "listing_snapshots_latest: one run per date, so (snapshot_date, source, symbol) is unique; listing_snapshot_complete_runs: one row per run (unique partial index)", validity: none }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention" # the definition travels with the database
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.listing_snapshot_complete_runs }

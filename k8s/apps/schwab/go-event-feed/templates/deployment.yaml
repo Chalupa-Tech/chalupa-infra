@@ -59,6 +59,16 @@ spec:
                   name: go-event-feed-finra
                   key: FINRA_CLIENT_SECRET
                   optional: true
+            # With SEC_USER_AGENT set, POLLERS=all also runs listing_snapshots (the daily listing snapshot).
+            # The value goes to sec.gov only, never to Nasdaq Trader.
+            - name: SEC_USER_AGENT
+              value: {{ .Values.listings.secUserAgent | quote }}
+            - name: SEC_MAX_PER_SEC
+              value: {{ .Values.listings.secMaxPerSec | quote }}
+            - name: LISTINGS_AT
+              value: {{ .Values.listings.at | quote }}
+            - name: LISTINGS_SOURCES
+              value: {{ .Values.listings.sources | quote }}
           ports:
             - containerPort: {{ .Values.metrics.port }}
               name: metrics

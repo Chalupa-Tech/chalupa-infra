@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.listing_snapshot_runs
+name: listing_snapshot_runs
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: "The status log of each listing snapshot attempt (run_id): loading when its first row lands, then complete or failed. One row per status change; nothing is updated."
+  usage: "Written by go-market-store. A run's status is its newest row (highest status_id). A run is complete only in the transaction that counts its own stored listing_snapshots rows per source and finds them equal to the counts the poller declared in row_counts; a trigger refuses a complete row that does not match and any row after a complete one. Readers use the view listing_snapshot_complete_runs."
+  limitations: "A run whose run message never arrived (the poller died after the rows) stays loading for ever, and nothing alerts on it yet. details holds the poller's own declaration (attempt number, each source file's creation time and skipped rows) and the stored counts; its keys are not a fixed schema."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: listing_snapshot_runs
+    physicalName: public.listing_snapshot_runs
+    physicalType: table # plain table: a few rows a day
+    properties:
+      - { name: status_id, physicalType: int8, required: true, primaryKey: true, description: "identity; orders the statuses of a run" }
+      - { name: run_id, physicalType: uuid, required: true }
+      - { name: snapshot_date, physicalType: date, required: true }
+      - { name: row_counts, physicalType: jsonb, required: true, description: "one count per source as the poller declared them; {} on the loading row" }
+      - { name: status, physicalType: text, required: true, description: "loading, complete or failed (check constraint)" }
+      - { name: completed_at, physicalType: timestamptz, description: "set on the complete row only (check constraint)" }
+      - { name: recorded_at, physicalType: timestamptz, required: true, description: "default now()" }
+      - { name: details, physicalType: jsonb, description: "why a run failed, the stored counts, the poller's own details" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; it is the record of which snapshots can be trusted }
+customProperties:
+  - property: replaceability
+    value: derived # from listing_snapshots and the poller's declarations, but only while the rows exist; the status history itself is not rebuildable
+  - property: producer
+    value: go-market-store, Store.InsertListingRow and Store.RecordListingRun (internal/store/listings.go) from ListingsConsumer.Handle (internal/consumer/listings.go); the declared counts come from go-event-feed, poller listing_snapshots
+  - property: transport
+    value: NATS stream LISTINGS, subjects listings.row (loading) and listings.run (complete or failed), durable market-store-listings
+  - property: readers
+    value: none # through the view listing_snapshot_complete_runs, which has none either
+  - property: clock
+    value: { event: "snapshot_date", receipt: "recorded_at, the database's time; completed_at on the complete row" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/014_listing_snapshots.sql), live: unknown (not applied yet) }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a trigger refuses a complete row whose declared counts differ from the stored rows, and any row after a complete one", timeliness: "marketstore_listing_last_complete_run_timestamp_seconds", uniqueness: "one complete row per run (unique partial index)", validity: "check constraints on status and on completed_at being set exactly when complete" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "marketstore_listing_runs_total{outcome=\"failed\"}; marketstore_listing_last_complete_run_timestamp_seconds", alert: "none" }
+  - property: alerts
+    value: none # no rule watches a day without a complete run yet
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: table, target: public.listing_snapshot_runs }

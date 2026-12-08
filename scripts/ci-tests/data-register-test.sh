@@ -82,8 +82,15 @@ probe "stream EVENTS uncovered" "no contract: stream EVENTS"
 # Wanted entries (data-contracts/wanted/): datasets we intend to acquire.
 # Each rule has a probe: the check must fail for that rule's reason.
 wdir="$copy/data-contracts/wanted"
-snap="$wdir/listing-snapshots.yaml"
+snap="$wdir/edgar-earnings-dates.yaml"
 norg="$wdir/norgate-survivorship-free-prices.yaml"
+
+# No wanted entry in the repo names a subject now (listing snapshots, the last
+# one to, was promoted), so the probes that need one give this entry the two
+# patterns that entry had, and the copy's report is regenerated to match.
+sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["events.nasdaq_trader.>", "events.edgar_ticker.>"]/' "$snap" && rm -f "$snap.bak"
+"$work/data-register" -root "$copy" report >/dev/null 2>&1 || fail "report failed on the copy with subject patterns on a wanted entry"
+reg >/dev/null 2>&1 || fail "the copy does not pass with subject patterns on a wanted entry"
 
 keep "$snap"
 sed -i.bak 's/- property: cost$/- property: costt/' "$snap" && rm -f "$snap.bak"
@@ -118,11 +125,11 @@ sed -i.bak 's/subjectsLike: \[[^]]*\]/subjectsLike: ["events.finnhub.*"]/' "$sna
 probe "a wanted entry whose subject exists" "now exists as subject events.finnhub.headline"
 
 keep "$snap"
-sed -i.bak 's/^name: LISTING_SNAPSHOTS/name: EVENTS/' "$snap" && rm -f "$snap.bak"
+sed -i.bak 's/^name: EDGAR_EARNINGS_DATES/name: EVENTS/' "$snap" && rm -f "$snap.bak"
 probe "a wanted entry named like a collected contract" "now exists as contract EVENTS"
 
 keep "$snap"
-sed -i.bak 's/^  purpose: "Our own/  purpose: "Changed: our own/' "$snap" && rm -f "$snap.bak"
+sed -i.bak 's/^  purpose: "Earnings release/  purpose: "Changed: earnings release/' "$snap" && rm -f "$snap.bak"
 probe "a wanted entry changed without the report" "REPORT.md is stale"
 
 keep "$snap"
@@ -166,19 +173,19 @@ open(p, "w").write(s)
 PY
 }
 
-# The shipped listing entry, unchanged, against a four-token subject and a
+# The wanted entry with the two listing patterns, unchanged, against a four-token subject and a
 # three-token one declared by the collected EVENTS contract.
 for subj in events.nasdaq_trader.snapshot.daily events.nasdaq_trader.listing events.edgar_ticker.latest.all events.nasdaq_trader.snapshot.\>; do
   declare_subject "$subj"
-  if out="$(reg 2>&1)"; then fail "the shipped listing entry against $subj: check passed"; fi
-  grep -qF -- "now exists as subject $subj" <<<"$out" || fail "the shipped listing entry against $subj: failed without saying so: $out"
+  if out="$(reg 2>&1)"; then fail "the wanted entry with listing patterns against $subj: check passed"; fi
+  grep -qF -- "now exists as subject $subj" <<<"$out" || fail "the wanted entry with listing patterns against $subj: failed without saying so: $out"
   # report must refuse and leave the last REPORT.md as it was.
   before="$(cksum <"$copy/data-contracts/REPORT.md")"
   if "$work/data-register" -root "$copy" report >/dev/null 2>&1; then fail "report wrote over REPORT.md while $subj promotes an entry"; fi
   [ "$before" = "$(cksum <"$copy/data-contracts/REPORT.md")" ] || fail "report changed REPORT.md while $subj promotes an entry"
   cp "$work/kept-nats" "$nats"
 done
-reg >/dev/null 2>&1 || fail "the copy does not pass after the shipped-entry probes"
+reg >/dev/null 2>&1 || fail "the copy does not pass after the pattern probes"
 
 # A routing wildcard that the stream accepts is no evidence that listing data
 # arrived: declaring events.> in EVENTS leaves the entry wanted. The report

@@ -62,7 +62,7 @@ func byName(t *testing.T, name string) *Entry {
 // mutated returns a repo entry after f, validated.
 func mutated(t *testing.T, f func(*Entry)) []string {
 	t.Helper()
-	e := byName(t, "LISTING_SNAPSHOTS")
+	e := byName(t, "EDGAR_EARNINGS_DATES")
 	f(e)
 	return Validate(e)
 }
@@ -135,7 +135,10 @@ func TestRankPrefersOverride(t *testing.T) {
 
 func TestPromoted(t *testing.T) {
 	es := repoEntries(t)
-	snap := byName(t, "LISTING_SNAPSHOTS") // appearsAs subjectsLike events.nasdaq_trader.*
+	// No entry in the repo names a subject now (listing snapshots, the last one to, was promoted), so
+	// one entry is given the pattern the promotion check has to match.
+	snap := es[0]
+	set(snap, "appearsAs", map[string]any{"streams": []any{}, "tables": []any{}, "subjectsLike": []any{"events.nasdaq_trader.>"}})
 	ex := Existing{Streams: map[string]string{}, Tables: map[string]string{}, Subjects: map[string]string{}, Names: map[string]string{}}
 	if p := Promoted(es, ex); len(p) != 0 {
 		t.Fatalf("nothing exists yet: %v", p)
@@ -263,8 +266,8 @@ func TestValidateRejectsMalformedNames(t *testing.T) {
 		"a table without a schema":        {appears("", "candles", ""), "appearsAs.tables"},
 		"a > before the last token":       {appears("", "", "events.>.headlines"), "must be the last token"},
 		"a * inside a token":              {appears("", "", "events.nas*.x"), "a token must be"},
-		"a name with a pipe":              {func(e *Entry) { e.Name = "Listing | snapshots" }, "name"},
-		"a name with a space":             {func(e *Entry) { e.Name = "Listing snapshots" }, "name"},
+		"a name with a pipe":              {func(e *Entry) { e.Name = "Earnings | dates" }, "name"},
+		"a name with a space":             {func(e *Entry) { e.Name = "Earnings dates" }, "name"},
 		"an id with a space":              {func(e *Entry) { e.ID = "wanted.x y" }, "id"},
 	} {
 		if probs := mutated(t, c.f); !strings.Contains(strings.Join(probs, "\n"), c.want) {
