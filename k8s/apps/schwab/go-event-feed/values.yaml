@@ -42,7 +42,8 @@ listings:
   # and not yet recorded in the LISTINGS_STATE bucket.
   at: "21:00"
   # nasdaqlisted, otherlisted, sec_company_tickers: each can be switched off by leaving it out
-  # (Nasdaq Trader's site terms allow personal, non-commercial use; a purge is one DELETE by source).
+  # (Nasdaq Trader's site terms allow personal, non-commercial use; a purge is, in this order: leave the
+  # source out here, let market-store-listings drain the stream, then one DELETE by source).
   sources: "nasdaqlisted,otherlisted,sec_company_tickers"
 
 # v0.1.1 decodes the 22 MB Kalshi series list as it arrives; v0.1.0 held it whole

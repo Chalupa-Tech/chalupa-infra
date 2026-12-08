@@ -90,6 +90,9 @@ BEGIN
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   IF NEW.status = 'complete' THEN
+    -- The database's clock, taken under the run's lock, is what orders the complete runs of a date: a
+    -- writer's own clock (skewed, or read before a delayed commit) cannot put an older run on top.
+    NEW.completed_at := clock_timestamp();
     IF EXISTS (SELECT 1 FROM public.listing_snapshots WHERE run_id = NEW.run_id AND snapshot_date <> NEW.snapshot_date) THEN
       RAISE EXCEPTION 'listing run % has rows of another date than %', NEW.run_id, NEW.snapshot_date
         USING ERRCODE = 'integrity_constraint_violation';
@@ -120,7 +123,11 @@ DECLARE
   first_date date;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.run_id::text, 0));
-  SELECT status INTO latest FROM public.listing_snapshot_runs WHERE run_id = NEW.run_id ORDER BY status_id DESC LIMIT 1;
+  -- The run's status: complete outranks failed outranks loading, then the newest. The identity is
+  -- allocated before this trigger takes the lock, so the order of status_id alone could put a late
+  -- `loading` above a `complete` that committed first.
+  SELECT status INTO latest FROM public.listing_snapshot_runs WHERE run_id = NEW.run_id
+    ORDER BY CASE status WHEN 'complete' THEN 3 WHEN 'failed' THEN 2 ELSE 1 END DESC, status_id DESC LIMIT 1;
   IF FOUND THEN
     IF latest <> 'loading' THEN
       RAISE EXCEPTION 'listing run % is %: no row may join it', NEW.run_id, latest
