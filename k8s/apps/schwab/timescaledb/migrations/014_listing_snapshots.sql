@@ -9,11 +9,19 @@
 -- listing_snapshot_runs, `complete` is final, and an attempt becomes `complete` only in a transaction
 -- that counts its own stored rows and finds, for every source, exactly the count the poller declared.
 -- A reader sees only complete attempts (the two views below, and a pin that names a run_id).
--- The trigger enforces the last two rules whichever process writes, so the writer cannot get them wrong.
+-- A run has one snapshot date, the one its first status row gives: later status rows and the rows counted
+-- for completion must carry it, and the views join on the pair (run_id, snapshot_date).
+-- Both tables are append-only: UPDATE is refused (a status is never edited, a row never changed). DELETE is
+-- left open for the purge below and for housekeeping by hand; it is not a path the services use.
+-- The trigger enforces the last rules whichever process writes, so the writer cannot get them wrong.
 --
 -- Nasdaq Trader's site terms limit storing its content to personal, non-commercial use, and SEC's
 -- company tickers are public: the rows of a source are told apart by `source`, so a purge under
 -- Nasdaq's terms is DELETE FROM listing_snapshots WHERE source IN ('nasdaqlisted', 'otherlisted').
+-- Do it in this order: take the source out of LISTINGS_SOURCES (go-event-feed stops publishing it), let
+-- market-store-listings drain the stream (or purge the stream's queued rows of that source), then run the
+-- DELETE. The runs keep the counts they declared, so after the purge the surviving SEC rows are what a
+-- reader gets for those dates; the purged source is simply no longer held.
 -- About 23,700 rows a day (5,601 nasdaqlisted + 7,711 otherlisted + 10,341 SEC rows on 2026-12-08),
 -- so about 8.7 million rows a year: plain tables, no hypertable (the primary key is fixed by the design
 -- brief and does not hold the date) and no retention policy, because the lists cannot be re-fetched.
@@ -60,14 +68,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS listing_snapshot_runs_one_complete
 CREATE OR REPLACE FUNCTION public.listing_snapshot_runs_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
-  stored jsonb;
+  stored     jsonb;
+  first_date date;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.run_id::text, 0));
   IF EXISTS (SELECT 1 FROM public.listing_snapshot_runs WHERE run_id = NEW.run_id AND status = 'complete') THEN
     RAISE EXCEPTION 'listing run % is complete: no status row may follow it', NEW.run_id
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
+  SELECT snapshot_date INTO first_date FROM public.listing_snapshot_runs
+    WHERE run_id = NEW.run_id ORDER BY status_id LIMIT 1;
+  IF FOUND AND first_date IS DISTINCT FROM NEW.snapshot_date THEN
+    RAISE EXCEPTION 'listing run % is dated %, not %', NEW.run_id, first_date, NEW.snapshot_date
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
   IF NEW.status = 'complete' THEN
+    IF EXISTS (SELECT 1 FROM public.listing_snapshots WHERE run_id = NEW.run_id AND snapshot_date <> NEW.snapshot_date) THEN
+      RAISE EXCEPTION 'listing run % has rows of another date than %', NEW.run_id, NEW.snapshot_date
+        USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
     SELECT coalesce(jsonb_object_agg(source, n), '{}'::jsonb) INTO stored
       FROM (SELECT source, count(*) AS n FROM public.listing_snapshots WHERE run_id = NEW.run_id GROUP BY source) c;
     IF NEW.row_counts = '{}'::jsonb OR stored IS DISTINCT FROM NEW.row_counts THEN
@@ -84,6 +103,25 @@ CREATE TRIGGER listing_snapshot_runs_guard
   BEFORE INSERT ON public.listing_snapshot_runs
   FOR EACH ROW EXECUTE FUNCTION public.listing_snapshot_runs_guard();
 
+-- Neither table is ever updated.
+CREATE OR REPLACE FUNCTION public.listing_snapshots_no_update() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION '% is append-only: a row is never updated', TG_TABLE_NAME
+    USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS listing_snapshot_runs_no_update ON public.listing_snapshot_runs;
+CREATE TRIGGER listing_snapshot_runs_no_update
+  BEFORE UPDATE ON public.listing_snapshot_runs
+  FOR EACH ROW EXECUTE FUNCTION public.listing_snapshots_no_update();
+
+DROP TRIGGER IF EXISTS listing_snapshots_no_update ON public.listing_snapshots;
+CREATE TRIGGER listing_snapshots_no_update
+  BEFORE UPDATE ON public.listing_snapshots
+  FOR EACH ROW EXECUTE FUNCTION public.listing_snapshots_no_update();
+
 -- What a reader may see: complete attempts only.
 CREATE OR REPLACE VIEW public.listing_snapshot_complete_runs AS
   SELECT run_id, snapshot_date, row_counts, completed_at, details
@@ -97,7 +135,7 @@ CREATE OR REPLACE VIEW public.listing_snapshots_latest AS
   SELECT s.*
   FROM public.listing_snapshots s
   JOIN (
-    SELECT DISTINCT ON (snapshot_date) run_id
+    SELECT DISTINCT ON (snapshot_date) run_id, snapshot_date
     FROM public.listing_snapshot_complete_runs
     ORDER BY snapshot_date, completed_at DESC, run_id
-  ) r ON r.run_id = s.run_id;
+  ) r ON r.run_id = s.run_id AND r.snapshot_date = s.snapshot_date;

@@ -28,9 +28,13 @@ vault:
 # The daily listing snapshot (market-data phase 27): Nasdaq Trader's two symbol lists and
 # SEC's company tickers file, once a day after Nasdaq's evening update. SEC asks every
 # automated client to declare who it is in the User-Agent, so the value is configuration:
-# go-event-feed sends it to sec.gov only, and the poller stays off while it is empty.
+# go-event-feed sends it to sec.gov only.
 # The same sec.Client is meant for every later SEC poller (one request limit for all of them).
 listings:
+  # false renders none of the SEC_USER_AGENT, SEC_MAX_PER_SEC, LISTINGS_* variables, which leaves the
+  # poller off. With true, secUserAgent must not be empty unless sec_company_tickers is left out of
+  # sources (the service refuses to start otherwise).
+  enabled: true
   secUserAgent: "Dustin Dowell dowell.dustin+sec@gmail.com"
   # At most this many SEC requests in any second across all callers (SEC's own limit is 10).
   secMaxPerSec: "5"
