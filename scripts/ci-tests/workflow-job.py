@@ -10,7 +10,7 @@ would have), and so are steps named with --skip.
 Only a subset of the expression language is supported, and anything outside it
 is a harness error: context paths (inputs, secrets, needs, github, steps),
 'single-quoted' strings, true/false/null, ==, !=, &&, ||, !, parentheses and
-success(). String comparison ignores case, as GitHub's does. A `}}` inside a
+success(). The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does. A `}}` inside a
 quoted string is not supported. The job's own `if:`, its outputs and
 reusable-workflow outputs are not evaluated; the test checks those statically.
 
@@ -141,6 +141,8 @@ def main():
     ctx = Ctx(contexts)
 
     job_env = {k: ctx.render(v) for k, v in (job.get("env") or {}).items()}
+    # The env context a step condition reads: the job's env, rendered.
+    contexts["env"] = dict(job_env)
     tmp = tempfile.mkdtemp(prefix="workflow-job.")
     failed = False
     for n, step in enumerate(job["steps"]):

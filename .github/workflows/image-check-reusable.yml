@@ -1,0 +1,284 @@
+---
+name: Reusable Image Check
+
+# Builds a repository's image on a pull request, for every platform the
+# release builds, and pushes nothing; then runs a test command in the image
+# built for the runner's own platform. A Dockerfile that would fail at release
+# (a wheel or module missing for arm64, a bad base digest, a step that needs
+# the network it will not have) fails the PR instead.
+#
+# No Tailscale, no registry login, no Gitea credential: the job only builds.
+# GH_PAT, when given, reaches the build as the BuildKit secret `gh_pat`
+# (RUN --mount=type=secret,id=gh_pat), never as a build argument, so it is in
+# no image layer or build history.
+#
+# The test runs as the cluster runs the image: root filesystem read-only,
+# /tmp a tmpfs, no network, the image's own user, entrypoint cleared.
+# test_command is split on whitespace and run without a shell (an image built
+# FROM scratch has none); a command that needs a shell names a script.
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: 'Docker build context, a path relative to the repository root'
+        required: false
+        type: string
+        default: '.'
+      dockerfile:
+        description: 'Dockerfile path relative to the repository root; empty means <context>/Dockerfile'
+        required: false
+        type: string
+        default: ''
+      platforms:
+        description: 'Buildx platforms, comma-separated'
+        required: false
+        type: string
+        default: 'linux/arm64,linux/amd64'
+      build_args:
+        description: 'Docker build args, newline-separated KEY=VALUE'
+        required: false
+        type: string
+        default: ''
+      test_command:
+        description: 'Command run in the runner-platform image, split on whitespace; empty runs none'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      GH_PAT:
+        required: false
+    # What ran, for a caller that must know (validate-infra.yml's fixture):
+    # each is a step outcome, success, failure or skipped.
+    outputs:
+      built:
+        description: 'Outcome of the build for every platform'
+        value: ${{ jobs.image-check.outputs.built }}
+      tested:
+        description: 'Outcome of the test command in the image (skipped without one)'
+        value: ${{ jobs.image-check.outputs.tested }}
+
+permissions:
+  contents: read
+
+jobs:
+  image-check:
+    name: Build Image (no push) and Test It
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      built: ${{ steps.build.outcome }}
+      tested: ${{ steps.test.outcome }}
+    # Inputs reach shell only through env: GitHub expands ${{ }} in a run:
+    # block into the script text before bash reads it.
+    env:
+      BUILD_CONTEXT: ${{ inputs.context }}
+      DOCKERFILE: ${{ inputs.dockerfile }}
+      PLATFORMS: ${{ inputs.platforms }}
+      BUILD_ARGS: ${{ inputs.build_args }}
+      TEST_COMMAND: ${{ inputs.test_command }}
+      # Whether a GH_PAT was given (a step condition cannot read secrets).
+      HAS_PAT: ${{ secrets.GH_PAT != '' }}
+      # No build record artifact: it holds BuildKit's raw logs, readable by
+      # anyone who can read the run, where a build step could echo GH_PAT.
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+    steps:
+      - name: Validate inputs
+        id: inputs
+        run: |
+          set -euo pipefail
+          # A repository-relative path: no leading '/' or '-' (the build action
+          # passes it on a command line), no '..'. (The same block in all three
+          # build workflows; image-check-inputs-test.sh checks they stay identical.)
+          inside() {
+            [[ "$1" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && ! "$1" =~ (^|/)\.\.(/|$) ]]
+          }
+          if ! inside "$BUILD_CONTEXT"; then
+            echo "::error::context '$BUILD_CONTEXT' is not a path inside the repository."
+            exit 1
+          fi
+          if [[ -n "$DOCKERFILE" ]] && ! inside "$DOCKERFILE"; then
+            echo "::error::dockerfile '$DOCKERFILE' is not a path inside the repository."
+            exit 1
+          fi
+          # Buildx platforms: os/arch[/variant], comma-separated, nothing else
+          # (spaces around the commas allowed: the build action trims them).
+          PLATFORM_LIST="${PLATFORMS//[[:blank:]]/}"
+          if [[ ! "$PLATFORM_LIST" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
+            echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
+            exit 1
+          fi
+          # One line per KEY=VALUE. BuildKit's automatic arguments (platform
+          # and TARGETSTAGE), its BUILDKIT_* controls and the PAT build-push-reusable.yml sets are not
+          # the caller's, and a key given twice would let the last one win
+          # unseen. The build action reads each line as CSV, so a quote or a
+          # carriage return could make it see other arguments than these.
+          # (The same block in image-check-reusable.yml, release-reusable.yml and
+          # build-push-reusable.yml; image-check-inputs-test.sh checks they stay identical.)
+          if [[ "$BUILD_ARGS" == *'"'* || "$BUILD_ARGS" == *$'\r'* ]]; then
+            echo "::error::build_args may not hold a double quote or a carriage return."
+            exit 1
+          fi
+          SEEN=" "
+          while IFS= read -r line; do
+            [[ -z "$line" ]] && continue
+            if [[ ! "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+              echo "::error::build_args line '$line' is not KEY=VALUE."
+              exit 1
+            fi
+            KEY="${BASH_REMATCH[1]}"
+            # BuildKit's automatic and proxy arguments (in any case) and its controls.
+            RESERVED='^((TARGET|BUILD)(PLATFORM|OS|OSVERSION|ARCH|VARIANT)|TARGETSTAGE|BUILDKIT_.*|GITHUB_PAT'
+            RESERVED+='|(HTTP|HTTPS|FTP|NO|ALL)_PROXY)$'
+            if [[ "$(printf '%s' "$KEY" | tr '[:lower:]' '[:upper:]')" =~ $RESERVED ]]; then
+              echo "::error::build_args may not set $KEY: the build sets it."
+              exit 1
+            fi
+            if [[ "$SEEN" == *" $KEY "* ]]; then
+              echo "::error::build_args sets $KEY twice."
+              exit 1
+            fi
+            SEEN+="$KEY "
+          done <<< "$BUILD_ARGS"
+          # One line, split on whitespace: a second line would never run.
+          if [[ "${TEST_COMMAND%$'\n'}" == *$'\n'* ]]; then
+            echo "::error::test_command is more than one line; give one command (a script in the image for more)."
+            exit 1
+          fi
+          # The test runs in the image built for this runner, so the release
+          # must build that platform too.
+          NATIVE="linux/$(dpkg --print-architecture)"
+          echo "native=$NATIVE" >> "$GITHUB_OUTPUT"
+          if [[ -n "$TEST_COMMAND" && ",${PLATFORMS//[[:blank:]]/}," != *",$NATIVE,"* ]]; then
+            echo "::error::test_command runs in the $NATIVE image, and platforms '$PLATFORMS' does not build it."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The paths checked above as text, checked again on disk: the context
+      # and the Dockerfile exist and resolve inside the checkout (a symlink
+      # could point anywhere on the runner).
+      - name: Resolve the context and Dockerfile
+        run: |
+          set -euo pipefail
+          # The context and its Dockerfile on disk, after checkout (the same block in
+          # all three build workflows; image-check-inputs-test.sh keeps them identical):
+          # both exist and resolve inside the checkout, the context is a directory and
+          # the Dockerfile a regular file, not a link. Without a dockerfile input,
+          # Buildx's default: <context>/Dockerfile, else <context>/dockerfile.
+          ROOT="$(realpath "$PWD")"
+          FILE="${DOCKERFILE:-}"
+          if [[ -z "$FILE" ]]; then
+            FILE="$BUILD_CONTEXT/Dockerfile"
+            # A link named Dockerfile is Buildx's choice even when it dangles.
+            [[ -e "$FILE" || -L "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
+          fi
+          for path in "$BUILD_CONTEXT" "$FILE"; do
+            [[ ! -L "$path" || -e "$path" ]] || { echo "::error::'$path' is a dangling link."; exit 1; }
+            [[ -e "$path" ]] || { echo "::error::'$path' does not exist in the repository."; exit 1; }
+            real="$(realpath -- "$path")"
+            if [[ "$real" != "$ROOT" && "$real" != "$ROOT"/* ]]; then
+              echo "::error::'$path' resolves outside the repository ($real)."
+              exit 1
+            fi
+          done
+          [[ -d "$BUILD_CONTEXT" ]] || { echo "::error::context '$BUILD_CONTEXT' is not a directory."; exit 1; }
+          if [[ ! -f "$FILE" || -L "$FILE" ]]; then
+            echo "::error::'$FILE' is not a regular file (a symlink is refused)."
+            exit 1
+          fi
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build every platform (no push)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          push: false
+          build-args: ${{ inputs.build_args }}
+          secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
+
+      # Same inputs, one platform, from the builder's cache: the image tested
+      # is the one the step above built for this platform.
+      - name: Load the runner's platform
+        if: ${{ inputs.test_command != '' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ steps.inputs.outputs.native }}
+          load: true
+          tags: image-check:local
+          build-args: ${{ inputs.build_args }}
+          secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
+
+      # Every platform's image, from the builder's cache, as one OCI archive
+      # for the scan below: whenever a GH_PAT is given, test or no test.
+      - name: Export every platform for the secret scan
+        if: ${{ env.HAS_PAT == 'true' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+          build-args: ${{ inputs.build_args }}
+          secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
+
+      # The secret reached the build only as a mount: no layer of any platform,
+      # no file of a layer (read through gzip), and not an image config or its
+      # history holds it.
+      - name: Check the secret is in no layer
+        if: ${{ env.HAS_PAT == 'true' }}
+        env:
+          SECRET: ${{ secrets.GH_PAT }}
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/image.tar" <<'PY'
+          # secret-scan: begin
+          import gzip, io, os, sys, tarfile
+          secret = os.environ["SECRET"].encode()
+          def scan(name, data, depth=0):
+              if secret in data:
+                  sys.exit(f"::error::the secret is in the image: {name}")
+              if data[:2] == b"\x1f\x8b":
+                  try:
+                      data = gzip.decompress(data)
+                  except (OSError, EOFError):
+                      sys.exit(f"::error::{name}: a gzip blob the check cannot read")
+                  scan(name + " (gunzipped)", data, depth + 1)
+                  return
+              # A blob of the saved image (depth 1) is a layer: one in zstd
+              # cannot be read here. A zstd file inside a layer is the image's
+              # own content and is matched as it is.
+              if data[:4] == b"\x28\xb5\x2f\xfd" and depth == 1:
+                  sys.exit(f"::error::{name}: a zstd layer the check cannot read")
+              if len(data) >= 512 and data[257:262] == b"ustar" and depth < 4:
+                  with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+                      for member in tar.getmembers():
+                          if member.isfile():
+                              scan(name + "/" + member.name, tar.extractfile(member).read(), depth + 1)
+          with open(sys.argv[1], "rb") as fh:
+              scan("image.tar", fh.read())
+          print("The secret is in no layer, file or config of the image.")
+          # secret-scan: end
+          PY
+
+      - name: Run the test command in the image
+        id: test
+        if: ${{ inputs.test_command != '' }}
+        run: |
+          set -euo pipefail
+          read -ra CMD <<< "$TEST_COMMAND"
+          docker run --rm --entrypoint "" --network none --read-only --tmpfs /tmp:rw,exec,size=512m \
+            image-check:local "${CMD[@]}"

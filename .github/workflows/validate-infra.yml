@@ -41,6 +41,7 @@ jobs:
       alertrules: ${{ steps.filter.outputs.alertrules }}
       dataregister: ${{ steps.filter.outputs.dataregister }}
       charts: ${{ steps.filter.outputs.charts }}
+      imagecheck: ${{ steps.filter.outputs.imagecheck }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -59,6 +60,15 @@ jobs:
               - '.github/workflows/build-push-reusable.yml'
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
+              - 'scripts/ci-tests/workflow-job.py'
+              - '.github/workflows/validate-infra.yml'
+            imagecheck:
+              - '.github/workflows/image-check-reusable.yml'
+              # The inputs test checks these three keep one build_args check.
+              - '.github/workflows/release-reusable.yml'
+              - '.github/workflows/build-push-reusable.yml'
+              - 'scripts/ci-tests/image-check/**'
+              - 'scripts/ci-tests/image-check-inputs-test.sh'
               - 'scripts/ci-tests/workflow-job.py'
               - '.github/workflows/validate-infra.yml'
             timescaledb:
@@ -104,6 +114,54 @@ jobs:
 
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh
+
+  image-check-inputs-test:
+    name: Image Check Inputs Test
+    needs: changes
+    if: needs.changes.outputs.imagecheck == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test the input handling of image-check-reusable.yml
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/image-check-inputs-test.sh
+
+  # The reusable image check, called on a fixture: the build argument
+  # reaches the build, and the test command runs read-only with no network.
+  image-check-test:
+    name: Image Check Workflow Test
+    needs: changes
+    if: needs.changes.outputs.imagecheck == 'true'
+    uses: ./.github/workflows/image-check-reusable.yml
+    with:
+      context: scripts/ci-tests/image-check
+      platforms: linux/amd64,linux/arm64
+      build_args: |
+        CHECK_VALUE=from-the-caller
+      test_command: /check.sh
+    # A dummy, not a credential: the fixture checks it reaches the build step
+    # as a secret and no layer.
+    secrets:
+      GH_PAT: image-check-dummy-secret
+
+  # The call above can pass with steps skipped; this needs both to have run.
+  image-check-ran:
+    name: Image Check Workflow Ran
+    needs: [changes, image-check-test]
+    if: always() && needs.changes.outputs.imagecheck == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: The build and the test command both ran and passed
+        env:
+          BUILT: ${{ needs.image-check-test.outputs.built }}
+          TESTED: ${{ needs.image-check-test.outputs.tested }}
+        run: |
+          set -euo pipefail
+          echo "built=$BUILT tested=$TESTED"
+          [[ "$BUILT" == success && "$TESTED" == success ]]
 
   chart-images-test:
     name: Chart Images Check

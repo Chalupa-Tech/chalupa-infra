@@ -12,6 +12,16 @@ on:
         description: 'Path to values.yaml in chalupa-infra (e.g. k8s/apps/schwab/go-schwab-auth/values.yaml)'
         required: true
         type: string
+      build_args:
+        description: 'Docker build args for the image, newline-separated KEY=VALUE (e.g. RIG_COMMIT=<sha>)'
+        required: false
+        type: string
+        default: ''
+      context:
+        description: 'Docker build context, a path relative to the repository root'
+        required: false
+        type: string
+        default: '.'
     secrets:
       TS_OAUTH_CLIENT_ID:
         required: true
@@ -49,6 +59,8 @@ jobs:
         env:
           IMAGE_NAME: ${{ inputs.image_name }}
           VALUES_PATH: ${{ inputs.values_path }}
+          BUILD_ARGS: ${{ inputs.build_args }}
+          BUILD_CONTEXT: ${{ inputs.context }}
         run: |
           set -euo pipefail
           if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]]; then
@@ -59,6 +71,50 @@ jobs:
             echo "::error::values_path '$VALUES_PATH' is not a .yaml path under k8s/ in chalupa-infra."
             exit 1
           fi
+          # The build-push job hands both to the build action, not to a shell;
+          # checked here so a bad value stops the run before it tags.
+          # A repository-relative path: no leading '/' or '-' (the build action
+          # passes it on a command line), no '..'. (The same block in all three
+          # build workflows; image-check-inputs-test.sh checks they stay identical.)
+          inside() {
+            [[ "$1" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && ! "$1" =~ (^|/)\.\.(/|$) ]]
+          }
+          if ! inside "$BUILD_CONTEXT"; then
+            echo "::error::context '$BUILD_CONTEXT' is not a path inside the repository."
+            exit 1
+          fi
+          # One line per KEY=VALUE. BuildKit's automatic arguments (platform
+          # and TARGETSTAGE), its BUILDKIT_* controls and the PAT build-push-reusable.yml sets are not
+          # the caller's, and a key given twice would let the last one win
+          # unseen. The build action reads each line as CSV, so a quote or a
+          # carriage return could make it see other arguments than these.
+          # (The same block in image-check-reusable.yml, release-reusable.yml and
+          # build-push-reusable.yml; image-check-inputs-test.sh checks they stay identical.)
+          if [[ "$BUILD_ARGS" == *'"'* || "$BUILD_ARGS" == *$'\r'* ]]; then
+            echo "::error::build_args may not hold a double quote or a carriage return."
+            exit 1
+          fi
+          SEEN=" "
+          while IFS= read -r line; do
+            [[ -z "$line" ]] && continue
+            if [[ ! "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+              echo "::error::build_args line '$line' is not KEY=VALUE."
+              exit 1
+            fi
+            KEY="${BASH_REMATCH[1]}"
+            # BuildKit's automatic and proxy arguments (in any case) and its controls.
+            RESERVED='^((TARGET|BUILD)(PLATFORM|OS|OSVERSION|ARCH|VARIANT)|TARGETSTAGE|BUILDKIT_.*|GITHUB_PAT'
+            RESERVED+='|(HTTP|HTTPS|FTP|NO|ALL)_PROXY)$'
+            if [[ "$(printf '%s' "$KEY" | tr '[:lower:]' '[:upper:]')" =~ $RESERVED ]]; then
+              echo "::error::build_args may not set $KEY: the build sets it."
+              exit 1
+            fi
+            if [[ "$SEEN" == *" $KEY "* ]]; then
+              echo "::error::build_args sets $KEY twice."
+              exit 1
+            fi
+            SEEN+="$KEY "
+          done <<< "$BUILD_ARGS"
 
       - uses: actions/checkout@v4
         with:
@@ -68,6 +124,41 @@ jobs:
           # It does not bypass the org "Protect Main" ruleset: nothing in
           # this workflow pushes to main.
           token: ${{ secrets.GH_PAT }}
+
+      # Before anything is tagged: the image this release builds has a
+      # context and a Dockerfile, inside the repository. A typo found only by
+      # the build-push job would leave a tag and a release with no image.
+      - name: Check the build context
+        env:
+          BUILD_CONTEXT: ${{ inputs.context }}
+        run: |
+          set -euo pipefail
+          # The context and its Dockerfile on disk, after checkout (the same block in
+          # all three build workflows; image-check-inputs-test.sh keeps them identical):
+          # both exist and resolve inside the checkout, the context is a directory and
+          # the Dockerfile a regular file, not a link. Without a dockerfile input,
+          # Buildx's default: <context>/Dockerfile, else <context>/dockerfile.
+          ROOT="$(realpath "$PWD")"
+          FILE="${DOCKERFILE:-}"
+          if [[ -z "$FILE" ]]; then
+            FILE="$BUILD_CONTEXT/Dockerfile"
+            # A link named Dockerfile is Buildx's choice even when it dangles.
+            [[ -e "$FILE" || -L "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
+          fi
+          for path in "$BUILD_CONTEXT" "$FILE"; do
+            [[ ! -L "$path" || -e "$path" ]] || { echo "::error::'$path' is a dangling link."; exit 1; }
+            [[ -e "$path" ]] || { echo "::error::'$path' does not exist in the repository."; exit 1; }
+            real="$(realpath -- "$path")"
+            if [[ "$real" != "$ROOT" && "$real" != "$ROOT"/* ]]; then
+              echo "::error::'$path' resolves outside the repository ($real)."
+              exit 1
+            fi
+          done
+          [[ -d "$BUILD_CONTEXT" ]] || { echo "::error::context '$BUILD_CONTEXT' is not a directory."; exit 1; }
+          if [[ ! -f "$FILE" || -L "$FILE" ]]; then
+            echo "::error::'$FILE' is not a regular file (a symlink is refused)."
+            exit 1
+          fi
 
       - name: Auto-promote and detect version
         id: detect_version
@@ -417,6 +508,8 @@ jobs:
     with:
       image_name: ${{ inputs.image_name }}
       version: ${{ needs.release.outputs.version }}
+      build_args: ${{ inputs.build_args }}
+      context: ${{ inputs.context }}
     secrets:
       TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
       TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
