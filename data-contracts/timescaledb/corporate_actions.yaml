@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.corporate_actions
+name: corporate_actions
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: "Corporate actions as known: for now only splits inferred when a symbol's new full fetch differs from its previous one by a constant ratio before some date (source inferred). Later, a vendor's actions."
+  usage: "Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). Written by go-market-store from prices.action, as price_writer; append-only."
+  limitations: "Free sources give no dividends, delistings or mergers. An inferred split is known only once Schwab re-adjusts and the monthly job notices, so known_at is days to weeks after the effective date."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: corporate_actions
+    physicalName: public.corporate_actions
+    physicalType: table # plain table: a few rows a month
+    properties:
+      - { name: action_id, physicalType: int8, required: true, primaryKey: true, description: identity }
+      - { name: source, physicalType: text, required: true, description: "inferred, later a vendor" }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: action, physicalType: text, required: true, description: "split, dividend, delisting, symbol_change or merger" }
+      - { name: effective_date, physicalType: date, required: true }
+      - { name: ratio, physicalType: numeric, description: "a split: new shares per old share" }
+      - { name: amount, physicalType: numeric, description: "a dividend: per share" }
+      - { name: details, physicalType: jsonb, description: "for an inferred split: the two fetch ids and the dates compared" }
+      - { name: known_at, physicalType: timestamptz, required: true }
+      - { name: row_hash, physicalType: bytea, required: true }
+      - { name: vendor, physicalType: text, required: true }
+      - { name: subscription_id, physicalType: text }
+      - { name: recorded_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention }
+customProperties:
+  - property: replaceability
+    value: derived # inferred rows can be re-derived from the full fetches they compare, while those are kept
+  - property: producer
+    value: go-market-store, prices consumer (internal/consumer/prices.go) from go-schwab-feed `feed prices` (internal/feed/splits.go)
+  - property: transport
+    value: NATS stream PRICES, subject prices.action, durable market-store-prices
+  - property: readers
+    value: none # the rig's database backend, from news-signals phase 2s
+  - property: clock
+    value: { event: "effective_date", receipt: "known_at (when the loader inferred it); recorded_at (the database)" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/015_price_history.sql), live: unknown (not applied yet) }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "only splits Schwab re-adjusted for and the monthly job compared", timeliness: none, uniqueness: "(source, symbol, action, effective_date, row_hash)", validity: "action check constraint; never updated (trigger)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.corporate_actions }

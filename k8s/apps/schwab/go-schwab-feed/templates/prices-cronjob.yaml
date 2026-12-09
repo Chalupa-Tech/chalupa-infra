@@ -1,0 +1,126 @@
+{{- if .Values.prices.enabled }}
+{{- /* `feed prices` exists from go-schwab-feed v0.14.0, and go-market-store's
+market-store-prices consumer from v0.15.0; an older feed image exits on the
+unknown argument. Starting the job on an older feed tag fails the render. */}}
+{{- if not (kindIs "bool" .Values.prices.suspend) }}
+{{- fail (printf "prices.suspend must be true or false, not %q: a string is always truthy in a template" (toString .Values.prices.suspend)) }}
+{{- end }}
+{{- if and (not .Values.prices.suspend) (semverCompare "<0.14.0-0" .Values.image.tag) }}
+{{- fail (printf "prices.suspend is false but image.tag %s has no `feed prices` (needs v0.14.0 or later, and go-market-store v0.15.0 or later deployed to drain PRICES)" .Values.image.tag) }}
+{{- end }}
+# Daily price history for the free universe: runs the feed image in its
+# one-shot `feed prices` mode, which reads the universe and each symbol's
+# series from TimescaleDB as the read-only role pricereader, fetches Schwab's
+# daily bars, and publishes each fetch to stream PRICES for go-market-store
+# (market-data phase 28). Weekly, with PRICES_FRESH_FOR at 20 days: each
+# symbol is compared about once a month, and a run that stops part way is
+# finished by the next.
+#
+# Suspended until Schwab's Developer Program Agreement is read (chalupa-brain
+# data-estate licences brief, 2026-12-09 addendum): set prices.suspend to
+# false to start loading. Requires go-schwab-feed v0.14.0 or later (checked at
+# render) and go-market-store v0.15.0 or later, whose consumer drains PRICES.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-schwab-feed-prices
+  labels:
+    app: go-schwab-feed-prices
+spec:
+  schedule: {{ .Values.prices.schedule | quote }}
+  timeZone: {{ .Values.prices.timeZone | quote }}
+  suspend: {{ .Values.prices.suspend }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 604800
+      # A run resumes from price_fetches, so a failed run is not retried at
+      # once; the next week's run carries on.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.prices.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app: go-schwab-feed-prices
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: prices
+              image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              command: ["./main", "prices"]
+              env:
+                - name: APP_VERSION
+                  value: {{ .Values.image.tag | quote }}
+                - name: HOST_IP
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: status.hostIP
+                - name: OTEL_EXPORTER_OTLP_ENDPOINT
+                  value: "http://$(HOST_IP):4317"
+                - name: NATS_URL
+                  value: {{ .Values.nats.url | quote }}
+                # PRICES is declared by this job; R3 like the other streams.
+                - name: NATS_STREAM_REPLICAS
+                  value: {{ .Values.nats.streamReplicas | quote }}
+                - name: SCHWAB_REGISTRATION
+                  value: {{ .Values.schwab.registration | quote }}
+                - name: VAULT_ADDR
+                  value: {{ .Values.vault.addr | quote }}
+                - name: VAULT_KUBE_ROLE
+                  value: {{ .Values.vault.kubeRole | quote }}
+                - name: VAULT_SECRET_PATH
+                  value: {{ .Values.vault.secretPath | quote }}
+                - name: VAULT_TOKEN_PATH
+                  value: {{ .Values.vault.tokenPath | quote }}
+                - name: RATE_LIMIT
+                  value: {{ .Values.prices.rateLimit | quote }}
+                # The comparator funds and other watchlist ETFs join the universe.
+                - name: WATCHLIST
+                  value: {{ .Values.feed.watchlist | quote }}
+                - name: PRICES_MAX_FULL_REFETCH
+                  value: {{ .Values.prices.maxFullRefetch | quote }}
+                # pgx reads the PG* variables, so the password is never part of a URL.
+                - name: PGHOST
+                  value: {{ .Values.prices.database.host | quote }}
+                - name: PGPORT
+                  value: {{ .Values.prices.database.port | quote }}
+                - name: PGDATABASE
+                  value: {{ .Values.prices.database.name | quote }}
+                - name: PGUSER
+                  value: {{ .Values.prices.database.user | quote }}
+                - name: PGSSLMODE
+                  value: {{ .Values.prices.database.sslMode | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: pricereader-db-secrets
+                      key: password
+              envFrom:
+                - secretRef:
+                    name: schwab-secrets
+              resources:
+                {{- toYaml .Values.prices.resources | nindent 16 }}
+---
+# The pricereader role's database password for the prices CronJob. The
+# timescaledb chart reads the same OpenBao value for CloudNativePG's managed
+# role (timescaledb-pricereader-secret), so both sides stay in step.
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: pricereader-db-secrets
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: pricereader-db-secrets
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef:
+        key: {{ .Values.prices.database.secretPath }}
+        property: password
+{{- end }}

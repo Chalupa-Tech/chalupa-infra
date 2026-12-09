@@ -25,6 +25,10 @@
 # The lint iterates watchlists/*.yaml so no workflow changes needed.
 registration: ddowell-individual
 symbols:
+  # Comparator funds (data-estate recommendation-system design, section 1;
+  # market-data phase 28): AIED, AIEQ and MTUM.
+  - AIED
+  - AIEQ
   - AMD
   - AMZN
   - BNTX
@@ -38,6 +42,7 @@ symbols:
   - GRMN
   - GTBIF
   - MDB
+  - MTUM
   - NU
   - NVDA
   - PANW

@@ -49,6 +49,14 @@
       "table": "public.position_snapshots"
     },
     {
+      "interval": "180 days",
+      "policy": "compression",
+      "scheduled": true,
+      "seconds": 15552000,
+      "setting": "compress_after",
+      "table": "public.price_daily"
+    },
+    {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
@@ -127,6 +135,10 @@
       "name": "public.candles_from_quotes"
     },
     {
+      "kind": "table",
+      "name": "public.corporate_actions"
+    },
+    {
       "kind": "hypertable",
       "name": "public.events"
     },
@@ -177,6 +189,18 @@
     {
       "kind": "hypertable",
       "name": "public.position_snapshots"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.price_daily"
+    },
+    {
+      "kind": "table",
+      "name": "public.price_fetches"
+    },
+    {
+      "kind": "view",
+      "name": "public.price_fetches_complete"
     },
     {
       "kind": "hypertable",

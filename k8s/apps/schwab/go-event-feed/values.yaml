@@ -16,7 +16,7 @@ feed:
   # whose source of truth is k8s/apps/schwab/watchlists/ddowell-individual.yaml.
   # go-event-feed polls these symbols every 5 minutes; the rest of its
   # universe (the SPY list) is polled every 30 minutes.
-  watchlist: "AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
+  watchlist: "AIED,AIEQ,AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,MTUM,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
 
 vault:
   secretPath: "secret/data/schwab-ddowell/finnhub"

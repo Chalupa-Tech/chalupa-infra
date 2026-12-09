@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 28, free price history)
+
+- TimescaleDB migration `015_price_history.sql`: `price_daily` (hypertable on `trade_date`, one-year chunks, compressed after 180 days, segmented by `source, symbol`), `price_fetches` and `corporate_actions`, all append-only.
+  Triggers enforce the load rule: a fetch is `complete` only in the transaction that counts its stored rows and finds the declared count and dates, no row joins a closed fetch, an `append` must start after the series it extends, and nothing follows `complete`.
+  Readers call `price_series(symbol, as_of)`, which serves the latest complete full fetch as of that time plus its complete appends.
+  Roles: `price_writer` (INSERT and SELECT only, granted to `marketstore`, whose price transactions run as it) and `pricereader` (SELECT on the price and listing tables, `statement_timeout` 60s).
+- `pricereader` is a CloudNativePG managed role with its password from OpenBao `secret/schwab-ddowell/timescaledb/pricereader` (`timescaledb-pricereader-secret`).
+- go-schwab-feed: a `go-schwab-feed-prices` CronJob (Saturdays 06:00 New York) runs `feed prices` as `pricereader`, publishing to the new `PRICES` stream (256 MiB). It ships **suspended** until Schwab's Developer Program Agreement is read; `prices.suspend: false` starts the load.
+- Data contracts for the three tables, the `price_fetches_complete` view and the `PRICES` stream.
+
+### Changed (market-data phase 28)
+
+- The watchlist adds the comparator funds AIED, AIEQ and MTUM.
+
 ### Added (market-data phase 27, alerts for the 2026-12-09 outage)
 
 - `EventFeedFeatureDown` (`eventfeed_feature_up == 0` for 10 minutes): go-event-feed v0.5.1 keeps running when an optional feature's JetStream stream cannot be declared, so a crash loop no longer says so.

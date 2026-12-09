@@ -44,9 +44,19 @@ spec:
         login: true
         passwordSecret:
           name: timescaledb-secrets
+        # CloudNativePG reconciles this list both ways, so price_writer (migration
+        # 015, whose role go-market-store's price transactions SET) must be named
+        # here or the next reconcile revokes it and every price write fails.
         inRoles:
           - pg_read_all_data
           - pg_write_all_data
+          - price_writer
+      # The price tables' writer role: INSERT and SELECT on them only (grants in
+      # migration 015). NOLOGIN; marketstore takes it with SET LOCAL ROLE.
+      # Declared here so it exists before marketstore's membership is reconciled.
+      - name: price_writer
+        ensure: present
+        login: false
       - name: {{ .Values.database.grafanaUser }}
         ensure: present
         login: true
@@ -73,6 +83,15 @@ spec:
         login: true
         passwordSecret:
           name: timescaledb-notify-secret
+      # go-schwab-feed's price loader reads the listing and price tables and
+      # writes nothing (its writes go through NATS to go-market-store). Its
+      # SELECT grants and statement_timeout are in migration 015, which also
+      # creates the role if this reconcile has not yet; no inRoles.
+      - name: {{ .Values.database.pricereaderUser }}
+        ensure: present
+        login: true
+        passwordSecret:
+          name: timescaledb-pricereader-secret
     services:
       additional:
         - selectorType: rw

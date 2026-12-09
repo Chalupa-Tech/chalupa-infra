@@ -1,0 +1,63 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.prices
+name: PRICES
+version: 1.0.0
+status: proposed # the release ships with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: Daily price history fetched by go-schwab-feed's `feed prices` (the free universe's full histories, monthly appends and re-fetches, inferred splits), held until go-market-store writes it to price_daily, price_fetches and corporate_actions.
+  usage: One durable consumer, market-store-prices, writes the three tables. Each fetch's prices.rows messages come first and its prices.fetch message last; order is not relied on, because the store waits for a fetch's rows before it calls the fetch complete.
+  limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not by go-platform's streams package. Work-queue retention with no age limit; the byte cap (256 MiB) with discard new makes the loader wait and retry when the stream is full, so a slow consumer slows the load instead of dropping rows.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: PRICES
+schema:
+  - name: prices.rows
+    physicalName: prices.rows
+    physicalType: subject
+    description: Up to 2,000 rows of one fetch per message, with the fetch's id, kind, base and times. Nats-Msg-Id is sha256(fetch_id|rows|first date of the chunk).
+  - name: prices.fetch
+    physicalName: prices.fetch
+    physicalType: subject
+    description: One message per fetch that closes it, status published (with row_count and dates) or failed. Nats-Msg-Id is sha256(fetch_id|fetch|status).
+  - name: prices.action
+    physicalName: prices.action
+    physicalType: subject
+    description: One inferred corporate action (a split) per message. Nats-Msg-Id is sha256(symbol|action|effective_date|ratio).
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 268435456 with discard new" }
+customProperties:
+  - property: replaceability
+    value: buffer # a transport buffer; the tables are the store
+  - property: producer
+    value: go-schwab-feed `feed prices` (internal/feed/prices.go), which declares the stream with CreateOrUpdateStream
+  - property: transport
+    value: stream PRICES, subjects prices.>, durable market-store-prices (filter prices.>, DeliverAll, explicit ack, batch mode; go-market-store internal/consumer/prices.go)
+  - property: readers
+    value:
+      - go-market-store prices consumer, market-store-prices (go-market-store internal/consumer/prices.go)
+  - property: clock
+    value: { event: "trade dates in the rows", receipt: "received_at, when the loader received Schwab's response" }
+  - property: policy
+    value:
+      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-schwab-feed internal/feed/prices_publisher.go)", live: unknown (not deployed yet) }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "acknowledged by market-store-prices" }, { tier: deleted, after: "acknowledgement" }]
+  - property: quality
+    value: { completeness: "the fetch message carries the row count, which the store compares with what it stored before it calls the fetch complete", timeliness: none, uniqueness: "Nats-Msg-Id dedup window 2 minutes", validity: "none on the stream; the consumer skips bad messages by reason" }
+  - property: backup
+    value: none # the NATS volume is a Longhorn PVC
+  - property: lossSignal
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome=\"failed\"}", alert: "none" }
+  - property: alerts
+    value:
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # Schwab's data for personal, non-business use
+  - property: measure
+    value: { kind: nats-stream, target: PRICES }

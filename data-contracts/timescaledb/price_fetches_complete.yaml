@@ -1,0 +1,54 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.price_fetches_complete
+name: price_fetches_complete
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: "The complete fetches of price_fetches: fetch_id, source, symbol, kind, base_fetch_id, the declared dates and row_count, started_at, completed_at and details."
+  usage: "What a reader may trust; a pin records fetch_ids from here. Reads of prices go through price_series, which applies the as-of rule."
+  limitations: "A symbol has several complete full fetches once Schwab re-adjusts its history; the latest by completed_at is the current one."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: price_fetches_complete
+    physicalName: public.price_fetches_complete
+    physicalType: view # the complete rows of price_fetches
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its table }
+customProperties:
+  - property: replaceability
+    value: derived # from price_fetches (migrations/015_price_history.sql)
+  - property: producer
+    value: none # a view
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - go-schwab-feed `feed prices`, as pricereader
+  - property: clock
+    value: { event: "first_date to last_date, inherited", receipt: "completed_at, inherited" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its table" }]
+  - property: quality
+    value: { completeness: "complete fetches only", timeliness: none, uniqueness: "one row per fetch (unique partial index)", validity: none }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention" # the definition travels with the database
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.price_fetches_complete }

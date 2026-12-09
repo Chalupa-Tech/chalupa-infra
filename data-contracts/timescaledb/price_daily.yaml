@@ -1,0 +1,70 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.price_daily
+name: price_daily
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: "Daily bars as delivered, one row per delivered version: every common stock of the latest complete listing snapshot plus the watchlist, back to listing or 1985, from Schwab's price history; and, once its job is built, each day's unadjusted close (raw_daily)."
+  usage: "Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2); never read the base table for prices. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only)."
+  limitations: "Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read as of an earlier date is adjusted as of its first load (a stated bias). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: price_daily
+    physicalName: public.price_daily
+    physicalType: hypertable # on trade_date, one-year chunks
+    properties:
+      - { name: source, physicalType: text, required: true, primaryKey: true, primaryKeyPosition: 1 }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, primaryKeyPosition: 2, description: "as requested, Nasdaq Trader's form (BRK.B)" }
+      - { name: trade_date, physicalType: date, required: true, primaryKey: true, primaryKeyPosition: 3 }
+      - { name: open, physicalType: numeric }
+      - { name: high, physicalType: numeric }
+      - { name: low, physicalType: numeric }
+      - { name: close, physicalType: numeric }
+      - { name: volume, physicalType: int8 }
+      - { name: adjustment, physicalType: text, required: true, description: "none, split or split_dividend: what the source applied; Schwab's history is split" }
+      - { name: fetch_id, physicalType: uuid, required: true, primaryKey: true, primaryKeyPosition: 4 }
+      - { name: received_at, physicalType: timestamptz, required: true, description: "when the loader received Schwab's response" }
+      - { name: assumed_known_at, physicalType: timestamptz, required: true, description: "16:00 New York of the trade date for full fetches, received_at otherwise" }
+      - { name: row_hash, physicalType: bytea, required: true, description: "sha256 of the delivered values, 32 bytes" }
+      - { name: vendor, physicalType: text, required: true, description: "free" }
+      - { name: subscription_id, physicalType: text, description: "NULL for free sources" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; every version is kept }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # a later download is re-adjusted; the version as first delivered is gone from Schwab
+  - property: producer
+    value: go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go) from go-schwab-feed `feed prices` (internal/feed/prices.go)
+  - property: transport
+    value: NATS stream PRICES, subject prices.rows, durable market-store-prices
+  - property: readers
+    value:
+      - price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison
+  - property: clock
+    value: { event: "trade_date", receipt: "received_at; visibility is the fetch's completed_at (price_fetches)" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/015_price_history.sql), live: unknown (not applied yet) }
+      compression: { declared: "180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql)", live: unknown (not applied yet) }
+  - property: aging
+    value: [{ tier: hot, until: "180 days" }, { tier: compressed, until: forever }]
+  - property: quality
+    value: { completeness: "a fetch is complete only when its stored rows equal its declared row_count and dates (price_fetches trigger)", timeliness: "the monthly job; marketstore_price_last_complete_fetch_timestamp_seconds", uniqueness: "primary key (source, symbol, trade_date, fetch_id)", validity: "a row joins only a loading fetch of its own source and symbol (trigger); adjustment check constraint; row_hash length" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "marketstore_price_fetches_total{outcome=\"failed\"}; marketstore_price_messages_skipped_total", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data # Schwab's data for personal, non-business use (licences brief, 2026-12-09 addendum); purge is DELETE ... WHERE source = 'schwab' by the owner (corporate_actions also source = 'inferred', derived from Schwab bars), with SET price.allow_delete = on
+  - property: measure
+    value: { kind: hypertable, target: public.price_daily, timeColumn: trade_date }
