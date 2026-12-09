@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (market-data phase 27, NATS JetStream storage)
+
+- NATS JetStream volumes grow from 1Gi to 5Gi and `maxSize` from 1Gi to 4Gi.
+  The four streams' `max_bytes` (SCHWAB_MARKET 512MiB, FINRA 256MiB, EVENTS 128MiB, LISTINGS 128MiB) add up to 1GiB, so JetStream had nothing left to reserve and go-event-feed v0.5.0 could not declare `LISTINGS_STATE`.
+  `volumeClaimTemplates` is immutable: follow `docs/runbooks/nats-jetstream-storage-expand.md` (patch the three PVCs, merge this, then delete the StatefulSet with `--cascade=orphan`).
+
 ### Added (market-data phase 27, daily listing snapshots)
 
 - **Migration `014_listing_snapshots.sql`**: plain tables `listing_snapshots` (key `(run_id, source, symbol)`, one row per listed security per source per attempt, with the source's whole row in `raw` and a `security_class` derived from the name) and `listing_snapshot_runs` (the status log of each attempt: `loading`, `complete`, `failed`), and the views `listing_snapshot_complete_runs` and `listing_snapshots_latest`. An attempt is `complete` only in the transaction that counts its own rows and finds them equal to the counts the poller declared; a trigger refuses a `complete` row that does not match and any row after one, so a reader of the views never sees a half-loaded run or rows of two attempts. No retention: the lists cannot be re-fetched for a past day. Written by go-market-store's new `market-store-listings` consumer from the new `LISTINGS` stream; a purge under Nasdaq Trader's terms is `DELETE FROM listing_snapshots WHERE source IN ('nasdaqlisted','otherlisted')`, run after the source is left out of `LISTINGS_SOURCES` and `market-store-listings` has drained the stream.
