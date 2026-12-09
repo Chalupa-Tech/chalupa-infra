@@ -7,7 +7,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/py-ranking-rig
-  tag: v0.1.0
+  tag: v0.1.1
 
 # One ReadWriteOnce volume holds the four storage roots, as subdirectories:
 # the counted ledger and the exports (eval), the cache, the state (revocations,
