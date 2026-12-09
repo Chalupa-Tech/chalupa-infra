@@ -96,6 +96,7 @@ jobs:
             echo "::error::dockerfile '$DOCKERFILE' is not a path inside the repository."
             exit 1
           fi
+          # Buildx platforms: os/arch[/variant], comma-separated, nothing else.
           if [[ ! "$PLATFORMS" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
             echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
             exit 1
@@ -119,8 +120,10 @@ jobs:
               exit 1
             fi
             KEY="${BASH_REMATCH[1]}"
-            RESERVED='^((TARGET|BUILD)(PLATFORM|OS|OSVERSION|ARCH|VARIANT)|TARGETSTAGE|BUILDKIT_.*|GITHUB_PAT)$'
-            if [[ "$KEY" =~ $RESERVED ]]; then
+            # BuildKit's automatic and proxy arguments (in any case) and its controls.
+            RESERVED='^((TARGET|BUILD)(PLATFORM|OS|OSVERSION|ARCH|VARIANT)|TARGETSTAGE|BUILDKIT_.*|GITHUB_PAT'
+            RESERVED+='|(HTTP|HTTPS|FTP|NO|ALL)_PROXY)$'
+            if [[ "$(printf '%s' "$KEY" | tr '[:lower:]' '[:upper:]')" =~ $RESERVED ]]; then
               echo "::error::build_args may not set $KEY: the build sets it."
               exit 1
             fi
@@ -154,8 +157,17 @@ jobs:
       - name: Resolve the context and Dockerfile
         run: |
           set -euo pipefail
-          ROOT="$(realpath "$GITHUB_WORKSPACE")"
-          FILE="${DOCKERFILE:-$BUILD_CONTEXT/Dockerfile}"
+          # The context and its Dockerfile on disk, after checkout (the same block in
+          # all three build workflows; image-check-inputs-test.sh keeps them identical):
+          # both exist and resolve inside the checkout, the context is a directory and
+          # the Dockerfile a regular file, not a link. Without a dockerfile input,
+          # Buildx's default: <context>/Dockerfile, else <context>/dockerfile.
+          ROOT="$(realpath "$PWD")"
+          FILE="${DOCKERFILE:-}"
+          if [[ -z "$FILE" ]]; then
+            FILE="$BUILD_CONTEXT/Dockerfile"
+            [[ -e "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
+          fi
           for path in "$BUILD_CONTEXT" "$FILE"; do
             [[ -e "$path" ]] || { echo "::error::'$path' does not exist in the repository."; exit 1; }
             real="$(realpath -- "$path")"
@@ -165,7 +177,10 @@ jobs:
             fi
           done
           [[ -d "$BUILD_CONTEXT" ]] || { echo "::error::context '$BUILD_CONTEXT' is not a directory."; exit 1; }
-          [[ -f "$FILE" && ! -L "$FILE" ]] || { echo "::error::'$FILE' is not a regular file (a symlink is refused)."; exit 1; }
+          if [[ ! -f "$FILE" || -L "$FILE" ]]; then
+            echo "::error::'$FILE' is not a regular file (a symlink is refused)."
+            exit 1
+          fi
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3

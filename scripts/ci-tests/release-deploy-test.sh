@@ -143,7 +143,7 @@ ctx() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {
   "inputs": {"image_name": $(json "$1"), "values_path": $(json "$2"), "version": $(json "$3"),
-             "platforms": "linux/arm64", "build_args": $(json "${CTX_BUILD_ARGS:-}"),
+             "platforms": $(json "${CTX_PLATFORMS:-linux/arm64}"), "build_args": $(json "${CTX_BUILD_ARGS:-}"),
              "context": $(json "${CTX_CONTEXT:-.}")},
   "secrets": {"TS_OAUTH_CLIENT_ID": "id", "TS_OAUTH_CLIENT_SECRET": "s", "GH_PAT": "pat",
               "GITEA_REGISTRY_USER": "u", "GITEA_REGISTRY_PASSWORD": "p"},
@@ -182,6 +182,8 @@ new_infra() {
   git remote add origin "$CASE_DIR/origin.git"
   mkdir -p "$(dirname "$VALUES")"
   printf 'image:\n  registry: gitea.tailbecff0.ts.net\n  repository: chalupa-tech/%s\n  tag: %s\n  pullPolicy: IfNotPresent\n' "${3:-go-notify}" "$2" > "$VALUES"
+  # The build-push cases run in this checkout too, and check its Dockerfile on disk.
+  printf 'FROM scratch\n' > Dockerfile
   git add -A
   git commit -qm base
   git push -q origin main
@@ -381,25 +383,32 @@ new_service release-bad-context
 CTX_CONTEXT="../other-repo" ctx go-notify "$VALUES" ""
 run_job "$WF" release
 check "exit 1" rc_is 1
-check "rejected by validation" has log "::error::context"
+check "refused: not a path inside the repository" has log "is not a path inside the repository"
 check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
 
 new_service release-bad-build-args
 CTX_BUILD_ARGS=$'RIG_COMMIT=0123\n--file=/etc/passwd' ctx go-notify "$VALUES" ""
 run_job "$WF" release
 check "exit 1" rc_is 1
-check "rejected by validation" has log "::error::build_args"
+check "refused: not KEY=VALUE" has log "is not KEY=VALUE"
 check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
 
 # One list for both workflows below (review round 3: build-push's direct cases had fallen behind).
-REFUSED_ARGS=($'TARGETARCH=amd64' $'BUILDPLATFORM=linux/amd64' $'TARGETOSVERSION=1' $'TARGETSTAGE=prod' \
-              $'BUILDKIT_SYNTAX=x' $'GITHUB_PAT=x' $'A=1\nA=2' 'A="x,B=y"' $'A=1\rB=2')
-for args in "${REFUSED_ARGS[@]}"; do
+# <build_args>|<the refusal it must give>: each case names its own reason, so
+# one refusal cannot stand in for another (sweep after review round 3).
+REFUSED_ARGS=($'TARGETARCH=amd64|may not set TARGETARCH' $'BUILDPLATFORM=linux/amd64|may not set BUILDPLATFORM'
+              $'TARGETOSVERSION=1|may not set TARGETOSVERSION' $'TARGETSTAGE=prod|may not set TARGETSTAGE'
+              $'BUILDKIT_SYNTAX=x|may not set BUILDKIT_SYNTAX' $'GITHUB_PAT=x|may not set GITHUB_PAT'
+              $'HTTPS_PROXY=http://x|may not set HTTPS_PROXY' $'all_proxy=x|may not set all_proxy'
+              $'A=1\nA=2|sets A twice' 'A="x,B=y"|double quote or a carriage return'
+              $'A=1\rB=2|double quote or a carriage return' $'--file=/etc/passwd|is not KEY=VALUE')
+for case in "${REFUSED_ARGS[@]}"; do
+  args="${case%|*}"; reason="${case##*|}"
   new_service "release-refused-build-args-$(printf '%s' "$args" | tr -c 'A-Za-z0-9' '-')"
   CTX_BUILD_ARGS="$args" ctx go-notify "$VALUES" ""
   run_job "$WF" release
   check "exit 1" rc_is 1
-  check "rejected by validation" has log "::error::build_args"
+  check "refused: $reason" has log "$reason"
 done
 
 new_service release-missing-context
@@ -430,7 +439,14 @@ new_service release-context-flag
 CTX_CONTEXT="--help" ctx go-notify "$VALUES" ""
 run_job "$WF" release
 check "exit 1" rc_is 1
-check "rejected by validation" has log "::error::context"
+check "refused: not a path inside the repository" has log "is not a path inside the repository"
+
+new_service release-dockerfile-linked-inside
+mv Dockerfile real.Dockerfile; ln -s real.Dockerfile Dockerfile
+CTX_CONTEXT="." ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 1" rc_is 1
+check "refused: a symlink, though inside the repository" has log "(a symlink is refused)"
 
 # Buildx's default name order: Dockerfile, else dockerfile (review round 3).
 new_service release-lowercase-dockerfile
@@ -456,13 +472,40 @@ check "build_args accepted" lacks log "::error::build_args"
 check "past validation" has log "First changelog section"
 
 # 10b. build-push-reusable.yml, called directly, refuses the same build args.
-for args in "${REFUSED_ARGS[@]}"; do
+for case in "${REFUSED_ARGS[@]}"; do
+  args="${case%|*}"; reason="${case##*|}"
   new_service "build-push-refused-$(printf '%s' "$args" | tr -c 'A-Za-z0-9' '-')"
   CTX_BUILD_ARGS="$args" ctx go-notify "$VALUES" 0.7.0
   run_job "$WF_BUILD" build-push
   check "exit 1" rc_is 1
-  check "rejected by validation" has log "::error::build_args"
+  check "refused: $reason" has log "$reason"
 done
+
+for platforms in "linux/amd64 --push" "--load" "linux/amd64,"; do
+  new_service "build-push-refused-platforms-$(printf '%s' "$platforms" | tr -c 'A-Za-z0-9' '-')"
+  CTX_PLATFORMS="$platforms" ctx go-notify "$VALUES" 0.7.0
+  run_job "$WF_BUILD" build-push
+  check "exit 1" rc_is 1
+  check "refused: not os/arch" has log "is not a comma-separated list of os/arch"
+done
+
+# On disk, after checkout, before the network: a context linked out of the
+# repository, and a Dockerfile linked to a file inside it.
+new_service build-push-context-outside
+mkdir -p "$CASE_DIR/elsewhere" && printf 'FROM scratch\n' > "$CASE_DIR/elsewhere/Dockerfile"
+ln -s "$CASE_DIR/elsewhere" linked
+CTX_CONTEXT="linked" ctx go-notify "$VALUES" 0.7.0
+run_job "$WF_BUILD" build-push
+check "exit 1" rc_is 1
+check "refused: resolves outside" has log "resolves outside the repository"
+check "before the network" lacks log "tailscale"
+
+new_service build-push-dockerfile-linked-inside
+mv Dockerfile real.Dockerfile; ln -s real.Dockerfile Dockerfile
+CTX_CONTEXT="." ctx go-notify "$VALUES" 0.7.0
+run_job "$WF_BUILD" build-push
+check "exit 1" rc_is 1
+check "refused: a symlink" has log "(a symlink is refused)"
 
 # ... and the same contexts, before any network or registry step (review round 3).
 for context in "--help" "../other-repo" "/etc" "a/../../b"; do
@@ -470,7 +513,7 @@ for context in "--help" "../other-repo" "/etc" "a/../../b"; do
   CTX_CONTEXT="$context" ctx go-notify "$VALUES" 0.7.0
   run_job "$WF_BUILD" build-push
   check "exit 1" rc_is 1
-  check "rejected by validation" has log "::error::context"
+  check "refused: not a path inside the repository" has log "is not a path inside the repository"
 done
 
 # 11. No run: block in either workflow expands an expression: every value

@@ -76,23 +76,26 @@ check "native platform found" grep -qF "\"native\": \"linux/amd64\"" "$CASE_DIR/
 case_ good-dockerfile . app/Dockerfile "linux/amd64" "" ""
 check "exit 0" rc_is 0
 
-refused context-dotdot "::error::context" "app/../.." "" "linux/amd64" "" ""
-refused context-absolute "::error::context" "/etc" "" "linux/amd64" "" ""
+refused context-dotdot "is not a path inside the repository" "app/../.." "" "linux/amd64" "" ""
+refused context-absolute "is not a path inside the repository" "/etc" "" "linux/amd64" "" ""
 refused dockerfile-dotdot "::error::dockerfile" app "../Dockerfile" "linux/amd64" "" ""
 refused context-symlink-outside "resolves outside the repository" outside "" "linux/amd64" "" ""
 refused dockerfile-symlink-outside "resolves outside the repository" . outside/Dockerfile "linux/amd64" "" ""
 refused no-dockerfile "does not exist in the repository" . "" "linux/amd64" "" ""
-refused platforms-bad "::error::platforms" app "" "linux/amd64;rm" "" ""
-refused args-not-kv "::error::build_args" app "" "linux/amd64" "--file=/etc/passwd" ""
+refused platforms-bad "is not a comma-separated list of os/arch" app "" "linux/amd64;rm" "" ""
+refused args-not-kv "is not KEY=VALUE" app "" "linux/amd64" "--file=/etc/passwd" ""
 refused args-targetarch "may not set TARGETARCH" app "" "linux/amd64" "TARGETARCH=arm64" ""
 refused args-buildplatform "may not set BUILDPLATFORM" app "" "linux/amd64" "BUILDPLATFORM=linux/arm64" ""
 refused args-pat "may not set GITHUB_PAT" app "" "linux/amd64" "GITHUB_PAT=x" ""
 refused args-twice "sets A twice" app "" "linux/amd64" $'A=1\nA=2' ""
-refused context-flag "::error::context" "--help" "" "linux/amd64" "" ""
+refused context-flag "is not a path inside the repository" "--help" "" "linux/amd64" "" ""
 refused args-quote "double quote or a carriage return" app "" "linux/amd64" 'A="x,B=y"' ""
+refused args-proxy "may not set HTTPS_PROXY" app "" "linux/amd64" "HTTPS_PROXY=http://elsewhere" ""
+refused args-proxy-lower "may not set no_proxy" app "" "linux/amd64" "no_proxy=*" ""
 refused args-cr "double quote or a carriage return" app "" "linux/amd64" $'A=1\rTARGETARCH=arm64' ""
 for key in TARGETPLATFORM TARGETOS TARGETOSVERSION TARGETARCH TARGETVARIANT BUILDPLATFORM BUILDOS BUILDOSVERSION \
-           BUILDARCH BUILDVARIANT BUILDKIT_SYNTAX BUILDKIT_INLINE_CACHE GITHUB_PAT; do
+           BUILDARCH BUILDVARIANT BUILDKIT_SYNTAX BUILDKIT_INLINE_CACHE GITHUB_PAT TARGETSTAGE HTTP_PROXY \
+           HTTPS_PROXY FTP_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy; do
   refused "args-reserved-$key" "may not set $key" app "" "linux/amd64" "$key=x" ""
 done
 case_ dockerfile-symlink app "" "linux/amd64" "" ""
@@ -169,15 +172,19 @@ def block(path, first, last):
     start = text.index(first)
     return text[start:text.index(last, start)]
 bad = 0
-for what, first, last in (("build_args", "          # One line per KEY=VALUE.", 'done <<< "$BUILD_ARGS"'),
-                          ("path", "          # A repository-relative path:", "          }\n")):
-    blocks = [block(p, first, last) for p in sys.argv[1:]]
+CHECKS = (("build_args", "          # One line per KEY=VALUE.", 'done <<< "$BUILD_ARGS"', sys.argv[1:]),
+          ("path", "          # A repository-relative path:", "          }\n", sys.argv[1:]),
+          ("on-disk path", "          # The context and its Dockerfile on disk", "(a symlink is refused).\"\n", sys.argv[1:]),
+          # release takes no platforms input.
+          ("platforms", "          # Buildx platforms:", "          fi\n", [sys.argv[1], sys.argv[3]]))
+for what, first, last, paths in CHECKS:
+    blocks = [block(p, first, last) for p in paths]
     if len(set(blocks)) != 1:
         print(f"the {what} checks differ between the workflows")
         bad = 1
 sys.exit(bad)
 PY
-check "image-check, release and build-push check build_args and paths with the same blocks" rc_is 0
+check "image-check, release and build-push check build_args, paths and platforms with the same blocks" rc_is 0
 
 # The secret scan, run as the workflow runs it, on images a docker save could
 # produce: it finds the secret in a gzipped layer's file and in the config,
