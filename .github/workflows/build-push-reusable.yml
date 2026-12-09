@@ -81,7 +81,8 @@ jobs:
           fi
           # Buildx platforms: os/arch[/variant], comma-separated, nothing else
           # (spaces around the commas allowed: the build action trims them).
-          if [[ ! "${PLATFORMS//[[:blank:]]/}" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
+          PLATFORM_LIST="${PLATFORMS//[[:blank:]]/}"
+          if [[ ! "$PLATFORM_LIST" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
             echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
             exit 1
           fi

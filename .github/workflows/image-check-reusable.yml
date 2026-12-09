@@ -77,6 +77,8 @@ jobs:
       PLATFORMS: ${{ inputs.platforms }}
       BUILD_ARGS: ${{ inputs.build_args }}
       TEST_COMMAND: ${{ inputs.test_command }}
+      # Whether a GH_PAT was given (a step condition cannot read secrets).
+      HAS_PAT: ${{ secrets.GH_PAT != '' }}
     steps:
       - name: Validate inputs
         id: inputs
@@ -98,7 +100,8 @@ jobs:
           fi
           # Buildx platforms: os/arch[/variant], comma-separated, nothing else
           # (spaces around the commas allowed: the build action trims them).
-          if [[ ! "${PLATFORMS//[[:blank:]]/}" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
+          PLATFORM_LIST="${PLATFORMS//[[:blank:]]/}"
+          if [[ ! "$PLATFORM_LIST" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
             echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
             exit 1
           fi
@@ -216,17 +219,28 @@ jobs:
           build-args: ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
-      # The secret reached the build only as a mount: no layer, no file of a
-      # layer (read through gzip), and not the image config or its history
-      # holds it. Checked on the image loaded above, the runner's platform.
+      # Every platform's image, from the builder's cache, as one OCI archive
+      # for the scan below: whenever a GH_PAT is given, test or no test.
+      - name: Export every platform for the secret scan
+        if: ${{ env.HAS_PAT == 'true' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+          build-args: ${{ inputs.build_args }}
+          secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
+
+      # The secret reached the build only as a mount: no layer of any platform,
+      # no file of a layer (read through gzip), and not an image config or its
+      # history holds it.
       - name: Check the secret is in no layer
-        if: ${{ inputs.test_command != '' }}
+        if: ${{ env.HAS_PAT == 'true' }}
         env:
           SECRET: ${{ secrets.GH_PAT }}
         run: |
           set -euo pipefail
-          [[ -n "$SECRET" ]] || { echo "No GH_PAT given: nothing to look for."; exit 0; }
-          docker save image-check:local -o "$RUNNER_TEMP/image.tar"
           python3 - "$RUNNER_TEMP/image.tar" <<'PY'
           # secret-scan: begin
           import gzip, io, os, sys, tarfile

@@ -40,7 +40,7 @@ case_() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": {"context": $(json "$2"), "dockerfile": $(json "$3"), "platforms": $(json "$4"),
             "build_args": $(json "$5"), "test_command": $(json "$6")},
- "secrets": {"GH_PAT": ""}, "github": {}}
+ "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {}}
 EOF
   set +e
   (cd "$CASE_DIR/repo" && GITHUB_WORKSPACE="$CASE_DIR/repo" JOB_OUTPUTS="$CASE_DIR/out.json" PATH="$WORK/bin:$PATH" \
@@ -111,6 +111,13 @@ check "says why" has "a symlink is refused"
 refused test-two-lines "more than one line" app "" "linux/amd64" "" $'python\n-m pytest'
 refused test-not-built "does not build it" app "" "linux/arm64" "" "python run_tests.py"
 
+# With a GH_PAT and no test command, the secret scan still runs (review round 5):
+# here it reaches the scan and fails there, as no image was exported.
+CASE_PAT=dummy case_ scan-without-test app "" "linux/amd64" "" ""
+check "the scan ran" has "--- run: Check the secret is in no layer"
+case_ no-pat-no-scan app "" "linux/amd64" "" ""
+check "without a PAT the scan does not run" has "--- not run (if): Check the secret is in no layer"
+
 # A trailing newline (a YAML block scalar) is one line.
 case_ test-trailing-newline app "" "linux/amd64" "" $'python run_tests.py\n'
 check "exit 0" rc_is 0
@@ -133,8 +140,12 @@ for job_id, job in wf["jobs"].items():
             bad = 1
     builds = [st for st in job.get("steps", []) if st.get("uses", "").startswith("docker/build-push-action")]
     # Two builds: every release platform with no push, then the runner's loaded for the test.
-    shapes = [(st["with"].get("platforms"), st["with"].get("load"), st["with"].get("push")) for st in builds]
-    if shapes != [("${{ inputs.platforms }}", None, False), ("${{ steps.inputs.outputs.native }}", True, None)]:
+    shapes = [(st["with"].get("platforms"), st["with"].get("load"), st["with"].get("push"), st["with"].get("outputs"))
+              for st in builds]
+    # Three builds: every platform with no push; the runner's, loaded for the
+    # test; every platform again, exported to a file for the secret scan.
+    if shapes != [("${{ inputs.platforms }}", None, False, None), ("${{ steps.inputs.outputs.native }}", True, None, None),
+                  ("${{ inputs.platforms }}", None, None, "type=oci,dest=${{ runner.temp }}/image.tar")]:
         print(f"{job_id}: builds are {shapes}")
         bad = 1
     # The build for every platform always runs; the load, the scan and the test
@@ -143,7 +154,8 @@ for job_id, job in wf["jobs"].items():
     conds = {st.get("name"): st.get("if") for st in job.get("steps", [])}
     want = {"Build every platform (no push)": None,
             "Load the runner's platform": "${{ inputs.test_command != '' }}",
-            "Check the secret is in no layer": "${{ inputs.test_command != '' }}",
+            "Export every platform for the secret scan": "${{ env.HAS_PAT == 'true' }}",
+            "Check the secret is in no layer": "${{ env.HAS_PAT == 'true' }}",
             "Run the test command in the image": "${{ inputs.test_command != '' }}"}
     for name, cond in want.items():
         if name not in conds or conds[name] != cond:
