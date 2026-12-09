@@ -35,7 +35,11 @@
 
 -- The application roles can create in public: CREATE OR REPLACE would keep a function or view of
 -- these names that one of them made first, owner and all, and its owner could later change what the
--- triggers enforce or what price_series returns. Refuse to adopt one.
+-- triggers enforce or what price_series returns, and CREATE ... IF NOT EXISTS would keep a table or
+-- index of these names the same way. Refuse to adopt one. The catalog alone is searched from here to
+-- the hypertable section (every object below is qualified with public.), so an operator or function a
+-- role made in public cannot be picked over the built-in one while this superuser session runs.
+SET LOCAL search_path = pg_catalog, pg_temp;
 DO $$
 DECLARE
   bad text;
@@ -50,9 +54,12 @@ BEGIN
   END IF;
   SELECT string_agg(c.relname || ' owned by ' || r.rolname, ', ') INTO bad
     FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
-   WHERE c.relnamespace = 'public'::regnamespace AND c.relname = 'price_fetches_complete' AND r.rolname <> current_user;
+   WHERE c.relnamespace = 'public'::regnamespace AND r.rolname <> current_user
+     AND c.relname IN ('price_fetches_complete', 'price_fetches', 'price_daily', 'corporate_actions',
+                       'price_fetches_by_fetch', 'price_fetches_by_symbol', 'price_fetches_by_base',
+                       'price_fetches_one_complete', 'price_daily_by_fetch', 'corporate_actions_once');
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'refusing to replace a view not owned by %: %', current_user, bad;
+    RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
   END IF;
 END $$;
 
@@ -143,7 +150,9 @@ CREATE OR REPLACE VIEW public.price_fetches_complete AS
 -- Both guards hold a fetch's lock, the key go-market-store also takes, and read committed state only
 -- after taking it.
 CREATE OR REPLACE FUNCTION public.price_fetches_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
 DECLARE
   first_row  public.price_fetches%ROWTYPE;
   base_row   public.price_fetches%ROWTYPE;
@@ -235,7 +244,7 @@ BEGIN
     -- An append on a full fetch a later one has replaced would complete and never be read.
     IF EXISTS (SELECT 1 FROM public.price_fetches f
                 WHERE f.status = 'complete' AND f.kind = 'full' AND f.source = NEW.source AND f.symbol = NEW.symbol
-                  AND (f.completed_at, f.fetch_id) > (base_row.completed_at, base_row.fetch_id)) THEN
+                  AND f.row_count > 0 AND (f.completed_at, f.fetch_id) > (base_row.completed_at, base_row.fetch_id)) THEN
       RAISE EXCEPTION 'append fetch % extends %, which a later full fetch has replaced', NEW.fetch_id, NEW.base_fetch_id
         USING ERRCODE = 'integrity_constraint_violation';
     END IF;
@@ -270,7 +279,9 @@ CREATE TRIGGER price_fetches_guard
 -- A row joins a fetch that is loading, of its own source and symbol (raw_daily: within its dates, and
 -- unadjusted). The store records `loading` before the fetch's first rows, in the same transaction.
 CREATE OR REPLACE FUNCTION public.price_daily_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
 DECLARE
   latest    text;
   first_row public.price_fetches%ROWTYPE;
@@ -355,7 +366,9 @@ CREATE TRIGGER corporate_actions_no_delete
 
 -- No table here is ever updated.
 CREATE OR REPLACE FUNCTION public.price_no_update() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
 BEGIN
   RAISE EXCEPTION '% is append-only: a row is never updated', TG_TABLE_NAME
     USING ERRCODE = 'integrity_constraint_violation';
@@ -391,13 +404,15 @@ RETURNS TABLE (
   series_fetch_id  uuid,
   assumed_known_at timestamptz
 )
-LANGUAGE plpgsql STABLE AS $$
+LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
 DECLARE
   base uuid;
 BEGIN
   SELECT f.fetch_id INTO base FROM public.price_fetches f
    WHERE f.status = 'complete' AND f.source = p_source AND f.symbol = p_symbol AND f.kind = 'full'
-     AND f.completed_at <= p_as_of
+     AND f.row_count > 0 AND f.completed_at <= p_as_of
    ORDER BY f.completed_at DESC, f.fetch_id DESC LIMIT 1;
   IF base IS NOT NULL THEN
     RETURN QUERY
@@ -416,6 +431,7 @@ BEGIN
   -- Before the symbol's first complete fetch: that fetch, as far as each row was known by then.
   SELECT f.fetch_id INTO base FROM public.price_fetches f
    WHERE f.status = 'complete' AND f.source = p_source AND f.symbol = p_symbol AND f.kind = 'full'
+     AND f.row_count > 0
    ORDER BY f.completed_at, f.fetch_id LIMIT 1;
   IF base IS NULL THEN
     RETURN;

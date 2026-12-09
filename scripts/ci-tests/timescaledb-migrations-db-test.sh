@@ -504,6 +504,11 @@ pw "$(st "$N" full loading NULL NULL NULL); $(row "$N" "$d1" 10); $(row "$N" "$d
 pw "$(st "$N" full complete 4 "$d1" "$d4")"
 refused "$(st "$P" append complete 1 "$d5" "$d5" "$C")" "an append on a replaced base" "which a later full fetch has replaced"
 [ "$(series)" = "10,11,12,13" ] || fail "after the replacing full fetch: $(series)"
+# An empty full fetch (Schwab answered nothing) completes, as a record, but is no version of the series.
+Z=00000000-0000-0000-0000-0000000000a4
+pw "$(st "$Z" full loading NULL NULL NULL)"
+pw "$(st "$Z" full complete 0 NULL NULL)"
+[ "$(series)" = "10,11,12,13" ] || fail "an empty full fetch hid the series: $(series)"
 # Nothing is updated or deleted on the writer's path; status rows are not deleted by anyone without the setting.
 refused "UPDATE price_daily SET close = 0" "an update by the writer" "permission denied"
 refused "DELETE FROM price_daily" "a delete by the writer" "permission denied"
