@@ -551,6 +551,23 @@ if out="$(sql "UPDATE corporate_actions SET ratio = 3" 2>&1)"; then fail "a corp
 [ "$(sql "SET ROLE pricereader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "pricereader cannot read the series"
 if out="$(sql "SET ROLE pricereader; $(row "$H" "$d2" 1)" 2>&1)"; then fail "pricereader inserted a row"; fi
 if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then fail "pricereader can read orders"; fi
+# The rig's role (016) reads exactly the rig's six relations: every relation in the database,
+# account and order tables included, is checked, so a later grant that widens it fails here.
+rig_reads="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
+    AND has_table_privilege('rig_reader', c.oid, 'SELECT')")"
+[ "$rig_reads" = "public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetches public.price_fetches_complete" ] \
+  || fail "rig_reader reads other relations than the rig's six: $rig_reads"
+[ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_table_privilege('rig_reader', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')")" = 0 ] \
+  || fail "rig_reader can write a relation"
+[ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
+[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'rig_reader'")" = 0 ] \
+  || fail "rig_reader is a member of another role"
+[ "$(sql "SET ROLE rig_reader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "rig_reader cannot read the series"
+if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM orders" 2>&1)"; then fail "rig_reader can read orders"; fi
+if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM listing_snapshots_latest" 2>&1)"; then fail "rig_reader can read a _latest view"; fi
 # A lost ledger re-runs 015 over compressed chunks.
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '015'"
 out="$(migrate)" || fail "015 re-run over compressed chunks: $out"

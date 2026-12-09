@@ -44,7 +44,8 @@ customProperties:
   - property: transport
     value: NATS stream PRICES, subject prices.action, durable market-store-prices
   - property: readers
-    value: none # the rig's database backend, from news-signals phase 2s
+    value:
+      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016)
   - property: clock
     value: { event: "effective_date", receipt: "known_at (when the loader inferred it); recorded_at (the database)" }
   - property: policy

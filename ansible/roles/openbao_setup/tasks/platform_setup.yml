@@ -171,3 +171,42 @@
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
   changed_when: true
   no_log: true
+
+# ----- Ranking rig: rig_reader's database password (news-signals phase 2s) -----
+#
+# The ranking rig (namespace ranking-rig, chart k8s/apps/ranking-rig) reads the
+# market database as rig_reader. Its SecretStore authenticates as the
+# ranking-rig service account and may read one path: the password the
+# timescaledb chart also gives CloudNativePG's managed role. The password itself
+# is seeded once by hand (k8s/apps/ranking-rig/README.md), not here.
+
+- name: Write ranking-rig-reader policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/ranking-rig-reader-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # rig_reader's database password, and nothing else.
+        path "secret/data/schwab-ddowell/timescaledb/rig_reader" {
+          capabilities = ["read"]
+        }
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
+- name: Write ranking-rig K8s auth role
+  ansible.builtin.shell: |
+    kubectl exec -n openbao openbao-0 -- sh -c "
+      BAO_TOKEN={{ openbao_setup_root_token }} bao write auth/kubernetes/role/ranking-rig-role \
+        bound_service_account_names=ranking-rig \
+        bound_service_account_namespaces=ranking-rig \
+        policies=ranking-rig-reader-policy \
+        ttl=1h
+    "
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  changed_when: true
+  no_log: true

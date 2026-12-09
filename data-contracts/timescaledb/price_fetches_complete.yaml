@@ -32,6 +32,7 @@ customProperties:
   - property: readers
     value:
       - go-schwab-feed `feed prices`, as pricereader
+      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016)
   - property: clock
     value: { event: "first_date to last_date, inherited", receipt: "completed_at, inherited" }
   - property: policy

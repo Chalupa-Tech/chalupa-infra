@@ -66,6 +66,27 @@ template:
             value: "{{ .Values.storage.mountPath }}/files"
           - name: TMPDIR
             value: /tmp
+          # The database backend (rig/dbbackend.py) reads libpq's PG* variables,
+          # so the password is never part of a URL. Optional: a Job that reads
+          # no database dataset still starts when the secret is missing.
+          - name: PGHOST
+            value: {{ .Values.database.host | quote }}
+          - name: PGPORT
+            value: {{ .Values.database.port | quote }}
+          - name: PGDATABASE
+            value: {{ .Values.database.name | quote }}
+          - name: PGUSER
+            value: {{ .Values.database.user | quote }}
+          - name: PGSSLMODE
+            value: {{ .Values.database.sslMode | quote }}
+          - name: PGCONNECT_TIMEOUT
+            value: "10"
+          - name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: rig-reader-db
+                key: password
+                optional: true
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
