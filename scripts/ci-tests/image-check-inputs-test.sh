@@ -132,6 +132,21 @@ for job_id, job in wf["jobs"].items():
     if shapes != [("${{ inputs.platforms }}", None, False), ("${{ steps.inputs.outputs.native }}", True, None)]:
         print(f"{job_id}: builds are {shapes}")
         bad = 1
+    # The build for every platform always runs; the load, the scan and the test
+    # run exactly when there is a test command (review round 3: a condition
+    # added to either would leave the fixture passing with the step skipped).
+    conds = {st.get("name"): st.get("if") for st in job.get("steps", [])}
+    want = {"Build every platform (no push)": None,
+            "Load the runner's platform": "${{ inputs.test_command != '' }}",
+            "Check the secret is in no layer": "${{ inputs.test_command != '' }}",
+            "Run the test command in the image": "${{ inputs.test_command != '' }}"}
+    for name, cond in want.items():
+        if name not in conds or conds[name] != cond:
+            print(f"{job_id} / {name}: condition {conds.get(name, 'missing step')!r}, want {cond!r}")
+            bad = 1
+    if job.get("outputs") != {"built": "${{ steps.build.outcome }}", "tested": "${{ steps.test.outcome }}"}:
+        print(f"{job_id}: outputs {job.get('outputs')}")
+        bad = 1
     for st in builds:
         if st["with"].get("push") not in (None, False):
             print(f"{job_id} / {st.get('name')}: pushes")
@@ -149,17 +164,57 @@ CASE_DIR="$WORK/same-check"; mkdir -p "$CASE_DIR"
 python3 - "$WF" "$ROOT/.github/workflows/release-reusable.yml" "$ROOT/.github/workflows/build-push-reusable.yml" \
   > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
 import sys
-def block(path):
+def block(path, first, last):
     text = open(path).read()
-    start = text.index("          # One line per KEY=VALUE.")
-    end = text.index('done <<< "$BUILD_ARGS"', start)
-    return text[start:end]
-blocks = [block(p) for p in sys.argv[1:]]
-if len(set(blocks)) != 1:
-    print("the build_args checks differ between the workflows")
-    sys.exit(1)
+    start = text.index(first)
+    return text[start:text.index(last, start)]
+bad = 0
+for what, first, last in (("build_args", "          # One line per KEY=VALUE.", 'done <<< "$BUILD_ARGS"'),
+                          ("path", "          # A repository-relative path:", "          }\n")):
+    blocks = [block(p, first, last) for p in sys.argv[1:]]
+    if len(set(blocks)) != 1:
+        print(f"the {what} checks differ between the workflows")
+        bad = 1
+sys.exit(bad)
 PY
-check "image-check, release and build-push check build_args with the same block" rc_is 0
+check "image-check, release and build-push check build_args and paths with the same blocks" rc_is 0
+
+# The secret scan, run as the workflow runs it, on images a docker save could
+# produce: it finds the secret in a gzipped layer's file and in the config,
+# and passes an image without it.
+CASE_DIR="$WORK/secret-scan"; mkdir -p "$CASE_DIR"
+python3 - "$WF" "$CASE_DIR" > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+import gzip, io, json, os, subprocess, sys, tarfile, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+step = next(st for st in wf["jobs"]["image-check"]["steps"] if st.get("name") == "Check the secret is in no layer")
+run = step["run"]
+script = run[run.index("# secret-scan: begin"):run.index("# secret-scan: end")]
+def tar_of(files):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name); info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+SECRET = "s3cret-value-for-the-scan"
+cases = {
+    "clean": (tar_of({"blobs/sha256/a": gzip.compress(tar_of({"etc/x": b"nothing"})),
+                      "blobs/sha256/c": json.dumps({"history": [{"created_by": "RUN true"}]}).encode()}), 0),
+    "in a gzipped layer": (tar_of({"blobs/sha256/a": gzip.compress(tar_of({"etc/x": b"k=" + SECRET.encode()}))}), 1),
+    "in the config": (tar_of({"blobs/sha256/c": json.dumps({"history": [{"created_by": "RUN echo " + SECRET}]}).encode()}), 1),
+    "a zstd layer": (tar_of({"blobs/sha256/z": b"\x28\xb5\x2f\xfd" + bytes(64)}), 1),
+}
+bad = 0
+for name, (blob, want) in cases.items():
+    path = os.path.join(sys.argv[2], name.replace(" ", "-") + ".tar")
+    open(path, "wb").write(blob)
+    rc = subprocess.run([sys.executable, "-c", script, path], env={**os.environ, "SECRET": SECRET}).returncode
+    if (rc != 0) != bool(want):
+        print(f"{name}: exit {rc}")
+        bad = 1
+sys.exit(bad)
+PY
+check "the secret scan finds a leak in a layer or the config, and passes a clean image" rc_is 0
 
 echo "image-check-inputs: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

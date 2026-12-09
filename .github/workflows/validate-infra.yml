@@ -64,6 +64,9 @@ jobs:
               - '.github/workflows/validate-infra.yml'
             imagecheck:
               - '.github/workflows/image-check-reusable.yml'
+              # The inputs test checks these three keep one build_args check.
+              - '.github/workflows/release-reusable.yml'
+              - '.github/workflows/build-push-reusable.yml'
               - 'scripts/ci-tests/image-check/**'
               - 'scripts/ci-tests/image-check-inputs-test.sh'
               - 'scripts/ci-tests/workflow-job.py'
@@ -143,6 +146,22 @@ jobs:
     # as a secret and no layer.
     secrets:
       GH_PAT: image-check-dummy-secret
+
+  # The call above can pass with steps skipped; this needs both to have run.
+  image-check-ran:
+    name: Image Check Workflow Ran
+    needs: [changes, image-check-test]
+    if: always() && needs.changes.outputs.imagecheck == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: The build and the test command both ran and passed
+        env:
+          BUILT: ${{ needs.image-check-test.outputs.built }}
+          TESTED: ${{ needs.image-check-test.outputs.tested }}
+        run: |
+          set -euo pipefail
+          echo "built=$BUILT tested=$TESTED"
+          [[ "$BUILT" == success && "$TESTED" == success ]]
 
   chart-images-test:
     name: Chart Images Check

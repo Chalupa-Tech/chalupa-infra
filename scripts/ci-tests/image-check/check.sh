@@ -10,7 +10,6 @@ if touch /owned/written 2>/dev/null; then fail "the root filesystem is writable"
 touch /tmp/written || fail "/tmp is not writable"
 # No network: the only interface is loopback.
 [ "$(ls /sys/class/net)" = "lo" ] || fail "interfaces other than loopback: $(ls /sys/class/net | tr '\n' ' ')"
-# The secret is in no file of the image.
-if grep -rqs "image-check-dummy-secret" /bin /etc /check-value /owned 2>/dev/null; then fail "the secret is in the image"; fi
+# The workflow scans every layer for the secret; here: it is not mounted.
 [ ! -e /run/secrets/gh_pat ] || fail "the secret is mounted at run time"
 echo "image-check fixture: ok"

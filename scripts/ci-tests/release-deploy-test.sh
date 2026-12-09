@@ -391,8 +391,10 @@ check "exit 1" rc_is 1
 check "rejected by validation" has log "::error::build_args"
 check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
 
-for args in $'TARGETARCH=amd64' $'BUILDPLATFORM=linux/amd64' $'TARGETOSVERSION=1' $'BUILDKIT_SYNTAX=x' \
-            $'GITHUB_PAT=x' $'A=1\nA=2' 'A="x,B=y"' $'A=1\rB=2'; do
+# One list for both workflows below (review round 3: build-push's direct cases had fallen behind).
+REFUSED_ARGS=($'TARGETARCH=amd64' $'BUILDPLATFORM=linux/amd64' $'TARGETOSVERSION=1' $'TARGETSTAGE=prod' \
+              $'BUILDKIT_SYNTAX=x' $'GITHUB_PAT=x' $'A=1\nA=2' 'A="x,B=y"' $'A=1\rB=2')
+for args in "${REFUSED_ARGS[@]}"; do
   new_service "release-refused-build-args-$(printf '%s' "$args" | tr -c 'A-Za-z0-9' '-')"
   CTX_BUILD_ARGS="$args" ctx go-notify "$VALUES" ""
   run_job "$WF" release
@@ -430,6 +432,21 @@ run_job "$WF" release
 check "exit 1" rc_is 1
 check "rejected by validation" has log "::error::context"
 
+# Buildx's default name order: Dockerfile, else dockerfile (review round 3).
+new_service release-lowercase-dockerfile
+git mv -q Dockerfile dockerfile 2>/dev/null || mv Dockerfile dockerfile
+CTX_CONTEXT="." ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "a lowercase dockerfile passes the check" lacks log "is not a regular file"
+check "past the build-context check" has log "First changelog section"
+
+new_service release-lowercase-dockerfile-symlink
+rm Dockerfile; printf 'FROM scratch\n' > "$CASE_DIR/real"; ln -s "$CASE_DIR/real" dockerfile
+CTX_CONTEXT="." ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 1" rc_is 1
+check "a linked lowercase dockerfile is refused" has log "resolves outside the repository"
+
 new_service release-good-build-args
 CTX_BUILD_ARGS=$'RIG_COMMIT=0123456789abcdef0123456789abcdef01234567\n' CTX_CONTEXT="services/rig" \
   ctx go-notify "$VALUES" ""
@@ -439,12 +456,21 @@ check "build_args accepted" lacks log "::error::build_args"
 check "past validation" has log "First changelog section"
 
 # 10b. build-push-reusable.yml, called directly, refuses the same build args.
-for args in $'GITHUB_PAT=x' $'TARGETARCH=amd64' $'A=1\nA=2'; do
+for args in "${REFUSED_ARGS[@]}"; do
   new_service "build-push-refused-$(printf '%s' "$args" | tr -c 'A-Za-z0-9' '-')"
   CTX_BUILD_ARGS="$args" ctx go-notify "$VALUES" 0.7.0
   run_job "$WF_BUILD" build-push
   check "exit 1" rc_is 1
   check "rejected by validation" has log "::error::build_args"
+done
+
+# ... and the same contexts, before any network or registry step (review round 3).
+for context in "--help" "../other-repo" "/etc" "a/../../b"; do
+  new_service "build-push-refused-context-$(printf '%s' "$context" | tr -c 'A-Za-z0-9' '-')"
+  CTX_CONTEXT="$context" ctx go-notify "$VALUES" 0.7.0
+  run_job "$WF_BUILD" build-push
+  check "exit 1" rc_is 1
+  check "rejected by validation" has log "::error::context"
 done
 
 # 11. No run: block in either workflow expands an expression: every value

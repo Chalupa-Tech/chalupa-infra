@@ -56,6 +56,7 @@ jobs:
       IMAGE_NAME: ${{ inputs.image_name }}
       VERSION_INPUT: ${{ inputs.version }}
       BUILD_ARGS: ${{ inputs.build_args }}
+      BUILD_CONTEXT: ${{ inputs.context }}
     steps:
       # Before checkout, network enrollment and registry login.
       - name: Validate inputs and resolve the version
@@ -67,9 +68,19 @@ jobs:
             echo "::error::image_name '$IMAGE_NAME' is not a registry repository name."
             exit 1
           fi
+          # A repository-relative path: no leading '/' or '-' (the build action
+          # passes it on a command line), no '..'. (The same block in all three
+          # build workflows; image-check-inputs-test.sh checks they stay identical.)
+          inside() {
+            [[ "$1" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && ! "$1" =~ (^|/)\.\.(/|$) ]]
+          }
+          if ! inside "$BUILD_CONTEXT"; then
+            echo "::error::context '$BUILD_CONTEXT' is not a path inside the repository."
+            exit 1
+          fi
 
-          # One line per KEY=VALUE. BuildKit's platform arguments, its
-          # BUILDKIT_* controls and the PAT build-push-reusable.yml sets are not
+          # One line per KEY=VALUE. BuildKit's automatic arguments (platform
+          # and TARGETSTAGE), its BUILDKIT_* controls and the PAT build-push-reusable.yml sets are not
           # the caller's, and a key given twice would let the last one win
           # unseen. The build action reads each line as CSV, so a quote or a
           # carriage return could make it see other arguments than these.
@@ -87,7 +98,8 @@ jobs:
               exit 1
             fi
             KEY="${BASH_REMATCH[1]}"
-            if [[ "$KEY" =~ ^((TARGET|BUILD)(PLATFORM|OS|OSVERSION|ARCH|VARIANT)|BUILDKIT_.*|GITHUB_PAT)$ ]]; then
+            RESERVED='^((TARGET|BUILD)(PLATFORM|OS|OSVERSION|ARCH|VARIANT)|TARGETSTAGE|BUILDKIT_.*|GITHUB_PAT)$'
+            if [[ "$KEY" =~ $RESERVED ]]; then
               echo "::error::build_args may not set $KEY: the build sets it."
               exit 1
             fi
