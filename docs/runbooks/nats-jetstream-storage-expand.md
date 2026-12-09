@@ -21,7 +21,8 @@ The order matters: claims first, then the merge, then the StatefulSet.
 bash -c 'for i in 0 1 2; do kubectl -n nats patch pvc nats-js-nats-$i -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"5Gi\"}}}}"; done 2>&1 | tee /tmp/claude/nats-pvc-patch.log; echo "exit=${PIPESTATUS[0]}" >> /tmp/claude/nats-pvc-patch.log'
 ```
 
-2. Wait until `kubectl -n nats get pvc` shows 5Gi capacity on all three and `kubectl -n nats exec nats-0 -c nats -- df -h /data` shows about 4.9G.
+2. Wait until the Longhorn volumes show 5368709120 bytes (`kubectl -n longhorn-system get volumes.longhorn.io`).
+   The claims keep `capacity: 1Gi` and the condition `FileSystemResizePending` until each pod restarts: the file system grows when the pod mounts the volume again, which step 4's roll does.
 3. Merge the PR that sets `size: 5Gi` and `maxSize: 4Gi` in `k8s/platform/nats/values.yaml`.
    ArgoCD applies the config map and then reports the StatefulSet as out of sync (an immutable field): that is expected until step 4.
 4. Recreate the StatefulSet from git, leaving the pods running:
@@ -31,6 +32,6 @@ bash -c 'kubectl -n nats delete sts nats --cascade=orphan 2>&1 | tee /tmp/claude
 ```
 
    ArgoCD recreates it with the new template, adopts the pods and rolls them one at a time for the new limit.
-5. Check: all three pods Ready, `max_storage` is 4294967296 in `/jsz`, and `kubectl -n nats exec nats-0 -c nats -- wget -qO- "http://localhost:8222/healthz?js-enabled-only=true"` is ok.
+5. Check: all three pods Ready, `kubectl -n nats get pvc` shows 5Gi, `df -h /data` in each pod shows about 4.9G, `max_storage` is 4294967296 in `/jsz`, and `kubectl -n nats exec nats-0 -c nats -- wget -qO- "http://localhost:8222/healthz?js-enabled-only=true"` is ok.
 
 A claim cannot shrink, so this has no rollback; the old limit can be set again without touching the volumes.
