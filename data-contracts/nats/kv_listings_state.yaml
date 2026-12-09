@@ -1,0 +1,54 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kv_listings_state
+name: KV_LISTINGS_STATE
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: The key-value bucket LISTINGS_STATE (JetStream stream KV_LISTINGS_STATE) in which go-event-feed records each snapshot date for which it has published a run whole, so a restart does not take the same day twice.
+  usage: Read and written only by go-event-feed (key date.<YYYY-MM-DD>, value the run_id, the per-source counts and the completion time). A day already recorded is not taken again; the start-up run only takes a day that is past LISTINGS_AT and not recorded.
+  limitations: The bucket says the poller published the run, not that the store completed it; listing_snapshot_runs says that. If the store fails the run (a row it rejected, a count that differs), the day stays marked and go-event-feed does not take it again that day on its own; marketstore_listing_runs_total{outcome="failed"} shows it, nothing alerts yet, and the day is retaken by deleting its key (nats kv del LISTINGS_STATE date.<date>) and restarting go-event-feed while the sources still hold that day. Losing the bucket makes go-event-feed take today's snapshot again as a new run (a second complete run of the date, which listing_snapshots_latest resolves to the newer); a day already past cannot be taken again. After a restore of the TimescaleDB database from backup, delete the keys of the dates after the restore point (nats kv del LISTINGS_STATE date.<date>) so go-event-feed takes them again, which only works for the current day. History 1, file storage, no age limit.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KV_LISTINGS_STATE
+schema:
+  - name: date.<snapshot date>
+    physicalName: date.*
+    physicalType: subject # a key of the bucket; its subject on the stream is $KV.LISTINGS_STATE.<key>
+    description: One key per snapshot date published; written by go-event-feed (internal/publisher/listings.go).
+slaProperties:
+  - { property: retention, value: unlimited, description: no max_age; the bucket is small (one key a day) }
+customProperties:
+  - property: replaceability
+    value: derived # rebuilt by taking the day again, which is possible only for the current day
+  - property: producer
+    value: go-event-feed, ListingsState.MarkComplete (internal/publisher/listings.go)
+  - property: transport
+    value: direct # a key-value bucket on JetStream; no consumer
+  - property: readers
+    value:
+      - go-event-feed, ListingsState.Completed (internal/publisher/listings.go)
+  - property: clock
+    value: { event: "the snapshot date in the key", receipt: "completed_at in the value" }
+  - property: policy
+    value:
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/listings.go)", live: unknown (not deployed yet) }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: "one value per key", validity: "an unreadable value counts as a day not done" }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: none, alert: none }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: nats-stream, target: KV_LISTINGS_STATE }

@@ -1,0 +1,60 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.listings
+name: LISTINGS
+version: 1.0.0
+status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+domain: market-data
+description:
+  purpose: The rows of the three daily listing files (Nasdaq Trader's nasdaqlisted and otherlisted, SEC's company tickers) published by go-event-feed, and the message that closes each run, held until go-market-store writes them to listing_snapshots and listing_snapshot_runs.
+  usage: One durable consumer, market-store-listings, writes both tables. Nothing else reads the stream. Each poll of all sources is one run (run_id); its listings.row messages come first and its listings.run message last, and the consumer handles one message at a time so the run message is never handled before the rows published ahead of it.
+  limitations: Declared by go-event-feed (internal/listings/message.go), not by go-platform's streams package. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap (128 MiB, about 23,700 rows of a few hundred bytes a day) with discard new makes go-event-feed's publishes fail when the stream is full, which fails the run instead of dropping rows. A run message lost between the rows and the stream leaves the run loading for ever.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: LISTINGS
+schema:
+  - name: listings.row
+    physicalName: listings.row
+    physicalType: subject
+    description: One row of one source file per message, with the run_id and the snapshot date; published by go-event-feed (internal/pollers/listings.go). Nats-Msg-Id is sha256(run_id|source|symbol).
+  - name: listings.run
+    physicalName: listings.run
+    physicalType: subject
+    description: One message per attempt that closes it, status published (with the per-source counts the poller sent) or failed (with the reason); published by go-event-feed after the rows. Nats-Msg-Id is sha256(run_id|run|status).
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 134217728 with discard new" }
+customProperties:
+  - property: replaceability
+    value: buffer # a transport buffer; listing_snapshots and listing_snapshot_runs are the store
+  - property: producer
+    value: go-event-feed, poller listing_snapshots (internal/pollers/listings.go); it declares the stream with CreateOrUpdateStream (internal/publisher/listings.go)
+  - property: transport
+    value: stream LISTINGS, subjects listings.>, durable market-store-listings (filter listings.>, DeliverAll, explicit ack, MaxAckPending 1; go-market-store internal/consumer/listings.go); message ID dedup window 2 minutes
+  - property: readers
+    value:
+      - go-market-store listings consumer, market-store-listings (go-market-store internal/consumer/listings.go)
+  - property: clock
+    value: { event: "snapshot_date in the message, the New York date of the poll", receipt: "received_at, go-event-feed's time when the file arrived" }
+  - property: policy
+    value:
+      retention: { declared: "work-queue retention, no max_age, max_bytes 134217728, discard new (go-event-feed internal/listings/message.go, StreamConfig)", live: unknown (not deployed yet) }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "acknowledged by market-store-listings" }, { tier: deleted, after: "acknowledgement" }]
+  - property: quality
+    value: { completeness: "the run message carries the per-source row counts the poller published, which the store compares with what it stored before it calls the run complete", timeliness: "EventFeedPollerStale for poller listing_snapshots", uniqueness: "Nats-Msg-Id over sha256(run_id|source|symbol) for rows and sha256(run_id|run|status) for run messages, dedup window 2 minutes", validity: "none on the stream; the consumer rejects bad messages by reason" }
+  - property: backup
+    value: none # the NATS volume is a Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
+  - property: lossSignal
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome=\"failed\"}", alert: "none" }
+  - property: alerts
+    value:
+      - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
+      - "NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-listings (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # Nasdaq Trader rows under its non-commercial-use terms
+  - property: measure
+    value: { kind: nats-stream, target: LISTINGS }

@@ -143,6 +143,22 @@
       "name": "public.finra_short_interest_latest"
     },
     {
+      "kind": "view",
+      "name": "public.listing_snapshot_complete_runs"
+    },
+    {
+      "kind": "table",
+      "name": "public.listing_snapshot_runs"
+    },
+    {
+      "kind": "table",
+      "name": "public.listing_snapshots"
+    },
+    {
+      "kind": "view",
+      "name": "public.listing_snapshots_latest"
+    },
+    {
       "kind": "hypertable",
       "name": "public.movers"
     },

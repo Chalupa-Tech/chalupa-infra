@@ -25,6 +25,27 @@ vault:
   # default ServiceAccount through app-schwab-ddowell-policy, so no OpenBao change.
   finraSecretPath: "secret/data/schwab-ddowell/finra/public-credential"
 
+# The daily listing snapshot (market-data phase 27): Nasdaq Trader's two symbol lists and
+# SEC's company tickers file, once a day after Nasdaq's evening update. SEC asks every
+# automated client to declare who it is in the User-Agent, so the value is configuration:
+# go-event-feed sends it to sec.gov only.
+# The same sec.Client is meant for every later SEC poller (one request limit for all of them).
+listings:
+  # false renders none of the SEC_USER_AGENT, SEC_MAX_PER_SEC, LISTINGS_* variables, which leaves the
+  # poller off. With true, secUserAgent must not be empty unless sec_company_tickers is left out of
+  # sources (the service refuses to start otherwise).
+  enabled: true
+  secUserAgent: "Dustin Dowell dowell.dustin+sec@gmail.com"
+  # At most this many SEC requests in any second across all callers (SEC's own limit is 10).
+  secMaxPerSec: "5"
+  # New York time of the daily poll; the start-up run only takes a day that is past it
+  # and not yet recorded in the LISTINGS_STATE bucket.
+  at: "21:00"
+  # nasdaqlisted, otherlisted, sec_company_tickers: each can be switched off by leaving it out
+  # (Nasdaq Trader's site terms allow personal, non-commercial use; a purge is, in this order: leave the
+  # source out here, let market-store-listings drain the stream, then one DELETE by source).
+  sources: "nasdaqlisted,otherlisted,sec_company_tickers"
+
 # v0.1.1 decodes the 22 MB Kalshi series list as it arrives; v0.1.0 held it whole
 # and was OOMKilled at 128Mi on 2026-12-02. Measured over the first six minutes of
 # v0.1.1: Go heap in use at most 15 MiB, RSS 33 MiB. The room above that is for
