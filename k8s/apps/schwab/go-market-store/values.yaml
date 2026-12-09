@@ -16,9 +16,11 @@ database:
   name: market
   user: marketstore
 
+# A market-store-prices batch (20 messages of up to 2,000 rows each) is decoded and staged at once:
+# 64Mi was OOMKilled on the first watchlist load (session 397), with 11Mi in use at rest.
 resources:
   requests:
     cpu: 10m
-    memory: 32Mi
-  limits:
     memory: 64Mi
+  limits:
+    memory: 256Mi
