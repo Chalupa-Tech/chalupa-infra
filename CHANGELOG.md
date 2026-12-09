@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (market-data phase 28)
+
+- go-market-store memory: request 64Mi, limit 256Mi (was 32Mi and 64Mi). A `market-store-prices` batch of up to 40,000 rows was OOMKilled on the first watchlist load, restarting every consumer in the pod.
+
 ### Added (market-data phase 28, free price history)
 
 - TimescaleDB migration `015_price_history.sql`: `price_daily` (hypertable on `trade_date`, one-year chunks, compressed after 180 days, segmented by `source, symbol`), `price_fetches` and `corporate_actions`, all append-only.
