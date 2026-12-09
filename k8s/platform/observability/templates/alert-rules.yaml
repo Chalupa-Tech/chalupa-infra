@@ -404,6 +404,20 @@ spec:
             summary: "go-event-feed poller {{ "{{" }} $labels.poller {{ "}}" }} has not completed a sweep in 3 intervals"
             description: "The poller's last successful sweep (one with at least one 2xx response) is more than 3 poll intervals old. The pod may be running but recording nothing: check go-event-feed logs and eventfeed_requests_total by code (401/403 = bad Finnhub key, 429 = rate limit)."
 
+        # An optional go-event-feed feature (FINRA, the listing snapshot) whose
+        # JetStream stream cannot be declared fails its own poller and is
+        # retried while the others run (go-event-feed v0.5.1). A crash loop
+        # used to say so; this gauge now does. The listing snapshot cannot be
+        # backfilled, so 10 minutes is the whole patience.
+        - alert: EventFeedFeatureDown
+          expr: eventfeed_feature_up == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-event-feed feature {{ "{{" }} $labels.feature {{ "}}" }} is unavailable"
+            description: "The feature's JetStream stream could not be declared for 10 minutes, so its poller is failing every run while the other pollers keep working. Look for 'optional feature unavailable' in the pod's logs; err_code 10047 means JetStream has no storage left to reserve (docs/runbooks/nats-jetstream-storage-expand.md)."
+
         # market-data phase 21: insider-trade lines of one filing shared an
         # id, and 3,481 versions were skipped as stale with no alert. The
         # store now counts that case apart (skipped{reason="same_received_at"})
@@ -510,6 +524,19 @@ spec:
             summary: "NATS consumer {{ "{{" }} $labels.consumer_name {{ "}}" }} is not keeping up"
             description: "For 30 minutes the durable on stream {{ "{{" }} $labels.stream_name {{ "}}" }} has either held more than 1,000 pending messages without draining, or had unacknowledged messages while its ack floor did not move (a message being redelivered for ever). Check the owning service's logs for handler errors and nats_consumer_num_pending, nats_consumer_num_ack_pending and nats_consumer_num_redelivered; for market-store-events also marketstore_event_messages_skipped_total."
 
+
+        # JetStream reserves each stream's max_bytes out of max_file_store when
+        # the stream is declared, so a new stream or bucket is refused
+        # (err_code 10047) while the disk is half empty: go-event-feed v0.5.0
+        # crash-looped on it on 2026-12-09. The limit is 4GiB, 1GiB reserved.
+        - alert: NatsJetStreamReservedHigh
+          expr: max by (pod) (nats_varz_jetstream_stats_reserved_storage) / max by (pod) (nats_varz_jetstream_config_max_storage) > 0.75
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS JetStream reservations on {{ "{{" }} $labels.pod {{ "}}" }} are over 75% of its limit"
+            description: "The streams' max_bytes add up to more than 75% of max_file_store, so the next stream or key-value bucket may be refused with err_code 10047. Grow the volumes and the limit before shipping a service that declares a stream: docs/runbooks/nats-jetstream-storage-expand.md."
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info

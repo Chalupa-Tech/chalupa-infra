@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 27, alerts for the 2026-12-09 outage)
+
+- `EventFeedFeatureDown` (`eventfeed_feature_up == 0` for 10 minutes): go-event-feed v0.5.1 keeps running when an optional feature's JetStream stream cannot be declared, so a crash loop no longer says so.
+- `NatsJetStreamReservedHigh`: JetStream's reserved storage over 75% of `max_file_store` for 15 minutes. The reservation was 100% of the old 1Gi limit when v0.5.0 crash-looped on err_code 10047; it is 25% of the 4GiB limit now.
+  Three promtool cases for it are in `scripts/ci-tests/nats-alert-rules.test.yaml`; `EventFeedFeatureDown` was checked with promtool by hand and has no CI test yet.
+
 ### Changed (market-data phase 27, listing snapshots on again)
 
 - `go-event-feed` `listings.enabled` is `true` again, now that NATS JetStream has a 4GiB limit with 3GiB unreserved (runbook `docs/runbooks/nats-jetstream-storage-expand.md`).
