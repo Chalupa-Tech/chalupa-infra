@@ -28,7 +28,8 @@
 -- path cannot update or delete even by mistake. go-schwab-feed's loader reads as `pricereader`.
 -- None of the three tables is ever updated (triggers). A purge of a source (a vendor's terms) is a
 -- DELETE by the database owner: DELETE FROM price_daily WHERE source = '...', then the same for
--- corporate_actions, and price_fetches under SET price.allow_delete = on.
+-- corporate_actions, and price_fetches under SET price.allow_delete = on. Splits with source
+-- 'inferred' are derived from Schwab's bars (the only source so far), so a Schwab purge deletes them too.
 --
 -- Size (session 397, our measurement): about 5,400 universe symbols, 12 to 27 million rows per full
 -- version, 3 to 7 GB while uncompressed and 1 to 2 GB compressed, on a 50 Gi volume with 46 G free.

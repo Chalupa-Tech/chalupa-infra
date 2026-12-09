@@ -65,6 +65,6 @@ customProperties:
   - property: alerts
     value: none
   - property: sensitivity
-    value: public market data # Schwab's data for personal, non-business use (licences brief, 2026-12-09 addendum); purge is DELETE ... WHERE source = 'schwab' by the owner, with SET price.allow_delete = on
+    value: public market data # Schwab's data for personal, non-business use (licences brief, 2026-12-09 addendum); purge is DELETE ... WHERE source = 'schwab' by the owner (corporate_actions also source = 'inferred', derived from Schwab bars), with SET price.allow_delete = on
   - property: measure
     value: { kind: hypertable, target: public.price_daily, timeColumn: trade_date }
