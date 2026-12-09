@@ -29,7 +29,7 @@ rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 groups = [g for g in rule["spec"]["groups"] if g["name"] == "nats-consumers"]
 assert len(groups) == 1, "nats-consumers group missing"
 names = [r["alert"] for r in groups[0]["rules"]]
-assert names == ["NatsConsumeFailing", "NatsConsumerNotPulling", "NatsConsumerBacklog"], names
+assert names == ["NatsConsumeFailing", "NatsConsumerNotPulling", "NatsConsumerBacklog", "NatsJetStreamReservedHigh"], names
 for r in groups[0]["rules"]:
     assert r.pop("annotations")["summary"], r["alert"]
     # promtool cannot show this: VictoriaMetrics, unlike Prometheus, counts
