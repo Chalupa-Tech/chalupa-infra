@@ -41,6 +41,7 @@ jobs:
       alertrules: ${{ steps.filter.outputs.alertrules }}
       dataregister: ${{ steps.filter.outputs.dataregister }}
       charts: ${{ steps.filter.outputs.charts }}
+      imagecheck: ${{ steps.filter.outputs.imagecheck }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -60,6 +61,10 @@ jobs:
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
               - 'scripts/ci-tests/workflow-job.py'
+              - '.github/workflows/validate-infra.yml'
+            imagecheck:
+              - '.github/workflows/image-check-reusable.yml'
+              - 'scripts/ci-tests/image-check/**'
               - '.github/workflows/validate-infra.yml'
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
@@ -104,6 +109,20 @@ jobs:
 
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh
+
+  # The reusable image check, called on a fixture: the build argument
+  # reaches the build, and the test command runs read-only with no network.
+  image-check-test:
+    name: Image Check Workflow Test
+    needs: changes
+    if: needs.changes.outputs.imagecheck == 'true'
+    uses: ./.github/workflows/image-check-reusable.yml
+    with:
+      context: scripts/ci-tests/image-check
+      platforms: linux/amd64,linux/arm64
+      build_args: |
+        CHECK_VALUE=from-the-caller
+      test_command: /check.sh
 
   chart-images-test:
     name: Chart Images Check

@@ -12,6 +12,16 @@ on:
         description: 'Path to values.yaml in chalupa-infra (e.g. k8s/apps/schwab/go-schwab-auth/values.yaml)'
         required: true
         type: string
+      build_args:
+        description: 'Docker build args for the image, newline-separated KEY=VALUE (e.g. RIG_COMMIT=<sha>)'
+        required: false
+        type: string
+        default: ''
+      context:
+        description: 'Docker build context, a path relative to the repository root'
+        required: false
+        type: string
+        default: '.'
     secrets:
       TS_OAUTH_CLIENT_ID:
         required: true
@@ -49,6 +59,8 @@ jobs:
         env:
           IMAGE_NAME: ${{ inputs.image_name }}
           VALUES_PATH: ${{ inputs.values_path }}
+          BUILD_ARGS: ${{ inputs.build_args }}
+          BUILD_CONTEXT: ${{ inputs.context }}
         run: |
           set -euo pipefail
           if [[ ! "$IMAGE_NAME" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]]; then
@@ -59,6 +71,19 @@ jobs:
             echo "::error::values_path '$VALUES_PATH' is not a .yaml path under k8s/ in chalupa-infra."
             exit 1
           fi
+          # The build-push job hands both to the build action, not to a shell;
+          # checked here so a bad value stops the run before it tags.
+          if [[ ! "$BUILD_CONTEXT" =~ ^[A-Za-z0-9._/-]+$ || "$BUILD_CONTEXT" == /* || "$BUILD_CONTEXT" =~ (^|/)\.\.(/|$) ]]; then
+            echo "::error::context '$BUILD_CONTEXT' is not a path inside the repository."
+            exit 1
+          fi
+          while IFS= read -r line; do
+            [[ -z "$line" ]] && continue
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::build_args line '$line' is not KEY=VALUE."
+              exit 1
+            fi
+          done <<< "$BUILD_ARGS"
 
       - uses: actions/checkout@v4
         with:
@@ -417,6 +442,8 @@ jobs:
     with:
       image_name: ${{ inputs.image_name }}
       version: ${{ needs.release.outputs.version }}
+      build_args: ${{ inputs.build_args }}
+      context: ${{ inputs.context }}
     secrets:
       TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
       TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}

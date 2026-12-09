@@ -143,7 +143,8 @@ ctx() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {
   "inputs": {"image_name": $(json "$1"), "values_path": $(json "$2"), "version": $(json "$3"),
-             "platforms": "linux/arm64", "build_args": "", "context": "."},
+             "platforms": "linux/arm64", "build_args": $(json "${CTX_BUILD_ARGS:-}"),
+             "context": $(json "${CTX_CONTEXT:-.}")},
   "secrets": {"TS_OAUTH_CLIENT_ID": "id", "TS_OAUTH_CLIENT_SECRET": "s", "GH_PAT": "pat",
               "GITEA_REGISTRY_USER": "u", "GITEA_REGISTRY_PASSWORD": "p"},
   "needs": {"release": {"outputs": {"version": $(json "$3"), "new_release": "true"}},
@@ -372,6 +373,29 @@ check "exit 1" rc_is 1
 check "rejected by validation" has log "::error::values_path"
 check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
 
+# 10a. The release job checks the build context and build arguments too.
+new_service release-bad-context
+CTX_CONTEXT="../other-repo" ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 1" rc_is 1
+check "rejected by validation" has log "::error::context"
+check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
+
+new_service release-bad-build-args
+CTX_BUILD_ARGS=$'RIG_COMMIT=0123\n--file=/etc/passwd' ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 1" rc_is 1
+check "rejected by validation" has log "::error::build_args"
+check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
+
+new_service release-good-build-args
+CTX_BUILD_ARGS=$'RIG_COMMIT=0123456789abcdef0123456789abcdef01234567\n' CTX_CONTEXT="services/rig" \
+  ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "context accepted" lacks log "::error::context"
+check "build_args accepted" lacks log "::error::build_args"
+check "past validation" has log "First changelog section"
+
 # 11. No run: block in either workflow expands an expression: every value
 # comes in through env.
 CASE_DIR="$WORK/static"; mkdir -p "$CASE_DIR"
@@ -420,6 +444,8 @@ expect("build-push's first step resolves and validates the version", (first.get(
 bp = rel["jobs"]["build-push"]
 expect("release calls build-push-reusable", bp.get("uses"), "Chalupa-Tech/chalupa-infra/.github/workflows/build-push-reusable.yml@main")
 expect("release builds its version", bp.get("with", {}).get("version"), "${{ needs.release.outputs.version }}")
+expect("release passes its build arguments", bp.get("with", {}).get("build_args"), "${{ inputs.build_args }}")
+expect("release passes its build context", bp.get("with", {}).get("context"), "${{ inputs.context }}")
 expect("build-push runs on a new release", bp.get("if"), "needs.release.outputs.new_release == 'true'")
 dep = rel["jobs"]["deploy"]
 expect("deploy needs", sorted(dep.get("needs", [])), ["build-push", "release"])

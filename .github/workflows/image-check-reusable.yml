@@ -1,0 +1,144 @@
+---
+name: Reusable Image Check
+
+# Builds a repository's image on a pull request, for every platform the
+# release builds, and pushes nothing; then runs a test command in the image
+# built for the runner's own platform. A Dockerfile that would fail at release
+# (a wheel or module missing for arm64, a bad base digest, a step that needs
+# the network it will not have) fails the PR instead.
+#
+# No Tailscale, no registry login, no Gitea credential: the job only builds.
+# GH_PAT, when given, reaches the build as the BuildKit secret `gh_pat`
+# (RUN --mount=type=secret,id=gh_pat), never as a build argument, so it is in
+# no image layer or build history.
+#
+# The test runs as the cluster runs the image: root filesystem read-only,
+# /tmp a tmpfs, no network, the image's own user, entrypoint cleared.
+# test_command is split on whitespace and run without a shell (an image built
+# FROM scratch has none); a command that needs a shell names a script.
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: 'Docker build context, a path relative to the repository root'
+        required: false
+        type: string
+        default: '.'
+      dockerfile:
+        description: 'Dockerfile path relative to the repository root; empty means <context>/Dockerfile'
+        required: false
+        type: string
+        default: ''
+      platforms:
+        description: 'Buildx platforms, comma-separated'
+        required: false
+        type: string
+        default: 'linux/arm64,linux/amd64'
+      build_args:
+        description: 'Docker build args, newline-separated KEY=VALUE'
+        required: false
+        type: string
+        default: ''
+      test_command:
+        description: 'Command run in the runner-platform image, split on whitespace; empty runs none'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      GH_PAT:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  image-check:
+    name: Build Image (no push) and Test It
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Inputs reach shell only through env: GitHub expands ${{ }} in a run:
+    # block into the script text before bash reads it.
+    env:
+      BUILD_CONTEXT: ${{ inputs.context }}
+      DOCKERFILE: ${{ inputs.dockerfile }}
+      PLATFORMS: ${{ inputs.platforms }}
+      BUILD_ARGS: ${{ inputs.build_args }}
+      TEST_COMMAND: ${{ inputs.test_command }}
+    steps:
+      - name: Validate inputs
+        id: inputs
+        run: |
+          set -euo pipefail
+          inside() {
+            [[ "$1" =~ ^[A-Za-z0-9._/-]+$ && "$1" != /* && ! "$1" =~ (^|/)\.\.(/|$) ]]
+          }
+          if ! inside "$BUILD_CONTEXT"; then
+            echo "::error::context '$BUILD_CONTEXT' is not a path inside the repository."
+            exit 1
+          fi
+          if [[ -n "$DOCKERFILE" ]] && ! inside "$DOCKERFILE"; then
+            echo "::error::dockerfile '$DOCKERFILE' is not a path inside the repository."
+            exit 1
+          fi
+          if [[ ! "$PLATFORMS" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
+            echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
+            exit 1
+          fi
+          while IFS= read -r line; do
+            [[ -z "$line" ]] && continue
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::build_args line '$line' is not KEY=VALUE."
+              exit 1
+            fi
+          done <<< "$BUILD_ARGS"
+          # The test runs in the image built for this runner, so the release
+          # must build that platform too.
+          NATIVE="linux/$(dpkg --print-architecture)"
+          echo "native=$NATIVE" >> "$GITHUB_OUTPUT"
+          if [[ -n "$TEST_COMMAND" && ",$PLATFORMS," != *",$NATIVE,"* ]]; then
+            echo "::error::test_command runs in the $NATIVE image, and platforms '$PLATFORMS' does not build it."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build every platform (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          push: false
+          build-args: ${{ inputs.build_args }}
+          secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
+
+      # Same inputs, one platform, from the builder's cache: the image tested
+      # is the one the step above built for this platform.
+      - name: Load the runner's platform
+        if: ${{ inputs.test_command != '' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ steps.inputs.outputs.native }}
+          load: true
+          tags: image-check:local
+          build-args: ${{ inputs.build_args }}
+          secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
+
+      - name: Run the test command in the image
+        if: ${{ inputs.test_command != '' }}
+        run: |
+          set -euo pipefail
+          read -ra CMD <<< "$TEST_COMMAND"
+          docker run --rm --entrypoint "" --network none --read-only --tmpfs /tmp:rw,exec,size=512m \
+            image-check:local "${CMD[@]}"
