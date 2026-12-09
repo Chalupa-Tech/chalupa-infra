@@ -58,6 +58,9 @@ jobs:
       BUILD_ARGS: ${{ inputs.build_args }}
       BUILD_CONTEXT: ${{ inputs.context }}
       PLATFORMS: ${{ inputs.platforms }}
+      # No build record artifact: it holds BuildKit's raw logs, readable by
+      # anyone who can read the run, where a build step could echo GH_PAT.
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
     steps:
       # Before checkout, network enrollment and registry login.
       - name: Validate inputs and resolve the version

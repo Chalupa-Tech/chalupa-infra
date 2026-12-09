@@ -79,6 +79,9 @@ jobs:
       TEST_COMMAND: ${{ inputs.test_command }}
       # Whether a GH_PAT was given (a step condition cannot read secrets).
       HAS_PAT: ${{ secrets.GH_PAT != '' }}
+      # No build record artifact: it holds BuildKit's raw logs, readable by
+      # anyone who can read the run, where a build step could echo GH_PAT.
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
     steps:
       - name: Validate inputs
         id: inputs
