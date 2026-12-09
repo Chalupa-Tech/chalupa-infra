@@ -516,8 +516,13 @@ for tbl in price_fetches price_daily corporate_actions; do
   if out="$(sql "SET ROLE marketstore; SET price.allow_delete = on; DELETE FROM $tbl" 2>&1)"; then fail "marketstore deleted from $tbl"; fi
   grep -q "are not deleted" <<<"$out" || fail "marketstore delete from $tbl: wrong failure: $out"
 done
+# The owner check reads the catalog, not a pg_class the caller makes in its temporary schema.
+if out="$(sql "SET ROLE marketstore; CREATE TEMP TABLE pg_class (oid oid, relowner oid); INSERT INTO pg_class SELECT oid, (SELECT oid FROM pg_roles WHERE rolname = 'marketstore') FROM pg_catalog.pg_class WHERE relname = 'corporate_actions'; SET search_path = pg_temp, public; SET price.allow_delete = on; DELETE FROM public.corporate_actions" 2>&1)"; then fail "a temporary pg_class authorised a delete"; fi
+grep -q "are not deleted" <<<"$out" || fail "temporary pg_class delete: wrong failure: $out"
 # raw_daily: one fetch for the day, unadjusted rows of any symbol within its dates.
 R=00000000-0000-0000-0000-0000000000aa
+refused "INSERT INTO price_fetches (fetch_id, source, symbol, kind, first_date, last_date, status, started_at) VALUES ('00000000-0000-0000-0000-0000000000ab', 'schwab', NULL, 'raw_daily', $d5, NULL, 'loading', $started)" \
+  "a raw_daily fetch without a last date" "price_fetches_raw_daily_dates"
 pw "INSERT INTO price_fetches (fetch_id, source, symbol, kind, first_date, last_date, status, started_at) VALUES ('$R', 'schwab', NULL, 'raw_daily', $d5, $d5, 'loading', $started)"
 refused "$(row "$R" "$d5" 14)" "an adjusted row in a raw_daily fetch" "takes unadjusted rows"
 pw "INSERT INTO price_daily (source, symbol, trade_date, close, adjustment, fetch_id, received_at, assumed_known_at, row_hash) VALUES ('schwab', 'TST', $d5, 28, 'none', '$R', now(), now(), decode(repeat('00', 32), 'hex')), ('schwab', 'OTH', $d5, 5, 'none', '$R', now(), now(), decode(repeat('00', 32), 'hex'))"

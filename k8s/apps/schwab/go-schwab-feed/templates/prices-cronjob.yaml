@@ -2,6 +2,9 @@
 {{- /* `feed prices` exists from go-schwab-feed v0.14.0, and go-market-store's
 market-store-prices consumer from v0.15.0; an older feed image exits on the
 unknown argument. Starting the job on an older feed tag fails the render. */}}
+{{- if not (kindIs "bool" .Values.prices.suspend) }}
+{{- fail (printf "prices.suspend must be true or false, not %q: a string is always truthy in a template" (toString .Values.prices.suspend)) }}
+{{- end }}
 {{- if and (not .Values.prices.suspend) (semverCompare "<0.14.0-0" .Values.image.tag) }}
 {{- fail (printf "prices.suspend is false but image.tag %s has no `feed prices` (needs v0.14.0 or later, and go-market-store v0.15.0 or later deployed to drain PRICES)" .Values.image.tag) }}
 {{- end }}

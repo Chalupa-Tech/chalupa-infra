@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS public.price_fetches (
   CONSTRAINT price_fetches_completed_at CHECK ((status = 'complete') = (completed_at IS NOT NULL)),
   CONSTRAINT price_fetches_append_base CHECK ((kind = 'append') = (base_fetch_id IS NOT NULL)),
   CONSTRAINT price_fetches_raw_daily_symbol CHECK ((kind = 'raw_daily') = (symbol IS NULL)),
-  CONSTRAINT price_fetches_raw_daily_dates CHECK (kind <> 'raw_daily' OR (first_date IS NOT NULL AND first_date = last_date)),
+  CONSTRAINT price_fetches_raw_daily_dates CHECK (kind <> 'raw_daily' OR (first_date IS NOT NULL AND last_date IS NOT NULL AND first_date = last_date)),
   CONSTRAINT price_fetches_complete_declared CHECK (status <> 'complete' OR row_count IS NOT NULL),
   CONSTRAINT price_fetches_date_order CHECK (first_date IS NULL OR last_date IS NULL OR first_date <= last_date)
 );
@@ -298,7 +298,7 @@ BEGIN
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   IF first_row.kind = 'raw_daily' THEN
-    IF NEW.adjustment <> 'none' OR NEW.trade_date NOT BETWEEN first_row.first_date AND first_row.last_date THEN
+    IF NEW.adjustment <> 'none' OR (NEW.trade_date BETWEEN first_row.first_date AND first_row.last_date) IS NOT TRUE THEN
       RAISE EXCEPTION 'raw_daily fetch % takes unadjusted rows from % to %, not a % row of %', NEW.fetch_id,
         first_row.first_date, first_row.last_date, NEW.adjustment, NEW.trade_date
         USING ERRCODE = 'integrity_constraint_violation';
@@ -320,11 +320,17 @@ CREATE TRIGGER price_daily_guard
 -- would leave a complete fetch serving fewer rows than it counted. marketstore holds DELETE on every
 -- table through pg_write_all_data, so the setting alone is not enough: only the tables' owner (the
 -- migration role) or a superuser may delete, and only with SET price.allow_delete = on.
+-- The search path is pinned: the caller's temporary schema comes first by default, and a table of its
+-- own named pg_class would otherwise answer the ownership question. A check that cannot be answered
+-- (no owner found) refuses.
 CREATE OR REPLACE FUNCTION public.price_no_delete() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
 BEGIN
-  IF NOT pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid = TG_RELID), 'MEMBER')
-     OR coalesce(current_setting('price.allow_delete', true), '') <> 'on' THEN
+  IF pg_catalog.pg_has_role(current_user,
+       (SELECT c.relowner FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID), 'MEMBER') IS NOT TRUE
+     OR coalesce(pg_catalog.current_setting('price.allow_delete', true), '') <> 'on' THEN
     RAISE EXCEPTION '% rows are not deleted, but by its owner with SET price.allow_delete = on (a purge by hand)', TG_TABLE_NAME
       USING ERRCODE = 'insufficient_privilege';
   END IF;
