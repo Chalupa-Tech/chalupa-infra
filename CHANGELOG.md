@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (market-data phase 27, listing snapshots on again)
+
+- `go-event-feed` `listings.enabled` is `true` again, now that NATS JetStream has a 4GiB limit with 3GiB unreserved (runbook `docs/runbooks/nats-jetstream-storage-expand.md`).
+  The service declares the `LISTINGS` stream and `LISTINGS_STATE` bucket at start; the first snapshot is taken at start when 21:00 New York has passed and no day record exists.
+
 ### Changed (market-data phase 27, NATS JetStream storage)
 
 - NATS JetStream volumes grow from 1Gi to 5Gi and `maxSize` from 1Gi to 4Gi.

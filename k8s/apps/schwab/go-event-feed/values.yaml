@@ -34,10 +34,7 @@ listings:
   # false renders none of the SEC_USER_AGENT, SEC_MAX_PER_SEC, LISTINGS_* variables, which leaves the
   # poller off. With true, secUserAgent must not be empty unless sec_company_tickers is left out of
   # sources (the service refuses to start otherwise).
-  # Off until NATS JetStream has room for the LISTINGS stream and its LISTINGS_STATE bucket: the
-  # 1Gi volumes are fully reserved by the other streams, so v0.5.0 exits at start with "insufficient
-  # storage resources available" while this is true.
-  enabled: false
+  enabled: true
   secUserAgent: "Dustin Dowell dowell.dustin+sec@gmail.com"
   # At most this many SEC requests in any second across all callers (SEC's own limit is 10).
   secMaxPerSec: "5"
