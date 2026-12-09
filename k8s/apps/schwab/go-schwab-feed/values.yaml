@@ -36,7 +36,7 @@ feed:
   # must match the catalog's symbols list, enforced by
   # .github/workflows/paper-trader-symbol-coverage-lint.yml.
   # Paper-trader books[].symbols must be a subset of this list.
-  watchlist: "AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
+  watchlist: "AIED,AIEQ,AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,MTUM,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
 
 resources:
   requests:
