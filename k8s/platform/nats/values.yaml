@@ -11,13 +11,13 @@ nats:
         dir: /data
         pvc:
           enabled: true
-          size: 1Gi
+          size: 5Gi
           # Must match the live StatefulSet: volumeClaimTemplates is immutable,
           # and a different class here (longhorn-single, 2026-04 to 2026-11)
           # makes every ArgoCD diff fail, so the app never syncs. Changing the
           # class means recreating the StatefulSet with --cascade=orphan.
           storageClassName: longhorn
-        maxSize: 1Gi
+        maxSize: 4Gi
 
   container:
     resources:

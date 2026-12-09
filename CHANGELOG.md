@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (market-data phase 27, NATS JetStream storage)
+
+- NATS JetStream volumes grow from 1Gi to 5Gi and `maxSize` from 1Gi to 4Gi.
+  The four streams' `max_bytes` (SCHWAB_MARKET 512MiB, FINRA 256MiB, EVENTS 128MiB, LISTINGS 128MiB) add up to 1GiB, so JetStream had nothing left to reserve and go-event-feed v0.5.0 could not declare `LISTINGS_STATE`.
+  `volumeClaimTemplates` is immutable: follow `docs/runbooks/nats-jetstream-storage-expand.md` (patch the three PVCs, merge this, then delete the StatefulSet with `--cascade=orphan`).
+
 ### Fixed (market-data phase 27, go-event-feed v0.5.0 crash loop)
 
 - `go-event-feed` `listings.enabled` is `false` again: v0.5.0 declares the `LISTINGS` stream and the `LISTINGS_STATE` bucket at start, JetStream's 1Gi volumes are already fully reserved (SCHWAB_MARKET 512MiB, FINRA 256MiB, EVENTS 128MiB, LISTINGS 128MiB), the bucket was refused with `insufficient storage resources available`, and the pod exited, which stopped the Finnhub, Kalshi and FINRA pollers.
