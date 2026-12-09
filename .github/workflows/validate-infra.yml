@@ -65,6 +65,8 @@ jobs:
             imagecheck:
               - '.github/workflows/image-check-reusable.yml'
               - 'scripts/ci-tests/image-check/**'
+              - 'scripts/ci-tests/image-check-inputs-test.sh'
+              - 'scripts/ci-tests/workflow-job.py'
               - '.github/workflows/validate-infra.yml'
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
@@ -109,6 +111,20 @@ jobs:
 
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh
+
+  image-check-inputs-test:
+    name: Image Check Inputs Test
+    needs: changes
+    if: needs.changes.outputs.imagecheck == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test the input handling of image-check-reusable.yml
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/image-check-inputs-test.sh
 
   # The reusable image check, called on a fixture: the build argument
   # reaches the build, and the test command runs read-only with no network.

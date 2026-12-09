@@ -85,13 +85,32 @@ jobs:
             echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
             exit 1
           fi
+          # One line per KEY=VALUE. BuildKit's platform arguments and the PAT
+          # build-push-reusable.yml sets are not the caller's, and a key given
+          # twice would let the last one win unseen.
+          SEEN=" "
           while IFS= read -r line; do
             [[ -z "$line" ]] && continue
-            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+            if [[ ! "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]]; then
               echo "::error::build_args line '$line' is not KEY=VALUE."
               exit 1
             fi
+            KEY="${BASH_REMATCH[1]}"
+            if [[ "$KEY" =~ ^(TARGET|BUILD)(PLATFORM|OS|ARCH|VARIANT)$ || "$KEY" == GITHUB_PAT ]]; then
+              echo "::error::build_args may not set $KEY: the build sets it."
+              exit 1
+            fi
+            if [[ "$SEEN" == *" $KEY "* ]]; then
+              echo "::error::build_args sets $KEY twice."
+              exit 1
+            fi
+            SEEN+="$KEY "
           done <<< "$BUILD_ARGS"
+          # One line, split on whitespace: a second line would never run.
+          if [[ "${TEST_COMMAND%$'\n'}" == *$'\n'* ]]; then
+            echo "::error::test_command is more than one line; give one command (a script in the image for more)."
+            exit 1
+          fi
           # The test runs in the image built for this runner, so the release
           # must build that platform too.
           NATIVE="linux/$(dpkg --print-architecture)"
@@ -104,6 +123,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      # The paths checked above as text, checked again on disk: the context
+      # and the Dockerfile exist and resolve inside the checkout (a symlink
+      # could point anywhere on the runner).
+      - name: Resolve the context and Dockerfile
+        run: |
+          set -euo pipefail
+          ROOT="$(realpath "$GITHUB_WORKSPACE")"
+          FILE="${DOCKERFILE:-$BUILD_CONTEXT/Dockerfile}"
+          for path in "$BUILD_CONTEXT" "$FILE"; do
+            [[ -e "$path" ]] || { echo "::error::'$path' does not exist in the repository."; exit 1; }
+            real="$(realpath -- "$path")"
+            if [[ "$real" != "$ROOT" && "$real" != "$ROOT"/* ]]; then
+              echo "::error::'$path' resolves outside the repository ($real)."
+              exit 1
+            fi
+          done
+          [[ -d "$BUILD_CONTEXT" ]] || { echo "::error::context '$BUILD_CONTEXT' is not a directory."; exit 1; }
+          [[ -f "$FILE" ]] || { echo "::error::'$FILE' is not a file."; exit 1; }
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3

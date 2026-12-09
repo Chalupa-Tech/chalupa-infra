@@ -199,6 +199,9 @@ new_service() {
   git config user.name test
   git remote add origin "$CASE_DIR/origin.git"
   printf '# Changelog\n\n## [0.13.0] - 2026-05-18\n- old\n' > CHANGELOG.md
+  mkdir -p services/rig
+  printf 'FROM scratch\n' > Dockerfile
+  printf 'FROM scratch\n' > services/rig/Dockerfile
   git add -A; git commit -qm "release: v0.13.0"; git tag -a v0.13.0 -m v0.13.0
   printf '# Changelog\n\n## [0.14.0] - 2026-12-06\n- new\n\n## [0.13.0] - 2026-05-18\n- old\n' > CHANGELOG.md
   git add -A; git commit -qm "release: v0.14.0 (#5)"
@@ -386,6 +389,30 @@ CTX_BUILD_ARGS=$'RIG_COMMIT=0123\n--file=/etc/passwd' ctx go-notify "$VALUES" ""
 run_job "$WF" release
 check "exit 1" rc_is 1
 check "rejected by validation" has log "::error::build_args"
+check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
+
+for args in $'TARGETARCH=amd64' $'BUILDPLATFORM=linux/amd64' $'GITHUB_PAT=x' $'A=1\nA=2'; do
+  new_service "release-refused-build-args-$(printf '%s' "$args" | tr -c 'A-Za-z0-9' '-')"
+  CTX_BUILD_ARGS="$args" ctx go-notify "$VALUES" ""
+  run_job "$WF" release
+  check "exit 1" rc_is 1
+  check "rejected by validation" has log "::error::build_args"
+done
+
+new_service release-missing-context
+CTX_CONTEXT="services/nothing-here" ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 1" rc_is 1
+check "refused before the tag" has log "::error::'services/nothing-here' does not exist"
+check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
+
+new_service release-context-outside
+mkdir -p "$CASE_DIR/elsewhere" && printf 'FROM scratch\n' > "$CASE_DIR/elsewhere/Dockerfile"
+ln -s "$CASE_DIR/elsewhere" linked
+CTX_CONTEXT="linked" ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 1" rc_is 1
+check "refused before the tag" has log "resolves outside the repository"
 check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
 
 new_service release-good-build-args

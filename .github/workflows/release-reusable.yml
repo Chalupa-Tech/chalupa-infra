@@ -77,12 +77,26 @@ jobs:
             echo "::error::context '$BUILD_CONTEXT' is not a path inside the repository."
             exit 1
           fi
+          # One line per KEY=VALUE. BuildKit's platform arguments and the PAT
+          # build-push-reusable.yml sets are not the caller's, and a key given
+          # twice would let the last one win unseen.
+          SEEN=" "
           while IFS= read -r line; do
             [[ -z "$line" ]] && continue
-            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+            if [[ ! "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]]; then
               echo "::error::build_args line '$line' is not KEY=VALUE."
               exit 1
             fi
+            KEY="${BASH_REMATCH[1]}"
+            if [[ "$KEY" =~ ^(TARGET|BUILD)(PLATFORM|OS|ARCH|VARIANT)$ || "$KEY" == GITHUB_PAT ]]; then
+              echo "::error::build_args may not set $KEY: the build sets it."
+              exit 1
+            fi
+            if [[ "$SEEN" == *" $KEY "* ]]; then
+              echo "::error::build_args sets $KEY twice."
+              exit 1
+            fi
+            SEEN+="$KEY "
           done <<< "$BUILD_ARGS"
 
       - uses: actions/checkout@v4
@@ -93,6 +107,24 @@ jobs:
           # It does not bypass the org "Protect Main" ruleset: nothing in
           # this workflow pushes to main.
           token: ${{ secrets.GH_PAT }}
+
+      # Before anything is tagged: the image this release builds has a
+      # context and a Dockerfile, inside the repository. A typo found only by
+      # the build-push job would leave a tag and a release with no image.
+      - name: Check the build context
+        env:
+          BUILD_CONTEXT: ${{ inputs.context }}
+        run: |
+          set -euo pipefail
+          ROOT="$(realpath "$PWD")"
+          for path in "$BUILD_CONTEXT" "$BUILD_CONTEXT/Dockerfile"; do
+            [[ -e "$path" ]] || { echo "::error::'$path' does not exist in the repository."; exit 1; }
+            real="$(realpath -- "$path")"
+            if [[ "$real" != "$ROOT" && "$real" != "$ROOT"/* ]]; then
+              echo "::error::'$path' resolves outside the repository ($real)."
+              exit 1
+            fi
+          done
 
       - name: Auto-promote and detect version
         id: detect_version
