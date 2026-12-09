@@ -1,0 +1,7 @@
+---
+apiVersion: v2
+name: ranking-rig
+description: The ranking rig (py-ranking-rig) as Jobs and CronJobs, with its storage on one volume
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

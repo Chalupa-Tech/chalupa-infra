@@ -1,0 +1,18 @@
+---
+# The template every on-demand rig Job is built from (`rig_job.py`, decision
+# D9d): suspended, never scheduled. The wrapper copies its jobTemplate with
+# `kubectl create job --from=cronjob/rig-task` and sets the container's
+# command and arguments.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rig-task
+  labels:
+    {{- include "ranking-rig.labels" . | nindent 4 }}
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      {{- include "ranking-rig.jobSpec" . | nindent 6 }}
