@@ -26,16 +26,19 @@ template:
     enableServiceLinks: false
     nodeSelector:
       {{- toYaml .Values.nodeSelector | nindent 6 }}
-    # Rig pods that run at once share a node: the ReadWriteOnce volume
-    # attaches to one node, and a pod elsewhere would wait on the attach.
-    # The first pod matches its own term, so it may land on any node.
+    # Rig pods prefer the node other rig pods are on: the ReadWriteOnce volume
+    # attaches to one node, and a pod elsewhere waits on the attach until the
+    # other pod ends. Preferred, not required: a finished pod kept on a
+    # cordoned node must not stop the next Job from scheduling anywhere.
     affinity:
       podAffinity:
-        requiredDuringSchedulingIgnoredDuringExecution:
-          - labelSelector:
-              matchLabels:
-                app.kubernetes.io/part-of: ranking-rig
-            topologyKey: kubernetes.io/hostname
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/part-of: ranking-rig
+              topologyKey: kubernetes.io/hostname
     securityContext:
       runAsNonRoot: true
       runAsUser: 10001
