@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-market-store
-  tag: v0.16.0
+  tag: v0.16.1
 
 metrics:
   port: 9090
