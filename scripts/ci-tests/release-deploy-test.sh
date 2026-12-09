@@ -456,6 +456,29 @@ run_job "$WF" release
 check "a lowercase dockerfile passes the check" lacks log "is not a regular file"
 check "past the build-context check" has log "First changelog section"
 
+# A dangling uppercase link is Buildx's choice: refused, not passed over for the lowercase file.
+# (Two names differing only in case need a case-sensitive filesystem: CI's
+# Linux runner; skipped on a case-insensitive disk.)
+new_service release-dangling-uppercase-link
+mv Dockerfile dockerfile
+if [[ -e Dockerfile ]]; then
+  echo "skip [release-dangling-uppercase-link]: case-insensitive filesystem"
+else
+  ln -s gone.Dockerfile Dockerfile
+  CTX_CONTEXT="." ctx go-notify "$VALUES" ""
+  run_job "$WF" release
+  check "exit 1" rc_is 1
+  check "refused: a dangling link" has log "is a dangling link"
+  check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
+fi
+
+new_service release-dangling-link
+rm Dockerfile; ln -s gone.Dockerfile Dockerfile
+CTX_CONTEXT="." ctx go-notify "$VALUES" ""
+run_job "$WF" release
+check "exit 1" rc_is 1
+check "refused: a dangling link" has log "is a dangling link"
+
 new_service release-lowercase-dockerfile-symlink
 rm Dockerfile; printf 'FROM scratch\n' > "$CASE_DIR/real"; ln -s "$CASE_DIR/real" dockerfile
 CTX_CONTEXT="." ctx go-notify "$VALUES" ""

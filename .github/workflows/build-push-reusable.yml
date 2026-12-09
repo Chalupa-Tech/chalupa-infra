@@ -79,8 +79,9 @@ jobs:
             echo "::error::context '$BUILD_CONTEXT' is not a path inside the repository."
             exit 1
           fi
-          # Buildx platforms: os/arch[/variant], comma-separated, nothing else.
-          if [[ ! "$PLATFORMS" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
+          # Buildx platforms: os/arch[/variant], comma-separated, nothing else
+          # (spaces around the commas allowed: the build action trims them).
+          if [[ ! "${PLATFORMS//[[:blank:]]/}" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
             echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
             exit 1
           fi
@@ -161,9 +162,11 @@ jobs:
           FILE="${DOCKERFILE:-}"
           if [[ -z "$FILE" ]]; then
             FILE="$BUILD_CONTEXT/Dockerfile"
-            [[ -e "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
+            # A link named Dockerfile is Buildx's choice even when it dangles.
+            [[ -e "$FILE" || -L "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
           fi
           for path in "$BUILD_CONTEXT" "$FILE"; do
+            [[ ! -L "$path" || -e "$path" ]] || { echo "::error::'$path' is a dangling link."; exit 1; }
             [[ -e "$path" ]] || { echo "::error::'$path' does not exist in the repository."; exit 1; }
             real="$(realpath -- "$path")"
             if [[ "$real" != "$ROOT" && "$real" != "$ROOT"/* ]]; then

@@ -142,9 +142,11 @@ jobs:
           FILE="${DOCKERFILE:-}"
           if [[ -z "$FILE" ]]; then
             FILE="$BUILD_CONTEXT/Dockerfile"
-            [[ -e "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
+            # A link named Dockerfile is Buildx's choice even when it dangles.
+            [[ -e "$FILE" || -L "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
           fi
           for path in "$BUILD_CONTEXT" "$FILE"; do
+            [[ ! -L "$path" || -e "$path" ]] || { echo "::error::'$path' is a dangling link."; exit 1; }
             [[ -e "$path" ]] || { echo "::error::'$path' does not exist in the repository."; exit 1; }
             real="$(realpath -- "$path")"
             if [[ "$real" != "$ROOT" && "$real" != "$ROOT"/* ]]; then

@@ -82,6 +82,8 @@ refused dockerfile-dotdot "::error::dockerfile" app "../Dockerfile" "linux/amd64
 refused context-symlink-outside "resolves outside the repository" outside "" "linux/amd64" "" ""
 refused dockerfile-symlink-outside "resolves outside the repository" . outside/Dockerfile "linux/amd64" "" ""
 refused no-dockerfile "does not exist in the repository" . "" "linux/amd64" "" ""
+case_ platforms-spaced app "" "linux/amd64, linux/arm64" "" "python run_tests.py"
+check "spaces after the commas pass" rc_is 0
 refused platforms-bad "is not a comma-separated list of os/arch" app "" "linux/amd64;rm" "" ""
 refused args-not-kv "is not KEY=VALUE" app "" "linux/amd64" "--file=/etc/passwd" ""
 refused args-targetarch "may not set TARGETARCH" app "" "linux/amd64" "TARGETARCH=arm64" ""
@@ -210,6 +212,7 @@ cases = {
     "in a gzipped layer": (tar_of({"blobs/sha256/a": gzip.compress(tar_of({"etc/x": b"k=" + SECRET.encode()}))}), 1),
     "in the config": (tar_of({"blobs/sha256/c": json.dumps({"history": [{"created_by": "RUN echo " + SECRET}]}).encode()}), 1),
     "a zstd layer": (tar_of({"blobs/sha256/z": b"\x28\xb5\x2f\xfd" + bytes(64)}), 1),
+    "a zstd file in a layer": (tar_of({"blobs/sha256/a": gzip.compress(tar_of({"usr/x.zst": b"\x28\xb5\x2f\xfd" + bytes(64)}))}), 0),
 }
 bad = 0
 for name, (blob, want) in cases.items():

@@ -96,8 +96,9 @@ jobs:
             echo "::error::dockerfile '$DOCKERFILE' is not a path inside the repository."
             exit 1
           fi
-          # Buildx platforms: os/arch[/variant], comma-separated, nothing else.
-          if [[ ! "$PLATFORMS" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
+          # Buildx platforms: os/arch[/variant], comma-separated, nothing else
+          # (spaces around the commas allowed: the build action trims them).
+          if [[ ! "${PLATFORMS//[[:blank:]]/}" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
             echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
             exit 1
           fi
@@ -142,7 +143,7 @@ jobs:
           # must build that platform too.
           NATIVE="linux/$(dpkg --print-architecture)"
           echo "native=$NATIVE" >> "$GITHUB_OUTPUT"
-          if [[ -n "$TEST_COMMAND" && ",$PLATFORMS," != *",$NATIVE,"* ]]; then
+          if [[ -n "$TEST_COMMAND" && ",${PLATFORMS//[[:blank:]]/}," != *",$NATIVE,"* ]]; then
             echo "::error::test_command runs in the $NATIVE image, and platforms '$PLATFORMS' does not build it."
             exit 1
           fi
@@ -166,9 +167,11 @@ jobs:
           FILE="${DOCKERFILE:-}"
           if [[ -z "$FILE" ]]; then
             FILE="$BUILD_CONTEXT/Dockerfile"
-            [[ -e "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
+            # A link named Dockerfile is Buildx's choice even when it dangles.
+            [[ -e "$FILE" || -L "$FILE" || ! -e "$BUILD_CONTEXT/dockerfile" ]] || FILE="$BUILD_CONTEXT/dockerfile"
           fi
           for path in "$BUILD_CONTEXT" "$FILE"; do
+            [[ ! -L "$path" || -e "$path" ]] || { echo "::error::'$path' is a dangling link."; exit 1; }
             [[ -e "$path" ]] || { echo "::error::'$path' does not exist in the repository."; exit 1; }
             real="$(realpath -- "$path")"
             if [[ "$real" != "$ROOT" && "$real" != "$ROOT"/* ]]; then
@@ -238,7 +241,10 @@ jobs:
                       sys.exit(f"::error::{name}: a gzip blob the check cannot read")
                   scan(name + " (gunzipped)", data, depth + 1)
                   return
-              if data[:4] == b"\x28\xb5\x2f\xfd":
+              # A blob of the saved image (depth 1) is a layer: one in zstd
+              # cannot be read here. A zstd file inside a layer is the image's
+              # own content and is matched as it is.
+              if data[:4] == b"\x28\xb5\x2f\xfd" and depth == 1:
                   sys.exit(f"::error::{name}: a zstd layer the check cannot read")
               if len(data) >= 512 and data[257:262] == b"ustar" and depth < 4:
                   with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
