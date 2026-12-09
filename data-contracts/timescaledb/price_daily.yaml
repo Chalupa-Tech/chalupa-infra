@@ -48,6 +48,7 @@ customProperties:
   - property: readers
     value:
       - price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison
+      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id
   - property: clock
     value: { event: "trade_date", receipt: "received_at; visibility is the fetch's completed_at (price_fetches)" }
   - property: policy

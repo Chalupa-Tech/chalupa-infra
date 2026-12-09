@@ -1,13 +1,43 @@
 # ranking-rig
 
-The chart for the ranking rig (`Chalupa-Tech/py-ranking-rig`): its namespace's service account, volume, the suspended `rig-task` CronJob that `rig_job.py` copies into Jobs, the monthly CronJob (suspended until it has arguments) and a NetworkPolicy denying all ingress and egress.
-How the Jobs are run, and what each one does, is in the rig's README.
+The chart for the ranking rig (`Chalupa-Tech/py-ranking-rig`): its namespace's service account, volume, the suspended `rig-task` CronJob that `rig_job.py` copies into Jobs, the monthly CronJob (suspended until it has arguments), and a NetworkPolicy allowing no ingress and egress only to the market database and DNS.
+
+## The database credential (news-signals phase 2s)
+
+Rig pods read the market database as `rig_reader` (migration 016 in the timescaledb chart: SELECT on the price and listing tables only), from `PGHOST` and the rest in the Job template and `PGPASSWORD` from the Secret `rig-reader-db`.
+That Secret comes from the SecretStore `openbao-rig`, which logs in to OpenBao as this namespace's `ranking-rig` service account through the Kubernetes auth role `ranking-rig-role`, whose policy `ranking-rig-reader-policy` reads one path, `secret/data/schwab-ddowell/timescaledb/rig_reader`; the timescaledb chart gives CloudNativePG the same value for the managed role.
+The policy and role are in `ansible/roles/openbao_setup/tasks/platform_setup.yml`.
+The password is seeded once, by hand, before the timescaledb chart first syncs the role (a managed role whose Secret is missing stalls CloudNativePG's role reconcile). The password is generated and checked first (48 hex characters, no newline), and `-cas=0` writes only if the path holds nothing, so a rerun cannot replace a password the database already uses:
+
+```
+bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/rig_reader password=-'
+```
+
+`PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
+
+Rotating the password: the database and the rig read it through two ExternalSecrets that refresh hourly, each on its own clock, and a Job takes its copy when it starts. So, with no database-backed rig Job submitted meanwhile:
+
+1. Write the new value as the seed does, without `-cas=0`, and note its sha256 (`printf %s "$pw" | shasum -a 256`).
+2. Force both copies to refresh: `kubectl -n schwab-ddowell annotate externalsecret timescaledb-rig-reader-secret force-sync=$(date +%s) --overwrite` and `kubectl -n ranking-rig annotate externalsecret rig-reader-db force-sync=$(date +%s) --overwrite`.
+3. Wait until both Secrets hold it: `kubectl -n schwab-ddowell get secret timescaledb-rig-reader-secret -o jsonpath='{.data.password}' | base64 -d | shasum -a 256` and the same for `-n ranking-rig secret/rig-reader-db` both print the sha256 of step 1.
+4. Check that PostgreSQL accepts the new password and refuses the old one (a `psql` login as `rig_reader` with each, through the port-forward), then submit again.
+
+Taking the access away is not a revert: CloudNativePG stops managing a role whose declaration is removed and leaves it as it was, the migration's grants stay (and keep `DROP ROLE` from succeeding), and the OpenBao policy and role are Ansible's. In this order, checking each step before the next:
+
+1. In the timescaledb chart, keep the managed role with `ensure: present`, `login: false` and `disablePassword: true`, and no `passwordSecret`; sync, then check a fresh login as `rig_reader` is refused.
+2. As the database owner, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'rig_reader';`, and check no session of it remains.
+3. A new migration (numbered after 016, so a fresh or restored database that replays 016 ends with no grants either) revoking the grants and the role's settings: `REVOKE ALL ON public.price_daily, public.price_fetches, public.price_fetches_complete, public.corporate_actions, public.listing_snapshots, public.listing_snapshot_complete_runs FROM rig_reader; ALTER ROLE rig_reader RESET ALL;`.
+4. The credentials, once steps 1 and 2 are checked (they need not wait for the role to be dropped): remove the ExternalSecrets and the SecretStore from both charts (their Secrets go with them: `creationPolicy: Owner`), remove the policy and role tasks from `platform_setup.yml` and delete them in OpenBao by hand (`bao delete auth/kubernetes/role/ranking-rig-role`, `bao policy delete ranking-rig-reader-policy`; Ansible never deletes), and `bao kv metadata delete secret/schwab-ddowell/timescaledb/rig_reader`. Tokens the role already issued live out their one-hour TTL: wait it out before calling the access gone. A Job that copied the password into its environment holds a password the database no longer accepts (step 1).
+5. To drop the role as well: as the database owner, in the `market` database (the only one it was granted in), `REASSIGN OWNED BY rig_reader TO postgres; DROP OWNED BY rig_reader;` (it may have created large objects, which would block the drop), then set `ensure: absent`, sync, and check `SELECT 1 FROM pg_roles WHERE rolname = 'rig_reader'` returns nothing.
 
 ## Known limits
+
+- `rig_reader` holds what every login role in the database holds by default (PUBLIC): it can read TimescaleDB's job views (`timescaledb_information.job_errors` lists failed background jobs' error text), in a transaction it sets read-write create large objects, and execute TimescaleDB's SECURITY DEFINER routines that PUBLIC may execute, among them one that writes continuous-aggregate watermarks (where the candle views switch from materialized to live rows); its default read-only transaction is not a privilege. Every other login role (notify, pricereader, grafana, the services) has the same. It reads no account, order or position table (the migrations DB test checks the six relations it can SELECT). Revoking PUBLIC defaults is a change for every role, not this chart's.
+- The rig's SecretStore reaches OpenBao by its in-cluster HTTP service and the rig connects with `sslmode=require` (encrypted, server not verified), as every other SecretStore and database client in the cluster does; verifying both is a platform change.
 
 Carried from the 2rb reviews (stopped at round 6 by the operator), for a later phase:
 
 - The rig pods' affinity prefers the node of other rig pods, finished ones included, rather than the node the volume is attached to; a Job placed elsewhere waits for the attach within its deadline.
 - `image-check-reusable.yml`'s secret scan reads gzip layers and refuses plain zstd ones, but does not walk the OCI index by media type, so a zstd layer that opens with a skippable frame would be left unread.
-- The NetworkPolicy is not enforced: the K3s servers run with `disable-network-policy` (`ansible/roles/k3s_config/templates/config.yaml.j2`, since #168), and in the 2rb live check a rig pod resolved DNS and connected out. The rig holds no service account token, no secret and no licensed data; enforcing policies is a cluster-wide change for its own prompt, before phase 2s opens the database.
+- The NetworkPolicy is not enforced: the K3s servers run with `disable-network-policy` (`ansible/roles/k3s_config/templates/config.yaml.j2`, since #168), and in the 2rb live check a rig pod resolved DNS and connected out. Phase 2s gave the rig its first credential (`rig_reader`, read-only, free price and listing data) before enforcement, by the operator's choice (2026-12-09); the egress rule is written for when policies are enforced, a cluster-wide change for its own prompt, needed before licensed data reaches the cluster.
 - The volume is not backed up: the counted ledger's copy is in the rig's Git repository, and the cache is rebuilt from free sources.

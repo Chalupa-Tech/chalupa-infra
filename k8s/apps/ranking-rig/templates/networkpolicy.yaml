@@ -1,13 +1,39 @@
 ---
-# No traffic in or out of any pod in the namespace: the rig reads only its
-# volume (synthetic and file backends), and the database backend (news-signals
-# phase 2s) opens its one egress rule when it arrives. DNS is closed too.
+# What a rig pod may reach: the market database's pods on 5432, and the
+# cluster DNS to find them by name. No ingress. Nothing else out.
+# NOT ENFORCED today: the K3s servers run with disable-network-policy and no
+# other engine runs (2rb's connect test; operator decision 2026-12-09, phase
+# 2s: the rig gets its credential before enforcement, which is its own
+# platform change). The rule is written for when it is enforced.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: ranking-rig-deny-all
+  name: ranking-rig-egress
   labels:
     {{- include "ranking-rig.labels" . | nindent 4 }}
 spec:
   podSelector: {}
   policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.database.namespace | quote }}
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ .Values.database.cluster | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.database.port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

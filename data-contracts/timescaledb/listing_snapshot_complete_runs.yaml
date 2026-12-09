@@ -30,7 +30,8 @@ customProperties:
   - property: transport
     value: direct # SQL view, no transport
   - property: readers
-    value: none
+    value:
+      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016)
   - property: clock
     value: { event: "snapshot_date, inherited", receipt: "completed_at, inherited" }
   - property: policy

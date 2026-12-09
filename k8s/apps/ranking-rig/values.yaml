@@ -25,6 +25,27 @@ storage:
   storageClassName: longhorn
   mountPath: /rig
 
+# The market database, read as rig_reader (chalupa-infra migration 016: SELECT
+# on the price and listing tables only). The password comes from OpenBao
+# through the rig's own SecretStore; the timescaledb chart gives CloudNativePG
+# the same value for the managed role.
+database:
+  host: "timescaledb.schwab-ddowell.svc.cluster.local"
+  port: 5432
+  name: market
+  user: rig_reader
+  # CloudNativePG serves TLS with its own CA; require encrypts without verifying it.
+  sslMode: require
+  secretPath: "secret/data/schwab-ddowell/timescaledb/rig_reader"
+  # For the egress rule: the database pods' namespace and CloudNativePG cluster.
+  namespace: schwab-ddowell
+  cluster: timescaledb
+
+vault:
+  server: "http://openbao.openbao.svc.cluster.local:8200"
+  path: secret
+  kubeRole: ranking-rig-role
+
 # Every rig pod lands on one node (the volume attaches to one node at a time)
 # in site-dpi, where its replicas are.
 nodeSelector:

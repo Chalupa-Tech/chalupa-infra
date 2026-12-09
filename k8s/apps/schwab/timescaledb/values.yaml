@@ -12,6 +12,10 @@ database:
   notifyUser: notify
   # go-schwab-feed's `feed prices` loader: SELECT on the price and listing tables, granted in migration 015.
   pricereaderUser: pricereader
+  # The ranking rig's database backend: SELECT on the price and listing tables, granted in migration 016.
+  rigReaderUser: rig_reader
+  # Rig Jobs run one at a time; a few connections cover a run and a check beside it.
+  rigReaderConnectionLimit: 4
 
 # The volume can be grown here (CloudNativePG expands it online) but never shrunk.
 # Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
@@ -34,6 +38,9 @@ vault:
   papertraderSecretPath: "secret/data/schwab-ddowell/timescaledb/papertrader"
   notifySecretPath: "secret/data/schwab-ddowell/timescaledb/notify"
   pricereaderSecretPath: "secret/data/schwab-ddowell/timescaledb/pricereader"
+  # Read by this chart (the managed role) and by the ranking-rig chart's own
+  # SecretStore, whose OpenBao policy reads this one path and nothing else.
+  rigReaderSecretPath: "secret/data/schwab-ddowell/timescaledb/rig_reader"
 
 # PostSync Job that applies migrations/*.sql (docs/timescaledb-migrations.md).
 migrations:

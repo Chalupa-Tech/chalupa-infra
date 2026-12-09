@@ -47,7 +47,7 @@ customProperties:
   - property: readers
     value:
       - go-schwab-feed `feed prices`, as pricereader
-      - price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1)
+      - price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1), as rig_reader
   - property: clock
     value: { event: "first_date to last_date, trade dates", receipt: "started_at (the loader), completed_at (the database, under the fetch's lock)" }
   - property: policy

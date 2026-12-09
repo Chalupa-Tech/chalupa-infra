@@ -43,7 +43,8 @@ customProperties:
   - property: transport
     value: NATS stream LISTINGS, subject listings.row, durable market-store-listings; published by go-event-feed
   - property: readers
-    value: none # no service or dashboard reads it yet
+    value:
+      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), one complete run per date
   - property: clock
     value: { event: "snapshot_date, the New York date of the poll", receipt: "received_at, the time go-event-feed received the file; each source file's own creation time is in listing_snapshot_runs.details" }
   - property: policy
