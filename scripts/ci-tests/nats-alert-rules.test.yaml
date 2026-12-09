@@ -449,3 +449,47 @@ tests:
               stream_name: SCHWAB_TOKENS
               consumer_name: go-notify
               severity: warning
+
+  # Reservations are 25% of the 4GiB limit: quiet. They reach 80% and stay:
+  # fires after the 15 minute wait. A brief spike does not.
+  - name: jetstream reservations under the limit stay quiet
+    interval: 1m
+    input_series:
+      - series: 'nats_varz_jetstream_stats_reserved_storage{pod="nats-0"}'
+        values: '1073741824x40'
+      - series: 'nats_varz_jetstream_config_max_storage{pod="nats-0"}'
+        values: '4294967296x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NatsJetStreamReservedHigh
+        exp_alerts: []
+
+  - name: jetstream reservations over 75 percent fire after 15 minutes
+    interval: 1m
+    input_series:
+      - series: 'nats_varz_jetstream_stats_reserved_storage{pod="nats-0"}'
+        values: '3435973836x40'
+      - series: 'nats_varz_jetstream_config_max_storage{pod="nats-0"}'
+        values: '4294967296x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NatsJetStreamReservedHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: NatsJetStreamReservedHigh
+        exp_alerts:
+          - exp_labels:
+              pod: nats-0
+              severity: warning
+
+  - name: a short spike in reservations does not fire
+    interval: 1m
+    input_series:
+      - series: 'nats_varz_jetstream_stats_reserved_storage{pod="nats-0"}'
+        values: '1073741824x5 3435973836x5 1073741824x30'
+      - series: 'nats_varz_jetstream_config_max_storage{pod="nats-0"}'
+        values: '4294967296x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NatsJetStreamReservedHigh
+        exp_alerts: []
