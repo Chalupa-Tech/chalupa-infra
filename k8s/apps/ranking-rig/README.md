@@ -14,9 +14,20 @@ openssl rand -hex 24 | tr -d "\n" | bao kv put secret/schwab-ddowell/timescaledb
 ```
 
 `PGPASSWORD` is optional in the pod, so a Job that reads no database dataset starts without it.
+
+Taking the access away is not a revert: CloudNativePG stops managing a role whose declaration is removed and leaves it as it was, the migration's grants stay, and the OpenBao policy and role are Ansible's. In this order:
+
+1. Set the managed role to `ensure: absent` in the timescaledb chart (CloudNativePG drops the login), or `login: false`, and let it sync.
+2. `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'rig_reader';` as the database owner.
+3. A new migration revoking the grants (`REVOKE ALL ON ... FROM rig_reader`), if the role is kept.
+4. Delete `ranking-rig-role` and `ranking-rig-reader-policy` in OpenBao and remove them from `platform_setup.yml`, then `bao kv metadata delete secret/schwab-ddowell/timescaledb/rig_reader`.
+5. Remove the ExternalSecrets and the SecretStore from the charts.
 How the Jobs are run, and what each one does, is in the rig's README.
 
 ## Known limits
+
+- `rig_reader` holds what every login role in the database holds by default (PUBLIC): it can read TimescaleDB's job views (`timescaledb_information.job_errors` lists failed background jobs' error text) and, in a transaction it sets read-write, create large objects; its default read-only transaction is not a privilege. It reads no account, order or position table (the migrations DB test checks the six relations it can SELECT). Revoking PUBLIC defaults is a change for every role, not this chart's.
+- The rig's SecretStore reaches OpenBao by its in-cluster HTTP service and the rig connects with `sslmode=require` (encrypted, server not verified), as every other SecretStore and database client in the cluster does; verifying both is a platform change.
 
 Carried from the 2rb reviews (stopped at round 6 by the operator), for a later phase:
 
