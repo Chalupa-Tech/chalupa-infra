@@ -73,13 +73,22 @@ jobs:
           fi
           # The build-push job hands both to the build action, not to a shell;
           # checked here so a bad value stops the run before it tags.
-          if [[ ! "$BUILD_CONTEXT" =~ ^[A-Za-z0-9._/-]+$ || "$BUILD_CONTEXT" == /* || "$BUILD_CONTEXT" =~ (^|/)\.\.(/|$) ]]; then
+          # No leading '-': the build action passes the path on a command line.
+          if [[ ! "$BUILD_CONTEXT" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ || "$BUILD_CONTEXT" =~ (^|/)\.\.(/|$) ]]; then
             echo "::error::context '$BUILD_CONTEXT' is not a path inside the repository."
             exit 1
           fi
-          # One line per KEY=VALUE. BuildKit's platform arguments and the PAT
-          # build-push-reusable.yml sets are not the caller's, and a key given
-          # twice would let the last one win unseen.
+          # One line per KEY=VALUE. BuildKit's platform arguments, its
+          # BUILDKIT_* controls and the PAT build-push-reusable.yml sets are not
+          # the caller's, and a key given twice would let the last one win
+          # unseen. The build action reads each line as CSV, so a quote or a
+          # carriage return could make it see other arguments than these.
+          # (The same block in image-check-reusable.yml, release-reusable.yml and
+          # build-push-reusable.yml; image-check-inputs-test.sh checks they stay identical.)
+          if [[ "$BUILD_ARGS" == *'"'* || "$BUILD_ARGS" == *$'\r'* ]]; then
+            echo "::error::build_args may not hold a double quote or a carriage return."
+            exit 1
+          fi
           SEEN=" "
           while IFS= read -r line; do
             [[ -z "$line" ]] && continue
@@ -88,7 +97,7 @@ jobs:
               exit 1
             fi
             KEY="${BASH_REMATCH[1]}"
-            if [[ "$KEY" =~ ^(TARGET|BUILD)(PLATFORM|OS|ARCH|VARIANT)$ || "$KEY" == GITHUB_PAT ]]; then
+            if [[ "$KEY" =~ ^((TARGET|BUILD)(PLATFORM|OS|OSVERSION|ARCH|VARIANT)|BUILDKIT_.*|GITHUB_PAT)$ ]]; then
               echo "::error::build_args may not set $KEY: the build sets it."
               exit 1
             fi
@@ -125,6 +134,9 @@ jobs:
               exit 1
             fi
           done
+          [[ -d "$BUILD_CONTEXT" ]] || { echo "::error::context '$BUILD_CONTEXT' is not a directory."; exit 1; }
+          [[ -f "$BUILD_CONTEXT/Dockerfile" && ! -L "$BUILD_CONTEXT/Dockerfile" ]] \
+            || { echo "::error::'$BUILD_CONTEXT/Dockerfile' is not a regular file (a symlink is refused)."; exit 1; }
 
       - name: Auto-promote and detect version
         id: detect_version

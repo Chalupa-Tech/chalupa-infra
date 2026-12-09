@@ -55,6 +55,7 @@ jobs:
     env:
       IMAGE_NAME: ${{ inputs.image_name }}
       VERSION_INPUT: ${{ inputs.version }}
+      BUILD_ARGS: ${{ inputs.build_args }}
     steps:
       # Before checkout, network enrollment and registry login.
       - name: Validate inputs and resolve the version
@@ -66,6 +67,36 @@ jobs:
             echo "::error::image_name '$IMAGE_NAME' is not a registry repository name."
             exit 1
           fi
+
+          # One line per KEY=VALUE. BuildKit's platform arguments, its
+          # BUILDKIT_* controls and the PAT build-push-reusable.yml sets are not
+          # the caller's, and a key given twice would let the last one win
+          # unseen. The build action reads each line as CSV, so a quote or a
+          # carriage return could make it see other arguments than these.
+          # (The same block in image-check-reusable.yml, release-reusable.yml and
+          # build-push-reusable.yml; image-check-inputs-test.sh checks they stay identical.)
+          if [[ "$BUILD_ARGS" == *'"'* || "$BUILD_ARGS" == *$'\r'* ]]; then
+            echo "::error::build_args may not hold a double quote or a carriage return."
+            exit 1
+          fi
+          SEEN=" "
+          while IFS= read -r line; do
+            [[ -z "$line" ]] && continue
+            if [[ ! "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+              echo "::error::build_args line '$line' is not KEY=VALUE."
+              exit 1
+            fi
+            KEY="${BASH_REMATCH[1]}"
+            if [[ "$KEY" =~ ^((TARGET|BUILD)(PLATFORM|OS|OSVERSION|ARCH|VARIANT)|BUILDKIT_.*|GITHUB_PAT)$ ]]; then
+              echo "::error::build_args may not set $KEY: the build sets it."
+              exit 1
+            fi
+            if [[ "$SEEN" == *" $KEY "* ]]; then
+              echo "::error::build_args sets $KEY twice."
+              exit 1
+            fi
+            SEEN+="$KEY "
+          done <<< "$BUILD_ARGS"
 
           SHA_SHORT=$(echo "$GITHUB_SHA" | head -c 7)
           echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"

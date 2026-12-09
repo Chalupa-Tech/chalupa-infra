@@ -139,6 +139,10 @@ jobs:
       build_args: |
         CHECK_VALUE=from-the-caller
       test_command: /check.sh
+    # A dummy, not a credential: the fixture checks it reaches the build step
+    # as a secret and no layer.
+    secrets:
+      GH_PAT: image-check-dummy-secret
 
   chart-images-test:
     name: Chart Images Check

@@ -88,6 +88,21 @@ refused args-targetarch "may not set TARGETARCH" app "" "linux/amd64" "TARGETARC
 refused args-buildplatform "may not set BUILDPLATFORM" app "" "linux/amd64" "BUILDPLATFORM=linux/arm64" ""
 refused args-pat "may not set GITHUB_PAT" app "" "linux/amd64" "GITHUB_PAT=x" ""
 refused args-twice "sets A twice" app "" "linux/amd64" $'A=1\nA=2' ""
+refused context-flag "::error::context" "--help" "" "linux/amd64" "" ""
+refused args-quote "double quote or a carriage return" app "" "linux/amd64" 'A="x,B=y"' ""
+refused args-cr "double quote or a carriage return" app "" "linux/amd64" $'A=1\rTARGETARCH=arm64' ""
+for key in TARGETPLATFORM TARGETOS TARGETOSVERSION TARGETARCH TARGETVARIANT BUILDPLATFORM BUILDOS BUILDOSVERSION \
+           BUILDARCH BUILDVARIANT BUILDKIT_SYNTAX BUILDKIT_INLINE_CACHE GITHUB_PAT; do
+  refused "args-reserved-$key" "may not set $key" app "" "linux/amd64" "$key=x" ""
+done
+case_ dockerfile-symlink app "" "linux/amd64" "" ""
+rm "$CASE_DIR/repo/app/Dockerfile"; printf 'FROM scratch\n' > "$CASE_DIR/repo/real.Dockerfile"
+ln -s ../real.Dockerfile "$CASE_DIR/repo/app/Dockerfile"
+(cd "$CASE_DIR/repo" && GITHUB_WORKSPACE="$CASE_DIR/repo" JOB_OUTPUTS="$CASE_DIR/out.json" PATH="$WORK/bin:$PATH" \
+  python3 "$RUNNER" "$WF" image-check "$CASE_DIR/ctx.json" --skip "Run the test command in the image") \
+  > "$CASE_DIR/log" 2>&1 && RC=0 || RC=$?
+check "a symlinked Dockerfile is refused" rc_is 1
+check "says why" has "a symlink is refused"
 refused test-two-lines "more than one line" app "" "linux/amd64" "" $'python\n-m pytest'
 refused test-not-built "does not build it" app "" "linux/arm64" "" "python run_tests.py"
 
@@ -112,6 +127,11 @@ for job_id, job in wf["jobs"].items():
             print(f"{job_id}: job env {key} is read by actions as an input")
             bad = 1
     builds = [st for st in job.get("steps", []) if st.get("uses", "").startswith("docker/build-push-action")]
+    # Two builds: every release platform with no push, then the runner's loaded for the test.
+    shapes = [(st["with"].get("platforms"), st["with"].get("load"), st["with"].get("push")) for st in builds]
+    if shapes != [("${{ inputs.platforms }}", None, False), ("${{ steps.inputs.outputs.native }}", True, None)]:
+        print(f"{job_id}: builds are {shapes}")
+        bad = 1
     for st in builds:
         if st["with"].get("push") not in (None, False):
             print(f"{job_id} / {st.get('name')}: pushes")
@@ -122,6 +142,24 @@ for job_id, job in wf["jobs"].items():
 sys.exit(bad)
 PY
 check "no \${{ }} in run:, no INPUT_* env, no push, no PAT build argument" rc_is 0
+
+# The build_args check is one block, the same text in all three workflows that
+# hand build_args to a build, so a fix to one is a fix to all (review class reserved-build-arg-override).
+CASE_DIR="$WORK/same-check"; mkdir -p "$CASE_DIR"
+python3 - "$WF" "$ROOT/.github/workflows/release-reusable.yml" "$ROOT/.github/workflows/build-push-reusable.yml" \
+  > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+import sys
+def block(path):
+    text = open(path).read()
+    start = text.index("          # One line per KEY=VALUE.")
+    end = text.index('done <<< "$BUILD_ARGS"', start)
+    return text[start:end]
+blocks = [block(p) for p in sys.argv[1:]]
+if len(set(blocks)) != 1:
+    print("the build_args checks differ between the workflows")
+    sys.exit(1)
+PY
+check "image-check, release and build-push check build_args with the same block" rc_is 0
 
 echo "image-check-inputs: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]
