@@ -7,7 +7,7 @@
 -- version is kept as its own fetch, and readers choose a version per symbol and fetch, never per row.
 --
 -- The load rule (design brief 4.2): each fetch has its own fetch_id, and a retry is a new fetch, never
--- more rows on an old one. A fetch's status is its latest row in price_fetches, `complete` is final,
+-- more rows on an old one. A fetch's status is its latest row in price_fetches, `complete` and `failed` are final,
 -- and a fetch becomes `complete` only in a transaction that counts its own stored rows and finds
 -- exactly its declared row_count (and its declared first and last dates). A loading or failed fetch is
 -- invisible: price_series reads complete fetches only. The triggers enforce this whichever process
@@ -33,6 +33,29 @@
 -- Size (session 397, our measurement): about 5,400 universe symbols, 12 to 27 million rows per full
 -- version, 3 to 7 GB while uncompressed and 1 to 2 GB compressed, on a 50 Gi volume with 46 G free.
 
+-- The application roles can create in public: CREATE OR REPLACE would keep a function or view of
+-- these names that one of them made first, owner and all, and its owner could later change what the
+-- triggers enforce or what price_series returns. Refuse to adopt one.
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(p.oid::regprocedure::text || ' owned by ' || r.rolname, ', ') INTO bad
+    FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+   WHERE p.pronamespace = 'public'::regnamespace
+     AND p.proname IN ('price_fetches_guard', 'price_daily_guard', 'price_no_delete', 'price_no_update', 'price_series')
+     AND r.rolname <> current_user;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'refusing to replace functions not owned by %: %', current_user, bad;
+  END IF;
+  SELECT string_agg(c.relname || ' owned by ' || r.rolname, ', ') INTO bad
+    FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+   WHERE c.relnamespace = 'public'::regnamespace AND c.relname = 'price_fetches_complete' AND r.rolname <> current_user;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'refusing to replace a view not owned by %: %', current_user, bad;
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS public.price_fetches (
   status_id     bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   fetch_id      uuid        NOT NULL,
@@ -51,7 +74,7 @@ CREATE TABLE IF NOT EXISTS public.price_fetches (
   CONSTRAINT price_fetches_completed_at CHECK ((status = 'complete') = (completed_at IS NOT NULL)),
   CONSTRAINT price_fetches_append_base CHECK ((kind = 'append') = (base_fetch_id IS NOT NULL)),
   CONSTRAINT price_fetches_raw_daily_symbol CHECK ((kind = 'raw_daily') = (symbol IS NULL)),
-  CONSTRAINT price_fetches_raw_daily_dates CHECK (kind <> 'raw_daily' OR (first_date IS NOT NULL AND last_date IS NOT NULL)),
+  CONSTRAINT price_fetches_raw_daily_dates CHECK (kind <> 'raw_daily' OR (first_date IS NOT NULL AND first_date = last_date)),
   CONSTRAINT price_fetches_complete_declared CHECK (status <> 'complete' OR row_count IS NOT NULL),
   CONSTRAINT price_fetches_date_order CHECK (first_date IS NULL OR last_date IS NULL OR first_date <= last_date)
 );
@@ -135,8 +158,10 @@ BEGIN
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.fetch_id::text, 0));
-  IF EXISTS (SELECT 1 FROM public.price_fetches WHERE fetch_id = NEW.fetch_id AND status = 'complete') THEN
-    RAISE EXCEPTION 'price fetch % is complete: no status row may follow it', NEW.fetch_id
+  -- complete and failed are both final: a failed attempt never becomes visible, even if its rows
+  -- turn out to be whole; a retry is a new fetch.
+  IF EXISTS (SELECT 1 FROM public.price_fetches WHERE fetch_id = NEW.fetch_id AND status IN ('complete', 'failed')) THEN
+    RAISE EXCEPTION 'price fetch % is closed: no status row may follow complete or failed', NEW.fetch_id
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   SELECT * INTO first_row FROM public.price_fetches WHERE fetch_id = NEW.fetch_id ORDER BY status_id LIMIT 1;
@@ -162,9 +187,11 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- The database's clock, taken under the fetch's lock, orders complete fetches: a writer's own clock
-  -- (skewed, or read before a delayed commit) cannot put an older fetch on top.
-  NEW.completed_at := clock_timestamp();
+  -- One completion of a symbol's series at a time: a full fetch and an append cannot both judge the
+  -- series as it was before the other, and their completed_at follow the order they were judged in.
+  IF NEW.kind <> 'raw_daily' THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('price_series:' || NEW.source || ':' || NEW.symbol, 0));
+  END IF;
 
   -- Count the stored rows. Every query names the symbol (the compression segment), so a compressed
   -- chunk is opened for this symbol's batches only; raw_daily rows lie within the fetch's own dates.
@@ -175,17 +202,17 @@ BEGIN
       FROM public.price_daily
      WHERE fetch_id = NEW.fetch_id AND trade_date BETWEEN NEW.first_date AND NEW.last_date;
   ELSE
-    SELECT count(*), min(trade_date), max(trade_date), 0
+    -- One adjustment basis per fetch: rows on two bases would make one series of incompatible prices.
+    SELECT count(*), min(trade_date), max(trade_date), greatest(count(DISTINCT adjustment) - 1, 0)
       INTO n, lo, hi, bad
       FROM public.price_daily
      WHERE source = NEW.source AND symbol = NEW.symbol AND fetch_id = NEW.fetch_id;
   END IF;
   IF bad > 0 THEN
-    RAISE EXCEPTION 'price fetch % has % rows of another source or adjustment', NEW.fetch_id, bad
+    RAISE EXCEPTION 'price fetch % has rows of another source or of more than one adjustment (% too many)', NEW.fetch_id, bad
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
-  IF n IS DISTINCT FROM NEW.row_count
-     OR (NEW.kind <> 'raw_daily' AND (lo, hi) IS DISTINCT FROM (NEW.first_date, NEW.last_date)) THEN
+  IF n IS DISTINCT FROM NEW.row_count OR (lo, hi) IS DISTINCT FROM (NEW.first_date, NEW.last_date) THEN
     RAISE EXCEPTION 'price fetch % is not complete: % rows stored from % to %, declared % from % to %',
       NEW.fetch_id, n, lo, hi, NEW.row_count, NEW.first_date, NEW.last_date
       USING ERRCODE = 'integrity_constraint_violation';
@@ -205,6 +232,13 @@ BEGIN
         NEW.fetch_id, NEW.base_fetch_id, NEW.source, NEW.symbol
         USING ERRCODE = 'integrity_constraint_violation';
     END IF;
+    -- An append on a full fetch a later one has replaced would complete and never be read.
+    IF EXISTS (SELECT 1 FROM public.price_fetches f
+                WHERE f.status = 'complete' AND f.kind = 'full' AND f.source = NEW.source AND f.symbol = NEW.symbol
+                  AND (f.completed_at, f.fetch_id) > (base_row.completed_at, base_row.fetch_id)) THEN
+      RAISE EXCEPTION 'append fetch % extends %, which a later full fetch has replaced', NEW.fetch_id, NEW.base_fetch_id
+        USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
     SELECT max(f.last_date) INTO series_end FROM public.price_fetches f
      WHERE f.status = 'complete' AND (f.fetch_id = NEW.base_fetch_id OR (f.kind = 'append' AND f.base_fetch_id = NEW.base_fetch_id));
     IF series_end IS NOT NULL AND lo <= series_end THEN
@@ -220,6 +254,10 @@ BEGIN
         USING ERRCODE = 'integrity_constraint_violation';
     END IF;
   END IF;
+  -- The database's clock, read last, under the fetch's and the series' locks, orders complete
+  -- fetches: a writer's own clock (skewed, or read before a delayed commit) cannot put an older fetch
+  -- on top. It is still read before the commit, by the few milliseconds the commit takes.
+  NEW.completed_at := clock_timestamp();
   RETURN NEW;
 END;
 $$;
@@ -278,22 +316,36 @@ CREATE TRIGGER price_daily_guard
   BEFORE INSERT ON public.price_daily
   FOR EACH ROW EXECUTE FUNCTION public.price_daily_guard();
 
--- Status rows are not deleted (a deleted `complete` row would reopen the fetch).
-CREATE OR REPLACE FUNCTION public.price_fetches_no_delete() RETURNS trigger
+-- Nothing is deleted but by hand: a deleted `complete` row would reopen its fetch, and a deleted bar
+-- would leave a complete fetch serving fewer rows than it counted. marketstore holds DELETE on every
+-- table through pg_write_all_data, so the setting alone is not enough: only the tables' owner (the
+-- migration role) or a superuser may delete, and only with SET price.allow_delete = on.
+CREATE OR REPLACE FUNCTION public.price_no_delete() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  IF coalesce(current_setting('price.allow_delete', true), '') <> 'on' THEN
-    RAISE EXCEPTION 'price_fetches rows are not deleted (SET price.allow_delete = on for a purge by hand)'
-      USING ERRCODE = 'integrity_constraint_violation';
+  IF NOT pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid = TG_RELID), 'MEMBER')
+     OR coalesce(current_setting('price.allow_delete', true), '') <> 'on' THEN
+    RAISE EXCEPTION '% rows are not deleted, but by its owner with SET price.allow_delete = on (a purge by hand)', TG_TABLE_NAME
+      USING ERRCODE = 'insufficient_privilege';
   END IF;
-  RETURN OLD;
+  RETURN NULL;
 END;
 $$;
 
 DROP TRIGGER IF EXISTS price_fetches_no_delete ON public.price_fetches;
 CREATE TRIGGER price_fetches_no_delete
   BEFORE DELETE ON public.price_fetches
-  FOR EACH ROW EXECUTE FUNCTION public.price_fetches_no_delete();
+  FOR EACH STATEMENT EXECUTE FUNCTION public.price_no_delete();
+
+DROP TRIGGER IF EXISTS price_daily_no_delete ON public.price_daily;
+CREATE TRIGGER price_daily_no_delete
+  BEFORE DELETE ON public.price_daily
+  FOR EACH STATEMENT EXECUTE FUNCTION public.price_no_delete();
+
+DROP TRIGGER IF EXISTS corporate_actions_no_delete ON public.corporate_actions;
+CREATE TRIGGER corporate_actions_no_delete
+  BEFORE DELETE ON public.corporate_actions
+  FOR EACH STATEMENT EXECUTE FUNCTION public.price_no_delete();
 
 -- No table here is ever updated.
 CREATE OR REPLACE FUNCTION public.price_no_update() RETURNS trigger

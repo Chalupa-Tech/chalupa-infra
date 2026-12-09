@@ -1,4 +1,10 @@
 {{- if .Values.prices.enabled }}
+{{- /* `feed prices` exists from go-schwab-feed v0.14.0, and go-market-store's
+market-store-prices consumer from v0.15.0; an older feed image exits on the
+unknown argument. Starting the job on an older feed tag fails the render. */}}
+{{- if and (not .Values.prices.suspend) (semverCompare "<0.14.0-0" .Values.image.tag) }}
+{{- fail (printf "prices.suspend is false but image.tag %s has no `feed prices` (needs v0.14.0 or later, and go-market-store v0.15.0 or later deployed to drain PRICES)" .Values.image.tag) }}
+{{- end }}
 # Daily price history for the free universe: runs the feed image in its
 # one-shot `feed prices` mode, which reads the universe and each symbol's
 # series from TimescaleDB as the read-only role pricereader, fetches Schwab's
@@ -9,7 +15,8 @@
 #
 # Suspended until Schwab's Developer Program Agreement is read (chalupa-brain
 # data-estate licences brief, 2026-12-09 addendum): set prices.suspend to
-# false to start loading. Requires go-schwab-feed with `feed prices`.
+# false to start loading. Requires go-schwab-feed v0.14.0 or later (checked at
+# render) and go-market-store v0.15.0 or later, whose consumer drains PRICES.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

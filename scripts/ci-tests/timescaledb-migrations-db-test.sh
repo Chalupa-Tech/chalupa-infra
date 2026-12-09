@@ -463,7 +463,7 @@ refused "$(st "$A" append complete 3 "$d1" "$d3" "$C")" "a status row that chang
 pw "$(st "$A" full complete 3 "$d1" "$d3")"
 [ "$(series)" = "10,11,12" ] || fail "after A: $(series)"
 refused "$(row "$A" "$d4" 13)" "a row joining a complete fetch" "is complete: no row may join it"
-refused "$(st "$A" full failed 3 "$d1" "$d3")" "a status row after complete" "is complete: no status row may follow it"
+refused "$(st "$A" full failed 3 "$d1" "$d3")" "a status row after complete" "is closed: no status row may follow"
 a_done="$(sql "SELECT completed_at FROM price_fetches_complete WHERE fetch_id = '$A'")"
 # A failed load and a retry: invisible until the retry completes, then the retry is the series.
 pw "$(st "$B" full loading NULL NULL NULL); $(row "$B" "$d1" 20)"
@@ -471,6 +471,12 @@ refused "$(st "$B" full loading NULL NULL NULL)" "a second loading row" "loading
 pw "$(st "$B" full failed NULL NULL NULL)"
 refused "$(row "$B" "$d2" 21)" "a row joining a failed fetch" "is failed: no row may join it"
 [ "$(series)" = "10,11,12" ] || fail "after a failed fetch: $(series)"
+# failed is final too: B's one row matches a declaration of one row, and still B does not complete.
+refused "$(st "$B" full complete 1 "$d1" "$d1")" "completing a failed fetch whose rows are whole" "is closed: no status row may follow"
+# One adjustment basis per fetch.
+M=00000000-0000-0000-0000-0000000000a1
+pw "$(st "$M" full loading NULL NULL NULL); $(row "$M" "$d1" 10); $(row "$M" "$d2" 11 | sed "s/'split'/'split_dividend'/")"
+refused "$(st "$M" full complete 2 "$d1" "$d2")" "a fetch on two adjustment bases" "more than one adjustment"
 # A full refresh whose rows are unchanged: the same values, a new version.
 pw "$(st "$C" full loading NULL NULL NULL); $(row "$C" "$d1" 10); $(row "$C" "$d2" 11); $(row "$C" "$d3" 12)"
 [ "$(series)" = "10,11,12" ] || fail "between the refresh's rows: $(series)"
@@ -491,6 +497,13 @@ pw "$(st "$E" append loading NULL NULL NULL "$C"); $(row "$E" "$d4" 13); $(row "
 refused "$(st "$E" append complete 2 "$d4" "$d5" "$C")" "an append overlapping its series" "not after its series' last date"
 pw "$(st "$F" append loading NULL NULL NULL "$B"); $(row "$F" "$d5" 14)"
 refused "$(st "$F" append complete 1 "$d5" "$d5" "$B")" "an append on a failed base" "which is not a complete full fetch"
+# An append on a full fetch a later one has replaced: N replaces C, then an append on C is refused.
+N=00000000-0000-0000-0000-0000000000a2 P=00000000-0000-0000-0000-0000000000a3
+pw "$(st "$P" append loading NULL NULL NULL "$C"); $(row "$P" "$d5" 14)"
+pw "$(st "$N" full loading NULL NULL NULL); $(row "$N" "$d1" 10); $(row "$N" "$d2" 11); $(row "$N" "$d3" 12); $(row "$N" "$d4" 13)"
+pw "$(st "$N" full complete 4 "$d1" "$d4")"
+refused "$(st "$P" append complete 1 "$d5" "$d5" "$C")" "an append on a replaced base" "which a later full fetch has replaced"
+[ "$(series)" = "10,11,12,13" ] || fail "after the replacing full fetch: $(series)"
 # Nothing is updated or deleted on the writer's path; status rows are not deleted by anyone without the setting.
 refused "UPDATE price_daily SET close = 0" "an update by the writer" "permission denied"
 refused "DELETE FROM price_daily" "a delete by the writer" "permission denied"
@@ -498,6 +511,11 @@ if out="$(sql "UPDATE price_daily SET close = 0 WHERE fetch_id = '$A'" 2>&1)"; t
 grep -q "append-only" <<<"$out" || fail "update by the owner: wrong failure: $out"
 if out="$(sql "DELETE FROM price_fetches WHERE fetch_id = '$A'" 2>&1)"; then fail "a status row was deleted"; fi
 grep -q "are not deleted" <<<"$out" || fail "status delete: wrong failure: $out"
+# marketstore holds DELETE through pg_write_all_data and can set the setting; the owner check still refuses it.
+for tbl in price_fetches price_daily corporate_actions; do
+  if out="$(sql "SET ROLE marketstore; SET price.allow_delete = on; DELETE FROM $tbl" 2>&1)"; then fail "marketstore deleted from $tbl"; fi
+  grep -q "are not deleted" <<<"$out" || fail "marketstore delete from $tbl: wrong failure: $out"
+done
 # raw_daily: one fetch for the day, unadjusted rows of any symbol within its dates.
 R=00000000-0000-0000-0000-0000000000aa
 pw "INSERT INTO price_fetches (fetch_id, source, symbol, kind, first_date, last_date, status, started_at) VALUES ('$R', 'schwab', NULL, 'raw_daily', $d5, $d5, 'loading', $started)"
