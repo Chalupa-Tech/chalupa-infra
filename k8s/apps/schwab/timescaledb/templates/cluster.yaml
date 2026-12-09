@@ -73,6 +73,15 @@ spec:
         login: true
         passwordSecret:
           name: timescaledb-notify-secret
+      # go-schwab-feed's price loader reads the listing and price tables and
+      # writes nothing (its writes go through NATS to go-market-store). Its
+      # SELECT grants and statement_timeout are in migration 015, which also
+      # creates the role if this reconcile has not yet; no inRoles.
+      - name: {{ .Values.database.pricereaderUser }}
+        ensure: present
+        login: true
+        passwordSecret:
+          name: timescaledb-pricereader-secret
     services:
       additional:
         - selectorType: rw

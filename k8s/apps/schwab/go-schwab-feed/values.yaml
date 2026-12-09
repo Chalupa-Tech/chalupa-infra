@@ -45,6 +45,40 @@ resources:
   limits:
     memory: 128Mi
 
+# Daily price history CronJob (templates/prices-cronjob.yaml), market-data phase 28.
+prices:
+  enabled: true
+  # Held until Schwab's Developer Program Agreement is read (data-estate
+  # licences brief, 2026-12-09 addendum). false starts the load.
+  suspend: true
+  # Saturday morning: the market is closed, and the binary refuses to run
+  # while it is open. Each symbol is compared about monthly (PRICES_FRESH_FOR
+  # 20 days); a run that stops part way is resumed by the next.
+  schedule: "0 6 * * 6"
+  timeZone: "America/New_York"
+  # Requests per minute. The live poller is on its off-hours interval at the
+  # weekend, so this takes most of the registration's 120.
+  rateLimit: "90"
+  # Most symbols with a stored series fetched in full again in one run.
+  maxFullRefetch: "300"
+  # The first load is about 6,000 symbols at 90 a minute; 8 hours bounds it.
+  activeDeadlineSeconds: 28800
+  database:
+    host: "timescaledb.schwab-ddowell.svc.cluster.local"
+    port: 5432
+    name: market
+    user: pricereader
+    # CloudNativePG serves TLS with its own CA; require encrypts without verifying it.
+    sslMode: require
+    # The same OpenBao value the timescaledb chart gives the managed role.
+    secretPath: "secret/data/schwab-ddowell/timescaledb/pricereader"
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
 # Daily history backfill CronJob (templates/backfill-cronjob.yaml).
 # Requires image.tag >= v0.9.0.
 backfill:
