@@ -62,6 +62,12 @@ spec:
             path: k8s/apps/schwab/go-paper-trader
             namespace: schwab-ddowell
             wave: "1"
+          # The ranking rig (py-ranking-rig): suspended Job templates, its own
+          # volume, no secrets and no egress. Jobs are started from the templates.
+          - name: ranking-rig
+            path: k8s/apps/ranking-rig
+            namespace: ranking-rig
+            wave: "1"
   template:
     metadata:
       name: "{{name}}"

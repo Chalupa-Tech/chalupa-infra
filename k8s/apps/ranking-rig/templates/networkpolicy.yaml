@@ -1,0 +1,13 @@
+---
+# No traffic in or out of any pod in the namespace: the rig reads only its
+# volume (synthetic and file backends), and the database backend (news-signals
+# phase 2s) opens its one egress rule when it arrives. DNS is closed too.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ranking-rig-deny-all
+  labels:
+    {{- include "ranking-rig.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]

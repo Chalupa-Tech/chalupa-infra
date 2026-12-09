@@ -1,0 +1,25 @@
+---
+# The monthly ranking (data-estate phase 1z). Suspended until it has a command.
+{{- if and .Values.monthly.enabled (not .Values.monthly.args) }}
+{{- fail "monthly.enabled needs monthly.args: data-estate phase 1z sets the command" }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rig-monthly
+  labels:
+    {{- include "ranking-rig.labels" . | nindent 4 }}
+spec:
+  suspend: {{ not .Values.monthly.enabled }}
+  schedule: {{ .Values.monthly.schedule | quote }}
+  timeZone: {{ .Values.monthly.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      {{- $spec := include "ranking-rig.jobSpec" . | fromYaml }}
+      {{- if .Values.monthly.args }}
+      {{- $_ := set (index $spec.template.spec.containers 0) "args" .Values.monthly.args }}
+      {{- end }}
+      {{- toYaml $spec | nindent 6 }}

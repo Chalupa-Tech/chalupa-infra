@@ -1,0 +1,56 @@
+---
+# The ranking rig (Chalupa-Tech/py-ranking-rig; news-signals phase 2rb, decisions
+# D9 and D9a to D9e of chalupa-brain's data-estate recommendation-system brief).
+# Nothing here runs on its own: `rig-task` is a suspended template that the
+# rig's wrapper (`rig_job.py`) copies into each Job, and the monthly CronJob
+# stays suspended until data-estate phase 1z gives it its command.
+image:
+  registry: gitea.tailbecff0.ts.net
+  repository: chalupa-tech/py-ranking-rig
+  tag: v0.1.0
+
+# One ReadWriteOnce volume holds the four storage roots, as subdirectories:
+# the counted ledger and the exports (eval), the cache, the state (revocations,
+# job records, withheld ledger records, kept models) and the file backend.
+# Size: the cache is the largest user. The free run reads daily bars for about
+# 500 symbols over 20 years, about 2.5 million rows, a few hundred MB as Parquet
+# even with several pins cached; the ledger and state are kilobytes. 5Gi leaves
+# room for that several times over; the StorageClass can expand it.
+# StorageClass `longhorn`: two replicas within a site. Longhorn has no backup
+# target and no recurring backup job (read 2026-12-09), so this volume is in no
+# backup; the ledger's copy outside it is the Git copy `rig_job.py publish`
+# writes into py-ranking-rig. The cache needs none (it is rebuilt from pins).
+storage:
+  size: 5Gi
+  storageClassName: longhorn
+  mountPath: /rig
+
+# Every rig pod lands on one node (the volume attaches to one node at a time)
+# in site-dpi, where its replicas are.
+nodeSelector:
+  compute-class: pi5
+  topology.kubernetes.io/zone: site-dpi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
+
+# /tmp, an emptyDir: the root filesystem is read-only.
+tmpSizeLimit: 2Gi
+
+job:
+  # Long enough to read a finished Job's log (the ledger's way into Git) a day later.
+  ttlSecondsAfterFinished: 259200
+  # A stuck run holds the volume; six hours bounds it.
+  activeDeadlineSeconds: 21600
+
+# The monthly ranking (data-estate phase 1z sets its command). While args is
+# empty the CronJob is rendered suspended, and enabled: true is refused.
+monthly:
+  enabled: false
+  schedule: "0 22 1 * *"
+  timeZone: America/New_York
+  args: []

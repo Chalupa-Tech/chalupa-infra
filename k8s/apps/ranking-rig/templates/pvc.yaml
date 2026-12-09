@@ -1,0 +1,18 @@
+---
+# The rig's storage roots (see values.yaml `storage`). Only Jobs mount it; a
+# Deployment that ever mounts it must use the Recreate strategy (ReadWriteOnce).
+# ArgoCD neither prunes nor deletes it: the counted ledger lives here.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ranking-rig-data
+  labels:
+    {{- include "ranking-rig.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.storage.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}
