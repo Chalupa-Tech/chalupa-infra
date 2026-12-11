@@ -96,7 +96,8 @@ func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
 	stdout := &capped{max: max}
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
-	err := classify(cmd.Run(), stdout.over, ctx.Err() != nil, timeout)
+	err := cmd.Run() // its own statement: Run must finish before stdout.over is read
+	err = classify(err, stdout.over, ctx.Err() != nil, timeout)
 	out := stdout.buf.Bytes()
 	if err != nil {
 		if k.Log != nil {
