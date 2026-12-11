@@ -12,6 +12,7 @@ Needs ansible-playbook and PyYAML. Exits 1 on any mismatch.
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -133,7 +134,41 @@ FACTS = {
 }
 
 
+CONDITIONAL_KEYS = ("when", "failed_when", "changed_when", "until", "that")
+
+
+def conditionals(node):
+    """Yield every conditional expression in a task list, nested blocks included."""
+    if isinstance(node, list):
+        for item in node:
+            yield from conditionals(item)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if key in CONDITIONAL_KEYS:
+                yield from (value if isinstance(value, list) else [value])
+            else:
+                yield from conditionals(value)
+
+
+def backreferences_in_conditionals():
+    """A bare conditional reads '\\1' as an octal escape: a regex_replace
+    backreference there never matches, so the condition is always true.
+    Normalize in a set_fact (a template) instead."""
+    found = []
+    for path in sorted((ROLE / "tasks").glob("*.yml")):
+        for expr in conditionals(yaml.safe_load(path.read_text())):
+            if isinstance(expr, str) and re.search(r"\\[0-9g]", expr):
+                found.append(f"{path.name}: {expr.strip()[:100]}")
+    return found
+
+
 def main():
+    bad = backreferences_in_conditionals()
+    for b in bad:
+        print(f"FAIL regex backreference in a conditional: {b}")
+    if bad:
+        return 1
+    print("ok   no regex backreference in a conditional")
     tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks" / "client.yml").read_text())}
     decide = tasks["Decide who owns the uplink's routes"]
     live = tasks["Find wanted routes the kernel does not hold"]

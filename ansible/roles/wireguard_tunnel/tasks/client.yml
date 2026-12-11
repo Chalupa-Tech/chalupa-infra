@@ -246,13 +246,32 @@
   register: wireguard_tunnel_nm_saved
   changed_when: false
   check_mode: false
-  failed_when: >-
-    wireguard_tunnel_nm_saved.rc != 0
-    or wireguard_tunnel_nm_saved.stdout.split(',') | map('trim') | reject('equalto', '')
-    | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort != wireguard_tunnel_wanted_routes
   when:
     - wireguard_tunnel_route_owner == 'networkmanager'
     - not ansible_check_mode
+
+# Normalized in a template, not in a conditional: a bare conditional reads
+# '\1' as an octal escape, so a backreference there never matches
+# (tests/test_client_routes.py refuses one).
+- name: Read the routes the profile saved
+  ansible.builtin.set_fact:
+    wireguard_tunnel_nm_saved_routes: >-
+      {{ wireguard_tunnel_nm_saved.stdout.split(',') | map('trim') | reject('equalto', '')
+         | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort }}
+  when:
+    - wireguard_tunnel_route_owner == 'networkmanager'
+    - not ansible_check_mode
+
+- name: Stop if the profile on disk lacks the routes
+  ansible.builtin.fail:
+    msg: >-
+      The profile {{ wireguard_tunnel_nm_uuid }} on disk holds
+      {{ wireguard_tunnel_nm_saved_routes }}, not {{ wireguard_tunnel_wanted_routes }};
+      the wg-static-routes oneshot (if any) is kept.
+  when:
+    - wireguard_tunnel_route_owner == 'networkmanager'
+    - not ansible_check_mode
+    - wireguard_tunnel_nm_saved_routes != wireguard_tunnel_wanted_routes
 
 - name: Stop and disable the wg-static-routes oneshot
   ansible.builtin.systemd:
