@@ -35,7 +35,7 @@ schema:
       - { name: filled_time, physicalType: timestamptz, description: set from Schwab's close time }
       - { name: source, physicalType: text, classification: internal } # the Schwab registration name
 slaProperties:
-  - { property: retention, value: 1, unit: y, description: retention job in the live database }
+  - { property: retention, value: unlimited, description: "kept for ever (market-data phase 24): migration 017 removes the 1-year retention job" }
 customProperties:
   - property: replaceability
     value: refetchable-until 7 days after entry # the feed's poll window (go-schwab-feed internal/schwab/client.go:536); what Schwab itself serves further back was not checked
@@ -51,10 +51,10 @@ customProperties:
     value: { event: "time, set to the order's entered_time from Schwab (go-market-store internal/store/store.go:115); filled_time is Schwab's close time", receipt: none }
   - property: policy
     value:
-      retention: { declared: 1 year (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:205 add_retention_policy), live: 1 year }
+      retention: { declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 1-year job), live: 1 year until 017 is deployed and a collection confirms it }
       compression: { declared: none, live: none }
   - property: aging
-    value: [{ tier: hot, until: 1y }, { tier: deleted, after: 1y }]
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
     value: { completeness: none, timeliness: none, uniqueness: "unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150)", validity: none }
   - property: backup

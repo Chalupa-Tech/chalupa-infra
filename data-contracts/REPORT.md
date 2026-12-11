@@ -37,10 +37,10 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [listing_snapshot_runs](#timescaledb-market-public-listing-snapshot-runs) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | **none** | not alerted |
 | [listing_snapshots](#timescaledb-market-public-listing-snapshots) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
 | [listing_snapshots_latest](#timescaledb-market-public-listing-snapshots-latest) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | **none** | **none** |
-| [movers](#timescaledb-market-public-movers) | timescaledb | irreplaceable | 6,350 | 279 | 1.2 MiB | ~53 KiB | 90 d | - | - | 1 | not alerted |
+| [movers](#timescaledb-market-public-movers) | timescaledb | irreplaceable | 6,350 | 279 | 1.2 MiB | ~53 KiB | unlimited | - | - | 1 | not alerted |
 | [option_snapshots](#timescaledb-market-public-option-snapshots) | timescaledb | irreplaceable | ~727,231 | 102,409 | 157 MiB | ~416 KiB | unlimited | - | - | 1 | not alerted |
 | [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | 1 | not alerted |
-| [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | 0 | 0 | 32 KiB | - | 1 y | - | - | 2 | not alerted |
+| [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | 0 | 0 | 32 KiB | - | unlimited | - | - | 2 | not alerted |
 | [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | derived | 1,594,513 | 7,200 | 30 MiB | ~39 KiB | unlimited | - | - | 4 | **none** |
 | [paper_cash_adjustments](#timescaledb-market-public-paper-cash-adjustments) | timescaledb | irreplaceable | 0 | 0 | 40 KiB | - | unlimited | - | - | 3 | **none** |
 | [paper_equity](#timescaledb-market-public-paper-equity) | timescaledb | derived | 1,597,569 | 7,200 | 19 MiB | ~26 KiB | unlimited | - | - | 2 | **none** |
@@ -54,7 +54,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 2 | **none** |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~3,240,795 | 53,224 | 159 MiB | ~762 KiB | unlimited | - | - | 5 | not alerted |
 | [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 32 KiB | not read | unlimited | - | - | 3 | **none** |
-| [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | 2 y | - | - | 1 | not alerted |
+| [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | unlimited | - | - | 1 | not alerted |
 | [victorialogs](#victorialogs-victoria-logs-single-observability-logs) | observability | operational | - | 1,222,469 | 116 MiB | - | 14 d | 1% | - | 3 | not alerted |
 | [victoriametrics](#victoriametrics-vmsingle-vmstack-observability-metrics) | observability | operational | 870,184 | 3,284,232,862 | 12 GiB | - | 14 d | 59% | 22 | 3 | alerted |
 | [victoriatraces](#victoriatraces-vt-single-observability-traces) | observability | operational | - | ~637,660 | 213 MiB | - | 3 d | 4% | - | 2 | not alerted |
@@ -367,7 +367,9 @@ None.
 Retention and compression the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs; intervals compared in seconds as PostgreSQL computes them.
 
 - public.price_daily: compression compress_after 180 days declared in `data-contracts/schema-catalog.json`, no live job
-- public.quotes: retention drop_after 30 days declared in `data-contracts/schema-catalog.json`, no live job
+- public.movers: contract states unlimited retention, live job drops after 90 days
+- public.orders: contract states unlimited retention, live job drops after 8766 h
+- public.transactions: contract states unlimited retention, live job drops after 17532 h
 
 ## Datasets
 
@@ -1390,14 +1392,14 @@ Limitations: Append-only with no key, so a redelivered message duplicates rows. 
 | Transport | NATS stream SCHWAB_MARKET, subjects market.movers.>, durable market-store; published by go-schwab-feed |
 | Readers | Grafana panel Top Movers, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
 | Clock | event: time, the NATS envelope timestamp, go-schwab-feed's time when it built the message (internal/feed/publisher.go:87); Schwab gives no time, receipt: none |
-| Policy | retention: (declared: 90 days (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:237 add_retention_policy), live: 90 days), compression: (declared: none, live: none) |
-| Aging | tier: hot, until: 90d; tier: deleted, after: 90d |
+| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 90-day job), live: 90 days until 017 is deployed and a collection confirms it), compression: (declared: none, live: none) |
+| Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: none, timeliness: none, uniqueness: none, validity: none; FAULT measured 2026-12-05: change and change_pct are zero or null in all 6,350 rows, and go-schwab-feed maps the screener change to ChangePct only (internal/schwab/client.go movers) (phase 2) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_events_failed_total{type="movers"}, marketstore_records_written_total{type="movers"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | public market data |
-| Retention | 90 d |
+| Retention | unlimited |
 
 **Measured** (read from the cluster at the collection above)
 
@@ -1516,14 +1518,14 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 | Transport | NATS stream SCHWAB_MARKET, subject market.orders, durable market-store (table); the market-store-account durable also reads market.orders for the live account history; published by go-schwab-feed |
 | Readers | go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22); Grafana panel Recent Orders, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
 | Clock | event: time, set to the order's entered_time from Schwab (go-market-store internal/store/store.go:115); filled_time is Schwab's close time, receipt: none |
-| Policy | retention: (declared: 1 year (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:205 add_retention_policy), live: 1 year), compression: (declared: none, live: none) |
-| Aging | tier: hot, until: 1y; tier: deleted, after: 1y |
+| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 1-year job), live: 1 year until 017 is deployed and a collection confirms it), compression: (declared: none, live: none) |
+| Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: none, timeliness: none, uniqueness: unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_events_failed_total{type="orders"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durables market-store and market-store-account: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | personal financial |
-| Retention | 1 y |
+| Retention | unlimited |
 
 **Measured** (read from the cluster at the collection above)
 
@@ -2000,7 +2002,7 @@ Limitations: No receipt stamp and no primary key; `time` is the only clock and d
 | Transport | NATS stream SCHWAB_MARKET, subjects market.quote.>, durable market-store; published by go-schwab-feed |
 | Readers | go-paper-trader start-up warm-up (go-schwab-accounts-and-trading internal/store/candles.go); merge_quote_candles jobs (migrations 002 and 006) into candles; continuous aggregate candles_from_quotes; go-notify (internal/store/store.go); backtest CLI, run by hand (go-schwab-accounts-and-trading cmd/backtest) |
 | Clock | event: time, receipt: none |
-| Policy | retention: (declared: 30 days (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml add_retention_policy), live: none), compression: (declared: 7 days (configmap-init-sql.yaml add_compression_policy), live: 7 days) |
+| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes any), live: none), compression: (declared: 7 days (configmap-init-sql.yaml add_compression_policy), live: 7 days) |
 | Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |
 | Quality | completeness: unknown, timeliness: unknown, uniqueness: none, validity: unknown |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
@@ -2083,14 +2085,14 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 | Transport | NATS stream SCHWAB_MARKET, subject market.transactions, durable market-store; published by go-schwab-feed |
 | Readers | Grafana panel Cumulative P&L, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
 | Clock | event: time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173), receipt: none |
-| Policy | retention: (declared: 2 years (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:222 add_retention_policy), live: 2 years), compression: (declared: none, live: none) |
-| Aging | tier: hot, until: 2y; tier: deleted, after: 2y |
+| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 2-year job), live: 2 years until 017 is deployed and a collection confirms it), compression: (declared: none, live: none) |
+| Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: none, timeliness: none, uniqueness: unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_events_failed_total{type="transactions"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
 | Sensitivity | personal financial |
-| Retention | 2 y |
+| Retention | unlimited |
 
 **Measured** (read from the cluster at the collection above)
 
