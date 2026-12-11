@@ -1459,7 +1459,7 @@ Limitations: It shows only the newest complete run of a date, so an earlier comp
 
 Top movers of three indices ($SPX, $DJI, $COMPX) as Schwab reports them, one row per mover per poll.
 Shown in the Top Movers panel of the Schwab Trading dashboard.
-Limitations: Append-only with no key, so a redelivered message duplicates rows. go-schwab-feed puts Schwab's change into change_pct and leaves change at 0 (internal/schwab/client.go:720), so change is not populated by the code; not checked against the data.
+Limitations: Append-only with no key, so a redelivered message duplicates rows. Rows before 2026-12-11T14:50Z (go-schwab-feed v0.16.0 and earlier) are wrong and stay as they are: change and change_pct 0, direction empty, and volume the index's total volume on every row, because the feed decoded Schwab's response with the SDK's spec model while the live response names the fields netChange, lastPrice and volume. From go-schwab-feed v0.17.0 (first poll 2026-12-11T14:50Z, market-data phase 23) change is the price change in dollars, change_pct is that change in percent of the previous close (lastPrice - netChange), computed by the feed, direction is up or down from its sign, and volume is the symbol's own. A value Schwab does not send is null in the message but stored as 0 until go-market-store decodes it as NULL (market-data phase 36).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1473,7 +1473,7 @@ Limitations: Append-only with no key, so a redelivered message duplicates rows. 
 | Clock | event: time, the NATS envelope timestamp, go-schwab-feed's time when it built the message (internal/feed/publisher.go:87); Schwab gives no time, receipt: none |
 | Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 90-day job), live: none), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: none, timeliness: none, uniqueness: none, validity: none; FAULT measured 2026-12-05: change and change_pct are zero or null in all 6,350 rows, and go-schwab-feed maps the screener change to ChangePct only (internal/schwab/client.go movers) (phase 2) |
+| Quality | completeness: none, timeliness: none, uniqueness: none, validity: none in the store; the feed counts and logs movers it publishes without a readable change (movers response carries no price change we can read). Checked 2026-12-11 (market-data phase 23): the first v0.17.0 poll stored 30 rows, all with non-zero change and change_pct, a direction and distinct volumes, and NVDA's change and change_pct imply Schwab's previous daily close to the cent. Rows before 2026-12-11T14:50Z are all zero (measured 2026-12-05: 6,350 rows) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_events_failed_total{type="movers"}, marketstore_records_written_total{type="movers"} (go-market-store internal/consumer/consumer.go), alert: none on the counters; NatsConsumerBacklog only for a message redelivered for ever |
 | Alerts | none on the table; transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml) |
