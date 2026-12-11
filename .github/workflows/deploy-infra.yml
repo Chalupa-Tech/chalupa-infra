@@ -18,7 +18,7 @@ on:
         required: false
         default: all
       tags:
-        description: 'Optional --tags for the cluster playbooks (e.g. offsite-copy)'
+        description: 'Optional --tags for the cluster playbooks (e.g. offsite-copy); not passed to wireguard'
         required: false
         default: ''
       limit:
@@ -247,11 +247,12 @@ jobs:
     name: Deploy WireGuard tunnels and cross-site routes
     needs: [detect-changes, deploy-cluster]
     # After deploy-cluster, so two playbooks never work the same host at
-    # once; runs when deploy-cluster was skipped too.
+    # once. Runs whatever deploy-cluster's result: a failed MinIO or
+    # bootstrap run must not hold back a route repair.
     if: |
-      always() &&
-      needs.detect-changes.outputs.run_wireguard == 'true' &&
-      (needs.deploy-cluster.result == 'success' || needs.deploy-cluster.result == 'skipped')
+      !cancelled() &&
+      needs.detect-changes.result == 'success' &&
+      needs.detect-changes.outputs.run_wireguard == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -276,15 +277,19 @@ jobs:
 
       # The playbook runs one host at a time (serial: 1) and stops at the
       # first failure. LIMIT narrows CI_LIMIT to one host or group, so a
-      # change can be applied to one node from a branch before merge.
+      # change can be applied to one node from a branch before merge. The
+      # cluster playbooks' `tags` input is not passed: a cluster tag would
+      # skip every task here and still report success.
       - name: Run wireguard.yml
         env:
-          TAGS: ${{ github.event.inputs.tags }}
           LIMIT: ${{ github.event.inputs.limit }}
           CHECK: ${{ inputs.check && '1' || '' }}
         run: |
-          if [ -n "$LIMIT" ] && ! printf '%s' "$LIMIT" | grep -qE '^[A-Za-z0-9_-]+$'; then
-            echo "limit must be one host or group name, got: $LIMIT" >&2
+          # The whole value, not one line of it: a newline or comma would
+          # change how Ansible parses the pattern and drop CI_LIMIT's
+          # exclusions.
+          if [ -n "$LIMIT" ] && ! [[ "$LIMIT" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "limit must be one host or group name" >&2
             exit 1
           fi
           ansible-playbook \
@@ -292,7 +297,6 @@ jobs:
             --vault-password-file /tmp/vault-pass.txt \
             -e ansible_user=ci \
             --limit "$CI_LIMIT${LIMIT:+:&$LIMIT}" \
-            ${TAGS:+--tags "$TAGS"} \
             ${CHECK:+--check --diff} \
             playbooks/wireguard.yml
         working-directory: ${{ github.workspace }}/ansible

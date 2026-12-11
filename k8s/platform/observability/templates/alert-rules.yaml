@@ -49,28 +49,38 @@ spec:
         # Ready: on 2026-11-24 a carrier loss flushed them and nothing noticed
         # for 17.5 hours. Mirrors ansible/inventory/group_vars/site_dustin.yml
         # (wg_local_gateway, wg_remote_subnets); a client at another site
-        # needs its own clause. node_network_route_info comes from node-exporter's
-        # network_route collector (values.yaml). Absent node-exporter: no
-        # node_uname_info, so NodeDown covers it, not this.
+        # needs its own clause.
+        # The client set comes from Kubernetes (kube_node_info), so a node
+        # whose node-exporter is gone fires too: no route telemetry is no
+        # proof of routes. Destinations are counted once each, so a duplicate
+        # series cannot stand in for a missing one. node_network_route_info
+        # comes from node-exporter's network_route collector (values.yaml).
+        # Carries `node`, so NodeDown/NodeNotReady inhibit it for a downed node.
         - alert: CrossSiteRouteMissing
           expr: |
-            count by (nodename, instance) (
-              node_uname_info{job="node-exporter", instance=~"192\\.168\\.2\\.[0-9]+:9100", instance!="192.168.2.24:9100"}
+            group by (node, instance) (
+              label_replace(
+                kube_node_info{internal_ip=~"192\\.168\\.2\\.[0-9]+", internal_ip!="192.168.2.24"},
+                "instance", "$1:9100", "internal_ip", "(.+)"
+              )
             )
             unless on (instance)
             (
               count by (instance) (
-                node_network_route_info{gw="192.168.2.24", dest=~"192\\.168\\.1\\.0/24|10\\.0\\.0\\.0/24|10\\.100\\.0\\.0/24"}
+                group by (instance, dest) (
+                  node_network_route_info{job="node-exporter", gw="192.168.2.24", dest=~"192\\.168\\.1\\.0/24|10\\.0\\.0\\.0/24|10\\.100\\.0\\.0/24"}
+                )
               ) == 3
             )
           for: 5m
           labels:
             severity: critical
           annotations:
-            summary: "{{ "{{" }} $labels.nodename {{ "}}" }} is missing cross-site routes via 192.168.2.24"
+            summary: "{{ "{{" }} $labels.node {{ "}}" }} is missing cross-site routes via 192.168.2.24"
             description: >-
-              {{ "{{" }} $labels.nodename {{ "}}" }} does not route all of 192.168.1.0/24, 10.0.0.0/24 and
-              10.100.0.0/24 via the site gateway 192.168.2.24, so its pods cannot reach the other sites.
+              {{ "{{" }} $labels.node {{ "}}" }} does not route all of 192.168.1.0/24, 10.0.0.0/24 and
+              10.100.0.0/24 via the site gateway 192.168.2.24 (or its node-exporter reports no routes),
+              so its pods may not reach the other sites.
               Check `ip route get 192.168.1.125` on the node; the uplink's manager (NetworkManager or
               systemd-networkd) owns these routes since phase 16: `nmcli device reapply eth0` or
               `networkctl reconfigure eth0` restores them, and the deploy-infra workflow with

@@ -8,17 +8,23 @@
 # cross-site ones, installed once at boot by the wg-static-routes oneshot, were
 # gone for 17.5 hours.
 #
-#   NetworkManager    ipv4.routes on the uplink connection, applied with
-#                     `nmcli device reapply` (no link bounce)
+#   NetworkManager    ipv4.routes on the uplink's active connection (by UUID),
+#                     applied with `nmcli device reapply` (no link bounce)
 #   systemd-networkd  a drop-in on the uplink's .network file, applied with
 #                     `networkctl reload`
 #
 # Anything else fails the play: the role does not know how to make those
 # routes survive a link change.
+#
+# The saved config and the kernel's routes are checked separately, so a run
+# that wrote the config but failed to apply it is finished by the next run.
+# The oneshot is removed only once the kernel holds every route with
+# proto static on the uplink, which only the link manager installs (the
+# oneshot's routes were proto boot).
 
 - name: Ask NetworkManager about the uplink
   ansible.builtin.command:
-    argv: [nmcli, -g, "GENERAL.STATE,GENERAL.CONNECTION", device, show, "{{ ansible_default_ipv4.interface }}"]
+    argv: [nmcli, -g, "GENERAL.STATE,GENERAL.CON-UUID,GENERAL.CONNECTION", device, show, "{{ ansible_default_ipv4.interface }}"]
   register: wireguard_tunnel_nm_device
   changed_when: false
   failed_when: false
@@ -43,12 +49,14 @@
     wireguard_tunnel_uplink: "{{ ansible_default_ipv4.interface }}"
     wireguard_tunnel_route_owner: >-
       {{ 'networkmanager' if (wireguard_tunnel_nm_device.rc | default(1) == 0
-                              and wireguard_tunnel_nm_lines | length == 2
-                              and wireguard_tunnel_nm_lines[0].startswith('100'))
+                              and wireguard_tunnel_nm_lines | length == 3
+                              and wireguard_tunnel_nm_lines[0].startswith('100')
+                              and wireguard_tunnel_nm_lines[1] is match('^[0-9a-fA-F-]{36}$'))
          else 'networkd' if (wireguard_tunnel_nd_out is search('State: routable \(configured')
                              and wireguard_tunnel_nd_out is search('Network File: /\S+\.network'))
          else 'unknown' }}
-    wireguard_tunnel_nm_connection: "{{ wireguard_tunnel_nm_lines[1] | default('') }}"
+    wireguard_tunnel_nm_uuid: "{{ wireguard_tunnel_nm_lines[1] | default('') }}"
+    wireguard_tunnel_nm_connection: "{{ wireguard_tunnel_nm_lines[2] | default('') }}"
     wireguard_tunnel_network_file: >-
       {{ wireguard_tunnel_nd_out | regex_findall('Network File: (/\S+\.network)') | first | default('') }}
     wireguard_tunnel_wanted_routes: "{{ wg_remote_subnets | map('regex_replace', '$', ' ' ~ wg_local_gateway) | sort }}"
@@ -67,15 +75,29 @@
     msg: >-
       {{ ansible_distribution }} {{ ansible_distribution_version }},
       uplink {{ wireguard_tunnel_uplink }}, routes owned by {{ wireguard_tunnel_route_owner }}
-      {{ ('connection ' ~ wireguard_tunnel_nm_connection) if wireguard_tunnel_route_owner == 'networkmanager'
+      {{ ('connection ' ~ wireguard_tunnel_nm_connection ~ ' (' ~ wireguard_tunnel_nm_uuid ~ ')')
+         if wireguard_tunnel_route_owner == 'networkmanager'
          else ('network file ' ~ wireguard_tunnel_network_file) }},
       wanted {{ wireguard_tunnel_wanted_routes | join(', ') }}
 
+- name: Read the link manager's routes from the kernel
+  ansible.builtin.command:
+    argv: [ip, -o, -4, route, show, proto, static, dev, "{{ wireguard_tunnel_uplink }}"]
+  register: wireguard_tunnel_live_routes
+  changed_when: false
+  check_mode: false
+
+- name: Find wanted routes the kernel does not hold
+  ansible.builtin.set_fact:
+    wireguard_tunnel_live_missing: >-
+      {{ wireguard_tunnel_wanted_routes
+         | difference(wireguard_tunnel_live_routes.stdout | regex_findall('(?m)^(\S+) via (\S+)') | map('join', ' ')) }}
+
 # --- NetworkManager -----------------------------------------------------------
 
-- name: Read the uplink connection's static routes
+- name: Read the uplink connection's saved routes
   ansible.builtin.command:
-    argv: [nmcli, -g, ipv4.routes, connection, show, "{{ wireguard_tunnel_nm_connection }}"]
+    argv: [nmcli, -g, ipv4.routes, connection, show, uuid, "{{ wireguard_tunnel_nm_uuid }}"]
   register: wireguard_tunnel_nm_routes
   changed_when: false
   check_mode: false
@@ -94,9 +116,11 @@
       {{ wireguard_tunnel_nm_items | map('regex_replace', '\s.*$', '') | difference(wg_remote_subnets) }}
   when: wireguard_tunnel_route_owner == 'networkmanager'
 
-- name: Report the connection's current routes
+- name: Report the connection's saved routes and the missing live ones
   ansible.builtin.debug:
-    msg: "current {{ wireguard_tunnel_nm_current | join(', ') or 'none' }}"
+    msg: >-
+      saved {{ wireguard_tunnel_nm_current | join(', ') or 'none' }};
+      missing from the kernel {{ wireguard_tunnel_live_missing | join(', ') or 'none' }}
   when: wireguard_tunnel_route_owner == 'networkmanager'
 
 # Setting ipv4.routes replaces the whole list, so refuse rather than drop a
@@ -104,8 +128,8 @@
 - name: Fail if the connection holds routes this role does not own
   ansible.builtin.fail:
     msg: >-
-      Connection '{{ wireguard_tunnel_nm_connection }}' already has routes to
-      {{ wireguard_tunnel_nm_foreign | join(', ') }}, which are not in
+      Connection '{{ wireguard_tunnel_nm_connection }}' ({{ wireguard_tunnel_nm_uuid }}) already has
+      routes to {{ wireguard_tunnel_nm_foreign | join(', ') }}, which are not in
       wg_remote_subnets. Add them to the role or remove them first.
   when:
     - wireguard_tunnel_route_owner == 'networkmanager'
@@ -114,16 +138,19 @@
 - name: Put the cross-site routes on the uplink connection and reapply it
   ansible.builtin.shell: |
     set -eu
-    nmcli connection modify "$CONN" ipv4.routes "$ROUTES"
+    if [ "$WRITE" = yes ]; then
+      nmcli connection modify uuid "$UUID" ipv4.routes "$ROUTES"
+    fi
     nmcli device reapply "$DEV"
   environment:
-    CONN: "{{ wireguard_tunnel_nm_connection }}"
+    UUID: "{{ wireguard_tunnel_nm_uuid }}"
     DEV: "{{ wireguard_tunnel_uplink }}"
     ROUTES: "{{ wireguard_tunnel_wanted_routes | join(', ') }}"
+    WRITE: "{{ 'yes' if wireguard_tunnel_nm_current != wireguard_tunnel_wanted_routes else 'no' }}"
   changed_when: true
   when:
     - wireguard_tunnel_route_owner == 'networkmanager'
-    - wireguard_tunnel_nm_current != wireguard_tunnel_wanted_routes
+    - wireguard_tunnel_nm_current != wireguard_tunnel_wanted_routes or wireguard_tunnel_live_missing | length > 0
 
 # --- systemd-networkd -----------------------------------------------------------
 
@@ -146,29 +173,47 @@
   register: wireguard_tunnel_networkd_dropin
   when: wireguard_tunnel_route_owner == 'networkd'
 
-- name: Reload systemd-networkd so it installs the routes
-  ansible.builtin.command: networkctl reload
+# reload applies a changed .network file to its link without taking it down.
+# If the file is unchanged but routes are missing (an earlier run wrote it and
+# then failed), reload would do nothing: reconfigure re-applies the link's
+# config. The node has no cross-site routes in that case anyway.
+- name: Have systemd-networkd install the routes
+  ansible.builtin.command:
+    argv: "{{ ['networkctl', 'reload'] if wireguard_tunnel_networkd_dropin is changed
+              else ['networkctl', 'reconfigure', wireguard_tunnel_uplink] }}"
   changed_when: true
   when:
     - wireguard_tunnel_route_owner == 'networkd'
-    - wireguard_tunnel_networkd_dropin is changed
+    - wireguard_tunnel_networkd_dropin is changed or wireguard_tunnel_live_missing | length > 0
 
 # --- both -------------------------------------------------------------------------
 
-# A route the link manager installed has proto static; the oneshot's had
-# proto boot. Checking proto proves the new owner holds every route before the
-# oneshot goes away, and stops the play (serial: 1) on the first node where it
-# does not.
-- name: Check the link manager now holds each cross-site route
+- name: Wait for the link manager to hold every cross-site route
   ansible.builtin.command:
-    argv: [ip, -o, route, show, "{{ item }}", proto, static]
+    argv: [ip, -o, -4, route, show, proto, static, dev, "{{ wireguard_tunnel_uplink }}"]
   register: wireguard_tunnel_route_check
   changed_when: false
   check_mode: false
-  failed_when: >-
-    ('via ' ~ wg_local_gateway ~ ' ') not in wireguard_tunnel_route_check.stdout
-  loop: "{{ wg_remote_subnets }}"
+  until: >-
+    wireguard_tunnel_wanted_routes
+    | difference(wireguard_tunnel_route_check.stdout | regex_findall('(?m)^(\S+) via (\S+)') | map('join', ' '))
+    | length == 0
+  retries: 10
+  delay: 3
   when: not ansible_check_mode
+
+- name: Check the connection saved the routes
+  ansible.builtin.command:
+    argv: [nmcli, -g, ipv4.routes, connection, show, uuid, "{{ wireguard_tunnel_nm_uuid }}"]
+  register: wireguard_tunnel_nm_saved
+  changed_when: false
+  check_mode: false
+  failed_when: >-
+    wireguard_tunnel_nm_saved.stdout.split(',') | map('trim') | reject('equalto', '')
+    | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort != wireguard_tunnel_wanted_routes
+  when:
+    - wireguard_tunnel_route_owner == 'networkmanager'
+    - not ansible_check_mode
 
 - name: Stop and disable the wg-static-routes oneshot
   ansible.builtin.systemd:

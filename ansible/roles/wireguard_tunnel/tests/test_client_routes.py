@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Check client.yml's route-owner detection and route comparison offline.
 
-Takes the "Decide who owns the uplink's routes" and "Compare the connection's
-routes with wg_remote_subnets" tasks from tasks/client.yml, feeds them sample
-nmcli and networkctl output on localhost, and checks the facts they set.
+Takes the "Decide who owns the uplink's routes", "Find wanted routes the kernel
+does not hold" and "Compare the connection's routes with wg_remote_subnets"
+tasks from tasks/client.yml, feeds them sample nmcli, networkctl and `ip route`
+output on localhost, and checks the facts they set.
 
 Run from anywhere: python3 ansible/roles/wireguard_tunnel/tests/test_client_routes.py
 Needs ansible-playbook and PyYAML. Exits 1 on any mismatch.
@@ -30,13 +31,18 @@ NETWORKCTL = """\
 """
 
 
-def nm(state, conn, routes=""):
+UUID = "9988e9a6-aaa4-3980-aac4-e9b6a678c51f"
+LIVE_ALL = "".join(f"{s} via {GW} metric 100 \n" for s in SUBNETS)
+
+
+def nm(state, conn, routes="", uuid=UUID, live=""):
     return {
         "wireguard_tunnel_nm_device": {
             "rc": 0,
-            "stdout": f"{state}\n{conn}",
-            "stdout_lines": [state, conn],
+            "stdout": f"{state}\n{uuid}\n{conn}",
+            "stdout_lines": [state, uuid, conn],
         },
+        "wireguard_tunnel_live_routes": {"stdout": live},
         "wireguard_tunnel_networkd_link": {"skipped": True},
         "wireguard_tunnel_nm_routes": {"stdout": routes},
     }
@@ -48,7 +54,26 @@ NO_NM = {"rc": 2, "msg": "[Errno 2] No such file or directory", "stdout": "", "s
 CASES = {
     "nm, no routes yet": (
         nm("100 (connected)", "Wired connection 1"),
-        dict(owner="networkmanager", conn="Wired connection 1", file="", current=[], foreign=[], equal=False),
+        dict(owner="networkmanager", uuid=UUID, conn="Wired connection 1", file="", current=[], foreign=[],
+             equal=False, missing=WANTED),
+    ),
+    "nm, saved and live": (
+        nm("100 (connected)", "Wired connection 1", ", ".join(WANTED), live=LIVE_ALL),
+        dict(owner="networkmanager", current=WANTED, equal=True, missing=[]),
+    ),
+    "nm, saved but not applied (one live route missing)": (
+        nm("100 (connected)", "Wired connection 1", ", ".join(WANTED),
+           live=f"10.0.0.0/24 via {GW} metric 100 \n10.100.0.0/24 via {GW} metric 100 \n"),
+        dict(owner="networkmanager", equal=True, missing=[f"192.168.1.0/24 {GW}"]),
+    ),
+    "nm, live route via the wrong gateway": (
+        nm("100 (connected)", "Wired connection 1", ", ".join(WANTED),
+           live=LIVE_ALL.replace(f"192.168.1.0/24 via {GW}", "192.168.1.0/24 via 192.168.2.1")),
+        dict(owner="networkmanager", missing=[f"192.168.1.0/24 {GW}"]),
+    ),
+    "nm, connection name with a space but no uuid": (
+        nm("100 (connected)", "Wired connection 1", uuid=""),
+        dict(owner="unknown"),
     ),
     "nm, routes present with attributes and odd spacing": (
         nm("100 (connected)", "Wired connection 1",
@@ -68,11 +93,13 @@ CASES = {
     "networkd, no nmcli": (
         {"wireguard_tunnel_nm_device": NO_NM,
          "wireguard_tunnel_networkd_link": {"rc": 0, "stdout": NETWORKCTL},
+         "wireguard_tunnel_live_routes": {"stdout": f"192.168.1.0/24 via {GW} \n"},
          "wireguard_tunnel_nm_routes": {"stdout": ""}},
-        dict(owner="networkd", conn="", file="/run/systemd/network/10-netplan-eth0.network"),
+        dict(owner="networkd", conn="", file="/run/systemd/network/10-netplan-eth0.network",
+             missing=[f"10.0.0.0/24 {GW}", f"10.100.0.0/24 {GW}"]),
     ),
     "networkd, nm installed but not managing the uplink": (
-        {"wireguard_tunnel_nm_device": {"rc": 0, "stdout": "10 (unmanaged)\n", "stdout_lines": ["10 (unmanaged)", ""]},
+        {"wireguard_tunnel_nm_device": {"rc": 0, "stdout": "10 (unmanaged)\n\n", "stdout_lines": ["10 (unmanaged)", "", ""]},
          "wireguard_tunnel_networkd_link": {"rc": 0, "stdout": NETWORKCTL},
          "wireguard_tunnel_nm_routes": {"stdout": ""}},
         dict(owner="networkd", file="/run/systemd/network/10-netplan-eth0.network"),
@@ -93,6 +120,8 @@ CASES = {
 
 FACTS = {
     "owner": "wireguard_tunnel_route_owner",
+    "uuid": "wireguard_tunnel_nm_uuid",
+    "missing": "wireguard_tunnel_live_missing",
     "conn": "wireguard_tunnel_nm_connection",
     "file": "wireguard_tunnel_network_file",
     "current": "wireguard_tunnel_nm_current",
@@ -103,6 +132,7 @@ FACTS = {
 def main():
     tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks" / "client.yml").read_text())}
     decide = tasks["Decide who owns the uplink's routes"]
+    live = tasks["Find wanted routes the kernel does not hold"]
     compare = dict(tasks["Compare the connection's routes with wg_remote_subnets"])
     compare.pop("when", None)
     report = {k: "{{ %s }}" % v for k, v in FACTS.items()}
@@ -118,9 +148,10 @@ def main():
         for name, (registered, want) in CASES.items():
             play = [{
                 "hosts": "localhost", "gather_facts": False, "connection": "local",
-                "vars": dict(registered, ansible_default_ipv4={"interface": "eth0"},
+                "vars": dict({"wireguard_tunnel_live_routes": {"stdout": ""}}, **registered,
+                             ansible_default_ipv4={"interface": "eth0"},
                              wg_local_gateway=GW, wg_remote_subnets=SUBNETS),
-                "tasks": [decide, compare, report_task],
+                "tasks": [decide, live, compare, report_task],
             }]
             path = pathlib.Path(tmp, "play.yml")
             path.write_text(yaml.safe_dump(play, sort_keys=False))
