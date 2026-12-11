@@ -5,7 +5,7 @@ One file per dataset the running engines produce: what it is, who writes and rea
 
 Scope: the `schwab-ddowell` tenant and the platform stores it depends on (NATS, TimescaleDB, VictoriaMetrics, VictoriaLogs, VictoriaTraces, Grafana, OpenBao, backups).
 Other tenant namespaces are not covered.
-`RETENTION-SETTINGS.md` lists where each store's retention is set and whether the live value matches, read by hand on 2026-12-05.
+`RETENTION-SETTINGS.md` is retired (2026-12-11): each contract's `policy` and `REPORT.md` show where retention is set and whether the live value matches.
 
 ## Commands
 
