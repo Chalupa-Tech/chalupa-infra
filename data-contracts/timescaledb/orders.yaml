@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: Orders of the live Schwab account as the feed last saw them, one row per order, updated while the order changes.
   usage: Read by go-notify for the filled-orders part of its digest and by the Recent Orders panel of the Schwab Trading dashboard.
-  limitations: Personal financial data, no value is recorded in this contract. The feed fetches orders entered in the last 7 days, at most 100, for the first linked account only (go-schwab-feed internal/schwab/client.go:536-545). The go-notify comment says the table keeps a row per order and snapshot time; the upsert keeps one row per order.
+  limitations: "Personal financial data, no value is recorded in this contract. The feed fetches orders entered in the last 7 days, at most 100, for the first linked account only (go-schwab-feed internal/schwab/client.go:536-545). The go-notify comment says the table keeps a row per order and snapshot time; the upsert keeps one row per order. Empty on 2026-12-11, and what was checked points to no account activity rather than a broken path, without proving it (market-data phase 23): every market.orders and market.transactions message the stream held (2026-12-09 to 2026-12-11) carried no order or transaction, so the store had nothing to write; and position_snapshots, sampled every 15 minutes since 2026-11-19, shows no held quantity changing and no position opening or closing. Not checked: a store write that fails on a non-empty message (none has arrived to test it), and orders cancelled or trades reversed between snapshots."
 servers:
   - server: timescaledb
     type: postgresql

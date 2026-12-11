@@ -12,13 +12,13 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 
 | Dataset | Store | Replaceability (claimed) | Rows | Rows/day | Size | Bytes/day | Retention (claimed) | Limit used | Days to limit | Readers (claimed) | Loss signal (claimed) |
 |---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
-| [EVENTS](#nats-nats-nats-events) | nats | buffer | 161,962 | 19,560 | 128 MiB | ~15 MiB | 7 d | 100% | **at cap** | 1 | not alerted |
+| [EVENTS](#nats-nats-nats-events) | nats | buffer | 161,962 | 19,560 | 128 MiB | ~15 MiB | 7 d | 100% | **at cap** | 1 | alerted |
 | [FINRA](#nats-nats-nats-finra) | nats | buffer | 0 | 22,555 | 0 B | - | unlimited | 0% | not read | 1 | not alerted |
 | [KV_FINRA_STATE](#nats-nats-nats-kv-finra-state) | nats | derived | 215 | 2 | 31 KiB | ~297 B | unlimited | - | - | 1 | **none** |
 | [KV_LISTINGS_STATE](#nats-nats-nats-kv-listings-state) | nats | derived | 3 | 1 | 882 B | ~294 B | unlimited | - | - | 1 | **none** |
 | [LISTINGS](#nats-nats-nats-listings) | nats | buffer | 0 | 23,671 | 0 B | - | unlimited | 0% | not read | 1 | not alerted |
 | [PRICES](#nats-nats-nats-prices) | nats | buffer | 0 | 0 | 0 B | - | unlimited | 0% | not read | 1 | not alerted |
-| [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 157,394 | 81,442 | 340 MiB | ~176 MiB | 2 d | 66% | - | 5 | not alerted |
+| [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 157,394 | 81,442 | 340 MiB | ~176 MiB | 2 d | 66% | - | 5 | alerted |
 | [SCHWAB_TOKENS](#nats-nats-nats-schwab-tokens) | nats | buffer | 0 | 0 | 0 B | - | 0.25 d | - | - | 1 | **none** |
 | [account_message_rejects](#timescaledb-market-public-account-message-rejects) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | **none** | not alerted |
 | [account_snapshots](#timescaledb-market-public-account-snapshots) | timescaledb | irreplaceable | 882 | 97 | 248 KiB | ~27 KiB | unlimited | - | - | 2 | not alerted |
@@ -316,11 +316,9 @@ By its contract, nothing would show rows or messages lost; not checked against t
 
 By its contract, something would show the loss, but only to someone who looks; not checked against the alert rules.
 
-- [EVENTS](#nats-nats-nats-events) (nats): the contract records its alerts as: none (alert-triage phase 23)
-- [FINRA](#nats-nats-nats-finra) (nats): the contract records the signal as: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total
-- [LISTINGS](#nats-nats-nats-listings) (nats): the contract records the signal as: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome="failed"}
-- [PRICES](#nats-nats-nats-prices) (nats): the contract records the signal as: nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome="failed"}
-- [SCHWAB_MARKET](#nats-nats-nats-schwab-market) (nats): the contract records its alerts as: none (alert-triage phase 23)
+- [FINRA](#nats-nats-nats-finra) (nats): the contract records its alerts as: none: a full discard-new stream refuses publishes, which only eventfeed_publish_errors_total shows, and no alert reads it (NatsStreamAtByteCap warns of low headroom, see alerts)
+- [LISTINGS](#nats-nats-nats-listings) (nats): the contract records its alerts as: none: a full discard-new stream refuses publishes, which only the publish and run failure counters show, and no alert reads them (NatsStreamAtByteCap warns of low headroom, see alerts)
+- [PRICES](#nats-nats-nats-prices) (nats): the contract records its alerts as: none: a full discard-new stream makes the loader wait and retry, and a load it abandons (a publish that fails, or a stream full for 2 hours) shows in the loader's logs and its non-zero exit, not in the store's counter, which counts only failures the store records; no alert reads either (NatsStreamAtByteCap warns of low headroom, see alerts)
 - [account_message_rejects](#timescaledb-market-public-account-message-rejects) (timescaledb): the contract records the signal as: the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go)
 - [account_snapshots](#timescaledb-market-public-account-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [candle_backfill_gaps](#timescaledb-market-public-candle-backfill-gaps) (timescaledb): the contract records the signal as: the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard
@@ -371,7 +369,7 @@ None.
 
 News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
 One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
-Limitations: The byte cap binds before the age limit, so the stream holds fewer than 7 days; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
+Limitations: The 128 MiB byte cap binds before the age limit, so the stream holds about 5 of its 7 days at about 25 MB a day (2026-12-11); market-data phase 23 raises go-platform's EventsMaxBytes to 512 MiB, pending release as go-platform v0.6.0; it takes effect only when go-event-feed, the stream's only declarer, is built on that release and deployed (market-data phase 22). Until then a store outage longer than what the stream holds loses events. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -383,12 +381,12 @@ Limitations: The byte cap binds before the age limit, so the stream holds fewer 
 | Transport | stream EVENTS, subjects events.>, durable market-store-events (filter events.>, DeliverAll, MaxAckPending 1; go-market-store internal/consumer/events.go:78); message ID dedup window 2 minutes (go-platform streams/streams.go EventsDuplicates) |
 | Readers | go-market-store events consumer, market-store-events (go-market-store internal/consumer/events.go) |
 | Clock | event: envelope event_time (when it happens) and published_at (the source's time), both optional, receipt: received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:177), not JetStream's |
-| Policy | retention: (declared: max_age 168h, max_bytes 134217728, limits retention, discard old (go-platform streams/streams.go:102-112, EventsConfig), live: 168h, 134217728 bytes, discard old, R3), compression: none |
+| Policy | retention: (declared: max_age 168h, max_bytes 134217728 in go-platform v0.5.0, the version go-event-feed builds with; 536870912 pending (market-data phase 23, go-platform v0.6.0 not yet released, no go-event-feed build uses it); limits retention, discard old (go-platform streams/streams.go, EventsConfig), live: 168h, 134217728 bytes, discard old, R3), compression: none |
 | Aging | tier: hot, until: 7d or 128 MiB, whichever comes first; tier: deleted, after: 7d or 128 MiB |
 | Quality | completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: Nats-Msg-Id dedup over 2 minutes (internal/event/event.go MsgID); an in-memory change filter that a restart empties, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go), alert: none (alert-triage phase 23) |
-| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml); none on stream bytes or evictions |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go), alert: NatsStreamAtByteCap: with discard old, a stream held at its cap is the condition under which the cap evicts before the consumer reads (over 95% for 30 minutes). It cannot also test that the first message is younger than max_age, as market-data phase 23 asked: the exporter publishes nats_stream_first_seq but no first-message time, and the sequence advances under age expiry as under the cap. A burst evicted in under 30 minutes is not seen; none on eventfeed_publish_errors_total |
+| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | 7 d |
 
@@ -427,7 +425,7 @@ Limitations: The byte cap binds before the age limit, so the stream holds fewer 
 
 FINRA short-interest rows pulled by go-event-feed, held until go-market-store writes them to finra_short_interest.
 One durable consumer, market-store-finra, writes the finra_short_interest table. Nothing else reads the stream.
-Limitations: Declared by go-event-feed (internal/finra/message.go), not by go-platform's streams package. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap with discard new makes go-event-feed's publishes fail when the stream is full, which stops the pull instead of dropping rows. The first run publishes about 4 million rows.
+Limitations: Declared by go-event-feed (internal/finra/message.go) from go-platform's definition (streams.FinraConfig, since market-data phase 29), so its cap changes in go-platform and takes effect when go-event-feed takes that release. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap with discard new makes go-event-feed's publishes fail when the stream is full, which stops the pull instead of dropping rows. The first run publishes about 4 million rows.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -443,8 +441,8 @@ Limitations: Declared by go-event-feed (internal/finra/message.go), not by go-pl
 | Aging | tier: hot, until: acknowledged by market-store-finra; tier: deleted, after: acknowledgement |
 | Quality | completeness: go-event-feed's FINRA_STATE bucket records a settlement date only when the rows published equal FINRA's record-total, timeliness: EventFeedPollerStale for poller finra_short_interest, uniqueness: Nats-Msg-Id over sha256(settlement_date\|symbol\|row_hash), dedup window 2 minutes, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total, alert: none |
-| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-finra (alert-rules.yaml); NatsConsumerBacklog fires during the first run's backfill if the publisher outpaces the consumer |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total, alert: none: a full discard-new stream refuses publishes, which only eventfeed_publish_errors_total shows, and no alert reads it (NatsStreamAtByteCap warns of low headroom, see alerts) |
+| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-finra (alert-rules.yaml); NatsConsumerBacklog fires during the first run's backfill if the publisher outpaces the consumer; NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -578,7 +576,7 @@ Limitations: The bucket says the poller published the run, not that the store co
 
 The rows of the three daily listing files (Nasdaq Trader's nasdaqlisted and otherlisted, SEC's company tickers) published by go-event-feed, and the message that closes each run, held until go-market-store writes them to listing_snapshots and listing_snapshot_runs.
 One durable consumer, market-store-listings, writes both tables. Nothing else reads the stream. Each poll of all sources is one run (run_id); its listings.row messages come first and its listings.run message last, and the consumer handles one message at a time so the run message is never handled before the rows published ahead of it.
-Limitations: Declared by go-event-feed (internal/listings/message.go), not by go-platform's streams package. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap (128 MiB, about 23,700 rows of a few hundred bytes a day) with discard new makes go-event-feed's publishes fail when the stream is full, which fails the run instead of dropping rows. A run message lost between the rows and the stream leaves the run loading for ever.
+Limitations: Declared by go-event-feed (internal/listings/message.go) from go-platform's definition (streams.ListingsConfig, since market-data phase 29), so its cap changes in go-platform and takes effect when go-event-feed takes that release. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap (128 MiB, about 23,700 rows of a few hundred bytes a day) with discard new makes go-event-feed's publishes fail when the stream is full, which fails the run instead of dropping rows. A run message lost between the rows and the stream leaves the run loading for ever.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -594,8 +592,8 @@ Limitations: Declared by go-event-feed (internal/listings/message.go), not by go
 | Aging | tier: hot, until: acknowledged by market-store-listings; tier: deleted, after: acknowledgement |
 | Quality | completeness: the run message carries the per-source row counts the poller published, which the store compares with what it stored before it calls the run complete, timeliness: EventFeedPollerStale for poller listing_snapshots, uniqueness: Nats-Msg-Id over sha256(run_id\|source\|symbol) for rows and sha256(run_id\|run\|status) for run messages, dedup window 2 minutes, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome="failed"}, alert: none |
-| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-listings (alert-rules.yaml) |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome="failed"}, alert: none: a full discard-new stream refuses publishes, which only the publish and run failure counters show, and no alert reads them (NatsStreamAtByteCap warns of low headroom, see alerts) |
+| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-listings (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -647,8 +645,8 @@ Limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not
 | Aging | tier: hot, until: acknowledged by market-store-prices; tier: deleted, after: acknowledgement |
 | Quality | completeness: the fetch message carries the row count, which the store compares with what it stored before it calls the fetch complete, timeliness: none, uniqueness: Nats-Msg-Id dedup window 2 minutes, validity: none on the stream; the consumer skips bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome="failed"}, alert: none |
-| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml) |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome="failed"}, alert: none: a full discard-new stream makes the loader wait and retry, and a load it abandons (a publish that fails, or a stream full for 2 hours) shows in the loader's logs and its non-zero exit, not in the store's counter, which counts only failures the store records; no alert reads either (NatsStreamAtByteCap warns of low headroom, see alerts) |
+| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -684,7 +682,7 @@ Limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not
 
 Quotes, candles, option chains, movers, and the live account's account, order and transaction snapshots published by go-schwab-feed, held until go-market-store writes them to TimescaleDB.
 Three durables write the market database; go-paper-trader reads quotes with a plain subscription; go-event-feed reads the last market.account message.
-Limitations: Carries personal financial data on market.account, market.orders and market.transactions. The subject market.positions is declared in go-platform but go-schwab-feed never publishes it.
+Limitations: Carries personal financial data on market.account, market.orders and market.transactions. Positions travel in market.account. The subject market.positions has a publisher that nothing calls and no reader; market-data phase 23 removes both, pending release as go-schwab-feed v0.17.0 and go-platform v0.6.0 (on 2026-12-11 neither is released and the chart pins go-schwab-feed v0.16.0).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -700,8 +698,8 @@ Limitations: Carries personal financial data on market.account, market.orders an
 | Aging | tier: hot, until: 48h or 512 MiB, whichever comes first; tier: deleted, after: 48h or 512 MiB |
 | Quality | completeness: schwab_feed_nats_publish_errors_total counts failed publishes, read by no alert, timeliness: NatsConsumerNotPulling and NatsConsumerBacklog per durable, uniqueness: options parts carry a Nats-Msg-Id (internal/feed/options.go OptionMsgID); other subjects none, validity: none |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go), alert: none (alert-triage phase 23) |
-| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml); none on stream bytes or evictions |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go), alert: NatsStreamAtByteCap: with discard old, a stream held at its cap is the condition under which the cap evicts before the consumer reads (over 95% for 30 minutes). It cannot also test that the first message is younger than max_age, as market-data phase 23 asked: the exporter publishes nats_stream_first_seq but no first-message time, and the sequence advances under age expiry as under the cap. A burst evicted in under 30 minutes is not seen; none on the publish failure counters (alert-triage phase 23) |
+| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the 512 MiB cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml) |
 | Sensitivity | personal financial |
 | Retention | 2 d |
 
@@ -797,7 +795,7 @@ Limitations: A work queue, so an acknowledged message is deleted; the stream is 
 
 Quarantine of market.account and market.orders messages the writer cannot store as rows, kept byte for byte for replay after the stream drops them.
 Expected to stay empty; read by hand when a rejection counter moves.
-Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. The body column holds the raw message, which is account data: it is personal financial even though no row is expected.
+Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. The body column holds the raw message, which is account data: it is personal financial even though no row is expected. Empty on 2026-12-11. That no account message was refused is not shown: a quarantine write that fails makes the consumer negatively acknowledge the message and leaves this table empty too (go-market-store internal/consumer/account.go:195-199), and a retry that then succeeds leaves no trace here; the consumer's logs and handler errors show it, and NatsConsumerBacklog only if the retries stall for 30 minutes (market-data phase 23).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -876,7 +874,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 
 Quote-derived candles that have no matching Schwab price-history bar after the expected backfill delay, at 5m, 1h and 1d.
 The reconciliation check of the quote-to-candle chain; a row is a bar the nightly backfill has not (yet) produced a counterpart for.
-Limitations: Plain views over candles, computed on every read. Each only looks at days or hours where Schwab history exists for some symbol, so a symbol or day with no Schwab bars at all is not listed (the 5m view needs a Schwab 5m bar on the same Chicago day; the 1h view needs a 30m bar in that hour). The 1d view compares the UTC date of the quote bar with the Chicago date of the Schwab bar.
+Limitations: Plain views over candles, computed on every read. Each only looks at days or hours where Schwab history exists for some symbol (the 5m view needs a Schwab 5m bar of any symbol on the same Chicago day; the 1h view needs a 30m bar in that hour). That guard has no symbol match, so one symbol's bars cannot hide another's gap: a symbol with no Schwab bars on a day another symbol has them is listed (checked by hand, market-data phase 23: AIEQ's 11 missing 5m bars on 2026-12-09 are all listed). What it hides is a whole day or hour with no Schwab bars for any symbol, so a failed history poll, or a rename of the Schwab registration (the views name it literally, migrations/001_candle_reconciliation_views.sql), shows no gaps rather than all of them. The 1d view compares the UTC date of the quote bar with the Chicago date of the Schwab bar.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -913,7 +911,7 @@ Limitations: Plain views over candles, computed on every read. Each only looks a
 
 How far a quote-derived bar's close, high and low sit from the matching Schwab price-history bar, as a fraction of the Schwab value, at 5m, 1h and 1d.
 The reconciliation check of the quote-to-candle chain; read for the size of the disagreement between the two sources.
-Limitations: Plain views over candles, computed on every read, and only for bars where both sources exist. The 5m view admits sources `quote` and `quote-derived`, but no code in the repos writes `quote-derived`. The 1h view builds the Schwab hour from two 30m bars (HAVING count = 2). The 1d view matches the Chicago date of the Schwab bar to the UTC date of the quote bar.
+Limitations: Plain views over candles, computed on every read, and only for bars where both sources exist. The 5m view admits sources `quote` and `quote-derived`, but no code in the repos writes `quote-derived` (nor did any commit since the views were added), so the second value matches nothing and does no harm. The views name the Schwab registration literally (migrations/001_candle_reconciliation_views.sql), so a rename empties them. The 1h view builds the Schwab hour from two 30m bars (HAVING count = 2). The 1d view matches the Chicago date of the Schwab bar to the UTC date of the quote bar.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1546,7 +1544,7 @@ Limitations: Partial chains are possible when a multi-part publish fails after r
 
 One row per change of a live order's status or filled quantity, keyed on the order's business key.
 No reader found: go-notify reads the separate orders table, not this one.
-Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. observed_at is the feed's timestamp of the snapshot that first showed the state, so it can lag the real change.
+Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. observed_at is the feed's timestamp of the snapshot that first showed the state, so it can lag the real change. Empty on 2026-12-11; every market.orders message the stream held (2026-12-09 to 2026-12-11) carried no order, so there was nothing to record (see orders; market-data phase 23).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1585,7 +1583,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 
 Orders of the live Schwab account as the feed last saw them, one row per order, updated while the order changes.
 Read by go-notify for the filled-orders part of its digest and by the Recent Orders panel of the Schwab Trading dashboard.
-Limitations: Personal financial data, no value is recorded in this contract. The feed fetches orders entered in the last 7 days, at most 100, for the first linked account only (go-schwab-feed internal/schwab/client.go:536-545). The go-notify comment says the table keeps a row per order and snapshot time; the upsert keeps one row per order.
+Limitations: Personal financial data, no value is recorded in this contract. The feed fetches orders entered in the last 7 days, at most 100, for the first linked account only (go-schwab-feed internal/schwab/client.go:536-545). The go-notify comment says the table keeps a row per order and snapshot time; the upsert keeps one row per order. Empty on 2026-12-11, and what was checked points to no account activity rather than a broken path, without proving it (market-data phase 23): every market.orders and market.transactions message the stream held (2026-12-09 to 2026-12-11) carried no order or transaction, so the store had nothing to write; and position_snapshots, sampled every 15 minutes since 2026-11-19, shows no held quantity changing and no position opening or closing. Not checked: a store write that fails on a non-empty message (none has arrived to test it), and orders cancelled or trades reversed between snapshots.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1669,7 +1667,7 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/sto
 
 Event log of non-trade cash movements of a paper book: operator journal entries, dividend credits, fee debits.
 go-paper-trader restore folds adjustments with seq above the snapshot's last_adjustment_seq into cash; rebuild-projections reads them.
-Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:347 in go-schwab-accounts-and-trading), not by a migration. Plain table, append-only. Amounts are of a simulated book. No dashboard reads it.
+Limitations: Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:347 in go-schwab-accounts-and-trading), not by a migration. Plain table, append-only. Amounts are of a simulated book. No dashboard reads it. Written only when the operator adjusts a paper book's cash (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:2070); empty on 2026-12-11, consistent with no adjustment having been made; not checked further (market-data phase 23).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2162,7 +2160,7 @@ Limitations: Row-level security is on with no policy, so the application roles c
 
 Trade transactions of the live Schwab account, one row per transaction.
 Feeds the Cumulative P&L panel of the Schwab Trading dashboard.
-Limitations: Personal financial data, no value is recorded in this contract. Only transactions of type TRADE, the last 30 days at each poll, first linked account only (go-schwab-feed internal/schwab/client.go:625-640).
+Limitations: Personal financial data, no value is recorded in this contract. Only transactions of type TRADE, the last 30 days at each poll, first linked account only (go-schwab-feed internal/schwab/client.go:625-640). Empty on 2026-12-11, and what was checked points to no account activity rather than a broken path, without proving it (market-data phase 23): every market.orders and market.transactions message the stream held (2026-12-09 to 2026-12-11) carried no order or transaction, so the store had nothing to write; and position_snapshots, sampled every 15 minutes since 2026-11-19, shows no held quantity changing and no position opening or closing. Not checked: a store write that fails on a non-empty message (none has arrived to test it), and orders cancelled or trades reversed between snapshots.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

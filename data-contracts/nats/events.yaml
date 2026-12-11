@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
   usage: One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
-  limitations: The byte cap binds before the age limit, so the stream holds fewer than 7 days; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
+  limitations: The 128 MiB byte cap binds before the age limit, so the stream holds about 5 of its 7 days at about 25 MB a day (2026-12-11); market-data phase 23 raises go-platform's EventsMaxBytes to 512 MiB, pending release as go-platform v0.6.0; it takes effect only when go-event-feed, the stream's only declarer, is built on that release and deployed (market-data phase 22). Until then a store outage longer than what the stream holds loses events. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 servers:
   - server: nats
     type: custom
@@ -41,7 +41,7 @@ schema:
     physicalType: subject
     description: Kalshi prediction-market prices; published by go-event-feed (internal/pollers/kalshi.go:158).
 slaProperties:
-  - { property: retention, value: 7, unit: d, description: "max_age 168h, but the 134217728-byte cap with discard old binds first, so the stream holds less than 7 days (see Measured)" }
+  - { property: retention, value: 7, unit: d, description: "max_age 168h, but the 134217728-byte cap with discard old binds first, so the stream holds less than 7 days (see Measured), until go-event-feed takes the 512 MiB cap" }
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; the events table is the store (messages past the byte cap are gone, the poll is not replayable)
@@ -56,7 +56,7 @@ customProperties:
     value: { event: "envelope event_time (when it happens) and published_at (the source's time), both optional", receipt: "received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:177), not JetStream's" }
   - property: policy
     value:
-      retention: { declared: "max_age 168h, max_bytes 134217728, limits retention, discard old (go-platform streams/streams.go:102-112, EventsConfig)", live: "168h, 134217728 bytes, discard old, R3" }
+      retention: { declared: "max_age 168h, max_bytes 134217728 in go-platform v0.5.0, the version go-event-feed builds with; 536870912 pending (market-data phase 23, go-platform v0.6.0 not yet released, no go-event-feed build uses it); limits retention, discard old (go-platform streams/streams.go, EventsConfig)", live: "168h, 134217728 bytes, discard old, R3" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "7d or 128 MiB, whichever comes first" }, { tier: deleted, after: "7d or 128 MiB" }]
@@ -65,12 +65,12 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go)", alert: "none (alert-triage phase 23)" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go)", alert: "NatsStreamAtByteCap: with discard old, a stream held at its cap is the condition under which the cap evicts before the consumer reads (over 95% for 30 minutes). It cannot also test that the first message is younger than max_age, as market-data phase 23 asked: the exporter publishes nats_stream_first_seq but no first-message time, and the sequence advances under age expiry as under the cap. A burst evicted in under 30 minutes is not seen; none on eventfeed_publish_errors_total" }
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml)"
-      - none on stream bytes or evictions
+      - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml)"
   - property: sensitivity
     value: public market data
   - property: measure

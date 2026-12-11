@@ -8,7 +8,7 @@ domain: account-history
 description:
   purpose: "Quarantine of market.account and market.orders messages the writer cannot store as rows, kept byte for byte for replay after the stream drops them."
   usage: "Expected to stay empty; read by hand when a rejection counter moves."
-  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. The body column holds the raw message, which is account data: it is personal financial even though no row is expected."
+  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. The body column holds the raw message, which is account data: it is personal financial even though no row is expected. Empty on 2026-12-11. That no account message was refused is not shown: a quarantine write that fails makes the consumer negatively acknowledge the message and leaves this table empty too (go-market-store internal/consumer/account.go:195-199), and a retry that then succeeds leaves no trace here; the consumer's logs and handler errors show it, and NatsConsumerBacklog only if the retries stall for 30 minutes (market-data phase 23)."
 servers:
   - server: timescaledb
     type: postgresql

@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: Quote-derived candles that have no matching Schwab price-history bar after the expected backfill delay, at 5m, 1h and 1d.
   usage: The reconciliation check of the quote-to-candle chain; a row is a bar the nightly backfill has not (yet) produced a counterpart for.
-  limitations: Plain views over candles, computed on every read. Each only looks at days or hours where Schwab history exists for some symbol, so a symbol or day with no Schwab bars at all is not listed (the 5m view needs a Schwab 5m bar on the same Chicago day; the 1h view needs a 30m bar in that hour). The 1d view compares the UTC date of the quote bar with the Chicago date of the Schwab bar.
+  limitations: "Plain views over candles, computed on every read. Each only looks at days or hours where Schwab history exists for some symbol (the 5m view needs a Schwab 5m bar of any symbol on the same Chicago day; the 1h view needs a 30m bar in that hour). That guard has no symbol match, so one symbol's bars cannot hide another's gap: a symbol with no Schwab bars on a day another symbol has them is listed (checked by hand, market-data phase 23: AIEQ's 11 missing 5m bars on 2026-12-09 are all listed). What it hides is a whole day or hour with no Schwab bars for any symbol, so a failed history poll, or a rename of the Schwab registration (the views name it literally, migrations/001_candle_reconciliation_views.sql), shows no gaps rather than all of them. The 1d view compares the UTC date of the quote bar with the Chicago date of the Schwab bar."
 servers:
   - server: timescaledb
     type: postgresql

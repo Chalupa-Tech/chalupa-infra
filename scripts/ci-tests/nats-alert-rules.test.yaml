@@ -493,3 +493,184 @@ tests:
       - eval_time: 30m
         alertname: NatsJetStreamReservedHigh
         exp_alerts: []
+
+  # EVENTS on 2026-12-06: full to the byte on its leader. Fires at 30
+  # minutes, not before.
+  - name: a stream held at its byte cap fires at 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '134217005x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '134217728x50'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: EVENTS
+              severity: warning
+
+  # Only the leader counts: a follower that reports more bytes (lagging, or
+  # about to be replaced) does not fire, and one that reports fewer bytes
+  # and a larger cap (an old config) does not hide the leader.
+  - name: only the stream leader's bytes count
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '67108864x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '134217728x50'
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-0", is_stream_leader="false"}'
+        values: '134217005x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-0", is_stream_leader="false"}'
+        values: '134217728x50'
+      - series: 'nats_stream_total_bytes{stream_name="SCHWAB_MARKET", pod="nats-1", is_stream_leader="true"}'
+        values: '530000000x50'
+      - series: 'nats_stream_limit_bytes{stream_name="SCHWAB_MARKET", pod="nats-1", is_stream_leader="true"}'
+        values: '536870912x50'
+      - series: 'nats_stream_total_bytes{stream_name="SCHWAB_MARKET", pod="nats-2", is_stream_leader="false"}'
+        values: '1000x50'
+      - series: 'nats_stream_limit_bytes{stream_name="SCHWAB_MARKET", pod="nats-2", is_stream_leader="false"}'
+        values: '5368709120x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: SCHWAB_MARKET
+              severity: warning
+
+  # The threshold is over 95%: exactly 95% is quiet, 95.1% fires.
+  - name: the threshold is strictly over 95 percent
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="AT", pod="nats-1", is_stream_leader="true"}'
+        values: '950x50'
+      - series: 'nats_stream_limit_bytes{stream_name="AT", pod="nats-1", is_stream_leader="true"}'
+        values: '1000x50'
+      - series: 'nats_stream_total_bytes{stream_name="OVER", pod="nats-1", is_stream_leader="true"}'
+        values: '951x50'
+      - series: 'nats_stream_limit_bytes{stream_name="OVER", pod="nats-1", is_stream_leader="true"}'
+        values: '1000x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: OVER
+              severity: warning
+
+  # No cap: -1 (unlimited) and 0 are left out, whatever the stream holds.
+  - name: streams without a cap stay quiet
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="KV_FINRA_STATE", pod="nats-1", is_stream_leader="true"}'
+        values: '32002x50'
+      - series: 'nats_stream_limit_bytes{stream_name="KV_FINRA_STATE", pod="nats-1", is_stream_leader="true"}'
+        values: '-1x50'
+      - series: 'nats_stream_total_bytes{stream_name="ZERO", pod="nats-1", is_stream_leader="true"}'
+        values: '5000x50'
+      - series: 'nats_stream_limit_bytes{stream_name="ZERO", pod="nats-1", is_stream_leader="true"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+
+  # A discard-new work queue briefly full (25 minutes) while its consumer
+  # catches up: quiet during the burst and after it.
+  - name: a stream full for less than 30 minutes stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="FINRA", pod="nats-2", is_stream_leader="true"}'
+        values: '0x5 268000000x24 1000x25'
+      - series: 'nats_stream_limit_bytes{stream_name="FINRA", pod="nats-2", is_stream_leader="true"}'
+        values: '268435456x55'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+
+  # Saturation that dips once before 30 minutes restarts the clock: high
+  # from minute 2 to 21, low at 22, high again from 23. Quiet at 36 cumulative high minutes, firing
+  # only after 30 uninterrupted ones.
+  - name: a dip restarts the 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '0x1 960x19 0 960x45'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '1000x68'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+      - eval_time: 52m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+      - eval_time: 53m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: EVENTS
+              severity: warning
+
+  # A leader handover can leave two leader series for a stream for a scrape
+  # or two: the rule takes the larger reading, never their sum (which would
+  # read 2 x 50% as over the cap) or the smaller (which would hide it).
+  - name: two leader series for one stream are not added
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '500x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '1000x50'
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-2", is_stream_leader="true"}'
+        values: '510x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-2", is_stream_leader="true"}'
+        values: '1000x50'
+      - series: 'nats_stream_total_bytes{stream_name="FINRA", pod="nats-1", is_stream_leader="true"}'
+        values: '990x50'
+      - series: 'nats_stream_limit_bytes{stream_name="FINRA", pod="nats-1", is_stream_leader="true"}'
+        values: '1000x50'
+      - series: 'nats_stream_total_bytes{stream_name="FINRA", pod="nats-0", is_stream_leader="true"}'
+        values: '100x50'
+      - series: 'nats_stream_limit_bytes{stream_name="FINRA", pod="nats-0", is_stream_leader="true"}'
+        values: '1000x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: FINRA
+              severity: warning
+
+  # A handover that overlaps a cap change: nats-1 still reports the old cap
+  # and is over 99% of it, nats-2 reports the new cap. Each pod's bytes are
+  # read against its own cap, so the warning holds; dividing the largest
+  # bytes by the largest cap would read 127/512.
+  - name: each leader series is read against its own cap
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '127x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '128x50'
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-2", is_stream_leader="true"}'
+        values: '120x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-2", is_stream_leader="true"}'
+        values: '512x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: EVENTS
+              severity: warning

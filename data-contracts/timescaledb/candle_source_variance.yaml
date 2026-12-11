@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: How far a quote-derived bar's close, high and low sit from the matching Schwab price-history bar, as a fraction of the Schwab value, at 5m, 1h and 1d.
   usage: The reconciliation check of the quote-to-candle chain; read for the size of the disagreement between the two sources.
-  limitations: Plain views over candles, computed on every read, and only for bars where both sources exist. The 5m view admits sources `quote` and `quote-derived`, but no code in the repos writes `quote-derived`. The 1h view builds the Schwab hour from two 30m bars (HAVING count = 2). The 1d view matches the Chicago date of the Schwab bar to the UTC date of the quote bar.
+  limitations: Plain views over candles, computed on every read, and only for bars where both sources exist. The 5m view admits sources `quote` and `quote-derived`, but no code in the repos writes `quote-derived` (nor did any commit since the views were added), so the second value matches nothing and does no harm. The views name the Schwab registration literally (migrations/001_candle_reconciliation_views.sql), so a rename empties them. The 1h view builds the Schwab hour from two 30m bars (HAVING count = 2). The 1d view matches the Chicago date of the Schwab bar to the UTC date of the quote bar.
 servers:
   - server: timescaledb
     type: postgresql

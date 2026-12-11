@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: FINRA short-interest rows pulled by go-event-feed, held until go-market-store writes them to finra_short_interest.
   usage: One durable consumer, market-store-finra, writes the finra_short_interest table. Nothing else reads the stream.
-  limitations: Declared by go-event-feed (internal/finra/message.go), not by go-platform's streams package. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap with discard new makes go-event-feed's publishes fail when the stream is full, which stops the pull instead of dropping rows. The first run publishes about 4 million rows.
+  limitations: Declared by go-event-feed (internal/finra/message.go) from go-platform's definition (streams.FinraConfig, since market-data phase 29), so its cap changes in go-platform and takes effect when go-event-feed takes that release. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap with discard new makes go-event-feed's publishes fail when the stream is full, which stops the pull instead of dropping rows. The first run publishes about 4 million rows.
 servers:
   - server: nats
     type: custom
@@ -45,11 +45,12 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total", alert: "none" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total", alert: "none: a full discard-new stream refuses publishes, which only eventfeed_publish_errors_total shows, and no alert reads it (NatsStreamAtByteCap warns of low headroom, see alerts)" }
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
       - "NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-finra (alert-rules.yaml); NatsConsumerBacklog fires during the first run's backfill if the publisher outpaces the consumer"
+      - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml)"
   - property: sensitivity
     value: public market data
   - property: measure

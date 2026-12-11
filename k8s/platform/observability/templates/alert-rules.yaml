@@ -543,6 +543,31 @@ spec:
             summary: "NATS JetStream reservations on {{ "{{" }} $labels.pod {{ "}}" }} are over 75% of its limit"
             description: "The streams' max_bytes add up to more than 75% of max_file_store, so the next stream or key-value bucket may be refused with err_code 10047. Grow the volumes and the limit before shipping a service that declares a stream: docs/runbooks/nats-jetstream-storage-expand.md."
 
+        # Sustained low headroom under a stream's byte cap: over 95% for 30
+        # minutes. It does not show truncation or refusal, which are not
+        # metrics here; it is the warning before them. With discard old
+        # (EVENTS, SCHWAB_MARKET) a cap that binds holds less than max_age, and
+        # a consumer outage longer than what it holds loses messages: EVENTS
+        # held 3.9 of its 7 days on 2026-12-06 at 128 MiB (market-data
+        # phase-23). With discard new (FINRA, LISTINGS, PRICES) a full stream
+        # refuses publishes. The description sends the responder to check
+        # which. Streams without a cap (-1) or with 0 are left out. Each series
+        # is divided by its own pod's cap before the maximum, so a handover
+        # that overlaps a cap change cannot pair one pod's bytes with another's
+        # cap.
+        - alert: NatsStreamAtByteCap
+          expr: |
+            max by (stream_name) (
+              nats_stream_total_bytes{is_stream_leader="true"}
+                / (nats_stream_limit_bytes{is_stream_leader="true"} > 0)
+            ) > 0.95
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS stream {{ "{{" }} $labels.stream_name {{ "}}" }} is near its byte cap"
+            description: "For 30 minutes the stream has held more than 95% of its max_bytes: low headroom, not yet proof of loss. With discard old, a first message (jsz) younger than max_age is a clue that the cap truncates the stream: check the stream's history (bytes and first sequence over the last days) before attributing it. With discard new, check the publisher's publish errors for refusals. To raise the cap, change its definition (go-platform streams for SCHWAB_MARKET, EVENTS, FINRA and LISTINGS, which take effect when the declaring service takes the release; go-schwab-feed for PRICES; data-contracts/nats/<stream>.yaml names the declarer), after checking NatsJetStreamReservedHigh headroom, or find what grew."
+
     # ── Info ─────────────────────────────────────────────────────────
     - name: info
       rules:
