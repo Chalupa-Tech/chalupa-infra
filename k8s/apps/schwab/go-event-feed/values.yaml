@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-event-feed
-  tag: v0.5.2
+  tag: v0.6.0
 
 metrics:
   port: 9090
