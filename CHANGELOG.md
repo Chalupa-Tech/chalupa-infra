@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (fw-infra phase 16, cross-site routes survive a link drop)
+
+- `wireguard_tunnel`: on client nodes, the cross-site routes belong to the uplink's manager instead of the `wg-static-routes` oneshot, which installed them once at boot: NetworkManager `ipv4.routes` on the uplink connection (dpi1, dpi3), or a systemd-networkd drop-in (fw1). A carrier loss on 2026-11-24 flushed the routes for 17.5 hours; a 70 s link drop on each node now restores them by itself. The oneshot and its script are removed.
+- `deploy-infra.yml` runs `wireguard.yml` when the role, a playbook or the inventory changes; the role was never applied by CI before, so the 2026-04 boot-race fix (#373) had not reached any node. Dispatch takes `playbook=wireguard`, `limit` (one host or group) and `check` (dry run). `wireguard.yml` runs one host at a time, the `wg0.conf` task no longer prints its diff (the private key), and CI skips tpi2.
+
+### Added (fw-infra phase 16)
+
+- `CrossSiteRouteMissing` (critical, 5m): a Dustin-site client node without all of its cross-site routes via 192.168.2.24. node-exporter's `network_route` collector is enabled for it; gateway-less route series (one per Tailscale peer) are dropped at scrape.
+
+### Changed (fw-infra phase 16)
+
+- vmagent must run in site-dpi, beside vmsingle, so a TP partition shows as TP targets down instead of stopping every scrape.
+
 ### Fixed (market-data phase 28)
 
 - go-market-store memory: request 64Mi, limit 256Mi (was 32Mi and 64Mi). A `market-store-prices` batch of up to 40,000 rows was OOMKilled on the first watchlist load, restarting every consumer in the pod.

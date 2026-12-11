@@ -132,3 +132,26 @@ Or re-run Ansible:
 ```bash
 ansible-playbook playbooks/wireguard.yml --limit <affected_nodes>
 ```
+
+### Superseded: the uplink's manager owns the routes (2026-12-11, fw-infra phase 16)
+
+The 2026-04-10 fix never reached the nodes: no CI path ran `wireguard.yml`, so the wait loop and `Restart=on-failure` above stayed in the repo only.
+On 2026-11-24 a 72 s carrier loss on dpi1, dpi2 and dpi3 flushed every route through `eth0`; NetworkManager restored its own, and the cross-site routes, installed once at boot, stayed gone for 17.5 hours.
+
+`wg-static-routes` is removed from every client node. The routes now belong to whatever manages the uplink, so a link change restores them:
+
+- NetworkManager (dpi1, dpi3): `ipv4.routes` on the uplink connection (`Wired connection 1`).
+- systemd-networkd (fw1): the drop-in `/etc/systemd/network/10-netplan-eth0.network.d/60-wg-routes.conf`.
+
+`deploy-infra.yml` runs `wireguard.yml` on any change to the role, a playbook or the inventory, one host at a time.
+The `CrossSiteRouteMissing` alert fires when a Dustin-site client node lacks any of the routes via 192.168.2.24 for 5 minutes.
+
+Quick recovery now:
+
+```bash
+nmcli device reapply eth0          # NetworkManager nodes
+networkctl reconfigure eth0        # systemd-networkd nodes (fw1)
+ip route get 192.168.1.125         # must go via 192.168.2.24
+```
+
+Or re-apply the config through CI: `gh workflow run deploy-infra.yml -f playbook=wireguard -f limit=<node>`.
