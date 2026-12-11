@@ -75,7 +75,7 @@
   when:
     - wireguard_tunnel_wg_conf is changed or wireguard_tunnel_wg_live.stdout == 'stale'
     - not (wg_gateway_apply | bool)
-    - not ansible_check_mode
+    # Also in check mode: a dry run must stop where the real run would.
 
 - name: Enable and start wg-quick service
   ansible.builtin.systemd:

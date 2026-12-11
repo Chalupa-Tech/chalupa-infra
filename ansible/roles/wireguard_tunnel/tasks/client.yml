@@ -224,9 +224,8 @@
   when: not ansible_check_mode
 
 # NetworkManager's view of a profile can hold unsaved changes (an in-memory
-# profile, or `nmcli connection modify --temporary`). Reload the profile from
-# its file, which drops any such change without touching the device, then
-# read it: the routes must be in a file under /etc to survive a reboot.
+# profile, or `nmcli connection modify --temporary`), so read the routes from
+# the profile's file under /etc: only those survive a reboot.
 - name: Check the connection saved the routes to disk
   ansible.builtin.shell: |
     set -euo pipefail
@@ -237,8 +236,12 @@
       /etc/*) ;;
       *) echo "profile $UUID is not saved under /etc (file: '$f')" >&2; exit 1 ;;
     esac
-    nmcli connection load "$f"
-    nmcli -g ipv4.routes connection show uuid "$UUID"
+    # The file, not NetworkManager's copy in memory: it is what a reboot
+    # reads, and `nmcli connection load` can exit 0 on a file it rejected.
+    # Printed in nmcli's ipv4.routes format: "dest gw, dest gw".
+    awk -F= '/^\[/ { s = $0; next }
+      s == "[ipv4]" && $1 ~ /^route[0-9]+$/ { split($2, a, ","); printf "%s%s %s", (n++ ? ", " : ""), a[1], a[2] }
+      END { print "" }' "$f"
   args:
     executable: /bin/bash
   environment:
