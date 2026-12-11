@@ -14,6 +14,8 @@
     owner: root
     group: root
     mode: "0600"
+  # The file holds the private key: never print it with --diff.
+  diff: false
   notify: Restart wg-quick
 
 - name: Enable and start wg-quick service

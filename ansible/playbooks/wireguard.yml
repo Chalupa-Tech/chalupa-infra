@@ -2,5 +2,8 @@
 - name: Configure WireGuard site-to-site tunnels
   hosts: site_dustin:site_tayven:site_oracle
   become: true
+  # One host at a time: a failure stops the play before the next node, and
+  # two gateways never restart wg0 together.
+  serial: 1
   roles:
     - wireguard_tunnel

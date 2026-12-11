@@ -14,13 +14,22 @@ on:
   workflow_dispatch:
     inputs:
       playbook:
-        description: 'Playbook to run (site | minio | backups | docker-node | all)'
+        description: 'Playbook to run (site | minio | backups | docker-node | wireguard | all)'
         required: false
         default: all
       tags:
         description: 'Optional --tags for the cluster playbooks (e.g. offsite-copy)'
         required: false
         default: ''
+      limit:
+        description: 'wireguard only: one host or group to run on (e.g. dpi1), inside CI_LIMIT'
+        required: false
+        default: ''
+      check:
+        description: 'wireguard only: dry run (--check --diff), changes nothing'
+        type: boolean
+        required: false
+        default: false
 
 # One deploy at a time: two runs both write MinIO users and seed OpenBao from
 # their own checkout, so an older run finishing last could restore old keys.
@@ -34,8 +43,10 @@ env:
   ANSIBLE_REMOTE_USER: "ci"
   # Hosts CI must not touch. tpi1 is cordoned for session 250's storage
   # work and tpi3 is no longer a cluster node (TP site removal); both are
-  # still in the inventory for the operator's own runs.
-  CI_LIMIT: "all:!tpi1:!tpi3"
+  # still in the inventory for the operator's own runs. tpi2 has no working
+  # sshd and no ansible_host, but is still in site_tayven, which
+  # wireguard.yml targets.
+  CI_LIMIT: "all:!tpi1:!tpi2:!tpi3"
 
 jobs:
   detect-changes:
@@ -46,6 +57,7 @@ jobs:
       run_minio: ${{ steps.filter.outputs.minio }}
       run_backups: ${{ steps.filter.outputs.backups }}
       run_docker: ${{ steps.filter.outputs.docker }}
+      run_wireguard: ${{ steps.filter.outputs.wireguard }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,6 +73,7 @@ jobs:
             echo "minio=$( [ "$INPUT" = "minio" ] || [ "$INPUT" = "all" ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
             echo "backups=$( [ "$INPUT" = "backups" ] || [ "$INPUT" = "all" ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
             echo "docker=$( [ "$INPUT" = "docker-node" ] || [ "$INPUT" = "all" ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+            echo "wireguard=$( [ "$INPUT" = "wireguard" ] || [ "$INPUT" = "all" ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -71,6 +84,7 @@ jobs:
           SITE=false
           MINIO=false
           DOCKER=false
+          WIREGUARD=false
 
           # Roles applied by bootstrap.yml. k3s_hardening is there too (the
           # finalize play and the rolling etcd snapshot play); it was missing,
@@ -85,17 +99,24 @@ jobs:
           if echo "$CHANGED" | grep -qE '^ansible/roles/gitea_setup/|^ansible/playbooks/docker-node\.yml'; then
             DOCKER=true
           fi
+          # Cross-site tunnels and client routes: wireguard.yml, its own
+          # playbook. It was missing, so its changes never reached the nodes.
+          if echo "$CHANGED" | grep -qE '^ansible/roles/wireguard_tunnel/'; then
+            WIREGUARD=true
+          fi
           # Always run both if shared inventory/group_vars changed
           if echo "$CHANGED" | grep -qE '^ansible/(inventory|playbooks)/'; then
             SITE=true
             MINIO=true
             DOCKER=true
+            WIREGUARD=true
           fi
 
           echo "site=$SITE" >> "$GITHUB_OUTPUT"
           echo "minio=$MINIO" >> "$GITHUB_OUTPUT"
           echo "backups=false" >> "$GITHUB_OUTPUT"
           echo "docker=$DOCKER" >> "$GITHUB_OUTPUT"
+          echo "wireguard=$WIREGUARD" >> "$GITHUB_OUTPUT"
 
   deploy-cluster:
     name: Deploy K3s Cluster (minio, bootstrap, backups)
@@ -216,6 +237,64 @@ jobs:
             --vault-password-file /tmp/vault-pass.txt \
             -l docker_nodes \
             playbooks/docker-node.yml
+        working-directory: ${{ github.workspace }}/ansible
+
+      - name: Cleanup vault password
+        if: always()
+        run: rm -f /tmp/vault-pass.txt
+
+  deploy-wireguard:
+    name: Deploy WireGuard tunnels and cross-site routes
+    needs: [detect-changes, deploy-cluster]
+    # After deploy-cluster, so two playbooks never work the same host at
+    # once; runs when deploy-cluster was skipped too.
+    if: |
+      always() &&
+      needs.detect-changes.outputs.run_wireguard == 'true' &&
+      (needs.deploy-cluster.result == 'success' || needs.deploy-cluster.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Join Tailscale network
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
+          tags: tag:ci
+
+      - name: Install SSH Key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.ANSIBLE_SSH_PRIVATE_KEY }}
+
+      - name: Install Ansible
+        run: pip install ansible
+
+      - name: Write vault password
+        run: echo "${{ secrets.ANSIBLE_VAULT_PASS }}" > /tmp/vault-pass.txt && chmod 600 /tmp/vault-pass.txt
+
+      # The playbook runs one host at a time (serial: 1) and stops at the
+      # first failure. LIMIT narrows CI_LIMIT to one host or group, so a
+      # change can be applied to one node from a branch before merge.
+      - name: Run wireguard.yml
+        env:
+          TAGS: ${{ github.event.inputs.tags }}
+          LIMIT: ${{ github.event.inputs.limit }}
+          CHECK: ${{ inputs.check && '1' || '' }}
+        run: |
+          if [ -n "$LIMIT" ] && ! printf '%s' "$LIMIT" | grep -qE '^[A-Za-z0-9_-]+$'; then
+            echo "limit must be one host or group name, got: $LIMIT" >&2
+            exit 1
+          fi
+          ansible-playbook \
+            -i inventory/hosts.yml \
+            --vault-password-file /tmp/vault-pass.txt \
+            -e ansible_user=ci \
+            --limit "$CI_LIMIT${LIMIT:+:&$LIMIT}" \
+            ${TAGS:+--tags "$TAGS"} \
+            ${CHECK:+--check --diff} \
+            playbooks/wireguard.yml
         working-directory: ${{ github.workspace }}/ansible
 
       - name: Cleanup vault password
