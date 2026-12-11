@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
   usage: One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
-  limitations: The 128 MiB byte cap binds before the age limit, so the stream holds about 5 of its 7 days at about 25 MB a day (2026-12-11); market-data phase 23 raises go-platform's EventsMaxBytes to 512 MiB, pending release as go-platform v0.6.0; it takes effect only when go-event-feed, the stream's only declarer, is built on that release and deployed (market-data phase 22). Until then a store outage longer than what the stream holds loses events. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
+  limitations: The byte cap is 512 MiB from go-event-feed v0.6.0 (deployed 2026-12-11 16:29 UTC, market-data phase 35; go-platform v0.6.0 EventsMaxBytes); under the earlier 128 MiB cap the stream held about 5 of its 7 days at about 25 MB a day. At that rate 512 MiB is about 20 days, so the 7-day age limit binds first, but news_wide (v0.6.0) adds headline volume, measured in market-data phase 35's live check; a store outage longer than 7 days, or longer than what the cap holds if that is less, loses events. Never deploy a go-event-feed earlier than v0.6.0, which would declare the stream back to 128 MiB and evict everything above it. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 servers:
   - server: nats
     type: custom
@@ -19,7 +19,7 @@ schema:
   - name: events.finnhub.headline
     physicalName: events.finnhub.headline
     physicalType: subject
-    description: Company and general news headlines; published by go-event-feed (internal/pollers/finnhub.go:256 and :300).
+    description: Company and general news headlines, company news for the S&P 500, the watchlist and, from v0.6.0, news_wide's rotation over the other listed common stocks; published by go-event-feed (internal/pollers/finnhub.go:267 and :310).
   - name: events.finnhub.earnings_scheduled
     physicalName: events.finnhub.earnings_scheduled
     physicalType: subject
@@ -41,7 +41,7 @@ schema:
     physicalType: subject
     description: Kalshi prediction-market prices; published by go-event-feed (internal/pollers/kalshi.go:158).
 slaProperties:
-  - { property: retention, value: 7, unit: d, description: "max_age 168h, but the 134217728-byte cap with discard old binds first, so the stream holds less than 7 days (see Measured), until go-event-feed takes the 512 MiB cap" }
+  - { property: retention, value: 7, unit: d, description: "max_age 168h with a 536870912-byte cap (go-event-feed v0.6.0, 2026-12-11), discard old; at about 25 MB a day before news_wide the age limit binds first, and news_wide's added volume is measured in market-data phase 35" }
 customProperties:
   - property: replaceability
     value: buffer # a transport buffer; the events table is the store (messages past the byte cap are gone, the poll is not replayable)
@@ -53,13 +53,13 @@ customProperties:
     value:
       - go-market-store events consumer, market-store-events (go-market-store internal/consumer/events.go)
   - property: clock
-    value: { event: "envelope event_time (when it happens) and published_at (the source's time), both optional", receipt: "received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:177), not JetStream's" }
+    value: { event: "envelope event_time (when it happens) and published_at (the source's time), both optional", receipt: "received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:268), not JetStream's" }
   - property: policy
     value:
-      retention: { declared: "max_age 168h, max_bytes 134217728 in go-platform v0.5.0, the version go-event-feed builds with; 536870912 pending (market-data phase 23, go-platform v0.6.0 not yet released, no go-event-feed build uses it); limits retention, discard old (go-platform streams/streams.go, EventsConfig)", live: "168h, 134217728 bytes, discard old, R3" }
+      retention: { declared: "max_age 168h, max_bytes 536870912 in go-platform v0.6.0, the version go-event-feed v0.6.0 builds with; limits retention, discard old (go-platform streams/streams.go, EventsConfig)", live: "168h, 536870912 bytes, discard old, R3 (jsz 2026-12-11 16:30 UTC: 137734181 bytes, first message 2026-12-07 17:33 UTC)" }
       compression: none
   - property: aging
-    value: [{ tier: hot, until: "7d or 128 MiB, whichever comes first" }, { tier: deleted, after: "7d or 128 MiB" }]
+    value: [{ tier: hot, until: "7d or 512 MiB, whichever comes first" }, { tier: deleted, after: "7d or 512 MiB" }]
   - property: quality
     value: { completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes (internal/event/event.go MsgID); an in-memory change filter that a restart empties", validity: "none on the stream; the consumer rejects bad messages by reason" }
   - property: backup
