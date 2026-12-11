@@ -7,6 +7,42 @@
     state: present
     reload: true
 
+# A config written by an earlier run whose restart was lost (the run was
+# killed, or the host dropped before handlers ran) looks unchanged to every
+# later run; the live interface is the other half of the comparison. Run
+# before the template tasks, so this run's own write is not counted.
+- name: Check wg0 was restarted after its config was last written
+  ansible.builtin.shell: |
+    set -eu
+    conf=/etc/wireguard/{{ wg_interface }}.conf
+    [ -f "$conf" ] || { echo absent; exit 0; }
+    started=$(systemctl show -p ActiveEnterTimestamp --value "wg-quick@{{ wg_interface }}")
+    [ -n "$started" ] || { echo inactive; exit 0; }
+    if [ "$(stat -c %Y "$conf")" -gt "$(date -d "$started" +%s)" ]; then echo stale; else echo current; fi
+  register: wireguard_tunnel_wg_live
+  changed_when: false
+  check_mode: false
+
+- name: Report whether wg0 runs its config file
+  ansible.builtin.debug:
+    msg: "{{ wg_interface }} config file vs running interface: {{ wireguard_tunnel_wg_live.stdout }}"
+
+# Two tasks, never both: a task forced into check mode still notifies its
+# handler when it reports a change, which would restart wg0 on an unwritten
+# config. The compare-only one has no notify.
+- name: Compare WireGuard configuration with the repo
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: "/etc/wireguard/{{ wg_interface }}.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  # The file holds the private key: never print it with --diff.
+  diff: false
+  check_mode: true
+  register: wireguard_tunnel_wg_conf
+  when: not (wg_gateway_apply | bool)
+
 - name: Template WireGuard configuration
   ansible.builtin.template:
     src: wg0.conf.j2
@@ -14,7 +50,32 @@
     owner: root
     group: root
     mode: "0600"
+  diff: false
   notify: Restart wg-quick
+  when: wg_gateway_apply | bool
+
+- name: Restart wg0 on a config written but never applied
+  ansible.builtin.debug:
+    msg: "{{ wg_interface }} started before its config was last written: restarting it"
+  changed_when: true
+  notify: Restart wg-quick
+  when:
+    - wg_gateway_apply | bool
+    - wireguard_tunnel_wg_live.stdout == 'stale'
+
+- name: Stop on a gateway config change that was not asked for
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}'s {{ wg_interface }} does not run the repo's config
+      ({{ 'the file differs from the repo' if wireguard_tunnel_wg_conf is changed
+          else 'the file was written after ' ~ wg_interface ~ ' started' }}):
+      applying it restarts {{ wg_interface }}, a few seconds without cross-site
+      traffic for the site. Apply it on purpose with
+      `gh workflow run deploy-infra.yml -f playbook=wireguard -f limit={{ inventory_hostname }} -f gateways=true`.
+  when:
+    - wireguard_tunnel_wg_conf is changed or wireguard_tunnel_wg_live.stdout == 'stale'
+    - not (wg_gateway_apply | bool)
+    # Also in check mode: a dry run must stop where the real run would.
 
 - name: Enable and start wg-quick service
   ansible.builtin.systemd:

@@ -2,6 +2,12 @@
 wg_interface: wg0
 wg_listen_port: 51821
 wg_verify: true
+# A changed wg0.conf on a gateway is written (and wg0 restarted) only when this
+# is true. Restarting wg0 cuts the site's cross-site traffic for a few seconds,
+# so CI never does it as a side effect: deploy-infra passes it only on a
+# dispatch with gateways=true. Otherwise the change is reported and the run
+# fails (not in check mode), naming that dispatch.
+wg_gateway_apply: false
 wg_transit_peers:
   - "10.100.0.1"
   - "10.100.0.2"

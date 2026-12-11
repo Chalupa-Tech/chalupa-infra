@@ -1,4 +1,7 @@
 ---
+# A restart, not `wg syncconf` (the unit's reload): only `wg-quick up` installs
+# the routes for each peer's AllowedIPs and applies Address and MTU. It runs
+# only when wg_gateway_apply let the config be written (tasks/gateway.yml).
 - name: Restart wg-quick
   ansible.builtin.systemd:
     name: "wg-quick@{{ wg_interface }}"
@@ -7,3 +10,7 @@
 - name: Save iptables
   ansible.builtin.shell: iptables-save > /etc/iptables/rules.v4
   changed_when: true
+
+- name: Reload systemd units
+  ansible.builtin.systemd:
+    daemon_reload: true

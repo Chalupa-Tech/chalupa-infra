@@ -1,0 +1,8 @@
+# Managed by Ansible (wireguard_tunnel role): cross-site routes via the site's
+# WireGuard gateway, owned by systemd-networkd so a link change restores them.
+{% for subnet in wg_remote_subnets %}
+
+[Route]
+Destination={{ subnet }}
+Gateway={{ wg_local_gateway }}
+{% endfor %}
