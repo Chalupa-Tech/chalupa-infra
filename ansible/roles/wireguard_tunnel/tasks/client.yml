@@ -230,7 +230,9 @@
 - name: Check the connection saved the routes to disk
   ansible.builtin.shell: |
     set -eu
-    f=$(nmcli -g GENERAL.FILENAME connection show uuid "$UUID")
+    # FILENAME is a list-mode field: `connection show uuid X` on an active
+    # connection prints the active GENERAL group, which has no FILENAME.
+    f=$(nmcli -g UUID,FILENAME connection show | sed -n "s|^$UUID:||p")
     case "$f" in
       /etc/*) ;;
       *) echo "profile $UUID is not saved under /etc (file: '$f')" >&2; exit 1 ;;
