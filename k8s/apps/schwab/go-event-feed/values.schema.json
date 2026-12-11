@@ -5,8 +5,70 @@
     "listings": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean", "description": "A string such as \"false\" would test true in the template, so it is refused." }
+        "enabled": {
+          "type": "boolean",
+          "description": "A string such as \"false\" would test true in the template, so it is refused."
+        }
+      }
+    },
+    "newsWide": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "database"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "A string such as \"false\" would test true in the template, so it is refused."
+        },
+        "database": {
+          "type": "object",
+          "description": "go-event-feed exits at start on a PG* value pgx cannot parse, so every value is required and checked here.",
+          "required": [
+            "host",
+            "port",
+            "name",
+            "user",
+            "sslMode",
+            "secretPath"
+          ],
+          "properties": {
+            "host": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "user": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "sslMode": {
+              "type": "string",
+              "enum": [
+                "require",
+                "verify-ca",
+                "verify-full"
+              ]
+            },
+            "secretPath": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]+$"
+            }
+          }
+        }
       }
     }
-  }
+  },
+  "required": [
+    "newsWide"
+  ]
 }

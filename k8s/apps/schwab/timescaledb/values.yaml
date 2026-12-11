@@ -10,7 +10,7 @@ database:
   papertraderUser: papertrader
   # go-notify's read-only role: SELECT on five tables, granted in migration 010.
   notifyUser: notify
-  # go-schwab-feed's `feed prices` loader: SELECT on the price and listing tables, granted in migration 015.
+  # go-schwab-feed's `feed prices` loader and go-event-feed's news_wide list: SELECT on the price and listing tables, granted in migration 015.
   pricereaderUser: pricereader
   # The ranking rig's database backend: SELECT on the price and listing tables, granted in migration 016.
   rigReaderUser: rig_reader
