@@ -1392,7 +1392,7 @@ Limitations: Append-only with no key, so a redelivered message duplicates rows. 
 | Transport | NATS stream SCHWAB_MARKET, subjects market.movers.>, durable market-store; published by go-schwab-feed |
 | Readers | Grafana panel Top Movers, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
 | Clock | event: time, the NATS envelope timestamp, go-schwab-feed's time when it built the message (internal/feed/publisher.go:87); Schwab gives no time, receipt: none |
-| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 90-day job), live: none), compression: (declared: none, live: none) |
+| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 90-day job), live: 90 days until 017 is deployed and a collection confirms it), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: none, timeliness: none, uniqueness: none, validity: none; FAULT measured 2026-12-05: change and change_pct are zero or null in all 6,350 rows, and go-schwab-feed maps the screener change to ChangePct only (internal/schwab/client.go movers) (phase 2) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
@@ -1518,7 +1518,7 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 | Transport | NATS stream SCHWAB_MARKET, subject market.orders, durable market-store (table); the market-store-account durable also reads market.orders for the live account history; published by go-schwab-feed |
 | Readers | go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22); Grafana panel Recent Orders, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
 | Clock | event: time, set to the order's entered_time from Schwab (go-market-store internal/store/store.go:115); filled_time is Schwab's close time, receipt: none |
-| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 1-year job), live: none), compression: (declared: none, live: none) |
+| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 1-year job), live: 1 year until 017 is deployed and a collection confirms it), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: none, timeliness: none, uniqueness: unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
@@ -2085,7 +2085,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 | Transport | NATS stream SCHWAB_MARKET, subject market.transactions, durable market-store; published by go-schwab-feed |
 | Readers | Grafana panel Cumulative P&L, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
 | Clock | event: time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173), receipt: none |
-| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 2-year job), live: none), compression: (declared: none, live: none) |
+| Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 2-year job), live: 2 years until 017 is deployed and a collection confirms it), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: none, timeliness: none, uniqueness: unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
