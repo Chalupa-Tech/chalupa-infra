@@ -32,6 +32,20 @@ victoria-metrics-k8s-stack:
                   - key: compute-class
                     operator: In
                     values: [pi5]
+        # Spread the observability stores (platform phase-98): no two of vmsingle,
+        # VictoriaLogs and Grafana on one node, so losing a node loses one of them.
+        # Preferred, not required: site-dpi has exactly three pi5 nodes, and a hard
+        # rule would leave one of the three Pending while any node is down.
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchExpressions:
+                    - key: app.kubernetes.io/name
+                      operator: In
+                      values: [vmsingle, victoria-logs-single, grafana]
       storage:
         accessModes:
           - ReadWriteOnce
@@ -39,6 +53,12 @@ victoria-metrics-k8s-stack:
         resources:
           requests:
             storage: 20Gi
+      # Longhorn recurring-job group (platform phase-98): daily snapshot and
+      # a daily backup kept 7 days (k8s/platform/longhorn values: recurringJobs).
+      storageMetadata:
+        labels:
+          recurring-job-source.longhorn.io: enabled
+          recurring-job-group.longhorn.io/backup-7d: enabled
 
   ## VMOperator — converts ServiceMonitor CRDs to VM scrape configs
   victoria-metrics-operator:
@@ -71,6 +91,11 @@ victoria-metrics-k8s-stack:
       storageClassName: longhorn-single
       accessModes:
         - ReadWriteOnce
+      # Longhorn recurring-job group (platform phase-98): daily snapshot and
+      # a daily backup kept 14 days (k8s/platform/longhorn values: recurringJobs).
+      extraPvcLabels:
+        recurring-job-source.longhorn.io: enabled
+        recurring-job-group.longhorn.io/backup-14d: enabled
     # Stateful (SQLite PVC): keep the pod and its Longhorn volume in site-dpi, never on tpi1.
     affinity:
       nodeAffinity:
@@ -83,6 +108,30 @@ victoria-metrics-k8s-stack:
                 - key: compute-class
                   operator: In
                   values: [pi5]
+      # Spread the observability stores (platform phase-98): no two of vmsingle,
+      # VictoriaLogs and Grafana on one node, so losing a node loses one of them.
+      # Preferred, not required: site-dpi has exactly three pi5 nodes, and a hard
+      # rule would leave one of the three Pending while any node is down.
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchExpressions:
+                  - key: app.kubernetes.io/name
+                    operator: In
+                    values: [vmsingle, victoria-logs-single, grafana]
+          # Grafana must outlive the node it most needs to show: the one running
+          # the database (timescaledb's primary), which also carries the trading
+          # services' state.
+          - weight: 50
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              namespaces: [schwab-ddowell]
+              labelSelector:
+                matchLabels:
+                  cnpg.io/cluster: timescaledb
     # Admin credentials are still reset from env vars on every boot — that
     # path remains independent of SQLite persistence (defense in depth in
     # case the PVC is ever recreated). See ADR-008 Appendix A.

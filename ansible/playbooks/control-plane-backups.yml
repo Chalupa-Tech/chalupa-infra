@@ -14,6 +14,12 @@
 #   cd ansible && ansible-playbook playbooks/minio.yml -l fw1 --tags minio-access
 #   cd ansible && ansible-playbook playbooks/control-plane-backups.yml --tags offsite-copy
 #
+# Only Longhorn's backup target credential (phase-98): OpenBao policy, role
+# and key. Its MinIO user is made by minio.yml in the same way, first:
+#
+#   cd ansible && ansible-playbook playbooks/minio.yml -l fw1 --tags minio-access
+#   cd ansible && ansible-playbook playbooks/control-plane-backups.yml --tags longhorn-backup
+#
 # This is deliberately narrower than bootstrap.yml, which re-applies every
 # role to every node. etcd servers restart one at a time; a server that
 # does not come back ready, or cannot upload a snapshot, stops the run
@@ -45,7 +51,7 @@
       register: control_plane_backups_cleanup
       changed_when: control_plane_backups_cleanup.stdout | length > 0
 
-- name: OpenBao snapshot writer and off-site copy job
+- name: OpenBao snapshot writer, off-site copy job and Longhorn backup credential
   hosts: k3s_servers
   become: true
   tasks:
@@ -71,3 +77,16 @@
       vars:
         openbao_setup_root_token: "{{ openbao_root_token }}"
       tags: [offsite-copy]
+
+    # Platform phase-98. Runs on its own with --tags longhorn-backup.
+    # Needs minio.yml --tags minio-access first (the longhorn-backup MinIO
+    # user); see the header.
+    - name: Include Longhorn backup credential setup from openbao_setup
+      ansible.builtin.include_role:
+        name: openbao_setup
+        tasks_from: longhorn_backup_setup
+        apply:
+          tags: [longhorn-backup]
+      vars:
+        openbao_setup_root_token: "{{ openbao_root_token }}"
+      tags: [longhorn-backup]

@@ -199,6 +199,17 @@ spec:
             summary: "ArgoCD app {{ "{{" }} $labels.name {{ "}}" }} is {{ "{{" }} $labels.sync_status {{ "}}" }}"
             description: "App has been out of sync for 15 minutes."
 
+        # A paused app (docs/runbooks/argocd-pause-app.md) stays paused: the
+        # ApplicationSet no longer puts auto-sync back (platform phase-98).
+        - alert: ArgoCDAutoSyncPaused
+          expr: argocd_app_info{autosync_enabled="false"} == 1
+          for: 24h
+          labels:
+            severity: warning
+          annotations:
+            summary: "ArgoCD app {{ "{{" }} $labels.name {{ "}}" }} has had auto-sync paused for 24h"
+            description: "Resume it when the incident is over: docs/runbooks/argocd-pause-app.md in chalupa-infra."
+
         - alert: ArgoCDUnhealthy
           expr: argocd_app_info{health_status!~"Healthy|Progressing"} == 1
           for: 15m

@@ -23,6 +23,11 @@ longhorn:
     defaultDataLocality: best-effort
     # Proactively delete pods on failed nodes (bypasses K8s 5-min eviction wait)
     nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod
+    # Backups go to MinIO on fw1, bucket longhorn-backups (platform phase-98).
+    # Longhorn needs a region in the URL; MinIO ignores it. The Secret comes
+    # from templates/backup-target-secret.yaml.
+    backupTarget: s3://longhorn-backups@us-east-1/
+    backupTargetCredentialSecret: longhorn-backup-target
 
   persistence:
     # local-path is the default StorageClass — Longhorn must be explicitly requested
@@ -58,3 +63,41 @@ longhorn:
   # -- Ingress (disabled — access via kubectl port-forward if needed)
   ingress:
     enabled: false
+
+# -- Backup target credential (templates/backup-target-secret.yaml)
+backup:
+  minioEndpoint: http://192.168.2.51:9000
+  openbaoPath: platform/longhorn-backup
+
+# -- Recurring jobs (templates/recurring-jobs.yaml), platform phase-98.
+# Retention is the operator's decision of 2026-11-25: 7 daily backups for
+# metrics, logs and traces, 14 for Grafana and NATS. MinIO's NAS had ~72 TB
+# free on 2026-12-11 and these volumes held ~15 GB, so nothing was cut.
+# Times are UTC, after the 03:30 OpenBao snapshot, the 04:00 database base
+# backup and the 05:30 off-site copy, and well before market hours.
+#
+# Group members (PVC labels; see docs/runbooks/longhorn-backups.md):
+#   backup-7d:  vmsingle-vmstack (observability values: vmsingle.spec.storageMetadata),
+#               victoria-logs and victoria-traces server volumes (kubectl label)
+#   backup-14d: observability-grafana (observability values: grafana.persistence.extraPvcLabels),
+#               nats-js-nats-0..2 (kubectl label)
+# The StatefulSets' claim templates are immutable, so their PVCs are labelled
+# by hand; LonghornBackupMissing fires if any of them stops being backed up.
+recurringJobs:
+  # Local snapshots for a fast revert; 2 kept so that a day's snapshot is
+  # never the only one, and well inside snapshot-max-count (5).
+  - name: snapshot-daily
+    task: snapshot
+    cron: "0 6 * * *"
+    retain: 2
+    groups: [backup-7d, backup-14d]
+  - name: backup-daily-7d
+    task: backup
+    cron: "30 6 * * *"
+    retain: 7
+    groups: [backup-7d]
+  - name: backup-daily-14d
+    task: backup
+    cron: "30 7 * * *"
+    retain: 14
+    groups: [backup-14d]

@@ -191,6 +191,9 @@
     - name: Setup off-site copy job (policy, K8s auth role, keys)
       ansible.builtin.include_tasks: offsite_copy_setup.yml
 
+    - name: Setup Longhorn backup credential (policy, K8s auth role, key)
+      ansible.builtin.include_tasks: longhorn_backup_setup.yml
+
     - name: Setup Users, Namespaces and SAs
       ansible.builtin.include_tasks: user_setup.yml
       loop: "{{ managed_users }}"

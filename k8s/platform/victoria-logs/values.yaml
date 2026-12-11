@@ -30,3 +30,17 @@ victoria-logs-single:
                 - key: compute-class
                   operator: In
                   values: [pi5]
+      # Spread the observability stores (platform phase-98): no two of vmsingle,
+      # VictoriaLogs and Grafana on one node, so losing a node loses one of them.
+      # Preferred, not required: site-dpi has exactly three pi5 nodes, and a hard
+      # rule would leave one of the three Pending while any node is down.
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchExpressions:
+                  - key: app.kubernetes.io/name
+                    operator: In
+                    values: [vmsingle, victoria-logs-single, grafana]
