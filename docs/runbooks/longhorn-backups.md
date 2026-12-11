@@ -41,8 +41,9 @@ recurring-job-group.longhorn.io/<group>: enabled
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
 
-1. wait until the app is `Synced` at the commit that has the labels, with no operation running (`kubectl -n argocd get application <app> -o jsonpath='{.status.sync.revision} {.status.operationState.phase} {.operation}'`), and note the pod UIDs (`kubectl -n <ns> get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid`);
-2. recreate the StatefulSet so its live template carries the labels: `kubectl -n <ns> delete statefulset <name> --cascade=orphan`; ArgoCD recreates it from git and adopts the running pods;
+1. wait until the app is `Synced` at the commit that has the labels, with auto-sync on and no operation queued or running (`kubectl -n argocd get application <app> -o jsonpath='{.status.sync.status} {.status.sync.revision} automated={.spec.syncPolicy.automated} phase={.status.operationState.phase} operation={.operation}'`: `automated` must not say `"enabled":false`, and `operation=` must be empty), and note the pod UIDs (`kubectl -n <ns> get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid`);
+2. recreate the StatefulSet so its live template carries the labels: `kubectl -n <ns> delete statefulset <name> --cascade=orphan`; ArgoCD recreates it from git and adopts the running pods.
+   If the app is paused (docs/runbooks/argocd-pause-app.md), nothing recreates it: sync it by hand at once (`argocd app sync <app>`) and check the StatefulSet is back before going on;
 3. check the new live template has both labels (`kubectl -n <ns> get statefulset <name> -o jsonpath='{.spec.volumeClaimTemplates[*].metadata.labels}'`) and the pod UIDs are unchanged; if the labels are missing, ArgoCD recreated it from an older comparison: repeat from step 1;
 4. label the claims that already exist (a template never changes an existing claim):
 
@@ -63,10 +64,15 @@ Do not add `default` to any job's groups: that would back up timescaledb a secon
 Spread of the stores (preferences, so a rollout or a node loss can leave two together): vmsingle and VictoriaLogs on different nodes, Grafana on a node with neither and without timescaledb's primary.
 
 ```bash
-kubectl get pods -A -o wide | grep -E 'vmsingle-|victoria-logs-.*-server-0|observability-grafana-[0-9a-f]+-|timescaledb-1 '
+kubectl -n observability get pods -o wide -l 'app.kubernetes.io/name in (vmsingle,victoria-logs-single,grafana)'
+kubectl -n schwab-ddowell get pods -o wide -l cnpg.io/cluster=timescaledb,cnpg.io/instanceRole=primary
 ```
 
-If two share a node once all three nodes are up, delete the pod that should move (`kubectl -n observability delete pod <pod>`); its volume reattaches on the new node.
+Each command must list its pods Ready with a node before the spread means anything.
+If two share a node once all three nodes are up, move one pod at a time (`kubectl -n observability delete pod <pod>`; its volume reattaches on the new node) and read the placement again after each:
+- vmsingle and VictoriaLogs together: delete VictoriaLogs.
+- Grafana with the database primary and the stores on the other two nodes: delete vmsingle first (it prefers the database node), then Grafana.
+- Grafana with a store: delete Grafana.
 
 ```bash
 # Target reachable

@@ -14,7 +14,12 @@ kubectl -n argocd patch application "$APP" --type merge \
   -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
 ```
 
-Check it stuck (wait a minute, then read it back):
+Ask ArgoCD to re-read the app, so a reconcile that started before the pause cannot still queue a sync afterwards, then check the pause stuck (wait a minute, then read it back):
+
+```bash
+kubectl -n argocd annotate application "$APP" argocd.argoproj.io/refresh=normal --overwrite
+```
+
 
 ```bash
 kubectl -n argocd get application "$APP" -o jsonpath='{.spec.syncPolicy.automated}{"\n"}'
@@ -27,11 +32,12 @@ Before changing anything by hand, check the app has no operation queued or runni
 
 ```bash
 kubectl -n argocd get application "$APP" -o jsonpath='operation={.operation} phase={.status.operationState.phase}{"\n"}'
-# operation set, or phase Running/Terminating? Terminate it (or wait), then read again:
+# phase Running? Terminate it (or wait), then read again:
 argocd app terminate-op "$APP"
 ```
 
-Go on only when `operation=` is empty and the phase is `Succeeded`, `Failed`, `Error` or empty.
+`operation=` set with the old phase or none means a sync is queued and not started: `terminate-op` refuses that, so read again until it shows `Running` (then terminate) or clears.
+Go on only when the annotation `argocd.argoproj.io/refresh` is gone (the refresh was done), `operation=` is empty and the phase is `Succeeded`, `Failed`, `Error` or empty.
 
 The app now shows `OutOfSync` after any live change; that is expected, and `ArgoCDOutOfSync` will fire after 15 minutes.
 

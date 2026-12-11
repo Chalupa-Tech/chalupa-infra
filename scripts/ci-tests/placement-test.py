@@ -68,7 +68,7 @@ def selects(term, owner, pod):
     t = term["podAffinityTerm"]
     assert t["topologyKey"] == "kubernetes.io/hostname", t
     # Not modelled: refuse rather than score it wrong.
-    assert "namespaceSelector" not in t, "namespaceSelector is not modelled by this test"
+    assert t.get("namespaceSelector") is None, "namespaceSelector is not modelled by this test"
     # Kubernetes: an absent or empty list means the owner's namespace.
     if pod["ns"] not in (t.get("namespaces") or [owner["ns"]]):
         return False
