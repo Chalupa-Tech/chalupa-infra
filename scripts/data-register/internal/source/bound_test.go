@@ -40,12 +40,28 @@ func TestKubectlIsBounded(t *testing.T) {
 	if out, err := (Kubectl{Bin: "sh", MaxBytes: 1}).Kubectl("-c", "printf a"); err != nil || string(out) != "a" {
 		t.Errorf("an answer exactly at the cap: %q %v", out, err)
 	}
-	// Over the cap, then past the deadline while the shell sleeps: the size cap is still the cause.
-	if _, err := (Kubectl{Bin: "sh", MaxBytes: 1, Timeout: 300 * time.Millisecond}).Kubectl("-c", "printf ab; sleep 5"); !errors.Is(err, errTooLarge) {
-		t.Errorf("an overflow followed by the deadline: %v", err)
-	}
 	out, err := (Kubectl{Bin: "echo", MaxBytes: 1 << 16}).Kubectl("hello")
 	if err != nil || string(out) != "hello\n" {
 		t.Errorf("a small answer: %q %v", out, err)
+	}
+}
+
+// Which cause a failed call reports, without a subprocess's timing.
+func TestClassify(t *testing.T) {
+	exit := errors.New("signal: broken pipe")
+	if err := classify(exit, true, true, time.Second); !errors.Is(err, errTooLarge) {
+		t.Errorf("a refused write and a passed deadline: %v", err)
+	}
+	if err := classify(exit, true, false, time.Second); !errors.Is(err, errTooLarge) {
+		t.Errorf("a refused write: %v", err)
+	}
+	if err := classify(exit, false, true, time.Second); err == nil || errors.Is(err, errTooLarge) || err.Error() != "no answer within 1s" {
+		t.Errorf("a passed deadline: %v", err)
+	}
+	if err := classify(exit, false, false, time.Second); err != exit {
+		t.Errorf("a plain failure: %v", err)
+	}
+	if err := classify(nil, false, false, time.Second); err != nil {
+		t.Errorf("success: %v", err)
 	}
 }

@@ -65,6 +65,19 @@ func (c *capped) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
+// classify names why a bounded call failed. A refused write is the cause even when
+// the deadline also passed while the command was cleaned up: Run reports the
+// command's own exit (often SIGPIPE) before the writer's error.
+func classify(err error, over, deadline bool, timeout time.Duration) error {
+	switch {
+	case errors.Is(err, errTooLarge) || over:
+		return errTooLarge
+	case deadline:
+		return fmt.Errorf("no answer within %s", timeout)
+	}
+	return err
+}
+
 func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
 	timeout, max, bin := k.Timeout, k.MaxBytes, k.Bin
 	if timeout <= 0 {
@@ -83,14 +96,8 @@ func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
 	stdout := &capped{max: max}
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
-	err := cmd.Run()
+	err := classify(cmd.Run(), stdout.over, ctx.Err() != nil, timeout)
 	out := stdout.buf.Bytes()
-	switch { // a refused write is the cause even when the deadline also passed while the command was cleaned up
-	case errors.Is(err, errTooLarge) || stdout.over:
-		err = errTooLarge
-	case ctx.Err() != nil:
-		err = fmt.Errorf("no answer within %s", timeout)
-	}
 	if err != nil {
 		if k.Log != nil {
 			fmt.Fprintf(k.Log, "kubectl %s: %v\n%s\n%s\n", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()), strings.TrimSpace(string(out)))
