@@ -1,12 +1,12 @@
 {
-  "collectedAt": "2026-12-11T04:12:10Z",
+  "collectedAt": "2026-12-11T04:20:09Z",
   "datasets": {
     "cnpg-backup.schwab-ddowell.timescaledb.daily": {
       "selector": "cnpg-backup|schwab-ddowell/timescaledb|",
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 16
+        "num": 15
       },
       "rowsPerDay": {
         "state": "n/a",
@@ -24,7 +24,7 @@
       "oldest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-11-26T04:07:38Z"
+        "text": "2026-11-27T04:07:22Z"
       },
       "newest": {
         "state": "n/a",
@@ -33,25 +33,9 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-10T04:13:59Z"
+        "text": "2026-12-11T04:13:18Z"
       },
       "facts": [
-        {
-          "key": "backup.phase",
-          "args": {
-            "count": {
-              "state": "measured",
-              "kind": "count",
-              "num": 1
-            },
-            "phase": {
-              "state": "measured",
-              "kind": "word",
-              "text": "running",
-              "set": "backup.phase"
-            }
-          }
-        },
         {
           "key": "backup.phase",
           "args": {
@@ -503,18 +487,18 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 134217585
+        "num": 134217312
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 16188815.281396642,
+        "num": 16188782.353173623,
         "why": "per-row"
       },
       "oldest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-05T21:56:56Z"
+        "text": "2026-12-05T21:56:57Z"
       },
       "newest": {
         "state": "n/a",
@@ -539,7 +523,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.9999989345669746
+          "num": 0.9999969005584717
         },
         "daysTo": {
           "state": "measured",
@@ -643,7 +627,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-11T04:10:53Z"
+              "text": "2026-12-11T04:18:24Z"
             },
             "pending": {
               "state": "measured",
@@ -658,7 +642,7 @@
             "held": {
               "state": "measured",
               "kind": "seconds",
-              "num": 454519.408339
+              "num": 454997.932206
             },
             "maxAge": {
               "state": "measured",
@@ -764,9 +748,16 @@
           "key": "stream.subjects",
           "args": {
             "subjects": {
-              "state": "not-read",
+              "state": "measured",
               "kind": "list",
-              "why": "partial"
+              "items": [
+                {
+                  "state": "measured",
+                  "kind": "name",
+                  "text": "finra.\u003e",
+                  "set": "subject"
+                }
+              ]
             }
           }
         },
@@ -790,23 +781,22 @@
               "num": 0
             },
             "consumer": {
-              "state": "withheld",
+              "state": "measured",
               "kind": "name",
-              "set": "consumer",
-              "why": "unreviewed"
+              "text": "market-store-finra",
+              "set": "consumer"
             },
             "filters": {
-              "state": "withheld",
+              "state": "measured",
               "kind": "list",
               "items": [
                 {
-                  "state": "withheld",
+                  "state": "measured",
                   "kind": "name",
-                  "set": "subject",
-                  "why": "unreviewed"
+                  "text": "finra.\u003e",
+                  "set": "subject"
                 }
-              ],
-              "why": "mixed"
+              ]
             },
             "kind": {
               "state": "measured",
@@ -1097,9 +1087,16 @@
           "key": "stream.subjects",
           "args": {
             "subjects": {
-              "state": "not-read",
+              "state": "measured",
               "kind": "list",
-              "why": "partial"
+              "items": [
+                {
+                  "state": "measured",
+                  "kind": "name",
+                  "text": "listings.\u003e",
+                  "set": "subject"
+                }
+              ]
             }
           }
         },
@@ -1123,23 +1120,22 @@
               "num": 0
             },
             "consumer": {
-              "state": "withheld",
+              "state": "measured",
               "kind": "name",
-              "set": "consumer",
-              "why": "unreviewed"
+              "text": "market-store-listings",
+              "set": "consumer"
             },
             "filters": {
-              "state": "withheld",
+              "state": "measured",
               "kind": "list",
               "items": [
                 {
-                  "state": "withheld",
+                  "state": "measured",
                   "kind": "name",
-                  "set": "subject",
-                  "why": "unreviewed"
+                  "text": "listings.\u003e",
+                  "set": "subject"
                 }
-              ],
-              "why": "mixed"
+              ]
             },
             "kind": {
               "state": "measured",
@@ -1256,9 +1252,16 @@
           "key": "stream.subjects",
           "args": {
             "subjects": {
-              "state": "not-read",
+              "state": "measured",
               "kind": "list",
-              "why": "partial"
+              "items": [
+                {
+                  "state": "measured",
+                  "kind": "name",
+                  "text": "prices.\u003e",
+                  "set": "subject"
+                }
+              ]
             }
           }
         },
@@ -1282,23 +1285,22 @@
               "num": 0
             },
             "consumer": {
-              "state": "withheld",
+              "state": "measured",
               "kind": "name",
-              "set": "consumer",
-              "why": "unreviewed"
+              "text": "market-store-prices",
+              "set": "consumer"
             },
             "filters": {
-              "state": "withheld",
+              "state": "measured",
               "kind": "list",
               "items": [
                 {
-                  "state": "withheld",
+                  "state": "measured",
                   "kind": "name",
-                  "set": "subject",
-                  "why": "unreviewed"
+                  "text": "prices.\u003e",
+                  "set": "subject"
                 }
-              ],
-              "why": "mixed"
+              ]
             },
             "kind": {
               "state": "measured",
@@ -1325,7 +1327,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 157200
+        "num": 157184
       },
       "rowsPerDay": {
         "state": "measured",
@@ -1335,18 +1337,18 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 346314274
+        "num": 346307871
       },
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 178992929.05996183,
+        "num": 179007839.28948873,
         "why": "per-row"
       },
       "oldest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-09T04:14:47Z"
+        "text": "2026-12-09T04:24:47Z"
       },
       "newest": {
         "state": "n/a",
@@ -1371,7 +1373,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.6450606025755405
+          "num": 0.64504867605865
         },
         "daysTo": {
           "state": "n/a",
@@ -1446,7 +1448,7 @@
             "ackPending": {
               "state": "measured",
               "kind": "count",
-              "num": 0
+              "num": 3
             },
             "consumer": {
               "state": "measured",
@@ -1499,7 +1501,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-11T04:10:49Z"
+              "text": "2026-12-11T04:20:10Z"
             },
             "pending": {
               "state": "measured",
@@ -1549,7 +1551,7 @@
             "lastActive": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-11T04:10:49Z"
+              "text": "2026-12-11T04:15:49Z"
             },
             "pending": {
               "state": "measured",
@@ -1608,13 +1610,13 @@
             "bytes": {
               "state": "estimate",
               "kind": "bytes",
-              "num": 357985858.11992365,
+              "num": 358015678.57897747,
               "why": "per-row"
             },
             "fraction": {
               "state": "estimate",
               "kind": "fraction",
-              "num": 0.6668006221203574,
+              "num": 0.6668561670537618,
               "why": "per-row"
             }
           }
@@ -2003,7 +2005,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 96.28571428571428
+        "num": 96.14285714285714
       },
       "bytes": {
         "state": "measured",
@@ -2013,7 +2015,7 @@
       "bytesPerDay": {
         "state": "estimate",
         "kind": "bytes/day",
-        "num": 27913.184605348986,
+        "num": 27871.77038486627,
         "why": "per-row"
       },
       "oldest": {
@@ -2150,12 +2152,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 13081.857142857141
+        "num": 13072.857142857141
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 158597120
+        "num": 158613504
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -2171,7 +2173,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:10:00Z"
+        "text": "2026-12-11T04:15:00Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -2597,7 +2599,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 87285760
+        "num": 87302144
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -2657,7 +2659,7 @@
             "lastSuccess": {
               "state": "measured",
               "kind": "time",
-              "text": "2026-12-11T04:07:22Z"
+              "text": "2026-12-11T04:17:22Z"
             },
             "policy": {
               "state": "measured",
@@ -2781,12 +2783,12 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 69649
+        "num": 69652
       },
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 6157.714285714285
+        "num": 6158.142857142857
       },
       "bytes": {
         "state": "measured",
@@ -2807,7 +2809,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:10:53Z"
+        "text": "2026-12-11T04:18:24Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -3660,7 +3662,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 1623463
+        "num": 1623502
       },
       "rowsPerDay": {
         "state": "measured",
@@ -3686,7 +3688,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:12:21Z"
+        "text": "2026-12-11T04:20:21Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -3901,7 +3903,7 @@
       "rows": {
         "state": "measured",
         "kind": "count",
-        "num": 1626574
+        "num": 1626614
       },
       "rowsPerDay": {
         "state": "measured",
@@ -3911,7 +3913,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 16809984
+        "num": 16826368
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -3927,7 +3929,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:12:00Z"
+        "text": "2026-12-11T04:20:00Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -4170,7 +4172,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:10:15Z"
+        "text": "2026-12-11T04:20:14Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -4245,7 +4247,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:10:15Z"
+        "text": "2026-12-11T04:20:14Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -4299,12 +4301,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 49847.85714285714
+        "num": 49842.142857142855
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 335282176
+        "num": 335331328
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -4320,7 +4322,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:12:21Z"
+        "text": "2026-12-11T04:20:21Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -4467,7 +4469,7 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 2503.428571428571
+        "num": 2499.714285714286
       },
       "bytes": {
         "state": "measured",
@@ -4898,12 +4900,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 54518.428571428565
+        "num": 54519.28571428571
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 177160192
+        "num": 177176576
       },
       "bytesPerDay": {
         "state": "estimate",
@@ -4919,7 +4921,7 @@
       "newest": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:10:10Z"
+        "text": "2026-12-11T04:20:12Z"
       },
       "lastSuccess": {
         "state": "n/a",
@@ -5142,12 +5144,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 1055651
+        "num": 1055799
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 127728437
+        "num": 127577635
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -5182,12 +5184,12 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.013523101806640625
+          "num": 0.013502883911132812
         },
         "daysTo": {
           "state": "measured",
           "kind": "days",
-          "num": 11471.438529784538
+          "num": 11257.649875621892
         },
         "atCap": {
           "state": "measured",
@@ -5202,7 +5204,7 @@
             "bytes": {
               "state": "measured",
               "kind": "bytes/day",
-              "num": 2464526243
+              "num": 2464931618
             }
           }
         },
@@ -5238,12 +5240,12 @@
             "growth": {
               "state": "measured",
               "kind": "bytes",
-              "num": 6463488
+              "num": 6586368
             },
             "used": {
               "state": "measured",
               "kind": "bytes",
-              "num": 145203200
+              "num": 144986112
             },
             "volume": {
               "state": "measured",
@@ -5291,7 +5293,7 @@
             "days": {
               "state": "measured",
               "kind": "days",
-              "num": 29.251644381238425
+              "num": 29.257194791516202
             },
             "volume": {
               "state": "measured",
@@ -5323,7 +5325,7 @@
             "lines": {
               "state": "measured",
               "kind": "count",
-              "num": 8211
+              "num": 8208
             },
             "workload": {
               "state": "measured",
@@ -5355,7 +5357,7 @@
             "lines": {
               "state": "measured",
               "kind": "count",
-              "num": 676140
+              "num": 676199
             },
             "workload": {
               "state": "measured",
@@ -5371,7 +5373,7 @@
             "lines": {
               "state": "measured",
               "kind": "count",
-              "num": 49708
+              "num": 49707
             }
           }
         }
@@ -5387,12 +5389,12 @@
       "rowsPerDay": {
         "state": "measured",
         "kind": "per-day",
-        "num": 3443450166
+        "num": 3443931020
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 12141656467
+        "num": 12160596951
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -5426,12 +5428,12 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.5714321136474609
+          "num": 0.5721258163452149
         },
         "daysTo": {
           "state": "measured",
           "kind": "days",
-          "num": 226.13704656880364
+          "num": 261.3864271922232
         },
         "atCap": {
           "state": "measured",
@@ -5462,12 +5464,12 @@
             "growth": {
               "state": "measured",
               "kind": "bytes",
-              "num": 284889088
+              "num": 246071296
             },
             "used": {
               "state": "measured",
               "kind": "bytes",
-              "num": 12271411200
+              "num": 12286308352
             },
             "volume": {
               "state": "measured",
@@ -5515,7 +5517,7 @@
             "days": {
               "state": "measured",
               "kind": "days",
-              "num": 23.28565174625
+              "num": 23.29120199
             },
             "volume": {
               "state": "measured",
@@ -5550,13 +5552,13 @@
       "rowsPerDay": {
         "state": "estimate",
         "kind": "per-day",
-        "num": 1113918.2321136268,
+        "num": 1113812.8115080874,
         "why": "since-start"
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 970212879
+        "num": 970792047
       },
       "bytesPerDay": {
         "state": "n/a",
@@ -5590,7 +5592,7 @@
         "used": {
           "state": "measured",
           "kind": "fraction",
-          "num": 0.18071623127907516
+          "num": 0.18082410972565413
         },
         "daysTo": {
           "state": "n/a",
@@ -5610,7 +5612,7 @@
             "bytes": {
               "state": "estimate",
               "kind": "bytes/day",
-              "num": 811986746.7151624,
+              "num": 811930605.681887,
               "why": "since-start"
             }
           }
@@ -5621,7 +5623,7 @@
             "days": {
               "state": "measured",
               "kind": "days",
-              "num": 19.710888435983797
+              "num": 19.716438680810185
             }
           }
         },
@@ -5657,12 +5659,12 @@
             "growth": {
               "state": "measured",
               "kind": "bytes",
-              "num": 792489984
+              "num": 793288704
             },
             "used": {
               "state": "measured",
               "kind": "bytes",
-              "num": 981049344
+              "num": 982335488
             },
             "volume": {
               "state": "measured",
@@ -5710,7 +5712,7 @@
             "days": {
               "state": "measured",
               "kind": "days",
-              "num": 23.272196306805554
+              "num": 23.27774655150463
             },
             "volume": {
               "state": "measured",
@@ -5781,12 +5783,12 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 134217585
+        "num": 134217312
       },
       "firstTime": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-05T21:56:56Z"
+        "text": "2026-12-05T21:56:57Z"
       },
       "leader": {
         "state": "measured",
@@ -5843,7 +5845,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-11T04:10:53Z"
+            "text": "2026-12-11T04:18:24Z"
           },
           "paused": {
             "state": "measured",
@@ -5861,9 +5863,16 @@
         "set": "stream"
       },
       "subjects": {
-        "state": "not-read",
+        "state": "measured",
         "kind": "list",
-        "why": "partial"
+        "items": [
+          {
+            "state": "measured",
+            "kind": "name",
+            "text": "finra.\u003e",
+            "set": "subject"
+          }
+        ]
       },
       "retention": {
         "state": "measured",
@@ -5926,10 +5935,10 @@
       "consumers": [
         {
           "name": {
-            "state": "withheld",
+            "state": "measured",
             "kind": "name",
-            "set": "consumer",
-            "why": "unreviewed"
+            "text": "market-store-finra",
+            "set": "consumer"
           },
           "kind": {
             "state": "measured",
@@ -5938,17 +5947,16 @@
             "set": "consumer.kind"
           },
           "filters": {
-            "state": "withheld",
+            "state": "measured",
             "kind": "list",
             "items": [
               {
-                "state": "withheld",
+                "state": "measured",
                 "kind": "name",
-                "set": "subject",
-                "why": "unreviewed"
+                "text": "finra.\u003e",
+                "set": "subject"
               }
-            ],
-            "why": "mixed"
+            ]
           },
           "pending": {
             "state": "measured",
@@ -6125,9 +6133,16 @@
         "set": "stream"
       },
       "subjects": {
-        "state": "not-read",
+        "state": "measured",
         "kind": "list",
-        "why": "partial"
+        "items": [
+          {
+            "state": "measured",
+            "kind": "name",
+            "text": "listings.\u003e",
+            "set": "subject"
+          }
+        ]
       },
       "retention": {
         "state": "measured",
@@ -6190,10 +6205,10 @@
       "consumers": [
         {
           "name": {
-            "state": "withheld",
+            "state": "measured",
             "kind": "name",
-            "set": "consumer",
-            "why": "unreviewed"
+            "text": "market-store-listings",
+            "set": "consumer"
           },
           "kind": {
             "state": "measured",
@@ -6202,17 +6217,16 @@
             "set": "consumer.kind"
           },
           "filters": {
-            "state": "withheld",
+            "state": "measured",
             "kind": "list",
             "items": [
               {
-                "state": "withheld",
+                "state": "measured",
                 "kind": "name",
-                "set": "subject",
-                "why": "unreviewed"
+                "text": "listings.\u003e",
+                "set": "subject"
               }
-            ],
-            "why": "mixed"
+            ]
           },
           "pending": {
             "state": "measured",
@@ -6245,9 +6259,16 @@
         "set": "stream"
       },
       "subjects": {
-        "state": "not-read",
+        "state": "measured",
         "kind": "list",
-        "why": "partial"
+        "items": [
+          {
+            "state": "measured",
+            "kind": "name",
+            "text": "prices.\u003e",
+            "set": "subject"
+          }
+        ]
       },
       "retention": {
         "state": "measured",
@@ -6310,10 +6331,10 @@
       "consumers": [
         {
           "name": {
-            "state": "withheld",
+            "state": "measured",
             "kind": "name",
-            "set": "consumer",
-            "why": "unreviewed"
+            "text": "market-store-prices",
+            "set": "consumer"
           },
           "kind": {
             "state": "measured",
@@ -6322,17 +6343,16 @@
             "set": "consumer.kind"
           },
           "filters": {
-            "state": "withheld",
+            "state": "measured",
             "kind": "list",
             "items": [
               {
-                "state": "withheld",
+                "state": "measured",
                 "kind": "name",
-                "set": "subject",
-                "why": "unreviewed"
+                "text": "prices.\u003e",
+                "set": "subject"
               }
-            ],
-            "why": "mixed"
+            ]
           },
           "pending": {
             "state": "measured",
@@ -6406,17 +6426,17 @@
       "messages": {
         "state": "measured",
         "kind": "count",
-        "num": 157200
+        "num": 157184
       },
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 346314274
+        "num": 346307871
       },
       "firstTime": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-09T04:14:47Z"
+        "text": "2026-12-09T04:24:47Z"
       },
       "leader": {
         "state": "measured",
@@ -6492,12 +6512,12 @@
           "ackPending": {
             "state": "measured",
             "kind": "count",
-            "num": 0
+            "num": 3
           },
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-11T04:10:49Z"
+            "text": "2026-12-11T04:20:10Z"
           },
           "paused": {
             "state": "measured",
@@ -6549,7 +6569,7 @@
           "lastActive": {
             "state": "measured",
             "kind": "time",
-            "text": "2026-12-11T04:10:49Z"
+            "text": "2026-12-11T04:15:49Z"
           },
           "paused": {
             "state": "measured",
@@ -7005,7 +7025,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 158597120
+        "num": 158613504
       },
       "rows": {
         "state": "estimate",
@@ -7091,7 +7111,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 87285760
+        "num": 87302144
       },
       "rows": {
         "state": "n/a",
@@ -7557,7 +7577,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 16809984
+        "num": 16826368
       },
       "rows": {
         "state": "estimate",
@@ -7677,7 +7697,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 335282176
+        "num": 335331328
       },
       "rows": {
         "state": "estimate",
@@ -7825,7 +7845,7 @@
       "bytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 177160192
+        "num": 177176576
       },
       "rows": {
         "state": "estimate",
@@ -8015,7 +8035,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:07:22Z"
+        "text": "2026-12-11T04:17:22Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -8191,7 +8211,7 @@
       "lastSuccess": {
         "state": "measured",
         "kind": "time",
-        "text": "2026-12-11T04:11:25Z"
+        "text": "2026-12-11T04:16:26Z"
       },
       "lastStatus": {
         "state": "measured",
@@ -8877,12 +8897,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 495185920
+        "num": 495210496
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 2857766912
+        "num": 2857902080
       },
       "replicas": {
         "state": "measured",
@@ -8914,7 +8934,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": -27009024
+        "num": -27000832
       },
       "growth30d": {
         "state": "n/a",
@@ -8970,12 +8990,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 495214592
+        "num": 495165440
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 3083808768
+        "num": 3083948032
       },
       "replicas": {
         "state": "measured",
@@ -9007,7 +9027,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": -26882048
+        "num": -26996736
       },
       "growth30d": {
         "state": "n/a",
@@ -9063,12 +9083,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 495173632
+        "num": 495161344
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 2986819584
+        "num": 2986831872
       },
       "replicas": {
         "state": "measured",
@@ -9100,7 +9120,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": -26853376
+        "num": -26943488
       },
       "growth30d": {
         "state": "n/a",
@@ -9249,12 +9269,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 145203200
+        "num": 144986112
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 4802158592
+        "num": 4802396160
       },
       "replicas": {
         "state": "measured",
@@ -9286,7 +9306,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 6463488
+        "num": 6586368
       },
       "growth30d": {
         "state": "n/a",
@@ -9296,7 +9316,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 11471.438529784538
+        "num": 11257.649875621892
       }
     },
     {
@@ -9342,7 +9362,7 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 981049344
+        "num": 982335488
       },
       "longhornActualBytes": {
         "state": "measured",
@@ -9379,7 +9399,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 792489984
+        "num": 793288704
       },
       "growth30d": {
         "state": "n/a",
@@ -9389,7 +9409,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 67.20866864104116
+        "num": 67.12965085659408
       }
     },
     {
@@ -9435,7 +9455,7 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 12271411200
+        "num": 12286308352
       },
       "longhornActualBytes": {
         "state": "measured",
@@ -9472,7 +9492,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 284889088
+        "num": 246071296
       },
       "growth30d": {
         "state": "n/a",
@@ -9482,7 +9502,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 226.13704656880364
+        "num": 261.3864271922232
       }
     },
     {
@@ -9783,12 +9803,12 @@
       "used": {
         "state": "measured",
         "kind": "bytes",
-        "num": 4725743616
+        "num": 4725891072
       },
       "longhornActualBytes": {
         "state": "measured",
         "kind": "bytes",
-        "num": 15790690304
+        "num": 15790784512
       },
       "replicas": {
         "state": "measured",
@@ -9820,7 +9840,7 @@
       "growth7d": {
         "state": "measured",
         "kind": "bytes",
-        "num": 1942028288
+        "num": 1941979136
       },
       "growth30d": {
         "state": "n/a",
@@ -9830,7 +9850,7 @@
       "daysToFull": {
         "state": "measured",
         "kind": "days",
-        "num": 176.48014460230152
+        "num": 176.48407984543866
       }
     }
   ],
@@ -9856,7 +9876,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 163207544832
+        "num": 163206938624
       },
       "imageBytes": {
         "state": "measured",
@@ -9900,7 +9920,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 196623646720
+        "num": 196623065088
       },
       "imageBytes": {
         "state": "measured",
@@ -9944,7 +9964,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 138799857664
+        "num": 138827005952
       },
       "imageBytes": {
         "state": "measured",
@@ -9988,7 +10008,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 60262658048
+        "num": 60262629376
       },
       "imageBytes": {
         "state": "measured",
@@ -10072,7 +10092,7 @@
       "rootAvail": {
         "state": "measured",
         "kind": "bytes",
-        "num": 213294919680
+        "num": 213293707264
       },
       "imageBytes": {
         "state": "measured",
@@ -10106,12 +10126,12 @@
     "bytes": {
       "state": "measured",
       "kind": "bytes",
-      "num": 4090493975
+      "num": 4090608663
     },
     "growth7d": {
       "state": "measured",
       "kind": "bytes",
-      "num": 1940987904
+      "num": 1940922368
     },
     "volume": {
       "state": "measured",
@@ -10122,7 +10142,7 @@
     "daysToFull": {
       "state": "measured",
       "kind": "days",
-      "num": 176.48014460230152
+      "num": 176.48407984543866
     }
   }
 }

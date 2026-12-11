@@ -52,3 +52,9 @@ customProperties:
     value: operational
   - property: measure
     value: { kind: nats-stream, target: KV_LISTINGS_STATE }
+  - property: claims # each checked against the collection; values from the declarations cited in transport and policy
+    value:
+      - { measure: stream.subjects.subjects, equals: ["$KV.LISTINGS_STATE.>"] }
+      - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }

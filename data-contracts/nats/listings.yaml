@@ -58,3 +58,11 @@ customProperties:
     value: public market data # Nasdaq Trader rows under its non-commercial-use terms
   - property: measure
     value: { kind: nats-stream, target: LISTINGS }
+  - property: claims # each checked against the collection; values from the declarations cited in transport and policy
+    value:
+      - { measure: stream.subjects.subjects, equals: ["listings.>"] }
+      - { measure: stream.config.retention, equals: workqueue }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }
+      - { measure: consumer.kind, subject: market-store-listings, equals: durable }
+      - { measure: consumer.filters, subject: market-store-listings, equals: ["listings.>"] }

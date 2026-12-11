@@ -54,3 +54,11 @@ customProperties:
     value: public market data
   - property: measure
     value: { kind: nats-stream, target: FINRA }
+  - property: claims # each checked against the collection; values from the declarations cited in transport and policy
+    value:
+      - { measure: stream.subjects.subjects, equals: ["finra.>"] }
+      - { measure: stream.config.retention, equals: workqueue }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }
+      - { measure: consumer.kind, subject: market-store-finra, equals: durable }
+      - { measure: consumer.filters, subject: market-store-finra, equals: ["finra.>"] }
