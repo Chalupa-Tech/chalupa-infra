@@ -229,7 +229,7 @@
 # read it: the routes must be in a file under /etc to survive a reboot.
 - name: Check the connection saved the routes to disk
   ansible.builtin.shell: |
-    set -eu
+    set -euo pipefail
     # FILENAME is a list-mode field: `connection show uuid X` on an active
     # connection prints the active GENERAL group, which has no FILENAME.
     f=$(nmcli -g UUID,FILENAME connection show | sed -n "s|^$UUID:||p")
@@ -239,6 +239,8 @@
     esac
     nmcli connection load "$f"
     nmcli -g ipv4.routes connection show uuid "$UUID"
+  args:
+    executable: /bin/bash
   environment:
     UUID: "{{ wireguard_tunnel_nm_uuid }}"
   register: wireguard_tunnel_nm_saved
