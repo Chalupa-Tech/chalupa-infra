@@ -54,7 +54,7 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (migrations/015_price_history.sql), live: none }
-      compression: { declared: "180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql)", live: "180 days, job 1033 Success 2026-12-10; segmentby source, symbol, orderby trade_date, fetch_id (read 2026-12-11, session 405)" }
+      compression: { declared: "180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql)", live: "180 days, job 1033 Success 2026-12-10; segmentby source, symbol, orderby trade_date, fetch_id (job from the collection; segment and order columns from timescaledb_information.compression_settings, read 2026-12-11 in session 405, which the collection does not record)" }
   - property: aging
     value: [{ tier: hot, until: "180 days" }, { tier: compressed, until: forever }]
   - property: quality

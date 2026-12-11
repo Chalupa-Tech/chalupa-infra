@@ -439,7 +439,7 @@ Limitations: Declared by go-event-feed (internal/finra/message.go), not by go-pl
 | Transport | stream FINRA, subjects finra.>, durable market-store-finra (filter finra.>, DeliverAll, explicit ack; go-market-store internal/consumer/finra.go); message ID dedup window 2 minutes |
 | Readers | go-market-store FINRA consumer, market-store-finra (go-market-store internal/consumer/finra.go) |
 | Clock | event: settlement_date in the message, receipt: received_at, go-event-feed's time when the FINRA response arrived |
-| Policy | retention: (declared: work-queue retention, no max_age, max_bytes 268435456, discard new (go-event-feed internal/finra/message.go, StreamConfig), live: workqueue, no max_age, max_bytes 268435456, discard new, file, R3 (read 2026-12-11, session 405)), compression: none |
+| Policy | retention: (declared: work-queue retention, no max_age, max_bytes 268435456, discard new (go-event-feed internal/finra/message.go, StreamConfig), live: workqueue, no max_age, max_bytes 268435456, discard new, file, R3 (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)), compression: none |
 | Aging | tier: hot, until: acknowledged by market-store-finra; tier: deleted, after: acknowledgement |
 | Quality | completeness: go-event-feed's FINRA_STATE bucket records a settlement date only when the rows published equal FINRA's record-total, timeliness: EventFeedPollerStale for poller finra_short_interest, uniqueness: Nats-Msg-Id over sha256(settlement_date\|symbol\|row_hash), dedup window 2 minutes, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
@@ -481,7 +481,7 @@ Limitations: After a restore of the TimescaleDB database from backup, delete the
 | Transport | direct |
 | Readers | go-event-feed, FinraState.Completed (internal/publisher/finra.go) |
 | Clock | event: the settlement date in the key, receipt: completed_at in the value |
-| Policy | retention: (declared: history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/finra.go), live: history 1, file, R3, discard new (read 2026-12-11, session 405)), compression: none |
+| Policy | retention: (declared: history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/finra.go), live: history 1, file, R3, discard new (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)), compression: none |
 | Aging | tier: hot, until: forever |
 | Quality | completeness: none, timeliness: none, uniqueness: one value per key, validity: an unreadable value counts as a date not done |
 | Backup | none |
@@ -521,7 +521,7 @@ Limitations: The bucket says the poller published the run, not that the store co
 | Transport | direct |
 | Readers | go-event-feed, ListingsState.Completed (internal/publisher/listings.go) |
 | Clock | event: the snapshot date in the key, receipt: completed_at in the value |
-| Policy | retention: (declared: history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/listings.go), live: history 1, file, R3, discard new (read 2026-12-11, session 405)), compression: none |
+| Policy | retention: (declared: history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/listings.go), live: history 1, file, R3, discard new (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)), compression: none |
 | Aging | tier: hot, until: forever |
 | Quality | completeness: none, timeliness: none, uniqueness: one value per key, validity: an unreadable value counts as a day not done |
 | Backup | none |
@@ -561,7 +561,7 @@ Limitations: Declared by go-event-feed (internal/listings/message.go), not by go
 | Transport | stream LISTINGS, subjects listings.>, durable market-store-listings (filter listings.>, DeliverAll, explicit ack, MaxAckPending 1; go-market-store internal/consumer/listings.go); message ID dedup window 2 minutes |
 | Readers | go-market-store listings consumer, market-store-listings (go-market-store internal/consumer/listings.go) |
 | Clock | event: snapshot_date in the message, the New York date of the poll, receipt: received_at, go-event-feed's time when the file arrived |
-| Policy | retention: (declared: work-queue retention, no max_age, max_bytes 134217728, discard new (go-event-feed internal/listings/message.go, StreamConfig), live: workqueue, no max_age, max_bytes 134217728, discard new, file, R3 (read 2026-12-11, session 405)), compression: none |
+| Policy | retention: (declared: work-queue retention, no max_age, max_bytes 134217728, discard new (go-event-feed internal/listings/message.go, StreamConfig), live: workqueue, no max_age, max_bytes 134217728, discard new, file, R3 (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)), compression: none |
 | Aging | tier: hot, until: acknowledged by market-store-listings; tier: deleted, after: acknowledgement |
 | Quality | completeness: the run message carries the per-source row counts the poller published, which the store compares with what it stored before it calls the run complete, timeliness: EventFeedPollerStale for poller listing_snapshots, uniqueness: Nats-Msg-Id over sha256(run_id\|source\|symbol) for rows and sha256(run_id\|run\|status) for run messages, dedup window 2 minutes, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
@@ -603,7 +603,7 @@ Limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not
 | Transport | stream PRICES, subjects prices.>, durable market-store-prices (filter prices.>, DeliverAll, explicit ack, batch mode; go-market-store internal/consumer/prices.go) |
 | Readers | go-market-store prices consumer, market-store-prices (go-market-store internal/consumer/prices.go) |
 | Clock | event: trade dates in the rows, receipt: received_at, when the loader received Schwab's response |
-| Policy | retention: (declared: work-queue retention, no max_age, max_bytes 268435456, discard new (go-schwab-feed internal/feed/prices_publisher.go), live: workqueue, no max_age, max_bytes 268435456, discard new, file, R3 (read 2026-12-11, session 405)), compression: none |
+| Policy | retention: (declared: work-queue retention, no max_age, max_bytes 268435456, discard new (go-schwab-feed internal/feed/prices_publisher.go), live: workqueue, no max_age, max_bytes 268435456, discard new, file, R3 (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)), compression: none |
 | Aging | tier: hot, until: acknowledged by market-store-prices; tier: deleted, after: acknowledgement |
 | Quality | completeness: the fetch message carries the row count, which the store compares with what it stored before it calls the fetch complete, timeliness: none, uniqueness: Nats-Msg-Id dedup window 2 minutes, validity: none on the stream; the consumer skips bad messages by reason |
 | Backup | none |
@@ -1921,7 +1921,7 @@ Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adj
 | Transport | NATS stream PRICES, subject prices.rows, durable market-store-prices |
 | Readers | price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison; the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id |
 | Clock | event: trade_date, receipt: received_at; visibility is the fetch's completed_at (price_fetches) |
-| Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: (declared: 180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql), live: 180 days, job 1033 Success 2026-12-10; segmentby source, symbol, orderby trade_date, fetch_id (read 2026-12-11, session 405)) |
+| Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: (declared: 180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql), live: 180 days, job 1033 Success 2026-12-10; segmentby source, symbol, orderby trade_date, fetch_id (job from the collection; segment and order columns from timescaledb_information.compression_settings, read 2026-12-11 in session 405, which the collection does not record)) |
 | Aging | tier: hot, until: 180 days; tier: compressed, until: forever |
 | Quality | completeness: a fetch is complete only when its stored rows equal its declared row_count and dates (price_fetches trigger), timeliness: the monthly job; marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: primary key (source, symbol, trade_date, fetch_id), validity: a row joins only a loading fetch of its own source and symbol (trigger); adjustment check constraint; row_hash length |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |

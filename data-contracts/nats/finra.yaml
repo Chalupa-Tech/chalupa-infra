@@ -36,7 +36,7 @@ customProperties:
     value: { event: "settlement_date in the message", receipt: "received_at, go-event-feed's time when the FINRA response arrived" }
   - property: policy
     value:
-      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-event-feed internal/finra/message.go, StreamConfig)", live: "workqueue, no max_age, max_bytes 268435456, discard new, file, R3 (read 2026-12-11, session 405)" }
+      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-event-feed internal/finra/message.go, StreamConfig)", live: "workqueue, no max_age, max_bytes 268435456, discard new, file, R3 (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-finra" }, { tier: deleted, after: "acknowledgement" }]

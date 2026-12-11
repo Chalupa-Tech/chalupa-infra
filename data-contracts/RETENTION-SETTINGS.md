@@ -27,23 +27,26 @@ The server cap is `maxSize: 1Gi` per node (k8s/platform/nats/values.yaml:20) on 
 ## TimescaleDB (database market)
 
 No table has a live retention job (read 2026-12-11, session 405).
+The Live column below was re-read on 2026-12-11 from the collection's jobs (`measured.json`, `jobs`), compression included.
 Migration 017_keep_market_history.sql removed the jobs on transactions (2 years), movers (90 days) and orders (1 year) on 2026-12-11, and the bootstrap SQL no longer declares retention on quotes, orders, transactions or movers (market-data phase 24).
 
 | Table | Declared retention | Where declared | Live |
 |---|---|---|---|
 | quotes | none since 2026-12-11 (was 30 days, never live) | configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes any | none |
 | quotes compression | 7 days | configmap-init-sql.yaml:89 and migrations/007_compress_quotes.sql:28 | 7 days |
-| candles | none, kept forever | comment at configmap-init-sql.yaml:98; no compression policy (:63-64) | none |
+| candles | none, kept forever; compression 30 days | comment "No retention on candles" in configmap-init-sql.yaml; compression migrations/012_compress_candles.sql | none; compression 30 days (job 1032) |
 | candles_from_quotes, candles_1h, candles_1d (continuous aggregates) | none | configmap-init-sql.yaml:105-176, refresh policies only | none |
 | orders | none since 2026-12-11 (was 1 year) | migrations/017_keep_market_history.sql | none |
 | transactions | none since 2026-12-11 (was 2 years) | migrations/017_keep_market_history.sql | none |
 | movers | none since 2026-12-11 (was 90 days) | migrations/017_keep_market_history.sql | none |
-| option_snapshots | none, compression 7 days | migrations/004_option_snapshots.sql:4 and :31 | none |
-| events | none, compression 7 days | migrations/005_events.sql:4 and :28 | none |
-| position_snapshots | none, compression 7 days | migrations/009_live_account_history.sql:2 and :102 | none; compression 7 days |
+| option_snapshots | none, compression 7 days | migrations/004_option_snapshots.sql:4 and :31 | none; compression 7 days (job 1026) |
+| events | none, compression 7 days | migrations/005_events.sql:4 and :28 | none; compression 7 days (job 1027) |
+| position_snapshots | none, compression 7 days | migrations/009_live_account_history.sql:2 and :102 | none; compression 7 days (job 1030) |
 | account_snapshots, order_status_history, account_message_rejects | none (plain tables) | migrations/009_live_account_history.sql | none |
-| paper_equity | none, compression 7 days | migrations/008_compress_paper_equity.sql:24 | none |
-| paper_positions, paper_cash | 90 days only after `backfill-equity --attach-retention` | go-schwab-accounts-and-trading internal/store/equity.go:123 and :135 (read at origin/main of 2026-11-17) | none |
+| paper_equity | none, compression 7 days | migrations/008_compress_paper_equity.sql:24 | none; compression 7 days (job 1029) |
+| paper_positions, paper_cash | 90 days only after `backfill-equity --attach-retention` | go-schwab-accounts-and-trading internal/store/equity.go:123 and :135 (read at origin/main of 2026-11-17) | none; compression 7 days (jobs 1024 and 1025) |
+| price_daily | none, compression 180 days | migrations/015_price_history.sql | none; compression 180 days (job 1033) |
+| finra_short_interest, listing_snapshots, listing_snapshot_runs, price_fetches, corporate_actions | none (plain tables) | migrations/013_finra_short_interest.sql, 014_listing_snapshots.sql, 015_price_history.sql | none |
 
 ## Backups
 

@@ -36,7 +36,7 @@ customProperties:
     value: { event: "the settlement date in the key", receipt: "completed_at in the value" }
   - property: policy
     value:
-      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/finra.go)", live: "history 1, file, R3, discard new (read 2026-12-11, session 405)" }
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/finra.go)", live: "history 1, file, R3, discard new (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }]
