@@ -48,14 +48,18 @@ const (
 
 var errTooLarge = errors.New("output over the size limit")
 
-// capped is a writer that refuses to grow past max.
+// capped is a writer that refuses to grow past max, and remembers that it did:
+// once a write is refused the command usually dies of SIGPIPE, and Run reports
+// that exit before the writer's error, so the caller asks the writer instead.
 type capped struct {
-	buf bytes.Buffer
-	max int64
+	buf  bytes.Buffer
+	max  int64
+	over bool
 }
 
 func (c *capped) Write(p []byte) (int, error) {
 	if int64(c.buf.Len()+len(p)) > c.max {
+		c.over = true
 		return 0, errTooLarge
 	}
 	return c.buf.Write(p)
@@ -84,7 +88,7 @@ func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
 	switch {
 	case ctx.Err() != nil:
 		err = fmt.Errorf("no answer within %s", timeout)
-	case errors.Is(err, errTooLarge) || int64(stdout.buf.Len()) >= max:
+	case errors.Is(err, errTooLarge) || stdout.over:
 		err = errTooLarge
 	}
 	if err != nil {
