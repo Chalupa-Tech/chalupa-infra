@@ -651,3 +651,26 @@ tests:
           - exp_labels:
               stream_name: FINRA
               severity: warning
+
+  # A handover that overlaps a cap change: nats-1 still reports the old cap
+  # and is over 99% of it, nats-2 reports the new cap. Each pod's bytes are
+  # read against its own cap, so the warning holds; dividing the largest
+  # bytes by the largest cap would read 127/512.
+  - name: each leader series is read against its own cap
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '127x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '128x50'
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-2", is_stream_leader="true"}'
+        values: '120x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-2", is_stream_leader="true"}'
+        values: '512x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: EVENTS
+              severity: warning

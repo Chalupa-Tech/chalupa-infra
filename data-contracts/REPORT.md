@@ -13,11 +13,11 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | Dataset | Store | Replaceability (claimed) | Rows | Rows/day | Size | Bytes/day | Retention (claimed) | Limit used | Days to limit | Readers (claimed) | Loss signal (claimed) |
 |---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
 | [EVENTS](#nats-nats-nats-events) | nats | buffer | 161,962 | 19,560 | 128 MiB | ~15 MiB | 7 d | 100% | **at cap** | 1 | alerted |
-| [FINRA](#nats-nats-nats-finra) | nats | buffer | 0 | 22,555 | 0 B | - | unlimited | 0% | not read | 1 | alerted |
+| [FINRA](#nats-nats-nats-finra) | nats | buffer | 0 | 22,555 | 0 B | - | unlimited | 0% | not read | 1 | not alerted |
 | [KV_FINRA_STATE](#nats-nats-nats-kv-finra-state) | nats | derived | 215 | 2 | 31 KiB | ~297 B | unlimited | - | - | 1 | **none** |
 | [KV_LISTINGS_STATE](#nats-nats-nats-kv-listings-state) | nats | derived | 3 | 1 | 882 B | ~294 B | unlimited | - | - | 1 | **none** |
-| [LISTINGS](#nats-nats-nats-listings) | nats | buffer | 0 | 23,671 | 0 B | - | unlimited | 0% | not read | 1 | alerted |
-| [PRICES](#nats-nats-nats-prices) | nats | buffer | 0 | 0 | 0 B | - | unlimited | 0% | not read | 1 | alerted |
+| [LISTINGS](#nats-nats-nats-listings) | nats | buffer | 0 | 23,671 | 0 B | - | unlimited | 0% | not read | 1 | not alerted |
+| [PRICES](#nats-nats-nats-prices) | nats | buffer | 0 | 0 | 0 B | - | unlimited | 0% | not read | 1 | not alerted |
 | [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 157,394 | 81,442 | 340 MiB | ~176 MiB | 2 d | 66% | - | 5 | alerted |
 | [SCHWAB_TOKENS](#nats-nats-nats-schwab-tokens) | nats | buffer | 0 | 0 | 0 B | - | 0.25 d | - | - | 1 | **none** |
 | [account_message_rejects](#timescaledb-market-public-account-message-rejects) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | **none** | not alerted |
@@ -316,6 +316,9 @@ By its contract, nothing would show rows or messages lost; not checked against t
 
 By its contract, something would show the loss, but only to someone who looks; not checked against the alert rules.
 
+- [FINRA](#nats-nats-nats-finra) (nats): the contract records its alerts as: none: a full discard-new stream refuses publishes, which only eventfeed_publish_errors_total shows, and no alert reads it (NatsStreamAtByteCap warns of low headroom, see alerts)
+- [LISTINGS](#nats-nats-nats-listings) (nats): the contract records its alerts as: none: a full discard-new stream refuses publishes, which only the publish and run failure counters show, and no alert reads them (NatsStreamAtByteCap warns of low headroom, see alerts)
+- [PRICES](#nats-nats-nats-prices) (nats): the contract records its alerts as: none: a full discard-new stream makes the loader wait and retry, and only the fetch failure counter shows a loss, which no alert reads (NatsStreamAtByteCap warns of low headroom, see alerts)
 - [account_message_rejects](#timescaledb-market-public-account-message-rejects) (timescaledb): the contract records the signal as: the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go)
 - [account_snapshots](#timescaledb-market-public-account-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [candle_backfill_gaps](#timescaledb-market-public-candle-backfill-gaps) (timescaledb): the contract records the signal as: the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard
@@ -382,8 +385,8 @@ Limitations: The 128 MiB byte cap binds before the age limit, so the stream hold
 | Aging | tier: hot, until: 7d or 128 MiB, whichever comes first; tier: deleted, after: 7d or 128 MiB |
 | Quality | completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: Nats-Msg-Id dedup over 2 minutes (internal/event/event.go MsgID); an in-memory change filter that a restart empties, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go), alert: NatsStreamAtByteCap watches the byte metrics for low headroom (over 95% for 30 minutes), which precedes truncation or refusal but does not show it (alert-rules.yaml, market-data phase 23); none on eventfeed_publish_errors_total |
-| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; whether the cap is truncating the stream is checked from its first message time (alert-rules.yaml) |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go), alert: NatsStreamAtByteCap: with discard old, a stream held at its cap is the condition under which the cap evicts before the consumer reads (over 95% for 30 minutes; a young first message corroborates it, see alerts); none on eventfeed_publish_errors_total |
+| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | 7 d |
 
@@ -438,7 +441,7 @@ Limitations: Declared by go-event-feed (internal/finra/message.go) from go-platf
 | Aging | tier: hot, until: acknowledged by market-store-finra; tier: deleted, after: acknowledgement |
 | Quality | completeness: go-event-feed's FINRA_STATE bucket records a settlement date only when the rows published equal FINRA's record-total, timeliness: EventFeedPollerStale for poller finra_short_interest, uniqueness: Nats-Msg-Id over sha256(settlement_date\|symbol\|row_hash), dedup window 2 minutes, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total, alert: NatsStreamAtByteCap watches the byte metrics for low headroom (over 95% for 30 minutes), which precedes truncation or refusal but does not show it; none on eventfeed_publish_errors_total |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total, alert: none: a full discard-new stream refuses publishes, which only eventfeed_publish_errors_total shows, and no alert reads it (NatsStreamAtByteCap warns of low headroom, see alerts) |
 | Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-finra (alert-rules.yaml); NatsConsumerBacklog fires during the first run's backfill if the publisher outpaces the consumer; NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -589,7 +592,7 @@ Limitations: Declared by go-event-feed (internal/listings/message.go) from go-pl
 | Aging | tier: hot, until: acknowledged by market-store-listings; tier: deleted, after: acknowledgement |
 | Quality | completeness: the run message carries the per-source row counts the poller published, which the store compares with what it stored before it calls the run complete, timeliness: EventFeedPollerStale for poller listing_snapshots, uniqueness: Nats-Msg-Id over sha256(run_id\|source\|symbol) for rows and sha256(run_id\|run\|status) for run messages, dedup window 2 minutes, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome="failed"}, alert: NatsStreamAtByteCap watches the byte metrics for low headroom (over 95% for 30 minutes), which precedes truncation or refusal but does not show it; none on the publish and run failure counters |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome="failed"}, alert: none: a full discard-new stream refuses publishes, which only the publish and run failure counters show, and no alert reads them (NatsStreamAtByteCap warns of low headroom, see alerts) |
 | Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-listings (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -642,7 +645,7 @@ Limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not
 | Aging | tier: hot, until: acknowledged by market-store-prices; tier: deleted, after: acknowledgement |
 | Quality | completeness: the fetch message carries the row count, which the store compares with what it stored before it calls the fetch complete, timeliness: none, uniqueness: Nats-Msg-Id dedup window 2 minutes, validity: none on the stream; the consumer skips bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome="failed"}, alert: NatsStreamAtByteCap watches the byte metrics for low headroom (over 95% for 30 minutes), which precedes truncation or refusal but does not show it; none on the fetch failure counter |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome="failed"}, alert: none: a full discard-new stream makes the loader wait and retry, and only the fetch failure counter shows a loss, which no alert reads (NatsStreamAtByteCap warns of low headroom, see alerts) |
 | Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -695,8 +698,8 @@ Limitations: Carries personal financial data on market.account, market.orders an
 | Aging | tier: hot, until: 48h or 512 MiB, whichever comes first; tier: deleted, after: 48h or 512 MiB |
 | Quality | completeness: schwab_feed_nats_publish_errors_total counts failed publishes, read by no alert, timeliness: NatsConsumerNotPulling and NatsConsumerBacklog per durable, uniqueness: options parts carry a Nats-Msg-Id (internal/feed/options.go OptionMsgID); other subjects none, validity: none |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go), alert: NatsStreamAtByteCap watches the byte metrics for low headroom (over 95% for 30 minutes), which precedes truncation or refusal but does not show it; none on the publish failure counters (alert-triage phase 23) |
-| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the 512 MiB cap for 30 minutes, low headroom; whether the cap is truncating the stream is checked from its first message time (alert-rules.yaml) |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go), alert: NatsStreamAtByteCap: with discard old, a stream held at its cap is the condition under which the cap evicts before the consumer reads (over 95% for 30 minutes; a young first message corroborates it, see alerts); none on the publish failure counters (alert-triage phase 23) |
+| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the 512 MiB cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml) |
 | Sensitivity | personal financial |
 | Retention | 2 d |
 

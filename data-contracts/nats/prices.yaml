@@ -53,7 +53,7 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a Longhorn PVC
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome=\"failed\"}", alert: "NatsStreamAtByteCap watches the byte metrics for low headroom (over 95% for 30 minutes), which precedes truncation or refusal but does not show it; none on the fetch failure counter" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome=\"failed\"}", alert: "none: a full discard-new stream makes the loader wait and retry, and only the fetch failure counter shows a loss, which no alert reads (NatsStreamAtByteCap warns of low headroom, see alerts)" }
   - property: alerts
     value:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml)"

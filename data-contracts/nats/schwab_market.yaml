@@ -73,11 +73,11 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go)", alert: "NatsStreamAtByteCap watches the byte metrics for low headroom (over 95% for 30 minutes), which precedes truncation or refusal but does not show it; none on the publish failure counters (alert-triage phase 23)" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); schwab_feed_nats_publish_errors_total, option_snapshot_publish_failures_total (go-schwab-feed internal/metrics/metrics.go)", alert: "NatsStreamAtByteCap: with discard old, a stream held at its cap is the condition under which the cap evicts before the consumer reads (over 95% for 30 minutes; a young first message corroborates it, see alerts); none on the publish failure counters (alert-triage phase 23)" }
   - property: alerts
     value:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml)"
-      - "NatsStreamAtByteCap: over 95% of the 512 MiB cap for 30 minutes, low headroom; whether the cap is truncating the stream is checked from its first message time (alert-rules.yaml)"
+      - "NatsStreamAtByteCap: over 95% of the 512 MiB cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml)"
   - property: sensitivity
     value: personal financial # the stream also carries public market data; account, orders and transactions set the level
   - property: measure
