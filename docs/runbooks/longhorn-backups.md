@@ -26,7 +26,7 @@ Jobs (UTC):
 A volume joins a group through two labels on its **PVC**; Longhorn copies them to the volume:
 
 ```
-recurring-job-source.longhorn.io: enabled
+recurring-job.longhorn.io/source: enabled
 recurring-job-group.longhorn.io/<group>: enabled
 ```
 
@@ -45,9 +45,9 @@ A PVC recreated from the template comes back **without** the labels: label it ag
 kubectl -n observability label pvc \
   server-volume-victoria-logs-victoria-logs-single-server-0 \
   server-volume-victoria-traces-vt-single-server-0 \
-  recurring-job-source.longhorn.io=enabled recurring-job-group.longhorn.io/backup-7d=enabled --overwrite
+  recurring-job.longhorn.io/source=enabled recurring-job-group.longhorn.io/backup-7d=enabled --overwrite
 kubectl -n nats label pvc nats-js-nats-0 nats-js-nats-1 nats-js-nats-2 \
-  recurring-job-source.longhorn.io=enabled recurring-job-group.longhorn.io/backup-14d=enabled --overwrite
+  recurring-job.longhorn.io/source=enabled recurring-job-group.longhorn.io/backup-14d=enabled --overwrite
 ```
 
 A volume with no recurring-job label falls in Longhorn's `default` group, which no job uses.
@@ -66,6 +66,16 @@ for v in json.load(sys.stdin)["items"]:
     print(v["status"]["kubernetesStatus"].get("pvcName"), g, v["status"].get("lastBackupAt"))'
 # Backups per volume
 kubectl -n longhorn-system get backupvolumes.longhorn.io
+```
+
+## Turning backups off
+
+Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so reverting the values alone leaves the target set while ArgoCD prunes the credential Secret.
+Clear both settings first, then remove them from git:
+
+```bash
+kubectl -n longhorn-system patch settings.longhorn.io backup-target --type merge -p '{"value":""}'
+kubectl -n longhorn-system patch settings.longhorn.io backup-target-credential-secret --type merge -p '{"value":""}'
 ```
 
 ## Restore

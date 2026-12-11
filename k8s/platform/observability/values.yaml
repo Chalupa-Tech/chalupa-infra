@@ -57,7 +57,7 @@ victoria-metrics-k8s-stack:
       # a daily backup kept 7 days (k8s/platform/longhorn values: recurringJobs).
       storageMetadata:
         labels:
-          recurring-job-source.longhorn.io: enabled
+          recurring-job.longhorn.io/source: enabled
           recurring-job-group.longhorn.io/backup-7d: enabled
 
   ## VMOperator — converts ServiceMonitor CRDs to VM scrape configs
@@ -94,7 +94,7 @@ victoria-metrics-k8s-stack:
       # Longhorn recurring-job group (platform phase-98): daily snapshot and
       # a daily backup kept 14 days (k8s/platform/longhorn values: recurringJobs).
       extraPvcLabels:
-        recurring-job-source.longhorn.io: enabled
+        recurring-job.longhorn.io/source: enabled
         recurring-job-group.longhorn.io/backup-14d: enabled
     # Stateful (SQLite PVC): keep the pod and its Longhorn volume in site-dpi, never on tpi1.
     affinity:
@@ -114,7 +114,7 @@ victoria-metrics-k8s-stack:
       # rule would leave one of the three Pending while any node is down.
       podAntiAffinity:
         preferredDuringSchedulingIgnoredDuringExecution:
-          - weight: 100
+          - weight: 50
             podAffinityTerm:
               topologyKey: kubernetes.io/hostname
               labelSelector:
@@ -124,8 +124,10 @@ victoria-metrics-k8s-stack:
                     values: [vmsingle, victoria-logs-single, grafana]
           # Grafana must outlive the node it most needs to show: the one running
           # the database (timescaledb's primary), which also carries the trading
-          # services' state.
-          - weight: 50
+          # services' state. Weighted above the store spread (50 here), so with
+          # one store on each of the other two nodes Grafana shares with a store,
+          # not with the database.
+          - weight: 100
             podAffinityTerm:
               topologyKey: kubernetes.io/hostname
               namespaces: [schwab-ddowell]

@@ -202,7 +202,9 @@ spec:
         # A paused app (docs/runbooks/argocd-pause-app.md) stays paused: the
         # ApplicationSet no longer puts auto-sync back (platform phase-98).
         - alert: ArgoCDAutoSyncPaused
-          expr: argocd_app_info{autosync_enabled="false"} == 1
+          # By name only: sync and health status are labels too, and a change
+          # in either would otherwise restart the 24h timer.
+          expr: max by (name) (argocd_app_info{autosync_enabled="false"}) == 1
           for: 24h
           labels:
             severity: warning
@@ -602,6 +604,30 @@ spec:
           annotations:
             summary: "Longhorn volume {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} degraded for 30m"
             description: "A replica of {{ "{{" }} $labels.volume {{ "}}" }} has not been healthy for 30 minutes: a rebuild is stuck or a replica's node cannot take it. `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }} -o wide`. On 2026-11-17 the dpi1 replica of nats-js-nats-1 never became healthy until the nats-1 pod was restarted."
+
+        # Each volume Longhorn should back up daily (platform phase-98,
+        # k8s/platform/longhorn values: recurringJobs) has a backup that
+        # completed and was not there 30h ago. The PVC list is here, not taken
+        # from the recurring-job labels, so a PVC that lost its labels (a
+        # StatefulSet claim recreated from its template) still alerts, and so
+        # does a volume that has never had a backup. longhorn_backup_state 3 is
+        # Completed (longhorn-manager v1.7.2 metrics_collector/backup_collector.go).
+        - alert: LonghornBackupMissing
+          expr: |
+            max by (volume, pvc, pvc_namespace) (
+              longhorn_volume_capacity_bytes{pvc=~"vmsingle-vmstack|observability-grafana|server-volume-victoria-logs-victoria-logs-single-server-0|server-volume-victoria-traces-vt-single-server-0|nats-js-nats-[0-2]"}
+            )
+            unless on (volume)
+            count by (volume) (
+              longhorn_backup_state == 3
+              unless on (backup) longhorn_backup_state offset 30h
+            )
+          for: 2h
+          labels:
+            severity: warning
+          annotations:
+            summary: "No new Longhorn backup of {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} in 30h"
+            description: "Volume {{ "{{" }} $labels.volume {{ "}}" }} has no backup completed in the last 30 hours. Check its recurring-job labels and the backup target: docs/runbooks/longhorn-backups.md in chalupa-infra."
 
         # Line rate per node from Vector's log_to_metric counter. Baseline on
         # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On

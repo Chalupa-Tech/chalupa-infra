@@ -1,7 +1,7 @@
 # Daily snapshots and backups (platform phase-98).
 #
 # A volume joins a group through labels on its PVC:
-#   recurring-job-source.longhorn.io: enabled
+#   recurring-job.longhorn.io/source: enabled
 #   recurring-job-group.longhorn.io/<group>: enabled
 # Longhorn copies the PVC's recurring-job labels to the volume. Who sets
 # them, per volume, is in values.yaml (recurringJobs) and
@@ -9,6 +9,9 @@
 # in the "default" group, which no job here uses, so timescaledb (backed up
 # by CloudNativePG) is never backed up twice.
 {{- range .Values.recurringJobs }}
+{{- if has "default" .groups }}
+{{- fail (printf "recurringJobs %s: the default group holds every unlabelled volume, timescaledb included" .name) }}
+{{- end }}
 ---
 apiVersion: longhorn.io/v1beta2
 kind: RecurringJob

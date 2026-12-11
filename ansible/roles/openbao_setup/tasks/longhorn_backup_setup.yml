@@ -37,6 +37,14 @@
         path "secret/data/platform/longhorn-backup" {
           capabilities = ["read"]
         }
+        # External Secrets validates its token with lookup-self and revokes
+        # it when done; the role has no default policy to grant these.
+        path "auth/token/lookup-self" {
+          capabilities = ["read"]
+        }
+        path "auth/token/revoke-self" {
+          capabilities = ["update"]
+        }
     status_code: [200, 204]
   no_log: true
 
