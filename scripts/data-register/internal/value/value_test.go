@@ -312,6 +312,19 @@ func TestNamesN(t *testing.T) {
 	if v := (Names{}).N(NNamespace, "good-ns", ""); v.State != Measured {
 		t.Errorf("nil D shape ok: %v", v)
 	}
+	// A KV bucket's subject has the shape; only the subject its stream's contract declares is shown.
+	kv := Names{D: &Declared{Subjects: map[string]map[string]bool{"KV_STATE": {"$KV.STATE.>": true}}}}
+	if v := kv.N(NSubject, "$KV.STATE.>", "KV_STATE"); v.State != Measured || v.Text != "$KV.STATE.>" {
+		t.Errorf("declared KV subject: %v", v)
+	}
+	for _, s := range []string{"$KV.OTHER.>", "$JS.API.>"} {
+		if v := kv.N(NSubject, s, "KV_STATE"); v.State != Withheld {
+			t.Errorf("undeclared subject %s: %v", s, v)
+		}
+	}
+	if v := kv.N(NSubject, "$$KV.STATE.>", "KV_STATE"); v.State != Withheld {
+		t.Errorf("bad subject shape: %v", v)
+	}
 	if got := Format(n.N(NStream, "OTHER", "")); strings.Contains(got, "OTHER") {
 		t.Errorf("withheld name leaked: %q", got)
 	}

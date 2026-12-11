@@ -10,4 +10,9 @@ Where to look instead:
 - `REPORT.md`, generated from the contracts and the last collection, shows the same per dataset beside what the cluster holds, and lists "Declared policy not live" and "Claims the cluster contradicts";
 - backups (CNPG, etcd snapshots, OpenBao snapshots, the B2 off-site copy) and the observability stores have their own contracts under `backups/`, `observability/` and `platform/`.
 
+Shared settings no single dataset's contract carries, by the file that sets them (read the file for the value; none is copied here, so none can drift):
+- the JetStream server cap that every stream's reservation counts against, and the JetStream volumes: `jetstream.fileStore` (`maxSize`, `pvc.size`) in `k8s/platform/nats/values.yaml`; what happens when it is exhausted and how to grow it: `docs/runbooks/nats-jetstream-storage-expand.md`;
+- who prunes the backup buckets: CNPG prunes `cnpg-backups` by `backup.retentionPolicy` in `k8s/apps/schwab/timescaledb/values.yaml`, k3s prunes `etcd-snapshots` by the snapshot settings in `ansible/roles/k3s_hardening/defaults/main.yml`, and MinIO expires objects only where a bucket's `expire_days` in `minio_server_buckets` (`ansible/roles/minio_server/defaults/main.yml`) says so;
+- what happens to a volume when its claim is deleted: `reclaimPolicy` in each StorageClass, `k8s/platform/longhorn/templates/storageclass-*.yaml` and the chart's default class in `k8s/platform/longhorn/values.yaml`.
+
 The last hand-written version is in git history: `git log -- data-contracts/RETENTION-SETTINGS.md`.

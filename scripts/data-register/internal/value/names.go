@@ -194,7 +194,7 @@ var (
 	reOwner    = regexp.MustCompile(`^[A-Z][A-Za-z]*/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 	reIdent    = regexp.MustCompile(`^[a-z_][a-z0-9_$]*$`)
 	reStream   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	reSubject  = regexp.MustCompile(`^[A-Za-z0-9_*>-]+(\.[A-Za-z0-9_*>-]+)*$`)
+	reSubject  = regexp.MustCompile(`^\$?[A-Za-z0-9_*>-]+(\.[A-Za-z0-9_*>-]+)*$`) // a leading $ for $KV.<bucket>.>
 )
 
 func dns(s string) bool { return len(s) <= 253 && reDNS.MatchString(s) }

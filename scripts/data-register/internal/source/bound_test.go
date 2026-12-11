@@ -31,10 +31,18 @@ func TestKubectlIsBounded(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("the size cap did not stop the call: %s", d)
 	}
-	// A cap that the pipe's chunks cannot land on exactly: the refused write leaves the
-	// buffer short of the cap, and the command dies of SIGPIPE, which Run reports first.
-	if _, err := (Kubectl{Bin: "yes", MaxBytes: 50000, Timeout: 20 * time.Second}).Kubectl(); !errors.Is(err, errTooLarge) {
-		t.Errorf("an endless body over an unaligned cap stopped, but not by the size cap: %v", err)
+	// One two-byte write against a one-byte cap: the write is refused whole, the buffer stays
+	// empty, and the command's own failure is what Run reports, so only the writer can say why.
+	if _, err := (Kubectl{Bin: "sh", MaxBytes: 1}).Kubectl("-c", "printf ab; exit 3"); !errors.Is(err, errTooLarge) {
+		t.Errorf("a write over the cap stopped, but not by the size cap: %v", err)
+	}
+	// An answer exactly at the cap is whole, not too large.
+	if out, err := (Kubectl{Bin: "sh", MaxBytes: 1}).Kubectl("-c", "printf a"); err != nil || string(out) != "a" {
+		t.Errorf("an answer exactly at the cap: %q %v", out, err)
+	}
+	// Over the cap, then past the deadline while the shell sleeps: the size cap is still the cause.
+	if _, err := (Kubectl{Bin: "sh", MaxBytes: 1, Timeout: 300 * time.Millisecond}).Kubectl("-c", "printf ab; sleep 5"); !errors.Is(err, errTooLarge) {
+		t.Errorf("an overflow followed by the deadline: %v", err)
 	}
 	out, err := (Kubectl{Bin: "echo", MaxBytes: 1 << 16}).Kubectl("hello")
 	if err != nil || string(out) != "hello\n" {
