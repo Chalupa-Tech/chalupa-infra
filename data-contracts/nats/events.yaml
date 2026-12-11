@@ -35,7 +35,7 @@ schema:
   - name: events.finnhub.insider_trade
     physicalName: events.finnhub.insider_trade
     physicalType: subject
-    description: Insider transactions, one message per filing line from go-event-feed v0.4.0, which is not deployed (the cluster runs v0.3.2, which drops lines); published by go-event-feed (internal/pollers/finnhub.go:236).
+    description: Insider transactions, one message per filing line since go-event-feed v0.3.2 (deployed 2026-12-05; the cluster runs v0.6.0 from 2026-12-11); published by go-event-feed (internal/pollers/finnhub.go:237).
   - name: events.kalshi.market_price
     physicalName: events.kalshi.market_price
     physicalType: subject
