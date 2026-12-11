@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
   usage: One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
-  limitations: The 128 MiB byte cap binds before the age limit, so the stream holds about 5 of its 7 days at about 25 MB a day (2026-12-11); go-platform v0.6.0 (market-data phase 23, released from its session branch) raises EventsMaxBytes to 512 MiB, which takes effect when go-event-feed, the stream's only declarer, takes that release (market-data phase 22). Until then a store outage longer than what the stream holds loses events, and NatsStreamAtByteCap fires; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
+  limitations: The 128 MiB byte cap binds before the age limit, so the stream holds about 5 of its 7 days at about 25 MB a day (2026-12-11); market-data phase 23 raises go-platform's EventsMaxBytes to 512 MiB, pending release as go-platform v0.6.0; it takes effect only when go-event-feed, the stream's only declarer, is built on that release and deployed (market-data phase 22). Until then a store outage longer than what the stream holds loses events, and NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 servers:
   - server: nats
     type: custom
@@ -56,7 +56,7 @@ customProperties:
     value: { event: "envelope event_time (when it happens) and published_at (the source's time), both optional", receipt: "received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:177), not JetStream's" }
   - property: policy
     value:
-      retention: { declared: "max_age 168h, max_bytes 134217728 in go-platform v0.5.0, the version go-event-feed builds with; 536870912 from go-platform v0.6.0 (market-data phase 23), not yet in any go-event-feed build; limits retention, discard old (go-platform streams/streams.go, EventsConfig)", live: "168h, 134217728 bytes, discard old, R3" }
+      retention: { declared: "max_age 168h, max_bytes 134217728 in go-platform v0.5.0, the version go-event-feed builds with; 536870912 pending (market-data phase 23, go-platform v0.6.0 not yet released, no go-event-feed build uses it); limits retention, discard old (go-platform streams/streams.go, EventsConfig)", live: "168h, 134217728 bytes, discard old, R3" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "7d or 128 MiB, whichever comes first" }, { tier: deleted, after: "7d or 128 MiB" }]
@@ -65,12 +65,12 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go)", alert: "NatsStreamAtByteCap reads nats_stream_total_bytes against nats_stream_limit_bytes (over 95% for 30 minutes) (alert-rules.yaml, market-data phase 23); none on eventfeed_publish_errors_total" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go)", alert: "NatsStreamAtByteCap watches the byte metrics for low headroom (over 95% for 30 minutes), which precedes truncation or refusal but does not show it (alert-rules.yaml, market-data phase 23); none on eventfeed_publish_errors_total" }
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml)"
-      - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes; with a steady inflow the cap, not the 7-day age, sets what the stream holds (alert-rules.yaml)"
+      - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; whether the cap is truncating the stream is checked from its first message time (alert-rules.yaml)"
   - property: sensitivity
     value: public market data
   - property: measure

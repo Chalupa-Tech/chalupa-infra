@@ -514,9 +514,9 @@ tests:
               stream_name: EVENTS
               severity: warning
 
-  # Only the leader counts: a follower that reports more (lagging, or about
-  # to be replaced) does not fire, and one that reports less does not hide
-  # the leader.
+  # Only the leader counts: a follower that reports more bytes (lagging, or
+  # about to be replaced) does not fire, and one that reports fewer bytes
+  # and a larger cap (an old config) does not hide the leader.
   - name: only the stream leader's bytes count
     interval: 1m
     input_series:
@@ -535,7 +535,7 @@ tests:
       - series: 'nats_stream_total_bytes{stream_name="SCHWAB_MARKET", pod="nats-2", is_stream_leader="false"}'
         values: '1000x50'
       - series: 'nats_stream_limit_bytes{stream_name="SCHWAB_MARKET", pod="nats-2", is_stream_leader="false"}'
-        values: '536870912x50'
+        values: '5368709120x50'
     alert_rule_test:
       - eval_time: 40m
         alertname: NatsStreamAtByteCap
@@ -597,3 +597,27 @@ tests:
       - eval_time: 45m
         alertname: NatsStreamAtByteCap
         exp_alerts: []
+
+  # Saturation that dips once before 30 minutes restarts the clock: 19 high
+  # minutes, one low, then high. Quiet at 36 cumulative high minutes, firing
+  # only after 30 uninterrupted ones.
+  - name: a dip restarts the 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '0x1 960x19 0 960x45'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '1000x68'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+      - eval_time: 52m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+      - eval_time: 53m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: EVENTS
+              severity: warning
