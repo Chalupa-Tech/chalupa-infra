@@ -17,28 +17,12 @@
       "table": "public.events"
     },
     {
-      "interval": "90 days",
-      "policy": "retention",
-      "scheduled": true,
-      "seconds": 7776000,
-      "setting": "drop_after",
-      "table": "public.movers"
-    },
-    {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
       "seconds": 604800,
       "setting": "compress_after",
       "table": "public.option_snapshots"
-    },
-    {
-      "interval": "1 year",
-      "policy": "retention",
-      "scheduled": true,
-      "seconds": 31557600,
-      "setting": "drop_after",
-      "table": "public.orders"
     },
     {
       "interval": "7 days",
@@ -63,22 +47,6 @@
       "seconds": 604800,
       "setting": "compress_after",
       "table": "public.quotes"
-    },
-    {
-      "interval": "30 days",
-      "policy": "retention",
-      "scheduled": true,
-      "seconds": 2592000,
-      "setting": "drop_after",
-      "table": "public.quotes"
-    },
-    {
-      "interval": "2 years",
-      "policy": "retention",
-      "scheduled": true,
-      "seconds": 63115200,
-      "setting": "drop_after",
-      "table": "public.transactions"
     }
   ],
   "relations": [

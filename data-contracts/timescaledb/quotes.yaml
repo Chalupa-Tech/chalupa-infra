@@ -33,7 +33,7 @@ schema:
       - { name: ask, physicalType: float8 }
       - { name: source, physicalType: text, classification: internal } # the Schwab registration name
 slaProperties:
-  - { property: retention, value: unlimited, description: no retention job in the live database }
+  - { property: retention, value: unlimited, description: "no retention job in the live database; migration 017 removes any (market-data phase 24)" }
 customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves no quote history
@@ -52,7 +52,7 @@ customProperties:
     value: { event: time, receipt: none }
   - property: policy
     value:
-      retention: { declared: 30 days (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml add_retention_policy), live: none }
+      retention: { declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes any), live: none }
       compression: { declared: 7 days (configmap-init-sql.yaml add_compression_policy), live: 7 days }
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]

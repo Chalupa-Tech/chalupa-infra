@@ -32,7 +32,7 @@ schema:
       - { name: settle_date, physicalType: timestamptz }
       - { name: source, physicalType: text, classification: internal } # the Schwab registration name
 slaProperties:
-  - { property: retention, value: 2, unit: y, description: retention job in the live database }
+  - { property: retention, value: unlimited, description: "no retention job; migration 017 removed the 2-year one (market-data phase 24)" }
 customProperties:
   - property: replaceability
     value: refetchable-until 30 days after the trade # the feed's poll window (go-schwab-feed internal/schwab/client.go:625); what Schwab itself serves further back was not checked
@@ -47,10 +47,10 @@ customProperties:
     value: { event: "time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173)", receipt: none }
   - property: policy
     value:
-      retention: { declared: 2 years (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:222 add_retention_policy), live: 2 years }
+      retention: { declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 2-year job), live: none }
       compression: { declared: none, live: none }
   - property: aging
-    value: [{ tier: hot, until: 2y }, { tier: deleted, after: 2y }]
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
     value: { completeness: none, timeliness: none, uniqueness: "unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206)", validity: none }
   - property: backup
