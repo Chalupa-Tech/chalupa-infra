@@ -268,6 +268,17 @@ victoria-metrics-k8s-stack:
           memory: 200Mi
         limits:
           memory: 500Mi
+      # Beside vmsingle in site-dpi: on tpi1, a TP partition (2026-11-25) also
+      # stopped every scrape, so the whole pipeline went stale instead of the
+      # TP targets showing as down.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: [site-dpi]
 
   ## VMAlert — evaluates alert rules and sends to Alertmanager
   vmalert:
@@ -302,6 +313,26 @@ victoria-metrics-k8s-stack:
   # Ref: https://home.robusta.dev/blog/stop-using-cpu-limits
   prometheus-node-exporter:
     enabled: true
+    # The chart's defaults (the two filesystem flags) repeated: a list here
+    # replaces them. network_route feeds the CrossSiteRouteMissing alert.
+    extraArgs:
+      - --collector.filesystem.ignored-mount-points=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
+      - --collector.filesystem.ignored-fs-types=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|erofs|sysfs|tracefs)$
+      - --collector.network_route
+    vmScrape:
+      spec:
+        endpoints:
+          - port: metrics
+            metricRelabelConfigs:
+              - action: drop
+                source_labels: [mountpoint]
+                regex: "/var/lib/kubelet/pods.+"
+              # Keep routes with a gateway only: every node has one
+              # gateway-less /32 per Tailscale peer, about 30 series that
+              # come and go with the peers.
+              - action: drop
+                source_labels: [__name__, gw]
+                regex: "node_network_route_info;"
     resources:
       requests:
         cpu: 10m

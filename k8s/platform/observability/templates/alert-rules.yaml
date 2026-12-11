@@ -43,6 +43,39 @@ spec:
             summary: "Multiple nodes NotReady — likely site/power outage"
             description: "{{ "{{" }} $value {{ "}}" }} nodes are NotReady simultaneously."
 
+        # A client node at the Dustin site without all of its cross-site routes
+        # via the site gateway (dpi2, 192.168.2.24). Without them, pods on the
+        # node lose cluster DNS, service IPs and NATS while the node stays
+        # Ready: on 2026-11-24 a carrier loss flushed them and nothing noticed
+        # for 17.5 hours. Mirrors ansible/inventory/group_vars/site_dustin.yml
+        # (wg_local_gateway, wg_remote_subnets); a client at another site
+        # needs its own clause. node_network_route_info comes from node-exporter's
+        # network_route collector (values.yaml). Absent node-exporter: no
+        # node_uname_info, so NodeDown covers it, not this.
+        - alert: CrossSiteRouteMissing
+          expr: |
+            count by (nodename, instance) (
+              node_uname_info{job="node-exporter", instance=~"192\\.168\\.2\\.[0-9]+:9100", instance!="192.168.2.24:9100"}
+            )
+            unless on (instance)
+            (
+              count by (instance) (
+                node_network_route_info{gw="192.168.2.24", dest=~"192\\.168\\.1\\.0/24|10\\.0\\.0\\.0/24|10\\.100\\.0\\.0/24"}
+              ) == 3
+            )
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ "{{" }} $labels.nodename {{ "}}" }} is missing cross-site routes via 192.168.2.24"
+            description: >-
+              {{ "{{" }} $labels.nodename {{ "}}" }} does not route all of 192.168.1.0/24, 10.0.0.0/24 and
+              10.100.0.0/24 via the site gateway 192.168.2.24, so its pods cannot reach the other sites.
+              Check `ip route get 192.168.1.125` on the node; the uplink's manager (NetworkManager or
+              systemd-networkd) owns these routes since phase 16: `nmcli device reapply eth0` or
+              `networkctl reconfigure eth0` restores them, and the deploy-infra workflow with
+              playbook=wireguard, limit=<node> re-applies the config.
+
         - alert: DeploymentReplicasUnavailable
           expr: kube_deployment_status_available_replicas == 0 and kube_deployment_spec_replicas > 0
           for: 5m
