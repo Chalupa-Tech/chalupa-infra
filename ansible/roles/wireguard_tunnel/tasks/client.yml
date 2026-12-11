@@ -223,14 +223,28 @@
   delay: 3
   when: not ansible_check_mode
 
-- name: Check the connection saved the routes
-  ansible.builtin.command:
-    argv: [nmcli, -g, ipv4.routes, connection, show, uuid, "{{ wireguard_tunnel_nm_uuid }}"]
+# NetworkManager's view of a profile can hold unsaved changes (an in-memory
+# profile, or `nmcli connection modify --temporary`). Reload the profile from
+# its file, which drops any such change without touching the device, then
+# read it: the routes must be in a file under /etc to survive a reboot.
+- name: Check the connection saved the routes to disk
+  ansible.builtin.shell: |
+    set -eu
+    f=$(nmcli -g GENERAL.FILENAME connection show uuid "$UUID")
+    case "$f" in
+      /etc/*) ;;
+      *) echo "profile $UUID is not saved under /etc (file: '$f')" >&2; exit 1 ;;
+    esac
+    nmcli connection load "$f"
+    nmcli -g ipv4.routes connection show uuid "$UUID"
+  environment:
+    UUID: "{{ wireguard_tunnel_nm_uuid }}"
   register: wireguard_tunnel_nm_saved
   changed_when: false
   check_mode: false
   failed_when: >-
-    wireguard_tunnel_nm_saved.stdout.split(',') | map('trim') | reject('equalto', '')
+    wireguard_tunnel_nm_saved.rc != 0
+    or wireguard_tunnel_nm_saved.stdout.split(',') | map('trim') | reject('equalto', '')
     | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort != wireguard_tunnel_wanted_routes
   when:
     - wireguard_tunnel_route_owner == 'networkmanager'

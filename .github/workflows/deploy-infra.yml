@@ -291,7 +291,9 @@ jobs:
         env:
           LIMIT: ${{ github.event.inputs.limit }}
           CHECK: ${{ inputs.check && '1' || '' }}
-          GATEWAYS: ${{ inputs.gateways && '1' || '' }}
+          # Always passed, true or false: extra vars beat inventory, so no
+          # host or group variable can switch gateway writes on for a push.
+          GATEWAYS: ${{ github.event_name == 'workflow_dispatch' && inputs.gateways && 'true' || 'false' }}
         run: |
           # The whole value, not one line of it: a newline or comma would
           # change how Ansible parses the pattern and drop CI_LIMIT's
@@ -300,13 +302,22 @@ jobs:
             echo "limit must be one host or group name" >&2
             exit 1
           fi
+          # A name outside the play (docker1, say) would run nothing and pass.
+          if [ -n "$LIMIT" ]; then
+            n=$(ansible-playbook -i inventory/hosts.yml --limit "$CI_LIMIT:&$LIMIT" \
+                  --list-hosts playbooks/wireguard.yml | sed -n 's/^ *pattern:.*//;s/^ *hosts (\([0-9]*\)):.*/\1/p' | head -1)
+            if [ "${n:-0}" -eq 0 ]; then
+              echo "limit $LIMIT selects no host of wireguard.yml inside CI_LIMIT" >&2
+              exit 1
+            fi
+          fi
           ansible-playbook \
             -i inventory/hosts.yml \
             --vault-password-file /tmp/vault-pass.txt \
             -e ansible_user=ci \
             --limit "$CI_LIMIT${LIMIT:+:&$LIMIT}" \
             ${CHECK:+--check --diff} \
-            ${GATEWAYS:+-e wg_gateway_apply=true} \
+            -e wg_gateway_apply="$GATEWAYS" \
             playbooks/wireguard.yml
         working-directory: ${{ github.workspace }}/ansible
 
