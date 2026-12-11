@@ -11,7 +11,19 @@
     "newsWide": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean", "description": "A string such as \"false\" would test true in the template, so it is refused." }
+        "enabled": { "type": "boolean", "description": "A string such as \"false\" would test true in the template, so it is refused." },
+        "database": {
+          "type": "object",
+          "description": "go-event-feed exits at start on a PG* value pgx cannot parse, so the values are checked here.",
+          "properties": {
+            "host": { "type": "string", "minLength": 1 },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "name": { "type": "string", "minLength": 1 },
+            "user": { "type": "string", "minLength": 1 },
+            "sslMode": { "enum": ["require", "verify-ca", "verify-full"] },
+            "secretPath": { "type": "string", "minLength": 1 }
+          }
+        }
       }
     }
   }
