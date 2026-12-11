@@ -304,8 +304,12 @@ jobs:
           fi
           # A name outside the play (docker1, say) would run nothing and pass.
           if [ -n "$LIMIT" ]; then
-            n=$(ansible-playbook -i inventory/hosts.yml --limit "$CI_LIMIT:&$LIMIT" \
-                  --list-hosts playbooks/wireguard.yml | sed -n 's/^ *pattern:.*//;s/^ *hosts (\([0-9]*\)):.*/\1/p' | head -1)
+            # Listing first, so an Ansible error stops the step (bash -e) with
+            # its own message rather than reading as an empty selection.
+            hosts=$(ansible-playbook -i inventory/hosts.yml \
+                      --vault-password-file /tmp/vault-pass.txt \
+                      --limit "$CI_LIMIT:&$LIMIT" --list-hosts playbooks/wireguard.yml)
+            n=$(sed -n 's/^ *hosts (\([0-9]*\)):.*/\1/p' <<<"$hosts" | head -1)
             if [ "${n:-0}" -eq 0 ]; then
               echo "limit $LIMIT selects no host of wireguard.yml inside CI_LIMIT" >&2
               exit 1
