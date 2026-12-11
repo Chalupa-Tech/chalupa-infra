@@ -85,6 +85,10 @@ CASES = {
         dict(owner="networkmanager", conn="x", file="",
              current=["172.16.0.0/12 192.168.2.1", f"192.168.1.0/24 {GW}"], foreign=["172.16.0.0/12"], equal=False),
     ),
+    "nm, a subnet dropped from wg_remote_subnets but via the site gateway is ours": (
+        nm("100 (connected)", "Wired connection 1", f"172.20.0.0/24 {GW}, 192.168.1.0/24 {GW}"),
+        dict(owner="networkmanager", foreign=[], equal=False),
+    ),
     "nm, a wg subnet via the wrong gateway": (
         nm("100 (connected)", "x", "192.168.1.0/24 192.168.2.1"),
         dict(owner="networkmanager", conn="x", file="",

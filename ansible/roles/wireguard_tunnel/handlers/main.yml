@@ -1,13 +1,11 @@
 ---
-# Reload, not restart: wg-quick@.service reloads with `wg syncconf`, which
-# applies peer, key and AllowedIPs changes without taking the tunnel down. A
-# restart would cut a whole site off for its duration, and CI runs this play
-# on any role, playbook or inventory change. [Interface] Address or MTU
-# changes are not applied by a reload: restart wg-quick@wg0 by hand for those.
-- name: Reload wg-quick
+# A restart, not `wg syncconf` (the unit's reload): only `wg-quick up` installs
+# the routes for each peer's AllowedIPs and applies Address and MTU. It runs
+# only when wg_gateway_apply let the config be written (tasks/gateway.yml).
+- name: Restart wg-quick
   ansible.builtin.systemd:
     name: "wg-quick@{{ wg_interface }}"
-    state: reloaded
+    state: restarted
 
 - name: Save iptables
   ansible.builtin.shell: iptables-save > /etc/iptables/rules.v4

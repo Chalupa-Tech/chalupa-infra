@@ -112,8 +112,13 @@
   ansible.builtin.set_fact:
     wireguard_tunnel_nm_current: >-
       {{ wireguard_tunnel_nm_items | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort }}
+    # Routes the role owns: any wg_remote_subnets destination, and anything
+    # via the site gateway (a subnet since dropped from wg_remote_subnets).
+    # The rest belong to someone else.
     wireguard_tunnel_nm_foreign: >-
-      {{ wireguard_tunnel_nm_items | map('regex_replace', '\s.*$', '') | difference(wg_remote_subnets) }}
+      {{ wireguard_tunnel_nm_items | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2')
+         | reject('search', ' ' ~ (wg_local_gateway | regex_escape) ~ '$')
+         | map('regex_replace', '\s.*$', '') | difference(wg_remote_subnets) }}
   when: wireguard_tunnel_route_owner == 'networkmanager'
 
 - name: Report the connection's saved routes and the missing live ones
@@ -173,14 +178,30 @@
   register: wireguard_tunnel_networkd_dropin
   when: wireguard_tunnel_route_owner == 'networkd'
 
-# reload applies a changed .network file to its link without taking it down.
-# If the file is unchanged but routes are missing (an earlier run wrote it and
-# then failed), reload would do nothing: reconfigure re-applies the link's
-# config. The node has no cross-site routes in that case anyway.
+# reload re-reads the .network files from disk and applies a changed one to
+# its link without taking it down. If a route is still missing after that (an
+# earlier run wrote the file, then failed before reloading, and networkd had
+# already reloaded it some other way), reconfigure re-applies the link's
+# loaded config; the node has no cross-site routes in that case anyway.
 - name: Have systemd-networkd install the routes
-  ansible.builtin.command:
-    argv: "{{ ['networkctl', 'reload'] if wireguard_tunnel_networkd_dropin is changed
-              else ['networkctl', 'reconfigure', wireguard_tunnel_uplink] }}"
+  ansible.builtin.shell: |
+    set -eu
+    networkctl reload
+    missing() {
+      for r in $ROUTES; do
+        dest=${r%@*}; gw=${r#*@}
+        out=$(ip -o -4 route show "$dest" proto static dev "$DEV")
+        grep -qF " via $gw " <<<"$out " || return 0
+      done
+      return 1
+    }
+    for _ in 1 2 3 4 5; do missing || exit 0; sleep 2; done
+    networkctl reconfigure "$DEV"
+  args:
+    executable: /bin/bash
+  environment:
+    DEV: "{{ wireguard_tunnel_uplink }}"
+    ROUTES: "{{ wg_remote_subnets | map('regex_replace', '$', '@' ~ wg_local_gateway) | join(' ') }}"
   changed_when: true
   when:
     - wireguard_tunnel_route_owner == 'networkd'

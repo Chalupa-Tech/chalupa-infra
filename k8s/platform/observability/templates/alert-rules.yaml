@@ -50,18 +50,28 @@ spec:
         # for 17.5 hours. Mirrors ansible/inventory/group_vars/site_dustin.yml
         # (wg_local_gateway, wg_remote_subnets); a client at another site
         # needs its own clause.
-        # The client set comes from Kubernetes (kube_node_info), so a node
-        # whose node-exporter is gone fires too: no route telemetry is no
-        # proof of routes. Destinations are counted once each, so a duplicate
+        # The client set is the union of kube-state-metrics' nodes and
+        # node-exporter's hosts, so losing either source does not empty it: a
+        # node whose node-exporter is gone fires (no route telemetry is no
+        # proof of routes), and so does a node seen only by node-exporter. Destinations are counted once each, so a duplicate
         # series cannot stand in for a missing one. node_network_route_info
         # comes from node-exporter's network_route collector (values.yaml).
         # Carries `node`, so NodeDown/NodeNotReady inhibit it for a downed node.
         - alert: CrossSiteRouteMissing
           expr: |
-            group by (node, instance) (
-              label_replace(
-                kube_node_info{internal_ip=~"192\\.168\\.2\\.[0-9]+", internal_ip!="192.168.2.24"},
-                "instance", "$1:9100", "internal_ip", "(.+)"
+            (
+              group by (node, instance) (
+                label_replace(
+                  kube_node_info{internal_ip=~"192\\.168\\.2\\.[0-9]+", internal_ip!="192.168.2.24"},
+                  "instance", "$1:9100", "internal_ip", "(.+)"
+                )
+              )
+              or
+              group by (node, instance) (
+                label_replace(
+                  node_uname_info{job="node-exporter", instance=~"192\\.168\\.2\\.[0-9]+:9100", instance!="192.168.2.24:9100"},
+                  "node", "$1", "nodename", "(.+)"
+                )
               )
             )
             unless on (instance)
@@ -83,7 +93,7 @@ spec:
               so its pods may not reach the other sites.
               Check `ip route get 192.168.1.125` on the node; the uplink's manager (NetworkManager or
               systemd-networkd) owns these routes since phase 16: `nmcli device reapply eth0` or
-              `networkctl reconfigure eth0` restores them, and the deploy-infra workflow with
+              `networkctl reload && networkctl reconfigure eth0` restores them, and the deploy-infra workflow with
               playbook=wireguard, limit=<node> re-applies the config.
 
         - alert: DeploymentReplicasUnavailable

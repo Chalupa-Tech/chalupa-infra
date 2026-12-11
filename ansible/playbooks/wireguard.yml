@@ -5,5 +5,8 @@
   # One host at a time: a failure stops the play before the next node, and
   # two gateways never restart wg0 together.
   serial: 1
+  # A written config whose restart or reload handler was skipped by a later
+  # failure would look unchanged to the next run and never be applied.
+  force_handlers: true
   roles:
     - wireguard_tunnel

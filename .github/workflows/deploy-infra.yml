@@ -30,6 +30,11 @@ on:
         type: boolean
         required: false
         default: false
+      gateways:
+        description: 'wireguard only: write a changed wg0.conf on gateways and restart wg0 (seconds without cross-site traffic)'
+        type: boolean
+        required: false
+        default: false
 
 # One deploy at a time: two runs both write MinIO users and seed OpenBao from
 # their own checkout, so an older run finishing last could restore old keys.
@@ -277,13 +282,16 @@ jobs:
 
       # The playbook runs one host at a time (serial: 1) and stops at the
       # first failure. LIMIT narrows CI_LIMIT to one host or group, so a
-      # change can be applied to one node from a branch before merge. The
+      # change can be applied to one node from a branch before merge. A
+      # changed wg0.conf on a gateway is written only with GATEWAYS; without
+      # it the run fails naming the dispatch (roles/wireguard_tunnel). The
       # cluster playbooks' `tags` input is not passed: a cluster tag would
       # skip every task here and still report success.
       - name: Run wireguard.yml
         env:
           LIMIT: ${{ github.event.inputs.limit }}
           CHECK: ${{ inputs.check && '1' || '' }}
+          GATEWAYS: ${{ inputs.gateways && '1' || '' }}
         run: |
           # The whole value, not one line of it: a newline or comma would
           # change how Ansible parses the pattern and drop CI_LIMIT's
@@ -298,6 +306,7 @@ jobs:
             -e ansible_user=ci \
             --limit "$CI_LIMIT${LIMIT:+:&$LIMIT}" \
             ${CHECK:+--check --diff} \
+            ${GATEWAYS:+-e wg_gateway_apply=true} \
             playbooks/wireguard.yml
         working-directory: ${{ github.workspace }}/ansible
 

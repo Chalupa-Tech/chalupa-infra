@@ -144,13 +144,14 @@ On 2026-11-24 a 72 s carrier loss on dpi1, dpi2 and dpi3 flushed every route thr
 - systemd-networkd (fw1): the drop-in `/etc/systemd/network/10-netplan-eth0.network.d/60-wg-routes.conf`.
 
 `deploy-infra.yml` runs `wireguard.yml` on any change to the role, a playbook or the inventory, one host at a time.
+It never restarts wg0 on a gateway as a side effect: a changed `wg0.conf` is written only on a dispatch with `gateways=true`, and otherwise the run fails, naming that dispatch.
 The `CrossSiteRouteMissing` alert fires when a Dustin-site client node lacks any of the routes via 192.168.2.24 for 5 minutes.
 
 Quick recovery now:
 
 ```bash
 nmcli device reapply eth0          # NetworkManager nodes
-networkctl reconfigure eth0        # systemd-networkd nodes (fw1)
+networkctl reload && networkctl reconfigure eth0   # systemd-networkd nodes (fw1)
 ip route get 192.168.1.125         # must go via 192.168.2.24
 ```
 
