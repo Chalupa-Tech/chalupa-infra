@@ -366,7 +366,7 @@ None.
 
 News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
 One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
-Limitations: The 128 MiB byte cap binds before the age limit, so the stream holds about 5 of its 7 days at about 25 MB a day (2026-12-11); market-data phase 23 raises go-platform's EventsMaxBytes to 512 MiB, pending release as go-platform v0.6.0; it takes effect only when go-event-feed, the stream's only declarer, is built on that release and deployed (market-data phase 22). Until then a store outage longer than what the stream holds loses events, and NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
+Limitations: The 128 MiB byte cap binds before the age limit, so the stream holds about 5 of its 7 days at about 25 MB a day (2026-12-11); market-data phase 23 raises go-platform's EventsMaxBytes to 512 MiB, pending release as go-platform v0.6.0; it takes effect only when go-event-feed, the stream's only declarer, is built on that release and deployed (market-data phase 22). Until then a store outage longer than what the stream holds loses events. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -422,7 +422,7 @@ Limitations: The 128 MiB byte cap binds before the age limit, so the stream hold
 
 FINRA short-interest rows pulled by go-event-feed, held until go-market-store writes them to finra_short_interest.
 One durable consumer, market-store-finra, writes the finra_short_interest table. Nothing else reads the stream.
-Limitations: Declared by go-event-feed (internal/finra/message.go), not by go-platform's streams package. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap with discard new makes go-event-feed's publishes fail when the stream is full, which stops the pull instead of dropping rows. The first run publishes about 4 million rows.
+Limitations: Declared by go-event-feed (internal/finra/message.go) from go-platform's definition (streams.FinraConfig, since market-data phase 29), so its cap changes in go-platform and takes effect when go-event-feed takes that release. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap with discard new makes go-event-feed's publishes fail when the stream is full, which stops the pull instead of dropping rows. The first run publishes about 4 million rows.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -573,7 +573,7 @@ Limitations: The bucket says the poller published the run, not that the store co
 
 The rows of the three daily listing files (Nasdaq Trader's nasdaqlisted and otherlisted, SEC's company tickers) published by go-event-feed, and the message that closes each run, held until go-market-store writes them to listing_snapshots and listing_snapshot_runs.
 One durable consumer, market-store-listings, writes both tables. Nothing else reads the stream. Each poll of all sources is one run (run_id); its listings.row messages come first and its listings.run message last, and the consumer handles one message at a time so the run message is never handled before the rows published ahead of it.
-Limitations: Declared by go-event-feed (internal/listings/message.go), not by go-platform's streams package. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap (128 MiB, about 23,700 rows of a few hundred bytes a day) with discard new makes go-event-feed's publishes fail when the stream is full, which fails the run instead of dropping rows. A run message lost between the rows and the stream leaves the run loading for ever.
+Limitations: Declared by go-event-feed (internal/listings/message.go) from go-platform's definition (streams.ListingsConfig, since market-data phase 29), so its cap changes in go-platform and takes effect when go-event-feed takes that release. Work-queue retention with no age limit, so an unconsumed row stays until the consumer acknowledges it; the byte cap (128 MiB, about 23,700 rows of a few hundred bytes a day) with discard new makes go-event-feed's publishes fail when the stream is full, which fails the run instead of dropping rows. A run message lost between the rows and the stream leaves the run loading for ever.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

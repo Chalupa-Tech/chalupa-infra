@@ -562,7 +562,7 @@ spec:
             severity: warning
           annotations:
             summary: "NATS stream {{ "{{" }} $labels.stream_name {{ "}}" }} is near its byte cap"
-            description: "For 30 minutes the stream has held more than 95% of its max_bytes: low headroom, not yet proof of loss. With discard old, the cap is truncating the stream if its first message (jsz) is younger than its max_age. With discard new, check the publisher's publish errors for refusals. To raise the cap, change it where the stream is declared (go-platform streams for SCHWAB_MARKET, EVENTS, FINRA and LISTINGS; go-schwab-feed for PRICES; data-contracts/nats/<stream>.yaml names the declarer), after checking NatsJetStreamReservedHigh headroom, or find what grew."
+            description: "For 30 minutes the stream has held more than 95% of its max_bytes: low headroom, not yet proof of loss. With discard old, the cap is truncating the stream if its first message (jsz) is younger than its max_age. With discard new, check the publisher's publish errors for refusals. To raise the cap, change its definition (go-platform streams for SCHWAB_MARKET, EVENTS, FINRA and LISTINGS, which take effect when the declaring service takes the release; go-schwab-feed for PRICES; data-contracts/nats/<stream>.yaml names the declarer), after checking NatsJetStreamReservedHigh headroom, or find what grew."
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info

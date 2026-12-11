@@ -598,8 +598,8 @@ tests:
         alertname: NatsStreamAtByteCap
         exp_alerts: []
 
-  # Saturation that dips once before 30 minutes restarts the clock: 19 high
-  # minutes, one low, then high. Quiet at 36 cumulative high minutes, firing
+  # Saturation that dips once before 30 minutes restarts the clock: high
+  # from minute 2 to 21, low at 22, high again from 23. Quiet at 36 cumulative high minutes, firing
   # only after 30 uninterrupted ones.
   - name: a dip restarts the 30 minutes
     interval: 1m
@@ -620,4 +620,34 @@ tests:
         exp_alerts:
           - exp_labels:
               stream_name: EVENTS
+              severity: warning
+
+  # A leader handover can leave two leader series for a stream for a scrape
+  # or two: the rule takes the larger reading, never their sum (which would
+  # read 2 x 50% as over the cap) or the smaller (which would hide it).
+  - name: two leader series for one stream are not added
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '500x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '1000x50'
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-2", is_stream_leader="true"}'
+        values: '510x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-2", is_stream_leader="true"}'
+        values: '1000x50'
+      - series: 'nats_stream_total_bytes{stream_name="FINRA", pod="nats-1", is_stream_leader="true"}'
+        values: '990x50'
+      - series: 'nats_stream_limit_bytes{stream_name="FINRA", pod="nats-1", is_stream_leader="true"}'
+        values: '1000x50'
+      - series: 'nats_stream_total_bytes{stream_name="FINRA", pod="nats-0", is_stream_leader="true"}'
+        values: '100x50'
+      - series: 'nats_stream_limit_bytes{stream_name="FINRA", pod="nats-0", is_stream_leader="true"}'
+        values: '1000x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: FINRA
               severity: warning
