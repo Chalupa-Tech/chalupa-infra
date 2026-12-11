@@ -32,10 +32,13 @@ victoria-metrics-k8s-stack:
                   - key: compute-class
                     operator: In
                     values: [pi5]
-        # Spread the observability stores (platform phase-98): no two of vmsingle,
-        # VictoriaLogs and Grafana on one node, so losing a node loses one of them.
+        # Spread the observability stores (platform phase-98): vmsingle and
+        # VictoriaLogs prefer separate nodes; Grafana's own terms keep it off both
+        # and off the database's node. Grafana is not in this selector: preferred
+        # terms are scored symmetrically, so a store naming Grafana would push
+        # Grafana onto the database node (scripts/ci-tests/placement-test.py).
         # Preferred, not required: site-dpi has exactly three pi5 nodes, and a hard
-        # rule would leave one of the three Pending while any node is down.
+        # rule would leave one Pending while any node is down.
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
@@ -45,7 +48,19 @@ victoria-metrics-k8s-stack:
                   matchExpressions:
                     - key: app.kubernetes.io/name
                       operator: In
-                      values: [vmsingle, victoria-logs-single, grafana]
+                      values: [vmsingle, victoria-logs-single]
+        # Three pi5 nodes and four stateful pods (the three stores and the
+        # database): one store must share the database's node. vmsingle takes
+        # it (where it ran before), so Grafana always has a node with neither.
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                namespaces: [schwab-ddowell]
+                labelSelector:
+                  matchLabels:
+                    cnpg.io/cluster: timescaledb
       storage:
         accessModes:
           - ReadWriteOnce
@@ -108,10 +123,11 @@ victoria-metrics-k8s-stack:
                 - key: compute-class
                   operator: In
                   values: [pi5]
-      # Spread the observability stores (platform phase-98): no two of vmsingle,
-      # VictoriaLogs and Grafana on one node, so losing a node loses one of them.
-      # Preferred, not required: site-dpi has exactly three pi5 nodes, and a hard
-      # rule would leave one of the three Pending while any node is down.
+      # Grafana keeps off the stores' nodes (weight 50) and, more strongly, off
+      # the database's node (100) (platform phase-98). The stores' own terms do
+      # not name Grafana, so these two are the only terms scoring Grafana's
+      # placement (scripts/ci-tests/placement-test.py). Preferred, not
+      # required: a hard rule would leave Grafana Pending while a node is down.
       podAntiAffinity:
         preferredDuringSchedulingIgnoredDuringExecution:
           - weight: 50
@@ -121,12 +137,10 @@ victoria-metrics-k8s-stack:
                 matchExpressions:
                   - key: app.kubernetes.io/name
                     operator: In
-                    values: [vmsingle, victoria-logs-single, grafana]
+                    values: [vmsingle, victoria-logs-single]
           # Grafana must outlive the node it most needs to show: the one running
           # the database (timescaledb's primary), which also carries the trading
-          # services' state. Weighted above the store spread (50 here), so with
-          # one store on each of the other two nodes Grafana shares with a store,
-          # not with the database.
+          # services' state.
           - weight: 100
             podAffinityTerm:
               topologyKey: kubernetes.io/hostname

@@ -2,8 +2,9 @@
 # Despite the name, 2 replicas since platform phase-98: vmsingle and Grafana
 # use this class, and a volume recreated from it must not come back with one
 # copy. Kept (not moved to `longhorn`) for Retain and best-effort locality.
-# Parameters are immutable: after changing them, delete this StorageClass by
-# hand and let ArgoCD recreate it; bound PVCs are not affected.
+# Parameters are immutable, so the sync of a change fails: then delete this
+# StorageClass by hand and sync the longhorn app once by hand (auto-sync does
+# not retry a failed revision). Bound PVCs are not affected.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:

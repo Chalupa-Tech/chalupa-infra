@@ -33,13 +33,16 @@ recurring-job-group.longhorn.io/<group>: enabled
 | PVC | Group | Label set by |
 |-----|-------|--------------|
 | `observability/vmsingle-vmstack` | `backup-7d` | git: observability values, `vmsingle.spec.storageMetadata.labels` |
-| `observability/server-volume-victoria-logs-victoria-logs-single-server-0` | `backup-7d` | hand (below) |
-| `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | hand (below) |
+| `observability/server-volume-victoria-logs-victoria-logs-single-server-0` | `backup-7d` | git: victoria-logs values, `persistentVolume.extraLabels` |
+| `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | git: victoria-traces values, `persistentVolume.extraLabels` |
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
-| `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | hand (below) |
+| `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
 
-The StatefulSets' `volumeClaimTemplates` are immutable (changing them means recreating the StatefulSet with `--cascade=orphan`), so their PVCs are labelled by hand.
-A PVC recreated from the template comes back **without** the labels: label it again.
+For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
+`volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
+
+1. recreate the StatefulSet so its live template carries the labels: `kubectl -n <ns> delete statefulset <name> --cascade=orphan`; ArgoCD recreates it from git and adopts the running pods;
+2. label the claims that already exist (a template never changes an existing claim):
 
 ```bash
 kubectl -n observability label pvc \
@@ -70,13 +73,11 @@ kubectl -n longhorn-system get backupvolumes.longhorn.io
 
 ## Turning backups off
 
-Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so reverting the values alone leaves the target set while ArgoCD prunes the credential Secret.
-Clear both settings first, then remove them from git:
+Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so do not just delete the values: set them empty, in two merges.
 
-```bash
-kubectl -n longhorn-system patch settings.longhorn.io backup-target --type merge -p '{"value":""}'
-kubectl -n longhorn-system patch settings.longhorn.io backup-target-credential-secret --type merge -p '{"value":""}'
-```
+1. In `k8s/platform/longhorn/values.yaml` set `backupTarget: ""` and `recurringJobs: []`, keep `backupTargetCredentialSecret`, merge, and check `kubectl -n longhorn-system get settings.longhorn.io backup-target` shows an empty value.
+   Deleting the last job of a group makes Longhorn remove that group's labels from volumes and PVCs; re-enabling later needs the StatefulSet claims relabelled (below).
+2. Set `backupTargetCredentialSecret: ""`: the ExternalSecret, SecretStore and ServiceAccount stop rendering and ArgoCD prunes them. Remove the PVCs from `LonghornBackupMissing`, or it fires within 30h.
 
 ## Restore
 

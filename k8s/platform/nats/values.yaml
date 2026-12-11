@@ -17,6 +17,15 @@ nats:
           # makes every ArgoCD diff fail, so the app never syncs. Changing the
           # class means recreating the StatefulSet with --cascade=orphan.
           storageClassName: longhorn
+          # Longhorn backup group (platform phase-98). Takes effect when the
+          # StatefulSet is created: ArgoCD ignores volumeClaimTemplates on a
+          # live one (core-apps ignoreDifferences), so recreate it with
+          # --cascade=orphan after changing this (docs/runbooks/longhorn-backups.md).
+          merge:
+            metadata:
+              labels:
+                recurring-job.longhorn.io/source: enabled
+                recurring-job-group.longhorn.io/backup-14d: enabled
         maxSize: 4Gi
 
   container:

@@ -1,0 +1,86 @@
+# promtool unit tests for LonghornBackupMissing, run by
+# longhorn-backup-alert-test.sh, which writes rules.yaml next to this file.
+# longhorn_backup_state: 2 InProgress, 3 Completed.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 30m
+
+tests:
+
+  - name: a volume never backed up fires after 2h
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-vm", pvc="vmsingle-vmstack", pvc_namespace="observability"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: LonghornBackupMissing
+        exp_alerts: []
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-vm, pvc: vmsingle-vmstack, pvc_namespace: observability}
+
+  - name: a backup stuck in progress does not count
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-n0", pvc="nats-js-nats-0", pvc_namespace="nats"}'
+        values: '1x20'
+      - series: 'longhorn_backup_state{volume="pvc-n0", backup="b1"}'
+        values: '2x20'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-n0, pvc: nats-js-nats-0, pvc_namespace: nats}
+
+  - name: daily backups stay quiet
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-g", pvc="observability-grafana", pvc_namespace="observability"}'
+        values: '1x150'
+      - series: 'longhorn_backup_state{volume="pvc-g", backup="b1"}'
+        values: '3x150'
+      - series: 'longhorn_backup_state{volume="pvc-g", backup="b2"}'
+        values: '_x48 3x100'
+      - series: 'longhorn_backup_state{volume="pvc-g", backup="b3"}'
+        values: '_x96 3x54'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: LonghornBackupMissing
+        exp_alerts: []
+      - eval_time: 40h
+        alertname: LonghornBackupMissing
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: LonghornBackupMissing
+        exp_alerts: []
+
+  - name: backups that stop fire 30h after the last one appeared
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-l", pvc="server-volume-victoria-logs-victoria-logs-single-server-0", pvc_namespace="observability"}'
+        values: '1x80'
+      - series: 'longhorn_backup_state{volume="pvc-l", backup="b1"}'
+        values: '3x80'
+    alert_rule_test:
+      - eval_time: 29h30m
+        alertname: LonghornBackupMissing
+        exp_alerts: []
+      - eval_time: 30h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-l, pvc: server-volume-victoria-logs-victoria-logs-single-server-0, pvc_namespace: observability}
+
+  - name: timescaledb and a same-named claim elsewhere are not expected
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-db", pvc="timescaledb-1", pvc_namespace="schwab-ddowell"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-x", pvc="vmsingle-vmstack", pvc_namespace="scratch"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: LonghornBackupMissing
+        exp_alerts: []

@@ -606,21 +606,27 @@ spec:
             description: "A replica of {{ "{{" }} $labels.volume {{ "}}" }} has not been healthy for 30 minutes: a rebuild is stuck or a replica's node cannot take it. `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }} -o wide`. On 2026-11-17 the dpi1 replica of nats-js-nats-1 never became healthy until the nats-1 pod was restarted."
 
         # Each volume Longhorn should back up daily (platform phase-98,
-        # k8s/platform/longhorn values: recurringJobs) has a backup that
-        # completed and was not there 30h ago. The PVC list is here, not taken
+        # k8s/platform/longhorn values: recurringJobs) has a completed backup
+        # that was not there 28h ago; with `for: 2h` the alert fires 30h after
+        # the newest one appeared. The PVC list is here, not taken
         # from the recurring-job labels, so a PVC that lost its labels (a
         # StatefulSet claim recreated from its template) still alerts, and so
         # does a volume that has never had a backup. longhorn_backup_state 3 is
         # Completed (longhorn-manager v1.7.2 metrics_collector/backup_collector.go).
+        # Limit: recency is when the series first appeared, the only signal
+        # Longhorn exports; after a loss of the metrics store every backup looks
+        # new for 28h.
         - alert: LonghornBackupMissing
           expr: |
             max by (volume, pvc, pvc_namespace) (
-              longhorn_volume_capacity_bytes{pvc=~"vmsingle-vmstack|observability-grafana|server-volume-victoria-logs-victoria-logs-single-server-0|server-volume-victoria-traces-vt-single-server-0|nats-js-nats-[0-2]"}
+              longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc=~"vmsingle-vmstack|observability-grafana|server-volume-victoria-logs-victoria-logs-single-server-0|server-volume-victoria-traces-vt-single-server-0"}
+              or
+              longhorn_volume_capacity_bytes{pvc_namespace="nats", pvc=~"nats-js-nats-[0-2]"}
             )
             unless on (volume)
             count by (volume) (
               longhorn_backup_state == 3
-              unless on (backup) longhorn_backup_state offset 30h
+              unless on (backup) longhorn_backup_state offset 28h
             )
           for: 2h
           labels:

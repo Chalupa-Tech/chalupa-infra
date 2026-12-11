@@ -76,13 +76,13 @@ backup:
 # Times are UTC, after the 03:30 OpenBao snapshot, the 04:00 database base
 # backup and the 05:30 off-site copy, and well before market hours.
 #
-# Group members (PVC labels; see docs/runbooks/longhorn-backups.md):
-#   backup-7d:  vmsingle-vmstack (observability values: vmsingle.spec.storageMetadata),
-#               victoria-logs and victoria-traces server volumes (kubectl label)
-#   backup-14d: observability-grafana (observability values: grafana.persistence.extraPvcLabels),
-#               nats-js-nats-0..2 (kubectl label)
-# The StatefulSets' claim templates are immutable, so their PVCs are labelled
-# by hand; LonghornBackupMissing fires if any of them stops being backed up.
+# Group members (PVC labels, all in git; see docs/runbooks/longhorn-backups.md):
+#   backup-7d:  vmsingle (observability values), VictoriaLogs and VictoriaTraces
+#               server volumes (their values, persistentVolume.extraLabels)
+#   backup-14d: Grafana (observability values), NATS x3 (nats values, pvc.merge)
+# A StatefulSet's claim template reaches only claims created after the
+# StatefulSet itself; LonghornBackupMissing fires for any listed PVC that
+# stops being backed up.
 recurringJobs:
   # Local snapshots for a fast revert; 2 kept so that a day's snapshot is
   # never the only one, and well inside snapshot-max-count (5).
