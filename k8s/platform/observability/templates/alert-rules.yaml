@@ -8,7 +8,12 @@ spec:
     - name: critical
       rules:
         - alert: NodeDown
-          expr: up{job="kubelet"} == 0
+          # Down only when every kubelet target of the node fails. The
+          # control-plane /metrics target carries the embedded apiserver and
+          # etcd series (40k-93k samples) and times out first on a slow
+          # cross-site link while the node stays Ready (2026-12-11, oracle1).
+          # Keep `node`: the per-node inhibit rule matches on it.
+          expr: max by (instance, node) (up{job="kubelet"}) == 0
           for: 5m
           labels:
             severity: critical
