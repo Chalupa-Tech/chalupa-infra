@@ -71,6 +71,26 @@ spec:
             - name: LISTINGS_SOURCES
               value: {{ .Values.listings.sources | quote }}
             {{- end }}
+            {{- if .Values.newsWide.enabled }}
+            # With PGHOST set, POLLERS=all also runs news_wide (v0.6.0 and later), which reads its
+            # list as pricereader. pgx reads the PG* variables, so the password is never part of a URL.
+            - name: PGHOST
+              value: {{ .Values.newsWide.database.host | quote }}
+            - name: PGPORT
+              value: {{ .Values.newsWide.database.port | quote }}
+            - name: PGDATABASE
+              value: {{ .Values.newsWide.database.name | quote }}
+            - name: PGUSER
+              value: {{ .Values.newsWide.database.user | quote }}
+            - name: PGSSLMODE
+              value: {{ .Values.newsWide.database.sslMode | quote }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: go-event-feed-db
+                  key: password
+                  optional: true # absent, news_wide's runs fail and every other poller runs
+            {{- end }}
           ports:
             - containerPort: {{ .Values.metrics.port }}
               name: metrics

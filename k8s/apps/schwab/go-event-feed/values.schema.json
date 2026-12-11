@@ -7,6 +7,12 @@
       "properties": {
         "enabled": { "type": "boolean", "description": "A string such as \"false\" would test true in the template, so it is refused." }
       }
+    },
+    "newsWide": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "description": "A string such as \"false\" would test true in the template, so it is refused." }
+      }
     }
   }
 }

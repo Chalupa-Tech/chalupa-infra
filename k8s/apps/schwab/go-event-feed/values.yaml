@@ -46,6 +46,23 @@ listings:
   # source out here, let market-store-listings drain the stream, then one DELETE by source).
   sources: "nasdaqlisted,otherlisted,sec_company_tickers"
 
+# The wide headline rotation (poller news_wide, market-data phase 35, go-event-feed v0.6.0 and later):
+# Finnhub company news for the listing snapshot's common stocks outside the S&P 500 and the watchlist,
+# on the Finnhub budget the other pollers leave. Its list is read from the market database as the
+# read-only role pricereader (SELECT on the listing and price tables only, migration 015), the role
+# go-schwab-feed's price loader uses. false renders none of the PG* variables, which leaves the poller off.
+newsWide:
+  enabled: true
+  database:
+    host: "timescaledb.schwab-ddowell.svc.cluster.local"
+    port: 5432
+    name: market
+    user: pricereader
+    # CloudNativePG serves TLS with its own CA; require encrypts without verifying it.
+    sslMode: require
+    # The same OpenBao value the timescaledb chart gives the managed role.
+    secretPath: "secret/data/schwab-ddowell/timescaledb/pricereader"
+
 # v0.1.1 decodes the 22 MB Kalshi series list as it arrives; v0.1.0 held it whole
 # and was OOMKilled at 128Mi on 2026-12-02. Measured over the first six minutes of
 # v0.1.1: Go heap in use at most 15 MiB, RSS 33 MiB. The room above that is for
