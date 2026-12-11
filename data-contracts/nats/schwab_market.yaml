@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: Quotes, candles, option chains, movers, and the live account's account, order and transaction snapshots published by go-schwab-feed, held until go-market-store writes them to TimescaleDB.
   usage: Three durables write the market database; go-paper-trader reads quotes with a plain subscription; go-event-feed reads the last market.account message.
-  limitations: Carries personal financial data on market.account, market.orders and market.transactions. The subject market.positions is declared in go-platform but go-schwab-feed never publishes it.
+  limitations: "Carries personal financial data on market.account, market.orders and market.transactions. Positions travel only in market.account: market.positions and its unused publisher were removed (market-data phase 23, go-platform and go-schwab-feed)."
 servers:
   - server: nats
     type: custom
@@ -77,7 +77,7 @@ customProperties:
   - property: alerts
     value:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on market-store, market-store-options and market-store-account (alert-rules.yaml)"
-      - none on stream bytes or evictions
+      - "NatsStreamAtByteCap: the 512 MiB cap binds before the 48h age limit (alert-rules.yaml)"
   - property: sensitivity
     value: personal financial # the stream also carries public market data; account, orders and transactions set the level
   - property: measure

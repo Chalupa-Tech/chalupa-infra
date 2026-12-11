@@ -493,3 +493,58 @@ tests:
       - eval_time: 30m
         alertname: NatsJetStreamReservedHigh
         exp_alerts: []
+
+  # EVENTS on 2026-12-06: full to the byte, held by its leader; the
+  # followers report the same and must not add series.
+  - name: a stream held at its byte cap fires after 30 minutes, once
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '134217005x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-1", is_stream_leader="true"}'
+        values: '134217728x50'
+      - series: 'nats_stream_total_bytes{stream_name="EVENTS", pod="nats-0", is_stream_leader="false"}'
+        values: '134217005x50'
+      - series: 'nats_stream_limit_bytes{stream_name="EVENTS", pod="nats-0", is_stream_leader="false"}'
+        values: '134217728x50'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: NatsStreamAtByteCap
+        exp_alerts:
+          - exp_labels:
+              stream_name: EVENTS
+              severity: warning
+
+  # SCHWAB_MARKET's age limit binds at about 70% of its cap; a stream
+  # without a cap exports -1 and a work queue drains to 0.
+  - name: streams under their cap, or without one, stay quiet
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="SCHWAB_MARKET", pod="nats-1", is_stream_leader="true"}'
+        values: '356449475x50'
+      - series: 'nats_stream_limit_bytes{stream_name="SCHWAB_MARKET", pod="nats-1", is_stream_leader="true"}'
+        values: '536870912x50'
+      - series: 'nats_stream_total_bytes{stream_name="KV_FINRA_STATE", pod="nats-1", is_stream_leader="true"}'
+        values: '32002x50'
+      - series: 'nats_stream_limit_bytes{stream_name="KV_FINRA_STATE", pod="nats-1", is_stream_leader="true"}'
+        values: '-1x50'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []
+
+  # A burst that a consumer drains: a discard-new work queue briefly full.
+  - name: a stream full for less than 30 minutes stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nats_stream_total_bytes{stream_name="FINRA", pod="nats-2", is_stream_leader="true"}'
+        values: '0x5 268000000x20 1000x25'
+      - series: 'nats_stream_limit_bytes{stream_name="FINRA", pod="nats-2", is_stream_leader="true"}'
+        values: '268435456x50'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: NatsStreamAtByteCap
+        exp_alerts: []

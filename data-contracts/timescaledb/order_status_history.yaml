@@ -8,7 +8,7 @@ domain: account-history
 description:
   purpose: "One row per change of a live order's status or filled quantity, keyed on the order's business key."
   usage: "No reader found: go-notify reads the separate orders table, not this one."
-  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. observed_at is the feed's timestamp of the snapshot that first showed the state, so it can lag the real change."
+  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table. observed_at is the feed's timestamp of the snapshot that first showed the state, so it can lag the real change. Empty on 2026-12-11 because no order has been placed since the table was created (see orders; market-data phase 23)."
 servers:
   - server: timescaledb
     type: postgresql

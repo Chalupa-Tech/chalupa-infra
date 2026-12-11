@@ -57,6 +57,7 @@ customProperties:
   - property: alerts
     value:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml)"
+      - "NatsStreamAtByteCap: the stream is full, so publishes are refused (discard new; alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Schwab's data for personal, non-business use
   - property: measure

@@ -543,6 +543,27 @@ spec:
             summary: "NATS JetStream reservations on {{ "{{" }} $labels.pod {{ "}}" }} are over 75% of its limit"
             description: "The streams' max_bytes add up to more than 75% of max_file_store, so the next stream or key-value bucket may be refused with err_code 10047. Grow the volumes and the limit before shipping a service that declares a stream: docs/runbooks/nats-jetstream-storage-expand.md."
 
+        # A stream whose byte cap binds. With discard old (EVENTS,
+        # SCHWAB_MARKET) the cap evicts before max_age, so the stream holds less
+        # than its age limit and a consumer outage longer than what it holds
+        # loses messages: EVENTS held 3.9 of its 7 days on 2026-12-06 at
+        # 128 MiB (market-data phase-23). A stream whose age limit binds stays
+        # well under its cap, so near the cap means the cap binds. With discard
+        # new (FINRA, LISTINGS, PRICES) a full stream refuses publishes. No
+        # metric gives the oldest message's age; streams without a cap export
+        # limit_bytes -1 and are left out.
+        - alert: NatsStreamAtByteCap
+          expr: |
+            max by (stream_name) (nats_stream_total_bytes{is_stream_leader="true"})
+              / max by (stream_name) (nats_stream_limit_bytes{is_stream_leader="true"} > 0)
+              > 0.95
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS stream {{ "{{" }} $labels.stream_name {{ "}}" }} is at its byte cap"
+            description: "For 30 minutes the stream has held more than 95% of its max_bytes. With discard old it is evicting messages before its max_age, so it holds less history than declared and a consumer outage longer than that loses data; with discard new its publishers are being refused. Read nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream) and the stream's first message time (jsz), then raise the cap in go-platform streams (checking NatsJetStreamReservedHigh headroom) or find what grew."
+
     # ── Info ─────────────────────────────────────────────────────────
     - name: info
       rules:
