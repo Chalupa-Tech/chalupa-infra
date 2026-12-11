@@ -223,58 +223,62 @@
   delay: 3
   when: not ansible_check_mode
 
-# NetworkManager's view of a profile can hold unsaved changes (an in-memory
-# profile, or `nmcli connection modify --temporary`), so read the routes from
-# the profile's file under /etc: only those survive a reboot.
-- name: Check the connection saved the routes to disk
+# The kernel check above sees live routes only; before the oneshot goes, the
+# routes must be in the file the next boot reads. NetworkManager's view of a
+# profile can hold unsaved changes (an in-memory profile, `nmcli connection
+# modify --temporary`), and `nmcli connection load` can exit 0 on a file it
+# rejected, so both owners are checked by parsing the file on disk.
+- name: Read the routes the link manager saved to disk
   ansible.builtin.shell: |
     set -euo pipefail
-    # FILENAME is a list-mode field: `connection show uuid X` on an active
-    # connection prints the active GENERAL group, which has no FILENAME.
-    f=$(nmcli -g UUID,FILENAME connection show | sed -n "s|^$UUID:||p")
-    case "$f" in
-      /etc/*) ;;
-      *) echo "profile $UUID is not saved under /etc (file: '$f')" >&2; exit 1 ;;
-    esac
-    # The file, not NetworkManager's copy in memory: it is what a reboot
-    # reads, and `nmcli connection load` can exit 0 on a file it rejected.
-    # Printed in nmcli's ipv4.routes format: "dest gw, dest gw".
-    awk -F= '/^\[/ { s = $0; next }
-      s == "[ipv4]" && $1 ~ /^route[0-9]+$/ { split($2, a, ","); printf "%s%s %s", (n++ ? ", " : ""), a[1], a[2] }
-      END { print "" }' "$f"
+    if [ "$OWNER" = networkmanager ]; then
+      # FILENAME is a list-mode field: `connection show uuid X` on an active
+      # connection prints the active GENERAL group, which has no FILENAME.
+      f=$(nmcli -g UUID,FILENAME connection show | sed -n "s|^$UUID:||p")
+      case "$f" in
+        /etc/*) ;;
+        *) echo "profile $UUID is not saved under /etc (file: '$f')" >&2; exit 1 ;;
+      esac
+      awk -F= '/^\[/ { s = $0; next }
+        s == "[ipv4]" && $1 ~ /^route[0-9]+$/ { split($2, a, ","); printf "%s%s %s", (n++ ? ", " : ""), a[1], a[2] }
+        END { print "" }' "$f"
+    else
+      awk -F= 'function out() { if (d != "") printf "%s%s %s", (n++ ? ", " : ""), d, g; d = g = "" }
+        /^\[/ { out(); s = $0; next }
+        s == "[Route]" && $1 == "Destination" { d = $2 }
+        s == "[Route]" && $1 == "Gateway" { g = $2 }
+        END { out(); print "" }' "$DROPIN"
+    fi
   args:
     executable: /bin/bash
   environment:
-    UUID: "{{ wireguard_tunnel_nm_uuid }}"
-  register: wireguard_tunnel_nm_saved
+    OWNER: "{{ wireguard_tunnel_route_owner }}"
+    UUID: "{{ wireguard_tunnel_nm_uuid | default('') }}"
+    DROPIN: "/etc/systemd/network/{{ wireguard_tunnel_network_file | default('', true) | basename }}.d/60-wg-routes.conf"
+  register: wireguard_tunnel_saved
   changed_when: false
   check_mode: false
-  when:
-    - wireguard_tunnel_route_owner == 'networkmanager'
-    - not ansible_check_mode
+  when: not ansible_check_mode
 
 # Normalized in a template, not in a conditional: a bare conditional reads
 # '\1' as an octal escape, so a backreference there never matches
-# (tests/test_client_routes.py refuses one).
-- name: Read the routes the profile saved
+# (tests/test_client_routes.py refuses one). Both branches print
+# "dest gw, dest gw".
+- name: Normalize the saved routes
   ansible.builtin.set_fact:
-    wireguard_tunnel_nm_saved_routes: >-
-      {{ wireguard_tunnel_nm_saved.stdout.split(',') | map('trim') | reject('equalto', '')
+    wireguard_tunnel_saved_routes: >-
+      {{ wireguard_tunnel_saved.stdout.split(',') | map('trim') | reject('equalto', '')
          | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort }}
-  when:
-    - wireguard_tunnel_route_owner == 'networkmanager'
-    - not ansible_check_mode
+  when: not ansible_check_mode
 
-- name: Stop if the profile on disk lacks the routes
+- name: Stop if the saved routes differ from wg_remote_subnets
   ansible.builtin.fail:
     msg: >-
-      The profile {{ wireguard_tunnel_nm_uuid }} on disk holds
-      {{ wireguard_tunnel_nm_saved_routes }}, not {{ wireguard_tunnel_wanted_routes }};
-      the wg-static-routes oneshot (if any) is kept.
+      {{ wireguard_tunnel_route_owner }} saved {{ wireguard_tunnel_saved_routes }} on disk,
+      not {{ wireguard_tunnel_wanted_routes }}; the wg-static-routes oneshot (if any) is kept.
   when:
-    - wireguard_tunnel_route_owner == 'networkmanager'
     - not ansible_check_mode
-    - wireguard_tunnel_nm_saved_routes != wireguard_tunnel_wanted_routes
+    - wireguard_tunnel_saved_routes != wireguard_tunnel_wanted_routes
 
 - name: Stop and disable the wg-static-routes oneshot
   ansible.builtin.systemd:
