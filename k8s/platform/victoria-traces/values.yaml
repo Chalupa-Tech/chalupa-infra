@@ -19,6 +19,13 @@ victoria-traces-single:
       # makes every ArgoCD diff fail, so the app never syncs. Changing the
       # class means recreating the StatefulSet with --cascade=orphan.
       storageClassName: longhorn
+      # Longhorn backup group (platform phase-98). Takes effect when the
+      # StatefulSet is created: ArgoCD ignores volumeClaimTemplates on a live
+      # one, so recreate it with --cascade=orphan after changing this
+      # (docs/runbooks/longhorn-backups.md).
+      extraLabels:
+        recurring-job.longhorn.io/source: enabled
+        recurring-job-group.longhorn.io/backup-7d: enabled
 
     # Stateful: keep the pod and its Longhorn volume in site-dpi, never on tpi1.
     affinity:

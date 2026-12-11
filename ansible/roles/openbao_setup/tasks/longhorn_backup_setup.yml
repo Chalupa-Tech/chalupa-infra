@@ -1,0 +1,80 @@
+---
+# Longhorn backup target credential (platform phase-98).
+#
+# The longhorn chart's ExternalSecret (k8s/platform/longhorn) reads one
+# secret through Kubernetes auth with its own ServiceAccount: the MinIO key
+# that can read, write and delete in the longhorn-backups bucket only.
+# Ansible Vault (in git) is the copy that survives losing the site.
+#
+# Included from main.yml, and on its own from
+# playbooks/control-plane-backups.yml (--tags longhorn-backup). Needs
+# minio.yml --tags minio-access first, which creates the MinIO user.
+# All tasks are idempotent.
+
+# The seed task below hides its output (no_log), so a missing vault value
+# would fail it with no reason given. Check by name first; values are not
+# printed.
+- name: Check the Longhorn backup key is in Ansible Vault
+  ansible.builtin.assert:
+    that:
+      - vault_minio_longhorn_backup_secret_key is defined
+      - vault_minio_longhorn_backup_secret_key | length >= 8
+    fail_msg: >-
+      vault_minio_longhorn_backup_secret_key is missing or shorter than 8
+      characters in inventory/group_vars/all/vault.yml (platform phase-98).
+    quiet: true
+
+- name: Write longhorn-backup policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/longhorn-backup-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # MinIO key for the longhorn-backups bucket.
+        path "secret/data/platform/longhorn-backup" {
+          capabilities = ["read"]
+        }
+        # External Secrets validates its token with lookup-self and revokes
+        # it when done; the role has no default policy to grant these.
+        path "auth/token/lookup-self" {
+          capabilities = ["read"]
+        }
+        path "auth/token/revoke-self" {
+          capabilities = ["update"]
+        }
+    status_code: [200, 204]
+  no_log: true
+
+- name: Write longhorn-backup K8s auth role
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/auth/kubernetes/role/longhorn-backup-role"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      bound_service_account_names: [longhorn-backup-secret-reader]
+      bound_service_account_namespaces: [longhorn-system]
+      token_policies: [longhorn-backup-policy]
+      token_no_default_policy: true
+      token_ttl: 10m
+      token_max_ttl: 10m
+    status_code: [200, 204]
+  no_log: true
+
+- name: Seed the Longhorn backup key at secret/platform/longhorn-backup
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/secret/data/platform/longhorn-backup"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      data:
+        access_key: "{{ minio_longhorn_backup_access_key }}"
+        secret_key: "{{ minio_longhorn_backup_secret_key }}"
+    status_code: [200, 204]
+  no_log: true

@@ -23,6 +23,15 @@ metadata:
   name: core-apps
   namespace: argocd
 spec:
+  # Pause one app's auto-sync without stopping the application controller
+  # (platform phase-98; on 2026-11-17 the controller had to be scaled to 0
+  # because this ApplicationSet put back any edit to an app's syncPolicy).
+  # The template never sets automated.enabled, so the controller keeps
+  # whatever the live app has there; every other syncPolicy field still
+  # follows the template. Pause and resume: docs/runbooks/argocd-pause-app.md.
+  ignoreApplicationDifferences:
+    - jsonPointers:
+        - /spec/syncPolicy/automated/enabled
   strategy:
     type: RollingSync
     rollingSync:

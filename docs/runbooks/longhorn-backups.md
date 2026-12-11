@@ -1,0 +1,101 @@
+# Runbook: Longhorn Backups
+
+Longhorn backs up the observability and NATS volumes to MinIO on fw1 every night (platform phase-98).
+timescaledb is not in it: CloudNativePG backs it up to the `cnpg-backups` bucket (the timescaledb chart's `ScheduledBackup`, platform phase-93).
+
+## What runs
+
+| Piece | Where |
+|-------|-------|
+| Backup target `s3://longhorn-backups@us-east-1/` (MinIO `http://192.168.2.51:9000`) | `k8s/platform/longhorn/values.yaml`, `defaultSettings.backupTarget` |
+| Credential Secret `longhorn-backup-target` | `k8s/platform/longhorn/templates/backup-target-secret.yaml`, from OpenBao `secret/platform/longhorn-backup` |
+| MinIO user `longhorn-backup`, read/write/delete on `longhorn-backups` only | `ansible/roles/minio_server/defaults/main.yml` |
+| OpenBao policy, role and seeded key | `ansible/roles/openbao_setup/tasks/longhorn_backup_setup.yml` (`control-plane-backups.yml --tags longhorn-backup`) |
+| Recurring jobs | `k8s/platform/longhorn/values.yaml`, `recurringJobs` |
+
+Jobs (UTC):
+
+| Job | Task | Cron | Keeps | Groups |
+|-----|------|------|-------|--------|
+| `snapshot-daily` | snapshot | 06:00 | 2 | `backup-7d`, `backup-14d` |
+| `backup-daily-7d` | backup | 06:30 | 7 | `backup-7d` |
+| `backup-daily-14d` | backup | 07:30 | 14 | `backup-14d` |
+
+## Which volumes, and how they join
+
+A volume joins a group through two labels on its **PVC**; Longhorn copies them to the volume:
+
+```
+recurring-job.longhorn.io/source: enabled
+recurring-job-group.longhorn.io/<group>: enabled
+```
+
+| PVC | Group | Label set by |
+|-----|-------|--------------|
+| `observability/vmsingle-vmstack` | `backup-7d` | git: observability values, `vmsingle.spec.storageMetadata.labels` |
+| `observability/server-volume-victoria-logs-victoria-logs-single-server-0` | `backup-7d` | git: victoria-logs values, `persistentVolume.extraLabels` |
+| `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | git: victoria-traces values, `persistentVolume.extraLabels` |
+| `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
+| `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
+
+For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
+`volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
+
+1. wait until the app is `Synced` at the commit that has the labels, with auto-sync on and no operation queued or running (`kubectl -n argocd get application <app> -o jsonpath='{.status.sync.status} {.status.sync.revision} automated={.spec.syncPolicy.automated} phase={.status.operationState.phase} operation={.operation}'`: `automated` must not say `"enabled":false`, and `operation=` must be empty), and note the pod UIDs (`kubectl -n <ns> get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid`);
+2. recreate the StatefulSet so its live template carries the labels: `kubectl -n <ns> delete statefulset <name> --cascade=orphan`; ArgoCD recreates it from git and adopts the running pods.
+   If the app is paused (docs/runbooks/argocd-pause-app.md), nothing recreates it: sync it by hand at once (`argocd app sync <app>`) and check the StatefulSet is back before going on;
+3. check the new live template has both labels (`kubectl -n <ns> get statefulset <name> -o jsonpath='{.spec.volumeClaimTemplates[*].metadata.labels}'`) and the pod UIDs are unchanged; if the labels are missing, ArgoCD recreated it from an older comparison: repeat from step 1;
+4. label the claims that already exist (a template never changes an existing claim):
+
+```bash
+kubectl -n observability label pvc \
+  server-volume-victoria-logs-victoria-logs-single-server-0 \
+  server-volume-victoria-traces-vt-single-server-0 \
+  recurring-job.longhorn.io/source=enabled recurring-job-group.longhorn.io/backup-7d=enabled --overwrite
+kubectl -n nats label pvc nats-js-nats-0 nats-js-nats-1 nats-js-nats-2 \
+  recurring-job.longhorn.io/source=enabled recurring-job-group.longhorn.io/backup-14d=enabled --overwrite
+```
+
+A volume with no recurring-job label falls in Longhorn's `default` group, which no job uses.
+Do not add `default` to any job's groups: that would back up timescaledb a second time.
+
+## Check
+
+Spread of the stores (preferences, so a rollout or a node loss can leave two together): vmsingle and VictoriaLogs on different nodes, Grafana on a node with neither and without timescaledb's primary.
+
+```bash
+kubectl -n observability get pods -o wide -l 'app.kubernetes.io/name in (vmsingle,victoria-logs-single,grafana)'
+kubectl -n schwab-ddowell get pods -o wide -l cnpg.io/cluster=timescaledb,cnpg.io/instanceRole=primary
+```
+
+Each command must list its pods Ready with a node before the spread means anything.
+If two share a node once all three nodes are up, move one pod at a time (`kubectl -n observability delete pod <pod>`; its volume reattaches on the new node) and read the placement again after each:
+- vmsingle and VictoriaLogs together: delete VictoriaLogs.
+- Grafana with the database primary and the stores on the other two nodes: delete vmsingle first (it prefers the database node), then Grafana.
+- Grafana with a store: delete Grafana.
+
+```bash
+# Target reachable
+kubectl -n longhorn-system get backuptargets.longhorn.io default
+# Group membership as Longhorn sees it
+kubectl -n longhorn-system get volumes.longhorn.io -o json | python3 -c '
+import json,sys
+for v in json.load(sys.stdin)["items"]:
+    g=[k.split("/")[1] for k,x in v["metadata"].get("labels",{}).items() if k.startswith("recurring-job-group.longhorn.io/")]
+    print(v["status"]["kubernetesStatus"].get("pvcName"), g, v["status"].get("lastBackupAt"))'
+# Backups per volume
+kubectl -n longhorn-system get backupvolumes.longhorn.io
+```
+
+## Turning backups off
+
+Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so do not just delete the values: set them empty, in two merges.
+
+1. In `k8s/platform/longhorn/values.yaml` set `backupTarget: ""` and `recurringJobs: []`, keep `backupTargetCredentialSecret`, merge, and check `kubectl -n longhorn-system get settings.longhorn.io backup-target` shows an empty value.
+   Deleting the last job of a group makes Longhorn remove that group's labels from volumes and PVCs; re-enabling later needs the StatefulSet claims relabelled (below).
+2. Set `backupTargetCredentialSecret: ""`: the ExternalSecret, SecretStore and ServiceAccount stop rendering and ArgoCD prunes them.
+   In the same merge delete the `LonghornBackupMissing` rule (it would fire within 30h) and its CI test: `scripts/ci-tests/longhorn-backup-alert-test.sh`, `scripts/ci-tests/longhorn-backup-alert.test.yaml` and their step in `.github/workflows/validate-infra.yml`.
+
+## Restore
+
+Proven in phase-98 item 7; the procedure is added below once it has been run.

@@ -24,6 +24,11 @@ minio_server_buckets:
   # The OpenBao snapshot writer can only put objects; MinIO deletes them.
   - name: openbao-snapshots
     expire_days: 14
+  # Longhorn volume backups (platform phase-98). Longhorn's recurring jobs
+  # prune by their own retain count, and a backup's blocks are shared with
+  # later backups, so an age rule here would corrupt the chain: no expiry.
+  - name: longhorn-backups
+    expire_days: 0
 # Secret keys by access key. Kept out of minio_server_scoped_users so that
 # the tasks looping over that list (policies, attach) never hold a secret
 # in their loop item; only the no_log "Create users" task reads this.
@@ -32,7 +37,8 @@ minio_server_scoped_user_secret_keys: >-
   {{ dict([
        [minio_etcd_access_key, minio_etcd_secret_key],
        [minio_openbao_snapshot_access_key, minio_openbao_snapshot_secret_key],
-       [minio_offsite_copy_access_key, minio_offsite_copy_secret_key]]) }}
+       [minio_offsite_copy_access_key, minio_offsite_copy_secret_key],
+       [minio_longhorn_backup_access_key, minio_longhorn_backup_secret_key]]) }}
 minio_server_scoped_users:
   - access_key: "{{ minio_etcd_access_key }}"
     policy: etcd-snapshots-rw
@@ -66,3 +72,15 @@ minio_server_scoped_users:
           - "arn:aws:s3:::cnpg-backups/*"
           - "arn:aws:s3:::etcd-snapshots/*"
           - "arn:aws:s3:::openbao-snapshots/*"
+  # Longhorn's backup target (platform phase-98). Longhorn writes, reads
+  # for restores, and deletes backups past each recurring job's retain
+  # count, on its own bucket only.
+  - access_key: "{{ minio_longhorn_backup_access_key }}"
+    policy: longhorn-backups-rw
+    statements:
+      - Effect: Allow
+        Action: ["s3:GetBucketLocation", "s3:ListBucket"]
+        Resource: ["arn:aws:s3:::longhorn-backups"]
+      - Effect: Allow
+        Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource: ["arn:aws:s3:::longhorn-backups/*"]

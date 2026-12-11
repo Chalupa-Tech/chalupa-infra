@@ -14,6 +14,7 @@ on:
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
+      - 'k8s/platform/**'
   pull_request:
     branches: [main]
     paths:
@@ -27,6 +28,7 @@ on:
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
+      - 'k8s/platform/**'
 
 jobs:
   changes:
@@ -81,6 +83,12 @@ jobs:
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
+              - 'scripts/ci-tests/longhorn-backup-alert*'
+              - 'scripts/ci-tests/placement-test.py'
+              - 'k8s/platform/observability/**'
+              - 'k8s/platform/victoria-logs/**'
+              - 'k8s/platform/victoria-traces/**'
+              - 'k8s/platform/nats/**'
               - '.github/workflows/validate-infra.yml'
             charts:
               - 'k8s/apps/**'
@@ -222,6 +230,13 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/nats-alert-rules-test.sh
+
+      # Same job (its name is a status check): platform phase-98.
+      - name: Test the LonghornBackupMissing rule
+        run: scripts/ci-tests/longhorn-backup-alert-test.sh
+
+      - name: Test the observability stores' placement rules
+        run: python3 scripts/ci-tests/placement-test.py
 
   data-register-test:
     name: Dataset Register Test

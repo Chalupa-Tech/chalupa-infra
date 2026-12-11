@@ -15,6 +15,13 @@ victoria-logs-single:
       # makes every ArgoCD diff fail, so the app never syncs. Changing the
       # class means recreating the StatefulSet with --cascade=orphan.
       storageClassName: longhorn
+      # Longhorn backup group (platform phase-98). Takes effect when the
+      # StatefulSet is created: ArgoCD ignores volumeClaimTemplates on a live
+      # one, so recreate it with --cascade=orphan after changing this
+      # (docs/runbooks/longhorn-backups.md).
+      extraLabels:
+        recurring-job.longhorn.io/source: enabled
+        recurring-job-group.longhorn.io/backup-7d: enabled
 
     retentionPeriod: 14d
 
@@ -30,3 +37,20 @@ victoria-logs-single:
                 - key: compute-class
                   operator: In
                   values: [pi5]
+      # Spread the observability stores (platform phase-98): vmsingle and
+      # VictoriaLogs prefer separate nodes; Grafana's own terms keep it off both
+      # and off the database's node. Grafana is not in this selector: preferred
+      # terms are scored symmetrically, so a store naming Grafana would push
+      # Grafana onto the database node (scripts/ci-tests/placement-test.py).
+      # Preferred, not required: site-dpi has exactly three pi5 nodes, and a hard
+      # rule would leave one Pending while any node is down.
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchExpressions:
+                  - key: app.kubernetes.io/name
+                    operator: In
+                    values: [vmsingle, victoria-logs-single]
