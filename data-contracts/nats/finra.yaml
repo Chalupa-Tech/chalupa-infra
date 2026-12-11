@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.finra
 name: FINRA
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: FINRA short-interest rows pulled by go-event-feed, held until go-market-store writes them to finra_short_interest.
@@ -36,7 +36,7 @@ customProperties:
     value: { event: "settlement_date in the message", receipt: "received_at, go-event-feed's time when the FINRA response arrived" }
   - property: policy
     value:
-      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-event-feed internal/finra/message.go, StreamConfig)", live: unknown (not deployed yet) }
+      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-event-feed internal/finra/message.go, StreamConfig)", live: "workqueue, no max_age, max_bytes 268435456, discard new, file, R3 (read 2026-12-11, session 405)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-finra" }, { tier: deleted, after: "acknowledgement" }]

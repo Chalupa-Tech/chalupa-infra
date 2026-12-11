@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_fetches_complete
 name: price_fetches_complete
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: "The complete fetches of price_fetches: fetch_id, source, symbol, kind, base_fetch_id, the declared dates and row_count, started_at, completed_at and details."

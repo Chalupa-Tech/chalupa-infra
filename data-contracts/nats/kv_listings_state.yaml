@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.kv_listings_state
 name: KV_LISTINGS_STATE
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: The key-value bucket LISTINGS_STATE (JetStream stream KV_LISTINGS_STATE) in which go-event-feed records each snapshot date for which it has published a run whole, so a restart does not take the same day twice.
@@ -36,7 +36,7 @@ customProperties:
     value: { event: "the snapshot date in the key", receipt: "completed_at in the value" }
   - property: policy
     value:
-      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/listings.go)", live: unknown (not deployed yet) }
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/listings.go)", live: "history 1, file, R3, discard new (read 2026-12-11, session 405)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }]

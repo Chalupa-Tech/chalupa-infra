@@ -31,7 +31,7 @@ schema:
       - { name: volume, physicalType: int8 }
       - { name: source, physicalType: text, classification: internal } # the Schwab registration name
 slaProperties:
-  - { property: retention, value: unlimited, description: "kept for ever (market-data phase 24): migration 017 removes the 90-day retention job" }
+  - { property: retention, value: unlimited, description: "no retention job; migration 017 removed the 90-day one on 2026-12-11 (market-data phase 24)" }
 customProperties:
   - property: replaceability
     value: irreplaceable # the Schwab movers call takes an index and no date (go-schwab-feed internal/schwab/client.go:701)
@@ -46,7 +46,7 @@ customProperties:
     value: { event: "time, the NATS envelope timestamp, go-schwab-feed's time when it built the message (internal/feed/publisher.go:87); Schwab gives no time", receipt: none }
   - property: policy
     value:
-      retention: { declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 90-day job), live: 90 days until 017 is deployed and a collection confirms it }
+      retention: { declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 90-day job), live: none }
       compression: { declared: none, live: none }
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

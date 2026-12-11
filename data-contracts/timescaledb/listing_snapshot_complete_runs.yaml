@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.listing_snapshot_complete_runs
 name: listing_snapshot_complete_runs
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: "The complete attempts of listing_snapshot_runs: run_id, snapshot_date, the declared row_counts, completed_at and details."

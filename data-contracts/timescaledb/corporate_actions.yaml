@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.corporate_actions
 name: corporate_actions
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: "Corporate actions as known: for now only splits inferred when a symbol's new full fetch differs from its previous one by a constant ratio before some date (source inferred). Later, a vendor's actions."
@@ -50,7 +50,7 @@ customProperties:
     value: { event: "effective_date", receipt: "known_at (when the loader inferred it); recorded_at (the database)" }
   - property: policy
     value:
-      retention: { declared: none (migrations/015_price_history.sql), live: unknown (not applied yet) }
+      retention: { declared: none (migrations/015_price_history.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

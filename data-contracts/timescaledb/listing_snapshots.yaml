@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.listing_snapshots
 name: listing_snapshots
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: Our own daily record of which US stocks were listed, from Nasdaq Trader's nasdaqlisted and otherlisted files and SEC's company tickers file; one row per listed security per source per attempt (run_id).
@@ -49,7 +49,7 @@ customProperties:
     value: { event: "snapshot_date, the New York date of the poll", receipt: "received_at, the time go-event-feed received the file; each source file's own creation time is in listing_snapshot_runs.details" }
   - property: policy
     value:
-      retention: { declared: none (migrations/014_listing_snapshots.sql), live: unknown (not applied yet) }
+      retention: { declared: none (migrations/014_listing_snapshots.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.listing_snapshot_runs
 name: listing_snapshot_runs
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: "The status log of each listing snapshot attempt (run_id): loading when its first row lands, then complete or failed. One row per status change; nothing is updated."
@@ -44,7 +44,7 @@ customProperties:
     value: { event: "snapshot_date", receipt: "recorded_at, the database's time; completed_at on the complete row" }
   - property: policy
     value:
-      retention: { declared: none (migrations/014_listing_snapshots.sql), live: unknown (not applied yet) }
+      retention: { declared: none (migrations/014_listing_snapshots.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

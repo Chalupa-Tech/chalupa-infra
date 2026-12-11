@@ -26,18 +26,18 @@ The server cap is `maxSize: 1Gi` per node (k8s/platform/nats/values.yaml:20) on 
 
 ## TimescaleDB (database market)
 
-Live retention jobs exist only on transactions (2 years), movers (90 days) and orders (1 year).
-Everything else has no live retention job.
+No table has a live retention job (read 2026-12-11, session 405).
+Migration 017_keep_market_history.sql removed the jobs on transactions (2 years), movers (90 days) and orders (1 year) on 2026-12-11, and the bootstrap SQL no longer declares retention on quotes, orders, transactions or movers (market-data phase 24).
 
 | Table | Declared retention | Where declared | Live |
 |---|---|---|---|
-| quotes | 30 days | k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml:82 | none, the policy is not live |
+| quotes | none since 2026-12-11 (was 30 days, never live) | configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes any | none |
 | quotes compression | 7 days | configmap-init-sql.yaml:89 and migrations/007_compress_quotes.sql:28 | 7 days |
 | candles | none, kept forever | comment at configmap-init-sql.yaml:98; no compression policy (:63-64) | none |
 | candles_from_quotes, candles_1h, candles_1d (continuous aggregates) | none | configmap-init-sql.yaml:105-176, refresh policies only | none |
-| orders | 1 year | configmap-init-sql.yaml:205 | 1 year |
-| transactions | 2 years | configmap-init-sql.yaml:222 | 2 years |
-| movers | 90 days | configmap-init-sql.yaml:237 | 90 days |
+| orders | none since 2026-12-11 (was 1 year) | migrations/017_keep_market_history.sql | none |
+| transactions | none since 2026-12-11 (was 2 years) | migrations/017_keep_market_history.sql | none |
+| movers | none since 2026-12-11 (was 90 days) | migrations/017_keep_market_history.sql | none |
 | option_snapshots | none, compression 7 days | migrations/004_option_snapshots.sql:4 and :31 | none |
 | events | none, compression 7 days | migrations/005_events.sql:4 and :28 | none |
 | position_snapshots | none, compression 7 days | migrations/009_live_account_history.sql:2 and :102 | none; compression 7 days |

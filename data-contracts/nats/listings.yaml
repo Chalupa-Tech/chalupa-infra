@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.listings
 name: LISTINGS
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: The rows of the three daily listing files (Nasdaq Trader's nasdaqlisted and otherlisted, SEC's company tickers) published by go-event-feed, and the message that closes each run, held until go-market-store writes them to listing_snapshots and listing_snapshot_runs.
@@ -40,7 +40,7 @@ customProperties:
     value: { event: "snapshot_date in the message, the New York date of the poll", receipt: "received_at, go-event-feed's time when the file arrived" }
   - property: policy
     value:
-      retention: { declared: "work-queue retention, no max_age, max_bytes 134217728, discard new (go-event-feed internal/listings/message.go, StreamConfig)", live: unknown (not deployed yet) }
+      retention: { declared: "work-queue retention, no max_age, max_bytes 134217728, discard new (go-event-feed internal/listings/message.go, StreamConfig)", live: "workqueue, no max_age, max_bytes 134217728, discard new, file, R3 (read 2026-12-11, session 405)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-listings" }, { tier: deleted, after: "acknowledgement" }]
