@@ -321,6 +321,11 @@ jobs:
         working-directory: ansible
         run: ansible-lint --profile production .
 
+      # client.yml decides who owns a node's cross-site routes from nmcli and
+      # networkctl output; this runs those tasks on sample output.
+      - name: Test wireguard_tunnel route-owner detection
+        run: python3 ansible/roles/wireguard_tunnel/tests/test_client_routes.py
+
   ansible-syntax:
     name: Ansible Syntax Check
     needs: changes
