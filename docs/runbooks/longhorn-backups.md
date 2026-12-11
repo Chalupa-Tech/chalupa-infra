@@ -41,7 +41,10 @@ recurring-job-group.longhorn.io/<group>: enabled
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
 
-1. wait until the app is `Synced` at the commit that has the labels, with auto-sync on and no operation queued or running (`kubectl -n argocd get application <app> -o jsonpath='{.status.sync.status} {.status.sync.revision} automated={.spec.syncPolicy.automated} phase={.status.operationState.phase} operation={.operation}'`: `automated` must not say `"enabled":false`, and `operation=` must be empty), and note the pod UIDs (`kubectl -n <ns> get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid`);
+Until the StatefulSet is recreated the app's sync status is `Unknown`, with a `ComparisonError` saying "updates to statefulset spec for fields other than ... are forbidden": the server-side diff still sends the claim template the ignore leaves out.
+That is expected, and it also holds back every other change to that app (seen on victoria-logs, victoria-traces and nats in phase-98, 2026-12-11).
+
+1. wait until the app is at the commit that has the labels (`Unknown` with that error, or `Synced`), with auto-sync on and no operation queued or running (`kubectl -n argocd get application <app> -o jsonpath='{.status.sync.status} {.status.sync.revision} automated={.spec.syncPolicy.automated} phase={.status.operationState.phase} operation={.operation}'`: `automated` must not say `"enabled":false`, and `operation=` must be empty), and note the pod UIDs (`kubectl -n <ns> get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid`);
 2. recreate the StatefulSet so its live template carries the labels: `kubectl -n <ns> delete statefulset <name> --cascade=orphan`; ArgoCD recreates it from git and adopts the running pods.
    If the app is paused (docs/runbooks/argocd-pause-app.md), nothing recreates it: sync it by hand at once (`argocd app sync <app>`) and check the StatefulSet is back before going on;
 3. check the new live template has both labels (`kubectl -n <ns> get statefulset <name> -o jsonpath='{.spec.volumeClaimTemplates[*].metadata.labels}'`) and the pod UIDs are unchanged; if the labels are missing, ArgoCD recreated it from an older comparison: repeat from step 1;
@@ -98,4 +101,39 @@ Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so 
 
 ## Restore
 
-Proven in phase-98 item 7; the procedure is added below once it has been run.
+Run on 2026-12-11 (platform phase-98, item 7): Grafana's first backup restored to a scratch volume, mounted, and read: SQLite `integrity_check` ok, 30 dashboards (unified storage, the `resource` table) and 7 datasources, matching the live Grafana.
+A backup to the NAS took under 9 minutes for all seven volumes (about 34 GB); the 1 GB Grafana restore took under a minute.
+
+Restore into a **new** volume and look at it before touching the workload; the backed-up volume is never overwritten.
+
+1. Find the backup's URL (newest last):
+
+   ```bash
+   VOL=$(kubectl get pvc -n <ns> <claim> -o jsonpath='{.spec.volumeName}')
+   kubectl -n longhorn-system get backups.longhorn.io -l backup-volume=$VOL \
+     -o custom-columns=URL:.status.url,STATE:.status.state,AT:.status.backupCreatedAt --sort-by=.status.backupCreatedAt
+   ```
+
+2. Create the volume from it, with the same size (`kubectl -n longhorn-system get volumes.longhorn.io $VOL -o jsonpath='{.spec.size}'`):
+
+   ```yaml
+   apiVersion: longhorn.io/v1beta2
+   kind: Volume
+   metadata: {name: restore-<what>, namespace: longhorn-system}
+   spec:
+     fromBackup: "<URL from step 1>"
+     size: "<bytes>"
+     numberOfReplicas: 1
+     frontend: blockdev
+     dataEngine: v1
+     accessMode: rwo
+   ```
+
+   It is done when `kubectl -n longhorn-system get volumes.longhorn.io restore-<what> -o jsonpath='{.status.state} {.status.restoreRequired}'` reads `detached false`, and `.status.actualSize` is the backup's size.
+3. Bind it to a claim: a PV with `csi: {driver: driver.longhorn.io, fsType: ext4, volumeHandle: restore-<what>}`, `storageClassName: ""`, `persistentVolumeReclaimPolicy: Retain` and a `claimRef` to the claim; the claim with `storageClassName: ""` and `volumeName` set to the PV.
+4. Read it from a pod with resource limits, running as the files' owner (Grafana is UID 472), before deciding anything.
+   For a database file, copy it out of the mount before opening it.
+5. To put it back, scale the workload to 0, point it at the restored claim (or copy the files across from a pod that mounts both), and start it.
+   Keep the old volume until the workload is checked: `Retain` keeps it after its claim is gone.
+
+Cleanup: delete the pod, the claim, the PV and then the Longhorn volume (`kubectl -n longhorn-system delete volumes.longhorn.io restore-<what>`).
