@@ -1,41 +1,191 @@
 ---
-- name: Template static route script
-  ansible.builtin.template:
-    src: wg-static-routes.sh.j2
-    dest: /usr/local/bin/wg-static-routes.sh
+# Cross-site routes on a non-gateway node: every wg_remote_subnets entry via
+# the site's wg_local_gateway.
+#
+# The routes belong to whatever manages the uplink, so a re-activation of the
+# link restores them. On 2026-11-24 a carrier loss took eth0 down on dpi1,
+# dpi2 and dpi3 for 72 s; NetworkManager restored only its own routes, and the
+# cross-site ones, installed once at boot by the wg-static-routes oneshot, were
+# gone for 17.5 hours.
+#
+#   NetworkManager    ipv4.routes on the uplink connection, applied with
+#                     `nmcli device reapply` (no link bounce)
+#   systemd-networkd  a drop-in on the uplink's .network file, applied with
+#                     `networkctl reload`
+#
+# Anything else fails the play: the role does not know how to make those
+# routes survive a link change.
+
+- name: Ask NetworkManager about the uplink
+  ansible.builtin.command:
+    argv: [nmcli, -g, "GENERAL.STATE,GENERAL.CONNECTION", device, show, "{{ ansible_default_ipv4.interface }}"]
+  register: wireguard_tunnel_nm_device
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Ask systemd-networkd about the uplink
+  ansible.builtin.command:
+    argv: [networkctl, --no-pager, status, "{{ ansible_default_ipv4.interface }}"]
+  register: wireguard_tunnel_networkd_link
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: >-
+    wireguard_tunnel_nm_device.rc | default(1) != 0
+    or not (wireguard_tunnel_nm_device.stdout | default('')).startswith('100')
+
+- name: Decide who owns the uplink's routes
+  vars:
+    wireguard_tunnel_nm_lines: "{{ wireguard_tunnel_nm_device.stdout_lines | default([]) }}"
+    wireguard_tunnel_nd_out: "{{ wireguard_tunnel_networkd_link.stdout | default('') }}"
+  ansible.builtin.set_fact:
+    wireguard_tunnel_uplink: "{{ ansible_default_ipv4.interface }}"
+    wireguard_tunnel_route_owner: >-
+      {{ 'networkmanager' if (wireguard_tunnel_nm_device.rc | default(1) == 0
+                              and wireguard_tunnel_nm_lines | length == 2
+                              and wireguard_tunnel_nm_lines[0].startswith('100'))
+         else 'networkd' if (wireguard_tunnel_nd_out is search('State: routable \(configured')
+                             and wireguard_tunnel_nd_out is search('Network File: /\S+\.network'))
+         else 'unknown' }}
+    wireguard_tunnel_nm_connection: "{{ wireguard_tunnel_nm_lines[1] | default('') }}"
+    wireguard_tunnel_network_file: >-
+      {{ wireguard_tunnel_nd_out | regex_findall('Network File: (/\S+\.network)') | first | default('') }}
+    wireguard_tunnel_wanted_routes: "{{ wg_remote_subnets | map('regex_replace', '$', ' ' ~ wg_local_gateway) | sort }}"
+
+- name: Fail on an uplink the role cannot manage
+  ansible.builtin.fail:
+    msg: >-
+      {{ wireguard_tunnel_uplink }} is managed by neither NetworkManager nor
+      systemd-networkd, so cross-site routes would not survive a link change.
+      nmcli: {{ wireguard_tunnel_nm_device.stdout | default('') }}
+      {{ wireguard_tunnel_nm_device.stderr | default('') }}
+  when: wireguard_tunnel_route_owner == 'unknown'
+
+- name: Report the uplink and its route owner
+  ansible.builtin.debug:
+    msg: >-
+      {{ ansible_distribution }} {{ ansible_distribution_version }},
+      uplink {{ wireguard_tunnel_uplink }}, routes owned by {{ wireguard_tunnel_route_owner }}
+      {{ ('connection ' ~ wireguard_tunnel_nm_connection) if wireguard_tunnel_route_owner == 'networkmanager'
+         else ('network file ' ~ wireguard_tunnel_network_file) }},
+      wanted {{ wireguard_tunnel_wanted_routes | join(', ') }}
+
+# --- NetworkManager -----------------------------------------------------------
+
+- name: Read the uplink connection's static routes
+  ansible.builtin.command:
+    argv: [nmcli, -g, ipv4.routes, connection, show, "{{ wireguard_tunnel_nm_connection }}"]
+  register: wireguard_tunnel_nm_routes
+  changed_when: false
+  check_mode: false
+  when: wireguard_tunnel_route_owner == 'networkmanager'
+
+- name: Compare the connection's routes with wg_remote_subnets
+  vars:
+    # nmcli lists routes as "dest gw[ attrs]" separated by commas; attributes
+    # (a metric, say) do not matter here, so compare "dest gw" only.
+    wireguard_tunnel_nm_items: >-
+      {{ wireguard_tunnel_nm_routes.stdout.split(',') | map('trim') | reject('equalto', '') | list }}
+  ansible.builtin.set_fact:
+    wireguard_tunnel_nm_current: >-
+      {{ wireguard_tunnel_nm_items | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1 \2') | sort }}
+    wireguard_tunnel_nm_foreign: >-
+      {{ wireguard_tunnel_nm_items | map('regex_replace', '\s.*$', '') | difference(wg_remote_subnets) }}
+  when: wireguard_tunnel_route_owner == 'networkmanager'
+
+- name: Report the connection's current routes
+  ansible.builtin.debug:
+    msg: "current {{ wireguard_tunnel_nm_current | join(', ') or 'none' }}"
+  when: wireguard_tunnel_route_owner == 'networkmanager'
+
+# Setting ipv4.routes replaces the whole list, so refuse rather than drop a
+# route someone else added to the connection.
+- name: Fail if the connection holds routes this role does not own
+  ansible.builtin.fail:
+    msg: >-
+      Connection '{{ wireguard_tunnel_nm_connection }}' already has routes to
+      {{ wireguard_tunnel_nm_foreign | join(', ') }}, which are not in
+      wg_remote_subnets. Add them to the role or remove them first.
+  when:
+    - wireguard_tunnel_route_owner == 'networkmanager'
+    - wireguard_tunnel_nm_foreign | length > 0
+
+- name: Put the cross-site routes on the uplink connection and reapply it
+  ansible.builtin.shell: |
+    set -eu
+    nmcli connection modify "$CONN" ipv4.routes "$ROUTES"
+    nmcli device reapply "$DEV"
+  environment:
+    CONN: "{{ wireguard_tunnel_nm_connection }}"
+    DEV: "{{ wireguard_tunnel_uplink }}"
+    ROUTES: "{{ wireguard_tunnel_wanted_routes | join(', ') }}"
+  changed_when: true
+  when:
+    - wireguard_tunnel_route_owner == 'networkmanager'
+    - wireguard_tunnel_nm_current != wireguard_tunnel_wanted_routes
+
+# --- systemd-networkd -----------------------------------------------------------
+
+- name: Create the drop-in directory for the uplink's .network file
+  ansible.builtin.file:
+    path: "/etc/systemd/network/{{ wireguard_tunnel_network_file | basename }}.d"
+    state: directory
     owner: root
     group: root
     mode: "0755"
+  when: wireguard_tunnel_route_owner == 'networkd'
 
-- name: Create systemd service for WireGuard static routes
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/wg-static-routes.service
+- name: Add the cross-site routes to the uplink's .network file
+  ansible.builtin.template:
+    src: wg-routes.network.conf.j2
+    dest: "/etc/systemd/network/{{ wireguard_tunnel_network_file | basename }}.d/60-wg-routes.conf"
     owner: root
     group: root
     mode: "0644"
-    content: |
-      [Unit]
-      Description=Static routes for WireGuard cross-site connectivity
-      After=network-online.target
-      Wants=network-online.target
+  register: wireguard_tunnel_networkd_dropin
+  when: wireguard_tunnel_route_owner == 'networkd'
 
-      [Service]
-      Type=oneshot
-      ExecStart=/usr/local/bin/wg-static-routes.sh
-      RemainAfterExit=yes
-      Restart=on-failure
-      RestartSec=30
+- name: Reload systemd-networkd so it installs the routes
+  ansible.builtin.command: networkctl reload
+  changed_when: true
+  when:
+    - wireguard_tunnel_route_owner == 'networkd'
+    - wireguard_tunnel_networkd_dropin is changed
 
-      [Install]
-      WantedBy=multi-user.target
+# --- both -------------------------------------------------------------------------
 
-- name: Enable and start wg-static-routes service
+# A route the link manager installed has proto static; the oneshot's had
+# proto boot. Checking proto proves the new owner holds every route before the
+# oneshot goes away, and stops the play (serial: 1) on the first node where it
+# does not.
+- name: Check the link manager now holds each cross-site route
+  ansible.builtin.command:
+    argv: [ip, -o, route, show, "{{ item }}", proto, static]
+  register: wireguard_tunnel_route_check
+  changed_when: false
+  check_mode: false
+  failed_when: >-
+    ('via ' ~ wg_local_gateway ~ ' ') not in wireguard_tunnel_route_check.stdout
+  loop: "{{ wg_remote_subnets }}"
+  when: not ansible_check_mode
+
+- name: Stop and disable the wg-static-routes oneshot
   ansible.builtin.systemd:
     name: wg-static-routes
-    state: started
-    enabled: true
-    daemon_reload: true
+    state: stopped
+    enabled: false
+  register: wireguard_tunnel_oneshot_stop
+  # Missing unit: already removed.
+  failed_when:
+    - wireguard_tunnel_oneshot_stop is failed
+    - "'Could not find the requested service' not in wireguard_tunnel_oneshot_stop.msg | default('')"
 
-- name: Apply routes immediately
-  ansible.builtin.command: /usr/local/bin/wg-static-routes.sh
-  changed_when: false
+- name: Remove the wg-static-routes unit and script
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/wg-static-routes.service
+    - /usr/local/bin/wg-static-routes.sh
+  notify: Reload systemd units
