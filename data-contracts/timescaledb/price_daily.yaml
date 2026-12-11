@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_daily
 name: price_daily
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: "Daily bars as delivered, one row per delivered version: every common stock of the latest complete listing snapshot plus the watchlist, back to listing or 1985, from Schwab's price history; and, once its job is built, each day's unadjusted close (raw_daily)."
@@ -53,8 +53,8 @@ customProperties:
     value: { event: "trade_date", receipt: "received_at; visibility is the fetch's completed_at (price_fetches)" }
   - property: policy
     value:
-      retention: { declared: none (migrations/015_price_history.sql), live: unknown (not applied yet) }
-      compression: { declared: "180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql)", live: unknown (not applied yet) }
+      retention: { declared: none (migrations/015_price_history.sql), live: none }
+      compression: { declared: "180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql)", live: "180 days, job 1033 Success 2026-12-10; segmentby source, symbol, orderby trade_date, fetch_id (job from the collection; segment and order columns from timescaledb_information.compression_settings, read 2026-12-11 in session 405, which the collection does not record)" }
   - property: aging
     value: [{ tier: hot, until: "180 days" }, { tier: compressed, until: forever }]
   - property: quality

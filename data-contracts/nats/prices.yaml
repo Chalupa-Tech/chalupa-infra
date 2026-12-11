@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.prices
 name: PRICES
 version: 1.0.0
-status: proposed # the release ships with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: Daily price history fetched by go-schwab-feed's `feed prices` (the free universe's full histories, monthly appends and re-fetches, inferred splits), held until go-market-store writes it to price_daily, price_fetches and corporate_actions.
@@ -44,7 +44,7 @@ customProperties:
     value: { event: "trade dates in the rows", receipt: "received_at, when the loader received Schwab's response" }
   - property: policy
     value:
-      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-schwab-feed internal/feed/prices_publisher.go)", live: unknown (not deployed yet) }
+      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-schwab-feed internal/feed/prices_publisher.go)", live: "workqueue, no max_age, max_bytes 268435456, discard new, file, R3 (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-prices" }, { tier: deleted, after: "acknowledgement" }]
@@ -61,3 +61,11 @@ customProperties:
     value: public market data # Schwab's data for personal, non-business use
   - property: measure
     value: { kind: nats-stream, target: PRICES }
+  - property: claims # each checked against the collection; values from the declarations cited in transport and policy
+    value:
+      - { measure: stream.subjects.subjects, equals: ["prices.>"] }
+      - { measure: stream.config.retention, equals: workqueue }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }
+      - { measure: consumer.kind, subject: market-store-prices, equals: durable }
+      - { measure: consumer.filters, subject: market-store-prices, equals: ["prices.>"] }

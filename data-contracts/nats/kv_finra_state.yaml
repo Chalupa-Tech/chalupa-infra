@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.kv_finra_state
 name: KV_FINRA_STATE
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: The key-value bucket FINRA_STATE (JetStream stream KV_FINRA_STATE) in which go-event-feed records each FINRA settlement date it has published whole, so a restart does not pull the history again.
@@ -36,7 +36,7 @@ customProperties:
     value: { event: "the settlement date in the key", receipt: "completed_at in the value" }
   - property: policy
     value:
-      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/finra.go)", live: unknown (not deployed yet) }
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/finra.go)", live: "history 1, file, R3, discard new (NATS jsz stream config, read 2026-12-11 in session 405; the collection does not record storage or per-subject history)" }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }]
@@ -52,3 +52,9 @@ customProperties:
     value: operational
   - property: measure
     value: { kind: nats-stream, target: KV_FINRA_STATE }
+  - property: claims # each checked against the collection; values from the declarations cited in transport and policy
+    value:
+      - { measure: stream.subjects.subjects, equals: ["$KV.FINRA_STATE.>"] }
+      - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }

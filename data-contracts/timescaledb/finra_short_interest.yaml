@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.finra_short_interest
 name: finra_short_interest
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: FINRA's twice-monthly consolidated short interest per symbol (otcMarket group, dataset consolidatedShortInterest), every version of every row kept so a backtest can ask what was known at a time.
@@ -47,7 +47,7 @@ customProperties:
     value: { event: "settlement_date, FINRA's settlement date of the short position", receipt: "received_at, the time go-event-feed received the page that held this version of the row; FINRA's publication date is not recorded" }
   - property: policy
     value:
-      retention: { declared: none (migrations/013_finra_short_interest.sql), live: unknown (not applied yet) }
+      retention: { declared: none (migrations/013_finra_short_interest.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

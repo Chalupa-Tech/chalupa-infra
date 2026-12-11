@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.listing_snapshots_latest
 name: listing_snapshots_latest
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: "The rows of the latest complete run of each snapshot date: the present picture of which stocks were listed on each recorded date."

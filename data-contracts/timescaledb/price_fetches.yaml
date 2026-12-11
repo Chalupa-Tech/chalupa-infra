@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_fetches
 name: price_fetches
 version: 1.0.0
-status: proposed # the migration and the release ship with it; set active after the deploy, then collect
+status: active
 domain: market-data
 description:
   purpose: "The status log of each price history fetch (fetch_id): one symbol's full history, an append of new dates on a full fetch, or one day's raw closes for the universe. Loading when its first rows land, then complete or failed; one row per status change, nothing is updated."
@@ -52,7 +52,7 @@ customProperties:
     value: { event: "first_date to last_date, trade dates", receipt: "started_at (the loader), completed_at (the database, under the fetch's lock)" }
   - property: policy
     value:
-      retention: { declared: none (migrations/015_price_history.sql), live: unknown (not applied yet) }
+      retention: { declared: none (migrations/015_price_history.sql), live: none }
       compression: none
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]

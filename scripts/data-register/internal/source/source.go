@@ -48,17 +48,34 @@ const (
 
 var errTooLarge = errors.New("output over the size limit")
 
-// capped is a writer that refuses to grow past max.
+// capped is a writer that refuses to grow past max, and remembers that it did:
+// once a write is refused the command usually dies of SIGPIPE, and Run reports
+// that exit before the writer's error, so the caller asks the writer instead.
 type capped struct {
-	buf bytes.Buffer
-	max int64
+	buf  bytes.Buffer
+	max  int64
+	over bool
 }
 
 func (c *capped) Write(p []byte) (int, error) {
 	if int64(c.buf.Len()+len(p)) > c.max {
+		c.over = true
 		return 0, errTooLarge
 	}
 	return c.buf.Write(p)
+}
+
+// classify names why a bounded call failed. A refused write is the cause even when
+// the deadline also passed while the command was cleaned up: Run reports the
+// command's own exit (often SIGPIPE) before the writer's error.
+func classify(err error, over, deadline bool, timeout time.Duration) error {
+	switch {
+	case errors.Is(err, errTooLarge) || over:
+		return errTooLarge
+	case deadline:
+		return fmt.Errorf("no answer within %s", timeout)
+	}
+	return err
 }
 
 func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
@@ -79,14 +96,9 @@ func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
 	stdout := &capped{max: max}
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
-	err := cmd.Run()
+	err := cmd.Run() // its own statement: Run must finish before stdout.over is read
+	err = classify(err, stdout.over, ctx.Err() != nil, timeout)
 	out := stdout.buf.Bytes()
-	switch {
-	case ctx.Err() != nil:
-		err = fmt.Errorf("no answer within %s", timeout)
-	case errors.Is(err, errTooLarge) || int64(stdout.buf.Len()) >= max:
-		err = errTooLarge
-	}
 	if err != nil {
 		if k.Log != nil {
 			fmt.Fprintf(k.Log, "kubectl %s: %v\n%s\n%s\n", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()), strings.TrimSpace(string(out)))
