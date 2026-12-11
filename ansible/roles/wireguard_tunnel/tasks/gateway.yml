@@ -23,6 +23,10 @@
   changed_when: false
   check_mode: false
 
+- name: Report whether wg0 runs its config file
+  ansible.builtin.debug:
+    msg: "{{ wg_interface }} config file vs running interface: {{ wireguard_tunnel_wg_live.stdout }}"
+
 # Two tasks, never both: a task forced into check mode still notifies its
 # handler when it reports a change, which would restart wg0 on an unwritten
 # config. The compare-only one has no notify.
