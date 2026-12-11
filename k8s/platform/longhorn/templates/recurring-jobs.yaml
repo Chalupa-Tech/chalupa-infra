@@ -16,10 +16,10 @@
 apiVersion: longhorn.io/v1beta2
 kind: RecurringJob
 metadata:
-  name: {{ .name }}
+  name: {{ .name | quote }}
   namespace: longhorn-system
 spec:
-  name: {{ .name }}
+  name: {{ .name | quote }}
   task: {{ .task }}
   cron: {{ .cron | quote }}
   retain: {{ .retain }}

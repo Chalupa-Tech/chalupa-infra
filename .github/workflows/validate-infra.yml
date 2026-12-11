@@ -83,8 +83,10 @@ jobs:
               - 'scripts/ci-tests/nats-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/placement-test.py'
-              - 'k8s/platform/observability/values.yaml'
-              - 'k8s/platform/victoria-logs/values.yaml'
+              - 'k8s/platform/observability/**'
+              - 'k8s/platform/victoria-logs/**'
+              - 'k8s/platform/victoria-traces/**'
+              - 'k8s/platform/nats/**'
               - '.github/workflows/validate-infra.yml'
             charts:
               - 'k8s/apps/**'

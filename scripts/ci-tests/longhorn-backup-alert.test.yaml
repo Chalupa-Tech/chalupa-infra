@@ -84,3 +84,36 @@ tests:
       - eval_time: 3h
         alertname: LonghornBackupMissing
         exp_alerts: []
+
+  # The clock starts when a backup first shows Completed, not when it starts.
+  - name: an upload that took 4h is counted from its completion
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-t", pvc="server-volume-victoria-traces-vt-single-server-0", pvc_namespace="observability"}'
+        values: '1x80'
+      - series: 'longhorn_backup_state{volume="pvc-t", backup="b1"}'
+        values: '2x7 3x72'
+    alert_rule_test:
+      - eval_time: 33h30m
+        alertname: LonghornBackupMissing
+        exp_alerts: []
+      - eval_time: 34h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-t, pvc: server-volume-victoria-traces-vt-single-server-0, pvc_namespace: observability}
+
+  - name: every NATS claim is expected, and only in the nats namespace
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-n1", pvc="nats-js-nats-1", pvc_namespace="nats"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-n2", pvc="nats-js-nats-2", pvc_namespace="nats"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="pvc-nx", pvc="nats-js-nats-0", pvc_namespace="scratch"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-n1, pvc: nats-js-nats-1, pvc_namespace: nats}
+          - exp_labels: {severity: warning, volume: pvc-n2, pvc: nats-js-nats-2, pvc_namespace: nats}

@@ -11,6 +11,12 @@ incoming pod's term selects, and also for every pod on it whose own term
 selects the incoming pod (symmetry). A store that names Grafana therefore
 pushes Grafana away too, and the weights add.
 
+What this checks is the InterPodAffinity ranking alone, every other pod
+placed fresh: the scheduler adds other plugins (resource fit and balance)
+after normalising, and a rollout can start from old pods, so a real placement
+can still differ. The rules are preferences; after a rollout, check the
+spread (docs/runbooks/longhorn-backups.md, "Check").
+
 Every placement order and every tie-break is tried. Each must end with:
   - vmsingle, VictoriaLogs and Grafana on three different nodes;
   - Grafana not on the database's node.
@@ -61,7 +67,10 @@ def selects(term, owner, pod):
     """Does `owner`'s term select `pod`? (namespaces default to the owner's.)"""
     t = term["podAffinityTerm"]
     assert t["topologyKey"] == "kubernetes.io/hostname", t
-    if pod["ns"] not in t.get("namespaces", [owner["ns"]]):
+    # Not modelled: refuse rather than score it wrong.
+    assert "namespaceSelector" not in t, "namespaceSelector is not modelled by this test"
+    # Kubernetes: an absent or empty list means the owner's namespace.
+    if pod["ns"] not in (t.get("namespaces") or [owner["ns"]]):
         return False
     sel = t["labelSelector"]
     for k, v in sel.get("matchLabels", {}).items():

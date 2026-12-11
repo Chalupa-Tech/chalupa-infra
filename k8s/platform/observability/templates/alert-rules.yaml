@@ -606,9 +606,9 @@ spec:
             description: "A replica of {{ "{{" }} $labels.volume {{ "}}" }} has not been healthy for 30 minutes: a rebuild is stuck or a replica's node cannot take it. `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume={{ "{{" }} $labels.volume {{ "}}" }} -o wide`. On 2026-11-17 the dpi1 replica of nats-js-nats-1 never became healthy until the nats-1 pod was restarted."
 
         # Each volume Longhorn should back up daily (platform phase-98,
-        # k8s/platform/longhorn values: recurringJobs) has a completed backup
-        # that was not there 28h ago; with `for: 2h` the alert fires 30h after
-        # the newest one appeared. The PVC list is here, not taken
+        # k8s/platform/longhorn values: recurringJobs) has a backup that is
+        # Completed now and was not Completed 28h ago; with `for: 2h` the alert
+        # fires 30h after the newest backup first showed Completed. The PVC list is here, not taken
         # from the recurring-job labels, so a PVC that lost its labels (a
         # StatefulSet claim recreated from its template) still alerts, and so
         # does a volume that has never had a backup. longhorn_backup_state 3 is
@@ -626,7 +626,7 @@ spec:
             unless on (volume)
             count by (volume) (
               longhorn_backup_state == 3
-              unless on (backup) longhorn_backup_state offset 28h
+              unless on (backup) (longhorn_backup_state offset 28h == 3)
             )
           for: 2h
           labels:

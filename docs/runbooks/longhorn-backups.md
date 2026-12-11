@@ -41,8 +41,10 @@ recurring-job-group.longhorn.io/<group>: enabled
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
 
-1. recreate the StatefulSet so its live template carries the labels: `kubectl -n <ns> delete statefulset <name> --cascade=orphan`; ArgoCD recreates it from git and adopts the running pods;
-2. label the claims that already exist (a template never changes an existing claim):
+1. wait until the app is `Synced` at the commit that has the labels, with no operation running (`kubectl -n argocd get application <app> -o jsonpath='{.status.sync.revision} {.status.operationState.phase} {.operation}'`), and note the pod UIDs (`kubectl -n <ns> get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid`);
+2. recreate the StatefulSet so its live template carries the labels: `kubectl -n <ns> delete statefulset <name> --cascade=orphan`; ArgoCD recreates it from git and adopts the running pods;
+3. check the new live template has both labels (`kubectl -n <ns> get statefulset <name> -o jsonpath='{.spec.volumeClaimTemplates[*].metadata.labels}'`) and the pod UIDs are unchanged; if the labels are missing, ArgoCD recreated it from an older comparison: repeat from step 1;
+4. label the claims that already exist (a template never changes an existing claim):
 
 ```bash
 kubectl -n observability label pvc \
@@ -57,6 +59,14 @@ A volume with no recurring-job label falls in Longhorn's `default` group, which 
 Do not add `default` to any job's groups: that would back up timescaledb a second time.
 
 ## Check
+
+Spread of the stores (preferences, so a rollout or a node loss can leave two together): vmsingle and VictoriaLogs on different nodes, Grafana on a node with neither and without timescaledb's primary.
+
+```bash
+kubectl get pods -A -o wide | grep -E 'vmsingle-|victoria-logs-.*-server-0|observability-grafana-[0-9a-f]+-|timescaledb-1 '
+```
+
+If two share a node once all three nodes are up, delete the pod that should move (`kubectl -n observability delete pod <pod>`); its volume reattaches on the new node.
 
 ```bash
 # Target reachable
@@ -77,7 +87,8 @@ Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so 
 
 1. In `k8s/platform/longhorn/values.yaml` set `backupTarget: ""` and `recurringJobs: []`, keep `backupTargetCredentialSecret`, merge, and check `kubectl -n longhorn-system get settings.longhorn.io backup-target` shows an empty value.
    Deleting the last job of a group makes Longhorn remove that group's labels from volumes and PVCs; re-enabling later needs the StatefulSet claims relabelled (below).
-2. Set `backupTargetCredentialSecret: ""`: the ExternalSecret, SecretStore and ServiceAccount stop rendering and ArgoCD prunes them. Remove the PVCs from `LonghornBackupMissing`, or it fires within 30h.
+2. Set `backupTargetCredentialSecret: ""`: the ExternalSecret, SecretStore and ServiceAccount stop rendering and ArgoCD prunes them.
+   In the same merge delete the `LonghornBackupMissing` rule (it would fire within 30h) and its CI test: `scripts/ci-tests/longhorn-backup-alert-test.sh`, `scripts/ci-tests/longhorn-backup-alert.test.yaml` and their step in `.github/workflows/validate-infra.yml`.
 
 ## Restore
 

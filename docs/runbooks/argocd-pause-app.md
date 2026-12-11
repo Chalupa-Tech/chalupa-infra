@@ -23,13 +23,15 @@ kubectl -n argocd get application "$APP" -o jsonpath='{.spec.syncPolicy.automate
 It should still show `"enabled":false`.
 
 A sync that started before the pause still runs to the end and can overwrite a live edit made meanwhile.
-Before changing anything by hand, check the app has no operation running, and stop one if it has:
+Before changing anything by hand, check the app has no operation queued or running, and stop one if it has:
 
 ```bash
-kubectl -n argocd get application "$APP" -o jsonpath='{.status.operationState.phase}{"\n"}'
-# Running? Then terminate it (or wait for it to finish):
+kubectl -n argocd get application "$APP" -o jsonpath='operation={.operation} phase={.status.operationState.phase}{"\n"}'
+# operation set, or phase Running/Terminating? Terminate it (or wait), then read again:
 argocd app terminate-op "$APP"
 ```
+
+Go on only when `operation=` is empty and the phase is `Succeeded`, `Failed`, `Error` or empty.
 
 The app now shows `OutOfSync` after any live change; that is expected, and `ArgoCDOutOfSync` will fire after 15 minutes.
 
