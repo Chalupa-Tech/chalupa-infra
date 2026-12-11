@@ -53,11 +53,11 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a Longhorn PVC
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome=\"failed\"}", alert: "none" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome=\"failed\"}", alert: "NatsStreamAtByteCap reads nats_stream_total_bytes against nats_stream_limit_bytes (over 95% for 30 minutes); none on the fetch failure counter" }
   - property: alerts
     value:
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml)"
-      - "NatsStreamAtByteCap: the stream is full, so publishes are refused (discard new; alert-rules.yaml)"
+      - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, so with discard new the next publishes may be refused (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Schwab's data for personal, non-business use
   - property: measure

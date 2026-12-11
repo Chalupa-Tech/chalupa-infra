@@ -8,7 +8,7 @@ domain: paper-trading
 description:
   purpose: "Event log of non-trade cash movements of a paper book: operator journal entries, dividend credits, fee debits."
   usage: "go-paper-trader restore folds adjustments with seq above the snapshot's last_adjustment_seq into cash; rebuild-projections reads them."
-  limitations: "Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:347 in go-schwab-accounts-and-trading), not by a migration. Plain table, append-only. Amounts are of a simulated book. No dashboard reads it. Written only when the operator adjusts a paper book's cash (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:2070); empty on 2026-12-11 because no adjustment has been made (market-data phase 23)."
+  limitations: "Created by go-paper-trader's own schema (EnsureSchema, internal/store/schema.sql:347 in go-schwab-accounts-and-trading), not by a migration. Plain table, append-only. Amounts are of a simulated book. No dashboard reads it. Written only when the operator adjusts a paper book's cash (go-schwab-accounts-and-trading pkg/execution/sim/sim.go:2070); empty on 2026-12-11, consistent with no adjustment having been made; not checked further (market-data phase 23)."
 servers:
   - server: timescaledb
     type: postgresql

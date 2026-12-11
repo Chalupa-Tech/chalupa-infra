@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: Trade transactions of the live Schwab account, one row per transaction.
   usage: Feeds the Cumulative P&L panel of the Schwab Trading dashboard.
-  limitations: "Personal financial data, no value is recorded in this contract. Only transactions of type TRADE, the last 30 days at each poll, first linked account only (go-schwab-feed internal/schwab/client.go:625-640). Empty on 2026-12-11 because the account has had no trades, not because a path is broken (market-data phase 23): since position history began (2026-11-19) the 26 positions in position_snapshots kept the same quantity, none opened or closed, and every market.orders and market.transactions message the stream held (48 hours) was empty."
+  limitations: "Personal financial data, no value is recorded in this contract. Only transactions of type TRADE, the last 30 days at each poll, first linked account only (go-schwab-feed internal/schwab/client.go:625-640). Empty on 2026-12-11, and what was checked points to no account activity rather than a broken path, without proving it (market-data phase 23): every market.orders and market.transactions message the stream held (2026-12-09 to 2026-12-11) carried no order or transaction, so the store had nothing to write; and position_snapshots, sampled every 15 minutes since 2026-11-19, shows no held quantity changing and no position opening or closing. Not checked: a store write that fails on a non-empty message (none has arrived to test it), and orders cancelled or trades reversed between snapshots."
 servers:
   - server: timescaledb
     type: postgresql

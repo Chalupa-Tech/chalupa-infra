@@ -49,12 +49,12 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome=\"failed\"}", alert: "none" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome=\"failed\"}", alert: "NatsStreamAtByteCap reads nats_stream_total_bytes against nats_stream_limit_bytes (over 95% for 30 minutes); none on the publish and run failure counters" }
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
       - "NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-listings (alert-rules.yaml)"
-      - "NatsStreamAtByteCap: the stream is full, so publishes are refused (discard new; alert-rules.yaml)"
+      - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, so with discard new the next publishes may be refused (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Nasdaq Trader rows under its non-commercial-use terms
   - property: measure
