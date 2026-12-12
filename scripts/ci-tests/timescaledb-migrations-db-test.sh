@@ -662,7 +662,8 @@ fw_refused "UPDATE forward_log_entries SET stage = 'paper'" "an update by the wr
 fw_refused "DELETE FROM forward_log_lines" "a delete by the writer" "permission denied\|not deleted"
 fw_refused "TRUNCATE forward_log_rankings" "a truncate by the writer" "permission denied\|not deleted"
 if out="$(sql "UPDATE forward_log_lines SET ref_close = 1" 2>&1)"; then fail "the owner updated a line"; fi
-if out="$(sql "DELETE FROM forward_log_entries" 2>&1)"; then fail "the owner deleted without the setting"; fi
+if out="$(sql "DELETE FROM forward_log_entries" 2>&1)"; then fail "the owner deleted an entry"; fi
+if out="$(sql "SET forward_log.allow_delete = on; DELETE FROM forward_log_lines" 2>&1)"; then fail "a setting let the owner delete"; fi
 if out="$(sql "SET ROLE marketstore; SET forward_log.allow_delete = on; DELETE FROM forward_log_lines" 2>&1)"; then fail "marketstore deleted a line"; fi
 # Entries: recorded before the first open, at their own time, on the chain head, never twice, whole.
 fw_refused "$(entry "$E4" 2020-01 contribution "'m1'" 12 NULL "$(hx 33)" "$(hx 44)"); $(line "$E4" 1 AAA 10 "$r0"); $(ranking "$E4" AAA 1)" \
@@ -679,14 +680,23 @@ fw_refused "$(entry "$E4" 2099-02 contribution "'m1'" 12 NULL "$(hx 33)" "$(hx 4
 if out="$(sql "SET ROLE marketstore; $(entry "$E4" 2099-02 contribution "'m1'" 12 NULL "$(hx 33)" "$(hx 44)"); $(line "$E4" 1 AAA 10 "$r0"); $(ranking "$E4" AAA 1)" 2>&1)"; then
   fail "marketstore (pg_write_all_data) wrote an entry"
 fi
-# A licensed entry is recorded, and the message view withholds it.
-fw "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)" "ARRAY['free:schwab', 'sharadar']"); $(line "$E5" 1 ZZZ 10 "$r0"); $(ranking "$E5" ZZZ 1); $(msg "$E5" ranked 1 ZZZ)"
+# Free data only: an entry with a licensed tag is refused (nothing licensed ever needs purging).
+fw_refused "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)" "ARRAY['free:schwab', 'licensed:x']"); $(line "$E5" 1 ZZZ 10 "$r0"); $(ranking "$E5" ZZZ 1)" \
+  "an entry with a licensed tag" "forward_log_entries_free"
+# A comparator takes one line and nothing else, even with its commit check run early.
+fw_refused "$(entry "$E5" 2099-02 comparator NULL NULL "'aieq'" "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 AIEQ 10 "$r0"); $(line "$E5" 2 SPY 10 "$r0")" \
+  "a comparator with two lines" "exactly one line"
+fw_refused "$(entry "$E5" 2099-02 comparator NULL NULL "'aieq'" "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 AIEQ 10 "$r0"); SET CONSTRAINTS ALL IMMEDIATE; $(ranking "$E5" AIEQ 1)" \
+  "a comparator given a ranking after its check ran early" "exactly one line"
+# Symbols are ticker syntax: nothing else reaches the message.
+fw_refused "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 'buy now' 10 "$r0"); $(ranking "$E5" AAA 1)" \
+  "a symbol that is not a ticker" "check constraint"
 rep() { sql "SET ROLE monthly_report; SELECT $1 FROM monthly_report_v WHERE $2"; }
-[ "$(rep "string_agg(period || ':' || book || ':' || status, ',' ORDER BY period, book)" "section = 'entry'")" = "2099-01:contribution:shown,2099-01:roth_monthly:shown,2099-02:contribution:withheld" ] \
+[ "$(rep "string_agg(period || ':' || book || ':' || status, ',' ORDER BY period, book)" "section = 'entry'")" = "2099-01:contribution:shown,2099-01:roth_monthly:shown" ] \
   || fail "entry rows: $(rep "string_agg(period || ':' || book || ':' || status, ',')" "section = 'entry'")"
 [ "$(rep "string_agg(section || ':' || symbol, ',' ORDER BY section)" "period = '2099-01' AND section IN ('ranked', 'held')")" = "held:BBB,ranked:AAA" ] || fail "message lines for 2099-01"
 [ "$(rep "count(*)" "symbol = 'ZZZ' OR period = '2099-02' AND section NOT IN ('entry')")" = 0 ] || fail "a licensed entry's lines reached the view"
-[ "$(rep "note" "section = 'head'")" = "$(printf '44%.0s' $(seq 32))" ] || fail "the head row: $(rep "note" "section = 'head'")"
+[ "$(rep "note" "section = 'head'")" = "$(printf '33%.0s' $(seq 32))" ] || fail "the head row: $(rep "note" "section = 'head'")"
 # Holding scores (T3): AAA +10% against SPY +2% over one month, both after 28.4%: (7.16 - 1.432) = 5.73 points.
 score() { rep "coalesce(points::text, status)" "section = 'record' AND label = '$1' AND horizon_months = $2"; }
 [ "$(score contribution 1)" = "5.73" ] || fail "the one-month holding score: $(score contribution 1)"
@@ -717,13 +727,36 @@ fi
 # Comparator events: seeded with their sources.
 [ "$(sql "SELECT string_agg(symbol || ':' || kind || ':' || event_date, ',' ORDER BY symbol) FROM forward_log_events")" = "AIED:strategy_change:2026-12-18,QRFT:closure:2026-07-24" ] \
   || fail "the seeded comparator events"
-# Kalshi: a trade before settlement only, and its result read from the collected rows.
-kt() { echo "INSERT INTO kalshi_trade_log (trade_id, market_ticker, our_probability, prediction_source, kalshi_price, gap_after_fees, side, contracts, stake) VALUES ('$1', 'KXEPSTST-1', 0.6, 'operator_estimate', 0.5, 0.08, 'yes', 1, 0.5)"; }
+# Kalshi: a trade only on a market seen open within three hours, never after settlement, and its
+# result read from the collected rows.
+kt() { echo "INSERT INTO kalshi_trade_log (trade_id, market_ticker, our_probability, prediction_source, kalshi_price, gap_after_fees, side, contracts, stake) VALUES ('$1', 'KXEPSTST-1', 0.6, 'operator_estimate', 0.5, 0.08, 'yes', 1, ${2:-0.5})"; }
+fw_refused "$(kt 30000000-0000-0000-0000-000000000001)" "a trade on a market never collected" "seen open"
+sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
+     VALUES (now() - INTERVAL '4 hours', 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '{\"status\": \"open\"}', decode(repeat('01', 32), 'hex'))"
+fw_refused "$(kt 30000000-0000-0000-0000-000000000001)" "a trade on a market last seen four hours ago" "seen open"
+sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
+     VALUES (now(), 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '{\"status\": \"open\"}', decode(repeat('02', 32), 'hex'))"
+fw_refused "$(kt 30000000-0000-0000-0000-000000000001 "'NaN'")" "a trade with a stake that is not a number" "check constraint"
 fw "$(kt 30000000-0000-0000-0000-000000000001)"
 sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
      VALUES (now(), 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '{\"status\": \"finalized\", \"result\": \"yes\"}', decode(repeat('00', 32), 'hex'))"
 fw_refused "$(kt 30000000-0000-0000-0000-000000000002)" "a trade recorded after settlement" "has settled"
 [ "$(sql "SELECT result || ':' || won FROM kalshi_trade_results")" = "yes:true" ] || fail "the trade's settlement"
+# Private rows: pg_read_all_data (grafana, marketstore) reads none of the trades or operator picks.
+for role in grafana marketstore; do
+  for t in kalshi_trade_log kalshi_trade_results operator_pick_entries operator_pick_lines; do
+    n="$(sql "SET ROLE $role; SELECT count(*) FROM $t" 2>/dev/null || echo refused)"
+    [ "$n" = 0 ] || [ "$n" = refused ] || fail "$role read $n rows of $t"
+  done
+done
+[ "$(sql "SET ROLE forward_log_writer; SELECT count(*) FROM kalshi_trade_log")" = 1 ] || fail "the writer cannot read back its trade"
+# A score's endpoint is a close within 7 days of the horizon date: a series that stops before it and
+# resumes after it is incomplete, not scored from an older close.
+load 10000000-0000-0000-0000-000000000006 CCC "$r0" "($r1 + 40)" 2 "($r0, 10::numeric), ($r1 + 40, 12)"
+E6=20000000-0000-0000-0000-000000000006 E7=20000000-0000-0000-0000-000000000007
+fw "$(entry "$E6" 2099-03 contribution "'m3'" 12 NULL "$(hx 33)" "$(hx 66)"); $(line "$E6" 1 CCC 10 "$r0"); $(ranking "$E6" CCC 1);
+    $(entry "$E7" 2099-03 comparator NULL NULL "'sp500_fund'" "$(hx 66)" "$(hx 77)"); $(line "$E7" 1 SPY 100 "$r0")"
+[ "$(score contribution 1)" = "incomplete" ] || fail "a series resumed after the horizon was scored: $(score contribution 1)"
 # T12: each login reaches exactly its own relations; none reaches the account or operator-pick tables.
 reads() {  # role privilege
   sql "SELECT coalesce(string_agg(c.relname, ' ' ORDER BY c.relname), '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

@@ -14,19 +14,24 @@
 --                              market-data phase 26 exists; account-derived, so private)
 --   kalshi_trade_log           one Kalshi trade, recorded before its market settles
 --
--- Nothing here is updated, and nothing is deleted but by the tables' owner by hand
--- (SET forward_log.allow_delete = on; a vendor purge). The rules the triggers hold:
+-- Nothing here is updated, deleted or truncated (no setting allows it: a superuser who disables the
+-- triggers is outside this file). The forward log takes free data only (every vendor tag free:, no
+-- subscription): no purge is ever owed, and a later migration lifts this once a deletion workflow
+-- that keeps the chain verifiable exists. The rules the triggers and checks hold:
 --   - an entry carries recorded_at = now(), the inserting transaction's own time, never one supplied;
---   - a model entry (contribution, roth_monthly) recorded at or after its period's first open is
---     refused. The first open is taken as the month's first weekday at 09:30 New York: the earliest the
---     real first open can be, so a holiday on that day only makes the rule stricter;
+--   - a model entry (contribution, roth_monthly) and every row of it are refused at or after its
+--     period's first open by the wall clock (clock_timestamp(), so a transaction opened before the
+--     open cannot finish after it), and again at commit. The first open is taken as the month's first
+--     weekday at 09:30 New York: the earliest the real first open can be;
+--   - every symbol is ticker syntax ([A-Z][A-Z0-9.-]{0,15}): nothing else reaches the message;
 --   - entries form one hash chain: each entry's prev_hash is the head's entry_hash (32 zero bytes for
 --     the first), under one advisory lock, and no two entries share a prev_hash. entry_hash itself is
 --     computed and checked by the rig (`rig record`, `rig verify-log`): sha256 over the entry, its
 --     lines, rankings and message lines in canonical form;
 --   - an entry is written whole, once: a line, ranking or message line whose entry was not inserted by
 --     the same transaction is refused (the entry row's xmin against the current transaction id), and
---     at commit a model entry has lines and a ranking, a comparator entry exactly one line. A writer
+--     at commit a model entry has lines and a ranking, a comparator entry exactly one line (a second
+--     line or any ranking of a comparator is refused as it is inserted, too). A writer
 --     that uses a savepoint for the entry is refused too (the entry's xmin is then the savepoint's);
 --     the rig writes without one;
 --   - each table is written only by its writer role or the owner: marketstore holds
@@ -44,8 +49,10 @@
 --                       and reads what they read
 --   manual_action_writer  NOLOGIN, no members: owns record_manual_action, the one path by which the rig
 --                       adds a row to corporate_actions, and only with source 'manual'
--- rig_reader (016) and notify (010) get nothing here. grafana and marketstore hold pg_read_all_data and
--- so can read these tables, as they read the account tables today (stated, not fixed here).
+-- rig_reader (016) and notify (010) get nothing here. grafana and marketstore hold pg_read_all_data:
+-- they can read the forward log's free tables, and row-level security keeps them (and every role but
+-- the writers and the scorer) from any row of kalshi_trade_log and operator_pick_*; the
+-- kalshi_trade_results view runs as its caller, so it shows them nothing either.
 
 -- As in 015: refuse to adopt a function, view or table of these names that an application role made
 -- first. Each may be owned only by this session's role or by the role this file gives it.
@@ -60,7 +67,8 @@ BEGIN
      AND p.proname IN ('forward_log_no_change', 'forward_log_first_open', 'forward_log_entry_guard',
                        'forward_log_entry_whole', 'forward_log_child_guard', 'forward_log_writer_guard',
                        'operator_pick_child_guard', 'kalshi_trade_guard', 'record_manual_action',
-                       'forward_log_report', 'forward_log_events_guard', 'operator_pick_entry_guard')
+                       'forward_log_report', 'forward_log_events_guard', 'operator_pick_entry_guard',
+                       'forward_log_tags_free')
      AND r.rolname NOT IN (current_user, 'forward_log_scorer', 'manual_action_writer');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to replace functions not owned by %: %', current_user, bad;
@@ -95,11 +103,19 @@ BEGIN
   END LOOP;
 END $$;
 
+-- Free data only: every vendor tag free:, no subscription (the header says why).
+CREATE OR REPLACE FUNCTION public.forward_log_tags_free(p_tags text[], p_subs text[]) RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT cardinality(p_subs) = 0 AND NOT EXISTS (SELECT 1 FROM unnest(p_tags) AS t(tag) WHERE t.tag NOT LIKE 'free:_%')
+$$;
+
 CREATE TABLE IF NOT EXISTS public.forward_log_entries (
   entry_id         uuid        PRIMARY KEY,
   period           text        NOT NULL CHECK (period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
   book             text        NOT NULL CHECK (book IN ('contribution', 'roth_monthly', 'comparator')),
-  model_id         text,                   -- the trial id of the configuration; null for a comparator
+  model_id         text CHECK (model_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$'),   -- the trial id; null for a comparator
   horizon_months   integer     CHECK (horizon_months IN (1, 12)),
   comparator       text        CHECK (comparator IN ('sp500_fund', 'momentum_fund', 'aieq', 'aied')),
   code_sha         text        NOT NULL,
@@ -111,6 +127,7 @@ CREATE TABLE IF NOT EXISTS public.forward_log_entries (
   subscription_ids text[]      NOT NULL DEFAULT '{}',
   prev_hash        bytea       NOT NULL CHECK (length(prev_hash) = 32),
   entry_hash       bytea       NOT NULL CHECK (length(entry_hash) = 32) UNIQUE,
+  CONSTRAINT forward_log_entries_free CHECK (public.forward_log_tags_free(vendor_tags, subscription_ids)),
   CONSTRAINT forward_log_entries_kind CHECK (
     (book = 'comparator' AND comparator IS NOT NULL AND model_id IS NULL AND horizon_months IS NULL)
     OR (book <> 'comparator' AND comparator IS NULL AND model_id IS NOT NULL AND horizon_months IS NOT NULL)),
@@ -124,7 +141,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS forward_log_entries_one
 CREATE TABLE IF NOT EXISTS public.forward_log_lines (
   entry_id       uuid    NOT NULL REFERENCES public.forward_log_entries (entry_id),
   rank           integer NOT NULL CHECK (rank > 0),
-  symbol         text    NOT NULL,
+  symbol         text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
   score          numeric,                -- null for a comparator's line
   weight         numeric NOT NULL CHECK (weight > 0),
   ref_close      numeric NOT NULL CHECK (ref_close > 0),
@@ -136,7 +153,7 @@ CREATE TABLE IF NOT EXISTS public.forward_log_lines (
 
 CREATE TABLE IF NOT EXISTS public.forward_log_rankings (
   entry_id uuid    NOT NULL REFERENCES public.forward_log_entries (entry_id),
-  symbol   text    NOT NULL,
+  symbol   text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
   rank     integer NOT NULL CHECK (rank > 0),
   score    numeric NOT NULL,
   PRIMARY KEY (entry_id, symbol),
@@ -151,14 +168,14 @@ CREATE TABLE IF NOT EXISTS public.forward_log_message_lines (
   entry_id uuid    NOT NULL REFERENCES public.forward_log_entries (entry_id),
   section  text    NOT NULL CHECK (section IN ('ranked', 'held', 'added', 'removed')),
   position integer NOT NULL CHECK (position > 0),
-  symbol   text    NOT NULL,
+  symbol   text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
   PRIMARY KEY (entry_id, section, position)
 );
 
 CREATE TABLE IF NOT EXISTS public.forward_log_events (
   event_id    bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   event_date  date        NOT NULL,
-  symbol      text        NOT NULL,
+  symbol      text        NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
   kind        text        NOT NULL CHECK (kind IN ('start', 'strategy_change', 'closure', 'rename')),
   note        text        NOT NULL CHECK (btrim(note) <> ''),
   source      text        NOT NULL CHECK (btrim(source) <> ''),   -- the filing or page that states it
@@ -176,7 +193,7 @@ CREATE TABLE IF NOT EXISTS public.operator_pick_entries (
 CREATE TABLE IF NOT EXISTS public.operator_pick_lines (
   entry_id       uuid    NOT NULL REFERENCES public.operator_pick_entries (entry_id),
   rank           integer NOT NULL CHECK (rank > 0),
-  symbol         text    NOT NULL,
+  symbol         text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
   weight         numeric NOT NULL CHECK (weight > 0),
   ref_close      numeric NOT NULL CHECK (ref_close > 0),
   ref_close_date date    NOT NULL,
@@ -191,16 +208,17 @@ CREATE TABLE IF NOT EXISTS public.kalshi_trade_log (
   trade_id          uuid        PRIMARY KEY,
   market_ticker     text        NOT NULL CHECK (btrim(market_ticker) <> ''),
   recorded_at       timestamptz NOT NULL DEFAULT now(),
-  our_probability   numeric     NOT NULL CHECK (our_probability > 0 AND our_probability < 1),
+  our_probability   numeric     NOT NULL CHECK (our_probability > 0 AND our_probability < 1),   -- excludes NaN
   prediction_source text        NOT NULL CHECK (prediction_source IN ('model', 'operator_estimate')),
   kalshi_price      numeric     NOT NULL CHECK (kalshi_price > 0 AND kalshi_price < 1),
-  gap_after_fees    numeric     NOT NULL,
+  gap_after_fees    numeric     NOT NULL CHECK (gap_after_fees > -1 AND gap_after_fees < 1),
   side              text        NOT NULL CHECK (side IN ('yes', 'no')),
   contracts         integer     NOT NULL CHECK (contracts > 0),
-  stake             numeric     NOT NULL CHECK (stake > 0)
+  stake             numeric     NOT NULL CHECK (stake > 0 AND stake < 'Infinity'::numeric)
 );
 
--- Nothing is updated; nothing is deleted or truncated but by the owner with the setting.
+-- Nothing is updated, deleted or truncated, by anyone: deleting a row would change an entry its
+-- hash covers or break the chain.
 CREATE OR REPLACE FUNCTION public.forward_log_no_change() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp
@@ -210,13 +228,8 @@ BEGIN
     RAISE EXCEPTION '% is insert-only: a row is never updated', TG_TABLE_NAME
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
-  IF pg_catalog.pg_has_role(current_user,
-       (SELECT c.relowner FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID), 'MEMBER') IS NOT TRUE
-     OR coalesce(pg_catalog.current_setting('forward_log.allow_delete', true), '') <> 'on' THEN
-    RAISE EXCEPTION '% rows are not deleted, but by its owner with SET forward_log.allow_delete = on (a purge by hand)', TG_TABLE_NAME
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-  RETURN NULL;
+  RAISE EXCEPTION '% is insert-only: a row is never deleted', TG_TABLE_NAME
+    USING ERRCODE = 'insufficient_privilege';
 END;
 $$;
 
@@ -259,9 +272,9 @@ BEGIN
     RAISE EXCEPTION 'an entry is recorded at its transaction''s own time, now(), not %', NEW.recorded_at
       USING ERRCODE = 'check_violation';
   END IF;
-  IF NEW.book <> 'comparator' AND now() >= public.forward_log_first_open(NEW.period) THEN
+  IF NEW.book <> 'comparator' AND pg_catalog.clock_timestamp() >= public.forward_log_first_open(NEW.period) THEN
     RAISE EXCEPTION 'a % entry for % is recorded before the period''s first open (%), not at %',
-      NEW.book, NEW.period, public.forward_log_first_open(NEW.period), now()
+      NEW.book, NEW.period, public.forward_log_first_open(NEW.period), pg_catalog.clock_timestamp()
       USING ERRCODE = 'check_violation';
   END IF;
   -- One chain: the head is read under the lock every writer takes.
@@ -295,6 +308,11 @@ BEGIN
     RAISE EXCEPTION 'a model entry is written with its lines and its ranking (entry %)', NEW.entry_id
       USING ERRCODE = 'check_violation';
   END IF;
+  IF NEW.book <> 'comparator' AND pg_catalog.clock_timestamp() >= public.forward_log_first_open(NEW.period) THEN
+    RAISE EXCEPTION 'a % entry for % commits before the period''s first open (%)',
+      NEW.book, NEW.period, public.forward_log_first_open(NEW.period)
+      USING ERRCODE = 'check_violation';
+  END IF;
   RETURN NULL;
 END;
 $$;
@@ -307,12 +325,26 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   parent_xmin text;
+  parent_book text;
+  parent_period text;
 BEGIN
-  SELECT e.xmin::text INTO parent_xmin FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id;
+  SELECT e.xmin::text, e.book, e.period INTO parent_xmin, parent_book, parent_period
+    FROM public.forward_log_entries e WHERE e.entry_id = NEW.entry_id;
   IF parent_xmin IS NULL
      OR parent_xmin::bigint <> (pg_catalog.pg_current_xact_id()::text::numeric % 4294967296)::bigint THEN
     RAISE EXCEPTION '% rows are written with their entry, in the transaction that inserted it (entry %)',
       TG_TABLE_NAME, NEW.entry_id
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF parent_book <> 'comparator' AND pg_catalog.clock_timestamp() >= public.forward_log_first_open(parent_period) THEN
+    RAISE EXCEPTION '% rows of a % entry for % are written before the first open', TG_TABLE_NAME, parent_book, parent_period
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- A comparator has one line and nothing else, checked as each row arrives (the commit check can be
+  -- run early with SET CONSTRAINTS ... IMMEDIATE).
+  IF parent_book = 'comparator' AND (TG_TABLE_NAME <> 'forward_log_lines'
+       OR EXISTS (SELECT 1 FROM public.forward_log_lines l WHERE l.entry_id = NEW.entry_id)) THEN
+    RAISE EXCEPTION 'a comparator entry has exactly one line and no ranking or message line (entry %)', NEW.entry_id
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -350,8 +382,18 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM public.events e
               WHERE e.source = 'kalshi' AND e.event_type = 'market_price' AND e.source_event_id = NEW.market_ticker
-                AND (coalesce(e.payload->>'result', '') <> '' OR e.payload->>'status' IN ('settled', 'finalized'))) THEN
+                AND (coalesce(e.payload->>'result', '') <> ''
+                     OR e.payload->>'status' IN ('settled', 'finalized', 'closed', 'determined'))) THEN
     RAISE EXCEPTION 'market % has settled: a trade is recorded before settlement', NEW.market_ticker
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- Fail closed: the market must be seen open in a row collected within three hours (the collector
+  -- sweeps hourly), so a trade on a market settled but not yet collected, or never collected, is refused.
+  IF NOT EXISTS (SELECT 1 FROM public.events e
+                  WHERE e.source = 'kalshi' AND e.event_type = 'market_price' AND e.source_event_id = NEW.market_ticker
+                    AND e.received_at > pg_catalog.clock_timestamp() - interval '3 hours') THEN
+    RAISE EXCEPTION 'market % has no collected row in the last three hours: a trade is recorded only on a market seen open',
+      NEW.market_ticker
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -458,7 +500,7 @@ BEGIN
   IF p_action IS NULL OR p_action NOT IN ('delisting', 'merger') THEN
     RAISE EXCEPTION 'a manual action is a delisting or a merger, not %', p_action USING ERRCODE = 'check_violation';
   END IF;
-  IF p_effective_date IS NULL OR p_amount IS NULL OR p_amount < 0 THEN
+  IF p_effective_date IS NULL OR p_amount IS NULL OR p_amount < 0 OR p_amount >= 'Infinity'::numeric THEN  -- NaN sorts above Infinity
     RAISE EXCEPTION 'a manual action has its effective date and the consideration per share (0 or more)' USING ERRCODE = 'check_violation';
   END IF;
   IF coalesce(btrim(p_filing), '') = '' THEN
@@ -474,7 +516,7 @@ END;
 $$;
 
 -- Everything the monthly message shows, and nothing more (brief 4.7). Rows:
---   section entry    one per model entry: status 'shown' when its data is free, else 'withheld'
+--   section entry    one per model entry: status 'shown' when its data is free, else 'withheld' (the entries' free-data check refuses such an entry; this is the second line of defence)
 --   section ranked, held, added, removed  the gate-passed message lines of free entries
 --   section record   per book or fund and horizon: the mean holding score, in points after tax against
 --                    the same dollars in the S&P 500 fund on the same dates; status ok, incomplete
@@ -554,9 +596,12 @@ BEGIN
   line_h AS (
     SELECT r.entry_id, r.months, al.weight,
            (SELECT se.close FROM series se WHERE se.symbol = al.symbol AND se.trade_date <= al.ref_close_date
+               AND se.trade_date >= al.ref_close_date - 7
              ORDER BY se.trade_date DESC LIMIT 1) AS p0,
            CASE WHEN ld.last_date >= r.d1 - 7 THEN
+                  -- the endpoint itself within 7 days of the horizon date, not an older close
                   (SELECT se.close FROM series se WHERE se.symbol = al.symbol AND se.trade_date <= r.d1
+                      AND se.trade_date >= r.d1 - 7
                     ORDER BY se.trade_date DESC LIMIT 1)
                 ELSE
                   (SELECT ca.amount FROM public.corporate_actions ca
@@ -577,8 +622,10 @@ BEGIN
   bench_ret AS (
     SELECT r.entry_id, r.months,
            (SELECT se.close FROM series se WHERE se.symbol = r.bench_symbol AND se.trade_date <= r.d1
+               AND se.trade_date >= r.d1 - 7
              ORDER BY se.trade_date DESC LIMIT 1)
            / (SELECT se.close FROM series se WHERE se.symbol = r.bench_symbol AND se.trade_date <= r.d0
+                 AND se.trade_date >= r.d0 - 7
                ORDER BY se.trade_date DESC LIMIT 1) - 1 AS b
       FROM reached r
   ),
@@ -647,8 +694,9 @@ ALTER VIEW public.monthly_report_v OWNER TO forward_log_scorer;
 ALTER FUNCTION public.kalshi_trade_guard() OWNER TO forward_log_scorer;
 ALTER FUNCTION public.record_manual_action(text, text, date, numeric, text, text) OWNER TO manual_action_writer;
 
--- Settlement of each trade, from the collected Kalshi rows (owner only).
-CREATE OR REPLACE VIEW public.kalshi_trade_results AS
+-- Settlement of each trade, from the collected Kalshi rows (owner only). It runs as its caller, so
+-- the trade log's row-level security applies to whoever reads it.
+CREATE OR REPLACE VIEW public.kalshi_trade_results WITH (security_invoker = true) AS
   SELECT t.trade_id, t.market_ticker, t.recorded_at, t.side, t.contracts, t.kalshi_price, t.our_probability,
          t.prediction_source, s.settled_at, s.result,
          CASE WHEN s.result IS NULL THEN NULL ELSE s.result = t.side END AS won
@@ -682,6 +730,20 @@ GRANT SELECT ON public.monthly_report_v TO monthly_report;
 GRANT EXECUTE ON FUNCTION public.forward_log_report() TO monthly_report;
 ALTER ROLE monthly_report SET default_transaction_read_only = on;
 ALTER ROLE monthly_report SET statement_timeout = '60s';
+
+-- Private rows: row-level security, so pg_read_all_data (grafana, marketstore) reads none of them.
+-- The tables' owner is not subject to it; the scorer reads operator picks for the report.
+ALTER TABLE public.kalshi_trade_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.operator_pick_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.operator_pick_lines ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS kalshi_trade_log_writer ON public.kalshi_trade_log;
+CREATE POLICY kalshi_trade_log_writer ON public.kalshi_trade_log TO forward_log_writer USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS operator_pick_entries_readers ON public.operator_pick_entries;
+CREATE POLICY operator_pick_entries_readers ON public.operator_pick_entries TO pick_recorder, forward_log_scorer
+  USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS operator_pick_lines_readers ON public.operator_pick_lines;
+CREATE POLICY operator_pick_lines_readers ON public.operator_pick_lines TO pick_recorder, forward_log_scorer
+  USING (true) WITH CHECK (true);
 
 GRANT SELECT ON public.account_snapshots, public.position_snapshots TO pick_recorder;
 GRANT SELECT, INSERT ON public.operator_pick_entries, public.operator_pick_lines TO pick_recorder;

@@ -1330,7 +1330,7 @@ Limitations: Two rows of one symbol and date that arrive in one pull share recei
 
 One entry per period, book and model (or comparator fund): the month's recorded ranking, written before the period's first open, chained by hash.
 The record no later edit can change (data-estate recommendation-system design, section 4.5). rig verify-log recomputes the chain; the holding scores and the monthly message read it.
-Limitations: entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York.
+Limitations: entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York (by the wall clock). Free data only: an entry with a licensed tag or a subscription is refused (check constraint), so no vendor purge is ever owed.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1344,7 +1344,7 @@ Limitations: entry_hash is computed and checked by the rig, not the database; th
 | Clock | event: period, receipt: recorded_at (the inserting transaction's time, enforced) |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a model entry has its lines and ranking at commit (deferred trigger), timeliness: a model entry after its first open is refused, uniqueness: (period, book, model_id, comparator); prev_hash unique, validity: an entry and every child row in one transaction (trigger on the entry row's xmin); never updated or deleted (triggers) |
+| Quality | completeness: a model entry has its lines and ranking at commit (deferred trigger), timeliness: a model entry after its first open is refused, uniqueness: (period, book, model_id, comparator); prev_hash unique, validity: an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |
@@ -1510,7 +1510,7 @@ Limitations: Written only with their entry; a row for an existing entry is refus
 
 One Kalshi trade the operator made: the market, our probability and where it came from, the price, the gap after fees, side, contracts and stake, recorded before the market settles.
 The record of prediction-market trades against which our probabilities are judged; settlement is read from the Kalshi rows go-event-feed collects (kalshi_trade_results).
-Limitations: Recorded by hand; a trade not entered before settlement cannot be entered at all.
+Limitations: Recorded by hand; a trade is accepted only on a market go-event-feed collected within the last three hours and not settled, so a trade not entered in time cannot be entered at all. Row-level security: only forward_log_writer and the owner see its rows (pg_read_all_data does not).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1524,7 +1524,7 @@ Limitations: Recorded by hand; a trade not entered before settlement cannot be e
 | Clock | event: recorded_at, receipt: recorded_at (enforced) |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: only trades someone entered, timeliness: refused once the market has settled (trigger), uniqueness: trade_id, validity: check constraints; never updated or deleted (triggers) |
+| Quality | completeness: only trades someone entered, timeliness: refused once the market has settled, or with no collected row in three hours (trigger), uniqueness: trade_id, validity: check constraints; never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |
@@ -1556,7 +1556,7 @@ Limitations: Settled only once go-event-feed has collected the market's final ro
 | Replaceability | derived |
 | Producer | none |
 | Transport | direct |
-| Readers | the operator, as the owner |
+| Readers | the operator, as the owner (the view runs as its caller, so the trade log's row-level security hides every row from other roles) |
 | Clock | event: recorded_at, inherited, receipt: settled_at (the Kalshi row's received_at) |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |
@@ -1823,7 +1823,7 @@ Limitations: Empty until market-data phase 26 builds the account history and its
 | Clock | event: period, receipt: recorded_at |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: unknown, timeliness: none, uniqueness: entry_id, validity: never updated or deleted (triggers) |
+| Quality | completeness: unknown, timeliness: none, uniqueness: entry_id, validity: never updated or deleted (triggers); row-level security: only pick_recorder, forward_log_scorer and the owner see its rows |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |
@@ -1859,7 +1859,7 @@ Limitations: Empty until market-data phase 26.
 | Clock | event: the entry's period, receipt: the entry's recorded_at |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: unknown, timeliness: none, uniqueness: (entry_id, rank); (entry_id, symbol), validity: written with its entry only; never updated or deleted (triggers) |
+| Quality | completeness: unknown, timeliness: none, uniqueness: (entry_id, rank); (entry_id, symbol), validity: written with its entry only; never updated or deleted (triggers); row-level security: only pick_recorder, forward_log_scorer and the owner see its rows |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |

@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "One Kalshi trade the operator made: the market, our probability and where it came from, the price, the gap after fees, side, contracts and stake, recorded before the market settles."
   usage: "The record of prediction-market trades against which our probabilities are judged; settlement is read from the Kalshi rows go-event-feed collects (kalshi_trade_results)."
-  limitations: "Recorded by hand; a trade not entered before settlement cannot be entered at all."
+  limitations: "Recorded by hand; a trade is accepted only on a market go-event-feed collected within the last three hours and not settled, so a trade not entered in time cannot be entered at all. Row-level security: only forward_log_writer and the owner see its rows (pg_read_all_data does not)."
 servers:
   - server: timescaledb
     type: postgresql
@@ -52,7 +52,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "only trades someone entered", timeliness: "refused once the market has settled (trigger)", uniqueness: trade_id, validity: "check constraints; never updated or deleted (triggers)" }
+    value: { completeness: "only trades someone entered", timeliness: "refused once the market has settled, or with no collected row in three hours (trigger)", uniqueness: trade_id, validity: "check constraints; never updated or deleted (triggers)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

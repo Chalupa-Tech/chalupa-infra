@@ -46,7 +46,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: unknown, timeliness: none, uniqueness: entry_id, validity: "never updated or deleted (triggers)" }
+    value: { completeness: unknown, timeliness: none, uniqueness: entry_id, validity: "never updated or deleted (triggers); row-level security: only pick_recorder, forward_log_scorer and the owner see its rows" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

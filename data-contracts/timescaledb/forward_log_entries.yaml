@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "One entry per period, book and model (or comparator fund): the month's recorded ranking, written before the period's first open, chained by hash."
   usage: "The record no later edit can change (data-estate recommendation-system design, section 4.5). rig verify-log recomputes the chain; the holding scores and the monthly message read it."
-  limitations: "entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York."
+  limitations: "entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York (by the wall clock). Free data only: an entry with a licensed tag or a subscription is refused (check constraint), so no vendor purge is ever owed."
 servers:
   - server: timescaledb
     type: postgresql
@@ -59,7 +59,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a model entry has its lines and ranking at commit (deferred trigger)", timeliness: "a model entry after its first open is refused", uniqueness: "(period, book, model_id, comparator); prev_hash unique", validity: "an entry and every child row in one transaction (trigger on the entry row's xmin); never updated or deleted (triggers)" }
+    value: { completeness: "a model entry has its lines and ranking at commit (deferred trigger)", timeliness: "a model entry after its first open is refused", uniqueness: "(period, book, model_id, comparator); prev_hash unique", validity: "an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
