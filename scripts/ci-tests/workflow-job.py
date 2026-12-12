@@ -14,7 +14,7 @@ the status functions success(), failure(), always() and cancelled() (never
 cancelled here). As on GitHub, a step whose `if:` names no status function
 runs only while every step before it succeeded, and one that names one, such
 as `!cancelled()`, runs after a failure too. A step with `continue-on-error`
-is a harness error. The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does. A `}}` inside a
+is a harness error. The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does; GitHub's coercion of null and numbers in a comparison (null == '' is true there) is not modelled. A `}}` inside a
 quoted string is not supported. The job's own `if:`, its outputs and
 reusable-workflow outputs are not evaluated; the test checks those statically.
 
