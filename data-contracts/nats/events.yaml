@@ -61,7 +61,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "7d or 512 MiB, whichever comes first" }, { tier: deleted, after: "7d or 512 MiB" }]
   - property: quality
-    value: { completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes (internal/event/event.go MsgID); an in-memory change filter that a restart empties", validity: "none on the stream; the consumer rejects bad messages by reason" }
+    value: { completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes, the id naming the transition (previous and new content hash; internal/event/event.go MsgID); a change filter kept across restarts in the bucket EVENTFEED_PUBLISHED (market-data phase 22), which without the bucket a restart empties", validity: "none on the stream; the consumer rejects bad messages by reason" }
   - property: backup
     value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal

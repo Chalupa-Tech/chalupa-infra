@@ -482,7 +482,10 @@ spec:
         # JetStream stream cannot be declared fails its own poller and is
         # retried while the others run (go-event-feed v0.5.1). A crash loop
         # used to say so; this gauge now does. The listing snapshot cannot be
-        # backfilled, so 10 minutes is the whole patience.
+        # backfilled, so 10 minutes is the whole patience. feature
+        # publish_cache is the bucket EVENTFEED_PUBLISHED (market-data phase
+        # 22): without it every poller runs, and the next restart republishes
+        # every unchanged item.
         - alert: EventFeedFeatureDown
           expr: eventfeed_feature_up == 0
           for: 10m
@@ -490,7 +493,7 @@ spec:
             severity: warning
           annotations:
             summary: "go-event-feed feature {{ "{{" }} $labels.feature {{ "}}" }} is unavailable"
-            description: "The feature's JetStream stream could not be declared for 10 minutes, so its poller is failing every run while the other pollers keep working. Look for 'optional feature unavailable' in the pod's logs; err_code 10047 means JetStream has no storage left to reserve (docs/runbooks/nats-jetstream-storage-expand.md)."
+            description: "The feature's JetStream stream or bucket could not be declared for 10 minutes. For finra_short_interest or listing_snapshots its poller is failing every run while the others keep working; for publish_cache every poller works and the next restart republishes every unchanged item. Look for 'optional feature unavailable' or 'publish cache unavailable' in the pod's logs; err_code 10047 means JetStream has no storage left to reserve (docs/runbooks/nats-jetstream-storage-expand.md)."
 
         # market-data phase 21: insider-trade lines of one filing shared an
         # id, and 3,481 versions were skipped as stale with no alert. The
