@@ -54,6 +54,8 @@ ArgoCD then syncs git over whatever was changed by hand, so put anything you wan
 Auto-sync does not retry a revision whose sync already failed: if the app stays `OutOfSync` after resuming, check `.status.operationState` and sync it once by hand.
 
 `ArgoCDAutoSyncPaused` fires for an app paused for more than 24 hours, so a forgotten pause is noticed.
+It bridges a gap in ArgoCD's metrics of under an hour, so a controller restart does not restart the 24 hours, and it clears up to an hour after the app is resumed.
+A vmalert restart does restart the 24 hours.
 
 ## Scope
 

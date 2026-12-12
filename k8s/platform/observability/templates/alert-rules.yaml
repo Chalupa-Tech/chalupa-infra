@@ -256,8 +256,11 @@ spec:
         # ApplicationSet no longer puts auto-sync back (platform phase-98).
         - alert: ArgoCDAutoSyncPaused
           # By name only: sync and health status are labels too, and a change
-          # in either would otherwise restart the 24h timer.
-          expr: max by (name) (argocd_app_info{autosync_enabled="false"}) == 1
+          # in either would otherwise restart the 24h timer. last_over_time
+          # bridges a scrape gap or controller restart under 1h, which would
+          # otherwise also restart it; the cost is that a resumed app's alert
+          # clears up to 1h late.
+          expr: max by (name) (last_over_time(argocd_app_info{autosync_enabled="false"}[1h])) == 1
           for: 24h
           labels:
             severity: warning
@@ -691,9 +694,15 @@ spec:
         # StatefulSet claim recreated from its template) still alerts, and so
         # does a volume that has never had a backup. longhorn_backup_state 3 is
         # Completed (longhorn-manager v1.7.2 metrics_collector/backup_collector.go).
-        # Limit: recency is when the series first appeared, the only signal
+        # "Completed 28h ago" reads the last state in the 6h before that, so a
+        # metrics gap 28h back (a vmsingle restart) does not make every backup
+        # look new and clear the alert.
+        # Limits: recency is when the series first appeared, the only signal
         # Longhorn exports; after a loss of the metrics store every backup looks
-        # new for 28h.
+        # new for 28h. A binding gap of 6h or more drops the claim until its
+        # series returns, then it pends 2h again (Unwatched fires meanwhile).
+        # vmalert keeps `for:` state in memory, so its restart re-pends every
+        # rule here.
         # Which volume a claim is uses kube-state-metrics' current binding
         # (kube_persistentvolumeclaim_info volumename, the Longhorn volume
         # name), not Longhorn's own pvc labels: a released volume keeps its old
@@ -715,7 +724,7 @@ spec:
             unless on (volume)
             count by (volume) (
               longhorn_backup_state == 3
-              unless on (backup) (longhorn_backup_state offset 28h == 3)
+              unless on (backup) (last_over_time(longhorn_backup_state[6h] offset 28h) == 3)
             )
           for: 2h
           labels:

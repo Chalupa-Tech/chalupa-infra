@@ -253,3 +253,23 @@ tests:
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-0, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-1, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-2, namespace: nats}
+
+  # Review sweep: a metrics gap 28h back must not make an old backup look new.
+  # b1 completed at 0 and nothing since; longhorn_backup_state has a gap
+  # 2h30m-3h. At 31h, "28h ago" falls in the gap.
+  - name: a metrics gap 28h back does not clear an overdue alert
+    interval: 30m
+    input_series:
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-g", persistentvolumeclaim="observability-grafana", namespace="observability"}'
+        values: '1x80'
+      - series: 'longhorn_backup_state{volume="pvc-g", backup="b1"}'
+        values: '3x4 _x2 3x80'
+    alert_rule_test:
+      - eval_time: 30h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-g, pvc: observability-grafana, pvc_namespace: observability}
+      - eval_time: 31h
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-g, pvc: observability-grafana, pvc_namespace: observability}

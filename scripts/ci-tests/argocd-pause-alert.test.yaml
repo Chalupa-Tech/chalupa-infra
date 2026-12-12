@@ -1,0 +1,63 @@
+# promtool unit tests for ArgoCDAutoSyncPaused, run by
+# longhorn-backup-alert-test.sh with the rules it writes.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 30m
+
+tests:
+
+  - name: an app paused for 24h fires, not before
+    interval: 30m
+    input_series:
+      - series: 'argocd_app_info{name="a", autosync_enabled="false", sync_status="Synced", health_status="Healthy"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 23h30m
+        alertname: ArgoCDAutoSyncPaused
+        exp_alerts: []
+      - eval_time: 24h30m
+        alertname: ArgoCDAutoSyncPaused
+        exp_alerts:
+          - exp_labels: {severity: warning, name: a}
+
+  # A scrape gap or controller restart under 1h does not restart the 24h timer.
+  - name: a short gap in the series keeps the timer
+    interval: 30m
+    input_series:
+      - series: 'argocd_app_info{name="a", autosync_enabled="false", sync_status="Synced", health_status="Healthy"}'
+        values: '1x40 _x1 1x20'
+    alert_rule_test:
+      - eval_time: 24h30m
+        alertname: ArgoCDAutoSyncPaused
+        exp_alerts:
+          - exp_labels: {severity: warning, name: a}
+
+  - name: a sync or health status change keeps the timer
+    interval: 30m
+    input_series:
+      - series: 'argocd_app_info{name="a", autosync_enabled="false", sync_status="Synced", health_status="Healthy"}'
+        values: '1x20'
+      - series: 'argocd_app_info{name="a", autosync_enabled="false", sync_status="OutOfSync", health_status="Healthy"}'
+        values: '_x20 1x40'
+    alert_rule_test:
+      - eval_time: 24h30m
+        alertname: ArgoCDAutoSyncPaused
+        exp_alerts:
+          - exp_labels: {severity: warning, name: a}
+
+  - name: a resumed app clears within an hour
+    interval: 30m
+    input_series:
+      - series: 'argocd_app_info{name="a", autosync_enabled="false", sync_status="Synced", health_status="Healthy"}'
+        values: '1x52'
+      - series: 'argocd_app_info{name="a", autosync_enabled="true", sync_status="Synced", health_status="Healthy"}'
+        values: '_x52 1x10'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: ArgoCDAutoSyncPaused
+        exp_alerts:
+          - exp_labels: {severity: warning, name: a}
+      - eval_time: 27h30m
+        alertname: ArgoCDAutoSyncPaused
+        exp_alerts: []
