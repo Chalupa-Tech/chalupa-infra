@@ -14,6 +14,10 @@
 #
 # Waiting for their primitives (chalupa-brain platform 114b), so not here yet:
 # the `.weekday()` ban in Python (the calendar).
+#
+# Known limits: the HTTP rules match calls and literals, not a function or
+# method value stored and called later (`get := http.Get`), and do not follow
+# data flow, so a bounded use is marked `nosemgrep` with its reason.
 
 rules:
   # ---------------------------------------------------------------- Go, R10
