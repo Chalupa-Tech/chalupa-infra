@@ -25,8 +25,8 @@ name: Reusable Python CI
 #
 # The commands (test_command, check_command, db_test_command) are the
 # caller's own shell source, run with bash; each reaches the script through
-# env, never expanded into it. A command that is only whitespace is refused,
-# not run as nothing.
+# env, never expanded into it. A command with no line but blanks and
+# comments is refused, not run as nothing.
 #
 # The other repositories' files (the shared rules, the migrations) are checked
 # out to a directory inside the workspace and moved out before anything
@@ -60,11 +60,6 @@ on:
         required: false
         type: string
         default: ''
-      lint:
-        description: 'Run the Lint job: ruff with lint/ruff.toml and the shared Semgrep rules'
-        required: false
-        type: boolean
-        default: true
       ruff_version:
         description: 'ruff version the Lint job installs'
         required: false
@@ -133,7 +128,8 @@ jobs:
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
         run: |
-          if [ -z "${TEST_COMMAND//[[:space:]]/}" ]; then
+          # A line that is neither blank nor a comment: something runs.
+          if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$TEST_COMMAND"; then
             echo "::error::test_command is empty: give the command that runs the tests."
             exit 1
           fi
@@ -144,8 +140,8 @@ jobs:
         env:
           CHECK_COMMAND: ${{ inputs.check_command }}
         run: |
-          if [ -z "${CHECK_COMMAND//[[:space:]]/}" ]; then
-            echo "::error::check_command is only whitespace: give a command, or leave it out."
+          if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$CHECK_COMMAND"; then
+            echo "::error::check_command has no command, only blanks or comments: give a command, or leave it out."
             exit 1
           fi
           bash -euo pipefail -c "$CHECK_COMMAND"
@@ -166,7 +162,7 @@ jobs:
             echo "::error::db_test_command is set and timescaledb_image is empty: give the image the database tests run against."
             exit 1
           fi
-          if [ -z "${DB_TEST_COMMAND//[[:space:]]/}" ]; then
+          if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$DB_TEST_COMMAND"; then
             echo "::error::timescaledb_image is set and db_test_command is empty: give the command that runs the database tests."
             exit 1
           fi
@@ -232,9 +228,9 @@ jobs:
   # A repository's own ruff.toml is not read: the selection is one file, here.
   # A finding is silenced on its line with its reason:
   # `# noqa: <code> - <reason>` or `# nosemgrep: <rule id> - <reason>`.
+  # No input turns it off: a skipped job passes a required check.
   lint:
     name: Lint
-    if: inputs.lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -322,7 +318,8 @@ jobs:
           echo "::endgroup::"
           sg --severity ERROR --error --strict
 
-  # Kept in step with go-ci-reusable.yml's job of the same name.
+  # Kept in step with go-ci-reusable.yml's job of the same name, except that
+  # a deleted CHANGELOG.md fails here whether or not the release gate is on.
   check-changelog:
     name: Enforce Changelog
     runs-on: ubuntu-latest
@@ -378,15 +375,17 @@ jobs:
           fi
           echo "CHANGELOG.md has been modified."
 
-          if [ "$RELEASE_GATE" != "true" ]; then
-            exit 0
-          fi
-
           # Deleting the changelog, or replacing it with a symlink, is a change
           # to it but not the one wanted: the release workflow reads the file.
+          # Checked with the release gate off too, unlike go-ci-reusable.yml,
+          # whose copy checks it only under the gate.
           if [ ! -f CHANGELOG.md ] || [ -L CHANGELOG.md ]; then
             echo "::error::CHANGELOG.md must be a regular file after the PR."
             exit 1
+          fi
+
+          if [ "$RELEASE_GATE" != "true" ]; then
+            exit 0
           fi
 
           # When CHANGELOG accumulates entries under `## [Unreleased]` but the

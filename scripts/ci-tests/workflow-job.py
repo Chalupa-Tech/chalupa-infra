@@ -13,7 +13,8 @@ is a harness error: context paths (inputs, secrets, needs, github, steps),
 the status functions success(), failure(), always() and cancelled() (never
 cancelled here). As on GitHub, a step whose `if:` names no status function
 runs only while every step before it succeeded, and one that names one, such
-as `!cancelled()`, runs after a failure too. The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does. A `}}` inside a
+as `!cancelled()`, runs after a failure too. A step with `continue-on-error`
+is a harness error. The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does. A `}}` inside a
 quoted string is not supported. The job's own `if:`, its outputs and
 reusable-workflow outputs are not evaluated; the test checks those statically.
 
@@ -65,7 +66,7 @@ STATUS_FUNCTIONS = ("success", "failure", "always", "cancelled")
 TOKEN = re.compile(r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
   | (?P<op>==|!=|&&|\|\||!|\(|\))
-  | (?P<call>[A-Za-z_]\w*)\(\)
+  | (?P<call>[A-Za-z_]\w*)\s*\(\s*\)
   | (?P<ref>[A-Za-z_][\w-]*(?:\.[\w-]+)*)
 )""", re.X)
 
@@ -111,11 +112,32 @@ class Ctx:
 
     def evaluate(self, expr):
         out = []
+        # `!` binds tighter than `==` on GitHub and looser in Python: each `!`
+        # opens NOT( and is closed after the operand that follows it, a value
+        # or a parenthesised group. `pending` holds the depth each was opened at.
+        depth, pending = 0, []
+
+        def operand_done():
+            while pending and pending[-1] == depth:
+                pending.pop()
+                out.append(")")
+
         for m in self.tokens(expr):
             if m["str"]:
                 out.append(f"CIStr({m['str'][1:-1].replace(chr(39) * 2, chr(39))!r})")
+                operand_done()
+            elif m["op"] == "!":
+                out.append("NOT(")
+                pending.append(depth)
+            elif m["op"] == "(":
+                out.append("(")
+                depth += 1
+            elif m["op"] == ")":
+                out.append(")")
+                depth -= 1
+                operand_done()
             elif m["op"]:
-                out.append({"&&": " and ", "||": " or ", "!": " not "}.get(m["op"], m["op"]))
+                out.append({"&&": " and ", "||": " or "}.get(m["op"], m["op"]))
             elif m["call"]:
                 # Function names are case-insensitive on GitHub.
                 status = {"success": not self.failed, "failure": self.failed,
@@ -124,9 +146,15 @@ class Ctx:
                 if name not in status:
                     harness_error(f"unsupported function {m['call']}()")
                 out.append(str(status[name]))
+                operand_done()
             else:
                 out.append(f"ci({self.lookup(m['ref'])!r})")
-        return eval("".join(out), {"__builtins__": {}, "CIStr": CIStr, "ci": ci})
+                operand_done()
+        try:
+            # Joined with spaces, so two adjacent operands stay two tokens.
+            return eval(" ".join(out), {"__builtins__": {}, "CIStr": CIStr, "ci": ci, "NOT": lambda v: not v})
+        except (SyntaxError, NameError):
+            harness_error(f"cannot parse expression {expr!r}")
 
     def render(self, text):
         def sub(m):
@@ -169,6 +197,10 @@ def main():
     tmp = tempfile.mkdtemp(prefix="workflow-job.")
     for n, step in enumerate(job["steps"]):
         name = step.get("name") or step.get("id") or f"step {n}"
+        # A tolerated failure would need outcome and conclusion kept apart;
+        # nothing tested here uses it, so it is refused, not half-supported.
+        if "continue-on-error" in step:
+            harness_error(f"step {name!r}: continue-on-error is not supported")
         if "uses" in step or name in skip:
             print(f"--- skip: {name}")
             continue

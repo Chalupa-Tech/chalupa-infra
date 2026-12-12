@@ -139,9 +139,19 @@ tests_case blank-tests $' \n\t ' ''
 check "a test command of only whitespace fails the job" rc_is 1
 check "  with a message naming the input" has "test_command is empty"
 
+tests_case comment-tests $'# python3 run_tests.py\n  # off for now\n' ''
+check "a test command of only comments fails the job" rc_is 1
+check "  with a message naming the input" has "test_command is empty"
+
 tests_case blank-checks 'echo tests-ran' $'\n  \n'
 check "a check command of only whitespace fails the job" rc_is 1
-check "  with a message naming the input" has "check_command is only whitespace"
+check "  with a message naming the input" has "check_command has no command"
+
+tests_case comment-checks 'echo tests-ran' $'# python3 rig/precommit.py\n'
+check "a check command of only comments fails the job" rc_is 1
+
+tests_case indented-hash 'echo "a # b" && echo hash-ok' ''
+check "a command containing # still runs" has "hash-ok"
 
 # --- Database Tests job ------------------------------------------------------
 
@@ -157,7 +167,7 @@ db_case db-no-image '' 'python3 -m unittest'
 check "db_test_command without timescaledb_image fails" rc_is 1
 check "  with a message naming the input" has "timescaledb_image is empty"
 
-db_case db-no-command 'timescale/timescaledb:2.19.3-pg16' ' '
+db_case db-no-command 'timescale/timescaledb:2.19.3-pg16' $' \n# later\n'
 check "timescaledb_image without a db_test_command fails" rc_is 1
 check "  with a message naming the input" has "db_test_command is empty"
 
@@ -269,14 +279,16 @@ run_job lint '{"python_version": "3.13", "ruff_extend_exclude": ""}' --skip "Ins
 check "a caller with its own .shared-rules is refused" rc_is 1
 check "  with a message naming the directory" has ".shared-rules exists"
 
-# A tracked file that .gitignore names is still checked.
+# A tracked file that .gitignore names is still checked, by both tools.
 new_case gitignored; clean_py
-printf 'pkg/ignored.py\n' > "$CASE_DIR/repo/.gitignore"
+printf 'pkg/ignored.py\npkg/ignored_sg.py\n' > "$CASE_DIR/repo/.gitignore"
 printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/pkg/ignored.py"
+printf 'def count(d, k):\n    return d.get(k, 0)\n' > "$CASE_DIR/repo/pkg/ignored_sg.py"
 git -C "$CASE_DIR/repo" init -q && git -C "$CASE_DIR/repo" add -f . >/dev/null
 lint_case gitignored 3.13 ''
 check "ruff checks a file .gitignore names" rc_is 1
 check "  reported" has "pkg/ignored.py"
+check "Semgrep scans a tracked file .gitignore names" has "pkg/ignored_sg.py"
 
 # Semgrep's default skips files over 1 MB without failing.
 new_case large-file; clean_py
@@ -295,6 +307,55 @@ versions = [s["with"]["python-version"] for s in steps if str(s.get("uses", ""))
 sys.exit(0 if versions and all("inputs." not in str(v) for v in versions) else 1)
 PY
 
+# Lint has no switch: a skipped job would pass a required check.
+new_case lint-always
+check "the Lint job has no if: and the workflow no lint input" python3 -I - "$WF" <<'PY'
+import sys, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+sys.exit(0 if "if" not in wf["jobs"]["lint"] and "lint" not in wf[True]["workflow_call"]["inputs"] else 1)
+PY
+
+# --- Enforce Changelog -------------------------------------------------------
+# Its script runs directly (the harness has no toJSON), in a repository whose
+# origin/main is the base and whose HEAD is the PR.
+
+# changelog_case <name> <release gate> <change>: <change> is run in the
+# repository after the base commit, then committed as the PR.
+changelog_case() {
+  new_case "$1"
+  local repo="$CASE_DIR/repo"
+  git -C "$repo" init -q
+  printf '# Changelog\n\n## [Unreleased]\n\n## [0.1.0]\n\n- first\n' > "$repo/CHANGELOG.md"
+  printf 'x = 1\n' > "$repo/app.py"
+  git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm base
+  git -C "$repo" update-ref refs/remotes/origin/main HEAD
+  (cd "$repo" && eval "$3")
+  git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm pr --allow-empty
+  python3 -I - "$WF" "$CASE_DIR/changelog.sh" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["check-changelog"]["steps"]
+open(sys.argv[2], "w").write(next(s["run"] for s in steps if s.get("name") == "Check for Changelog modifications"))
+PY
+  set +e
+  (cd "$repo" && BASE_REF=main RELEASE_GATE="$2" PR_LABELS='[]' RUNNER_TEMP="$CASE_DIR/runner" \
+    bash -e "$CASE_DIR/changelog.sh") > "$CASE_DIR/log" 2>&1
+  RC=$?
+  set -e
+}
+
+changelog_case cl-entry false 'printf "x = 2\n" > app.py; printf "\n- second\n" >> CHANGELOG.md'
+check "a code change with a changelog entry passes" rc_is 0
+
+changelog_case cl-missing false 'printf "x = 2\n" > app.py'
+check "a code change without a changelog entry fails" rc_is 1
+
+changelog_case cl-github-only false 'mkdir -p .github && printf "on: push\n" > .github/ci.yml'
+check "a change only under .github/ needs no entry" rc_is 0
+
+changelog_case cl-deleted false 'printf "x = 2\n" > app.py; git rm -q CHANGELOG.md'
+check "deleting CHANGELOG.md fails with the release gate off" rc_is 1
+check "  with the message" has "must be a regular file"
+
 # --- The harness's status functions ------------------------------------------
 
 new_case harness
@@ -310,6 +371,9 @@ jobs:
       - name: upper
         if: ${{ !CANCELLED() }}
         run: echo upper-ran
+      - name: spaced
+        if: ${{ !cancelled( ) }}
+        run: echo spaced-ran
       - name: plain
         run: echo plain-ran
 YML
@@ -319,6 +383,30 @@ check "harness: the failed step fails the job" rc_is 1
 check "harness: a status function named in a string is not a call" lacks "quoted-ran"
 check "harness: function names are case-insensitive" has "upper-ran"
 check "harness: a step with no condition is skipped after a failure" lacks "plain-ran"
+check "harness: a call may have spaces inside its parentheses" has "spaced-ran"
+
+new_case harness-coe
+printf 'jobs:\n  j:\n    steps:\n      - name: t\n        continue-on-error: true\n        run: exit 1\n' > "$CASE_DIR/wf.yml"
+printf '{}' > "$CASE_DIR/ctx.json"
+set +e; python3 "$RUNNER" "$CASE_DIR/wf.yml" j "$CASE_DIR/ctx.json" > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+check "harness: continue-on-error is refused as a harness error" rc_is 2
+
+# `!` binds tighter than `==` on GitHub: !'' == true is (!'') == true, true.
+# harness_eval <expression>: the harness's value of it, with inputs.a = ''.
+harness_eval() {
+  python3 -I -B - "$RUNNER" "$1" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("workflow_job", sys.argv[1])
+wj = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wj)
+print(str(wj.Ctx({"inputs": {"a": ""}}).evaluate(sys.argv[2])).lower())
+PY
+}
+new_case harness-not
+check "harness: ! binds tighter than ==" test "$(harness_eval '!inputs.a == true' 2>&1)" = true
+new_case harness-syntax
+set +e; harness_eval 'success() failure()' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+check "harness: an expression that does not parse is a harness error (2), not a step failure" rc_is 2
 
 echo "python-ci: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
