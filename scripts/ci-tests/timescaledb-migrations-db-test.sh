@@ -735,19 +735,24 @@ fi
 # Comparator events: seeded with their sources.
 [ "$(sql "SELECT string_agg(symbol || ':' || kind || ':' || event_date, ',' ORDER BY symbol) FROM forward_log_events")" = "AIED:strategy_change:2026-12-18,QRFT:closure:2026-07-24" ] \
   || fail "the seeded comparator events"
-# Kalshi: a trade only on a market seen open within three hours, never after settlement, and its
-# result read from the collected rows.
+# Kalshi: a trade only while the market's latest collected row is open with its close ahead (however old
+# the row: the collector writes only changes), never after settlement, and its result read from the
+# collected rows.
 kt() { echo "INSERT INTO kalshi_trade_log (trade_id, market_ticker, our_probability, prediction_source, kalshi_price, gap_after_fees, side, contracts, stake) VALUES ('$1', 'KXEPSTST-1', 0.6, 'operator_estimate', 0.5, 0.08, 'yes', 1, ${2:-0.5})"; }
+kev() {  # received_at payload hash-byte
+  sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
+       VALUES ($1, 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '$2', decode(repeat('$3', 32), 'hex'))"
+}
 fw_refused "$(kt 30000000-0000-0000-0000-000000000001)" "a trade on a market never collected" "seen open"
-sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
-     VALUES (now() - INTERVAL '4 hours', 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '{\"status\": \"open\"}', decode(repeat('01', 32), 'hex'))"
-fw_refused "$(kt 30000000-0000-0000-0000-000000000001)" "a trade on a market last seen four hours ago" "seen open"
-sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
-     VALUES (now(), 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '{\"status\": \"open\"}', decode(repeat('02', 32), 'hex'))"
+kev "now() - INTERVAL '30 days'" '{"status": "active", "close_time": "2001-01-01T00:00:00Z"}' 01
+fw_refused "$(kt 30000000-0000-0000-0000-000000000001)" "a trade on a market past its close time" "seen open"
+kev "now() - INTERVAL '20 days'" '{"status": "active", "close_time": "2999-01-01T00:00:00Z"}' 02
 fw_refused "$(kt 30000000-0000-0000-0000-000000000001 "'NaN'")" "a trade with a stake that is not a number" "check constraint"
 fw "$(kt 30000000-0000-0000-0000-000000000001)"
 fw_refused "INSERT INTO kalshi_trade_log (trade_id, market_ticker, our_probability, prediction_source, kalshi_price, gap_after_fees, side, contracts, stake) VALUES ('30000000-0000-0000-0000-000000000003', ' ', 0.6, 'operator_estimate', 0.5, 0.08, 'yes', 1, 0.5)" \
-  "a blank market ticker" "check constraint"
+  "a blank market ticker" "seen open\|check constraint"
+kev "now() - INTERVAL '10 days'" '{"status": "closed", "close_time": "2999-01-01T00:00:00Z"}' 03
+fw_refused "$(kt 30000000-0000-0000-0000-000000000004)" "a trade on a closed market" "has settled\|seen open"
 sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
      VALUES (now(), 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '{\"status\": \"finalized\", \"result\": \"yes\"}', decode(repeat('00', 32), 'hex'))"
 fw_refused "$(kt 30000000-0000-0000-0000-000000000002)" "a trade recorded after settlement" "has settled"
@@ -760,6 +765,8 @@ for role in grafana marketstore; do
   done
 done
 [ "$(sql "SET ROLE forward_log_writer; SELECT count(*) FROM kalshi_trade_log")" = 1 ] || fail "the writer cannot read back its trade"
+[ "$(sql "SELECT count(*) FROM pg_attribute WHERE attrelid IN ('kalshi_trade_log'::regclass, 'operator_pick_entries'::regclass, 'operator_pick_lines'::regclass) AND attnum > 0 AND NOT attisdropped AND coalesce(attstattarget, -1) <> 0")" = 0 ] \
+  || fail "a private column gathers planner statistics"
 # A score's endpoint is a close at most 4 days before the horizon date: a series that stops before it and
 # resumes after it is incomplete, not scored from an older close.
 load 10000000-0000-0000-0000-000000000006 CCC "$r0" "($r1 + 40)" 2 "($r0, 10::numeric), ($r1 + 40, 12)"

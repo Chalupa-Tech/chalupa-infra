@@ -108,7 +108,8 @@ CREATE OR REPLACE FUNCTION public.forward_log_tags_free(p_tags text[], p_subs te
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
-  SELECT cardinality(p_subs) = 0 AND NOT EXISTS (SELECT 1 FROM unnest(p_tags) AS t(tag) WHERE t.tag NOT LIKE 'free:_%')
+  SELECT cardinality(p_subs) = 0 AND pg_catalog.array_position(p_tags, NULL) IS NULL
+     AND NOT EXISTS (SELECT 1 FROM unnest(p_tags) AS t(tag) WHERE t.tag NOT LIKE 'free:_%')
 $$;
 
 CREATE TABLE IF NOT EXISTS public.forward_log_entries (
@@ -388,12 +389,17 @@ BEGIN
     RAISE EXCEPTION 'the market has settled: a trade is recorded before settlement'
       USING ERRCODE = 'check_violation';
   END IF;
-  -- Fail closed: the market must be seen open in a row collected within three hours (the collector
-  -- sweeps hourly), so a trade on a market settled but not yet collected, or never collected, is refused.
-  IF NOT EXISTS (SELECT 1 FROM public.events e
-                  WHERE e.source = 'kalshi' AND e.event_type = 'market_price' AND e.source_event_id = NEW.market_ticker
-                    AND e.received_at > pg_catalog.clock_timestamp() - interval '3 hours') THEN
-    RAISE EXCEPTION 'the market has no collected row in the last three hours: a trade is recorded only on a market seen open'
+  -- Fail closed: the latest collected row of the market says it is open (status active or open) with
+  -- its close time still ahead, so a market never collected, closed, or past its close time is refused.
+  -- (go-event-feed writes a row only when the market changes, so its age says nothing.)
+  IF NOT EXISTS (SELECT 1 FROM (SELECT e.payload FROM public.events e
+                                 WHERE e.source = 'kalshi' AND e.event_type = 'market_price'
+                                   AND e.source_event_id = NEW.market_ticker
+                                 ORDER BY e.received_at DESC LIMIT 1) AS latest
+                  WHERE latest.payload->>'status' IN ('active', 'open')
+                    AND latest.payload->>'close_time' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+                    AND (latest.payload->>'close_time')::timestamptz > pg_catalog.clock_timestamp()) THEN
+    RAISE EXCEPTION 'the market is not seen open: a trade is recorded only while its latest collected row is open with its close ahead'
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -544,8 +550,7 @@ BEGIN
   RETURN QUERY
   WITH free_entries AS (
     SELECT e.* FROM public.forward_log_entries e
-     WHERE cardinality(e.subscription_ids) = 0
-       AND NOT EXISTS (SELECT 1 FROM unnest(e.vendor_tags) AS t(tag) WHERE t.tag NOT LIKE 'free:%')
+     WHERE public.forward_log_tags_free(e.vendor_tags, e.subscription_ids)
   ),
   scored AS (
     SELECT fe.entry_id, fe.period, fe.book, coalesce(fe.comparator, fe.book) AS key, fe.stage, fe.recorded_at
@@ -590,27 +595,27 @@ BEGIN
   ),
   reached AS (
     -- The horizon date is reached once the fund's series reaches it. With no fund line for the
-    -- period, once any series does (and the entry is incomplete).
-    SELECT eh.* FROM entry_h eh
+    -- period, once any series does (and the entry is incomplete). e1 is the end session: the fund's
+    -- last close at most 4 days before the horizon date (a weekend and a holiday); every pick and the
+    -- fund are taken on that one day, never an older close.
+    SELECT eh.*,
+           (SELECT max(se.trade_date) FROM series se WHERE se.symbol = eh.bench_symbol
+             AND se.trade_date <= eh.d1 AND se.trade_date >= eh.d1 - 4) AS e1
+      FROM entry_h eh
      WHERE eh.d0 IS NOT NULL
        AND eh.d1 <= coalesce((SELECT ld.last_date FROM last_day ld WHERE ld.symbol = eh.bench_symbol),
                              CASE WHEN eh.bench_symbol IS NULL THEN (SELECT max(ld.last_date) FROM last_day ld) END)
   ),
   line_h AS (
     SELECT r.entry_id, r.months, al.weight,
-           (SELECT se.close FROM series se WHERE se.symbol = al.symbol AND se.trade_date <= al.ref_close_date
-               AND se.trade_date = al.ref_close_date
-             ORDER BY se.trade_date DESC LIMIT 1) AS p0,
-           CASE WHEN ld.last_date >= r.d1 - 4 THEN
-                  -- the horizon date's session: the last close at most 4 days before it (a weekend and a
-                  -- holiday), never an older one
-                  (SELECT se.close FROM series se WHERE se.symbol = al.symbol AND se.trade_date <= r.d1
-                      AND se.trade_date >= r.d1 - 4
-                    ORDER BY se.trade_date DESC LIMIT 1)
-                ELSE
+           (SELECT se.close FROM series se WHERE se.symbol = al.symbol AND se.trade_date = al.ref_close_date) AS p0,
+           CASE WHEN ld.last_date >= r.e1 THEN
+                  (SELECT se.close FROM series se WHERE se.symbol = al.symbol AND se.trade_date = r.e1)
+                WHEN ld.last_date < r.d1 - 4 THEN
+                  -- quotes stopped before the horizon: the consideration entered by hand, finite only
                   (SELECT ca.amount FROM public.corporate_actions ca
                     WHERE ca.source = 'manual' AND ca.symbol = al.symbol AND ca.action IN ('delisting', 'merger')
-                      AND ca.effective_date <= r.d1 AND ca.amount IS NOT NULL
+                      AND ca.effective_date <= r.d1 AND ca.amount >= 0 AND ca.amount < 'Infinity'::numeric
                     ORDER BY ca.known_at DESC LIMIT 1)
            END AS p1
       FROM reached r
@@ -625,12 +630,8 @@ BEGIN
   ),
   bench_ret AS (
     SELECT r.entry_id, r.months,
-           (SELECT se.close FROM series se WHERE se.symbol = r.bench_symbol AND se.trade_date <= r.d1
-               AND se.trade_date >= r.d1 - 4
-             ORDER BY se.trade_date DESC LIMIT 1)
-           / (SELECT se.close FROM series se WHERE se.symbol = r.bench_symbol AND se.trade_date <= r.d0
-                 AND se.trade_date = r.d0
-               ORDER BY se.trade_date DESC LIMIT 1) - 1 AS b
+           (SELECT se.close FROM series se WHERE se.symbol = r.bench_symbol AND se.trade_date = r.e1)
+           / (SELECT se.close FROM series se WHERE se.symbol = r.bench_symbol AND se.trade_date = r.d0) - 1 AS b
       FROM reached r
   ),
   entry_score AS (
@@ -737,6 +738,19 @@ ALTER ROLE monthly_report SET statement_timeout = '60s';
 
 -- Private rows: row-level security, so pg_read_all_data (grafana, marketstore) reads none of them.
 -- The tables' owner is not subject to it; the scorer reads operator picks for the report.
+-- pg_read_all_data also reads pg_statistic, whose value lists would show these rows' values after
+-- ANALYZE: no statistics are gathered on these tables' columns (each is a few rows a month).
+DO $$
+DECLARE
+  c record;
+BEGIN
+  FOR c IN SELECT a.attrelid::regclass AS rel, a.attname FROM pg_catalog.pg_attribute a
+            WHERE a.attrelid IN ('public.kalshi_trade_log'::regclass, 'public.operator_pick_entries'::regclass,
+                                 'public.operator_pick_lines'::regclass)
+              AND a.attnum > 0 AND NOT a.attisdropped LOOP
+    EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET STATISTICS 0', c.rel, c.attname);
+  END LOOP;
+END $$;
 ALTER TABLE public.kalshi_trade_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.operator_pick_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.operator_pick_lines ENABLE ROW LEVEL SECURITY;
