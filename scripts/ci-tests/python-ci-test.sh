@@ -29,7 +29,7 @@ done
 PASS=0
 FAIL=0
 
-json() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+json() { python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 
 # new_case <name>: an empty repository for the case.
 new_case() {
@@ -62,12 +62,37 @@ tests_case() {
 
 # lint_case <name> <python_version> <ruff_extend_exclude>: the case's
 # repository must hold its files first (write them under $CASE_DIR/repo).
+# The guard against a caller's own .shared-rules is skipped, since the test
+# makes that directory itself where the checkout would; the shared-rules-dir
+# case runs it.
 lint_case() {
   # Where the shared-rules checkout puts lint/.
   mkdir -p "$CASE_DIR/repo/.shared-rules"
   cp -R "$ROOT/lint" "$CASE_DIR/repo/.shared-rules/lint"
   run_job lint "{\"python_version\": $(json "$2"), \"ruff_extend_exclude\": $(json "$3")}" \
-    --skip "Install ruff and Semgrep"
+    --skip "Install ruff and Semgrep" --skip "The shared rules' checkout directory is not the caller's"
+}
+
+# db_case <name> <timescaledb_image> <db_test_command>: the Database Tests
+# job's checks before it starts anything (the rest needs docker).
+db_case() {
+  new_case "$1"
+  run_job db-tests "{\"python_version\": \"3.13\", \"timescaledb_image\": $(json "$2"), \"db_test_command\": $(json "$3")}" \
+    --skip "Start TimescaleDB" --skip "Database tests" --skip "Move the migrations out of the workspace"
+}
+
+# job_if <job id> <inputs JSON object>: whether the job's own `if:` lets it
+# run (the harness does not evaluate it), printed as true or false.
+job_if() {
+  python3 -I - "$RUNNER" "$WF" "$1" "$2" <<'PY'
+import importlib.util, json, sys
+import yaml
+spec = importlib.util.spec_from_file_location("workflow_job", sys.argv[1])
+wj = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wj)
+job = yaml.safe_load(open(sys.argv[2]))["jobs"][sys.argv[3]]
+print("true" if wj.Ctx({"inputs": json.loads(sys.argv[4])}).condition(job.get("if")) else "false")
+PY
 }
 
 check() {
@@ -109,6 +134,42 @@ check "  and the checks step is not run" has "--- not run (if): Repository check
 tests_case empty-tests '' 'echo checks-ran'
 check "an empty test command fails the job" rc_is 1
 check "  with a message naming the input" has "test_command is empty"
+
+tests_case blank-tests $' \n\t ' ''
+check "a test command of only whitespace fails the job" rc_is 1
+check "  with a message naming the input" has "test_command is empty"
+
+tests_case blank-checks 'echo tests-ran' $'\n  \n'
+check "a check command of only whitespace fails the job" rc_is 1
+check "  with a message naming the input" has "check_command is only whitespace"
+
+# --- Database Tests job ------------------------------------------------------
+
+new_case db-if
+check "Database Tests is skipped when neither input is given" \
+  test "$(job_if db-tests '{"timescaledb_image": "", "db_test_command": ""}')" = false
+check "  and runs when only db_test_command is given (to fail, not skip)" \
+  test "$(job_if db-tests '{"timescaledb_image": "", "db_test_command": "x"}')" = true
+check "  and runs when only timescaledb_image is given" \
+  test "$(job_if db-tests '{"timescaledb_image": "img", "db_test_command": ""}')" = true
+
+db_case db-no-image '' 'python3 -m unittest'
+check "db_test_command without timescaledb_image fails" rc_is 1
+check "  with a message naming the input" has "timescaledb_image is empty"
+
+db_case db-no-command 'timescale/timescaledb:2.19.3-pg16' ' '
+check "timescaledb_image without a db_test_command fails" rc_is 1
+check "  with a message naming the input" has "db_test_command is empty"
+
+db_case db-both 'timescale/timescaledb:2.19.3-pg16' 'true'
+check "both inputs given: the checks before the database pass" rc_is 0
+
+new_case db-migrations-dir
+mkdir -p "$CASE_DIR/repo/.infra-migrations"
+run_job db-tests '{"python_version": "3.13", "timescaledb_image": "img", "db_test_command": "true"}' \
+  --skip "Start TimescaleDB" --skip "Database tests" --skip "Move the migrations out of the workspace"
+check "a caller with its own .infra-migrations is refused" rc_is 1
+check "  with a message naming the directory" has ".infra-migrations exists"
 
 # --- Lint job ----------------------------------------------------------------
 
@@ -200,6 +261,64 @@ check "  reported by the rule" has "dict-get-zero-default"
 new_case rules-moved; clean_py; lint_case rules-moved 3.13 ''
 check "the shared rules' test cases are not scanned" rc_is 0
 check "  and are gone from the workspace" test ! -e "$CASE_DIR/repo/.shared-rules"
+
+# A caller's own .shared-rules would be replaced by the checkout.
+new_case shared-rules-dir; clean_py
+mkdir -p "$CASE_DIR/repo/.shared-rules"
+run_job lint '{"python_version": "3.13", "ruff_extend_exclude": ""}' --skip "Install ruff and Semgrep"
+check "a caller with its own .shared-rules is refused" rc_is 1
+check "  with a message naming the directory" has ".shared-rules exists"
+
+# A tracked file that .gitignore names is still checked.
+new_case gitignored; clean_py
+printf 'pkg/ignored.py\n' > "$CASE_DIR/repo/.gitignore"
+printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/pkg/ignored.py"
+git -C "$CASE_DIR/repo" init -q && git -C "$CASE_DIR/repo" add -f . >/dev/null
+lint_case gitignored 3.13 ''
+check "ruff checks a file .gitignore names" rc_is 1
+check "  reported" has "pkg/ignored.py"
+
+# Semgrep's default skips files over 1 MB without failing.
+new_case large-file; clean_py
+{ printf 'def count(d, k):\n    return d.get(k, 0)\n'; head -c 1100000 /dev/zero | tr '\0' '#'; printf '\n'; } > "$CASE_DIR/repo/pkg/big.py"
+lint_case large-file 3.13 ''
+check "a Python file over 1 MB is still scanned by Semgrep" rc_is 1
+check "  reported by the rule" has "dict-get-zero-default"
+
+# The Lint job's tools run on a fixed interpreter: Semgrep needs 3.10 or
+# later, whatever the caller's python_version.
+new_case tools-python
+check "the Lint job's setup-python does not take the caller's version" python3 -I - "$WF" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["lint"]["steps"]
+versions = [s["with"]["python-version"] for s in steps if str(s.get("uses", "")).startswith("actions/setup-python")]
+sys.exit(0 if versions and all("inputs." not in str(v) for v in versions) else 1)
+PY
+
+# --- The harness's status functions ------------------------------------------
+
+new_case harness
+cat > "$CASE_DIR/wf.yml" <<'YML'
+jobs:
+  j:
+    steps:
+      - name: fail
+        run: exit 1
+      - name: quoted
+        if: "'failure()' == 'failure()'"
+        run: echo quoted-ran
+      - name: upper
+        if: ${{ !CANCELLED() }}
+        run: echo upper-ran
+      - name: plain
+        run: echo plain-ran
+YML
+printf '{}' > "$CASE_DIR/ctx.json"
+set +e; python3 "$RUNNER" "$CASE_DIR/wf.yml" j "$CASE_DIR/ctx.json" > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+check "harness: the failed step fails the job" rc_is 1
+check "harness: a status function named in a string is not a call" lacks "quoted-ran"
+check "harness: function names are case-insensitive" has "upper-ran"
+check "harness: a step with no condition is skipped after a failure" lacks "plain-ran"
 
 echo "python-ci: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

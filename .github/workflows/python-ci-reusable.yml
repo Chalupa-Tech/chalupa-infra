@@ -25,7 +25,13 @@ name: Reusable Python CI
 #
 # The commands (test_command, check_command, db_test_command) are the
 # caller's own shell source, run with bash; each reaches the script through
-# env, never expanded into it.
+# env, never expanded into it. A command that is only whitespace is refused,
+# not run as nothing.
+#
+# The other repositories' files (the shared rules, the migrations) are checked
+# out to a directory inside the workspace and moved out before anything
+# scans or tests it; a caller that tracks that directory is refused, so the
+# checkout cannot replace the caller's own files.
 
 on:
   workflow_call:
@@ -127,7 +133,7 @@ jobs:
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
         run: |
-          if [ -z "$TEST_COMMAND" ]; then
+          if [ -z "${TEST_COMMAND//[[:space:]]/}" ]; then
             echo "::error::test_command is empty: give the command that runs the tests."
             exit 1
           fi
@@ -137,18 +143,30 @@ jobs:
         if: ${{ !cancelled() && inputs.check_command != '' }}
         env:
           CHECK_COMMAND: ${{ inputs.check_command }}
-        run: bash -euo pipefail -c "$CHECK_COMMAND"
+        run: |
+          if [ -z "${CHECK_COMMAND//[[:space:]]/}" ]; then
+            echo "::error::check_command is only whitespace: give a command, or leave it out."
+            exit 1
+          fi
+          bash -euo pipefail -c "$CHECK_COMMAND"
 
   db-tests:
     name: Database Tests
-    if: inputs.timescaledb_image != ''
+    # Either input alone is a mistake the job reports, not a reason to skip:
+    # a skipped job counts as passing a required check.
+    if: inputs.timescaledb_image != '' || inputs.db_test_command != ''
     runs-on: ubuntu-latest
     steps:
       - name: Validate inputs
         env:
+          IMAGE: ${{ inputs.timescaledb_image }}
           DB_TEST_COMMAND: ${{ inputs.db_test_command }}
         run: |
-          if [ -z "$DB_TEST_COMMAND" ]; then
+          if [ -z "${IMAGE//[[:space:]]/}" ]; then
+            echo "::error::db_test_command is set and timescaledb_image is empty: give the image the database tests run against."
+            exit 1
+          fi
+          if [ -z "${DB_TEST_COMMAND//[[:space:]]/}" ]; then
             echo "::error::timescaledb_image is set and db_test_command is empty: give the command that runs the database tests."
             exit 1
           fi
@@ -156,6 +174,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: The migrations' checkout directory is not the caller's
+        run: |
+          if [ -e .infra-migrations ]; then
+            echo "::error::.infra-migrations exists in this repository; the workflow checks chalupa-infra's migrations out there."
+            exit 1
+          fi
 
       # The migrations main holds, the ones the cluster applies, whatever
       # commit this workflow runs at; outside the workspace.
@@ -216,19 +241,30 @@ jobs:
         with:
           persist-credentials: false
 
+      # The tools' own interpreter, whatever version the caller runs: Semgrep
+      # needs 3.10 or later. The caller's version is ruff's target below.
       - uses: actions/setup-python@v6
         with:
-          python-version: ${{ inputs.python_version }}
+          python-version: '3.13'
 
       - name: Install ruff and Semgrep
         env:
           RUFF_VERSION: ${{ inputs.ruff_version }}
           SEMGREP_VERSION: '1.189.0'
         run: |
-          python3 -m venv "$RUNNER_TEMP/lint"
+          # Isolated (-I): run from the caller's checkout, a plain
+          # `python3 -m venv` would import a repository's own venv.py.
+          python3 -I -m venv "$RUNNER_TEMP/lint"
           "$RUNNER_TEMP/lint/bin/pip" install --quiet --disable-pip-version-check \
             "ruff==$RUFF_VERSION" "semgrep==$SEMGREP_VERSION"
           echo "$RUNNER_TEMP/lint/bin" >> "$GITHUB_PATH"
+
+      - name: The shared rules' checkout directory is not the caller's
+        run: |
+          if [ -e .shared-rules ]; then
+            echo "::error::.shared-rules exists in this repository; the workflow checks the shared rules out there."
+            exit 1
+          fi
 
       # Moved out of the workspace, where ruff and Semgrep would scan the
       # rules' own test cases.
@@ -262,7 +298,11 @@ jobs:
             echo "::error::python_version '$PYTHON_VERSION' is not 3.N or 3.N.M: ruff needs a target version."
             exit 1
           fi
-          args=(--config "$RUNNER_TEMP/shared-rules/ruff.toml" --target-version "py3${BASH_REMATCH[1]}" --output-format github)
+          # Every Python file in the checkout, a tracked one matching
+          # .gitignore included; only ruff's default excludes (.venv, build,
+          # ...) and the caller's ruff_extend_exclude are skipped.
+          args=(--config "$RUNNER_TEMP/shared-rules/ruff.toml" --target-version "py3${BASH_REMATCH[1]}"
+                --no-respect-gitignore --output-format github)
           if [ -n "$EXTEND_EXCLUDE" ]; then
             args+=(--extend-exclude "$EXTEND_EXCLUDE")
           fi
@@ -274,7 +314,9 @@ jobs:
         env:
           RULES: ${{ runner.temp }}/shared-rules/semgrep/rules.yml
         run: |
-          sg() { semgrep scan --metrics=off --disable-version-check --config "$RULES" "$@" .; }
+          # --max-target-bytes=0: no file is skipped for its size (the default
+          # drops files over 1 MB without failing).
+          sg() { semgrep scan --metrics=off --disable-version-check --max-target-bytes=0 --config "$RULES" "$@" .; }
           echo "::group::Reports (WARNING rules, not failing)"
           sg --severity WARNING --strict
           echo "::endgroup::"

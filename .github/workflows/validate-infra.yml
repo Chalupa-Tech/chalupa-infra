@@ -255,7 +255,7 @@ jobs:
           print(ruff, step["env"]["SEMGREP_VERSION"])
           PY
           )
-          python3 -m venv "$RUNNER_TEMP/lint"
+          python3 -I -m venv "$RUNNER_TEMP/lint"
           "$RUNNER_TEMP/lint/bin/pip" install --quiet --disable-pip-version-check "ruff==$RUFF" "semgrep==$SEMGREP"
           # Only the tools: the venv's python3 has no PyYAML for the harness.
           mkdir -p "$RUNNER_TEMP/lintbin"

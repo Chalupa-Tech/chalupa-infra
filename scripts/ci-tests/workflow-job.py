@@ -60,7 +60,7 @@ class CIStr(str):
 def ci(value):
     return CIStr(value) if isinstance(value, str) else value
 
-STATUS_CALL = re.compile(r"\b(?:success|failure|always|cancelled)\(\)")
+STATUS_FUNCTIONS = ("success", "failure", "always", "cancelled")
 
 TOKEN = re.compile(r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
@@ -97,25 +97,33 @@ class Ctx:
             value = value[key]
         return value
 
-    def evaluate(self, expr):
-        out, pos = [], 0
+    @staticmethod
+    def tokens(expr):
+        pos = 0
         while pos < len(expr):
             m = TOKEN.match(expr, pos)
             if not m or m.end() == pos:
                 if expr[pos:].strip() == "":
-                    break
+                    return
                 harness_error(f"cannot parse expression {expr!r}")
             pos = m.end()
+            yield m
+
+    def evaluate(self, expr):
+        out = []
+        for m in self.tokens(expr):
             if m["str"]:
                 out.append(f"CIStr({m['str'][1:-1].replace(chr(39) * 2, chr(39))!r})")
             elif m["op"]:
                 out.append({"&&": " and ", "||": " or ", "!": " not "}.get(m["op"], m["op"]))
             elif m["call"]:
+                # Function names are case-insensitive on GitHub.
                 status = {"success": not self.failed, "failure": self.failed,
                           "always": True, "cancelled": False}
-                if m["call"] not in status:
+                name = m["call"].lower()
+                if name not in status:
                     harness_error(f"unsupported function {m['call']}()")
-                out.append(str(status[m["call"]]))
+                out.append(str(status[name]))
             else:
                 out.append(f"ci({self.lookup(m['ref'])!r})")
         return eval("".join(out), {"__builtins__": {}, "CIStr": CIStr, "ci": ci})
@@ -134,8 +142,9 @@ class Ctx:
         cond = str(cond).strip()
         m = re.fullmatch(r"\$\{\{(.*)\}\}", cond, re.S)
         expr = m.group(1) if m else cond
-        # GitHub adds `success() &&` to a condition that names no status function.
-        if not STATUS_CALL.search(expr):
+        # GitHub adds `success() &&` to a condition that calls no status
+        # function; a name inside a quoted string is not a call.
+        if not any(m["call"] and m["call"].lower() in STATUS_FUNCTIONS for m in self.tokens(expr)):
             expr = f"success() && ({expr})"
         return bool(self.evaluate(expr))
 
