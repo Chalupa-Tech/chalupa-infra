@@ -3,7 +3,7 @@
 rule_files:
   - rules.yaml
 
-evaluation_interval: 1m
+evaluation_interval: 20s
 
 tests:
 
@@ -192,6 +192,9 @@ tests:
       - series: 'paper_held_fills{namespace="schwab", pod="paper-1", book_id="limit-example"}'
         values: '0x9 1x3 0x30'
     alert_rule_test:
+      - eval_time: 14m40s
+        alertname: PaperTraderFillsHeld
+        exp_alerts: []
       - eval_time: 14m
         alertname: PaperTraderFillsHeld
         exp_alerts: []
@@ -226,19 +229,22 @@ tests:
               namespace: schwab
               book_id: sma-5x20
 
-  # A series that vanishes (the pod is gone) clears both reconcile alerts
-  # at once; pod-level alerts cover a missing pod, so neither rule may
-  # look back past the last sample. Divergence at 11m, pod gone at 17m;
-  # the stale gauge froze at 600s and the pod is gone at 21m.
-  - name: a vanished series clears at once
+  # A divergence is kept through a restart or a vanished series until its
+  # 15m window ends; a stale gauge that vanishes clears at once (pod-level
+  # alerts cover a missing pod). Divergence at 11m, the old pod's series
+  # gone at 17m and the new pod's gauge back at 0; the stale gauge froze
+  # at 600s and the pod is gone at 21m.
+  - name: a divergence survives a restart and a vanished stale gauge clears
     interval: 1m
     input_series:
       - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-3", book_id="alt-30s", kind="cash_mismatch"}'
         values: '0x10 660x5 stale'
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-4", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '_x17 0x20'
       - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-3", book_id="alt-30s"}'
         values: '0+60x10 600x9 stale'
     alert_rule_test:
-      - eval_time: 16m
+      - eval_time: 17m
         alertname: PaperTraderReconcileDivergence
         exp_alerts:
           - exp_labels:
@@ -246,7 +252,15 @@ tests:
               book_id: alt-30s
               kind: cash_mismatch
               severity: critical
-      - eval_time: 17m
+      - eval_time: 25m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: cash_mismatch
+              severity: critical
+      - eval_time: 26m
         alertname: PaperTraderReconcileDivergence
         exp_alerts: []
       - eval_time: 20m
@@ -260,3 +274,35 @@ tests:
       - eval_time: 21m
         alertname: PaperTraderReconcileStale
         exp_alerts: []
+
+  # Two books diverge on the same kind at overlapping times: each fires on
+  # its own label set (the route then gives each its own group).
+  - name: two books diverging on one kind each fire
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '0x10 660x30'
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="sma-5x20", kind="cash_mismatch"}'
+        values: '0x12 780x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: cash_mismatch
+              severity: critical
+      - eval_time: 13m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: cash_mismatch
+              severity: critical
+          - exp_labels:
+              namespace: schwab
+              book_id: sma-5x20
+              kind: cash_mismatch
+              severity: critical

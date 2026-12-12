@@ -628,13 +628,15 @@ spec:
         # sweep runs before the first scrape, and a series first scraped
         # already holding its divergence shows no increase. The gauge is 0
         # until a book's first divergence (excluded, not read as a time), and exists only in v0.21.0+,
-        # so the rule is inert against older images. It fires for 15m
+        # so the rule is inert against older images. The 15m lookback
+        # keeps a scraped divergence through a pod restart (the gauge
+        # resets to 0) or a vanished series. It fires for 15m
         # after the last divergence: longer than Alertmanager's group
         # interval plus scrape and evaluation lag, so one divergence
         # always reaches a firing notification (the route in
         # alertmanager-config.yaml groups these per book and kind).
         - alert: PaperTraderReconcileDivergence
-          expr: (time() - max by (namespace, book_id, kind) (paper_reconcile_last_divergence_timestamp_seconds > 0)) < 900
+          expr: (time() - max by (namespace, book_id, kind) (max_over_time(paper_reconcile_last_divergence_timestamp_seconds[15m]) > 0)) < 900
           for: 0m
           labels:
             severity: critical
@@ -668,7 +670,7 @@ spec:
             severity: warning
           annotations:
             summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} has held a fill for 5m and is not trading"
-            description: "Book {{ "{{" }} $labels.book_id {{ "}}" }} holds {{ "{{" }} $value {{ "}}" }} fill(s) it persisted or tried to persist but has not applied, so it refuses new orders (sim.ErrFillHeld) and writes no snapshot until its retry lands them. Look for \"held\" and \"append failed\" in the go-paper-trader logs: the paper_fills or paper_order_events write is failing."
+            description: "Book {{ "{{" }} $labels.book_id {{ "}}" }} holds {{ "{{" }} $value {{ "}}" }} fill(s) it persisted or tried to persist but has not applied, so it refuses new orders (sim.ErrFillHeld) and writes no snapshot until its retry lands them. Look in the go-paper-trader logs for \"held\" and \"append failed\" (the paper_fills or paper_order_events write is failing) and for \"persisted fill refused by the fold\" or \"resting fill not applied\" (the writes succeeded but the fill cannot be applied: an application error, not the database)."
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info

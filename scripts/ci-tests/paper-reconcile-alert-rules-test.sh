@@ -35,6 +35,42 @@ for r in groups[0]["rules"]:
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 
+# The Alertmanager route for these alerts: its own group per book and
+# kind, a short wait, and critical to discord-critical ahead of the
+# generic severity routes. CI has no amtool, so the routing tree is
+# walked here with Alertmanager's first-match rule.
+ROOT="$root" python3 -I - <<'PY' || fail "alertmanager route for the paper-trader alerts"
+import os, re, yaml
+doc = yaml.safe_load(open(os.path.join(os.environ["ROOT"], "k8s/platform/observability/templates/alertmanager-config.yaml")))
+cfg = yaml.safe_load(doc["stringData"]["alertmanager.yaml"])
+
+def matches(route, labels):
+    for m in route.get("matchers", []):
+        name, op, value = re.match(r'\s*(\w+)\s*(=~|!=|=)\s*"?(.*?)"?\s*$', m).groups()
+        got = labels.get(name, "")
+        if op == "=" and got != value: return False
+        if op == "!=" and got == value: return False
+        if op == "=~" and not re.fullmatch(value, got): return False
+    return True
+
+def route(node, labels, inherited):
+    settings = {**inherited, **{k: node[k] for k in ("receiver", "group_by", "group_wait", "group_interval") if k in node}}
+    for child in node.get("routes", []):
+        if matches(child, labels):
+            return route(child, labels, settings)
+    return settings
+
+for alert, severity, receiver in [
+    ("PaperTraderReconcileDivergence", "critical", "discord-critical"),
+    ("PaperTraderReconcileStale", "critical", "discord-critical"),
+    ("PaperTraderFillsHeld", "warning", "discord-warning"),
+]:
+    got = route(cfg["route"], {"alertname": alert, "severity": severity}, {})
+    assert got["receiver"] == receiver, (alert, got)
+    assert {"book_id", "kind"} <= set(got["group_by"]), (alert, got)
+    assert got["group_wait"] == "30s" and got["group_interval"] == "1m", (alert, got)
+PY
+
 cp "$root/scripts/ci-tests/paper-reconcile-alert-rules.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
