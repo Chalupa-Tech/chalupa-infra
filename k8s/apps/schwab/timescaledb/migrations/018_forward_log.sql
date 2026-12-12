@@ -142,8 +142,8 @@ CREATE TABLE IF NOT EXISTS public.forward_log_lines (
   entry_id       uuid    NOT NULL REFERENCES public.forward_log_entries (entry_id),
   rank           integer NOT NULL CHECK (rank > 0),
   symbol         text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
-  score          numeric,                -- null for a comparator's line
-  weight         numeric NOT NULL CHECK (weight > 0),
+  score          numeric CHECK (score > '-Infinity'::numeric AND score < 'Infinity'::numeric),   -- finite; null for a comparator's line
+  weight         numeric NOT NULL CHECK (weight > 0 AND weight <= 1),   -- excludes NaN and Infinity
   ref_close      numeric NOT NULL CHECK (ref_close > 0 AND ref_close < 'Infinity'::numeric),   -- NaN sorts above Infinity
   ref_close_date date    NOT NULL,
   ref_fetch_id   uuid    NOT NULL,
@@ -155,7 +155,7 @@ CREATE TABLE IF NOT EXISTS public.forward_log_rankings (
   entry_id uuid    NOT NULL REFERENCES public.forward_log_entries (entry_id),
   symbol   text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
   rank     integer NOT NULL CHECK (rank > 0),
-  score    numeric NOT NULL,
+  score    numeric NOT NULL CHECK (score > '-Infinity'::numeric AND score < 'Infinity'::numeric),
   PRIMARY KEY (entry_id, symbol),
   UNIQUE (entry_id, rank)
 );
@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS public.operator_pick_lines (
   entry_id       uuid    NOT NULL REFERENCES public.operator_pick_entries (entry_id),
   rank           integer NOT NULL CHECK (rank > 0),
   symbol         text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
-  weight         numeric NOT NULL CHECK (weight > 0),
+  weight         numeric NOT NULL CHECK (weight > 0 AND weight <= 1),   -- excludes NaN and Infinity
   ref_close      numeric NOT NULL CHECK (ref_close > 0 AND ref_close < 'Infinity'::numeric),   -- NaN sorts above Infinity
   ref_close_date date    NOT NULL,
   ref_fetch_id   uuid,
@@ -495,10 +495,11 @@ DECLARE
   id bigint;
 BEGIN
   IF p_symbol IS NULL OR p_symbol !~ '^[A-Z][A-Z0-9.\-]{0,15}$' THEN
-    RAISE EXCEPTION 'a symbol is upper-case letters, digits, ''.'' and ''-'', not %', p_symbol USING ERRCODE = 'check_violation';
+    -- No value in a message: what the operator enters is private.
+    RAISE EXCEPTION 'a symbol is upper-case letters, digits, ''.'' and ''-''' USING ERRCODE = 'check_violation';
   END IF;
   IF p_action IS NULL OR p_action NOT IN ('delisting', 'merger') THEN
-    RAISE EXCEPTION 'a manual action is a delisting or a merger, not %', p_action USING ERRCODE = 'check_violation';
+    RAISE EXCEPTION 'a manual action is a delisting or a merger' USING ERRCODE = 'check_violation';
   END IF;
   IF p_effective_date IS NULL OR p_amount IS NULL OR p_amount < 0 OR p_amount >= 'Infinity'::numeric THEN  -- NaN sorts above Infinity
     RAISE EXCEPTION 'a manual action has its effective date and the consideration per share (0 or more)' USING ERRCODE = 'check_violation';
@@ -524,9 +525,11 @@ $$;
 --                    the period) or pending (no entry that old yet)
 --   section head     the chain head's entry_hash
 -- Holding scores (brief 4.5): both ends of each return from one series, price_series(symbol, now()),
--- never the stored ref_close against a later close, so a split between them is neutral. A pick whose
--- series ends more than 7 days before the horizon date is valued at a `manual` delisting or merger
--- consideration, else the entry is incomplete for that horizon. After tax as if sold at the horizon:
+-- never the stored ref_close against a later close, so a split between them is neutral. The start is
+-- the close on the reference date itself; the end is the horizon date's session, the last close at
+-- most 4 days before it (a weekend and a holiday). A pick whose series ends earlier than that is valued
+-- at a `manual` delisting or merger consideration, else the entry is incomplete for that horizon (no
+-- older close stands in for either end). After tax as if sold at the horizon:
 -- 28.4% on a net gain under 12 months, 19.4% from 12, no credit for a net loss (it offsets no other
 -- income, rig/aftertax.py), on both sides. Only entries whose tags are all free are scored or shown.
 -- The account lines wait for market-data phase 26's account record table.
@@ -569,7 +572,7 @@ BEGIN
   series AS MATERIALIZED (
     SELECT s.symbol, p.trade_date, p.close
       FROM syms s CROSS JOIN LATERAL public.price_series(s.symbol, now(), 'schwab'::text) AS p
-     WHERE p.close > 0
+     WHERE p.close > 0 AND p.close < 'Infinity'::numeric   -- finite closes only
   ),
   last_day AS (
     SELECT se.symbol, max(se.trade_date) AS last_date FROM series se GROUP BY se.symbol
@@ -596,12 +599,13 @@ BEGIN
   line_h AS (
     SELECT r.entry_id, r.months, al.weight,
            (SELECT se.close FROM series se WHERE se.symbol = al.symbol AND se.trade_date <= al.ref_close_date
-               AND se.trade_date >= al.ref_close_date - 7
+               AND se.trade_date = al.ref_close_date
              ORDER BY se.trade_date DESC LIMIT 1) AS p0,
-           CASE WHEN ld.last_date >= r.d1 - 7 THEN
-                  -- the endpoint itself within 7 days of the horizon date, not an older close
+           CASE WHEN ld.last_date >= r.d1 - 4 THEN
+                  -- the horizon date's session: the last close at most 4 days before it (a weekend and a
+                  -- holiday), never an older one
                   (SELECT se.close FROM series se WHERE se.symbol = al.symbol AND se.trade_date <= r.d1
-                      AND se.trade_date >= r.d1 - 7
+                      AND se.trade_date >= r.d1 - 4
                     ORDER BY se.trade_date DESC LIMIT 1)
                 ELSE
                   (SELECT ca.amount FROM public.corporate_actions ca
@@ -622,10 +626,10 @@ BEGIN
   bench_ret AS (
     SELECT r.entry_id, r.months,
            (SELECT se.close FROM series se WHERE se.symbol = r.bench_symbol AND se.trade_date <= r.d1
-               AND se.trade_date >= r.d1 - 7
+               AND se.trade_date >= r.d1 - 4
              ORDER BY se.trade_date DESC LIMIT 1)
            / (SELECT se.close FROM series se WHERE se.symbol = r.bench_symbol AND se.trade_date <= r.d0
-                 AND se.trade_date >= r.d0 - 7
+                 AND se.trade_date = r.d0
                ORDER BY se.trade_date DESC LIMIT 1) - 1 AS b
       FROM reached r
   ),

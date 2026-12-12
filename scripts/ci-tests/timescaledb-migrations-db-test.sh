@@ -691,6 +691,11 @@ fw_refused "$(entry "$E5" 2099-02 comparator NULL NULL "'aieq'" "$(hx 33)" "$(hx
 # A reference close is a finite positive number.
 fw_refused "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 AAA "'NaN'" "$r0"); $(ranking "$E5" AAA 1)" \
   "a reference close that is not a number" "check constraint"
+# Scores and weights are finite: NaN and Infinity pass `> 0` in PostgreSQL, so the checks bound both sides.
+fw_refused "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 AAA 10 "$r0"); INSERT INTO forward_log_rankings (entry_id, symbol, rank, score) VALUES ('$E5', 'AAA', 1, 'NaN')" \
+  "a ranking score that is not a number" "check constraint"
+fw_refused "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)"); INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id) VALUES ('$E5', 1, 'AAA', 0.5, 'Infinity', 10, $r0, '00000000-0000-0000-0000-0000000000ff'); $(ranking "$E5" AAA 1)" \
+  "a line weight of Infinity" "check constraint"
 # Symbols are ticker syntax: nothing else reaches the message.
 fw_refused "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 'buy now' 10 "$r0"); $(ranking "$E5" AAA 1)" \
   "a symbol that is not a ticker" "check constraint"
@@ -755,7 +760,7 @@ for role in grafana marketstore; do
   done
 done
 [ "$(sql "SET ROLE forward_log_writer; SELECT count(*) FROM kalshi_trade_log")" = 1 ] || fail "the writer cannot read back its trade"
-# A score's endpoint is a close within 7 days of the horizon date: a series that stops before it and
+# A score's endpoint is a close at most 4 days before the horizon date: a series that stops before it and
 # resumes after it is incomplete, not scored from an older close.
 load 10000000-0000-0000-0000-000000000006 CCC "$r0" "($r1 + 40)" 2 "($r0, 10::numeric), ($r1 + 40, 12)"
 E6=20000000-0000-0000-0000-000000000006 E7=20000000-0000-0000-0000-000000000007
