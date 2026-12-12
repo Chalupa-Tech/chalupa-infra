@@ -1,0 +1,386 @@
+---
+name: Reusable Python CI
+
+# The Python repositories' CI, as go-ci-reusable.yml is the Go repositories'.
+# Called from a repository's .github/workflows/ci.yml:
+#
+#   jobs:
+#     ci:
+#       uses: Chalupa-Tech/chalupa-infra/.github/workflows/python-ci-reusable.yml@main
+#       with:
+#         test_command: python3 run_tests.py
+#
+# The caller must trigger on pull_request with
+# types: [opened, edited, synchronize, reopened], because the pr-title job
+# reads the title and has to run again when it is edited.
+# A caller that sets changelog_release_gate: true must also list `labeled` and
+# `unlabeled`, because the gate reads the release-deferred label and has to run
+# again when it is added or removed.
+#
+# GitHub reports a job of a called workflow as "<caller job id> / <job name>":
+# a caller whose job id is `ci` reports "ci / Tests", "ci / Lint" and so on,
+# and those are the names a ruleset requires. Renaming a job here, or the
+# caller's job id, renames the check, and a requirement on the old name then
+# waits for a check that never comes.
+#
+# The commands (test_command, check_command, db_test_command) are the
+# caller's own shell source, run with bash; each reaches the script through
+# env, never expanded into it.
+
+on:
+  workflow_call:
+    inputs:
+      python_version:
+        description: 'Python version for setup-python; also the target version ruff checks for'
+        required: false
+        type: string
+        default: '3.13'
+      test_command:
+        description: 'The Tests job runs this, from the repository root'
+        required: true
+        type: string
+      check_command:
+        description: 'Run in the Tests job after the tests, even when they fail: the repository''s own checks (the rig''s criteria check and canary scan). The checkout has full history.'
+        required: false
+        type: string
+        default: ''
+      timescaledb_image:
+        description: 'When set, the Database Tests job starts this TimescaleDB image and runs db_test_command against it; empty skips the job'
+        required: false
+        type: string
+        default: ''
+      db_test_command:
+        description: 'The Database Tests job runs this, with TIMESCALEDB_URL (the database) and TIMESCALEDB_MIGRATIONS (chalupa-infra main''s migrations directory) set'
+        required: false
+        type: string
+        default: ''
+      lint:
+        description: 'Run the Lint job: ruff with lint/ruff.toml and the shared Semgrep rules'
+        required: false
+        type: boolean
+        default: true
+      ruff_version:
+        description: 'ruff version the Lint job installs'
+        required: false
+        type: string
+        default: '0.17.7'
+      ruff_extend_exclude:
+        description: 'Paths ruff skips, comma-separated, relative to the repository root (the rig passes tests)'
+        required: false
+        type: string
+        default: ''
+      changelog_release_gate:
+        description: 'Enforce Changelog also fails a PR that adds lines under [Unreleased] without cutting a numbered release heading, unless it carries the release-deferred label (the caller must trigger on labeled and unlabeled too)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Kept in step with go-ci-reusable.yml's job of the same name.
+  pr-title:
+    name: Conventional PR Title
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Validate PR title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # release-reusable.yml reads the squash-merge subject (the PR title
+          # by default) for its conventional-commits prefix when it derives
+          # the next version; an untyped subject skips the release silently.
+          # Also accepted: `release: vX.Y.Z`, optionally followed by a
+          # description, the subject release-reusable.yml tells people to use
+          # for a manual release.
+          RE='^(feat|fix|chore|docs|ci|test|refactor|perf|build|style|revert)(\([^)]+\))?!?:[[:space:]].+'
+          RELEASE_RE='^release:[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+([[:space:]].*)?$'
+          if [[ "$TITLE" =~ $RE || "$TITLE" =~ $RELEASE_RE ]]; then
+            echo "PR title OK: $TITLE"
+          else
+            echo "::error::PR title must follow Conventional Commits:"
+            echo "::error::  <type>[(scope)][!]: <subject>"
+            echo "::error::Accepted types: feat, fix, chore, docs, ci, test, refactor, perf, build, style, revert"
+            echo "::error::or, for a manual release: release: vX.Y.Z"
+            echo "::error::Got: $TITLE"
+            exit 1
+          fi
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      # Full depth: a check_command may read main's history (the rig's
+      # criteria check walks origin/main's first-parent line).
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Tests
+        env:
+          TEST_COMMAND: ${{ inputs.test_command }}
+        run: |
+          if [ -z "$TEST_COMMAND" ]; then
+            echo "::error::test_command is empty: give the command that runs the tests."
+            exit 1
+          fi
+          bash -euo pipefail -c "$TEST_COMMAND"
+
+      - name: Repository checks
+        if: ${{ !cancelled() && inputs.check_command != '' }}
+        env:
+          CHECK_COMMAND: ${{ inputs.check_command }}
+        run: bash -euo pipefail -c "$CHECK_COMMAND"
+
+  db-tests:
+    name: Database Tests
+    if: inputs.timescaledb_image != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate inputs
+        env:
+          DB_TEST_COMMAND: ${{ inputs.db_test_command }}
+        run: |
+          if [ -z "$DB_TEST_COMMAND" ]; then
+            echo "::error::timescaledb_image is set and db_test_command is empty: give the command that runs the database tests."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # The migrations main holds, the ones the cluster applies, whatever
+      # commit this workflow runs at; outside the workspace.
+      - uses: actions/checkout@v6
+        with:
+          repository: Chalupa-Tech/chalupa-infra
+          ref: main
+          path: .infra-migrations
+          sparse-checkout: k8s/apps/schwab/timescaledb/migrations
+          persist-credentials: false
+
+      - name: Move the migrations out of the workspace
+        run: |
+          mv .infra-migrations/k8s/apps/schwab/timescaledb/migrations "$RUNNER_TEMP/timescaledb-migrations"
+          rm -rf .infra-migrations
+          echo "TIMESCALEDB_MIGRATIONS=$RUNNER_TEMP/timescaledb-migrations" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      # As go-ci-reusable.yml starts it.
+      - name: Start TimescaleDB
+        env:
+          IMAGE: ${{ inputs.timescaledb_image }}
+        run: |
+          docker run -d --name timescaledb -p 5432:5432 -e POSTGRES_PASSWORD=ci "$IMAGE"
+          # Probe over TCP: the image's temporary init server listens on its
+          # Unix socket only, and the tests connect over the published port.
+          for _ in $(seq 1 30); do
+            if docker exec timescaledb pg_isready -h 127.0.0.1 -p 5432 -U postgres; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::TimescaleDB did not become ready"
+          docker logs timescaledb
+          exit 1
+
+      - name: Database tests
+        env:
+          DB_TEST_COMMAND: ${{ inputs.db_test_command }}
+          TIMESCALEDB_URL: postgresql://postgres:ci@localhost:5432/postgres
+        run: bash -euo pipefail -c "$DB_TEST_COMMAND"
+
+  # ruff with lint/ruff.toml and the shared Semgrep rules, both from the
+  # commit this workflow runs at (design: chalupa-brain
+  # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md).
+  # A repository's own ruff.toml is not read: the selection is one file, here.
+  # A finding is silenced on its line with its reason:
+  # `# noqa: <code> - <reason>` or `# nosemgrep: <rule id> - <reason>`.
+  lint:
+    name: Lint
+    if: inputs.lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Install ruff and Semgrep
+        env:
+          RUFF_VERSION: ${{ inputs.ruff_version }}
+          SEMGREP_VERSION: '1.189.0'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install --quiet --disable-pip-version-check \
+            "ruff==$RUFF_VERSION" "semgrep==$SEMGREP_VERSION"
+          echo "$RUNNER_TEMP/lint/bin" >> "$GITHUB_PATH"
+
+      # Moved out of the workspace, where ruff and Semgrep would scan the
+      # rules' own test cases.
+      - name: Check out the shared rules
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-rules
+          sparse-checkout: lint
+          persist-credentials: false
+
+      - name: Move the shared rules out of the workspace
+        env:
+          WORKFLOW_REPO: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "Shared rules from $WORKFLOW_REPO at $WORKFLOW_SHA"
+          mv .shared-rules/lint "$RUNNER_TEMP/shared-rules"
+          rm -rf .shared-rules
+
+      - name: ruff
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          EXTEND_EXCLUDE: ${{ inputs.ruff_extend_exclude }}
+        run: |
+          # 3.13 (or 3.13.1) -> py313: the target decides which rules apply
+          # (B905 only from 3.10), so ruff checks for the version the tests
+          # run on, not its own default.
+          if [[ ! "$PYTHON_VERSION" =~ ^3\.([0-9]+)(\.[0-9]+)?$ ]]; then
+            echo "::error::python_version '$PYTHON_VERSION' is not 3.N or 3.N.M: ruff needs a target version."
+            exit 1
+          fi
+          args=(--config "$RUNNER_TEMP/shared-rules/ruff.toml" --target-version "py3${BASH_REMATCH[1]}" --output-format github)
+          if [ -n "$EXTEND_EXCLUDE" ]; then
+            args+=(--extend-exclude "$EXTEND_EXCLUDE")
+          fi
+          ruff check "${args[@]}" .
+
+      # ERROR rules fail the job; WARNING rules are reports, printed only.
+      - name: Semgrep (shared rules)
+        if: ${{ !cancelled() }}
+        env:
+          RULES: ${{ runner.temp }}/shared-rules/semgrep/rules.yml
+        run: |
+          sg() { semgrep scan --metrics=off --disable-version-check --config "$RULES" "$@" .; }
+          echo "::group::Reports (WARNING rules, not failing)"
+          sg --severity WARNING --strict
+          echo "::endgroup::"
+          sg --severity ERROR --error --strict
+
+  # Kept in step with go-ci-reusable.yml's job of the same name.
+  check-changelog:
+    name: Enforce Changelog
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for Changelog modifications
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          RELEASE_GATE: ${{ inputs.changelog_release_gate }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          # Paths are read NUL-delimited and compared whole: a nested
+          # docs/CHANGELOG.md or a file named .gitignored must not count.
+          # --no-renames lists both sides of a move, so a file moved into
+          # .github/ still counts as a change to its old path.
+          #
+          # The base is the test merge commit's first parent, the base tip that
+          # commit was built on, not a fresh fetch of origin/<base>: a rerun or a
+          # queued run must judge the same tree, whatever merged in between.
+          if BASE_SHA=$(git rev-parse --verify --quiet "HEAD^2^{commit}" >/dev/null && git rev-parse "HEAD^1"); then
+            :
+          else
+            BASE_SHA=$(git merge-base "origin/${BASE_REF}" HEAD)
+          fi
+          CHANGED_FILE="$RUNNER_TEMP/changed-paths"
+          git diff --name-only -z --no-renames "$BASE_SHA" HEAD > "$CHANGED_FILE"
+
+          NEEDS_CHANGELOG=false
+          HAS_CHANGELOG=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              CHANGELOG.md) HAS_CHANGELOG=true; NEEDS_CHANGELOG=true ;;
+              .github/*|.gitignore) ;;
+              *) NEEDS_CHANGELOG=true ;;
+            esac
+          done < "$CHANGED_FILE"
+
+          # Skip enforcement if only CI/workflow/.gitignore files changed.
+          if [ "$NEEDS_CHANGELOG" = false ]; then
+            echo "Only CI/config files changed, skipping changelog requirement."
+            exit 0
+          fi
+
+          if [ "$HAS_CHANGELOG" = false ]; then
+            echo "::error::CHANGELOG.md must be modified in every PR."
+            exit 1
+          fi
+          echo "CHANGELOG.md has been modified."
+
+          if [ "$RELEASE_GATE" != "true" ]; then
+            exit 0
+          fi
+
+          # Deleting the changelog, or replacing it with a symlink, is a change
+          # to it but not the one wanted: the release workflow reads the file.
+          if [ ! -f CHANGELOG.md ] || [ -L CHANGELOG.md ]; then
+            echo "::error::CHANGELOG.md must be a regular file after the PR."
+            exit 1
+          fi
+
+          # When CHANGELOG accumulates entries under `## [Unreleased]` but the
+          # PR does not also cut a numbered `## [X.Y.Z]` heading, the Release
+          # workflow's strictly numeric regex silently skips the merge to main.
+          # Require either a release cut in this PR, or a `release-deferred`
+          # label that acknowledges the batching.
+          if echo "$PR_LABELS" | grep -q '"release-deferred"'; then
+            echo "PR is labeled release-deferred: accumulating under Unreleased without cutting a release is intentional."
+            exit 0
+          fi
+
+          # The gate reads sections of the whole file, never a diff: the lines
+          # under `## [Unreleased]` before and after the PR. They must be
+          # empty, which is what cutting a numbered heading leaves, or free of
+          # added lines, which is an earlier deferred batch this PR keeps or
+          # trims.
+          unreleased() {
+            awk '/^##[[:space:]]+\[Unreleased\]/{f=1;next} /^##[[:space:]]+\[/{f=0} f && NF'
+          }
+          BASE_UNRELEASED=$({ git show "${BASE_SHA}:CHANGELOG.md" 2>/dev/null || true; } | unreleased)
+          HEAD_UNRELEASED=$(unreleased < CHANGELOG.md)
+
+          if [ -z "$HEAD_UNRELEASED" ]; then
+            echo "Nothing is left under [Unreleased]: the PR cuts a release or adds no entries."
+            exit 0
+          fi
+          ADDED=$(comm -13 <(printf '%s\n' "$BASE_UNRELEASED" | sort -u) <(printf '%s\n' "$HEAD_UNRELEASED" | sort -u))
+          if [ -z "$ADDED" ]; then
+            echo "This PR adds nothing under [Unreleased]: gate satisfied."
+            exit 0
+          fi
+
+          echo "::error::CHANGELOG.md leaves lines under '## [Unreleased]' that this PR added or changed, and does not move them under a numbered '## [X.Y.Z]' release heading. The Release workflow on main will silently skip this work and no image will be published."
+          echo ""
+          echo "Two ways to fix:"
+          echo "  1. Promote the Unreleased entries by adding '## [X.Y.Z] - YYYY-MM-DD' below the '## [Unreleased]' line in this PR."
+          echo "  2. If you intentionally want to batch this work into a future release, label this PR 'release-deferred'."
+          exit 1

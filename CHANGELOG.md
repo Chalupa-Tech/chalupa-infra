@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (platform phase-114e, reusable Python CI)
+
+- `python-ci-reusable.yml`: the Python repositories' CI, as `go-ci-reusable.yml` is the Go ones'. Jobs `Conventional PR Title`, `Tests` (`test_command`, then the caller's `check_command`, which runs even after a test failure), `Database Tests` (a TimescaleDB `timescaledb_image` and `db_test_command`, given `TIMESCALEDB_URL` and main's migrations as `TIMESCALEDB_MIGRATIONS`; skipped when no image is given), `Lint` and `Enforce Changelog` (with the same `changelog_release_gate`).
+  A caller whose job id is `ci` reports `ci / Tests`, `ci / Lint` and so on: those are the names a ruleset requires.
+- `lint/ruff.toml`: the ruff selection (phase 114c), moved from py-ranking-rig so every Python repository runs one file. The Lint job passes it with `--config`, so a repository's own `ruff.toml` is not read, with `--target-version` from `python_version` and the caller's `ruff_extend_exclude`; Semgrep runs the shared rules after ruff, even when ruff fails.
+- `scripts/ci-tests/python-ci-test.sh`, run by `validate-infra.yml`'s `Python CI Workflow Test` with the pinned ruff and Semgrep: the Tests and Lint jobs fail on a failing test, check, ruff finding or Semgrep `ERROR` rule, read no repository `ruff.toml`, and honour the target version and the excludes.
+
+### Changed (platform phase-114e)
+
+- `scripts/ci-tests/workflow-job.py` evaluates `failure()`, `always()` and `cancelled()` as well as `success()`, and keeps going after a failed step as GitHub does: a step whose `if:` names no status function is skipped, and one with `!cancelled()` runs.
+
 ### Added (platform phase-114d, shared enforcement rules)
 
 - `lint/`: the rules every repository's CI shares (design: chalupa-brain `workstreams/platform/briefs/2026-12-enforcement-mechanisms.md`).

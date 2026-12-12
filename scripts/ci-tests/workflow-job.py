@@ -10,7 +10,10 @@ would have), and so are steps named with --skip.
 Only a subset of the expression language is supported, and anything outside it
 is a harness error: context paths (inputs, secrets, needs, github, steps),
 'single-quoted' strings, true/false/null, ==, !=, &&, ||, !, parentheses and
-success(). The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does. A `}}` inside a
+the status functions success(), failure(), always() and cancelled() (never
+cancelled here). As on GitHub, a step whose `if:` names no status function
+runs only while every step before it succeeded, and one that names one, such
+as `!cancelled()`, runs after a failure too. The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does. A `}}` inside a
 quoted string is not supported. The job's own `if:`, its outputs and
 reusable-workflow outputs are not evaluated; the test checks those statically.
 
@@ -23,7 +26,8 @@ the job runs, from each step's $GITHUB_OUTPUT.
 
 Prints each step's output, writes step outputs to $JOB_OUTPUTS (JSON) when
 set, appends the job summary to $GITHUB_STEP_SUMMARY when set, and exits 1
-when a step fails (the steps after it do not run, as on GitHub). A harness
+when a step fails (the steps after it run only by a status function, as on
+GitHub). A harness
 error (an unknown context, an unsupported expression) exits 2.
 """
 import json
@@ -56,6 +60,8 @@ class CIStr(str):
 def ci(value):
     return CIStr(value) if isinstance(value, str) else value
 
+STATUS_CALL = re.compile(r"\b(?:success|failure|always|cancelled)\(\)")
+
 TOKEN = re.compile(r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
   | (?P<op>==|!=|&&|\|\||!|\(|\))
@@ -67,6 +73,8 @@ TOKEN = re.compile(r"""\s*(?:
 class Ctx:
     def __init__(self, contexts):
         self.contexts = contexts
+        # Whether a step of the job has failed: what the status functions read.
+        self.failed = False
 
     def lookup(self, path):
         root, *rest = path.split(".")
@@ -103,9 +111,11 @@ class Ctx:
             elif m["op"]:
                 out.append({"&&": " and ", "||": " or ", "!": " not "}.get(m["op"], m["op"]))
             elif m["call"]:
-                if m["call"] != "success":
+                status = {"success": not self.failed, "failure": self.failed,
+                          "always": True, "cancelled": False}
+                if m["call"] not in status:
                     harness_error(f"unsupported function {m['call']}()")
-                out.append("True")
+                out.append(str(status[m["call"]]))
             else:
                 out.append(f"ci({self.lookup(m['ref'])!r})")
         return eval("".join(out), {"__builtins__": {}, "CIStr": CIStr, "ci": ci})
@@ -120,10 +130,14 @@ class Ctx:
 
     def condition(self, cond):
         if cond is None:
-            return True
+            return not self.failed
         cond = str(cond).strip()
         m = re.fullmatch(r"\$\{\{(.*)\}\}", cond, re.S)
-        return bool(self.evaluate(m.group(1) if m else cond))
+        expr = m.group(1) if m else cond
+        # GitHub adds `success() &&` to a condition that names no status function.
+        if not STATUS_CALL.search(expr):
+            expr = f"success() && ({expr})"
+        return bool(self.evaluate(expr))
 
 
 def main():
@@ -144,7 +158,6 @@ def main():
     # The env context a step condition reads: the job's env, rendered.
     contexts["env"] = dict(job_env)
     tmp = tempfile.mkdtemp(prefix="workflow-job.")
-    failed = False
     for n, step in enumerate(job["steps"]):
         name = step.get("name") or step.get("id") or f"step {n}"
         if "uses" in step or name in skip:
@@ -174,13 +187,12 @@ def main():
             contexts["steps"][step["id"]] = {"outputs": outputs, "outcome": "success" if rc == 0 else "failure"}
         if rc != 0:
             print(f"--- failed ({rc}): {name}")
-            failed = True
-            break
+            ctx.failed = True
 
     if os.environ.get("JOB_OUTPUTS"):
         with open(os.environ["JOB_OUTPUTS"], "w") as f:
             json.dump(contexts["steps"], f)
-    sys.exit(1 if failed else 0)
+    sys.exit(1 if ctx.failed else 0)
 
 
 if __name__ == "__main__":
