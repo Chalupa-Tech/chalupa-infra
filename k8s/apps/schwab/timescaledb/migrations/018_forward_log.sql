@@ -575,9 +575,14 @@ BEGIN
     SELECT al.symbol FROM all_lines al UNION SELECT b.symbol FROM bench b
   ),
   series AS MATERIALIZED (
+    -- Free rows only: a stored bar from a licensed vendor never feeds a score the message shows (its
+    -- day is then missing, and the score incomplete). Finite closes only.
     SELECT s.symbol, p.trade_date, p.close
       FROM syms s CROSS JOIN LATERAL public.price_series(s.symbol, now(), 'schwab'::text) AS p
-     WHERE p.close > 0 AND p.close < 'Infinity'::numeric   -- finite closes only
+      JOIN public.price_daily d ON d.source = 'schwab' AND d.symbol = s.symbol AND d.trade_date = p.trade_date
+                               AND d.fetch_id = p.fetch_id
+     WHERE p.close > 0 AND p.close < 'Infinity'::numeric
+       AND d.vendor = 'free' AND d.subscription_id IS NULL
   ),
   last_day AS (
     SELECT se.symbol, max(se.trade_date) AS last_date FROM series se GROUP BY se.symbol
