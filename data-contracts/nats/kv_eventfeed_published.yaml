@@ -7,8 +7,8 @@ status: proposed
 domain: market-data
 description:
   purpose: The key-value bucket EVENTFEED_PUBLISHED (JetStream stream KV_EVENTFEED_PUBLISHED) in which go-event-feed keeps the change rule's records, the last content hash the EVENTS stream acknowledged per (source, source_event_id), so a restart does not republish every unchanged item (market-data phase 22).
-  usage: Read whole by go-event-feed at start, before any poller runs, and trusted only when its key clean equals the EVENTS last sequence; written after each acknowledged publish, again when a record still seen is 7 to 10 days old, and clean at a graceful shutdown when every record write succeeded (key the first 32 hex characters of sha256(source|source_event_id), value the content hash; key clean, the EVENTS last sequence).
-  limitations: A cache, not data. A crash, a failed record write, a publish to EVENTS by anything else between shutdown and start, or losing the bucket (or JetStream refusing to declare it, which sets eventfeed_feature_up{feature="publish_cache"} to 0) makes the next start purge it and republish every current item once, as before phase 22, and the store drops the unchanged ones. A key not seen for 30 days expires and is republished once if it reappears. At 128 MiB a write fails and is counted (eventfeed_publish_cache_write_errors_total), never failing a publish. Never restore it from a copy, since its clean marker would vouch for records older than the stream.
+  usage: Read whole by go-event-feed at start, before any poller runs, and trusted only when its key clean equals EVENTS' creation time and last sequence; written after each acknowledged publish, again when a record still seen is 7 to 10 days old, and clean at a graceful shutdown when every record write succeeded and EVENTS moved by exactly the process's own acknowledged publishes (key the first 32 hex characters of sha256(source|source_event_id), value the content hash; key clean, EVENTS' creation time and last sequence).
+  limitations: A cache, not data. A crash, a failed record write, a publish to EVENTS by anything else, a recreated EVENTS, or losing the bucket (or JetStream refusing to declare it, which sets eventfeed_feature_up{feature="publish_cache"} to 0) makes the next start purge it and republish every current item once, as before phase 22, and the store drops the unchanged ones. A key not seen for 30 days expires and is republished once if it reappears. At 128 MiB a write fails and is counted (eventfeed_publish_cache_write_errors_total), never failing a publish. Never restore it from a copy, since its clean marker would vouch for records older than the stream.
 servers:
   - server: nats
     type: custom
@@ -26,7 +26,7 @@ customProperties:
   - property: replaceability
     value: derived # rebuilt by one republish of every current item
   - property: producer
-    value: go-event-feed, Dedup.Publish through KVStore.Put, and Dedup.Close through KVStore.Delete and PutClean (internal/publisher/dedup.go, internal/publisher/cache.go)
+    value: go-event-feed, Dedup.Publish through KVStore.Put, and Dedup.Close through KVStore.PutClean (internal/publisher/dedup.go, internal/publisher/cache.go)
   - property: transport
     value: direct # a key-value bucket on JetStream; no consumer
   - property: readers
