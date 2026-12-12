@@ -84,7 +84,7 @@ db_case() {
 # job_if <job id> <inputs JSON object>: whether the job's own `if:` lets it
 # run (the harness does not evaluate it), printed as true or false.
 job_if() {
-  python3 -I - "$RUNNER" "$WF" "$1" "$2" <<'PY'
+  python3 -I -B - "$RUNNER" "$WF" "$1" "$2" <<'PY'
 import importlib.util, json, sys
 import yaml
 spec = importlib.util.spec_from_file_location("workflow_job", sys.argv[1])
