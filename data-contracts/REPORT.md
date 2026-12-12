@@ -12,7 +12,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 
 | Dataset | Store | Replaceability (claimed) | Rows | Rows/day | Size | Bytes/day | Retention (claimed) | Limit used | Days to limit | Readers (claimed) | Loss signal (claimed) |
 |---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
-| [EVENTS](#nats-nats-nats-events) | nats | buffer | 167,862 | 18,663 | 133 MiB | ~15 MiB | 7 d | 26% | - | 1 | alerted |
+| [EVENTS](#nats-nats-nats-events) | nats | buffer | 167,862 | 18,663 | 133 MiB | ~15 MiB | 7 d | 26% | - | 2 | alerted |
 | [FINRA](#nats-nats-nats-finra) | nats | buffer | 10 | 14,237 | 4.8 KiB | ~6.7 MiB | unlimited | 0% | ~38 | 1 | not alerted |
 | [KV_EVENTFEED_PUBLISHED](#nats-nats-nats-kv-eventfeed-published) | nats | derived | not read | not read | not read | not read | 30d | - | - | 1 | alerted |
 | [KV_FINRA_STATE](#nats-nats-nats-kv-finra-state) | nats | derived | 215 | 2 | 31 KiB | ~297 B | unlimited | - | - | 1 | **none** |
@@ -396,7 +396,7 @@ None.
 <a id="nats-nats-nats-events"></a>`nats.nats.nats.events` · `data-contracts/nats/events.yaml` · active
 
 News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
-One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
+One durable consumer, market-store-events, writes the events table. go-event-feed reads the messages after its EVENTFEED_PUBLISHED mark at start (no durable consumer). Nothing else reads the stream.
 Limitations: The byte cap is 512 MiB from go-event-feed v0.6.0 (deployed 2026-12-11 16:29 UTC, market-data phase 35; go-platform v0.6.0 EventsMaxBytes); under the earlier 128 MiB cap the stream held about 5 of its 7 days at about 25 MB a day. At that rate 512 MiB is about 20 days, so the 7-day age limit binds first, but news_wide (v0.6.0) adds headline volume, measured in market-data phase 35's live check; a store outage longer than 7 days, or longer than what the cap holds if that is less, loses events. Never deploy a go-event-feed earlier than v0.6.0, which would declare the stream back to 128 MiB and evict everything above it. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -407,11 +407,11 @@ Limitations: The byte cap is 512 MiB from go-event-feed v0.6.0 (deployed 2026-12
 | Replaceability | buffer |
 | Producer | go-event-feed, publisher.Dedup.Publish (internal/publisher/publisher.go:73); it also declares the stream with CreateOrUpdateStream (publisher.go:129) |
 | Transport | stream EVENTS, subjects events.>, durable market-store-events (filter events.>, DeliverAll, MaxAckPending 1; go-market-store internal/consumer/events.go:78); message ID dedup window 2 minutes (go-platform streams/streams.go EventsDuplicates) |
-| Readers | go-market-store events consumer, market-store-events (go-market-store internal/consumer/events.go) |
+| Readers | go-market-store events consumer, market-store-events (go-market-store internal/consumer/events.go); go-event-feed at start, the messages after the EVENTFEED_PUBLISHED mark, with an ordered consumer and no durable (internal/publisher/publisher.go ReadEvents; market-data phase 22) |
 | Clock | event: envelope event_time (when it happens) and published_at (the source's time), both optional, receipt: received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:268), not JetStream's |
 | Policy | retention: (declared: max_age 168h, max_bytes 536870912 in go-platform v0.6.0, the version go-event-feed v0.6.0 builds with; limits retention, discard old (go-platform streams/streams.go, EventsConfig), live: 168h, 536870912 bytes, discard old, R3 (jsz 2026-12-11 16:30 UTC: 137734181 bytes, first message 2026-12-07 17:33 UTC)), compression: none |
 | Aging | tier: hot, until: 7d or 512 MiB, whichever comes first; tier: deleted, after: 7d or 512 MiB |
-| Quality | completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: Nats-Msg-Id dedup over 2 minutes, the id naming the transition (previous and new content hash; internal/event/event.go MsgID); a change filter kept across restarts in the bucket EVENTFEED_PUBLISHED (market-data phase 22), which without the bucket a restart empties, validity: none on the stream; the consumer rejects bad messages by reason |
+| Quality | completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: Nats-Msg-Id dedup over 2 minutes, the id naming one occurrence (the predecessor's EVENTS sequence and the content hash; internal/event/event.go MsgID); a change filter kept across restarts in the bucket EVENTFEED_PUBLISHED and EVENTS after its mark (market-data phase 22), which without the bucket a restart empties, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
 | Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (dashboard nats-jetstream); eventfeed_publish_errors_total (go-event-feed internal/metrics/metrics.go), alert: NatsStreamAtByteCap: with discard old, a stream held at its cap is the condition under which the cap evicts before the consumer reads (over 95% for 30 minutes). It cannot also test that the first message is younger than max_age, as market-data phase 23 asked: the exporter publishes nats_stream_first_seq but no first-message time, and the sequence advances under age expiry as under the cap. A burst evicted in under 30 minutes is not seen; none on eventfeed_publish_errors_total |
 | Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml) |
@@ -506,8 +506,8 @@ Limitations: Declared by go-event-feed (internal/finra/message.go) from go-platf
 <a id="nats-nats-nats-kv-eventfeed-published"></a>`nats.nats.nats.kv_eventfeed_published` · `data-contracts/nats/kv_eventfeed_published.yaml` · proposed
 
 The key-value bucket EVENTFEED_PUBLISHED (JetStream stream KV_EVENTFEED_PUBLISHED) in which go-event-feed keeps the change rule's records, the last content hash the EVENTS stream acknowledged per (source, source_event_id), so a restart does not republish every unchanged item (market-data phase 22).
-Read whole by go-event-feed at start, before any poller runs, and written after each acknowledged publish and again when a record still seen is 7 to 10 days old (key the first 32 hex characters of sha256(source\|source_event_id), value the content hash).
-Limitations: A cache, not data; losing it (or JetStream refusing to declare it, which sets eventfeed_feature_up{feature="publish_cache"} to 0) makes the next restart republish every current item once, as before phase 22, and the store drops the unchanged ones. A key not seen for 30 days expires and is republished once if it reappears. At 128 MiB a write fails and is counted (eventfeed_publish_cache_write_errors_total), never failing a publish.
+Read whole by go-event-feed at start, then EVENTS after the bucket's mark, before any poller runs; written after each acknowledged publish and again when a record still seen is 7 to 10 days old (key the first 32 hex characters of sha256(source\|source_event_id), value "<content hash> <EVENTS sequence>"; key mark, the sequence up to which every message's record is written).
+Limitations: A cache, not data; losing it (or JetStream refusing to declare it, which sets eventfeed_feature_up{feature="publish_cache"} to 0, or a mark EVENTS no longer reaches back to, which purges it) makes the next restart republish every current item once, as before phase 22, and the store drops the unchanged ones. Restoring it from an old copy is safe only with its mark, since records newer than the mark come from EVENTS. A key not seen for 30 days expires and is republished once if it reappears. At 128 MiB a write fails and is counted (eventfeed_publish_cache_write_errors_total), never failing a publish.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -515,9 +515,9 @@ Limitations: A cache, not data; losing it (or JetStream refusing to declare it, 
 |---|---|
 | Objects | <cache key> (`*`) |
 | Replaceability | derived |
-| Producer | go-event-feed, Dedup.Publish through KVStore.Put (internal/publisher/publisher.go, internal/publisher/cache.go) |
+| Producer | go-event-feed, Dedup.Publish through KVStore.Put and PutMark (internal/publisher/dedup.go, internal/publisher/cache.go) |
 | Transport | direct |
-| Readers | go-event-feed, Dedup.Seed through KVStore.Load at start (internal/publisher/cache.go) |
+| Readers | go-event-feed, Dedup.Seed through KVStore.Load at start (internal/publisher/dedup.go, internal/publisher/cache.go) |
 | Clock | event: none, receipt: the record's write time (the KV entry's created time) |
 | Policy | retention: (declared: history 1, TTL 30 days, max 128 MiB, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/cache.go CacheConfig), live: not yet deployed), compression: none |
 | Aging | tier: hot, until: 30d after the last write; tier: deleted, after: 30d after the last write |
