@@ -1,0 +1,61 @@
+# Every container image of every workload the app charts render names a tag
+# that is not `latest`, or a digest (C3): a moving tag makes what runs differ
+# from git. Run in CI by shared-rules.yml; tests in lint/kyverno/tests.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-latest-tag
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [rollouts]
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusters]
+  variables:
+    # A CloudNativePG Cluster runs one postgres container per instance from
+    # spec.imageName and spec.resources; it is checked as that container.
+    - name: pod
+      expression: >-
+        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec :
+        object.kind == 'Pod' ? object.spec :
+        object.kind == 'Cluster' ? dyn({'containers': [dyn({'name': dyn('postgres'),
+          'image': dyn(object.spec.?imageName.orValue('')), 'resources': dyn(object.spec.?resources.orValue({}))})]}) :
+        object.spec.template.spec
+    - name: containers
+      expression: >-
+        variables.pod.containers + (has(variables.pod.initContainers) && type(variables.pod.initContainers) == list ? variables.pod.initContainers : [])
+    # An image is pinned when it has a digest, or a tag other than latest. The
+    # tag is after the last ':' of the part after the last '/', so a
+    # registry port (host:5000/name) is not taken for one. A Cluster without
+    # imageName runs the image its operator version pins; any other container
+    # without an image is refused.
+    - name: unpinned
+      expression: >-
+        variables.containers.filter(c, !(object.kind == 'Cluster' && c.image == '') &&
+          (!has(c.image) || type(c.image) != string || c.image == '' ||
+           (!c.image.matches('@sha256:[a-f0-9]{64}$') &&
+            (!c.image.substring(c.image.lastIndexOf('/') + 1).contains(':') ||
+             c.image.endsWith(':') || c.image.endsWith(':latest')))))
+  validations:
+    - expression: variables.unpinned.size() == 0
+      messageExpression: >-
+        object.kind + ' ' + object.metadata.name + ': an image needs a tag other than latest, or a digest: ' +
+        variables.unpinned.map(c, c.name + '=' + (has(c.image) && type(c.image) == string ? c.image : '')).join(', ')

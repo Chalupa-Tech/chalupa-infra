@@ -1,0 +1,108 @@
+# `kyverno test lint/kyverno/tests`: what each policy in lint/kyverno/policies
+# says of the workloads in resources.yaml.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: shared-policies
+policies:
+  - ../policies/require-requests-limits.yaml
+  - ../policies/disallow-latest-tag.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [good]
+    result: pass
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [no-memory-limit, init-without-requests]
+    result: fail
+  - policy: require-requests-limits
+    kind: Rollout
+    resources: [rollout-latest]
+    result: pass
+  - policy: require-requests-limits
+    kind: Rollout
+    resources: [rollout-no-cpu-request]
+    result: fail
+  - policy: require-requests-limits
+    kind: CronJob
+    resources: [cron-good, cron-untagged]
+    result: pass
+  - policy: require-requests-limits
+    kind: DaemonSet
+    resources: [daemon-no-resources]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Deployment
+    resources: [good, no-memory-limit, init-without-requests]
+    result: pass
+  - policy: disallow-latest-tag
+    kind: Rollout
+    resources: [rollout-latest]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Rollout
+    resources: [rollout-no-cpu-request]
+    result: pass
+  - policy: disallow-latest-tag
+    kind: CronJob
+    resources: [cron-untagged]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: CronJob
+    resources: [cron-good]
+    result: pass
+  - policy: disallow-latest-tag
+    kind: DaemonSet
+    resources: [daemon-no-resources]
+    result: pass
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [zero-memory-limit]
+    result: fail
+  - policy: require-requests-limits
+    kind: Pod
+    resources: [pod-latest-no-limit]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Pod
+    resources: [pod-latest-no-limit]
+    result: fail
+  - policy: require-requests-limits
+    kind: Cluster
+    resources: [cluster-good, cluster-operator-image]
+    result: pass
+  - policy: require-requests-limits
+    kind: Cluster
+    resources: [cluster-latest-no-limit]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Cluster
+    resources: [cluster-good, cluster-operator-image]
+    result: pass
+  - policy: disallow-latest-tag
+    kind: Cluster
+    resources: [cluster-latest-no-limit]
+    result: fail
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [malformed-sidecar]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Deployment
+    resources: [malformed-sidecar, empty-image]
+    result: fail
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [empty-image]
+    result: pass
+  - policy: disallow-latest-tag
+    kind: Deployment
+    resources: [empty-tag-short-digest]
+    result: fail
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [empty-tag-short-digest]
+    result: pass

@@ -1,0 +1,221 @@
+# Workloads for kyverno-test.yaml: each kind the charts render, and one fault
+# per resource.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: good
+spec:
+  selector: {matchLabels: {app: good}}
+  template:
+    metadata: {labels: {app: good}}
+    spec:
+      initContainers:
+        - name: init
+          image: gitea.tailbecff0.ts.net/chalupa-tech/init:1.0.0
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 16Mi}}
+      containers:
+        - name: app
+          image: registry.example:5000/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: no-memory-limit
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+          resources: {requests: {cpu: 10m, memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: init-without-requests
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      initContainers:
+        - name: init
+          image: example/init:1.0.0
+      containers:
+        - name: app
+          image: example/app:1.2.3
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: rollout-latest
+spec:
+  selector: {matchLabels: {app: r}}
+  template:
+    metadata: {labels: {app: r}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:latest
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: rollout-no-cpu-request
+spec:
+  selector: {matchLabels: {app: r}}
+  template:
+    metadata: {labels: {app: r}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:2.0.0
+          resources: {requests: {memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cron-untagged
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: registry.example:5000/job
+              resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cron-good
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: registry.example:5000/job:0.4.1
+              resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: daemon-no-resources
+spec:
+  selector: {matchLabels: {app: d}}
+  template:
+    metadata: {labels: {app: d}}
+    spec:
+      containers:
+        - name: agent
+          image: example/agent:3.1.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zero-memory-limit
+spec:
+  selector: {matchLabels: {app: zero}}
+  template:
+    metadata: {labels: {app: zero}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: "0"}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-latest-no-limit
+spec:
+  containers:
+    - name: app
+      image: example/app:latest
+      resources: {requests: {cpu: 10m, memory: 64Mi}}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-good
+spec:
+  instances: 1
+  imageName: ghcr.io/example/timescaledb:17-2.19.3
+  resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {memory: 2Gi}}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-latest-no-limit
+spec:
+  instances: 1
+  imageName: ghcr.io/example/timescaledb:latest
+  resources: {requests: {cpu: 250m, memory: 1Gi}}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cluster-operator-image
+spec:
+  instances: 1
+  resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {memory: 2Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: malformed-sidecar
+spec:
+  selector: {matchLabels: {app: malformed}}
+  template:
+    metadata: {labels: {app: malformed}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+        - name: sidecar
+          resources: {requests: {cpu: 10m, memory: 128MB}, limits: {memory: 128MB}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-image
+spec:
+  selector: {matchLabels: {app: empty}}
+  template:
+    metadata: {labels: {app: empty}}
+    spec:
+      containers:
+        - name: app
+          image: ""
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-tag-short-digest
+spec:
+  selector: {matchLabels: {app: et}}
+  template:
+    metadata: {labels: {app: et}}
+    spec:
+      initContainers: null
+      containers:
+        - name: blank-tag
+          image: "registry.example/app:"
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+        - name: short-digest
+          image: "registry.example/app@sha256:"
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}

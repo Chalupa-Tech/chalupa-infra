@@ -231,6 +231,60 @@ jobs:
           # repeats of one message and hides the rest until they are fixed.
           args: --max-same-issues=0
 
+      # The shared rules (chalupa-infra lint/, design in chalupa-brain
+      # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md) run
+      # after the repo's own lint, as their own steps, and even when it
+      # fails, so each failure is reported on its own.
+      # They come from the commit this workflow runs at, never a branch: a
+      # rule and the workflow that runs it change together. They are moved
+      # out of the workspace, where Semgrep would scan the rules' own test
+      # cases.
+      - name: Check out the shared rules
+        id: shared-rules
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-rules
+          sparse-checkout: lint
+          persist-credentials: false
+
+      - name: Move the shared rules out of the workspace
+        if: ${{ !cancelled() && steps.shared-rules.outcome == 'success' }}
+        env:
+          WORKFLOW_REPO: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          echo "Shared rules from $WORKFLOW_REPO at $WORKFLOW_SHA"
+          mv .shared-rules/lint "$RUNNER_TEMP/shared-rules"
+          rm -rf .shared-rules
+
+      - name: golangci-lint (shared rules)
+        if: ${{ !cancelled() && steps.shared-rules.outcome == 'success' }}
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ inputs.golangci_lint_version }}
+          args: --config=${{ runner.temp }}/shared-rules/golangci-rules.yml
+          # The step above already saved this job's cache.
+          skip-save-cache: true
+
+      # ERROR rules fail the job; WARNING rules are reports, printed only.
+      # A finding is silenced on its line with `nosemgrep: <rule id> - <reason>`.
+      - name: Semgrep (shared rules)
+        if: ${{ !cancelled() && steps.shared-rules.outcome == 'success' }}
+        env:
+          SEMGREP_VERSION: '1.189.0'
+          RULES: ${{ runner.temp }}/shared-rules/semgrep/rules.yml
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --disable-pip-version-check "semgrep==$SEMGREP_VERSION"
+          sg() { "$RUNNER_TEMP/semgrep/bin/semgrep" scan --metrics=off --disable-version-check --config "$RULES" "$@" .; }
+          echo "::group::Reports (WARNING rules, not failing)"
+          sg --severity WARNING --strict
+          echo "::endgroup::"
+          sg --severity ERROR --error --strict
+
   check-changelog:
     name: Enforce Changelog
     runs-on: ubuntu-latest

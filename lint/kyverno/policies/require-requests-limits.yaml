@@ -1,0 +1,65 @@
+# Every container of every workload the app charts render sets CPU and memory
+# requests and a memory limit (C4). Run in CI by shared-rules.yml over
+# `helm template` of each chart under k8s/apps; tests in lint/kyverno/tests.
+# Kyverno's library policy matches Pods only, and none of its policies match
+# Argo Rollouts or CloudNativePG Clusters, so this one names every kind we render.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-requests-limits
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [rollouts]
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusters]
+  variables:
+    # A CloudNativePG Cluster runs one postgres container per instance from
+    # spec.imageName and spec.resources; it is checked as that container.
+    - name: pod
+      expression: >-
+        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec :
+        object.kind == 'Pod' ? object.spec :
+        object.kind == 'Cluster' ? dyn({'containers': [dyn({'name': dyn('postgres'),
+          'image': dyn(object.spec.?imageName.orValue('')), 'resources': dyn(object.spec.?resources.orValue({}))})]}) :
+        object.spec.template.spec
+    - name: containers
+      expression: >-
+        variables.pod.containers + (has(variables.pod.initContainers) && type(variables.pod.initContainers) == list ? variables.pod.initContainers : [])
+    # One predicate decides and names: a container without a positive CPU
+    # request, memory request and memory limit. A zero memory limit is no cap.
+    # Every field is checked before it is read, so one malformed value names
+    # its container instead of stopping the check.
+    - name: unset
+      expression: >-
+        variables.containers.filter(c, !(
+          has(c.resources) && has(c.resources.requests) && has(c.resources.limits) &&
+          'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+          'memory' in c.resources.limits &&
+          isQuantity(string(c.resources.requests.cpu)) && quantity(string(c.resources.requests.cpu)).isGreaterThan(quantity('0')) &&
+          isQuantity(string(c.resources.requests.memory)) && quantity(string(c.resources.requests.memory)).isGreaterThan(quantity('0')) &&
+          isQuantity(string(c.resources.limits.memory)) && quantity(string(c.resources.limits.memory)).isGreaterThan(quantity('0'))))
+  validations:
+    - expression: variables.unset.size() == 0
+      messageExpression: >-
+        object.kind + ' ' + object.metadata.name +
+        ': every container needs positive CPU and memory requests and a positive memory limit; missing on ' +
+        variables.unset.map(c, c.name).join(', ')
