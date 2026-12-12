@@ -160,3 +160,27 @@ tests:
               pod: paper-1
               book_id: sma-5x20
               severity: critical
+
+  # paper_held_fills: a hold that clears within 5m stays quiet; one held
+  # from 10m fires at 15m (for: 5m), not at 14m, and clears when it lands.
+  - name: a held fill fires after 5m and a blip does not
+    interval: 1m
+    input_series:
+      - series: 'paper_held_fills{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '0x9 1x10 0x20'
+      - series: 'paper_held_fills{namespace="schwab", pod="paper-1", book_id="limit-example"}'
+        values: '0x9 1x3 0x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: PaperTraderFillsHeld
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: PaperTraderFillsHeld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: schwab
+              book_id: alt-30s
+      - eval_time: 21m
+        alertname: PaperTraderFillsHeld
+        exp_alerts: []

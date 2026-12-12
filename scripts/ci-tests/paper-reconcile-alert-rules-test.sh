@@ -29,7 +29,7 @@ rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 groups = [g for g in rule["spec"]["groups"] if g["name"] == "paper-trader-reconcile"]
 assert len(groups) == 1, "paper-trader-reconcile group missing"
 names = [r["alert"] for r in groups[0]["rules"]]
-assert names == ["PaperTraderReconcileDivergence", "PaperTraderReconcileStale"], names
+assert names == ["PaperTraderReconcileDivergence", "PaperTraderReconcileStale", "PaperTraderFillsHeld"], names
 for r in groups[0]["rules"]:
     assert r.pop("annotations")["summary"], r["alert"]
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)

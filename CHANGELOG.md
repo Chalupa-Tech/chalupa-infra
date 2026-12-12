@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PaperTraderReconcileDivergence` (critical, no `for`) fires for 5m after any divergent sweep, per book and kind, from v0.21.0's `paper_reconcile_last_divergence_timestamp_seconds`, now that the read races behind transient divergences are removed.
   It reads that gauge rather than `increase()` of the divergence counter, which misses a divergence the series already holds when first scraped; the gauge does not exist before v0.21.0, so the rule is inert against older images.
   `PaperTraderReconcileStale` (critical, `for: 2m`) fires when a book's `paper_reconcile_last_run_timestamp_seconds` is more than 5m old; from v0.21.0 that gauge advances only on a completed comparison and starts at the reconciler's start time, so failing reads and a first sweep that never completes page too.
-- `scripts/ci-tests/paper-reconcile-alert-rules-test.sh` runs promtool unit tests for both rules, as a step of the `NATS Alert Rules Test` job (its name is a required check).
+  `PaperTraderFillsHeld` (warning, `for: 5m`) fires when a book's `paper_held_fills` (v0.21.0) stays above zero: a held fill pauses the book's trading until its retry lands, so 5m held means the book is stopped.
+- `scripts/ci-tests/paper-reconcile-alert-rules-test.sh` runs promtool unit tests for the three rules, as a step of the `NATS Alert Rules Test` job (its name is a required check).
   The tests cover a divergence already present at the first scrape, firing at the first evaluation, clearing after 5m, and one book whose first sweep never completes beside a healthy one.
   Merge this after go-paper-trader v0.21.0 is deployed.
 - go-paper-trader: every book's `risk:` block sets `duplicateWindow: 10s` and `priceCollarBps: 500` (v0.21.0's duplicate-order gate and price collar), and the configmap template renders both keys.

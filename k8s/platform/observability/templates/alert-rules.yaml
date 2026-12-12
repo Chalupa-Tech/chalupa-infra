@@ -620,7 +620,7 @@ spec:
     # (go-paper-trader v0.21.0, paper-trading-realism phase-20). The read
     # races behind its old transient divergences are gone, so any
     # divergence is real and pages.
-    # These two rules replace the warning-level PaperTraderReconcilerStalled.
+    # The first two rules replace the warning-level PaperTraderReconcilerStalled.
     - name: paper-trader-reconcile
       rules:
         # Reads the age of the last divergent sweep per book and kind, not
@@ -652,6 +652,20 @@ spec:
           annotations:
             summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} reconciler has not completed a sweep for 5m"
             description: "The last completed reconciler comparison for book {{ "{{" }} $labels.book_id {{ "}}" }} was more than 5 minutes ago: the reconcile goroutine is stalled or its reads keep failing, so divergences would go unseen. Look for \"reconciliation read error\" in the go-paper-trader logs and at panel \"Divergence rate by kind\" on https://grafana.chalupatech.com/d/paper-trading."
+
+        # A held fill is persisted, or appended with an unknown outcome,
+        # and not yet applied; the adapter retries it and the book places
+        # and fills nothing until it lands (v0.21.0). A database blip
+        # clears in seconds; 5m held means the book is stopped. The gauge
+        # exists only in v0.21.0+.
+        - alert: PaperTraderFillsHeld
+          expr: max by (namespace, book_id) (paper_held_fills) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} has held a fill for 5m and is not trading"
+            description: "Book {{ "{{" }} $labels.book_id {{ "}}" }} holds {{ "{{" }} $value {{ "}}" }} fill(s) it persisted or tried to persist but has not applied, so it refuses new orders (sim.ErrFillHeld) and writes no snapshot until its retry lands them. Look for \"held\" and \"append failed\" in the go-paper-trader logs: the paper_fills or paper_order_events write is failing."
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info
