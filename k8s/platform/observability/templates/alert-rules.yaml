@@ -694,12 +694,23 @@ spec:
         # Limit: recency is when the series first appeared, the only signal
         # Longhorn exports; after a loss of the metrics store every backup looks
         # new for 28h.
+        # Which volume a claim is uses kube-state-metrics' current binding
+        # (kube_persistentvolumeclaim_info volumename, the Longhorn volume
+        # name), not Longhorn's own pvc labels: a released volume keeps its old
+        # claim's labels, so after a claim is recreated its old volume's
+        # backups would otherwise stand in for the new one. The binding is held
+        # for 6h (last_over_time) so a claim that is already overdue keeps
+        # firing through a kube-state-metrics gap, longer than
+        # LonghornBackupUnwatched takes to fire (2h). Longhorn's metrics gone
+        # makes every claim look unbacked, so this fires for all of them.
         - alert: LonghornBackupMissing
           expr: |
             max by (volume, pvc, pvc_namespace) (
-              longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc=~"vmsingle-vmstack|observability-grafana|server-volume-victoria-logs-victoria-logs-single-server-0|server-volume-victoria-traces-vt-single-server-0"}
-              or
-              longhorn_volume_capacity_bytes{pvc_namespace="nats", pvc=~"nats-js-nats-[0-2]"}
+              label_replace(label_replace(label_replace(
+                last_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim=~"vmsingle-vmstack|observability-grafana|server-volume-victoria-logs-victoria-logs-single-server-0|server-volume-victoria-traces-vt-single-server-0"}[6h])
+                or
+                last_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim=~"nats-js-nats-[0-2]"}[6h]),
+              "volume", "$1", "volumename", "(.+)"), "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")
             )
             unless on (volume)
             count by (volume) (
@@ -713,27 +724,28 @@ spec:
             summary: "No new Longhorn backup of {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} in 30h"
             description: "Volume {{ "{{" }} $labels.volume {{ "}}" }} has no backup completed in the last 30 hours. Check its recurring-job labels and the backup target: docs/runbooks/longhorn-backups.md in chalupa-infra."
 
-        # LonghornBackupMissing reads its list of volumes from
-        # longhorn_volume_capacity_bytes, so a claim with no capacity series
-        # (metrics not scraped, claim renamed) drops out and it stays quiet.
-        # This fires instead. Its own rule, not an `or` in the one above, so
-        # that rule's tests can feed one volume at a time. Same seven claims:
-        # longhorn-backup-alert-test.sh fails if the two lists differ.
+        # LonghornBackupMissing learns each claim's volume from
+        # kube_persistentvolumeclaim_info; a claim with no series there (claim
+        # deleted or renamed, kube-state-metrics down) drops out of it after
+        # 6h. This fires first, 2h after the series stops. Its own rule, not an
+        # `or` in the one above, so that rule's tests can feed one claim at a
+        # time. Same seven claims: longhorn-backup-alert-test.sh fails if the
+        # two lists differ.
         - alert: LonghornBackupUnwatched
           expr: |
-            absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc="vmsingle-vmstack"}[1h])
-            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc="observability-grafana"}[1h])
-            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc="server-volume-victoria-logs-victoria-logs-single-server-0"}[1h])
-            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc="server-volume-victoria-traces-vt-single-server-0"}[1h])
-            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="nats", pvc="nats-js-nats-0"}[1h])
-            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="nats", pvc="nats-js-nats-1"}[1h])
-            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="nats", pvc="nats-js-nats-2"}[1h])
+            absent_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim="vmsingle-vmstack"}[1h])
+            or absent_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim="observability-grafana"}[1h])
+            or absent_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim="server-volume-victoria-logs-victoria-logs-single-server-0"}[1h])
+            or absent_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim="server-volume-victoria-traces-vt-single-server-0"}[1h])
+            or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-0"}[1h])
+            or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-1"}[1h])
+            or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-2"}[1h])
           for: 1h
           labels:
             severity: warning
           annotations:
-            summary: "Backups of {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} are not being watched"
-            description: "longhorn_volume_capacity_bytes has had no series for this claim for 2h, so LonghornBackupMissing cannot see whether it is backed up. Check that Longhorn's metrics are scraped and that the claim still exists under this name; if it was renamed, update both rules: docs/runbooks/longhorn-backups.md in chalupa-infra."
+            summary: "Backups of {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.persistentvolumeclaim {{ "}}" }} are not being watched"
+            description: "kube_persistentvolumeclaim_info has had no series for this claim for 2h, so LonghornBackupMissing cannot tell which volume to check; it drops the claim 6h after the series stops. Check that the claim exists under this name and that kube-state-metrics is scraped; if the claim was renamed, update both rules: docs/runbooks/longhorn-backups.md in chalupa-infra."
 
         # Line rate per node from Vector's log_to_metric counter. Baseline on
         # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On

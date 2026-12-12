@@ -41,10 +41,10 @@ def expand(alt):
         return [alt]
     return [m[1] + str(i) + m[4] for i in range(int(m[2]), int(m[3]) + 1)]
 missing = set()
-for ns, regex in re.findall(r'pvc_namespace="([^"]+)", pvc=~"([^"]+)"', by["LonghornBackupMissing"]):
+for ns, regex in re.findall(r'namespace="([^"]+)", persistentvolumeclaim=~"([^"]+)"', by["LonghornBackupMissing"]):
     for alt in regex.split("|"):
         missing |= {(ns, c) for c in expand(alt)}
-unwatched = set(re.findall(r'absent_over_time\(longhorn_volume_capacity_bytes\{pvc_namespace="([^"]+)", pvc="([^"]+)"\}', by["LonghornBackupUnwatched"]))
+unwatched = set(re.findall(r'absent_over_time\(kube_persistentvolumeclaim_info\{namespace="([^"]+)", persistentvolumeclaim="([^"]+)"\}', by["LonghornBackupUnwatched"]))
 assert len(missing) == 7, sorted(missing)
 assert missing == unwatched, ("claims differ", sorted(missing ^ unwatched))
 yaml.safe_dump({"groups": [{"name": "longhorn-backup", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
