@@ -201,3 +201,21 @@ spec:
         - name: app
           image: ""
           resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-tag-short-digest
+spec:
+  selector: {matchLabels: {app: et}}
+  template:
+    metadata: {labels: {app: et}}
+    spec:
+      initContainers: null
+      containers:
+        - name: blank-tag
+          image: "registry.example/app:"
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+        - name: short-digest
+          image: "registry.example/app@sha256:"
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}

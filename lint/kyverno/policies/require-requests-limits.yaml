@@ -43,7 +43,7 @@ spec:
         object.spec.template.spec
     - name: containers
       expression: >-
-        variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
+        variables.pod.containers + (has(variables.pod.initContainers) && type(variables.pod.initContainers) == list ? variables.pod.initContainers : [])
     # One predicate decides and names: a container without a positive CPU
     # request, memory request and memory limit. A zero memory limit is no cap.
     # Every field is checked before it is read, so one malformed value names

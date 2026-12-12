@@ -61,7 +61,7 @@ jobs:
           # semgrep --test passes a rule that has no case: every rule needs one.
           missing=0
           for id in $(sed -n 's/^  - id: //p' lint/semgrep/rules.yml); do
-            if ! grep -qE "(ruleid|ok): .*\b$id\b" lint/semgrep/rules.go lint/semgrep/rules.py; then
+            if ! grep -qE "(//|#) (ruleid|ok): $id\$" lint/semgrep/rules.go lint/semgrep/rules.py; then
               echo "::error file=lint/semgrep/rules.yml::rule $id has no test case"; missing=1
             fi
           done
@@ -83,6 +83,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # The merge commit and its first parent, the base it was made on.
+          fetch-depth: 2
 
       - name: Install squawk
         run: |
@@ -103,10 +105,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
-          edited=$(git diff --name-only --diff-filter=DM FETCH_HEAD -- k8s/apps/schwab/timescaledb/migrations/)
+          # Against the base this merge commit was made on (its first parent),
+          # with renames shown as a removal: any status but Added fails.
+          edited=$(git diff --no-renames --name-only --diff-filter=a HEAD^1 HEAD -- k8s/apps/schwab/timescaledb/migrations/)
           if [ -n "$edited" ]; then
-            for f in $edited; do echo "::error file=$f::a migration on $BASE_REF was edited or removed; add a new numbered file instead"; done
+            for f in $edited; do echo "::error file=$f::a migration on $BASE_REF was edited, renamed or removed; add a new numbered file instead"; done
             exit 1
           fi
       - name: squawk
@@ -150,4 +153,7 @@ jobs:
 
       # Exits 1 when a workload fails a policy.
       - name: Apply the policies
-        run: kyverno apply lint/kyverno/policies/ --resource "$RUNNER_TEMP/rendered/"
+        run: |
+          kyverno apply lint/kyverno/policies/ --resource "$RUNNER_TEMP/rendered/" | tee "$RUNNER_TEMP/apply.txt"
+          # A run that matched no workload passes every policy: require results.
+          grep -qE 'pass: [1-9]' "$RUNNER_TEMP/apply.txt" || { echo "::error::the policies evaluated no workload"; exit 1; }

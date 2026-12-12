@@ -98,3 +98,11 @@ results:
     kind: Deployment
     resources: [empty-image]
     result: pass
+  - policy: disallow-latest-tag
+    kind: Deployment
+    resources: [empty-tag-short-digest]
+    result: fail
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [empty-tag-short-digest]
+    result: pass
