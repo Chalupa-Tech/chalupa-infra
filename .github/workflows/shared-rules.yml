@@ -56,7 +56,16 @@ jobs:
 
       # Every rule's `ruleid:` lines are reported and its `ok:` lines are not.
       - name: Semgrep rule tests
-        run: semgrep --test --strict --metrics=off --disable-version-check lint/semgrep/
+        run: |
+          semgrep --test --strict --metrics=off --disable-version-check lint/semgrep/
+          # semgrep --test passes a rule that has no case: every rule needs one.
+          missing=0
+          for id in $(sed -n 's/^  - id: //p' lint/semgrep/rules.yml); do
+            if ! grep -qE "(ruleid|ok): .*\b$id\b" lint/semgrep/rules.go lint/semgrep/rules.py; then
+              echo "::error file=lint/semgrep/rules.yml::rule $id has no test case"; missing=1
+            fi
+          done
+          exit $missing
 
       - name: golangci-lint config
         uses: golangci/golangci-lint-action@v9
@@ -135,6 +144,9 @@ jobs:
             fi
           done
           ls "$RUNNER_TEMP/rendered"
+          # An empty render would pass every policy.
+          n=$(find "$RUNNER_TEMP/rendered" -name '*.yaml' -size +0 | wc -l)
+          if [ "$n" -lt 1 ]; then echo "::error::no app chart rendered"; exit 1; fi
 
       # Exits 1 when a workload fails a policy.
       - name: Apply the policies
