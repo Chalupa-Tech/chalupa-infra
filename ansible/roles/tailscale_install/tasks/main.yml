@@ -68,6 +68,10 @@
 # backend is Running; until then an absent Tags key proves nothing. A node
 # that never gets there fails this task (tags unverifiable), which is a
 # different failure from the assert below (tags read and missing).
+# Known limit: Running means the node has a network map, not that the map is
+# current, so a tag removed while the node's control connection is down can
+# still read as present. This catches tags that were never applied; ACLs are
+# enforced by the control plane either way.
 - name: Read Tailscale tags once the node is connected
   ansible.builtin.command: tailscale status --json
   register: tailscale_install_tag_status
