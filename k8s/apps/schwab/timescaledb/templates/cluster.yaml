@@ -22,6 +22,11 @@ spec:
   postgresql:
     shared_preload_libraries:
       - timescaledb
+    parameters:
+      # Compresses full-page images in WAL: 63% of an ordinary hour's WAL and 28%
+      # of a bulk-load hour's (pg_waldump --stats, market-data phase 26).
+      # Superuser context, so CloudNativePG applies it on reload, not restart.
+      wal_compression: lz4
 
   bootstrap:
     initdb:
