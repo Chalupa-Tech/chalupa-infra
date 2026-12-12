@@ -1,0 +1,58 @@
+# One-time load of SEC filing history for the universe (news-signals phase 1j,
+# chalupa-brain workstreams/news-signals/briefs/2026-12-edgar-filings-collector.md).
+# Not part of the chart (Helm renders templates/ only, so ArgoCD never applies it):
+# apply it by hand once go-event-feed v0.7.0 is deployed, and delete it after.
+#
+#   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-event-feed/jobs/filings-history.yaml
+#   kubectl -n schwab-ddowell logs -f job/go-event-feed-filings-history
+#
+# It publishes about 1.2 million events as source sec_history to EVENTS, waiting
+# before each company while the store's market-store-events consumer has more than
+# 5,000 messages to settle, so it takes about a day. The last log line,
+# "history load summary", gives the row count. Companies listed as failed can be
+# loaded with a second Job whose args add "-ciks", "<n>,<n>".
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: go-event-feed-filings-history
+  labels:
+    app: go-event-feed
+    component: filings-history
+spec:
+  backoffLimit: 0 # a failed run is looked at and re-run by hand, not repeated whole
+  activeDeadlineSeconds: 259200 # 3 days
+  ttlSecondsAfterFinished: 604800 # logs kept a week
+  template:
+    metadata:
+      labels:
+        app: go-event-feed
+        component: filings-history
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: filings-history
+          image: gitea.tailbecff0.ts.net/chalupa-tech/go-event-feed:v0.7.0
+          command: ["./filings-history"]
+          env:
+            - name: NATS_URL
+              value: "nats://nats.nats.svc.cluster.local:4222"
+            - name: NATS_REPLICAS
+              value: "3"
+            # Must equal feed.watchlist in ../values.yaml.
+            - name: WATCHLIST
+              value: "AIED,AIEQ,AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,MTUM,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
+            - name: SEC_USER_AGENT
+              value: "Dustin Dowell dowell.dustin+sec@gmail.com"
+            # The feed sends up to 5 a second through its own client: 3 here keeps
+            # the two under SEC's 10 a second in total.
+            - name: SEC_MAX_PER_SEC
+              value: "3"
+            - name: GOMEMLIMIT
+              value: "100MiB"
+          resources:
+            requests:
+              cpu: 20m
+              memory: 48Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi

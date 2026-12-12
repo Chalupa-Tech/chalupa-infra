@@ -60,8 +60,9 @@ spec:
                   key: FINRA_CLIENT_SECRET
                   optional: true
             {{- if .Values.listings.enabled }}
-            # With SEC_USER_AGENT set, POLLERS=all also runs listing_snapshots (the daily listing snapshot).
-            # The value goes to sec.gov only, never to Nasdaq Trader.
+            # With SEC_USER_AGENT set, POLLERS=all also runs listing_snapshots (the daily listing snapshot)
+            # and, from v0.7.0, filings_watchlist and filings_universe (SEC's filing index, news-signals
+            # phase 1j). The value goes to sec.gov only, never to Nasdaq Trader.
             - name: SEC_USER_AGENT
               value: {{ .Values.listings.secUserAgent | quote }}
             - name: SEC_MAX_PER_SEC
