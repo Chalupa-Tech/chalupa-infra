@@ -225,3 +225,38 @@ tests:
               severity: warning
               namespace: schwab
               book_id: sma-5x20
+
+  # A series that vanishes (the pod is gone) clears both reconcile alerts
+  # at once; pod-level alerts cover a missing pod, so neither rule may
+  # look back past the last sample. Divergence at 11m, pod gone at 17m;
+  # the stale gauge froze at 600s and the pod is gone at 21m.
+  - name: a vanished series clears at once
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-3", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '0x10 660x5 stale'
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-3", book_id="alt-30s"}'
+        values: '0+60x10 600x9 stale'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: cash_mismatch
+              severity: critical
+      - eval_time: 17m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PaperTraderReconcileStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: paper-3
+              book_id: alt-30s
+              severity: critical
+      - eval_time: 21m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
