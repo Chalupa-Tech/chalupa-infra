@@ -257,7 +257,8 @@ victoria-metrics-k8s-stack:
   # same series are stored four times (platform phase-117). The owners are
   # `apiserver` (apiserver_, etcd_), `kubelet` (kubelet_) and `k3s-scheduler`
   # (scheduler_). The two K3s VMNodeScrapes are in
-  # templates/k3s-component-scrapes.yaml.
+  # templates/k3s-component-scrapes.yaml. Shared families (go_, process_,
+  # rest_client_, workqueue_) stay: the component dashboards read them by job.
   kubelet:
     enabled: true
     vmScrape:
