@@ -87,6 +87,16 @@ template:
                 name: rig-reader-db
                 key: password
                 optional: true
+          # The forward log's writer (rig/forwardlog.py): a second login, used
+          # only by the commands that write the log. Optional, as above.
+          - name: RIG_LOG_PGUSER
+            value: {{ .Values.database.writer.user | quote }}
+          - name: RIG_LOG_PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: forward-log-writer-db
+                key: password
+                optional: true
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

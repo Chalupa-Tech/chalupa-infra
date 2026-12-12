@@ -1,0 +1,54 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.kalshi_trade_results
+name: kalshi_trade_results
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "Each Kalshi trade with its market's settlement and result, read from the collected Kalshi rows."
+  usage: "Read by the operator as the owner; no login is granted it."
+  limitations: "Settled only once go-event-feed has collected the market's final row."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: kalshi_trade_results
+    physicalName: public.kalshi_trade_results
+    physicalType: view # a definition, no rows of its own
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from kalshi_trade_log and events
+  - property: producer
+    value: none # a view
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the operator, as the owner
+  - property: clock
+    value: { event: "recorded_at, inherited", receipt: "settled_at (the Kalshi row's received_at)" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/018_forward_log.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "trades whose market go-event-feed collected", timeliness: none, uniqueness: trade_id, validity: none }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: "personal financial"
+  - property: measure
+    value: { kind: view, target: public.kalshi_trade_results }

@@ -1,6 +1,6 @@
 # ranking-rig
 
-The chart for the ranking rig (`Chalupa-Tech/py-ranking-rig`): its namespace's service account, volume, the suspended `rig-task` CronJob that `rig_job.py` copies into Jobs, the monthly CronJob (suspended until it has arguments), and a NetworkPolicy allowing no ingress and egress only to the market database and DNS.
+The chart for the ranking rig (`Chalupa-Tech/py-ranking-rig`): its namespace's service account, volume, the suspended `rig-task` CronJob that `rig_job.py` copies into Jobs, the monthly CronJob `rig record` (suspended until data-estate phase 1u), and a NetworkPolicy allowing no ingress and egress only to the market database and DNS.
 
 ## The database credential (news-signals phase 2s)
 
@@ -29,6 +29,21 @@ Taking the access away is not a revert: CloudNativePG stops managing a role whos
 3. A new migration (numbered after 016, so a fresh or restored database that replays 016 ends with no grants either) revoking the grants and the role's settings: `REVOKE ALL ON public.price_daily, public.price_fetches, public.price_fetches_complete, public.corporate_actions, public.listing_snapshots, public.listing_snapshot_complete_runs FROM rig_reader; ALTER ROLE rig_reader RESET ALL;`.
 4. The credentials, once steps 1 and 2 are checked (they need not wait for the role to be dropped): remove the ExternalSecrets and the SecretStore from both charts (their Secrets go with them: `creationPolicy: Owner`), remove the policy and role tasks from `platform_setup.yml` and delete them in OpenBao by hand (`bao delete auth/kubernetes/role/ranking-rig-role`, `bao policy delete ranking-rig-reader-policy`; Ansible never deletes), and `bao kv metadata delete secret/schwab-ddowell/timescaledb/rig_reader`. Tokens the role already issued live out their one-hour TTL: wait it out before calling the access gone. A Job that copied the password into its environment holds a password the database no longer accepts (step 1).
 5. To drop the role as well: as the database owner, in the `market` database (the only one it was granted in), `REASSIGN OWNED BY rig_reader TO postgres; DROP OWNED BY rig_reader;` (it may have created large objects, which would block the drop), then set `ensure: absent`, sync, and check `SELECT 1 FROM pg_roles WHERE rolname = 'rig_reader'` returns nothing.
+
+## The forward log's writer (data-estate phase 1z)
+
+`rig record`, `rig verify-log`, `rig event add`, `rig action add` and `rig kalshi log` write the forward log (migration 018) as `forward_log_writer`: INSERT and SELECT on the forward log's tables and `kalshi_trade_log`, and EXECUTE on `record_manual_action`; it cannot update or delete a row, and the database refuses a model entry recorded at or after its month's first open.
+The Job template gives it as `RIG_LOG_PGUSER` and `RIG_LOG_PGPASSWORD` (optional, from the Secret `forward-log-writer-db`), beside the reader's `PG*`.
+The same SecretStore reads it through a second policy, `ranking-rig-writer-policy`, for one path, `secret/data/schwab-ddowell/timescaledb/forward_log_writer`; the timescaledb chart gives CloudNativePG the same value.
+It is seeded the same way, before the timescaledb chart first syncs the role:
+
+```
+bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/forward_log_writer password=-'
+```
+
+Rotation and removal follow the reader's steps above, with the writer's names (`timescaledb-forward-log-writer-secret`, `forward-log-writer-db`, `ranking-rig-writer-policy`); a removal migration revokes its grants on the forward log's tables, `kalshi_trade_log` and `record_manual_action`, and the log's rows stay.
+
+The monthly CronJob runs `rig record` at 03:00 New York on the 1st, before the month's first open, and stays suspended (`monthly.enabled: false`) until data-estate phase 1u freezes the first production model in the rig's `rig/production.yaml`.
 
 ## Known limits
 

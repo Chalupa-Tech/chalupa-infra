@@ -1,0 +1,65 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.kalshi_trade_log
+name: kalshi_trade_log
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "One Kalshi trade the operator made: the market, our probability and where it came from, the price, the gap after fees, side, contracts and stake, recorded before the market settles."
+  usage: "The record of prediction-market trades against which our probabilities are judged; settlement is read from the Kalshi rows go-event-feed collects (kalshi_trade_results)."
+  limitations: "Recorded by hand; a trade not entered before settlement cannot be entered at all."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: kalshi_trade_log
+    physicalName: public.kalshi_trade_log
+    physicalType: table # plain table: a few rows a month
+    properties:
+      - { name: trade_id, physicalType: uuid, required: true, primaryKey: true }
+      - { name: market_ticker, physicalType: text, required: true }
+      - { name: recorded_at, physicalType: timestamptz, required: true }
+      - { name: our_probability, physicalType: numeric, required: true }
+      - { name: prediction_source, physicalType: text, required: true, description: "model or operator_estimate" }
+      - { name: kalshi_price, physicalType: numeric, required: true }
+      - { name: gap_after_fees, physicalType: numeric, required: true }
+      - { name: side, physicalType: text, required: true }
+      - { name: contracts, physicalType: int4, required: true }
+      - { name: stake, physicalType: numeric, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # an estimate recorded before settlement cannot be recorded after
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig kalshi log, as forward_log_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - kalshi_trade_results (migrations/018_forward_log.sql), read by the operator as the owner
+  - property: clock
+    value: { event: "recorded_at", receipt: "recorded_at (enforced)" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/018_forward_log.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "only trades someone entered", timeliness: "refused once the market has settled (trigger)", uniqueness: trade_id, validity: "check constraints; never updated or deleted (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: "personal financial"
+  - property: measure
+    value: { kind: table, target: public.kalshi_trade_log }

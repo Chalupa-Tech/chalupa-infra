@@ -123,6 +123,34 @@
       "name": "public.finra_short_interest_latest"
     },
     {
+      "kind": "table",
+      "name": "public.forward_log_entries"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_events"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_lines"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_message_lines"
+    },
+    {
+      "kind": "table",
+      "name": "public.forward_log_rankings"
+    },
+    {
+      "kind": "table",
+      "name": "public.kalshi_trade_log"
+    },
+    {
+      "kind": "view",
+      "name": "public.kalshi_trade_results"
+    },
+    {
       "kind": "view",
       "name": "public.listing_snapshot_complete_runs"
     },
@@ -139,8 +167,20 @@
       "name": "public.listing_snapshots_latest"
     },
     {
+      "kind": "view",
+      "name": "public.monthly_report_v"
+    },
+    {
       "kind": "hypertable",
       "name": "public.movers"
+    },
+    {
+      "kind": "table",
+      "name": "public.operator_pick_entries"
+    },
+    {
+      "kind": "table",
+      "name": "public.operator_pick_lines"
     },
     {
       "kind": "hypertable",

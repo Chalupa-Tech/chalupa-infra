@@ -37,6 +37,13 @@ database:
   # CloudNativePG serves TLS with its own CA; require encrypts without verifying it.
   sslMode: require
   secretPath: "secret/data/schwab-ddowell/timescaledb/rig_reader"
+  # The forward log's writer (data-estate phase 1z): INSERT and SELECT on the
+  # forward log's tables only. The OpenBao value is seeded before the
+  # timescaledb chart syncs (its README); the role ranking-rig-role reads it
+  # through ranking-rig-writer-policy.
+  writer:
+    user: forward_log_writer
+    secretPath: "secret/data/schwab-ddowell/timescaledb/forward_log_writer"
   # For the egress rule: the database pods' namespace and CloudNativePG cluster.
   namespace: schwab-ddowell
   cluster: timescaledb
@@ -70,8 +77,13 @@ job:
 
 # The monthly ranking (data-estate phase 1z sets its command). While args is
 # empty the CronJob is rendered suspended, and enabled: true is refused.
+# `rig record` (data-estate phase 1z): each month's ranking and the comparator
+# funds' closes, written to the forward log before the month's first open
+# (03:00 New York on the 1st; the database refuses a model entry at or after
+# 09:30 on the month's first weekday). Suspended until data-estate phase 1u
+# freezes the first production model (rig/production.yaml).
 monthly:
   enabled: false
-  schedule: "0 22 1 * *"
+  schedule: "0 3 1 * *"
   timeZone: America/New_York
-  args: []
+  args: ["record"]

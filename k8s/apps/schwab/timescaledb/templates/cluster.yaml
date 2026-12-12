@@ -102,6 +102,21 @@ spec:
         connectionLimit: {{ .Values.database.rigReaderConnectionLimit }}
         passwordSecret:
           name: timescaledb-rig-reader-secret
+      # The forward log's writer and the monthly message's reader (data-estate
+      # phase 1z). Grants and session settings are in migration 018, which
+      # also creates both roles if this reconcile has not yet; no inRoles.
+      - name: {{ .Values.database.forwardLogWriterUser }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .Values.database.forwardLogWriterConnectionLimit }}
+        passwordSecret:
+          name: timescaledb-forward-log-writer-secret
+      - name: {{ .Values.database.monthlyReportUser }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .Values.database.monthlyReportConnectionLimit }}
+        passwordSecret:
+          name: timescaledb-monthly-report-secret
     services:
       additional:
         - selectorType: rw

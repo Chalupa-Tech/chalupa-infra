@@ -4,46 +4,152 @@
   "definitions": {
     "route": {
       "type": "object",
-      "required": ["level", "threadId"],
+      "required": [
+        "level",
+        "threadId"
+      ],
       "additionalProperties": false,
       "properties": {
-        "level": { "enum": ["ping", "silent"] },
-        "threadId": { "type": "string", "pattern": "^([1-9][0-9]*)?$" }
+        "level": {
+          "enum": [
+            "ping",
+            "silent"
+          ]
+        },
+        "threadId": {
+          "type": "string",
+          "pattern": "^([1-9][0-9]*)?$"
+        }
       }
     }
   },
   "properties": {
     "notifications": {
       "type": "object",
-      "required": ["closeSummary", "closeFailure", "tokenAlert", "morning"],
+      "required": [
+        "closeSummary",
+        "closeFailure",
+        "tokenAlert",
+        "morning",
+        "monthly"
+      ],
       "additionalProperties": false,
       "properties": {
-        "closeSummary": { "$ref": "#/definitions/route" },
-        "closeFailure": { "$ref": "#/definitions/route" },
-        "tokenAlert": { "$ref": "#/definitions/route" },
-        "morning": { "$ref": "#/definitions/route" }
+        "closeSummary": {
+          "$ref": "#/definitions/route"
+        },
+        "closeFailure": {
+          "$ref": "#/definitions/route"
+        },
+        "tokenAlert": {
+          "$ref": "#/definitions/route"
+        },
+        "morning": {
+          "$ref": "#/definitions/route"
+        },
+        "monthly": {
+          "$ref": "#/definitions/route"
+        }
       }
     },
     "morning": {
       "type": "object",
-      "required": ["schedule", "timeZone"],
+      "required": [
+        "schedule",
+        "timeZone"
+      ],
       "additionalProperties": false,
       "properties": {
-        "schedule": { "type": "string", "minLength": 9 },
-        "timeZone": { "type": "string", "minLength": 1 }
+        "schedule": {
+          "type": "string",
+          "minLength": 9
+        },
+        "timeZone": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "database": {
       "type": "object",
-      "required": ["host", "port", "name", "user", "sslMode", "secretPath"],
+      "required": [
+        "host",
+        "port",
+        "name",
+        "user",
+        "sslMode",
+        "secretPath"
+      ],
       "additionalProperties": false,
       "properties": {
-        "host": { "type": "string", "minLength": 1 },
-        "port": { "type": "integer" },
-        "name": { "type": "string", "minLength": 1 },
-        "user": { "type": "string", "minLength": 1 },
-        "sslMode": { "enum": ["disable", "require", "verify-ca", "verify-full"] },
-        "secretPath": { "type": "string", "minLength": 1 }
+        "host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "port": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sslMode": {
+          "enum": [
+            "disable",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ]
+        },
+        "secretPath": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "monthly": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "schedule",
+        "timeZone",
+        "database"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "schedule": {
+          "type": "string",
+          "minLength": 9
+        },
+        "timeZone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "database": {
+          "type": "object",
+          "required": [
+            "user",
+            "secretPath"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "user": {
+              "type": "string",
+              "minLength": 1
+            },
+            "secretPath": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
       }
     }
   }

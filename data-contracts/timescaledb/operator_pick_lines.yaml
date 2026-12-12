@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.operator_pick_lines
+name: operator_pick_lines
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The operator's picks of one entry: symbol, weight and reference close."
+  usage: "Scored inside the database; never read by the rig, a session or a test fixture."
+  limitations: "Empty until market-data phase 26."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: operator_pick_lines
+    physicalName: public.operator_pick_lines
+    physicalType: table # plain table: a few rows a month
+    properties:
+      - { name: entry_id, physicalType: uuid, required: true, primaryKey: true }
+      - { name: rank, physicalType: int4, required: true, primaryKey: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: weight, physicalType: numeric, required: true }
+      - { name: ref_close, physicalType: numeric, required: true }
+      - { name: ref_close_date, physicalType: date, required: true }
+      - { name: ref_fetch_id, physicalType: uuid }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: derived # from the account history, while it is kept
+  - property: producer
+    value: none yet # market-data phase 26's job, as pick_recorder
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the monthly message's record lines, through forward_log_report() (migrations/018_forward_log.sql)
+  - property: clock
+    value: { event: "the entry's period", receipt: "the entry's recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/018_forward_log.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: unknown, timeliness: none, uniqueness: "(entry_id, rank); (entry_id, symbol)", validity: "written with its entry only; never updated or deleted (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: "personal financial"
+  - property: measure
+    value: { kind: table, target: public.operator_pick_lines }
