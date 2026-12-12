@@ -713,6 +713,28 @@ spec:
             summary: "No new Longhorn backup of {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} in 30h"
             description: "Volume {{ "{{" }} $labels.volume {{ "}}" }} has no backup completed in the last 30 hours. Check its recurring-job labels and the backup target: docs/runbooks/longhorn-backups.md in chalupa-infra."
 
+        # LonghornBackupMissing reads its list of volumes from
+        # longhorn_volume_capacity_bytes, so a claim with no capacity series
+        # (metrics not scraped, claim renamed) drops out and it stays quiet.
+        # This fires instead. Its own rule, not an `or` in the one above, so
+        # that rule's tests can feed one volume at a time. Same seven claims:
+        # longhorn-backup-alert-test.sh fails if the two lists differ.
+        - alert: LonghornBackupUnwatched
+          expr: |
+            absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc="vmsingle-vmstack"}[1h])
+            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc="observability-grafana"}[1h])
+            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc="server-volume-victoria-logs-victoria-logs-single-server-0"}[1h])
+            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="observability", pvc="server-volume-victoria-traces-vt-single-server-0"}[1h])
+            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="nats", pvc="nats-js-nats-0"}[1h])
+            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="nats", pvc="nats-js-nats-1"}[1h])
+            or absent_over_time(longhorn_volume_capacity_bytes{pvc_namespace="nats", pvc="nats-js-nats-2"}[1h])
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Backups of {{ "{{" }} $labels.pvc_namespace {{ "}}" }}/{{ "{{" }} $labels.pvc {{ "}}" }} are not being watched"
+            description: "longhorn_volume_capacity_bytes has had no series for this claim for 2h, so LonghornBackupMissing cannot see whether it is backed up. Check that Longhorn's metrics are scraped and that the claim still exists under this name; if it was renamed, update both rules: docs/runbooks/longhorn-backups.md in chalupa-infra."
+
         # Line rate per node from Vector's log_to_metric counter. Baseline on
         # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On
         # 2026-11-17 the replay loop wrote about 2,200 lines/s.

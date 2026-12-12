@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Unit tests for LonghornBackupMissing (platform phase-98): renders
-# alert-rules.yaml, takes that one rule out and runs it against the simulated
+# Unit tests for LonghornBackupMissing and LonghornBackupUnwatched (platform
+# phase-98): renders alert-rules.yaml, takes those rules out, checks they name
+# the same claims, and runs it against the simulated
 # series in longhorn-backup-alert.test.yaml.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 # No cluster, no network, no listening port.
@@ -22,14 +23,34 @@ helm template rules "$work/chart" >"$work/render.yaml"
 WORK="$work" python3 -I - <<'PY' || fail "extracting the rule"
 import os, yaml
 work = os.environ["WORK"]
+import re
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") == "LonghornBackupMissing"]
-assert len(rules) == 1, rules
-assert rules[0].pop("annotations")["summary"]
+names = ("LonghornBackupMissing", "LonghornBackupUnwatched")
+rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
+assert sorted(r["alert"] for r in rules) == sorted(names), [r["alert"] for r in rules]
+for r in rules:
+    assert r.pop("annotations")["summary"]
+by = {r["alert"]: r["expr"] for r in rules}
+
+# The claims LonghornBackupMissing expects: its pvc=~ alternatives per
+# namespace, with a [a-b] digit range expanded.
+def expand(alt):
+    m = re.fullmatch(r"(.*)\[(\d)-(\d)\](.*)", alt)
+    if not m:
+        assert re.fullmatch(r"[a-z0-9-]+", alt), alt
+        return [alt]
+    return [m[1] + str(i) + m[4] for i in range(int(m[2]), int(m[3]) + 1)]
+missing = set()
+for ns, regex in re.findall(r'pvc_namespace="([^"]+)", pvc=~"([^"]+)"', by["LonghornBackupMissing"]):
+    for alt in regex.split("|"):
+        missing |= {(ns, c) for c in expand(alt)}
+unwatched = set(re.findall(r'absent_over_time\(longhorn_volume_capacity_bytes\{pvc_namespace="([^"]+)", pvc="([^"]+)"\}', by["LonghornBackupUnwatched"]))
+assert len(missing) == 7, sorted(missing)
+assert missing == unwatched, ("claims differ", sorted(missing ^ unwatched))
 yaml.safe_dump({"groups": [{"name": "longhorn-backup", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 
 cp "$root/scripts/ci-tests/longhorn-backup-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: LonghornBackupMissing"
+echo "PASS: LonghornBackupMissing, LonghornBackupUnwatched (same 7 claims)"

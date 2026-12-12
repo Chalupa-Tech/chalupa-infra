@@ -90,6 +90,11 @@ for v in json.load(sys.stdin)["items"]:
 kubectl -n longhorn-system get backupvolumes.longhorn.io
 ```
 
+Two alerts watch the seven claims.
+`LonghornBackupMissing` fires when a claim has had no completed backup for 30h.
+It finds the claims through `longhorn_volume_capacity_bytes`, so a claim with no series there drops out of it; `LonghornBackupUnwatched` fires for that claim instead, 2h after its series stops (Longhorn metrics not scraped, or the claim renamed).
+Both rules list the same claims, and `scripts/ci-tests/longhorn-backup-alert-test.sh` fails if they differ: a claim added to or renamed in one goes in the other.
+
 ## Turning backups off
 
 Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so do not just delete the values: set them empty, in two merges.
@@ -97,7 +102,7 @@ Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so 
 1. In `k8s/platform/longhorn/values.yaml` set `backupTarget: ""` and `recurringJobs: []`, keep `backupTargetCredentialSecret`, merge, and check `kubectl -n longhorn-system get settings.longhorn.io backup-target` shows an empty value.
    Deleting the last job of a group makes Longhorn remove that group's labels from volumes and PVCs; re-enabling later needs the StatefulSet claims relabelled (below).
 2. Set `backupTargetCredentialSecret: ""`: the ExternalSecret, SecretStore and ServiceAccount stop rendering and ArgoCD prunes them.
-   In the same merge delete the `LonghornBackupMissing` rule (it would fire within 30h) and its CI test: `scripts/ci-tests/longhorn-backup-alert-test.sh`, `scripts/ci-tests/longhorn-backup-alert.test.yaml` and their step in `.github/workflows/validate-infra.yml`.
+   In the same merge delete the `LonghornBackupMissing` and `LonghornBackupUnwatched` rules (the first would fire within 30h) and its CI test: `scripts/ci-tests/longhorn-backup-alert-test.sh`, `scripts/ci-tests/longhorn-backup-alert.test.yaml` and their step in `.github/workflows/validate-infra.yml`.
 
 ## Restore
 

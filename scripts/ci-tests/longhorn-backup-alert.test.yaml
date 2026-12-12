@@ -117,3 +117,83 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, volume: pvc-n1, pvc: nats-js-nats-1, pvc_namespace: nats}
           - exp_labels: {severity: warning, volume: pvc-n2, pvc: nats-js-nats-2, pvc_namespace: nats}
+
+  - name: every claim present keeps LonghornBackupUnwatched quiet
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="v1", pvc="vmsingle-vmstack", pvc_namespace="observability"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v2", pvc="observability-grafana", pvc_namespace="observability"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v3", pvc="server-volume-victoria-logs-victoria-logs-single-server-0", pvc_namespace="observability"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v4", pvc="server-volume-victoria-traces-vt-single-server-0", pvc_namespace="observability"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v5", pvc="nats-js-nats-0", pvc_namespace="nats"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v6", pvc="nats-js-nats-1", pvc_namespace="nats"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v7", pvc="nats-js-nats-2", pvc_namespace="nats"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: LonghornBackupUnwatched
+        exp_alerts: []
+
+  - name: a claim whose capacity series stops fires LonghornBackupUnwatched 2h later, not silence
+    interval: 30m
+    input_series:
+      - series: 'longhorn_volume_capacity_bytes{volume="v1", pvc="vmsingle-vmstack", pvc_namespace="observability"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v2", pvc="observability-grafana", pvc_namespace="observability"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v3", pvc="server-volume-victoria-logs-victoria-logs-single-server-0", pvc_namespace="observability"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v4", pvc="server-volume-victoria-traces-vt-single-server-0", pvc_namespace="observability"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v5", pvc="nats-js-nats-0", pvc_namespace="nats"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v6", pvc="nats-js-nats-1", pvc_namespace="nats"}'
+        values: '1x20'
+      - series: 'longhorn_volume_capacity_bytes{volume="v7", pvc="nats-js-nats-2", pvc_namespace="other"}'
+        values: '1x20'
+      # nats-js-nats-2 reports until 2h, then its series stops.
+      - series: 'longhorn_volume_capacity_bytes{volume="v7", pvc="nats-js-nats-2", pvc_namespace="nats"}'
+        values: '1x4'
+    alert_rule_test:
+      - eval_time: 3h30m
+        alertname: LonghornBackupUnwatched
+        exp_alerts: []
+      - eval_time: 4h30m
+        alertname: LonghornBackupUnwatched
+        exp_alerts:
+          - exp_labels: {severity: warning, pvc: nats-js-nats-2, pvc_namespace: nats}
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: v1, pvc: vmsingle-vmstack, pvc_namespace: observability}
+          - exp_labels: {severity: warning, volume: v2, pvc: observability-grafana, pvc_namespace: observability}
+          - exp_labels: {severity: warning, volume: v3, pvc: server-volume-victoria-logs-victoria-logs-single-server-0, pvc_namespace: observability}
+          - exp_labels: {severity: warning, volume: v4, pvc: server-volume-victoria-traces-vt-single-server-0, pvc_namespace: observability}
+          - exp_labels: {severity: warning, volume: v5, pvc: nats-js-nats-0, pvc_namespace: nats}
+          - exp_labels: {severity: warning, volume: v6, pvc: nats-js-nats-1, pvc_namespace: nats}
+
+  - name: Longhorn metrics gone entirely fires for all seven claims
+    interval: 30m
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: LonghornBackupUnwatched
+        exp_alerts:
+          - exp_labels: {severity: warning, pvc: vmsingle-vmstack, pvc_namespace: observability}
+          - exp_labels: {severity: warning, pvc: observability-grafana, pvc_namespace: observability}
+          - exp_labels: {severity: warning, pvc: server-volume-victoria-logs-victoria-logs-single-server-0, pvc_namespace: observability}
+          - exp_labels: {severity: warning, pvc: server-volume-victoria-traces-vt-single-server-0, pvc_namespace: observability}
+          - exp_labels: {severity: warning, pvc: nats-js-nats-0, pvc_namespace: nats}
+          - exp_labels: {severity: warning, pvc: nats-js-nats-1, pvc_namespace: nats}
+          - exp_labels: {severity: warning, pvc: nats-js-nats-2, pvc_namespace: nats}
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts: []
