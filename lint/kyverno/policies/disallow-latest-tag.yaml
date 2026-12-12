@@ -9,6 +9,10 @@ spec:
   validationActions: [Deny]
   matchConstraints:
     resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
       - apiGroups: [apps]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
@@ -21,19 +25,30 @@ spec:
         apiVersions: [v1alpha1]
         operations: [CREATE, UPDATE]
         resources: [rollouts]
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusters]
   variables:
+    # A CloudNativePG Cluster runs one postgres container per instance from
+    # spec.imageName and spec.resources; it is checked as that container.
     - name: pod
       expression: >-
-        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec
+        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec :
+        object.kind == 'Pod' ? object.spec :
+        object.kind == 'Cluster' ? dyn({'containers': [dyn({'name': dyn('postgres'),
+          'image': dyn(object.spec.?imageName.orValue('')), 'resources': dyn(object.spec.?resources.orValue({}))})]}) :
+        object.spec.template.spec
     - name: containers
       expression: >-
         variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
     # An image is pinned when it has a digest, or a tag other than latest. The
     # tag is after the last ':' of the part after the last '/', so a
-    # registry port (host:5000/name) is not taken for one.
+    # registry port (host:5000/name) is not taken for one. A Cluster without
+    # imageName runs the image its operator version pins.
     - name: unpinned
       expression: >-
-        variables.containers.filter(c, !c.image.contains('@sha256:') &&
+        variables.containers.filter(c, c.image != '' && !c.image.contains('@sha256:') &&
           (!c.image.substring(c.image.lastIndexOf('/') + 1).contains(':') || c.image.endsWith(':latest')))
   validations:
     - expression: variables.unpinned.size() == 0

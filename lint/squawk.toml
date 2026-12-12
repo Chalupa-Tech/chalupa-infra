@@ -1,5 +1,5 @@
 # squawk over k8s/apps/schwab/timescaledb/migrations/*.sql, in
-# validate-infra.yml ("Migration lint"). Design: chalupa-brain
+# shared-rules.yml ("Migration Lint"). Design: chalupa-brain
 # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md (C2).
 #
 # The migration Job runs each file in one transaction
@@ -24,6 +24,8 @@ excluded_rules = [
 # file cannot carry a `-- squawk-ignore` line: the Job records each file's
 # checksum and fails on any edit. A new file uses `-- squawk-ignore
 # ban-drop-function` on such a drop instead of a line here.
+# Each file is excluded as reviewed: lint/squawk-excluded.sha256 holds its
+# hash, and the job fails if the file changes or the two lists differ.
 excluded_paths = [
   "007_compress_quotes.sql",
   "008_compress_paper_equity.sql",

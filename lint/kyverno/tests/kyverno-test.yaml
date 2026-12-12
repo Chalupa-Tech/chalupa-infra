@@ -58,3 +58,31 @@ results:
     kind: DaemonSet
     resources: [daemon-no-resources]
     result: pass
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [zero-memory-limit]
+    result: fail
+  - policy: require-requests-limits
+    kind: Pod
+    resources: [pod-latest-no-limit]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Pod
+    resources: [pod-latest-no-limit]
+    result: fail
+  - policy: require-requests-limits
+    kind: Cluster
+    resources: [cluster-good, cluster-operator-image]
+    result: pass
+  - policy: require-requests-limits
+    kind: Cluster
+    resources: [cluster-latest-no-limit]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Cluster
+    resources: [cluster-good, cluster-operator-image]
+    result: pass
+  - policy: disallow-latest-tag
+    kind: Cluster
+    resources: [cluster-latest-no-limit]
+    result: fail

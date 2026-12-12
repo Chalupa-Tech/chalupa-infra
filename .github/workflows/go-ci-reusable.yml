@@ -283,7 +283,7 @@ jobs:
           echo "::group::Reports (WARNING rules, not failing)"
           sg --severity WARNING
           echo "::endgroup::"
-          sg --severity ERROR --error
+          sg --severity ERROR --error --strict
 
   check-changelog:
     name: Enforce Changelog

@@ -21,39 +21,54 @@ rules:
     languages: [go]
     severity: ERROR
     message: >-
-      An http.Client without Timeout waits as long as the server does (R10).
-      Set Timeout.
+      An http.Client without a positive Timeout waits as long as the server
+      does (R10). Set Timeout.
     paths:
       exclude: ['*_test.go', '**/testutil/**']
-    patterns:
-      - pattern-either:
-          - pattern: 'http.Client{...}'
-          - pattern: '&http.Client{...}'
-      - pattern-not: 'http.Client{..., Timeout: $T, ...}'
-      - pattern-not: '&http.Client{..., Timeout: $T, ...}'
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: 'http.Client{...}'
+              - pattern: '&http.Client{...}'
+          - pattern-not: 'http.Client{..., Timeout: $T, ...}'
+          - pattern-not: '&http.Client{..., Timeout: $T, ...}'
+      - pattern: 'http.Client{..., Timeout: 0, ...}'
+      - pattern: new(http.Client)
+      - pattern: var $C http.Client
 
   - id: oauth2-newclient
     languages: [go]
     severity: ERROR
     message: >-
-      oauth2.NewClient returns a client with no Timeout (R10).
+      oauth2.NewClient, and the Config.Client methods built on it, return a
+      client with no Timeout unless the context carries one (R10).
       Build an http.Client with Timeout and an oauth2.Transport.
     paths:
       exclude: ['*_test.go', '**/testutil/**']
-    pattern: oauth2.NewClient(...)
+    pattern-either:
+      - pattern: oauth2.NewClient(...)
+      - pattern: '($CFG : oauth2.Config).Client(...)'
+      - pattern: '($CFG : *oauth2.Config).Client(...)'
+      - pattern: '($CFG : clientcredentials.Config).Client(...)'
+      - pattern: '($CFG : *clientcredentials.Config).Client(...)'
 
   - id: default-transport-or-client
     languages: [go]
     severity: ERROR
     message: >-
-      http.DefaultClient has no Timeout, and http.DefaultTransport is shared
-      process state with no response-header deadline (R10).
+      http.DefaultClient has no Timeout, and neither do http.Get, Head, Post
+      and PostForm, which use it; http.DefaultTransport is shared process
+      state with no response-header deadline (R10).
       Use a client and transport of your own.
     paths:
       exclude: ['*_test.go', '**/testutil/**']
     pattern-either:
       - pattern: http.DefaultClient
       - pattern: http.DefaultTransport
+      - pattern: http.Get(...)
+      - pattern: http.Head(...)
+      - pattern: http.Post(...)
+      - pattern: http.PostForm(...)
 
   - id: readall-unbounded
     languages: [go]
@@ -63,9 +78,13 @@ rules:
       Read through io.LimitReader, and refuse a body that reaches the limit.
     paths:
       exclude: ['*_test.go', '**/testutil/**']
-    patterns:
-      - pattern: io.ReadAll($R)
-      - pattern-not: io.ReadAll(io.LimitReader(...))
+    pattern-either:
+      - patterns:
+          - pattern: io.ReadAll($R)
+          - pattern-not: io.ReadAll(io.LimitReader(...))
+      - patterns:
+          - pattern: ioutil.ReadAll($R)
+          - pattern-not: ioutil.ReadAll(io.LimitReader(...))
 
   # ---------------------------------------------------------- Go, reports
   - id: verdict-default-true

@@ -10,7 +10,8 @@ Design and measurements: chalupa-brain `workstreams/platform/briefs/2026-12-enfo
 | `squawk.toml` | `shared-rules.yml`, over `k8s/apps/schwab/timescaledb/migrations/*.sql` | yes |
 | `kyverno/policies/` | `shared-rules.yml`, over `helm template` of each chart under `k8s/apps` | yes |
 
-`shared-rules.yml` also runs the rules' own tests: `semgrep --test lint/semgrep/`, `kyverno test lint/kyverno/tests` and `golangci-lint config verify`.
+`shared-rules.yml` also runs the rules' own tests: `semgrep --test --strict lint/semgrep/`, `kyverno test --require-tests lint/kyverno/tests` and `golangci-lint config verify`.
+The Kyverno policies cover Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, Argo Rollouts and CloudNativePG Clusters; a chart that renders another kind of workload adds it to both policies with a test case.
 
 ## Adding a rule
 
@@ -26,6 +27,6 @@ On the line, with the reason:
 - Go lint: `//nolint:<linter> // <reason>` (`nolintlint` refuses one without both).
 - Semgrep: `// nosemgrep: <rule id> - <reason>` (Go) or `# nosemgrep: <rule id> - <reason>` (Python).
 - ruff (the rig): `# noqa: <code> - <reason>`.
-- squawk: `-- squawk-ignore <rule>` above the statement in a new migration; an applied migration is never edited (its checksum is recorded), so it is excluded by name in `squawk.toml`.
+- squawk: `-- squawk-ignore <rule>` above the statement in a new migration; an applied migration is never edited (its checksum is recorded), so it is excluded by name in `squawk.toml`, with its hash in `squawk-excluded.sha256`, which the job checks.
 
 A path a repository's Semgrep run skips, such as generated code, goes in that repository's `.semgrepignore` with its reason.

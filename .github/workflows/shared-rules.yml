@@ -56,7 +56,7 @@ jobs:
 
       # Every rule's `ruleid:` lines are reported and its `ok:` lines are not.
       - name: Semgrep rule tests
-        run: semgrep --test --metrics=off --disable-version-check lint/semgrep/
+        run: semgrep --test --strict --metrics=off --disable-version-check lint/semgrep/
 
       - name: golangci-lint config
         uses: golangci/golangci-lint-action@v9
@@ -83,6 +83,12 @@ jobs:
 
       # Exits 1 on any report: a change that breaks a reader still running
       # the old schema (C2). Exclusions and their reasons: lint/squawk.toml.
+      - name: The excluded migrations are the files reviewed
+        run: |
+          shasum -a 256 --check --strict lint/squawk-excluded.sha256
+          diff <(grep -oE '"[0-9]{3}_[^"]+\.sql"' lint/squawk.toml | tr -d '"' | sort) \
+               <(awk '{print $2}' lint/squawk-excluded.sha256 | xargs -n1 basename | sort) \
+            || { echo "::error::excluded_paths in lint/squawk.toml and lint/squawk-excluded.sha256 differ"; exit 1; }
       - name: squawk
         run: squawk --config lint/squawk.toml k8s/apps/schwab/timescaledb/migrations/*.sql
 
@@ -105,7 +111,7 @@ jobs:
 
       # Each policy says what it should of the cases in lint/kyverno/tests.
       - name: Policy tests
-        run: kyverno test lint/kyverno/tests
+        run: kyverno test --require-tests lint/kyverno/tests
 
       - name: Render the app charts
         run: |

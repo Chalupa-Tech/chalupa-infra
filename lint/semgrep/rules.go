@@ -7,15 +7,18 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/ioutil"
 	"net/http"
+	"net/url"
 	"time"
 
 	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
 )
 
 type counter interface{ Inc() }
 
-func clients(ctx context.Context, src oauth2.TokenSource, resp *http.Response) {
+func clients(ctx context.Context, src oauth2.TokenSource, resp *http.Response, cfg *oauth2.Config, cc clientcredentials.Config, tok *oauth2.Token) {
 	// ruleid: http-client-without-timeout
 	_ = &http.Client{Transport: nil}
 	// ruleid: http-client-without-timeout
@@ -24,9 +27,20 @@ func clients(ctx context.Context, src oauth2.TokenSource, resp *http.Response) {
 	_ = &http.Client{Timeout: time.Second}
 	// ok: http-client-without-timeout
 	_ = &http.Client{Transport: nil, Timeout: time.Second}
+	// ruleid: http-client-without-timeout
+	_ = &http.Client{Timeout: 0}
+	// ruleid: http-client-without-timeout
+	_ = new(http.Client)
+	// ruleid: http-client-without-timeout
+	var zero http.Client
+	_ = zero
 
 	// ruleid: oauth2-newclient
 	_ = oauth2.NewClient(ctx, src)
+	// ruleid: oauth2-newclient
+	_ = cfg.Client(ctx, tok)
+	// ruleid: oauth2-newclient
+	_ = cc.Client(ctx)
 	// ok: oauth2-newclient
 	_ = &http.Client{Timeout: time.Second, Transport: &oauth2.Transport{Source: src}}
 
@@ -34,11 +48,19 @@ func clients(ctx context.Context, src oauth2.TokenSource, resp *http.Response) {
 	_ = http.DefaultClient
 	// ruleid: default-transport-or-client
 	_ = http.DefaultTransport.(*http.Transport).Clone()
+	// ruleid: default-transport-or-client
+	_, _ = http.Get("https://example.test")
+	// ruleid: default-transport-or-client
+	_, _ = http.PostForm("https://example.test", url.Values{})
 
 	// ruleid: readall-unbounded
 	_, _ = io.ReadAll(resp.Body)
 	// ok: readall-unbounded
 	_, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// ruleid: readall-unbounded
+	_, _ = ioutil.ReadAll(resp.Body)
+	// ok: readall-unbounded
+	_, _ = ioutil.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
 func verdict(items []int) bool {
