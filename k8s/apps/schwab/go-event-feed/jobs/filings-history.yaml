@@ -9,9 +9,19 @@
 # It never declares or changes the EVENTS stream. It publishes about 1.2 million
 # events as source sec_history to EVENTS, waiting before each company (and every
 # 500 publishes) while the store's market-store-events consumer has more than
-# 5,000 messages to settle, so it takes about a day. The last log line,
-# "history load summary", gives the row count. Companies listed as failed can be
-# loaded with a second Job whose args add "-ciks", "<n>,<n>".
+# 5,000 messages to settle, so it takes about a day. It reads the account's
+# holdings once and stops if it cannot (add "-no-holdings" to args to load
+# without them).
+#
+# The last log line, "history load summary", gives "published": publishes
+# JetStream acknowledged, not rows stored. Once the consumer has drained, the
+# stored count is the check:
+#   SELECT count(*) FROM events WHERE source = 'sec_history';
+# It should equal "published" (a repeat run's rows that the store found
+# unchanged are not stored again). Companies listed under "failed" are loaded
+# by a second Job whose args add "-companies" and the list exactly as printed
+# (CIK=SYM[/SYM],...), which does not depend on the universe or holdings of
+# the day it runs.
 apiVersion: batch/v1
 kind: Job
 metadata:
