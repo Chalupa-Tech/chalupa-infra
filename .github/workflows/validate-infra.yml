@@ -249,10 +249,8 @@ jobs:
           read -r RUFF SEMGREP < <(python3 - <<'PY'
           import yaml
           wf = yaml.safe_load(open(".github/workflows/python-ci-reusable.yml"))
-          # PyYAML reads the `on:` key as True.
-          ruff = wf[True]["workflow_call"]["inputs"]["ruff_version"]["default"]
           step = next(s for s in wf["jobs"]["lint"]["steps"] if s.get("name") == "Install ruff and Semgrep")
-          print(ruff, step["env"]["SEMGREP_VERSION"])
+          print(step["env"]["RUFF_VERSION"], step["env"]["SEMGREP_VERSION"])
           PY
           )
           python3 -I -m venv "$RUNNER_TEMP/lint"

@@ -116,9 +116,16 @@ class Ctx:
         # opens NOT( and is closed after the operand that follows it, a value
         # or a parenthesised group. `pending` holds the depth each was opened at.
         depth, pending = 0, []
-        # Python chains `a == b == c` and reads `()` as a tuple; GitHub does
-        # neither, so both are refused. cmp[d]: a comparison is open at depth d.
-        cmp, prev = [False], None
+        # The token order is checked before Python sees it: an operand (a
+        # value, a call or a group, each optionally after `!`) and a binary
+        # operator must alternate. Python would accept `(a)(b)` as a call and
+        # `()` as a tuple; GitHub refuses both. GitHub does not chain
+        # `a == b == c` and Python does, so that is refused too.
+        # cmp[d]: a comparison is open at depth d.
+        cmp, want_operand = [False], True
+
+        def order_error(what):
+            harness_error(f"{what} in {expr!r}")
 
         def operand_done():
             while pending and pending[-1] == depth:
@@ -126,19 +133,30 @@ class Ctx:
                 out.append(")")
 
         for m in self.tokens(expr):
-            if m["op"] == ")" and prev == "(":
-                harness_error(f"empty parentheses in {expr!r}")
-            prev = m["op"]
-            if m["op"] in ("==", "!="):
-                if cmp[-1]:
-                    harness_error(f"chained comparison in {expr!r}")
-                cmp[-1] = True
-            elif m["op"] in ("&&", "||"):
-                cmp[-1] = False
-            elif m["op"] == "(":
-                cmp.append(False)
-            elif m["op"] == ")" and len(cmp) > 1:
+            op = m["op"]
+            if op in ("!", "("):
+                if not want_operand:
+                    order_error(f"{op!r} after an operand")
+                if op == "(":
+                    cmp.append(False)
+            elif op == ")":
+                if want_operand or len(cmp) == 1:
+                    order_error("')' with no operand before it, or unbalanced")
                 cmp.pop()
+            elif op:
+                if want_operand:
+                    order_error(f"{op!r} with no operand before it")
+                want_operand = True
+                if op in ("==", "!="):
+                    if cmp[-1]:
+                        order_error("chained comparison")
+                    cmp[-1] = True
+                else:
+                    cmp[-1] = False
+            else:
+                if not want_operand:
+                    order_error("two operands with no operator between them")
+                want_operand = False
             if m["str"]:
                 out.append(f"CIStr({m['str'][1:-1].replace(chr(39) * 2, chr(39))!r})")
                 operand_done()
@@ -166,6 +184,8 @@ class Ctx:
             else:
                 out.append(f"ci({self.lookup(m['ref'])!r})")
                 operand_done()
+        if want_operand or len(cmp) != 1:
+            order_error("an expression that ends early or is unbalanced")
         try:
             # Joined with spaces, so two adjacent operands stay two tokens.
             return eval(" ".join(out), {"__builtins__": {}, "CIStr": CIStr, "ci": ci, "NOT": lambda v: not v})

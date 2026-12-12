@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No input skips a check a ruleset could require: Lint has no switch, Database Tests runs (and fails) when only one of its two inputs is given, a command of only blanks or comments is refused, and a PR that deletes `CHANGELOG.md` fails Enforce Changelog with the release gate off too (the Go copy checks that only under the gate).
   A caller that tracks `.shared-rules` or `.infra-migrations`, where the workflow checks out other repositories, is refused.
 - `lint/ruff.toml`: the ruff selection (phase 114c), moved from py-ranking-rig so every Python repository runs one file. The Lint job passes it with `--config`, so a repository's own `ruff.toml` is not read, with `--target-version` from `python_version`; what ruff skips (any `tests` directory, as the shared Semgrep rules skip `tests/`) is set in that file alone, so no caller input can narrow the scan. Semgrep runs the shared rules after ruff, even when ruff fails.
-  Both tools scan tracked files that `.gitignore` names, and Semgrep files over 1 MB; the tools run on Python 3.13 whatever the caller's version.
+  Both tools scan tracked files that `.gitignore` names, and Semgrep files over 1 MB; the tools run on Python 3.13 whatever the caller's version, at versions pinned in the workflow (ruff 0.17.7, Semgrep 1.189.0), installed outside the caller's checkout.
 - `scripts/ci-tests/python-ci-test.sh`, run by `validate-infra.yml`'s `Python CI Workflow Test` with the pinned ruff and Semgrep: the Tests and Lint jobs fail on a failing test, check, ruff finding or Semgrep `ERROR` rule, read no repository `ruff.toml`, and honour the target version and the excludes.
 
 ### Changed (platform phase-114e)

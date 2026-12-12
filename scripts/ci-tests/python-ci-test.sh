@@ -103,6 +103,9 @@ check() {
   fi
 }
 has() { grep -qF -- "$1" "$CASE_DIR/log"; }
+# has_word <text>: in the log with its line breaks and spaces removed, for
+# Semgrep's report, which wraps a long rule id over lines by terminal width.
+has_word() { tr -d ' \n' < "$CASE_DIR/log" | grep -qF -- "$1"; }
 lacks() { ! has "$1"; }
 rc_is() { [ "$RC" -eq "$1" ]; }
 
@@ -254,6 +257,18 @@ check "code outside tests/ is checked" rc_is 1
 check "  the script is reported" has "scripts/s.py"
 check "  tests/ is not" lacks "tests/t.py"
 
+# Every input is one a caller may set without weakening a check; a new one
+# is argued for here. (Removed: lint, which skipped a job; ruff_extend_exclude,
+# which narrowed the scan; ruff_version, which pip could resolve to a project
+# in the caller's checkout.)
+new_case inputs-exact
+check "the workflow's inputs are exactly the known six" python3 -I - "$WF" <<'PY'
+import sys, yaml
+inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
+sys.exit(0 if set(inputs) == {"python_version", "test_command", "check_command", "timescaledb_image",
+                             "db_test_command", "changelog_release_gate"} else 1)
+PY
+
 new_case no-exclude-input
 check "the workflow has no input that narrows the ruff scan" python3 -I - "$WF" <<'PY'
 import sys, yaml
@@ -266,7 +281,7 @@ printf 'def count(d, k):\n    return d.get(k, 0)\n' > "$CASE_DIR/repo/pkg/counts
 lint_case semgrep-error 3.13
 check "a shared Semgrep ERROR rule fails Lint" rc_is 1
 check "  ruff passed first" has "--- run: Semgrep (shared rules)"
-check "  reported by the rule" has "dict-get-zero-default"
+check "  reported by the rule" has_word "dict-get-zero-default"
 
 # The shared rules' own test cases are moved out of the workspace before
 # either tool scans it: lint/semgrep/rules.py has a finding on every rule.
@@ -290,14 +305,14 @@ git -C "$CASE_DIR/repo" init -q && git -C "$CASE_DIR/repo" add -f . >/dev/null
 lint_case gitignored 3.13
 check "ruff checks a file .gitignore names" rc_is 1
 check "  reported" has "pkg/ignored.py"
-check "Semgrep scans a tracked file .gitignore names" has "pkg/ignored_sg.py"
+check "Semgrep scans a tracked file .gitignore names" has_word "pkg/ignored_sg.py"
 
 # Semgrep's default skips files over 1 MB without failing.
 new_case large-file; clean_py
 { printf 'def count(d, k):\n    return d.get(k, 0)\n'; head -c 1100000 /dev/zero | tr '\0' '#'; printf '\n'; } > "$CASE_DIR/repo/pkg/big.py"
 lint_case large-file 3.13
 check "a Python file over 1 MB is still scanned by Semgrep" rc_is 1
-check "  reported by the rule" has "dict-get-zero-default"
+check "  reported by the rule" has_word "dict-get-zero-default"
 
 # The Lint job's tools run on a fixed interpreter: Semgrep needs 3.10 or
 # later, whatever the caller's python_version.
@@ -415,6 +430,9 @@ check "harness: a chained comparison (Python chains, GitHub does not) is a harne
 new_case harness-empty-group
 set +e; harness_eval 'success() && ()' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
 check "harness: empty parentheses are a harness error" rc_is 2
+new_case harness-adjacent
+set +e; harness_eval 'always() || (false)(true)' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+check "harness: adjacent groups are a harness error, even in a branch Python would short-circuit" rc_is 2
 new_case harness-grouped
 check "harness: a grouped comparison compared again is fine" test "$(harness_eval "(inputs.a == '') == true" 2>&1)" = true
 

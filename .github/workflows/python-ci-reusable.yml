@@ -60,11 +60,6 @@ on:
         required: false
         type: string
         default: ''
-      ruff_version:
-        description: 'ruff version the Lint job installs'
-        required: false
-        type: string
-        default: '0.17.7'
       changelog_release_gate:
         description: 'Enforce Changelog also fails a PR that adds lines under [Unreleased] without cutting a numbered release heading, unless it carries the release-deferred label (the caller must trigger on labeled and unlabeled too)'
         required: false
@@ -238,13 +233,15 @@ jobs:
         with:
           python-version: '3.13'
 
+      # Pinned here, not by the caller: the versions the rules were measured
+      # with. Run outside the caller's checkout, so neither the interpreter
+      # (-I) nor pip (which looks for a local project first) reads its files.
       - name: Install ruff and Semgrep
         env:
-          RUFF_VERSION: ${{ inputs.ruff_version }}
+          RUFF_VERSION: '0.17.7'
           SEMGREP_VERSION: '1.189.0'
         run: |
-          # Isolated (-I): run from the caller's checkout, a plain
-          # `python3 -m venv` would import a repository's own venv.py.
+          cd "$RUNNER_TEMP"
           python3 -I -m venv "$RUNNER_TEMP/lint"
           "$RUNNER_TEMP/lint/bin/pip" install --quiet --disable-pip-version-check \
             "ruff==$RUFF_VERSION" "semgrep==$SEMGREP_VERSION"
