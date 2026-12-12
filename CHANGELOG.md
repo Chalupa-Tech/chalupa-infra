@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (paper-trading-realism phase-20, the reconciler pages)
+
+- `alert-rules.yaml`: a new `paper-trader-reconcile` group replaces the warning-level `PaperTraderReconcilerStalled`.
+  `PaperTraderReconcileDivergence` (critical, no `for`) fires on any increase of `paper_reconciliation_divergence_total` in 5m, per book and kind, now that the read races behind transient divergences are removed.
+  `PaperTraderReconcileStale` (critical, `for: 2m`) fires when a book's `paper_reconcile_last_run_timestamp_seconds` is more than 5m old.
+- `scripts/ci-tests/paper-reconcile-alert-rules-test.sh` runs promtool unit tests for both rules, as a step of the `NATS Alert Rules Test` job (its name is a required check).
+  The divergence rule needs go-paper-trader v0.21.0, which removes the read races and creates each divergence series at zero; merge this after that release is deployed.
+- go-paper-trader: every book's `risk:` block sets `duplicateWindow: 10s` and `priceCollarBps: 500` (v0.21.0's duplicate-order gate and price collar), and the configmap template renders both keys.
+  Older versions ignore them, and `release-check-paper-trader-books.sh` passes on both the deployed and these books with v0.21.0.
+
 ### Added (platform phase-114d, shared enforcement rules)
 
 - `lint/`: the rules every repository's CI shares (design: chalupa-brain `workstreams/platform/briefs/2026-12-enforcement-mechanisms.md`).

@@ -1,0 +1,109 @@
+# promtool unit tests for the paper-trader-reconcile alert group, run by
+# paper-reconcile-alert-rules-test.sh, which writes rules.yaml next to this file.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+
+  # A counter that never moves: no divergence in the whole hour.
+  - name: a flat divergence counter stays quiet
+    interval: 1m
+    input_series:
+      - series: 'paper_reconciliation_divergence_total{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+      - eval_time: 59m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+
+  # One divergence at 5m, long before the eval times below: the 5m window
+  # at 30m and 59m sees a flat counter.
+  - name: a divergence that rose long ago stays quiet
+    interval: 1m
+    input_series:
+      - series: 'paper_reconciliation_divergence_total{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="position_qty_mismatch"}'
+        values: '0x5 1x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+      - eval_time: 59m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+
+  # The counter steps from 0 to 1 at 11m; there is no for, so it pages at once.
+  - name: a single divergence fires at once, by kind
+    interval: 1m
+    input_series:
+      - series: 'paper_reconciliation_divergence_total{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="broker_only_order"}'
+        values: '0x10 1x50'
+      - series: 'paper_reconciliation_divergence_total{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: broker_only_order
+              severity: critical
+      - eval_time: 30m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+
+  # Every sweep is divergent: the counter climbs each minute.
+  - name: a divergence on every sweep keeps firing
+    interval: 1m
+    input_series:
+      - series: 'paper_reconciliation_divergence_total{namespace="schwab", pod="paper-1", book_id="sma-5x20", kind="local_only_order"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: sma-5x20
+              kind: local_only_order
+              severity: critical
+
+  # Under promtool time() at an eval is the eval timestamp in seconds, so a
+  # gauge whose values equal the sample timestamps is never stale.
+  - name: a sweep every 60s stays quiet
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '0+60x100'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+
+  # The pod still exposes the gauge but it froze at 600s (10m). Age passes
+  # 300s at 15m; the alert is pending for 2m and fires after 17m.
+  - name: a gauge that stops advancing fires after 5m plus 2m
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '0+60x10 600x50'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: PaperTraderReconcileStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: paper-1
+              book_id: alt-30s
+              severity: critical
