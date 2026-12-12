@@ -87,12 +87,17 @@ jobs:
           # For push, the files changed across the whole pushed range: HEAD~1
           # alone missed the earlier commits of a multi-commit push. A range
           # that cannot be resolved (new branch, force push, a before commit
-          # that cannot be fetched) runs every playbook.
+          # that cannot be fetched) runs every playbook. --no-renames lists a
+          # move as a delete and an add, so a file moved out of a role still
+          # counts for that role; quotePath=false keeps unusual names unquoted.
+          # Limit: a pending run replaced by a newer push (concurrency) is not
+          # diffed again, so its changes wait for the next push to those roles
+          # or a manual run of the playbook.
           ALL=false
           CHANGED=""
           if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] \
             && git fetch --quiet --depth=1 origin "$PUSH_BEFORE" \
-            && CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$GITHUB_SHA"); then
+            && CHANGED=$(git -c core.quotePath=false diff --no-renames --name-only "$PUSH_BEFORE" "$GITHUB_SHA"); then
             echo "Changed files ($PUSH_BEFORE..$GITHUB_SHA): $CHANGED"
           else
             echo "::warning::could not diff the pushed range ${PUSH_BEFORE:-none}..$GITHUB_SHA; running every playbook"

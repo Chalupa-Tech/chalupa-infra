@@ -704,8 +704,9 @@ spec:
         # vmalert keeps `for:` state in memory, so its restart re-pends every
         # rule here.
         # Which volume a claim is uses kube-state-metrics' current binding
-        # (kube_persistentvolumeclaim_info volumename, the Longhorn volume
-        # name), not Longhorn's own pvc labels: a released volume keeps its old
+        # (kube_persistentvolumeclaim_info volumename, the PV name, which is the
+        # Longhorn volume name for provisioned volumes and for restores made by
+        # docs/runbooks/longhorn-backups.md), not Longhorn's own pvc labels: a released volume keeps its old
         # claim's labels, so after a claim is recreated its old volume's
         # backups would otherwise stand in for the new one. The binding is held
         # for 6h (last_over_time) so a claim that is already overdue keeps

@@ -44,9 +44,11 @@ got=$(python3 "$PR" "$REPO/ansible/playbooks/docker-node.yml"); [ "$got" = 'pref
 mkdir -p "$D/gitbin"
 cat > "$D/gitbin/git" <<'SH'
 #!/bin/sh
+# Skip `-c key=value` options; diff must be asked for --no-renames.
+while [ "$1" = "-c" ]; do shift 2; done
 case "$1" in
   fetch) exit "${FAKE_FETCH_RC:-0}" ;;
-  diff) printf '%s\n' "$TEST_CHANGED" ;;
+  diff) case " $* " in *" --no-renames "*) printf '%s\n' "$TEST_CHANGED" ;; *) echo "diff without --no-renames" >&2; exit 98 ;; esac ;;
   *) exit 99 ;;
 esac
 SH

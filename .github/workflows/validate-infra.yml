@@ -16,6 +16,7 @@ on:
       - 'scripts/ci-tests/**'
       - 'k8s/platform/**'
       - '.github/scripts/**'
+      - 'ansible/**'
   pull_request:
     branches: [main]
     paths:
@@ -31,6 +32,7 @@ on:
       - 'scripts/ci-tests/**'
       - 'k8s/platform/**'
       - '.github/scripts/**'
+      - 'ansible/**'
 
 jobs:
   changes:
@@ -88,6 +90,7 @@ jobs:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
+              - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/placement-test.py'
               - 'k8s/platform/observability/**'
               - 'k8s/platform/victoria-logs/**'
