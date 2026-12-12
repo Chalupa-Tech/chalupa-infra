@@ -60,7 +60,7 @@ tests_case() {
   run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3")}"
 }
 
-# lint_case <name> <python_version> <ruff_extend_exclude>: the case's
+# lint_case <name> <python_version>: the case's
 # repository must hold its files first (write them under $CASE_DIR/repo).
 # The guard against a caller's own .shared-rules is skipped, since the test
 # makes that directory itself where the checkout would; the shared-rules-dir
@@ -69,7 +69,7 @@ lint_case() {
   # Where the shared-rules checkout puts lint/.
   mkdir -p "$CASE_DIR/repo/.shared-rules"
   cp -R "$ROOT/lint" "$CASE_DIR/repo/.shared-rules/lint"
-  run_job lint "{\"python_version\": $(json "$2"), \"ruff_extend_exclude\": $(json "$3")}" \
+  run_job lint "{\"python_version\": $(json "$2")}" \
     --skip "Install ruff and Semgrep" --skip "The shared rules' checkout directory is not the caller's"
 }
 
@@ -191,7 +191,7 @@ def pairs(a, b):
 EOF
 }
 
-new_case lint-clean; clean_py; lint_case lint-clean 3.13 ''
+new_case lint-clean; clean_py; lint_case lint-clean 3.13
 check "clean code passes Lint" rc_is 0
 check "  ruff ran" has "--- run: ruff"
 check "  Semgrep ran" has "--- run: Semgrep (shared rules)"
@@ -204,7 +204,7 @@ def f():
     except:
         return 0
 EOF
-lint_case bare-except 3.13 ''
+lint_case bare-except 3.13
 check "a bare except fails Lint" rc_is 1
 check "  reported as E722" has "E722"
 check "  and Semgrep still runs after the ruff failure" has "--- run: Semgrep (shared rules)"
@@ -214,23 +214,23 @@ check "  and Semgrep still runs after the ruff failure" has "--- run: Semgrep (s
 new_case zip-old-target
 mkdir -p "$CASE_DIR/repo/pkg"
 printf 'def pairs(a, b):\n    return list(zip(a, b))\n' > "$CASE_DIR/repo/pkg/z.py"
-lint_case zip-old-target 3.9 ''
+lint_case zip-old-target 3.9
 check "python_version reaches ruff: B905 is not reported at 3.9" rc_is 0
 
 new_case zip-strict
 mkdir -p "$CASE_DIR/repo/pkg"
 printf 'def pairs(a, b):\n    return list(zip(a, b))\n' > "$CASE_DIR/repo/pkg/z.py"
-lint_case zip-strict 3.13 ''
+lint_case zip-strict 3.13
 check "zip() without strict= fails Lint at 3.13" rc_is 1
 check "  reported as B905" has "B905"
 
 new_case patch-version
 mkdir -p "$CASE_DIR/repo/pkg"
 printf 'def pairs(a, b):\n    return list(zip(a, b))\n' > "$CASE_DIR/repo/pkg/z.py"
-lint_case patch-version 3.13.1 ''
+lint_case patch-version 3.13.1
 check "a 3.N.M python_version reaches ruff as py3N" has "B905"
 
-new_case bad-version; clean_py; lint_case bad-version 'pypy3.10' ''
+new_case bad-version; clean_py; lint_case bad-version 'pypy3.10'
 check "a python_version ruff cannot target fails Lint" rc_is 1
 check "  with a message naming the input" has "python_version 'pypy3.10'"
 
@@ -239,43 +239,45 @@ check "  with a message naming the input" has "python_version 'pypy3.10'"
 new_case own-config; clean_py
 printf '[lint]\nselect = []\nignore = ["E722"]\n' > "$CASE_DIR/repo/ruff.toml"
 printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/pkg/bad.py"
-lint_case own-config 3.13 ''
+lint_case own-config 3.13
 check "the repository's own ruff.toml is not read" rc_is 1
 check "  E722 reported despite it" has "E722"
 
+# What ruff skips is lint/ruff.toml's alone: any directory named tests.
 new_case exclude; clean_py
-mkdir -p "$CASE_DIR/repo/tests" "$CASE_DIR/repo/scripts"
+mkdir -p "$CASE_DIR/repo/tests" "$CASE_DIR/repo/pkg/tests" "$CASE_DIR/repo/scripts"
 printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/tests/t.py"
+printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/pkg/tests/t.py"
 printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/scripts/s.py"
-lint_case exclude 3.13 'tests,scripts'
-check "ruff_extend_exclude skips every listed path" rc_is 0
+lint_case exclude 3.13
+check "code outside tests/ is checked" rc_is 1
+check "  the script is reported" has "scripts/s.py"
+check "  tests/ is not" lacks "tests/t.py"
 
-new_case exclude-one; clean_py
-mkdir -p "$CASE_DIR/repo/tests" "$CASE_DIR/repo/scripts"
-printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/tests/t.py"
-printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/scripts/s.py"
-lint_case exclude-one 3.13 'tests'
-check "a path not in ruff_extend_exclude is still checked" rc_is 1
-check "  the unexcluded file is the one reported" has "scripts/s.py"
-check "  the excluded file is not" lacks "tests/t.py"
+new_case no-exclude-input
+check "the workflow has no input that narrows the ruff scan" python3 -I - "$WF" <<'PY'
+import sys, yaml
+inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
+sys.exit(1 if any("exclude" in k for k in inputs) else 0)
+PY
 
 new_case semgrep-error; clean_py
 printf 'def count(d, k):\n    return d.get(k, 0)\n' > "$CASE_DIR/repo/pkg/counts.py"
-lint_case semgrep-error 3.13 ''
+lint_case semgrep-error 3.13
 check "a shared Semgrep ERROR rule fails Lint" rc_is 1
 check "  ruff passed first" has "--- run: Semgrep (shared rules)"
 check "  reported by the rule" has "dict-get-zero-default"
 
 # The shared rules' own test cases are moved out of the workspace before
 # either tool scans it: lint/semgrep/rules.py has a finding on every rule.
-new_case rules-moved; clean_py; lint_case rules-moved 3.13 ''
+new_case rules-moved; clean_py; lint_case rules-moved 3.13
 check "the shared rules' test cases are not scanned" rc_is 0
 check "  and are gone from the workspace" test ! -e "$CASE_DIR/repo/.shared-rules"
 
 # A caller's own .shared-rules would be replaced by the checkout.
 new_case shared-rules-dir; clean_py
 mkdir -p "$CASE_DIR/repo/.shared-rules"
-run_job lint '{"python_version": "3.13", "ruff_extend_exclude": ""}' --skip "Install ruff and Semgrep"
+run_job lint '{"python_version": "3.13"}' --skip "Install ruff and Semgrep"
 check "a caller with its own .shared-rules is refused" rc_is 1
 check "  with a message naming the directory" has ".shared-rules exists"
 
@@ -285,7 +287,7 @@ printf 'pkg/ignored.py\npkg/ignored_sg.py\n' > "$CASE_DIR/repo/.gitignore"
 printf 'try:\n    pass\nexcept:\n    pass\n' > "$CASE_DIR/repo/pkg/ignored.py"
 printf 'def count(d, k):\n    return d.get(k, 0)\n' > "$CASE_DIR/repo/pkg/ignored_sg.py"
 git -C "$CASE_DIR/repo" init -q && git -C "$CASE_DIR/repo" add -f . >/dev/null
-lint_case gitignored 3.13 ''
+lint_case gitignored 3.13
 check "ruff checks a file .gitignore names" rc_is 1
 check "  reported" has "pkg/ignored.py"
 check "Semgrep scans a tracked file .gitignore names" has "pkg/ignored_sg.py"
@@ -293,7 +295,7 @@ check "Semgrep scans a tracked file .gitignore names" has "pkg/ignored_sg.py"
 # Semgrep's default skips files over 1 MB without failing.
 new_case large-file; clean_py
 { printf 'def count(d, k):\n    return d.get(k, 0)\n'; head -c 1100000 /dev/zero | tr '\0' '#'; printf '\n'; } > "$CASE_DIR/repo/pkg/big.py"
-lint_case large-file 3.13 ''
+lint_case large-file 3.13
 check "a Python file over 1 MB is still scanned by Semgrep" rc_is 1
 check "  reported by the rule" has "dict-get-zero-default"
 
@@ -407,6 +409,14 @@ check "harness: ! binds tighter than ==" test "$(harness_eval '!inputs.a == true
 new_case harness-syntax
 set +e; harness_eval 'success() failure()' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
 check "harness: an expression that does not parse is a harness error (2), not a step failure" rc_is 2
+new_case harness-chained
+set +e; harness_eval 'false == false == true' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+check "harness: a chained comparison (Python chains, GitHub does not) is a harness error" rc_is 2
+new_case harness-empty-group
+set +e; harness_eval 'success() && ()' > "$CASE_DIR/log" 2>&1; RC=$?; set -e
+check "harness: empty parentheses are a harness error" rc_is 2
+new_case harness-grouped
+check "harness: a grouped comparison compared again is fine" test "$(harness_eval "(inputs.a == '') == true" 2>&1)" = true
 
 echo "python-ci: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

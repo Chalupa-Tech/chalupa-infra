@@ -7,7 +7,7 @@ Design and measurements: chalupa-brain `workstreams/platform/briefs/2026-12-enfo
 |---|---|---|
 | `golangci-rules.yml` | `go-ci-reusable.yml` Lint job, every Go repository | yes |
 | `semgrep/rules.yml` | the Lint job of `go-ci-reusable.yml` and of `python-ci-reusable.yml` | `ERROR` rules; `WARNING` rules only report |
-| `ruff.toml` | `python-ci-reusable.yml` Lint job, every Python repository (a repository's own `ruff.toml` is not read) | yes |
+| `ruff.toml` | `python-ci-reusable.yml` Lint job, every Python repository (a repository's own `ruff.toml` is not read; `tests` directories are skipped here, not by the caller) | yes |
 | `squawk.toml` | `shared-rules.yml`, over `k8s/apps/schwab/timescaledb/migrations/*.sql` | yes |
 | `kyverno/policies/` | `shared-rules.yml`, over `helm template` of each chart under `k8s/apps` | yes |
 

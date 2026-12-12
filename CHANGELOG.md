@@ -13,14 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A caller whose job id is `ci` reports `ci / Tests`, `ci / Lint` and so on: those are the names a ruleset requires.
   No input skips a check a ruleset could require: Lint has no switch, Database Tests runs (and fails) when only one of its two inputs is given, a command of only blanks or comments is refused, and a PR that deletes `CHANGELOG.md` fails Enforce Changelog with the release gate off too (the Go copy checks that only under the gate).
   A caller that tracks `.shared-rules` or `.infra-migrations`, where the workflow checks out other repositories, is refused.
-- `lint/ruff.toml`: the ruff selection (phase 114c), moved from py-ranking-rig so every Python repository runs one file. The Lint job passes it with `--config`, so a repository's own `ruff.toml` is not read, with `--target-version` from `python_version` and the caller's `ruff_extend_exclude`; Semgrep runs the shared rules after ruff, even when ruff fails.
+- `lint/ruff.toml`: the ruff selection (phase 114c), moved from py-ranking-rig so every Python repository runs one file. The Lint job passes it with `--config`, so a repository's own `ruff.toml` is not read, with `--target-version` from `python_version`; what ruff skips (any `tests` directory, as the shared Semgrep rules skip `tests/`) is set in that file alone, so no caller input can narrow the scan. Semgrep runs the shared rules after ruff, even when ruff fails.
   Both tools scan tracked files that `.gitignore` names, and Semgrep files over 1 MB; the tools run on Python 3.13 whatever the caller's version.
 - `scripts/ci-tests/python-ci-test.sh`, run by `validate-infra.yml`'s `Python CI Workflow Test` with the pinned ruff and Semgrep: the Tests and Lint jobs fail on a failing test, check, ruff finding or Semgrep `ERROR` rule, read no repository `ruff.toml`, and honour the target version and the excludes.
 
 ### Changed (platform phase-114e)
 
 - `scripts/ci-tests/workflow-job.py` evaluates `failure()`, `always()` and `cancelled()` as well as `success()`, and keeps going after a failed step as GitHub does: a step whose `if:` names no status function is skipped, and one with `!cancelled()` runs.
-  Status calls are found from the parsed tokens (case-insensitive, spaces allowed in the parentheses, never inside a quoted string), `!` binds tighter than `==` as on GitHub, and an expression that does not parse, or a step with `continue-on-error`, is a harness error (exit 2).
+  Status calls are found from the parsed tokens (case-insensitive, spaces allowed in the parentheses, never inside a quoted string), `!` binds tighter than `==` as on GitHub, and an expression that does not parse, a chained comparison, empty parentheses, or a step with `continue-on-error`, is a harness error (exit 2).
 
 ### Added (platform phase-114d, shared enforcement rules)
 

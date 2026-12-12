@@ -1,8 +1,8 @@
 # The ruff selection every Python repository's CI runs: python-ci-reusable.yml's
 # Lint job passes this file with --config, so a repository's own ruff.toml is
 # not read. The target version comes from the caller's python_version input
-# (--target-version), and paths to skip from its ruff_extend_exclude input.
-# Locally, from a repository beside this one:
+# (--target-version); what is skipped is set here only, so no caller can
+# narrow the scan. Locally, from a repository beside this one:
 #   ruff check --config ../chalupa-infra/lint/ruff.toml --target-version py313 .
 #
 # The selection is chalupa-brain's platform phase 114c brief
@@ -10,6 +10,11 @@
 # handling, silent truncation and stale suppressions. Every exception is a
 # `# noqa: <code> - <reason>` on its line; RUF100 refuses one that suppresses
 # nothing.
+
+# Any directory named tests, at any depth, as the shared Semgrep rules skip
+# tests/: the rules are for the code that runs, and a test may deliberately
+# do what they forbid.
+extend-exclude = ["tests"]
 
 [lint]
 select = [

@@ -65,11 +65,6 @@ on:
         required: false
         type: string
         default: '0.17.7'
-      ruff_extend_exclude:
-        description: 'Paths ruff skips, comma-separated, relative to the repository root (the rig passes tests)'
-        required: false
-        type: string
-        default: ''
       changelog_release_gate:
         description: 'Enforce Changelog also fails a PR that adds lines under [Unreleased] without cutting a numbered release heading, unless it carries the release-deferred label (the caller must trigger on labeled and unlabeled too)'
         required: false
@@ -285,7 +280,6 @@ jobs:
       - name: ruff
         env:
           PYTHON_VERSION: ${{ inputs.python_version }}
-          EXTEND_EXCLUDE: ${{ inputs.ruff_extend_exclude }}
         run: |
           # 3.13 (or 3.13.1) -> py313: the target decides which rules apply
           # (B905 only from 3.10), so ruff checks for the version the tests
@@ -296,12 +290,9 @@ jobs:
           fi
           # Every Python file in the checkout, a tracked one matching
           # .gitignore included; only ruff's default excludes (.venv, build,
-          # ...) and the caller's ruff_extend_exclude are skipped.
+          # ...) and lint/ruff.toml's are skipped. No input narrows it.
           args=(--config "$RUNNER_TEMP/shared-rules/ruff.toml" --target-version "py3${BASH_REMATCH[1]}"
                 --no-respect-gitignore --output-format github)
-          if [ -n "$EXTEND_EXCLUDE" ]; then
-            args+=(--extend-exclude "$EXTEND_EXCLUDE")
-          fi
           ruff check "${args[@]}" .
 
       # ERROR rules fail the job; WARNING rules are reports, printed only.

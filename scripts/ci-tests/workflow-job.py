@@ -116,6 +116,9 @@ class Ctx:
         # opens NOT( and is closed after the operand that follows it, a value
         # or a parenthesised group. `pending` holds the depth each was opened at.
         depth, pending = 0, []
+        # Python chains `a == b == c` and reads `()` as a tuple; GitHub does
+        # neither, so both are refused. cmp[d]: a comparison is open at depth d.
+        cmp, prev = [False], None
 
         def operand_done():
             while pending and pending[-1] == depth:
@@ -123,6 +126,19 @@ class Ctx:
                 out.append(")")
 
         for m in self.tokens(expr):
+            if m["op"] == ")" and prev == "(":
+                harness_error(f"empty parentheses in {expr!r}")
+            prev = m["op"]
+            if m["op"] in ("==", "!="):
+                if cmp[-1]:
+                    harness_error(f"chained comparison in {expr!r}")
+                cmp[-1] = True
+            elif m["op"] in ("&&", "||"):
+                cmp[-1] = False
+            elif m["op"] == "(":
+                cmp.append(False)
+            elif m["op"] == ")" and len(cmp) > 1:
+                cmp.pop()
             if m["str"]:
                 out.append(f"CIStr({m['str'][1:-1].replace(chr(39) * 2, chr(39))!r})")
                 operand_done()
