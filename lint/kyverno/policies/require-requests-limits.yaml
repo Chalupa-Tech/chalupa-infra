@@ -1,0 +1,45 @@
+# Every container of every workload the app charts render sets CPU and memory
+# requests and a memory limit (C4). Run in CI by shared-rules.yml over
+# `helm template` of each chart under k8s/apps; tests in lint/kyverno/tests.
+# Kyverno's library policy matches Pods only, and none of its policies match
+# Argo Rollouts, so this one names every workload kind we render.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-requests-limits
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [rollouts]
+  variables:
+    - name: pod
+      expression: >-
+        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec
+    - name: containers
+      expression: >-
+        variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
+  validations:
+    - expression: >-
+        variables.containers.all(c,
+          has(c.resources) && has(c.resources.requests) && has(c.resources.limits) &&
+          'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+          'memory' in c.resources.limits)
+      messageExpression: >-
+        object.kind + ' ' + object.metadata.name +
+        ': every container needs CPU and memory requests and a memory limit; missing on ' +
+        variables.containers.filter(c,
+          !(has(c.resources) && has(c.resources.requests) && has(c.resources.limits) &&
+            'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+            'memory' in c.resources.limits)).map(c, c.name).join(', ')

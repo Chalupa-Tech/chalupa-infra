@@ -1,0 +1,36 @@
+# The shared Go rules: golangci-lint runs this file in every Go repo's Lint
+# job (go-ci-reusable.yml, "Shared rules"), beside the repo's own lint.
+# Design: chalupa-brain workstreams/platform/briefs/2026-12-enforcement-mechanisms.md.
+#
+# A rule is listed here only once every site it reports is fixed, in every repo
+# that calls the workflow, and it covers all code, not only new lines.
+# The forbidigo bans (direct settle, raw JetStream publish, strconv in config
+# packages, time.Time.Weekday) wait for the primitive each one points to and are
+# added in the change that lands it, with that primitive's own package as the
+# only exclusion.
+version: "2"
+
+run:
+  # Test files build requests and listeners as they like.
+  tests: false
+
+linters:
+  default: none
+  enable:
+    # A request or a listener built without a context cannot be cancelled (R10).
+    - noctx
+    # A response body that is never closed holds its connection (R10).
+    - bodyclose
+    # Every //nolint names the linter it silences and says why.
+    - nolintlint
+  settings:
+    nolintlint:
+      require-specific: true
+      require-explanation: true
+      # A directive may be for a linter only the repo's own config runs.
+      allow-unused: true
+
+issues:
+  # Every finding in one run: the defaults show 3 of a kind and 50 per linter.
+  max-same-issues: 0
+  max-issues-per-linter: 0

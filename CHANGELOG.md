@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (platform phase-114d, shared enforcement rules)
+
+- `lint/`: the rules every repository's CI shares (design: chalupa-brain `workstreams/platform/briefs/2026-12-enforcement-mechanisms.md`).
+  `golangci-rules.yml` turns on `noctx`, `bodyclose` and `nolintlint` (a named linter and a reason on every `//nolint`), test files excluded, with no cap on repeated findings.
+  `semgrep/rules.yml` holds the structural rules for Go (an `http.Client` without `Timeout`, `oauth2.NewClient`, `http.DefaultClient` or `DefaultTransport`, `io.ReadAll` without a limit) and Python (`isnan` without `isinf`, `fill_null` with a constant, `dict.get(k, 0)`), all blocking, and two report-only rules (a success value set first, a decode error skipped uncounted); `semgrep/rules.go` and `rules.py` are its test cases.
+  `squawk.toml` and `kyverno/` are below.
+  The forbidigo bans (direct settle, raw JetStream publish, `strconv` in config packages, `Weekday`) and the counted-skip rule turn on with their primitives (platform 114b).
+- `go-ci-reusable.yml`'s Lint job runs the shared golangci config and Semgrep after the repository's own lint, as separate steps that run even when it fails, from the commit the workflow itself runs at (`job.workflow_repository`, `job.workflow_sha`).
+  Every Go caller passes today: each site the rules reported was fixed, or carries `nosemgrep: <rule> - <reason>`, in the same change.
+- `shared-rules.yml` checks `lint/` on every change to it, to the app charts or to `go-ci-reusable.yml`: Semgrep's rule tests, `golangci-lint config verify`, squawk over the TimescaleDB migrations, and our Kyverno policies (`require-requests-limits`, `disallow-latest-tag`, matching Deployment, StatefulSet, DaemonSet, Job, CronJob and Argo Rollout) tested with `kyverno test` and applied to `helm template` of every app chart.
+- squawk (`lint/squawk.toml`) assumes each file is one transaction, as the migration Job runs it, and excludes the timeout and `bigint` preference rules with their reasons.
+  The six applied migrations whose only report is `ban-drop-function` on a temporary helper are excluded by name: an applied file cannot carry a `-- squawk-ignore` line, because the Job fails on its changed checksum.
+
 ### Fixed (fw-infra phase 16, cross-site routes survive a link drop)
 
 - `wireguard_tunnel`: on client nodes, the cross-site routes belong to the uplink's manager instead of the `wg-static-routes` oneshot, which installed them once at boot: NetworkManager `ipv4.routes` on the uplink connection (dpi1, dpi3), or a systemd-networkd drop-in (fw1). A carrier loss on 2026-11-24 flushed the routes for 17.5 hours; a 70 s link drop on each node now restores them by itself. The oneshot and its script are removed only after the link manager holds every route live and in the file the next boot reads (the NetworkManager profile under `/etc`, or the networkd drop-in), parsed from disk.

@@ -1,0 +1,42 @@
+# Every container image of every workload the app charts render names a tag
+# that is not `latest`, or a digest (C3): a moving tag makes what runs differ
+# from git. Run in CI by shared-rules.yml; tests in lint/kyverno/tests.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-latest-tag
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [rollouts]
+  variables:
+    - name: pod
+      expression: >-
+        object.kind == 'CronJob' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec
+    - name: containers
+      expression: >-
+        variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
+    # An image is pinned when it has a digest, or a tag other than latest. The
+    # tag is after the last ':' of the part after the last '/', so a
+    # registry port (host:5000/name) is not taken for one.
+    - name: unpinned
+      expression: >-
+        variables.containers.filter(c, !c.image.contains('@sha256:') &&
+          (!c.image.substring(c.image.lastIndexOf('/') + 1).contains(':') || c.image.endsWith(':latest')))
+  validations:
+    - expression: variables.unpinned.size() == 0
+      messageExpression: >-
+        object.kind + ' ' + object.metadata.name + ': an image needs a tag other than latest, or a digest: ' +
+        variables.unpinned.map(c, c.name + '=' + c.image).join(', ')

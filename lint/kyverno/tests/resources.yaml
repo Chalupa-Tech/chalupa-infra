@@ -1,0 +1,123 @@
+# Workloads for kyverno-test.yaml: each kind the charts render, and one fault
+# per resource.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: good
+spec:
+  selector: {matchLabels: {app: good}}
+  template:
+    metadata: {labels: {app: good}}
+    spec:
+      initContainers:
+        - name: init
+          image: gitea.tailbecff0.ts.net/chalupa-tech/init:1.0.0
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 16Mi}}
+      containers:
+        - name: app
+          image: registry.example:5000/app@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: no-memory-limit
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+          resources: {requests: {cpu: 10m, memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: init-without-requests
+spec:
+  selector: {matchLabels: {app: x}}
+  template:
+    metadata: {labels: {app: x}}
+    spec:
+      initContainers:
+        - name: init
+          image: example/init:1.0.0
+      containers:
+        - name: app
+          image: example/app:1.2.3
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: rollout-latest
+spec:
+  selector: {matchLabels: {app: r}}
+  template:
+    metadata: {labels: {app: r}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:latest
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: rollout-no-cpu-request
+spec:
+  selector: {matchLabels: {app: r}}
+  template:
+    metadata: {labels: {app: r}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:2.0.0
+          resources: {requests: {memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cron-untagged
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: registry.example:5000/job
+              resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cron-good
+spec:
+  schedule: "0 1 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: registry.example:5000/job:0.4.1
+              resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: daemon-no-resources
+spec:
+  selector: {matchLabels: {app: d}}
+  template:
+    metadata: {labels: {app: d}}
+    spec:
+      containers:
+        - name: agent
+          image: example/agent:3.1.0

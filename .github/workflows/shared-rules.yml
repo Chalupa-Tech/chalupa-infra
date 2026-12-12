@@ -1,0 +1,124 @@
+name: Shared Rules
+
+# The rules under lint/ and the checks this repository runs with them.
+# Design: chalupa-brain workstreams/platform/briefs/2026-12-enforcement-mechanisms.md.
+#
+# - lint/golangci-rules.yml and lint/semgrep/rules.yml are run in every Go
+#   repository by go-ci-reusable.yml's Lint job, and the Semgrep file by
+#   py-ranking-rig's CI: here they are checked (config verify, rule tests).
+# - lint/squawk.toml: squawk over the TimescaleDB migrations.
+# - lint/kyverno: our Kyverno policies, tested, then applied to every app
+#   chart as `helm template` renders it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lint/**'
+      - 'k8s/apps/**'
+      - '.github/workflows/shared-rules.yml'
+      - '.github/workflows/go-ci-reusable.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lint/**'
+      - 'k8s/apps/**'
+      - '.github/workflows/shared-rules.yml'
+      - '.github/workflows/go-ci-reusable.yml'
+
+permissions:
+  contents: read
+
+env:
+  # Each pin is the version the rules were measured with.
+  GOLANGCI_LINT_VERSION: v2.15.0
+  SEMGREP_VERSION: 1.189.0
+  SQUAWK_VERSION: 2.75.0
+  KYVERNO_VERSION: v1.20.0
+  # sha256 of kyverno-cli_v1.20.0_linux_x86_64.tar.gz, from the release's
+  # checksums.txt.
+  KYVERNO_SHA256: 06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2
+
+jobs:
+  rules:
+    name: Rule Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Semgrep
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --disable-pip-version-check "semgrep==$SEMGREP_VERSION"
+          echo "$RUNNER_TEMP/semgrep/bin" >> "$GITHUB_PATH"
+
+      # Every rule's `ruleid:` lines are reported and its `ok:` lines are not.
+      - name: Semgrep rule tests
+        run: semgrep --test --metrics=off --disable-version-check lint/semgrep/
+
+      - name: golangci-lint config
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          install-only: true
+
+      - name: Verify the shared golangci-lint config
+        run: golangci-lint config verify --config lint/golangci-rules.yml
+
+  migrations:
+    name: Migration Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install squawk
+        run: |
+          python3 -m venv "$RUNNER_TEMP/squawk"
+          "$RUNNER_TEMP/squawk/bin/pip" install --quiet --disable-pip-version-check "squawk-cli==$SQUAWK_VERSION"
+          echo "$RUNNER_TEMP/squawk/bin" >> "$GITHUB_PATH"
+
+      # Exits 1 on any report: a change that breaks a reader still running
+      # the old schema (C2). Exclusions and their reasons: lint/squawk.toml.
+      - name: squawk
+        run: squawk --config lint/squawk.toml k8s/apps/schwab/timescaledb/migrations/*.sql
+
+  charts:
+    name: Chart Policies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install the Kyverno CLI
+        run: |
+          cd "$RUNNER_TEMP"
+          f="kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz"
+          curl -fsSLO "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/$f"
+          echo "$KYVERNO_SHA256  $f" | sha256sum -c -
+          mkdir kyverno && tar -xzf "$f" -C kyverno kyverno
+          echo "$RUNNER_TEMP/kyverno" >> "$GITHUB_PATH"
+
+      # Each policy says what it should of the cases in lint/kyverno/tests.
+      - name: Policy tests
+        run: kyverno test lint/kyverno/tests
+
+      - name: Render the app charts
+        run: |
+          mkdir -p "$RUNNER_TEMP/rendered"
+          find k8s/apps -name Chart.yaml -printf '%h\n' | sort | while read -r d; do
+            n=$(echo "${d#k8s/apps/}" | tr / _)
+            if ! helm template m "$d" > "$RUNNER_TEMP/rendered/$n.yaml"; then
+              echo "::error::helm template $d failed"
+              exit 1
+            fi
+          done
+          ls "$RUNNER_TEMP/rendered"
+
+      # Exits 1 when a workload fails a policy.
+      - name: Apply the policies
+        run: kyverno apply lint/kyverno/policies/ --resource "$RUNNER_TEMP/rendered/"

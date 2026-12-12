@@ -1,0 +1,185 @@
+# The shared structural rules, Go and Python, run by Semgrep CE:
+#   go-ci-reusable.yml ("Shared rules") in every Go repo, and the rig's CI.
+# Design: chalupa-brain workstreams/platform/briefs/2026-12-enforcement-mechanisms.md.
+#
+# Severity decides what a rule does:
+#   ERROR    blocks: the job runs `semgrep scan --severity ERROR --error`.
+#   WARNING  is a report: the job prints it and does not fail.
+# A rule is ERROR only once every site it reports is fixed or carries a
+# `nosemgrep: <id>` with the reason on the same line.
+#
+# The test cases are rules.go and rules.py beside this file
+# (`semgrep --test lint/semgrep/`): an `ruleid:` line must be reported,
+# an `ok:` line must not.
+#
+# Waiting for their primitives (chalupa-brain platform 114b), so not here yet:
+# the `.weekday()` ban in Python (the calendar).
+
+rules:
+  # ---------------------------------------------------------------- Go, R10
+  - id: http-client-without-timeout
+    languages: [go]
+    severity: ERROR
+    message: >-
+      An http.Client without Timeout waits as long as the server does (R10).
+      Set Timeout.
+    paths:
+      exclude: ['*_test.go', '**/testutil/**']
+    patterns:
+      - pattern-either:
+          - pattern: 'http.Client{...}'
+          - pattern: '&http.Client{...}'
+      - pattern-not: 'http.Client{..., Timeout: $T, ...}'
+      - pattern-not: '&http.Client{..., Timeout: $T, ...}'
+
+  - id: oauth2-newclient
+    languages: [go]
+    severity: ERROR
+    message: >-
+      oauth2.NewClient returns a client with no Timeout (R10).
+      Build an http.Client with Timeout and an oauth2.Transport.
+    paths:
+      exclude: ['*_test.go', '**/testutil/**']
+    pattern: oauth2.NewClient(...)
+
+  - id: default-transport-or-client
+    languages: [go]
+    severity: ERROR
+    message: >-
+      http.DefaultClient has no Timeout, and http.DefaultTransport is shared
+      process state with no response-header deadline (R10).
+      Use a client and transport of your own.
+    paths:
+      exclude: ['*_test.go', '**/testutil/**']
+    pattern-either:
+      - pattern: http.DefaultClient
+      - pattern: http.DefaultTransport
+
+  - id: readall-unbounded
+    languages: [go]
+    severity: ERROR
+    message: >-
+      io.ReadAll reads whatever the other side sends (R10).
+      Read through io.LimitReader, and refuse a body that reaches the limit.
+    paths:
+      exclude: ['*_test.go', '**/testutil/**']
+    patterns:
+      - pattern: io.ReadAll($R)
+      - pattern-not: io.ReadAll(io.LimitReader(...))
+
+  # ---------------------------------------------------------- Go, reports
+  - id: verdict-default-true
+    languages: [go]
+    severity: WARNING
+    message: >-
+      A success value is set first and changed only under a condition (R5):
+      a path that forgets the condition reports success. Report only.
+    paths:
+      exclude: ['*_test.go', '**/testutil/**']
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $V := true
+              ...
+              if $C {
+                ...
+                $V = false
+                ...
+              }
+          - pattern: |
+              $V := "ok"
+              ...
+              if $C {
+                ...
+                $V = $X
+                ...
+              }
+
+  # Becomes ERROR with the skip primitive (platform 114b, row 5).
+  - id: skip-after-decode-error-uncounted
+    languages: [go]
+    severity: WARNING
+    message: >-
+      A decode error skipped with continue and nothing counted (R7, E1).
+      Report only until the counted skip lands.
+    paths:
+      exclude: ['*_test.go', '**/testutil/**']
+    patterns:
+      - pattern-either:
+          - pattern: |
+              if $ERR := json.Unmarshal(...); $ERR != nil {
+                ...
+                continue
+              }
+          - pattern: |
+              $ERR = json.Unmarshal(...)
+              if $ERR != nil {
+                ...
+                continue
+              }
+          - pattern: |
+              $ERR := json.Unmarshal(...)
+              if $ERR != nil {
+                ...
+                continue
+              }
+      - pattern-not: |
+          if $ERR := json.Unmarshal(...); $ERR != nil {
+            ...
+            $C.Inc()
+            ...
+          }
+      - pattern-not: |
+          if $ERR := json.Unmarshal(...); $ERR != nil {
+            ...
+            $SKIP(..., $REASON, ...)
+            ...
+          }
+
+  # ------------------------------------------------------------- Python
+  - id: isnan-without-isinf
+    languages: [python]
+    severity: ERROR
+    message: >-
+      isnan lets an infinity through (M3).
+      Use math.isfinite, or test isinf as well.
+    paths:
+      exclude: [tests/, 'test_*.py']
+    patterns:
+      - pattern-either:
+          - pattern: math.isnan($X)
+          - pattern: np.isnan($X)
+          - pattern: numpy.isnan($X)
+      - pattern-not-inside: $A or math.isinf($X)
+      - pattern-not-inside: math.isinf($X) or $A
+      - pattern-not-inside: $A or np.isinf($X)
+      - pattern-not-inside: np.isinf($X) or $A
+
+  - id: fill-null-constant
+    languages: [python]
+    severity: ERROR
+    message: >-
+      fill_null with a constant turns a missing value into a real one (R7).
+      Keep it missing, or say on the line why the constant is the true value.
+    paths:
+      exclude: [tests/, 'test_*.py']
+    patterns:
+      - pattern-either:
+          - pattern: $E.fill_null($C)
+          - pattern: $E.fill_null(value=$C)
+      # A literal: a number, a string, True, False or None.
+      - metavariable-regex:
+          metavariable: $C
+          regex: ^(-?[0-9][0-9_.eE+-]*|True|False|None|"[^"]*"|'[^']*')$
+
+  - id: dict-get-zero-default
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A missing key read as 0 (R7).
+      Read it as missing, or say on the line why 0 is the true value.
+    paths:
+      exclude: [tests/, 'test_*.py']
+    pattern-either:
+      - pattern: $D.get($K, 0)
+      - pattern: $D.get($K, 0.0)
