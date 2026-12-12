@@ -616,38 +616,42 @@ spec:
 
     # The paper trader's reconciler compares each book's in-memory cash,
     # positions and orders with the fold of paper_fills and
-    # paper_order_events, once every 60s.
-    # The read races that used to cause transient divergences are fixed,
-    # so any divergence now means the books disagree and is real.
-    # That is why a divergence pages instead of waiting out a window.
-    # PaperTraderReconcileDivergence and PaperTraderReconcileStale replace
-    # the warning-level PaperTraderReconcilerStalled.
-    # All sweeps reporting a divergence is now a divergence page.
-    # A stalled reconcile goroutine is the stale rule.
+    # paper_order_events every 60s, exactly and at a fill watermark
+    # (go-paper-trader v0.21.0, paper-trading-realism phase-20). The read
+    # races behind its old transient divergences are gone, so any
+    # divergence is real and pages.
+    # These two rules replace the warning-level PaperTraderReconcilerStalled.
     - name: paper-trader-reconcile
       rules:
+        # Reads the age of the last divergent sweep per book and kind, not
+        # increase() of paper_reconciliation_divergence_total: the first
+        # sweep runs before the first scrape, and a series first scraped
+        # already holding its divergence shows no increase. The gauge is 0
+        # until a book's first divergence, and exists only in v0.21.0+,
+        # so the rule is inert against older images. It fires for 5m
+        # after the last divergence.
         - alert: PaperTraderReconcileDivergence
-          expr: sum by (namespace, book_id, kind) (increase(paper_reconciliation_divergence_total[5m])) > 0
+          expr: (time() - max by (namespace, book_id, kind) (paper_reconcile_last_divergence_timestamp_seconds)) < 300
           for: 0m
           labels:
             severity: critical
           annotations:
             summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} reconciler found a {{ "{{" }} $labels.kind {{ "}}" }} divergence"
-            description: "Cash, positions or orders held in memory for book {{ "{{" }} $labels.book_id {{ "}}" }} disagree with the fold of paper_fills and paper_order_events (kind {{ "{{" }} $labels.kind {{ "}}" }}). Look at panel \"Divergence rate by kind\" on https://grafana.chalupatech.com/d/paper-trading and at the \"reconciliation discrepancy\" log lines in go-paper-trader."
+            description: "Cash, positions or orders held in memory for book {{ "{{" }} $labels.book_id {{ "}}" }} disagree with the fold of paper_fills and paper_order_events (kind {{ "{{" }} $labels.kind {{ "}}" }}). The page repeats on the critical route's interval while divergences continue; every one is a \"reconciliation discrepancy\" log line in go-paper-trader and a point on panel \"Divergence rate by kind\" on https://grafana.chalupatech.com/d/paper-trading."
 
-        # A book whose sweep has not run for 5 minutes has a stalled
-        # reconcile goroutine; sweeps run every 60s and the gauge is
-        # set on healthy and divergent sweeps alike.
-        # A series that vanished (the pod is down) is covered by the
-        # pod-level alerts, not by this rule.
+        # The gauge advances only when a sweep completes its comparison
+        # and is seeded with the reconciler's start time, so a stalled
+        # goroutine, a first sweep that never completes and reads that
+        # keep failing all go stale. A series that vanished (the pod is
+        # down) is covered by the pod-level alerts.
         - alert: PaperTraderReconcileStale
           expr: time() - paper_reconcile_last_run_timestamp_seconds > 300
           for: 2m
           labels:
             severity: critical
           annotations:
-            summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} reconciler has not swept for 5m"
-            description: "The last reconciler sweep for book {{ "{{" }} $labels.book_id {{ "}}" }} was more than 5 minutes ago, so the reconcile goroutine is stalled and divergences would go unseen. Check the go-paper-trader pod's logs for the reconcile loop and panel \"Divergence rate by kind\" on https://grafana.chalupatech.com/d/paper-trading."
+            summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} reconciler has not completed a sweep for 5m"
+            description: "The last completed reconciler comparison for book {{ "{{" }} $labels.book_id {{ "}}" }} was more than 5 minutes ago: the reconcile goroutine is stalled or its reads keep failing, so divergences would go unseen. Look for \"reconciliation read error\" in the go-paper-trader logs and at panel \"Divergence rate by kind\" on https://grafana.chalupatech.com/d/paper-trading."
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info
