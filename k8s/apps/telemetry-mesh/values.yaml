@@ -1,7 +1,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-telemetry-mesh
-  tag: v0.3.1
+  tag: latest
 
 grpcPort: 9090
 httpPort: 8080
@@ -14,5 +14,4 @@ resources:
   requests:
     cpu: 5m
     memory: 16Mi
-  limits:
-    memory: 64Mi
+  limits: {}

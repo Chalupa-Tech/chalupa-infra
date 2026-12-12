@@ -37,7 +37,7 @@ func clients(ctx context.Context, src oauth2.TokenSource, resp *http.Response) {
 
 	// ruleid: readall-unbounded
 	_, _ = io.ReadAll(resp.Body)
-	// ok: readall-unbounded
+	// ruleid: readall-unbounded
 	_, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
