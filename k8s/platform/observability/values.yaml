@@ -14,12 +14,15 @@ victoria-metrics-k8s-stack:
       extraArgs:
         search.maxConcurrentRequests: "4"
         search.maxQueueDuration: "30s"
+      # OOMKilled at 2Gi on 2026-12-10 (highest sample 2040 MiB) and again on
+      # 12-12 by one query over every series (platform phase-117). The cache
+      # ceiling is 60% of the limit, so it rises with the limit.
       resources:
         requests:
           cpu: 100m
-          memory: 512Mi
+          memory: 1Gi
         limits:
-          memory: 2Gi
+          memory: 3Gi
       # Stateful: keep the pod (and its Longhorn volume) in site-dpi, never on tpi1.
       affinity:
         nodeAffinity:
@@ -248,6 +251,13 @@ victoria-metrics-k8s-stack:
   ## ── K8s internal scrapes ──────────────────────────────────────────
   ## Toggle: set enabled: false to disable any scrape entirely.
 
+  # K3s runs the apiserver, scheduler, controller-manager and kubelet in one
+  # process, so a server node answers every one of those scrapes with all of
+  # their metrics. Each job drops the families another job owns; otherwise the
+  # same series are stored four times (platform phase-117). The owners are
+  # `apiserver` (apiserver_, etcd_), `kubelet` (kubelet_) and `k3s-scheduler`
+  # (scheduler_). The two K3s VMNodeScrapes are in
+  # templates/k3s-component-scrapes.yaml.
   kubelet:
     enabled: true
     vmScrape:
@@ -257,6 +267,9 @@ victoria-metrics-k8s-stack:
             regex: (uid)
           - action: labeldrop
             regex: (id|name)
+          - action: drop
+            source_labels: [__name__]
+            regex: (apiserver|etcd|scheduler)_.*
 
   # yamllint disable rule:comments-indentation
   kubeApiServer:
@@ -270,6 +283,10 @@ victoria-metrics-k8s-stack:
             tlsConfig:
               caFile: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
               serverName: kubernetes
+            metricRelabelConfigs:
+              - action: drop
+                source_labels: [__name__]
+                regex: (kubelet|scheduler)_.*
         jobLabel: component
         namespaceSelector:
           matchNames: [default]
