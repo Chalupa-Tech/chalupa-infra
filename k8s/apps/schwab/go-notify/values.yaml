@@ -14,7 +14,9 @@ morning:
 # seen the layout and a production model is recorded (data-estate phase 1u).
 monthly:
   enabled: false
-  schedule: "0 8 1-7 * *"
+  # 09:45 New York: after the first open, when no entry for the month can
+  # be written any more (the app also refuses to send before 09:30).
+  schedule: "45 9 1-7 * *"
   timeZone: "America/New_York"
   database:
     user: monthly_report

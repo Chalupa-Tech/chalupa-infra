@@ -688,6 +688,9 @@ fw_refused "$(entry "$E5" 2099-02 comparator NULL NULL "'aieq'" "$(hx 33)" "$(hx
   "a comparator with two lines" "exactly one line"
 fw_refused "$(entry "$E5" 2099-02 comparator NULL NULL "'aieq'" "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 AIEQ 10 "$r0"); SET CONSTRAINTS ALL IMMEDIATE; $(ranking "$E5" AIEQ 1)" \
   "a comparator given a ranking after its check ran early" "exactly one line"
+# A reference close is a finite positive number.
+fw_refused "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 AAA "'NaN'" "$r0"); $(ranking "$E5" AAA 1)" \
+  "a reference close that is not a number" "check constraint"
 # Symbols are ticker syntax: nothing else reaches the message.
 fw_refused "$(entry "$E5" 2099-02 contribution "'m9'" 12 NULL "$(hx 33)" "$(hx 44)"); $(line "$E5" 1 'buy now' 10 "$r0"); $(ranking "$E5" AAA 1)" \
   "a symbol that is not a ticker" "check constraint"
@@ -738,6 +741,8 @@ sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_i
      VALUES (now(), 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '{\"status\": \"open\"}', decode(repeat('02', 32), 'hex'))"
 fw_refused "$(kt 30000000-0000-0000-0000-000000000001 "'NaN'")" "a trade with a stake that is not a number" "check constraint"
 fw "$(kt 30000000-0000-0000-0000-000000000001)"
+fw_refused "INSERT INTO kalshi_trade_log (trade_id, market_ticker, our_probability, prediction_source, kalshi_price, gap_after_fees, side, contracts, stake) VALUES ('30000000-0000-0000-0000-000000000003', ' ', 0.6, 'operator_estimate', 0.5, 0.08, 'yes', 1, 0.5)" \
+  "a blank market ticker" "check constraint"
 sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
      VALUES (now(), 'TST', 'market_price', 'kalshi', 'KXEPSTST-1', now(), '{\"status\": \"finalized\", \"result\": \"yes\"}', decode(repeat('00', 32), 'hex'))"
 fw_refused "$(kt 30000000-0000-0000-0000-000000000002)" "a trade recorded after settlement" "has settled"

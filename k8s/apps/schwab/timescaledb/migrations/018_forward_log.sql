@@ -144,7 +144,7 @@ CREATE TABLE IF NOT EXISTS public.forward_log_lines (
   symbol         text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
   score          numeric,                -- null for a comparator's line
   weight         numeric NOT NULL CHECK (weight > 0),
-  ref_close      numeric NOT NULL CHECK (ref_close > 0),
+  ref_close      numeric NOT NULL CHECK (ref_close > 0 AND ref_close < 'Infinity'::numeric),   -- NaN sorts above Infinity
   ref_close_date date    NOT NULL,
   ref_fetch_id   uuid    NOT NULL,
   PRIMARY KEY (entry_id, rank),
@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS public.operator_pick_lines (
   rank           integer NOT NULL CHECK (rank > 0),
   symbol         text    NOT NULL CHECK (symbol ~ '^[A-Z][A-Z0-9.-]{0,15}$'),
   weight         numeric NOT NULL CHECK (weight > 0),
-  ref_close      numeric NOT NULL CHECK (ref_close > 0),
+  ref_close      numeric NOT NULL CHECK (ref_close > 0 AND ref_close < 'Infinity'::numeric),   -- NaN sorts above Infinity
   ref_close_date date    NOT NULL,
   ref_fetch_id   uuid,
   PRIMARY KEY (entry_id, rank),
@@ -206,7 +206,7 @@ CREATE TABLE IF NOT EXISTS public.operator_pick_lines (
 -- rows go-event-feed collects.
 CREATE TABLE IF NOT EXISTS public.kalshi_trade_log (
   trade_id          uuid        PRIMARY KEY,
-  market_ticker     text        NOT NULL CHECK (btrim(market_ticker) <> ''),
+  market_ticker     text        NOT NULL CHECK (market_ticker ~ '^[A-Z0-9][A-Z0-9._-]{0,63}$'),
   recorded_at       timestamptz NOT NULL DEFAULT now(),
   our_probability   numeric     NOT NULL CHECK (our_probability > 0 AND our_probability < 1),   -- excludes NaN
   prediction_source text        NOT NULL CHECK (prediction_source IN ('model', 'operator_estimate')),
@@ -384,7 +384,8 @@ BEGIN
               WHERE e.source = 'kalshi' AND e.event_type = 'market_price' AND e.source_event_id = NEW.market_ticker
                 AND (coalesce(e.payload->>'result', '') <> ''
                      OR e.payload->>'status' IN ('settled', 'finalized', 'closed', 'determined'))) THEN
-    RAISE EXCEPTION 'market % has settled: a trade is recorded before settlement', NEW.market_ticker
+    -- The messages name no market: which markets the operator trades is private.
+    RAISE EXCEPTION 'the market has settled: a trade is recorded before settlement'
       USING ERRCODE = 'check_violation';
   END IF;
   -- Fail closed: the market must be seen open in a row collected within three hours (the collector
@@ -392,8 +393,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.events e
                   WHERE e.source = 'kalshi' AND e.event_type = 'market_price' AND e.source_event_id = NEW.market_ticker
                     AND e.received_at > pg_catalog.clock_timestamp() - interval '3 hours') THEN
-    RAISE EXCEPTION 'market % has no collected row in the last three hours: a trade is recorded only on a market seen open',
-      NEW.market_ticker
+    RAISE EXCEPTION 'the market has no collected row in the last three hours: a trade is recorded only on a market seen open'
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
