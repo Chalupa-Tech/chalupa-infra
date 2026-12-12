@@ -15,13 +15,19 @@
 #
 # The last log line, "history load summary", gives "published": publishes
 # JetStream acknowledged, not rows stored. Once the consumer has drained, the
-# stored count is the check:
-#   SELECT count(*) FROM events WHERE source = 'sec_history';
-# It should equal "published" (a repeat run's rows that the store found
-# unchanged are not stored again). Companies listed under "failed" are loaded
-# by a second Job whose args add "-companies" and the list exactly as printed
-# (CIK=SYM[/SYM],...), which does not depend on the universe or holdings of
-# the day it runs.
+# rows this run stored are the check (received_at is the load's own time):
+#   SELECT count(*) FROM events
+#   WHERE source = 'sec_history' AND received_at >= '<the Job's start time>';
+# On a first load it equals "published"; on a repeat, rows the store found
+# unchanged are not stored again, so it is lower.
+#
+# A retry is a second Job whose args add "-companies" and a list exactly as
+# printed (CIK=SYM[/SYM],...), which does not depend on the universe or
+# holdings of the day it runs. Take the list from the last error line:
+# "history load stopped" lists every company not loaded whole (the failed ones
+# and all from where it stopped); "companies not loaded" lists the failed ones
+# of a load that ran to the end. If the pod was killed before either line,
+# run the whole load again: the store drops rows it already holds unchanged.
 apiVersion: batch/v1
 kind: Job
 metadata:
