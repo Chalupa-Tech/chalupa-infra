@@ -32,6 +32,11 @@ spec:
   bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
   tlsConfig:
     insecureSkipVerify: true
+  # Families owned by another job (see values.yaml, above `kubelet:`).
+  metricRelabelConfigs:
+    - action: drop
+      source_labels: [__name__]
+      regex: (apiserver|etcd|kubelet|scheduler)_.*
   selector:
     matchLabels:
       node-role.kubernetes.io/control-plane: "true"
@@ -48,6 +53,11 @@ spec:
   bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
   tlsConfig:
     insecureSkipVerify: true
+  # Families owned by another job (see values.yaml, above `kubelet:`).
+  metricRelabelConfigs:
+    - action: drop
+      source_labels: [__name__]
+      regex: (apiserver|etcd|kubelet)_.*
   selector:
     matchLabels:
       node-role.kubernetes.io/control-plane: "true"
