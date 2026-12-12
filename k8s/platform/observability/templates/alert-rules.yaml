@@ -627,11 +627,14 @@ spec:
         # increase() of paper_reconciliation_divergence_total: the first
         # sweep runs before the first scrape, and a series first scraped
         # already holding its divergence shows no increase. The gauge is 0
-        # until a book's first divergence, and exists only in v0.21.0+,
-        # so the rule is inert against older images. It fires for 5m
-        # after the last divergence.
+        # until a book's first divergence (excluded, not read as a time), and exists only in v0.21.0+,
+        # so the rule is inert against older images. It fires for 15m
+        # after the last divergence: longer than Alertmanager's group
+        # interval plus scrape and evaluation lag, so one divergence
+        # always reaches a firing notification (the route in
+        # alertmanager-config.yaml groups these per book and kind).
         - alert: PaperTraderReconcileDivergence
-          expr: (time() - max by (namespace, book_id, kind) (paper_reconcile_last_divergence_timestamp_seconds)) < 300
+          expr: (time() - max by (namespace, book_id, kind) (paper_reconcile_last_divergence_timestamp_seconds > 0)) < 900
           for: 0m
           labels:
             severity: critical

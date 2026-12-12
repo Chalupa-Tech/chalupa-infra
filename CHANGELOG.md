@@ -10,12 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (paper-trading-realism phase-20, the reconciler pages)
 
 - `alert-rules.yaml`: a new `paper-trader-reconcile` group replaces the warning-level `PaperTraderReconcilerStalled`.
-  `PaperTraderReconcileDivergence` (critical, no `for`) fires for 5m after any divergent sweep, per book and kind, from v0.21.0's `paper_reconcile_last_divergence_timestamp_seconds`, now that the read races behind transient divergences are removed.
+  `PaperTraderReconcileDivergence` (critical, no `for`) fires for 15m after any divergent sweep, per book and kind, from v0.21.0's `paper_reconcile_last_divergence_timestamp_seconds`, now that the read races behind transient divergences are removed.
   It reads that gauge rather than `increase()` of the divergence counter, which misses a divergence the series already holds when first scraped; the gauge does not exist before v0.21.0, so the rule is inert against older images.
   `PaperTraderReconcileStale` (critical, `for: 2m`) fires when a book's `paper_reconcile_last_run_timestamp_seconds` is more than 5m old; from v0.21.0 that gauge advances only on a completed comparison and starts at the reconciler's start time, so failing reads and a first sweep that never completes page too.
   `PaperTraderFillsHeld` (warning, `for: 5m`) fires when a book's `paper_held_fills` (v0.21.0) stays above zero: a held fill pauses the book's trading until its retry lands, so 5m held means the book is stopped.
+- `alertmanager-config.yaml`: the three alerts have their own route, grouped by `alertname`, `namespace`, `book_id` and `kind` with a 30s wait and a 1m group interval, so a second book's first firing alert is sent within a minute instead of waiting for another book's group; the 15m divergence window outlives that interval and the scrape and evaluation lag.
 - `scripts/ci-tests/paper-reconcile-alert-rules-test.sh` runs promtool unit tests for the three rules, as a step of the `NATS Alert Rules Test` job (its name is a required check).
-  The tests cover a divergence already present at the first scrape, firing at the first evaluation, clearing after 5m, and one book whose first sweep never completes beside a healthy one.
+  The tests cover a divergence already present at the first scrape, firing at the first evaluation, firing at the last evaluation inside its 15m window and clearing after it, a stale reconciler that resumes, a held fill whose first scraped sample is already positive, and one book whose first sweep never completes beside a healthy one.
   Merge this after go-paper-trader v0.21.0 is deployed.
 - go-paper-trader: every book's `risk:` block sets `duplicateWindow: 10s` and `priceCollarBps: 500` (v0.21.0's duplicate-order gate and price collar), and the configmap template renders both keys.
   Older versions ignore them, and `release-check-paper-trader-books.sh` passes on both the deployed and these books with v0.21.0.

@@ -22,6 +22,21 @@ stringData:
             - alertname =~ "KubeDaemonSet.*"
             - daemonset =~ "svclb-traefik-.*"
           receiver: "null"
+        # The paper-trader reconcile alerts are grouped per book and
+        # kind with a short wait, so a second book's first firing alert
+        # opens its own group and is sent within a minute, rather than
+        # joining another book's group and waiting for its next 5m
+        # interval, by which time it may have resolved.
+        - matchers:
+            - alertname =~ "PaperTraderReconcileDivergence|PaperTraderReconcileStale|PaperTraderFillsHeld"
+          receiver: discord-warning
+          group_by: ['alertname', 'namespace', 'book_id', 'kind']
+          group_wait: 30s
+          group_interval: 1m
+          routes:
+            - matchers:
+                - severity = critical
+              receiver: discord-critical
         - matchers:
             - severity = critical
           receiver: discord-critical

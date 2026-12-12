@@ -25,8 +25,9 @@ tests:
         exp_alerts: []
 
   # A divergence at 11m (660s): quiet at 10m, firing at the 11m evaluation
-  # (no for), still firing at 15m (age 240s), quiet at 16m (age 300s).
-  - name: a divergence fires at its first evaluation and clears after 5m
+  # (no for), still firing at 25m (age 840s, the last evaluation inside
+  # the window), quiet at 26m (age 900s).
+  - name: a divergence fires at its first evaluation and clears after 15m
     interval: 1m
     input_series:
       - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="broker_only_order"}'
@@ -45,7 +46,7 @@ tests:
               book_id: alt-30s
               kind: broker_only_order
               severity: critical
-      - eval_time: 15m
+      - eval_time: 25m
         alertname: PaperTraderReconcileDivergence
         exp_alerts:
           - exp_labels:
@@ -53,7 +54,7 @@ tests:
               book_id: alt-30s
               kind: broker_only_order
               severity: critical
-      - eval_time: 16m
+      - eval_time: 26m
         alertname: PaperTraderReconcileDivergence
         exp_alerts: []
 
@@ -137,6 +138,26 @@ tests:
               book_id: alt-30s
               severity: critical
 
+  # The gauge froze at 600s and the reconciler resumes at 21m (1260s): it
+  # fires at 20m and clears at the first evaluation after it resumes.
+  - name: a stale reconciler that resumes clears at once
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '0+60x10 600x9 1260+60x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PaperTraderReconcileStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: paper-1
+              book_id: alt-30s
+              severity: critical
+      - eval_time: 21m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+
   # Two books on one pod: alt-30s sweeps every minute; sma-5x20's first
   # sweep never completes, so its gauge holds the reconciler's start time
   # (120s). Its age passes 300s after 7m, the rule is pending from 8m
@@ -184,3 +205,23 @@ tests:
       - eval_time: 21m
         alertname: PaperTraderFillsHeld
         exp_alerts: []
+
+  # A series whose very first sample is already positive (a pod that held
+  # a fill before its first scrape) waits the full 5m too: pending from
+  # 10m, quiet at 14m, firing at 15m.
+  - name: a held fill in the first scrape waits 5m
+    interval: 1m
+    input_series:
+      - series: 'paper_held_fills{namespace="schwab", pod="paper-2", book_id="sma-5x20"}'
+        values: '_x10 1x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: PaperTraderFillsHeld
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: PaperTraderFillsHeld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: schwab
+              book_id: sma-5x20
