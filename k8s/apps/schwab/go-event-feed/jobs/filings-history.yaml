@@ -27,7 +27,14 @@
 # "history load stopped" lists every company not loaded whole (the failed ones
 # and all from where it stopped); "companies not loaded" lists the failed ones
 # of a load that ran to the end. If the pod was killed before either line,
-# run the whole load again: the store drops rows it already holds unchanged.
+# take the "list" of the first line, "history load starting", which is the
+# whole load as -companies reads it; the store drops rows it already holds
+# unchanged.
+#
+# EVENTS keeps at most 512 MiB (discard old); the load's ~1 GB passes through
+# it, so for about a week afterwards the stream holds hours, not 7 days, of
+# live events for a replay. Nothing unsettled is lost: the load waits while
+# the store has more than 5,000 messages to settle, far less than the stream.
 apiVersion: batch/v1
 kind: Job
 metadata:
