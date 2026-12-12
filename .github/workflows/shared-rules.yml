@@ -85,10 +85,21 @@ jobs:
       # the old schema (C2). Exclusions and their reasons: lint/squawk.toml.
       - name: The excluded migrations are the files reviewed
         run: |
-          shasum -a 256 --check --strict lint/squawk-excluded.sha256
-          diff <(grep -oE '"[0-9]{3}_[^"]+\.sql"' lint/squawk.toml | tr -d '"' | sort) \
-               <(awk '{print $2}' lint/squawk-excluded.sha256 | xargs -n1 basename | sort) \
-            || { echo "::error::excluded_paths in lint/squawk.toml and lint/squawk-excluded.sha256 differ"; exit 1; }
+          python3 -m unittest lint/test_check_squawk_exclusions.py
+          python3 lint/check_squawk_exclusions.py
+      # A migration on main has run, or runs at the next sync, and the Job
+      # refuses a changed checksum: an edit is caught here, before merge.
+      - name: Migrations on main are not edited
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          edited=$(git diff --name-only --diff-filter=DM FETCH_HEAD -- k8s/apps/schwab/timescaledb/migrations/)
+          if [ -n "$edited" ]; then
+            for f in $edited; do echo "::error file=$f::a migration on $BASE_REF was edited or removed; add a new numbered file instead"; done
+            exit 1
+          fi
       - name: squawk
         run: squawk --config lint/squawk.toml k8s/apps/schwab/timescaledb/migrations/*.sql
 

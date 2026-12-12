@@ -171,3 +171,33 @@ metadata:
 spec:
   instances: 1
   resources: {requests: {cpu: 250m, memory: 1Gi}, limits: {memory: 2Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: malformed-sidecar
+spec:
+  selector: {matchLabels: {app: malformed}}
+  template:
+    metadata: {labels: {app: malformed}}
+    spec:
+      containers:
+        - name: app
+          image: example/app:1.2.3
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}
+        - name: sidecar
+          resources: {requests: {cpu: 10m, memory: 128MB}, limits: {memory: 128MB}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empty-image
+spec:
+  selector: {matchLabels: {app: empty}}
+  template:
+    metadata: {labels: {app: empty}}
+    spec:
+      containers:
+        - name: app
+          image: ""
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 64Mi}}

@@ -46,15 +46,17 @@ spec:
         variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
     # One predicate decides and names: a container without a positive CPU
     # request, memory request and memory limit. A zero memory limit is no cap.
+    # Every field is checked before it is read, so one malformed value names
+    # its container instead of stopping the check.
     - name: unset
       expression: >-
         variables.containers.filter(c, !(
           has(c.resources) && has(c.resources.requests) && has(c.resources.limits) &&
           'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
           'memory' in c.resources.limits &&
-          quantity(string(c.resources.requests.cpu)).isGreaterThan(quantity('0')) &&
-          quantity(string(c.resources.requests.memory)).isGreaterThan(quantity('0')) &&
-          quantity(string(c.resources.limits.memory)).isGreaterThan(quantity('0'))))
+          isQuantity(string(c.resources.requests.cpu)) && quantity(string(c.resources.requests.cpu)).isGreaterThan(quantity('0')) &&
+          isQuantity(string(c.resources.requests.memory)) && quantity(string(c.resources.requests.memory)).isGreaterThan(quantity('0')) &&
+          isQuantity(string(c.resources.limits.memory)) && quantity(string(c.resources.limits.memory)).isGreaterThan(quantity('0'))))
   validations:
     - expression: variables.unset.size() == 0
       messageExpression: >-

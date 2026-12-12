@@ -30,6 +30,10 @@ func clients(ctx context.Context, src oauth2.TokenSource, resp *http.Response, c
 	// ruleid: http-client-without-timeout
 	_ = &http.Client{Timeout: 0}
 	// ruleid: http-client-without-timeout
+	_ = &http.Client{Timeout: -1}
+	// ruleid: http-client-without-timeout
+	_ = http.Client{Timeout: -time.Second}
+	// ruleid: http-client-without-timeout
 	_ = new(http.Client)
 	// ruleid: http-client-without-timeout
 	var zero http.Client

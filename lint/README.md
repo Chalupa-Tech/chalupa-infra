@@ -27,6 +27,6 @@ On the line, with the reason:
 - Go lint: `//nolint:<linter> // <reason>` (`nolintlint` refuses one without both).
 - Semgrep: `// nosemgrep: <rule id> - <reason>` (Go) or `# nosemgrep: <rule id> - <reason>` (Python).
 - ruff (the rig): `# noqa: <code> - <reason>`.
-- squawk: `-- squawk-ignore <rule>` above the statement in a new migration; an applied migration is never edited (its checksum is recorded), so it is excluded by name in `squawk.toml`, with its hash in `squawk-excluded.sha256`, which the job checks.
+- squawk: `-- squawk-ignore <rule>` above the statement in a new migration; an applied migration is never edited (its checksum is recorded), so it is excluded by name in `squawk.toml`, with its hash in `squawk-excluded.sha256`, which `check_squawk_exclusions.py` checks; a pull request that edits or removes a migration on `main` fails.
 
 A path a repository's Semgrep run skips, such as generated code, goes in that repository's `.semgrepignore` with its reason.

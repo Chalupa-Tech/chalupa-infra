@@ -281,7 +281,7 @@ jobs:
           "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --disable-pip-version-check "semgrep==$SEMGREP_VERSION"
           sg() { "$RUNNER_TEMP/semgrep/bin/semgrep" scan --metrics=off --disable-version-check --config "$RULES" "$@" .; }
           echo "::group::Reports (WARNING rules, not failing)"
-          sg --severity WARNING
+          sg --severity WARNING --strict
           echo "::endgroup::"
           sg --severity ERROR --error --strict
 

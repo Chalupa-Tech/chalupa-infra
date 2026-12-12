@@ -86,3 +86,15 @@ results:
     kind: Cluster
     resources: [cluster-latest-no-limit]
     result: fail
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [malformed-sidecar]
+    result: fail
+  - policy: disallow-latest-tag
+    kind: Deployment
+    resources: [malformed-sidecar, empty-image]
+    result: fail
+  - policy: require-requests-limits
+    kind: Deployment
+    resources: [empty-image]
+    result: pass
