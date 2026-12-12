@@ -6,8 +6,9 @@
 #   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-event-feed/jobs/filings-history.yaml
 #   kubectl -n schwab-ddowell logs -f job/go-event-feed-filings-history
 #
-# It publishes about 1.2 million events as source sec_history to EVENTS, waiting
-# before each company while the store's market-store-events consumer has more than
+# It never declares or changes the EVENTS stream. It publishes about 1.2 million
+# events as source sec_history to EVENTS, waiting before each company (and every
+# 500 publishes) while the store's market-store-events consumer has more than
 # 5,000 messages to settle, so it takes about a day. The last log line,
 # "history load summary", gives the row count. Companies listed as failed can be
 # loaded with a second Job whose args add "-ciks", "<n>,<n>".
@@ -33,20 +34,16 @@ spec:
         - name: filings-history
           image: gitea.tailbecff0.ts.net/chalupa-tech/go-event-feed:v0.7.0
           command: ["./filings-history"]
+          # 2 SEC requests a second (at most 4 allowed) beside the feed's 5: under SEC's 10.
+          args: ["-sec-per-sec", "2"]
           env:
             - name: NATS_URL
               value: "nats://nats.nats.svc.cluster.local:4222"
-            - name: NATS_REPLICAS
-              value: "3"
             # Must equal feed.watchlist in ../values.yaml.
             - name: WATCHLIST
               value: "AIED,AIEQ,AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,MTUM,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
             - name: SEC_USER_AGENT
               value: "Dustin Dowell dowell.dustin+sec@gmail.com"
-            # The feed sends up to 5 a second through its own client: 3 here keeps
-            # the two under SEC's 10 a second in total.
-            - name: SEC_MAX_PER_SEC
-              value: "3"
             - name: GOMEMLIMIT
               value: "100MiB"
           resources:
