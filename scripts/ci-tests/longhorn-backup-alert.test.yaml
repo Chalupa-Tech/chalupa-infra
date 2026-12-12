@@ -11,7 +11,7 @@ tests:
   - name: a volume never backed up fires after 2h
     interval: 30m
     input_series:
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-vm", pvc="vmsingle-vmstack", pvc_namespace="observability"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-vm", persistentvolumeclaim="vmsingle-vmstack", namespace="observability"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 1h
@@ -25,7 +25,7 @@ tests:
   - name: a backup stuck in progress does not count
     interval: 30m
     input_series:
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-n0", pvc="nats-js-nats-0", pvc_namespace="nats"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-n0", persistentvolumeclaim="nats-js-nats-0", namespace="nats"}'
         values: '1x20'
       - series: 'longhorn_backup_state{volume="pvc-n0", backup="b1"}'
         values: '2x20'
@@ -38,7 +38,7 @@ tests:
   - name: daily backups stay quiet
     interval: 30m
     input_series:
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-g", pvc="observability-grafana", pvc_namespace="observability"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-g", persistentvolumeclaim="observability-grafana", namespace="observability"}'
         values: '1x150'
       - series: 'longhorn_backup_state{volume="pvc-g", backup="b1"}'
         values: '3x150'
@@ -60,7 +60,7 @@ tests:
   - name: backups that stop fire 30h after the last one appeared
     interval: 30m
     input_series:
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-l", pvc="server-volume-victoria-logs-victoria-logs-single-server-0", pvc_namespace="observability"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-l", persistentvolumeclaim="server-volume-victoria-logs-victoria-logs-single-server-0", namespace="observability"}'
         values: '1x80'
       - series: 'longhorn_backup_state{volume="pvc-l", backup="b1"}'
         values: '3x80'
@@ -76,9 +76,9 @@ tests:
   - name: timescaledb and a same-named claim elsewhere are not expected
     interval: 30m
     input_series:
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-db", pvc="timescaledb-1", pvc_namespace="schwab-ddowell"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-db", persistentvolumeclaim="timescaledb-1", namespace="schwab-ddowell"}'
         values: '1x20'
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-x", pvc="vmsingle-vmstack", pvc_namespace="scratch"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-x", persistentvolumeclaim="vmsingle-vmstack", namespace="scratch"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 3h
@@ -89,7 +89,7 @@ tests:
   - name: an upload that took 4h is counted from its completion
     interval: 30m
     input_series:
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-t", pvc="server-volume-victoria-traces-vt-single-server-0", pvc_namespace="observability"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-t", persistentvolumeclaim="server-volume-victoria-traces-vt-single-server-0", namespace="observability"}'
         values: '1x80'
       - series: 'longhorn_backup_state{volume="pvc-t", backup="b1"}'
         values: '2x7 3x72'
@@ -105,11 +105,11 @@ tests:
   - name: every NATS claim is expected, and only in the nats namespace
     interval: 30m
     input_series:
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-n1", pvc="nats-js-nats-1", pvc_namespace="nats"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-n1", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
         values: '1x20'
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-n2", pvc="nats-js-nats-2", pvc_namespace="nats"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-n2", persistentvolumeclaim="nats-js-nats-2", namespace="nats"}'
         values: '1x20'
-      - series: 'longhorn_volume_capacity_bytes{volume="pvc-nx", pvc="nats-js-nats-0", pvc_namespace="scratch"}'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-nx", persistentvolumeclaim="nats-js-nats-0", namespace="scratch"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 2h30m
@@ -117,3 +117,159 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, volume: pvc-n1, pvc: nats-js-nats-1, pvc_namespace: nats}
           - exp_labels: {severity: warning, volume: pvc-n2, pvc: nats-js-nats-2, pvc_namespace: nats}
+
+  - name: every claim bound keeps LonghornBackupUnwatched quiet
+    interval: 30m
+    input_series:
+      - series: 'kube_persistentvolumeclaim_info{volumename="v1", persistentvolumeclaim="vmsingle-vmstack", namespace="observability"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v2", persistentvolumeclaim="observability-grafana", namespace="observability"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v3", persistentvolumeclaim="server-volume-victoria-logs-victoria-logs-single-server-0", namespace="observability"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v4", persistentvolumeclaim="server-volume-victoria-traces-vt-single-server-0", namespace="observability"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v5", persistentvolumeclaim="nats-js-nats-0", namespace="nats"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v6", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v7", persistentvolumeclaim="nats-js-nats-2", namespace="nats"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: LonghornBackupUnwatched
+        exp_alerts: []
+
+  - name: a claim whose binding series stops fires LonghornBackupUnwatched 2h later, not silence
+    interval: 30m
+    input_series:
+      - series: 'kube_persistentvolumeclaim_info{volumename="v1", persistentvolumeclaim="vmsingle-vmstack", namespace="observability"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v2", persistentvolumeclaim="observability-grafana", namespace="observability"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v3", persistentvolumeclaim="server-volume-victoria-logs-victoria-logs-single-server-0", namespace="observability"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v4", persistentvolumeclaim="server-volume-victoria-traces-vt-single-server-0", namespace="observability"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v5", persistentvolumeclaim="nats-js-nats-0", namespace="nats"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v6", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v7", persistentvolumeclaim="nats-js-nats-2", namespace="other"}'
+        values: '1x20'
+      # nats-js-nats-2's binding reports until 2h, then its series stops.
+      - series: 'kube_persistentvolumeclaim_info{volumename="v7", persistentvolumeclaim="nats-js-nats-2", namespace="nats"}'
+        values: '1x4'
+    alert_rule_test:
+      - eval_time: 3h30m
+        alertname: LonghornBackupUnwatched
+        exp_alerts: []
+      - eval_time: 4h30m
+        alertname: LonghornBackupUnwatched
+        exp_alerts:
+          - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-2, namespace: nats}
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: v1, pvc: vmsingle-vmstack, pvc_namespace: observability}
+          - exp_labels: {severity: warning, volume: v2, pvc: observability-grafana, pvc_namespace: observability}
+          - exp_labels: {severity: warning, volume: v3, pvc: server-volume-victoria-logs-victoria-logs-single-server-0, pvc_namespace: observability}
+          - exp_labels: {severity: warning, volume: v4, pvc: server-volume-victoria-traces-vt-single-server-0, pvc_namespace: observability}
+          - exp_labels: {severity: warning, volume: v5, pvc: nats-js-nats-0, pvc_namespace: nats}
+          - exp_labels: {severity: warning, volume: v6, pvc: nats-js-nats-1, pvc_namespace: nats}
+          - exp_labels: {severity: warning, volume: v7, pvc: nats-js-nats-2, pvc_namespace: nats}
+
+  - name: kube-state-metrics gone entirely fires Unwatched for all seven claims
+    interval: 30m
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: LonghornBackupUnwatched
+        exp_alerts:
+          - exp_labels: {severity: warning, persistentvolumeclaim: vmsingle-vmstack, namespace: observability}
+          - exp_labels: {severity: warning, persistentvolumeclaim: observability-grafana, namespace: observability}
+          - exp_labels: {severity: warning, persistentvolumeclaim: server-volume-victoria-logs-victoria-logs-single-server-0, namespace: observability}
+          - exp_labels: {severity: warning, persistentvolumeclaim: server-volume-victoria-traces-vt-single-server-0, namespace: observability}
+          - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-0, namespace: nats}
+          - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-1, namespace: nats}
+          - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-2, namespace: nats}
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts: []
+
+  # Review entry 27 #2: a released volume keeps its old claim's labels, so
+  # the binding decides. nats-js-nats-0 is bound to pvc-old until 2h, then to
+  # pvc-new; only pvc-old has backups. pvc-new must alert, and pvc-old must
+  # not stand in for it.
+  - name: a recreated claim is judged by its new volume, not the retained old one
+    interval: 30m
+    input_series:
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-old", persistentvolumeclaim="nats-js-nats-0", namespace="nats"}'
+        values: '1x4'
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-new", persistentvolumeclaim="nats-js-nats-0", namespace="nats"}'
+        values: '_x4 1x40'
+      - series: 'longhorn_backup_state{volume="pvc-old", backup="b1"}'
+        values: '3x40'
+      - series: 'longhorn_backup_state{volume="pvc-old", backup="b2"}'
+        values: '_x10 3x30'
+    alert_rule_test:
+      - eval_time: 1h30m
+        alertname: LonghornBackupMissing
+        exp_alerts: []
+      - eval_time: 4h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-new, pvc: nats-js-nats-0, pvc_namespace: nats}
+      - eval_time: 10h
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-new, pvc: nats-js-nats-0, pvc_namespace: nats}
+
+  # Review entry 27 #6: an overdue claim keeps firing when its binding series
+  # goes, and Unwatched fires before Missing lets go, so there is no gap.
+  - name: an overdue claim keeps firing through a lost binding, with Unwatched overlapping
+    interval: 30m
+    input_series:
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-g", persistentvolumeclaim="observability-grafana", namespace="observability"}'
+        values: '1x8'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-g, pvc: observability-grafana, pvc_namespace: observability}
+      - eval_time: 6h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-g, pvc: observability-grafana, pvc_namespace: observability}
+      - eval_time: 6h30m
+        alertname: LonghornBackupUnwatched
+        exp_alerts:
+          - exp_labels: {severity: warning, persistentvolumeclaim: observability-grafana, namespace: observability}
+          - exp_labels: {severity: warning, persistentvolumeclaim: vmsingle-vmstack, namespace: observability}
+          - exp_labels: {severity: warning, persistentvolumeclaim: server-volume-victoria-logs-victoria-logs-single-server-0, namespace: observability}
+          - exp_labels: {severity: warning, persistentvolumeclaim: server-volume-victoria-traces-vt-single-server-0, namespace: observability}
+          - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-0, namespace: nats}
+          - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-1, namespace: nats}
+          - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-2, namespace: nats}
+
+  # Review sweep: a metrics gap 28h back must not make an old backup look new.
+  # b1 completed at 0 and nothing since; longhorn_backup_state has a gap
+  # 2h30m-3h. At 31h, "28h ago" falls in the gap.
+  - name: a metrics gap 28h back does not clear an overdue alert
+    interval: 30m
+    input_series:
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-g", persistentvolumeclaim="observability-grafana", namespace="observability"}'
+        values: '1x80'
+      - series: 'longhorn_backup_state{volume="pvc-g", backup="b1"}'
+        values: '3x4 _x2 3x80'
+    alert_rule_test:
+      - eval_time: 30h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-g, pvc: observability-grafana, pvc_namespace: observability}
+      - eval_time: 31h
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-g, pvc: observability-grafana, pvc_namespace: observability}

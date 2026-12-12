@@ -47,12 +47,14 @@
   changed_when: ts_status.rc != 0
   no_log: true # Mask authkey in logs
 
+# `tailscale set` has no --advertise-tags flag (only `tailscale up` does),
+# so tags are applied at authentication and checked below, not set here.
+# Passing it failed every docker1 run from #175 (2026-03-29) on.
 - name: Enforce Tailscale settings (if already authenticated)
   ansible.builtin.command: >
     tailscale set --accept-dns=true --accept-routes=true
     --hostname={{ tailscale_short_hostname | default(inventory_hostname) }}
     --advertise-routes={{ tailscale_advertise_routes | default('') }}
-    {% if tailscale_tags is defined %}--advertise-tags={{ tailscale_tags }}{% endif %}
   when: ts_status.rc == 0
   changed_when: false
 
@@ -61,6 +63,39 @@
   register: ts_status_json
   changed_when: false
   failed_when: false
+
+# Self.Tags comes from the network map, so it is read only once the
+# backend is Running; until then an absent Tags key proves nothing. A node
+# that never gets there fails this task (tags unverifiable), which is a
+# different failure from the assert below (tags read and missing).
+# Known limit: Running means the node has a network map, not that the map is
+# current, so a tag removed while the node's control connection is down can
+# still read as present. This catches tags that were never applied; ACLs are
+# enforced by the control plane either way.
+- name: Read Tailscale tags once the node is connected
+  ansible.builtin.command: tailscale status --json
+  register: tailscale_install_tag_status
+  changed_when: false
+  retries: "{{ tailscale_install_status_retries | default(10) }}"
+  delay: "{{ tailscale_install_status_delay | default(3) }}"
+  until: >-
+    tailscale_install_tag_status.rc == 0
+    and (tailscale_install_tag_status.stdout | from_json).BackendState | default('') == 'Running'
+  when: tailscale_tags is defined
+
+- name: Verify the node carries its Tailscale tags
+  ansible.builtin.assert:
+    that:
+      - (tailscale_tags.split(',') | map('trim') | difference(tailscale_install_self.Tags | default([]))) | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }} lacks tags {{ tailscale_tags }}
+      (has {{ tailscale_install_self.Tags | default([]) }}).
+      `tailscale set` cannot add tags: re-authenticate with
+      `tailscale up --advertise-tags={{ tailscale_tags }}` plus the node's other flags, or set them in the admin console.
+    quiet: true
+  vars:
+    tailscale_install_self: "{{ (tailscale_install_tag_status.stdout | from_json).Self | default({}) }}"
+  when: tailscale_tags is defined
 
 - name: Get Tailscale operator OAuth token (for key expiry API)
   ansible.builtin.uri:

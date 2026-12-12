@@ -41,7 +41,10 @@ recurring-job-group.longhorn.io/<group>: enabled
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
 
-1. wait until the app is `Synced` at the commit that has the labels, with auto-sync on and no operation queued or running (`kubectl -n argocd get application <app> -o jsonpath='{.status.sync.status} {.status.sync.revision} automated={.spec.syncPolicy.automated} phase={.status.operationState.phase} operation={.operation}'`: `automated` must not say `"enabled":false`, and `operation=` must be empty), and note the pod UIDs (`kubectl -n <ns> get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid`);
+Until the StatefulSet is recreated the app's sync status is `Unknown`, with a `ComparisonError` saying "updates to statefulset spec for fields other than ... are forbidden": the server-side diff still sends the claim template the ignore leaves out.
+That is expected, and it also holds back every other change to that app (seen on victoria-logs, victoria-traces and nats in phase-98, 2026-12-11).
+
+1. wait until the app is at the commit that has the labels (`Unknown` with that error, or `Synced`), with auto-sync on and no operation queued or running (`kubectl -n argocd get application <app> -o jsonpath='{.status.sync.status} {.status.sync.revision} automated={.spec.syncPolicy.automated} phase={.status.operationState.phase} operation={.operation}'`: `automated` must not say `"enabled":false`, and `operation=` must be empty), and note the pod UIDs (`kubectl -n <ns> get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid`);
 2. recreate the StatefulSet so its live template carries the labels: `kubectl -n <ns> delete statefulset <name> --cascade=orphan`; ArgoCD recreates it from git and adopts the running pods.
    If the app is paused (docs/runbooks/argocd-pause-app.md), nothing recreates it: sync it by hand at once (`argocd app sync <app>`) and check the StatefulSet is back before going on;
 3. check the new live template has both labels (`kubectl -n <ns> get statefulset <name> -o jsonpath='{.spec.volumeClaimTemplates[*].metadata.labels}'`) and the pod UIDs are unchanged; if the labels are missing, ArgoCD recreated it from an older comparison: repeat from step 1;
@@ -87,6 +90,13 @@ for v in json.load(sys.stdin)["items"]:
 kubectl -n longhorn-system get backupvolumes.longhorn.io
 ```
 
+Two alerts watch the seven claims.
+`LonghornBackupMissing` fires when a claim has had no completed backup for 30h.
+It finds each claim's volume through kube-state-metrics' current binding (`kube_persistentvolumeclaim_info`), not Longhorn's labels, which a released volume keeps: after a claim is recreated, its old volume's backups do not count for the new one.
+It holds a binding for 6h after its series stops, so an overdue claim keeps firing through a gap; `LonghornBackupUnwatched` fires for the claim 2h after the series stops (claim deleted or renamed, kube-state-metrics not scraped), before that hold ends.
+If Longhorn's own metrics stop, every claim looks unbacked and `LonghornBackupMissing` fires for all seven.
+Both rules list the same claims, and `scripts/ci-tests/longhorn-backup-alert-test.sh` fails if they differ: a claim added to or renamed in one goes in the other.
+
 ## Turning backups off
 
 Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so do not just delete the values: set them empty, in two merges.
@@ -94,8 +104,77 @@ Longhorn keeps a setting's last value when its key leaves `defaultSettings`, so 
 1. In `k8s/platform/longhorn/values.yaml` set `backupTarget: ""` and `recurringJobs: []`, keep `backupTargetCredentialSecret`, merge, and check `kubectl -n longhorn-system get settings.longhorn.io backup-target` shows an empty value.
    Deleting the last job of a group makes Longhorn remove that group's labels from volumes and PVCs; re-enabling later needs the StatefulSet claims relabelled (below).
 2. Set `backupTargetCredentialSecret: ""`: the ExternalSecret, SecretStore and ServiceAccount stop rendering and ArgoCD prunes them.
-   In the same merge delete the `LonghornBackupMissing` rule (it would fire within 30h) and its CI test: `scripts/ci-tests/longhorn-backup-alert-test.sh`, `scripts/ci-tests/longhorn-backup-alert.test.yaml` and their step in `.github/workflows/validate-infra.yml`.
+   In the same merge delete the `LonghornBackupMissing` and `LonghornBackupUnwatched` rules (the first would fire within 30h) and its CI test: `scripts/ci-tests/longhorn-backup-alert-test.sh`, `scripts/ci-tests/longhorn-backup-alert.test.yaml` and their step in `.github/workflows/validate-infra.yml`.
 
 ## Restore
 
-Proven in phase-98 item 7; the procedure is added below once it has been run.
+Run on 2026-12-11 (platform phase-98, item 7): Grafana's first backup restored to a scratch volume, mounted, and read: SQLite `integrity_check` ok, 30 dashboards (unified storage, the `resource` table) and 7 datasources, matching the live Grafana.
+A backup to the NAS took under 9 minutes for all seven volumes (about 34 GB); the 1 GB Grafana restore took under a minute.
+
+Restore into a **new** volume and look at it before touching the workload; the backed-up volume is never overwritten.
+
+1. Find the backup from the backup records themselves, not the live claim: they still name it after the claim is deleted or recreated.
+   Each completed backup records the namespace and claim it was taken from, the volume, the volume's provisioned size, the data size and the URL (newest last):
+
+   ```bash
+   kubectl -n longhorn-system get backups.longhorn.io -o json | jq -r --arg ns <ns> --arg pvc <claim> '
+     .items[] | select(.status.state=="Completed")
+     | (.status.labels.KubernetesStatus | fromjson) as $k
+     | select($k.namespace==$ns and $k.pvcName==$pvc)
+     | [.status.backupCreatedAt, .status.volumeName, .status.volumeSize, .status.size, .status.url] | @tsv' | sort
+   ```
+
+   A claim recreated since shows more than one volume name: pick the rows for the volume you mean.
+   For example, `observability` / `observability-grafana` gave `2026-12-11T21:49:46Z pvc-8536b420-... 10737418240 1067450368 s3://longhorn-backups@us-east-1/?backup=backup-c28557f7835a408d&volume=pvc-8536b420-...`.
+
+2. Create the volume from it, with the provisioned size (`volumeSize`, the first size) and the URL from the same row:
+
+   ```yaml
+   apiVersion: longhorn.io/v1beta2
+   kind: Volume
+   metadata: {name: restore-<what>, namespace: longhorn-system}
+   spec:
+     fromBackup: "<URL from step 1>"
+     size: "<bytes>"
+     numberOfReplicas: 1
+     frontend: blockdev
+     dataEngine: v1
+     accessMode: rwo
+   ```
+
+   It is done when `kubectl -n longhorn-system get volumes.longhorn.io restore-<what> -o jsonpath='{.status.state} {.status.restoreRequired}'` reads `detached false`.
+   `.status.actualSize` starts near the backup's data size (the second size) but Longhorn recomputes it from snapshots, so it is not a completion check: the data is judged in step 4.
+3. Bind it to a claim: a PV named `restore-<what>`, the same as the Longhorn volume, with `csi: {driver: driver.longhorn.io, fsType: ext4, volumeHandle: restore-<what>}`, `storageClassName: ""`, `persistentVolumeReclaimPolicy: Retain` and a `claimRef` to the claim; the claim with `storageClassName: ""` and `volumeName` set to the PV.
+   The PV name must equal the volume name: the backup alerts take a claim's Longhorn volume from its PV name (`kube_persistentvolumeclaim_info` `volumename`).
+4. Read it from a pod with resource limits, running as the files' owner (Grafana is UID 472), before deciding anything.
+   For a database file, copy it out of the mount before opening it.
+5. To put it back, run the workload on the restored volume and leave the original volume untouched, so going back is a rebind, not a copy.
+   Do not copy restored files onto the original volume: a partial copy leaves a mix of old and restored files, and the original is the only way back.
+
+   1. Pause the workload's ArgoCD app first (`docs/runbooks/argocd-pause-app.md`), and wait for its running operation to finish: self-heal would otherwise put back the claim reference or the StatefulSet's replicas mid-cutover, and a StatefulSet scaled up before its claim is rebound makes a new, empty claim from its template.
+   2. Free the restored PV from the validation claim: delete the validation pod and claim, wait for the PV to read `Released`, then point its `claimRef` at the production claim, without a UID:
+
+      ```bash
+      kubectl patch pv restore-<what> --type json -p '[{"op":"replace","path":"/spec/claimRef","value":{"namespace":"<ns>","name":"<claim>"}}]'
+      ```
+
+   3. Make the original PV keep its data, and check it took, because the `longhorn` class deletes a volume with its claim:
+
+      ```bash
+      PV=$(kubectl get pvc -n <ns> <claim> -o jsonpath='{.spec.volumeName}')
+      kubectl patch pv "$PV" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+      kubectl get pv "$PV" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}'   # must print Retain
+      ```
+
+   4. Scale the workload to 0 and wait until it has no pods.
+      A Deployment: point it at a new claim bound to `restore-<what>`.
+      A StatefulSet (fixed claim name): delete the claim (the original PV goes `Released` and keeps its volume) and recreate it under the same name with `storageClassName: ""` and `volumeName: restore-<what>`.
+   5. Before scaling up, check the claim is `Bound` to `restore-<what>`: `kubectl get pvc -n <ns> <claim> -o jsonpath='{.status.phase} {.spec.volumeName}'`.
+      Scale up and check the workload on the restored data, then resume the ArgoCD app.
+   6. To go back: pause the app again, scale to 0, delete the claim, clear the original PV's `claimRef` (`kubectl patch pv "$PV" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'`), recreate the claim with `volumeName: $PV`, check it is `Bound`, scale up and resume.
+
+   Delete the original volume only once the workload has run on the restored data, and only with the operator's yes for that volume.
+   The `Retain` on the restored PV (step 3 of the restore) protects the restored copy.
+
+Cleanup, for a restore that was only read and not put back: delete the validation pod, the claim, the PV and then the Longhorn volume (`kubectl -n longhorn-system delete volumes.longhorn.io restore-<what>`).
+A restore that was put back is the workload's data: delete only the validation pod, and treat its PV and volume like any other production volume.

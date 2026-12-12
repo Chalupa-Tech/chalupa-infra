@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Tests for deploy-infra.yml's "Detect which playbooks need to run" step and
+# .github/scripts/playbook-roles.py, which feeds its docker trigger:
+# - the reader resolves every role a playbook applies (role:, name:,
+#   shorthand, meta dependencies, include_role/import_role, recursively) and
+#   fails on anything it cannot resolve;
+# - the step, run from the workflow text with a fake git, diffs the whole
+#   pushed range, runs every playbook when the range cannot be resolved, sets
+#   docker=true for a change to any role docker-node.yml applies, and fails
+#   rather than skipping docker1 when the playbook cannot be read.
+# Needs python3 with PyYAML. No network, no cluster.
+set -euo pipefail
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$REPO"
+export TMPDIR="${TMPDIR:-/tmp}"
+fail=0
+D=$(mktemp -d "$TMPDIR/detect-test.XXXXXX")
+trap 'rm -rf "$D"' EXIT
+# 2b. The role reader behind the docker trigger. Fixtures: a playbook in
+# $P/playbooks and roles in $P/roles, built fresh for each case.
+PR="$REPO/.github/scripts/playbook-roles.py"
+mkrole(){ mkdir -p "$P/roles/$1/tasks"; body='- debug: {msg: x}'; [ $# -ge 2 ] && body=$2; printf '%s\n' "$body" > "$P/roles/$1/tasks/main.yml"; }
+pr(){ P=$(mktemp -d "$D/pbt.XXXX"); mkdir -p "$P/playbooks"; for r in a b c; do mkrole $r; done
+  eval "${4:-:}"
+  printf '%s\n' "$1" > "$P/playbooks/pb.yml"; got=$(python3 "$PR" "$P/playbooks/pb.yml" 2>/dev/null) && rc=0 || rc=$?
+  if [ "$2" = FAIL ]; then [ $rc -ne 0 ] && echo "ok   $3" || { echo "FAIL $3: read '$got'"; fail=1; }
+  else [ $rc -eq 0 ] && [ "$got" = "$2" ] && echo "ok   $3" || { echo "FAIL $3: got '$got' rc=$rc want '$2'"; fail=1; }; fi; }
+pr $'- hosts: x\n  roles:\n    - role: a\n    - b\n    - {name: c, tags: [t]}\n    - role: a' 'a|b|c' 'role:, shorthand and name: forms, duplicates once'
+pr $'- hosts: x\n  roles: [a]\n  tasks:\n    - debug: {msg: hi}' FAIL 'tasks: refused'
+pr $'- hosts: x\n  roles:\n    - role: "{{ r }}"' FAIL 'templated role name refused'
+pr $'- hosts: x\n  roles:\n    - role: ../a' FAIL 'path role refused'
+pr $'- hosts: x\n  roles: []' FAIL 'empty roles refused'
+pr $'- hosts: x\n  roles:\n   - a\n  - b' FAIL 'malformed YAML refused'
+pr $'- import_playbook: y.yml' FAIL 'import_playbook refused'
+pr $'- hosts: x\n  roles: [missing]' FAIL 'role with no directory refused'
+pr $'- hosts: x\n  roles: [a]' 'a|d|e' 'meta dependency followed, recursively' 'mkrole d; mkrole e; mkdir -p "$P/roles/a/meta" "$P/roles/d/meta"; printf "%s\n" "dependencies: [{role: d}]" > "$P/roles/a/meta/main.yml"; printf "%s\n" "dependencies: [e]" > "$P/roles/d/meta/main.yml"'
+pr $'- hosts: x\n  roles: [a]' 'a|d' 'include_role inside a block in another task file followed' 'mkrole d; printf "%s\n" "- block:" "    - ansible.builtin.include_role: {name: d}" > "$P/roles/a/tasks/more.yml"'
+pr $'- hosts: x\n  roles: [a]' 'a|d' 'import_role followed' 'mkrole d "- import_role: {name: d}"; mkrole a "- import_role: {name: d}"'
+pr $'- hosts: x\n  roles: [a]' FAIL 'templated include_role refused' 'mkrole a "- include_role: {name: \"{{ r }}\"}"'
+pr $'- hosts: x\n  roles: [a]' FAIL 'unparsable role task file refused' 'printf "%s\n" "- a" " - b" > "$P/roles/a/tasks/bad.yml"'
+got=$(python3 "$PR" "$REPO/ansible/playbooks/docker-node.yml"); [ "$got" = 'preflight|user_setup|tailscale_install|docker_install|gitea_setup' ] && echo "ok   docker-node.yml reads all five roles" || { echo "FAIL docker-node.yml: $got"; fail=1; }
+# 3. The deploy trigger, run from the workflow text itself with a fake git:
+# `fetch` exits $FAKE_FETCH_RC, `diff` prints $TEST_CHANGED.
+mkdir -p "$D/gitbin"
+cat > "$D/gitbin/git" <<'SH'
+#!/bin/sh
+# Skip `-c key=value` options; diff must be asked for --no-renames.
+while [ "$1" = "-c" ]; do shift 2; done
+case "$1" in
+  fetch) exit "${FAKE_FETCH_RC:-0}" ;;
+  diff) case " $* " in *" --no-renames "*) printf '%s\n' "$TEST_CHANGED" ;; *) echo "diff without --no-renames" >&2; exit 98 ;; esac ;;
+  *) exit 99 ;;
+esac
+SH
+chmod +x "$D/gitbin/git"
+python3 - .github/workflows/deploy-infra.yml "$D/detect.sh" <<'PY'
+import sys, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+step = [s for s in wf["jobs"]["detect-changes"]["steps"] if s.get("id") == "filter"][0]
+assert step["env"]["PUSH_BEFORE"] == "${{ github.event.before }}"
+body = step["run"]
+assert body.count('if [ "${{ github.event_name }}" = "workflow_dispatch" ]') == 1
+body = body.replace('"${{ github.event_name }}"', '"push"').replace('"${{ github.event.inputs.playbook }}"', '"unused"')
+assert "${{" not in body, "unexpected expression left in the step"
+open(sys.argv[2], "w").write('GITHUB_OUTPUT=$(mktemp "$TMPDIR/out.XXXX")\nGITHUB_SHA=after\n' + body + '\ncat "$GITHUB_OUTPUT"\n')
+PY
+det(){ PATH="$D/gitbin:$PATH" PUSH_BEFORE="${PB-before}" FAKE_FETCH_RC="${FR:-0}" TEST_CHANGED="$1" bash "$D/detect.sh" 2>&1; }
+trig(){ got=$(det "$1" | grep -E '^docker=' ); if [ "$got" = "docker=$2" ]; then echo "ok   $1 -> docker=$2"; else echo "FAIL $1: $got want docker=$2"; fail=1; fi; }
+trig ansible/roles/tailscale_install/tasks/main.yml true
+trig ansible/roles/docker_install/tasks/main.yml true
+trig ansible/roles/preflight/tasks/main.yml true
+trig ansible/roles/user_setup/tasks/main.yml true
+trig ansible/roles/gitea_setup/tasks/main.yml true
+trig ansible/playbooks/docker-node.yml true
+trig ansible/roles/k3s_install/tasks/main.yml false
+trig k8s/platform/longhorn/values.yaml false
+trig $'k8s/platform/longhorn/values.yaml\nansible/roles/tailscale_install/tasks/main.yml' true
+all4(){ out=$(det "$1"); n=$(echo "$out" | grep -cE '^(site|minio|docker|wireguard)=true$' || true); [ "$n" = 4 ] && echo "ok   $2" || { echo "FAIL $2: $out"; fail=1; }; }
+PB=0000000000000000000000000000000000000000 all4 k8s/x 'new-branch push (zero before) runs every playbook'
+PB= all4 k8s/x 'no before commit runs every playbook'
+FR=1 all4 k8s/x 'before commit that cannot be fetched runs every playbook'
+# 3b. A playbook the reader cannot resolve fails detection, never skips docker1.
+B=$(mktemp -d "$D/broken.XXXX"); mkdir -p "$B/.github/scripts" "$B/ansible/playbooks"
+cp "$REPO/.github/scripts/playbook-roles.py" "$B/.github/scripts/"
+printf '%s\n' '- hosts: docker_nodes' '  tasks:' '    - include_role: {name: gitea_setup}' > "$B/ansible/playbooks/docker-node.yml"
+if (cd "$B" && det ansible/roles/gitea_setup/x >/dev/null); then echo "FAIL unreadable playbook passed detection"; fail=1; else echo "ok   unreadable playbook fails detection"; fi
+if [ $fail -ne 0 ]; then echo "FAIL: deploy-infra detect"; exit 1; fi
+echo "PASS: deploy-infra detect"

@@ -15,6 +15,8 @@ on:
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
       - 'k8s/platform/**'
+      - '.github/scripts/**'
+      - 'ansible/**'
   pull_request:
     branches: [main]
     paths:
@@ -29,6 +31,8 @@ on:
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
       - 'k8s/platform/**'
+      - '.github/scripts/**'
+      - 'ansible/**'
 
 jobs:
   changes:
@@ -44,6 +48,8 @@ jobs:
       dataregister: ${{ steps.filter.outputs.dataregister }}
       charts: ${{ steps.filter.outputs.charts }}
       imagecheck: ${{ steps.filter.outputs.imagecheck }}
+      deploydetect: ${{ steps.filter.outputs.deploydetect }}
+      tailscale: ${{ steps.filter.outputs.tailscale }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -84,6 +90,7 @@ jobs:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
+              - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/placement-test.py'
               - 'k8s/platform/observability/**'
               - 'k8s/platform/victoria-logs/**'
@@ -94,6 +101,17 @@ jobs:
               - 'k8s/apps/**'
               - 'scripts/chart-images/**'
               - 'scripts/ci-tests/chart-images-test.sh'
+              - '.github/workflows/validate-infra.yml'
+            deploydetect:
+              - '.github/workflows/deploy-infra.yml'
+              - '.github/scripts/playbook-roles.py'
+              # The reader follows playbooks, role metas and role tasks.
+              - 'ansible/**'
+              - 'scripts/ci-tests/deploy-infra-detect-test.sh'
+              - '.github/workflows/validate-infra.yml'
+            tailscale:
+              - 'ansible/roles/tailscale_install/**'
+              - 'scripts/ci-tests/tailscale-tag-test.sh'
               - '.github/workflows/validate-infra.yml'
             dataregister:
               - 'data-contracts/**'
@@ -122,6 +140,36 @@ jobs:
 
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh
+
+  deploy-infra-detect-test:
+    name: Deploy Trigger Test
+    needs: changes
+    if: needs.changes.outputs.deploydetect == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test deploy-infra's detect step and the playbook role reader
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/deploy-infra-detect-test.sh
+
+  tailscale-tag-test:
+    name: Tailscale Tag Check Test
+    needs: changes
+    if: needs.changes.outputs.tailscale == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ansible-core
+        # Same pin as the ansible-lint job.
+        run: pip install ansible-core==2.20.3
+
+      - name: Test the tailscale_install tag read and assert
+        run: scripts/ci-tests/tailscale-tag-test.sh
 
   image-check-inputs-test:
     name: Image Check Inputs Test
