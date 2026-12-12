@@ -19,7 +19,9 @@ spec:
   jobTemplate:
     spec:
       ttlSecondsAfterFinished: 3600
-      backoffLimit: 1
+      # No retry: a failure after Discord took the message would post it twice.
+      # The job sends once; a failed send is for the operator to look at.
+      backoffLimit: 0
       # Cap any single Job at 5 min: a run is a market hours call and one
       # query, well under a minute.
       activeDeadlineSeconds: 300
