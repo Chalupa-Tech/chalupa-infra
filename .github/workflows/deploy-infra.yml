@@ -104,10 +104,11 @@ jobs:
           # Every role docker-node.yml applies, read from the playbook: the
           # list was gitea_setup alone, so a change to a shared role (a
           # tailscale_install fix, say) never reached docker1.
-          DOCKER_ROLES=$(grep -oE '^[[:space:]]*-[[:space:]]*role:[[:space:]]*[a-z0-9_]+' ansible/playbooks/docker-node.yml \
-            | sed -E 's/.*role:[[:space:]]*//' | paste -sd'|' -)
-          if [ -z "$DOCKER_ROLES" ]; then
-            echo "::error::no roles read from ansible/playbooks/docker-node.yml"
+          # Parsed as YAML; any form it cannot resolve (tasks, includes,
+          # templated names) fails the job rather than skipping docker1.
+          python3 -c 'import yaml' || pip install pyyaml
+          if ! DOCKER_ROLES=$(python3 .github/scripts/playbook-roles.py ansible/playbooks/docker-node.yml); then
+            echo "::error::could not resolve the roles of ansible/playbooks/docker-node.yml"
             exit 1
           fi
           echo "docker-node.yml roles: $DOCKER_ROLES"

@@ -106,15 +106,21 @@ A backup to the NAS took under 9 minutes for all seven volumes (about 34 GB); th
 
 Restore into a **new** volume and look at it before touching the workload; the backed-up volume is never overwritten.
 
-1. Find the backup's URL (newest last):
+1. Find the backup from the backup records themselves, not the live claim: they still name it after the claim is deleted or recreated.
+   Each completed backup records the namespace and claim it was taken from, the volume, its size and its URL (newest last):
 
    ```bash
-   VOL=$(kubectl get pvc -n <ns> <claim> -o jsonpath='{.spec.volumeName}')
-   kubectl -n longhorn-system get backups.longhorn.io -l backup-volume=$VOL \
-     -o custom-columns=URL:.status.url,STATE:.status.state,AT:.status.backupCreatedAt --sort-by=.status.backupCreatedAt
+   kubectl -n longhorn-system get backups.longhorn.io -o json | jq -r --arg ns <ns> --arg pvc <claim> '
+     .items[] | select(.status.state=="Completed")
+     | (.status.labels.KubernetesStatus | fromjson) as $k
+     | select($k.namespace==$ns and $k.pvcName==$pvc)
+     | [.status.backupCreatedAt, .status.volumeName, .status.volumeSize, .status.url] | @tsv' | sort
    ```
 
-2. Create the volume from it, with the same size (`kubectl -n longhorn-system get volumes.longhorn.io $VOL -o jsonpath='{.spec.size}'`):
+   A claim recreated since shows more than one volume name: pick the rows for the volume you mean.
+   For example, `observability` / `observability-grafana` gave `2026-12-11T21:49:46Z pvc-8536b420-... 10737418240 s3://longhorn-backups@us-east-1/?backup=backup-c28557f7835a408d&volume=pvc-8536b420-...`.
+
+2. Create the volume from it, with the size and URL from the same row:
 
    ```yaml
    apiVersion: longhorn.io/v1beta2
@@ -134,6 +140,15 @@ Restore into a **new** volume and look at it before touching the workload; the b
 4. Read it from a pod with resource limits, running as the files' owner (Grafana is UID 472), before deciding anything.
    For a database file, copy it out of the mount before opening it.
 5. To put it back, scale the workload to 0, point it at the restored claim (or copy the files across from a pod that mounts both), and start it.
-   Keep the old volume until the workload is checked: `Retain` keeps it after its claim is gone.
+   Keep the original claim until the workload is checked on the restored data.
+   If the cutover needs the original claim deleted, first make its PV keep the data, and check it took, because the `longhorn` class deletes a volume with its claim:
+
+   ```bash
+   PV=$(kubectl get pvc -n <ns> <claim> -o jsonpath='{.spec.volumeName}')
+   kubectl patch pv "$PV" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+   kubectl get pv "$PV" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}'   # must print Retain
+   ```
+
+   The `Retain` on the restored PV in step 3 protects the restored copy only.
 
 Cleanup: delete the pod, the claim, the PV and then the Longhorn volume (`kubectl -n longhorn-system delete volumes.longhorn.io restore-<what>`).

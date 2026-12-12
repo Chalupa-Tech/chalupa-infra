@@ -64,19 +64,34 @@
   changed_when: false
   failed_when: false
 
+# Self.Tags comes from the network map, so it is read only once the
+# backend is Running; until then an absent Tags key proves nothing. A node
+# that never gets there fails this task (tags unverifiable), which is a
+# different failure from the assert below (tags read and missing).
+- name: Read Tailscale tags once the node is connected
+  ansible.builtin.command: tailscale status --json
+  register: tailscale_install_tag_status
+  changed_when: false
+  retries: "{{ tailscale_install_status_retries | default(10) }}"
+  delay: "{{ tailscale_install_status_delay | default(3) }}"
+  until: >-
+    tailscale_install_tag_status.rc == 0
+    and (tailscale_install_tag_status.stdout | from_json).BackendState | default('') == 'Running'
+  when: tailscale_tags is defined
+
 - name: Verify the node carries its Tailscale tags
   ansible.builtin.assert:
     that:
-      - (tailscale_tags.split(',') | map('trim') | difference((ts_status_json.stdout | from_json).Self.Tags | default([]))) | length == 0
+      - (tailscale_tags.split(',') | map('trim') | difference(tailscale_install_self.Tags | default([]))) | length == 0
     fail_msg: >-
       {{ inventory_hostname }} lacks tags {{ tailscale_tags }}
-      (has {{ (ts_status_json.stdout | from_json).Self.Tags | default([]) }}).
+      (has {{ tailscale_install_self.Tags | default([]) }}).
       `tailscale set` cannot add tags: re-authenticate with
       `tailscale up --advertise-tags={{ tailscale_tags }}` plus the node's other flags, or set them in the admin console.
     quiet: true
-  when:
-    - tailscale_tags is defined
-    - ts_status_json.rc == 0
+  vars:
+    tailscale_install_self: "{{ (tailscale_install_tag_status.stdout | from_json).Self | default({}) }}"
+  when: tailscale_tags is defined
 
 - name: Get Tailscale operator OAuth token (for key expiry API)
   ansible.builtin.uri:
