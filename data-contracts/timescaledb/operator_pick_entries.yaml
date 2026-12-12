@@ -1,0 +1,59 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.operator_pick_entries
+name: operator_pick_entries
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The operator's own picks for a month, one entry per month, from the account ledger."
+  usage: "Scored inside the database against the S&P 500 fund; the score reaches only the monthly message, as relative points."
+  limitations: "Empty until market-data phase 26 builds the account history and its job writes here as pick_recorder."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: operator_pick_entries
+    physicalName: public.operator_pick_entries
+    physicalType: table # plain table: a few rows a month
+    properties:
+      - { name: entry_id, physicalType: uuid, required: true, primaryKey: true }
+      - { name: period, physicalType: text, required: true }
+      - { name: recorded_at, physicalType: timestamptz, required: true }
+      - { name: details, physicalType: jsonb }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: derived # from the account history, while it is kept
+  - property: producer
+    value: none yet # market-data phase 26's job, as pick_recorder
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the monthly message's record lines, through forward_log_report() (migrations/018_forward_log.sql)
+  - property: clock
+    value: { event: "period", receipt: "recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/018_forward_log.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: unknown, timeliness: none, uniqueness: entry_id, validity: "never updated or deleted (triggers); row-level security: only pick_recorder, forward_log_scorer and the owner see its rows" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: "personal financial"
+  - property: measure
+    value: { kind: table, target: public.operator_pick_entries }

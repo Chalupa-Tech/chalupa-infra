@@ -1,0 +1,39 @@
+# The monthly message (RUN_MODE=monthly, data-estate phase 1z): the forward
+# log's rankings for the month, marked untested, and each model's record
+# against the S&P 500 fund. Runs on the 1st to the 7th and sends only on the
+# month's first market day. (Day of month and day of week are not both set:
+# with both, cron fires on either.) Sends nothing while monthly.enabled is
+# false; it reads monthly_report_v as monthly_report, no other relation.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-notify-monthly
+  labels:
+    app: go-notify
+spec:
+  schedule: "{{ .Values.monthly.schedule }}"
+  timeZone: "{{ .Values.monthly.timeZone }}"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 3600
+      # No retry: a failure after Discord took the message would post it twice.
+      # The job sends once; a failed send is for the operator to look at.
+      backoffLimit: 0
+      # Cap any single Job at 5 min: a run is a market hours call and one
+      # query, well under a minute.
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app: go-notify
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: go-notify
+              image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              {{- include "go-notify.jobEnv" (dict "Values" .Values "runMode" "monthly" "dbUser" .Values.monthly.database.user "dbSecret" "notify-monthly-db-secrets") | nindent 14 }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}

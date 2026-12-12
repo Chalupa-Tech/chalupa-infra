@@ -1,0 +1,54 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.monthly_report_v
+name: monthly_report_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "Exactly what the monthly message shows: free entries' gate-passed lines, the holding scores in points after tax against the S&P 500 fund, and the chain head."
+  usage: "Read by go-notify's monthly CronJob as monthly_report, the one login granted it (design section 4.7)."
+  limitations: "Computes every holding score on each read (price_series per symbol); the account lines wait for market-data phase 26."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: monthly_report_v
+    physicalName: public.monthly_report_v
+    physicalType: view # a definition, no rows of its own
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from the forward log, the operator-pick tables and the price history
+  - property: producer
+    value: none # a view over forward_log_report()
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go)
+  - property: clock
+    value: { event: "period", receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/018_forward_log.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "free entries only", timeliness: none, uniqueness: none, validity: "the function behind it returns exactly its rows (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: "personal financial" # relative figures only, no dollars, but the operator's own record
+  - property: measure
+    value: { kind: view, target: public.monthly_report_v }

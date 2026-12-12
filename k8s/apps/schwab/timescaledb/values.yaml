@@ -16,6 +16,13 @@ database:
   rigReaderUser: rig_reader
   # Rig Jobs run one at a time; a few connections cover a run and a check beside it.
   rigReaderConnectionLimit: 4
+  # The forward log's writer (`rig record`, `rig event add`, `rig kalshi log`, `rig action add`): INSERT and
+  # SELECT on forward_log_* and kalshi_trade_log only, granted in migration 018.
+  forwardLogWriterUser: forward_log_writer
+  forwardLogWriterConnectionLimit: 2
+  # go-notify's monthly message: SELECT on monthly_report_v only, granted in migration 018.
+  monthlyReportUser: monthly_report
+  monthlyReportConnectionLimit: 2
 
 # The volume can be grown here (CloudNativePG expands it online) but never shrunk.
 # Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
@@ -41,6 +48,10 @@ vault:
   # Read by this chart (the managed role) and by the ranking-rig chart's own
   # SecretStore, whose OpenBao policy reads this one path and nothing else.
   rigReaderSecretPath: "secret/data/schwab-ddowell/timescaledb/rig_reader"
+  # Read by this chart and by the ranking-rig chart's SecretStore (policy ranking-rig-writer-policy).
+  forwardLogWriterSecretPath: "secret/data/schwab-ddowell/timescaledb/forward_log_writer"
+  # Read by this chart and by go-notify's monthly CronJob (both through this namespace's vault-backend).
+  monthlyReportSecretPath: "secret/data/schwab-ddowell/timescaledb/monthly_report"
 
 # PostSync Job that applies migrations/*.sql (docs/timescaledb-migrations.md).
 migrations:

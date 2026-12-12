@@ -1,5 +1,6 @@
 ---
-# The monthly ranking (data-estate phase 1z). Suspended until it has a command.
+# The monthly ranking: `rig record` (data-estate phase 1z). Suspended until
+# monthly.enabled; it refuses to run without a command.
 {{- if and .Values.monthly.enabled (not .Values.monthly.args) }}
 {{- fail "monthly.enabled needs monthly.args: data-estate phase 1z sets the command" }}
 {{- end }}

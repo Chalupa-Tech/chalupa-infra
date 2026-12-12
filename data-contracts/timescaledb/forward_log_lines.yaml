@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_lines
+name: forward_log_lines
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "An entry's picks: rank, score, weight, and the reference close, its date and the fetch it came from."
+  usage: "Child rows of forward_log_entries, covered by its entry_hash."
+  limitations: "Written only with their entry; a row for an existing entry is refused, on time or late."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_lines
+    physicalName: public.forward_log_lines
+    physicalType: table # plain table: a few rows a month
+    properties:
+      - { name: entry_id, physicalType: uuid, required: true, primaryKey: true }
+      - { name: rank, physicalType: int4, required: true, primaryKey: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: score, physicalType: numeric }
+      - { name: weight, physicalType: numeric, required: true }
+      - { name: ref_close, physicalType: numeric, required: true }
+      - { name: ref_close_date, physicalType: date, required: true }
+      - { name: ref_fetch_id, physicalType: uuid, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # part of its entry
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig/forwardlog.py (rig record, rig verify-log), as forward_log_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql)
+      - rig verify-log, as forward_log_writer
+  - property: clock
+    value: { event: "the entry's period", receipt: "the entry's recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/018_forward_log.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "an entry's rows at commit", timeliness: "with its entry", uniqueness: "(entry_id, rank); (entry_id, symbol)", validity: "an entry and every child row in one transaction (trigger on the entry row's xmin); never updated or deleted (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.forward_log_lines }

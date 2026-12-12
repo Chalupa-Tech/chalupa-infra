@@ -46,6 +46,12 @@ env:
     value: {{ .Values.notifications.morning.level | quote }}
   - name: NOTIFY_MORNING_THREAD_ID
     value: {{ .Values.notifications.morning.threadId | quote }}
+  - name: NOTIFY_MONTHLY_LEVEL
+    value: {{ .Values.notifications.monthly.level | quote }}
+  - name: NOTIFY_MONTHLY_THREAD_ID
+    value: {{ .Values.notifications.monthly.threadId | quote }}
+  - name: NOTIFY_MONTHLY_ENABLED
+    value: {{ .Values.monthly.enabled | quote }}
   # pgx reads the PG* variables, so the password is never part of a URL.
   - name: PGHOST
     value: {{ .Values.database.host | quote }}
@@ -53,8 +59,10 @@ env:
     value: {{ .Values.database.port | quote }}
   - name: PGDATABASE
     value: {{ .Values.database.name | quote }}
+  # A job that reads its own view logs in as its own role (dbUser, dbSecret):
+  # the monthly job reads monthly_report_v as monthly_report, nothing else.
   - name: PGUSER
-    value: {{ .Values.database.user | quote }}
+    value: {{ .dbUser | default .Values.database.user | quote }}
   - name: PGSSLMODE
     value: {{ .Values.database.sslMode | quote }}
   # Optional: without the Secret the close summary still starts and goes out
@@ -62,7 +70,7 @@ env:
   - name: PGPASSWORD
     valueFrom:
       secretKeyRef:
-        name: notify-db-secrets
+        name: {{ .dbSecret | default "notify-db-secrets" }}
         key: password
         optional: true
 envFrom:

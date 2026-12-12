@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_events
+name: forward_log_events
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "A comparator fund's start, strategy change, closure or rename, with the filing or page that states it."
+  usage: "AIED's comparison starts at its strategy change; a closure is recorded, not dropped (design section 4.5). Seeded by the migration; later rows by rig event add."
+  limitations: "Entered by hand from public filings; nothing checks a fund for events automatically."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_events
+    physicalName: public.forward_log_events
+    physicalType: table # plain table: a few rows a month
+    properties:
+      - { name: event_id, physicalType: int8, required: true, primaryKey: true }
+      - { name: event_date, physicalType: date, required: true }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: kind, physicalType: text, required: true, description: "start, strategy_change, closure or rename" }
+      - { name: note, physicalType: text, required: true }
+      - { name: source, physicalType: text, required: true }
+      - { name: recorded_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: derived # from public filings, which can be read again
+  - property: producer
+    value: the migration's seed rows; Chalupa-Tech/py-ranking-rig rig event add, as forward_log_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the monthly message's record lines, through forward_log_report() (migrations/018_forward_log.sql)
+  - property: clock
+    value: { event: "event_date", receipt: "recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/018_forward_log.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "only events someone entered", timeliness: none, uniqueness: "(symbol, kind, event_date)", validity: "kind check constraint; never updated (trigger)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.forward_log_events }

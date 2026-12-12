@@ -1,0 +1,72 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_entries
+name: forward_log_entries
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "One entry per period, book and model (or comparator fund): the month's recorded ranking, written before the period's first open, chained by hash."
+  usage: "The record no later edit can change (data-estate recommendation-system design, section 4.5). rig verify-log recomputes the chain; the holding scores and the monthly message read it."
+  limitations: "entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York (by the wall clock). Free data only: an entry with a licensed tag or a subscription is refused (check constraint), so no vendor purge is ever owed."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_entries
+    physicalName: public.forward_log_entries
+    physicalType: table # plain table: a few rows a month
+    properties:
+      - { name: entry_id, physicalType: uuid, required: true, primaryKey: true }
+      - { name: period, physicalType: text, required: true, description: YYYY-MM }
+      - { name: book, physicalType: text, required: true, description: "contribution, roth_monthly or comparator" }
+      - { name: model_id, physicalType: text, description: the trial id; null for a comparator }
+      - { name: horizon_months, physicalType: int4, description: "1 or 12; null for a comparator" }
+      - { name: comparator, physicalType: text, description: "sp500_fund, momentum_fund, aieq or aied" }
+      - { name: code_sha, physicalType: text, required: true }
+      - { name: criteria_sha, physicalType: text }
+      - { name: panels, physicalType: jsonb, required: true, description: the PanelRefs read }
+      - { name: stage, physicalType: text, required: true, description: "untested or paper" }
+      - { name: recorded_at, physicalType: timestamptz, required: true }
+      - { name: vendor_tags, physicalType: _text, required: true }
+      - { name: subscription_ids, physicalType: _text, required: true }
+      - { name: prev_hash, physicalType: bytea, required: true }
+      - { name: entry_hash, physicalType: bytea, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # a ranking recorded before its month cannot be recorded again afterwards
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig/forwardlog.py (rig record, rig verify-log), as forward_log_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql)
+      - go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go)
+      - rig verify-log and rig record (the chain head), as forward_log_writer
+  - property: clock
+    value: { event: "period", receipt: "recorded_at (the inserting transaction's time, enforced)" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/018_forward_log.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a model entry has its lines and ranking at commit (deferred trigger)", timeliness: "a model entry after its first open is refused", uniqueness: "(period, book, model_id, comparator); prev_hash unique", validity: "an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.forward_log_entries }
