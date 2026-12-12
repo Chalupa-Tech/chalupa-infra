@@ -10,7 +10,11 @@ would have), and so are steps named with --skip.
 Only a subset of the expression language is supported, and anything outside it
 is a harness error: context paths (inputs, secrets, needs, github, steps),
 'single-quoted' strings, true/false/null, ==, !=, &&, ||, !, parentheses and
-success(). The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does. A `}}` inside a
+the status functions success(), failure(), always() and cancelled() (never
+cancelled here). As on GitHub, a step whose `if:` names no status function
+runs only while every step before it succeeded, and one that names one, such
+as `!cancelled()`, runs after a failure too. A step with `continue-on-error`
+is a harness error. The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does; GitHub's coercion of null and numbers in a comparison (null == '' is true there) is not modelled. A `}}` inside a
 quoted string is not supported. The job's own `if:`, its outputs and
 reusable-workflow outputs are not evaluated; the test checks those statically.
 
@@ -23,7 +27,8 @@ the job runs, from each step's $GITHUB_OUTPUT.
 
 Prints each step's output, writes step outputs to $JOB_OUTPUTS (JSON) when
 set, appends the job summary to $GITHUB_STEP_SUMMARY when set, and exits 1
-when a step fails (the steps after it do not run, as on GitHub). A harness
+when a step fails (the steps after it run only by a status function, as on
+GitHub). A harness
 error (an unknown context, an unsupported expression) exits 2.
 """
 import json
@@ -56,10 +61,12 @@ class CIStr(str):
 def ci(value):
     return CIStr(value) if isinstance(value, str) else value
 
+STATUS_FUNCTIONS = ("success", "failure", "always", "cancelled")
+
 TOKEN = re.compile(r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
   | (?P<op>==|!=|&&|\|\||!|\(|\))
-  | (?P<call>[A-Za-z_]\w*)\(\)
+  | (?P<call>[A-Za-z_]\w*)\s*\(\s*\)
   | (?P<ref>[A-Za-z_][\w-]*(?:\.[\w-]+)*)
 )""", re.X)
 
@@ -67,6 +74,8 @@ TOKEN = re.compile(r"""\s*(?:
 class Ctx:
     def __init__(self, contexts):
         self.contexts = contexts
+        # Whether a step of the job has failed: what the status functions read.
+        self.failed = False
 
     def lookup(self, path):
         root, *rest = path.split(".")
@@ -89,26 +98,79 @@ class Ctx:
             value = value[key]
         return value
 
-    def evaluate(self, expr):
-        out, pos = [], 0
+    @staticmethod
+    def tokens(expr):
+        pos = 0
         while pos < len(expr):
             m = TOKEN.match(expr, pos)
             if not m or m.end() == pos:
                 if expr[pos:].strip() == "":
-                    break
+                    return
                 harness_error(f"cannot parse expression {expr!r}")
             pos = m.end()
+            yield m
+
+    def evaluate(self, expr):
+        out = []
+        # `!` binds tighter than `==` on GitHub and looser in Python: each `!`
+        # opens NOT( and is closed after the operand that follows it, a value
+        # or a parenthesised group. `pending` holds the depth each was opened at.
+        depth, pending = 0, []
+        # Python chains `a == b == c` and reads `()` as a tuple; GitHub does
+        # neither, so both are refused. cmp[d]: a comparison is open at depth d.
+        cmp, prev = [False], None
+
+        def operand_done():
+            while pending and pending[-1] == depth:
+                pending.pop()
+                out.append(")")
+
+        for m in self.tokens(expr):
+            if m["op"] == ")" and prev == "(":
+                harness_error(f"empty parentheses in {expr!r}")
+            prev = m["op"]
+            if m["op"] in ("==", "!="):
+                if cmp[-1]:
+                    harness_error(f"chained comparison in {expr!r}")
+                cmp[-1] = True
+            elif m["op"] in ("&&", "||"):
+                cmp[-1] = False
+            elif m["op"] == "(":
+                cmp.append(False)
+            elif m["op"] == ")" and len(cmp) > 1:
+                cmp.pop()
             if m["str"]:
                 out.append(f"CIStr({m['str'][1:-1].replace(chr(39) * 2, chr(39))!r})")
+                operand_done()
+            elif m["op"] == "!":
+                out.append("NOT(")
+                pending.append(depth)
+            elif m["op"] == "(":
+                out.append("(")
+                depth += 1
+            elif m["op"] == ")":
+                out.append(")")
+                depth -= 1
+                operand_done()
             elif m["op"]:
-                out.append({"&&": " and ", "||": " or ", "!": " not "}.get(m["op"], m["op"]))
+                out.append({"&&": " and ", "||": " or "}.get(m["op"], m["op"]))
             elif m["call"]:
-                if m["call"] != "success":
+                # Function names are case-insensitive on GitHub.
+                status = {"success": not self.failed, "failure": self.failed,
+                          "always": True, "cancelled": False}
+                name = m["call"].lower()
+                if name not in status:
                     harness_error(f"unsupported function {m['call']}()")
-                out.append("True")
+                out.append(str(status[name]))
+                operand_done()
             else:
                 out.append(f"ci({self.lookup(m['ref'])!r})")
-        return eval("".join(out), {"__builtins__": {}, "CIStr": CIStr, "ci": ci})
+                operand_done()
+        try:
+            # Joined with spaces, so two adjacent operands stay two tokens.
+            return eval(" ".join(out), {"__builtins__": {}, "CIStr": CIStr, "ci": ci, "NOT": lambda v: not v})
+        except (SyntaxError, NameError):
+            harness_error(f"cannot parse expression {expr!r}")
 
     def render(self, text):
         def sub(m):
@@ -120,10 +182,15 @@ class Ctx:
 
     def condition(self, cond):
         if cond is None:
-            return True
+            return not self.failed
         cond = str(cond).strip()
         m = re.fullmatch(r"\$\{\{(.*)\}\}", cond, re.S)
-        return bool(self.evaluate(m.group(1) if m else cond))
+        expr = m.group(1) if m else cond
+        # GitHub adds `success() &&` to a condition that calls no status
+        # function; a name inside a quoted string is not a call.
+        if not any(m["call"] and m["call"].lower() in STATUS_FUNCTIONS for m in self.tokens(expr)):
+            expr = f"success() && ({expr})"
+        return bool(self.evaluate(expr))
 
 
 def main():
@@ -144,9 +211,12 @@ def main():
     # The env context a step condition reads: the job's env, rendered.
     contexts["env"] = dict(job_env)
     tmp = tempfile.mkdtemp(prefix="workflow-job.")
-    failed = False
     for n, step in enumerate(job["steps"]):
         name = step.get("name") or step.get("id") or f"step {n}"
+        # A tolerated failure would need outcome and conclusion kept apart;
+        # nothing tested here uses it, so it is refused, not half-supported.
+        if "continue-on-error" in step:
+            harness_error(f"step {name!r}: continue-on-error is not supported")
         if "uses" in step or name in skip:
             print(f"--- skip: {name}")
             continue
@@ -174,13 +244,12 @@ def main():
             contexts["steps"][step["id"]] = {"outputs": outputs, "outcome": "success" if rc == 0 else "failure"}
         if rc != 0:
             print(f"--- failed ({rc}): {name}")
-            failed = True
-            break
+            ctx.failed = True
 
     if os.environ.get("JOB_OUTPUTS"):
         with open(os.environ["JOB_OUTPUTS"], "w") as f:
             json.dump(contexts["steps"], f)
-    sys.exit(1 if failed else 0)
+    sys.exit(1 if ctx.failed else 0)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ on:
       - 'k8s/platform/**'
       - '.github/scripts/**'
       - 'ansible/**'
+      - 'lint/**'
   pull_request:
     branches: [main]
     paths:
@@ -33,6 +34,7 @@ on:
       - 'k8s/platform/**'
       - '.github/scripts/**'
       - 'ansible/**'
+      - 'lint/**'
 
 jobs:
   changes:
@@ -48,6 +50,7 @@ jobs:
       dataregister: ${{ steps.filter.outputs.dataregister }}
       charts: ${{ steps.filter.outputs.charts }}
       imagecheck: ${{ steps.filter.outputs.imagecheck }}
+      pythonci: ${{ steps.filter.outputs.pythonci }}
       deploydetect: ${{ steps.filter.outputs.deploydetect }}
       tailscale: ${{ steps.filter.outputs.tailscale }}
     steps:
@@ -78,6 +81,14 @@ jobs:
               - 'scripts/ci-tests/image-check/**'
               - 'scripts/ci-tests/image-check-inputs-test.sh'
               - 'scripts/ci-tests/workflow-job.py'
+              - '.github/workflows/validate-infra.yml'
+            pythonci:
+              - '.github/workflows/python-ci-reusable.yml'
+              - 'scripts/ci-tests/python-ci-test.sh'
+              - 'scripts/ci-tests/workflow-job.py'
+              # The rules the Lint job runs.
+              - 'lint/ruff.toml'
+              - 'lint/semgrep/**'
               - '.github/workflows/validate-infra.yml'
             timescaledb:
               - 'k8s/apps/schwab/timescaledb/**'
@@ -218,6 +229,41 @@ jobs:
           set -euo pipefail
           echo "built=$BUILT tested=$TESTED"
           [[ "$BUILT" == success && "$TESTED" == success ]]
+
+  # The reusable Python CI's Tests and Lint jobs, run through workflow-job.py
+  # with the ruff and Semgrep versions the workflow pins. Its real run is a
+  # caller's pull request (py-ranking-rig).
+  python-ci-test:
+    name: Python CI Workflow Test
+    needs: changes
+    if: needs.changes.outputs.pythonci == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install the pinned ruff and Semgrep
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          # The versions the workflow itself installs, read from it.
+          read -r RUFF SEMGREP < <(python3 - <<'PY'
+          import yaml
+          wf = yaml.safe_load(open(".github/workflows/python-ci-reusable.yml"))
+          # PyYAML reads the `on:` key as True.
+          ruff = wf[True]["workflow_call"]["inputs"]["ruff_version"]["default"]
+          step = next(s for s in wf["jobs"]["lint"]["steps"] if s.get("name") == "Install ruff and Semgrep")
+          print(ruff, step["env"]["SEMGREP_VERSION"])
+          PY
+          )
+          python3 -I -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install --quiet --disable-pip-version-check "ruff==$RUFF" "semgrep==$SEMGREP"
+          # Only the tools: the venv's python3 has no PyYAML for the harness.
+          mkdir -p "$RUNNER_TEMP/lintbin"
+          for t in ruff semgrep pysemgrep; do ln -s "$RUNNER_TEMP/lint/bin/$t" "$RUNNER_TEMP/lintbin/"; done
+          echo "$RUNNER_TEMP/lintbin" >> "$GITHUB_PATH"
+
+      - name: Test python-ci-reusable.yml
+        run: scripts/ci-tests/python-ci-test.sh
 
   chart-images-test:
     name: Chart Images Check
