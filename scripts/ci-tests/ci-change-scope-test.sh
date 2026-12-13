@@ -122,7 +122,9 @@ for wf, (keys, always) in WORKFLOWS.items():
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
         if code.count("vars.CI_RUNNER") != code.count("inputs.runner || vars.CI_RUNNER"):
             err(wf, "a reader of CI_RUNNER ignores the runner input")
-        if "secrets." in code:
+        # The context by any spelling (secrets.X, secrets['X'], toJSON(secrets),
+        # any case), anywhere in the jobs.
+        if re.search(r"\bsecrets\b", yaml.safe_dump(jobs, width=10**6), re.I):
             err(wf, "a job reads a secret: a runner the caller names must hold none")
     want_env = {"SCOPE_INPUTS": "${{ toJSON(inputs) }}",
                 "SCOPE_RUNNER": label,
