@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_rankings
 name: forward_log_rankings
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The full month's ranking of the universe behind a model entry, so any holding's rank can be found later."

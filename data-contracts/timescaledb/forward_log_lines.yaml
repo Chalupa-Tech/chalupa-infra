@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_lines
 name: forward_log_lines
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "An entry's picks: rank, score, weight, and the reference close, its date and the fetch it came from."
