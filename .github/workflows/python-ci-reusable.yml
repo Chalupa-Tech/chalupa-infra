@@ -167,6 +167,9 @@ jobs:
           SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
           SCOPE_HAS_TOKEN: 'false'
         run: |
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/ci-scope"
           mv .ci-scope "$RUNNER_TEMP/ci-scope"
           python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
             --rules-dir "$RUNNER_TEMP/ci-scope" \
@@ -271,6 +274,9 @@ jobs:
 
       - name: Move the migrations out of the workspace
         run: |
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/timescaledb-migrations"
           mv .infra-migrations/k8s/apps/schwab/timescaledb/migrations "$RUNNER_TEMP/timescaledb-migrations"
           rm -rf .infra-migrations
           echo "TIMESCALEDB_MIGRATIONS=$RUNNER_TEMP/timescaledb-migrations" >> "$GITHUB_ENV"
@@ -372,6 +378,9 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           echo "Shared rules from $WORKFLOW_REPO at $WORKFLOW_SHA"
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/shared-rules"
           mv .shared-rules/lint "$RUNNER_TEMP/shared-rules"
           rm -rf .shared-rules
 

@@ -10,15 +10,20 @@
 # 2. The wiring of go-ci-reusable.yml, python-ci-reusable.yml and
 #    image-check-reusable.yml, read as YAML: each job Change Scope can skip
 #    depends on it with !cancelled() (a failed or skipped Change Scope runs
-#    it), records the tree it tests under the key the script is given, and is
-#    skipped only on `skip` from a Change Scope that succeeded; Change Scope
-#    is given the call's configuration and the full history; the jobs that read more than the change never
-#    read Change Scope; Change Scope inherits the caller's permissions and
-#    every other job reads contents only.
+#    it) and records the tree it tests under the key the script is given;
+#    each job's (or gated step's) whole condition is evaluated with
+#    workflow-job.py over every Change Scope result, answer and input switch
+#    and must skip only on `skip` from a Change Scope that succeeded; Change
+#    Scope runs the script and rules of the workflow's own commit, from a
+#    cleared directory, with the call's configuration and the full history;
+#    the jobs that read more than the change never read Change Scope; Change
+#    Scope inherits the caller's permissions and every other job reads
+#    contents only.
 # 3. Each workflow's Change Scope and the Python Tests job, run through
 #    workflow-job.py on a test merge commit: Change Scope answers "run" for
-#    every job when it cannot read GitHub, and the Tests job skips only its
-#    test command, never check_command.
+#    every job when it cannot read GitHub, even with a stale scope directory
+#    left in RUNNER_TEMP, and a changed input changes its configuration; the
+#    Tests job skips only its test command, never check_command.
 #
 # The live check is a caller's pull requests (platform phase-126, item 7).
 #
@@ -44,9 +49,31 @@ else
 fi
 
 echo "== 2. workflow wiring"
-if python3 - "$ROOT" <<'PY'
-import re, shlex, sys, yaml
+if python3 -B - "$ROOT" <<'PY'
+import importlib.util, itertools, re, shlex, sys, yaml
 root = sys.argv[1]
+spec = importlib.util.spec_from_file_location("workflow_job", f"{root}/scripts/ci-tests/workflow-job.py")
+wj = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wj)
+# The inputs that gate a job beside Change Scope.
+INPUT_GATES = {("go-ci-reusable.yml", "build"): ["run_build"], ("go-ci-reusable.yml", "lint"): ["run_build", "lint"]}
+
+
+def gate_errors(wf, where, cond, key, inputs):
+    """Evaluates a condition over every Change Scope result and answer and
+    every value of the inputs that gate it: it must hold exactly when those
+    inputs are on and Change Scope did not succeed with `skip`."""
+    out = []
+    for result, answer, *vals in itertools.product(("success", "failure", "skipped"), ("skip", "run", ""),
+                                                  *[(True, False)] * len(inputs)):
+        ctx = wj.Ctx({"needs": {"scope": {"result": result, "outputs": {key: answer}}},
+                      "inputs": dict(zip(inputs, vals))})
+        got = ctx.condition(cond)
+        want = all(vals) and not (result == "success" and answer == "skip")
+        if got != want:
+            out.append(f"{wf}: {where} {'runs' if got else 'is skipped'} when Change Scope ended {result} "
+                       f"with {key}={answer!r} and {dict(zip(inputs, vals))}")
+    return out
 # workflow: (scope keys -> job id, the jobs that must never read Change Scope)
 WORKFLOWS = {
     "go-ci-reusable.yml": ({"build": "build-and-test", "lint": "lint"}, ["pr-title", "check-changelog"]),
@@ -96,7 +123,17 @@ for wf, (keys, always) in WORKFLOWS.items():
             err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records")
     if scope["steps"][0].get("with", {}).get("fetch-depth") != 0:
         err(wf, "Change Scope's checkout is not the full history (it counts the pull request's commits)")
-    sparse = scope["steps"][2].get("with", {}).get("sparse-checkout", "").split()
+    pinned = scope["steps"][2].get("with", {})
+    if (pinned.get("repository"), pinned.get("ref"), pinned.get("path")) != \
+            ("${{ job.workflow_repository }}", "${{ job.workflow_sha }}", ".ci-scope"):
+        err(wf, "the scope script and rules are not checked out from this workflow's own commit into .ci-scope")
+    # A directory left at the destination would take the checkout inside it
+    # and leave its own script and rules to run.
+    commands = [l.strip() for l in decide["run"].splitlines() if l.strip() and not l.strip().startswith("#")]
+    if commands[:2] != ['rm -rf "$RUNNER_TEMP/ci-scope"', 'mv .ci-scope "$RUNNER_TEMP/ci-scope"'] or 'python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py"' not in decide["run"] \
+            or '--rules-dir "$RUNNER_TEMP/ci-scope"' not in decide["run"]:
+        err(wf, "Change Scope does not clear its destination, move the checkout there and run and hash from it")
+    sparse = pinned.get("sparse-checkout", "").split()
     for p in rules_paths + ["scripts/ci"]:
         if not any(p == s or p.startswith(s + "/") for s in sparse):
             err(wf, f"{p} is not in the scope checkout")
@@ -113,13 +150,22 @@ for wf, (keys, always) in WORKFLOWS.items():
         if job.get("needs") != "scope":
             err(wf, f"{jid} does not need scope")
         cond = str(job.get("if", ""))
-        if "!cancelled()" not in cond:
-            err(wf, f"{jid}: without !cancelled() a failed or skipped Change Scope would skip it")
+        # workflow-job.py does not model a failed need, so the status function
+        # GitHub needs to start a job after one is checked by name.
+        if not (cond == "${{ !cancelled() }}" or cond.startswith("${{ !cancelled() && ")):
+            err(wf, f"{jid}: without !cancelled() first a failed or skipped Change Scope would skip it")
         gate = f"(needs.scope.result != 'success' || needs.scope.outputs.{key} != 'skip')"
         step_gate = gate[1:-1]
         step_gated = [s for s in job["steps"] if str(s.get("if", "")) == step_gate]
-        if gate not in cond and not step_gated:
-            err(wf, f"{jid} is not skipped on {key} == skip")
+        inputs = INPUT_GATES.get((wf, key), [])
+        if step_gated:
+            # The job itself runs whatever Change Scope says; its gated steps do not.
+            if cond != "${{ !cancelled() }}":
+                err(wf, f"{jid} has a job condition beside its gated steps: {cond}")
+            for st in step_gated:
+                errors.extend(gate_errors(wf, f"{jid} / {st.get('name')}", st["if"], key, []))
+        else:
+            errors.extend(gate_errors(wf, jid, cond, key, inputs))
         for s in job["steps"]:
             text = str(s.get("if", "")) + cond
             if re.search(r"needs\.scope\.outputs\.\w+ (==|!=) 'run'", text):
@@ -175,15 +221,20 @@ git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m mer
 
 json() { python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 
-# run_scope <workflow>: Change Scope with the scope checkout put where its
-# checkout step would, and an API it cannot read.
+# run_scope <workflow> [inputs JSON]: Change Scope with the scope checkout put
+# where its checkout step would, an API it cannot read, and a stale scope
+# directory left in RUNNER_TEMP whose script would answer skip.
 run_scope() {
-  local wf="$1"
-  rm -rf "$REPO/.ci-scope" "$WORK/runner"; mkdir -p "$WORK/runner" "$REPO/.ci-scope/.github"
+  local wf="$1" inputs="${2:-}"
+  [ -n "$inputs" ] || inputs='{"run_build": true}'
+  rm -rf "$REPO/.ci-scope" "$WORK/runner"; mkdir -p "$WORK/runner/ci-scope/scripts/ci" "$REPO/.ci-scope/.github"
+  printf '%s\n' 'import os' 'print("STALE-SCRIPT-RAN")' \
+    'open(os.environ["GITHUB_OUTPUT"], "a").write("build=skip\nlint=skip\ntests=skip\nimage=skip\n")' \
+    > "$WORK/runner/ci-scope/scripts/ci/change_scope.py"
   cp -R "$ROOT/scripts" "$ROOT/lint" "$REPO/.ci-scope/"
   cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
   cat > "$WORK/ctx.json" <<EOF
-{"inputs": {"run_build": true}, "github": {"event_name": "pull_request", "token": "x", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}}}},
+{"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}}}},
  "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": ""}, "secrets": {"GH_PAT": ""}}
 EOF
   set +e
@@ -203,12 +254,22 @@ for case in "go-ci-reusable.yml build lint" "python-ci-reusable.yml tests lint" 
   # The configuration was computed (toJSON(inputs) reached the script) and the
   # API was what it could not read.
   if [ "$RC" = 0 ] && [ "$got" = "$want" ] && grep -q "Running every job: GET commits/" "$WORK/log" \
-     && grep -qE "^config=[0-9a-f]{64}$" "$WORK/log"; then
+     && grep -qE "^config=[0-9a-f]{64}$" "$WORK/log" && ! grep -q STALE-SCRIPT-RAN "$WORK/log"; then
     ok "$wf: Change Scope that cannot read GitHub runs every job"
   else
     bad "$wf: Change Scope gave '$got' (rc $RC), want '$want'"; cat "$WORK/log"
   fi
 done
+
+# The configuration follows the call's inputs, through toJSON(inputs).
+config_of() { run_scope go-ci-reusable.yml "$1"; grep -E "^config=" "$WORK/log" | tail -1; }
+one=$(config_of '{"run_build": true, "race": true}')
+two=$(config_of '{"run_build": true, "race": false}')
+if [ -n "$one" ] && [ -n "$two" ] && [ "$one" != "$two" ]; then
+  ok "go-ci-reusable.yml: a different input gives a different configuration"
+else
+  bad "go-ci-reusable.yml: inputs do not reach the configuration ($one, $two)"
+fi
 
 # tests_job <decision> <result>: the Python Tests job with Change Scope's
 # answer for tests and its own result; sets LOG and RC.

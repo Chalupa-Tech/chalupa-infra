@@ -127,6 +127,9 @@ jobs:
           SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
           SCOPE_HAS_TOKEN: ${{ secrets.GH_PAT != '' }}
         run: |
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/ci-scope"
           mv .ci-scope "$RUNNER_TEMP/ci-scope"
           python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
             --rules-dir "$RUNNER_TEMP/ci-scope" \

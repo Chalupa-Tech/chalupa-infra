@@ -9,15 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (platform phase-126, CI runs only what the change needs)
 
-- `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml` have a `Change Scope` job (`scripts/ci/change_scope.py`) that skips a heavy job (Go `Build & Test` and `Lint`, the Python `Tests` job's test command and `Lint`, the image check) when the same job already passed on the exact tree it would test, with the same configuration: the workflow file, `lint/`, the call's inputs, the runner label and whether `GH_PAT` was given.
-  That tree is the pull request's own (a title or description edit runs only the cheap checks), or the base's for a one-commit pull request whose only change is `CHANGELOG.md` version headings, their link references or blank lines (a release PR).
+- `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml` have a `Change Scope` job (`scripts/ci/change_scope.py`) that skips a heavy job (Go `Build & Test` and `Lint`, the Python `Tests` job's test command and `Lint`, the image check) when the same caller's same job already passed on the exact tree it would test, with the same configuration: the workflow file, `lint/` where the workflow reads it, the call's inputs, the runner label and whether `GH_PAT` was given.
+  That tree is the pull request's own (a title or description edit runs only the cheap checks), or the base's for a one-commit pull request whose only change is to `CHANGELOG.md`, with at least one changed line a version heading and the rest headings, their link references or blank lines (a release PR).
   So a release PR skips the heavy jobs only when the base commit's tree already passed them; a PR merged while behind `main` leaves an untested tree, and the next release PR then runs everything.
-  Each heavy job that runs records `ci-tested-tree: <job> tree=<tree> config=<config>` as a notice. On a commit, the job's run created last and the one completed last must both be successes with that record; a failure with no record (one before the record step), an unfinished run of the job on the PR's head, a re-run attempt, or anything the script cannot read runs the job. A job reads the answer only from a Change Scope that succeeded.
+  Each heavy job that runs records `ci-tested-tree: <job> tree=<tree> config=<config>` as a notice.
+  On a commit, the job's run created last and every run tied for the latest completion must be successes with that record, and no run of the job may be unfinished; a failure with no record (one before the record step), a re-run attempt, more than one caller of the workflow in one run, or anything the script cannot read runs the job.
+  A job reads the answer only from a Change Scope that succeeded.
   `Conventional PR Title`, `Enforce Changelog`, the Python `check_command` (which now must not rely on anything `test_command` leaves behind) and `Database Tests` (which reads `main`'s migrations) always run.
   Markdown is not skipped: a glob or a `COPY . .` can read it unnamed.
-- The caller grants `checks: read` (with `contents: read`) for Change Scope to read earlier runs; without it every job runs, as before. `Change Scope` sets no permissions of its own, so a caller without `checks: read` still starts; `python-ci-reusable.yml` and `image-check-reusable.yml` set `contents: read` per job instead of for the whole workflow.
+- The caller grants `checks: read` (with `contents: read`) for Change Scope to read earlier runs; without it every job runs, as before.
+  `Change Scope` sets no permissions of its own, so a caller without `checks: read` still starts; `python-ci-reusable.yml` and `image-check-reusable.yml` set `contents: read` per job instead of for the whole workflow.
 - A skipped job reports "skipped", which a required check accepts.
-- `scripts/ci-tests/ci-change-scope-test.sh` (validate-infra `CI Change Scope Test`) tests the classes, the decision against a fake GitHub, the wiring of the three workflows and the Tests job with each answer; `workflow-job.py` evaluates `toJSON(<context path>)`.
+- Every shared workflow clears its `$RUNNER_TEMP` destination before moving a checkout there, so a directory a reused runner kept cannot stand in for it.
+- `scripts/ci-tests/ci-change-scope-test.sh` (validate-infra `CI Change Scope Test`) tests the classes, the decision against a fake GitHub, the wiring of the three workflows (each gate evaluated over every Change Scope outcome) and the jobs run end to end; `workflow-job.py` evaluates `toJSON(<context path>)`.
 
 ### Changed (paper-trading-realism phase-20, the reconciler pages)
 

@@ -49,6 +49,7 @@ the configuration: SCOPE_INPUTS (toJSON(inputs)), SCOPE_RUNNER (the runner
 label), SCOPE_HAS_TOKEN (whether a private-module token was given).
 """
 import argparse
+import difflib
 import hashlib
 import os
 import re
@@ -60,6 +61,7 @@ import urllib.request
 from pathlib import Path
 
 RECORD_TITLE = "ci-tested-tree"
+SCOPE_NAME = "Change Scope"  # the job's name in all three workflows
 RECORD_RE = re.compile(r"^(?P<job>[a-z][a-z0-9_]*) tree=(?P<tree>[0-9a-f]{40}) config=(?P<config>[0-9a-f]{64})$")
 
 # A version heading, as the release workflow reads it, or the Unreleased one.
@@ -97,33 +99,46 @@ def mode(rev, path):
 
 
 def changed_paths(base, head):
-    out = git("diff", "--name-only", "-z", "--no-renames", base, head).stdout.decode()
+    # --ignore-submodules=none: a gitlink .gitmodules marks `ignore` still counts.
+    out = git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none",
+              base, head).stdout.decode()
     return [p for p in out.split("\0") if p]
+
+
+def blob_lines(rev, path):
+    """A file's lines at a revision, split on LF only, or None if it is not
+    UTF-8."""
+    data = git("cat-file", "blob", f"{rev}:{path}").stdout
+    try:
+        return data.decode("utf-8").split("\n")
+    except UnicodeDecodeError:
+        return None
 
 
 # --- classes ---------------------------------------------------------------
 
 def is_version_only(base, head, paths):
-    """Every changed line of CHANGELOG.md, the only changed file, a regular
-    file on both sides, is a version heading, its link reference or blank."""
+    """CHANGELOG.md, a regular file on both sides, is the only changed file,
+    and the two versions differ only in lines that are version headings, their
+    link references or blank, at least one of them a heading. Compared line by
+    line from the two files, so no patch syntax is parsed."""
     if paths != ["CHANGELOG.md"]:
         return False
     if mode(base, "CHANGELOG.md") != REGULAR or mode(head, "CHANGELOG.md") != REGULAR:
         return False
-    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", base, head, "--", "CHANGELOG.md").stdout
-    try:
-        text = diff.decode("utf-8")
-    except UnicodeDecodeError:
+    a, b = blob_lines(base, "CHANGELOG.md"), blob_lines(head, "CHANGELOG.md")
+    if a is None or b is None:
         return False
-    changed = 0
-    for line in text.splitlines():
-        if line.startswith(("+++", "---")) or not line.startswith(("+", "-")):
+    headings = 0
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
             continue
-        body = line[1:]
-        if body.strip() and not HEADING_RE.match(body) and not LINK_RE.match(body):
-            return False
-        changed += 1
-    return changed > 0
+        for line in a[i1:i2] + b[j1:j2]:
+            if HEADING_RE.match(line):
+                headings += 1
+            elif line.strip(" \t") and not LINK_RE.match(line):
+                return False
+    return headings > 0
 
 
 def classify(base, head):
@@ -144,17 +159,26 @@ def config_id(rules_dir, rules_paths, env):
     earlier record stale."""
     root = Path(rules_dir)
     h = hashlib.sha256()
+
+    def field(data):
+        # Length-prefixed, so no content can be read as a boundary.
+        h.update(len(data).to_bytes(8, "big") + data)
+
     for rel in sorted(rules_paths):
         top = root / rel
         if not top.exists():
             raise Unknown(f"rules path {rel} is missing from {rules_dir}")
         files = [top] if top.is_file() else sorted(p for p in top.rglob("*") if p.is_file())
         for f in files:
-            h.update(f.relative_to(root).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+            field(b"file")
+            field(f.relative_to(root).as_posix().encode())
+            field(b"x" if os.access(f, os.X_OK) else b"-")
+            field(f.read_bytes())
     for key in ("SCOPE_INPUTS", "SCOPE_RUNNER", "SCOPE_HAS_TOKEN"):
         if key not in env:
             raise Unknown(f"{key} is not set")
-        h.update(key.encode() + b"=" + env[key].encode() + b"\0")
+        field(key.encode())
+        field(env[key].encode())
     return h.hexdigest()
 
 
@@ -201,16 +225,26 @@ def own_run(check_run, run_id):
     return f"/actions/runs/{run_id}/" in (check_run.get("details_url") or "")
 
 
-def is_job(check_run, display):
-    name = check_run.get("name") or ""
-    return name == display or name.endswith(" / " + display)
+def actions_runs(gh, sha):
+    return [c for c in gh.check_runs(sha) if (c.get("app") or {}).get("slug") == "github-actions"]
 
 
-def job_runs(gh, sha, display, run_id):
-    """The job's check runs on a commit made by Actions, this run's excluded."""
-    return [c for c in gh.check_runs(sha)
-            if (c.get("app") or {}).get("slug") == "github-actions"
-            and not own_run(c, run_id) and is_job(c, display)]
+def caller_prefix(gh, head_sha, run_id):
+    """The prefix GitHub puts before this caller's job names ("ci / ", or ""
+    for a workflow run directly), read from this job's own check run, so
+    evidence comes only from the same caller job. Unknown unless exactly one
+    Change Scope check run of this run is on the head."""
+    mine = [c["name"] for c in actions_runs(gh, head_sha)
+            if own_run(c, run_id) and (c.get("name") == SCOPE_NAME or c.get("name", "").endswith(" / " + SCOPE_NAME))]
+    if len(mine) != 1:
+        raise Unknown(f"cannot tell which caller job this is: {len(mine)} {SCOPE_NAME} check runs of this run on the head")
+    return mine[0][: -len(SCOPE_NAME)]
+
+
+def job_runs(gh, sha, name, run_id):
+    """The check runs on a commit, made by Actions outside this run, of the
+    job with exactly this name."""
+    return [c for c in actions_runs(gh, sha) if not own_run(c, run_id) and c.get("name") == name]
 
 
 def records(gh, check_run):
@@ -228,24 +262,27 @@ def records(gh, check_run):
 
 
 def evidence(gh, runs, job, tree, config):
-    """("pass" | "fail" | "none", why) for one commit's runs of the job.
+    """("pass" | "fail" | "pending" | "none", why) for one commit's runs of
+    the job.
 
-    pass: the executed run created last and the one completed last are both
-    successes that recorded this job, tree and configuration. fail: either is
-    not a success. none: no executed run, or the latest passed on another tree
-    or configuration."""
-    executed = [c for c in runs if c.get("status") == "completed" and c.get("conclusion") != "skipped"]
+    pending: a run of the job is not finished (its result could land after
+    this run's skipped check run). pass: the executed run created last and
+    every run tied for the latest completion are successes that recorded this
+    job, tree and configuration. fail: one of them is not a success. none: no
+    executed run, or the latest passed on another tree or configuration."""
+    if any(c.get("status") != "completed" for c in runs):
+        return "pending", "a run of the job is not finished"
+    executed = [c for c in runs if c.get("conclusion") != "skipped"]
     if not executed:
         return "none", "no run"
-    latest = {max(executed, key=lambda c: c["id"])["id"]: None,
-              max(executed, key=lambda c: (c.get("completed_at") or "", c["id"]))["id"]: None}
-    by_id = {c["id"]: c for c in executed}
-    for cid in latest:
-        c = by_id[cid]
+    last_done = max(c.get("completed_at") or "" for c in executed)
+    latest = [max(executed, key=lambda c: c["id"])]
+    latest += [c for c in executed if (c.get("completed_at") or "") == last_done and c is not latest[0]]
+    for c in latest:
         if c.get("conclusion") != "success":
             return "fail", f"its latest run ended {c.get('conclusion')}"
-    for cid in latest:
-        if (job, tree, config) not in records(gh, by_id[cid]):
+    for c in latest:
+        if (job, tree, config) not in records(gh, c):
             return "none", "its latest run tested another tree or configuration"
     return "pass", "passed"
 
@@ -280,6 +317,7 @@ def decide(env, jobs, config, gh):
     if git_out("rev-parse", "HEAD^2") != head_sha:
         return run_all("the test merge commit is not of the pull request's head")
     run_id = env.get("GITHUB_RUN_ID", "")
+    prefix = caller_prefix(gh, head_sha, run_id)
     base = git_out("rev-parse", "HEAD^1")
     tree = git_out("rev-parse", "HEAD^{tree}")
     klass, why = classify(base, "HEAD")
@@ -296,22 +334,18 @@ def decide(env, jobs, config, gh):
 
     out = {}
     for job, display in jobs.items():
-        runs = job_runs(gh, head_sha, display, run_id)
-        if any(c.get("status") != "completed" for c in runs):
-            out[job] = ("run", f"another {display} run on this head is not finished")
-            continue
-        state, reason = evidence(gh, runs, job, tree, config)
+        state, reason = evidence(gh, job_runs(gh, head_sha, prefix + display, run_id), job, tree, config)
         if state == "pass":
             out[job] = ("skip", "passed on this tree")
             continue
-        if state == "fail":
+        if state in ("fail", "pending"):
             out[job] = ("run", f"on this head, {reason}")
             continue
         if base_lookup is None:
             out[job] = ("run", f"no pass on this tree ({reason})" + (f"; {base_note}" if base_note else ""))
             continue
         m_head, base_tree = base_lookup
-        m_state, m_reason = evidence(gh, job_runs(gh, m_head, display, run_id), job, base_tree, config)
+        m_state, m_reason = evidence(gh, job_runs(gh, m_head, prefix + display, run_id), job, base_tree, config)
         if m_state == "pass":
             out[job] = ("skip", f"passed on the base's tree, on {base_note}")
         else:
