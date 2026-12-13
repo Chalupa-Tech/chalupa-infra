@@ -29,6 +29,17 @@ name: Reusable Go CI
 # ubuntu-latest or delete it at every level. A label no runner serves does
 # not fall back: the job waits in the queue.
 #
+# A third-party runner (Sengi) is named by the `runner` input, never by
+# CI_RUNNER, in a caller that passes no GH_PAT:
+#
+#     with:
+#       runner: ${{ vars.CI_RUNNER_TOKENLESS }}
+#
+# A re-run of an older run keeps that run's caller file, which may pass
+# GH_PAT, and reads the variables of today. It passes no `runner`, so it
+# stays on CI_RUNNER, which therefore names only a runner we own.
+# An unset variable is an empty input, and CI_RUNNER decides.
+#
 # Change scope (platform phase-126): Build & Test and Lint are skipped when a
 # run of the same job already passed on the exact tree they would test, with
 # the same configuration (this file, lint/, the inputs, the runner label,
@@ -44,6 +55,11 @@ name: Reusable Go CI
 on:
   workflow_call:
     inputs:
+      runner:
+        description: 'Runner label for every job, ahead of the CI_RUNNER variable. The only way to name a third-party runner: the caller then passes no GH_PAT (header comment).'
+        required: false
+        type: string
+        default: ''
       go_version:
         description: 'Go toolchain version for setup-go'
         required: false
@@ -92,7 +108,7 @@ on:
 jobs:
   pr-title:
     name: Conventional PR Title
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     steps:
       - name: Validate PR title
@@ -133,7 +149,7 @@ jobs:
   # permission it was not given.
   scope:
     name: Change Scope
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request' && inputs.run_build
     outputs:
       config: ${{ steps.scope.outputs.config }}
@@ -173,7 +189,7 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # The call's configuration, part of what a pass is recorded under.
           SCOPE_INPUTS: ${{ toJSON(inputs) }}
-          SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+          SCOPE_RUNNER: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
           # This job's own check run, whose name gives the caller's prefix.
           SCOPE_CHECK_RUN_ID: ${{ job.check_run_id }}
           SCOPE_HAS_TOKEN: ${{ secrets.GH_PAT != '' }}
@@ -193,7 +209,7 @@ jobs:
     # Skipped only on a `skip` from a Change Scope that succeeded: a failed or
     # skipped Change Scope (!cancelled() lets this job run after it) runs it.
     if: ${{ !cancelled() && inputs.run_build && (needs.scope.result != 'success' || needs.scope.outputs.build != 'skip' || github.run_attempt != '1') }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -209,7 +225,7 @@ jobs:
           go-version: ${{ inputs.go_version }}
           # Off on our own runner (label chalupa-fw): its Go caches stay on its
           # disk, and saving them to GitHub from there held a job for 17 minutes.
-          cache: ${{ vars.CI_RUNNER != 'chalupa-fw' }}
+          cache: ${{ (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw' }}
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
@@ -295,7 +311,7 @@ jobs:
     name: Lint
     needs: scope
     if: ${{ !cancelled() && inputs.run_build && inputs.lint && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip' || github.run_attempt != '1') }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     # The third-party lint action runs here: it gets no write access.
     permissions:
       contents: read
@@ -315,7 +331,7 @@ jobs:
           go-version: ${{ inputs.go_version }}
           # Off on our own runner (label chalupa-fw): its Go caches stay on its
           # disk, and saving them to GitHub from there held a job for 17 minutes.
-          cache: ${{ vars.CI_RUNNER != 'chalupa-fw' }}
+          cache: ${{ (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw' }}
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
@@ -352,7 +368,7 @@ jobs:
           # repeats of one message and hides the rest until they are fixed.
           args: --max-same-issues=0
           # As for setup-go above: no cache upload from our own runner.
-          skip-save-cache: ${{ vars.CI_RUNNER == 'chalupa-fw' }}
+          skip-save-cache: ${{ (inputs.runner || vars.CI_RUNNER) == 'chalupa-fw' }}
 
       # The shared rules (chalupa-infra lint/, design in chalupa-brain
       # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md) run
@@ -413,7 +429,7 @@ jobs:
 
   check-changelog:
     name: Enforce Changelog
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v6

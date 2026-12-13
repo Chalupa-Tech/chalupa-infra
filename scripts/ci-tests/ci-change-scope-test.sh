@@ -113,15 +113,24 @@ for wf, (keys, always) in WORKFLOWS.items():
     if "lint" in keys and "lint" not in rules_paths:
         err(wf, "the rules do not include lint/, which the Lint job reads")
     denv = decide.get("env", {})
+    # A third-party runner is named by go-ci-reusable's `runner` input, which
+    # only a caller without GH_PAT passes (platform phase-127). Every place
+    # that reads CI_RUNNER has to read the input first.
+    label = "${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}" if wf == "go-ci-reusable.yml" \
+        else "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"
+    if wf == "go-ci-reusable.yml":
+        code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        if code.count("vars.CI_RUNNER") != code.count("inputs.runner || vars.CI_RUNNER"):
+            err(wf, "a reader of CI_RUNNER ignores the runner input")
     want_env = {"SCOPE_INPUTS": "${{ toJSON(inputs) }}",
-                "SCOPE_RUNNER": "${{ vars.CI_RUNNER || 'ubuntu-latest' }}",
+                "SCOPE_RUNNER": label,
                 "SCOPE_CHECK_RUN_ID": "${{ job.check_run_id }}",
                 "SCOPE_HAS_TOKEN": "${{ secrets.GH_PAT != '' }}" if "GH_PAT" in str(doc[True]["workflow_call"].get("secrets", {})) else "false"}
     for k, v in want_env.items():
         if str(denv.get(k)) != v:
             err(wf, f"Change Scope's {k} is {denv.get(k)!r}, want {v!r}")
     for jid, job in jobs.items():
-        if job.get("runs-on") != "${{ vars.CI_RUNNER || 'ubuntu-latest' }}":
+        if job.get("runs-on") != label:
             err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records")
     if scope["steps"][0].get("with", {}).get("fetch-depth") != 0:
         err(wf, "Change Scope's checkout is not the full history (it counts the pull request's commits)")
@@ -235,6 +244,8 @@ json() { python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 run_scope() {
   local wf="$1" inputs="${2:-}"
   [ -n "$inputs" ] || inputs='{"run_build": true}'
+  # GitHub gives every declared input its default; `runner` is read by runs-on.
+  inputs=$(python3 -c 'import json,sys; print(json.dumps({"runner": "", **json.loads(sys.argv[1])}))' "$inputs")
   rm -rf "$REPO/.ci-scope" "$WORK/runner"; mkdir -p "$WORK/runner/ci-scope/scripts/ci" "$REPO/.ci-scope/.github"
   printf '%s\n' 'import os' 'print("STALE-SCRIPT-RAN")' \
     'open(os.environ["GITHUB_OUTPUT"], "a").write("build=skip\nlint=skip\ntests=skip\nimage=skip\n")' \
