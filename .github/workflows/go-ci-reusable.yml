@@ -110,6 +110,8 @@ jobs:
     name: Conventional PR Title
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
+    # Reads the event only: no token permission at all.
+    permissions: {}
     steps:
       - name: Validate PR title
         env:
@@ -210,6 +212,9 @@ jobs:
     # skipped Change Scope (!cancelled() lets this job run after it) runs it.
     if: ${{ !cancelled() && inputs.run_build && (needs.scope.result != 'success' || needs.scope.outputs.build != 'skip' || github.run_attempt != '1') }}
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+    # A read-only token, whatever the caller grants: the runner may be third-party.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
 
@@ -431,6 +436,9 @@ jobs:
     name: Enforce Changelog
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
+    # A read-only token, whatever the caller grants: the runner may be third-party.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
