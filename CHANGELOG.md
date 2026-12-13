@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (platform phase-119, CI on Sengi runners)
 
-- `image-check-reusable.yml` and `build-push-reusable.yml` give the build context the modes of a checkout made under umask 022 (`chmod -R -- a+rX,go-w`) before building, and print the umask and the context's modes they found.
+- `image-check-reusable.yml` and `build-push-reusable.yml` give each file Git tracks under the build context the mode a checkout under umask 022 gives it (100644 -> 644, 100755 -> 755), and 755 to the directories holding them, before building.
   `COPY` keeps each file's mode, so on a runner with a strict umask an image that drops root could not read its own files: py-ranking-rig's image test on Sengi failed with "Permission denied" on `/app/run_tests.py` (2026-12-13).
-  A link met inside the context is not followed, so nothing outside it changes.
-- `scripts/ci-tests/image-check-inputs-test.sh` runs the step on a context left as umask 077 leaves it, and checks the step is the same text in both workflows and sits between the on-disk context check and the first build in every job that builds.
+  The context is resolved first, as Buildx resolves it; `.git` (where checkout keeps its credentials), untracked files, links, files with a second hard link and anything above the context are left alone.
+  The step prints only numbers (the umask, the uid, and how many files and directories it set), so no checkout file name reaches the runner's command parser.
+- `scripts/ci-tests/image-check-inputs-test.sh` runs the step on Git checkouts left as umask 077 leaves them, with the context given as `app`, as an in-repository link to it, and as `.`; checks the step is the same text in both workflows, has no condition, and sits between the on-disk context check and the first build in every job that builds, on the same context input.
+  Every fixture is now a Git repository.
 
 ### Changed (platform phase-126, CI runs only what the change needs)
 

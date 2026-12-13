@@ -72,17 +72,33 @@ case_() {
   printf 'FROM scratch\n' > "$CASE_DIR/repo/app/Dockerfile"
   printf 'FROM scratch\n' > "$CASE_DIR/elsewhere/Dockerfile"
   ln -s "$CASE_DIR/elsewhere" "$CASE_DIR/repo/outside"
-  # With CASE_MODES, app/ as a checkout under umask 077 leaves it, plus a
-  # group-writable file and a link to a file outside the repository.
+  # With CASE_MODES, a Git checkout of app/ as umask 077 leaves it, plus what
+  # must not change: .git/config (where checkout keeps its credentials), an
+  # untracked file, a tracked link to a file outside, a tracked file with a
+  # second hard link outside, and a file named to inject a runner command. The
+  # context may also be given through `alias`, an in-repository link to app/.
   if [ -n "${CASE_MODES:-}" ]; then
     mkdir -p "$CASE_DIR/repo/app/sub"
     printf 'x\n' > "$CASE_DIR/repo/app/sub/data"
     printf '#!/bin/sh\n' > "$CASE_DIR/repo/app/run.sh"
     printf 'y\n' > "$CASE_DIR/repo/app/shared"
+    printf 'z\n' > "$CASE_DIR/repo/app/$(printf 'evil\n::add-mask::umask')"
+    printf 'h\n' > "$CASE_DIR/elsewhere/hard"
+    ln "$CASE_DIR/elsewhere/hard" "$CASE_DIR/repo/app/hard"
     ln -s "$CASE_DIR/elsewhere/Dockerfile" "$CASE_DIR/repo/app/link-out"
-    chmod 600 "$CASE_DIR/repo/app/Dockerfile" "$CASE_DIR/repo/app/sub/data" "$CASE_DIR/elsewhere/Dockerfile"
+    ln -s app "$CASE_DIR/repo/alias"
+    chmod 600 "$CASE_DIR/repo/app/Dockerfile" "$CASE_DIR/repo/app/sub/data" "$CASE_DIR/elsewhere/Dockerfile" \
+      "$CASE_DIR/elsewhere/hard"
     chmod 700 "$CASE_DIR/repo/app" "$CASE_DIR/repo/app/sub" "$CASE_DIR/repo/app/run.sh"
     chmod 664 "$CASE_DIR/repo/app/shared"
+  fi
+  # A checkout, as every runner has: the modes step reads what Git tracks.
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$CASE_DIR/repo" init -q
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$CASE_DIR/repo" add -f -A
+  if [ -n "${CASE_MODES:-}" ]; then
+    chmod 600 "$CASE_DIR/repo/.git/config"
+    printf 'u\n' > "$CASE_DIR/repo/app/untracked"
+    chmod 600 "$CASE_DIR/repo/app/untracked"
   fi
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": {"context": $(json "$2"), "dockerfile": $(json "$3"), "platforms": $(json "$4"),
@@ -291,24 +307,46 @@ for path in sys.argv[1:]:
         checked = [i for i, n in enumerate(names) if n in ("Resolve the context and Dockerfile", "Check the build context")]
         if not checked or m < checked[0] or m > builds[0]:
             print(f"{path} / {job_id}: the modes step is not between the on-disk check and the first build"); bad = 1
+        # It always runs, and on the directory every build reads.
+        extra = set(steps[m]) - {"name", "run"}
+        if extra:
+            print(f"{path} / {job_id}: the modes step has {sorted(extra)}"); bad = 1
+        if job.get("env", {}).get("BUILD_CONTEXT") != "${{ inputs.context }}":
+            print(f"{path} / {job_id}: BUILD_CONTEXT is not the context input"); bad = 1
+        for i in builds:
+            if steps[i].get("with", {}).get("context") != "${{ inputs.context }}":
+                print(f"{path} / {job_id} / {names[i]}: builds another context"); bad = 1
 sys.exit(bad)
 PY
-check "every job that builds sets default modes after the on-disk check and before the build" rc_is 0
+check "every job that builds sets default modes, unconditionally, after the on-disk check and before the build, on the context it builds" rc_is 0
 
-# The modes step, run as the workflow runs it, on a context checked out under
-# umask 077 and a group-writable file: files 644, directories and executables
-# 755; a link to a file outside the context leaves that file as it was.
-mode_of() { python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$1"; }
-CASE_MODES=1 case_ modes app "" "linux/amd64" "" "python run_tests.py"
-check "the job passes" rc_is 0
-check "prints the umask it found" has "umask "
-check "the context directory is 755" test "$(mode_of "$CASE_DIR/repo/app")" = 755
-check "a 600 file is 644" test "$(mode_of "$CASE_DIR/repo/app/Dockerfile")" = 644
-check "a 700 directory is 755" test "$(mode_of "$CASE_DIR/repo/app/sub")" = 755
-check "a 600 file in it is 644" test "$(mode_of "$CASE_DIR/repo/app/sub/data")" = 644
-check "a 700 script is 755" test "$(mode_of "$CASE_DIR/repo/app/run.sh")" = 755
-check "a 664 file is 644" test "$(mode_of "$CASE_DIR/repo/app/shared")" = 644
-check "a file outside the context, linked from it, keeps 600" test "$(mode_of "$CASE_DIR/elsewhere/Dockerfile")" = 600
+# The modes step, run as the workflow runs it, on a Git checkout made under
+# umask 077: tracked files 644, tracked executables and the directories holding
+# them 755; nothing else changes, and no file name reaches the log.
+mode_of() { python3 -c 'import os,sys; print(format(os.lstat(sys.argv[1]).st_mode & 0o777, "o"))' "$1"; }
+no_mask_in() { ! grep -qF "::add-mask::" "$1"; }
+modes_case() {  # modes_case <name> <context> [<dockerfile>]
+  CASE_MODES=1 case_ "$1" "$2" "${3:-}" "linux/amd64" "" "python run_tests.py"
+  local d="$CASE_DIR"
+  check "the job passes" rc_is 0
+  check "prints the umask it found" has "umask 0"
+  check "says what it set" has "files and"
+  check "no file name reaches the runner's command parser" no_mask_in "$d/log"
+  check "the context directory is 755" test "$(mode_of "$d/repo/app")" = 755
+  check "a 600 file is 644" test "$(mode_of "$d/repo/app/Dockerfile")" = 644
+  check "a 700 directory is 755" test "$(mode_of "$d/repo/app/sub")" = 755
+  check "a 600 file in it is 644" test "$(mode_of "$d/repo/app/sub/data")" = 644
+  check "a 700 script is 755" test "$(mode_of "$d/repo/app/run.sh")" = 755
+  check "a 664 file is 644" test "$(mode_of "$d/repo/app/shared")" = 644
+  check ".git/config keeps 600" test "$(mode_of "$d/repo/.git/config")" = 600
+  check "an untracked file keeps 600" test "$(mode_of "$d/repo/app/untracked")" = 600
+  check "a file outside, linked from the context, keeps 600" test "$(mode_of "$d/elsewhere/Dockerfile")" = 600
+  check "a file with a second hard link outside keeps 600" test "$(mode_of "$d/elsewhere/hard")" = 600
+}
+modes_case modes app
+modes_case modes-alias alias
+# The default context, `.`, holds .git: its config keeps 600.
+modes_case modes-root . app/Dockerfile
 
 # The secret scan, run as the workflow runs it, on images a docker save could
 # produce: it finds the secret in a gzipped layer's file and in the config,
