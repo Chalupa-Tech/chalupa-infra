@@ -10,6 +10,13 @@
 #   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-event-feed/jobs/filings-history.yaml
 #   kubectl -n schwab-ddowell logs -f job/go-event-feed-filings-history
 #
+# The Job's name is reused and its pod template cannot change, so an earlier
+# run under this name (finished, or a v0.8.x run still publishing to EVENTS)
+# is deleted first, after its log is saved for the retry list below. A v0.8.x
+# run is cut over by: save its log, delete the Job, wait until
+# market-store-events has nothing pending or awaiting ack (it stores what that
+# run published to EVENTS), then apply this one with -companies.
+#
 # It publishes about 1.2 million events as source sec_history to the stream
 # EVENTS_HISTORY (subject events_history.sec_history.filing), never to EVENTS.
 # It declares EVENTS_HISTORY itself (NATS_REPLICAS below, as the feed's), then
@@ -23,12 +30,19 @@
 #
 # The last log line, "history load summary", gives "published": publishes
 # JetStream acknowledged, not rows stored. Once market-store-events-history
-# has drained (marketstore_events_history_consumer_pending at 0), the
+# has drained (marketstore_events_history_consumer_pending and
+# marketstore_events_history_consumer_ack_pending both at 0 after the Job
+# exits: a batch can be delivered and still writing), the
 # rows this run stored are the check (received_at is the load's own time):
 #   SELECT count(*) FROM events
 #   WHERE source = 'sec_history' AND received_at >= '<the Job's start time>';
 # On a first load it equals "published"; on a repeat, rows the store found
-# unchanged are not stored again, so it is lower.
+# unchanged are not stored again, so it is lower. A message the store refused
+# is settled without a row too: before taking a shortfall as unchanged rows,
+# check natsconn_messages_settled_total{consumer="market-store-events-history",
+# outcome="terminated"} and marketstore_event_messages_skipped_total over the
+# run, and account for the difference with
+# marketstore_event_messages_unchanged_total{source="sec_history"}.
 #
 # A retry is a second Job whose args add "-companies" and a list exactly as
 # printed (CIK=SYM[/SYM],...), which does not depend on the universe or
