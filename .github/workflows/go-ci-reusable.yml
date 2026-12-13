@@ -28,6 +28,18 @@ name: Reusable Go CI
 # name counts as set, so to go back set the repository's variable to
 # ubuntu-latest or delete it at every level. A label no runner serves does
 # not fall back: the job waits in the queue.
+#
+# Change scope (platform phase-126): Build & Test and Lint are skipped when a
+# run of the same job already passed on the exact tree they would test, with
+# the same configuration (this file, lint/, the inputs, the runner label,
+# whether GH_PAT was given): the pull request's own tree (a title or
+# description edit), or, for a one-commit pull request whose only change is
+# CHANGELOG.md version headings (a release PR), the base's tree. The Change
+# Scope job decides with scripts/ci/change_scope.py (its docstring has the
+# rule); each heavy job runs unless a Change Scope that succeeded answers
+# `skip`. It reads check runs, so the caller grants `checks: read` (with
+# `contents: read`); without it everything runs. A skipped job reports
+# "skipped", which a required check accepts.
 
 on:
   workflow_call:
@@ -115,12 +127,81 @@ jobs:
             exit 1
           fi
 
+  # Decides which heavy jobs this change needs (header comment). No
+  # permissions key: it inherits the caller's, so a caller without
+  # `checks: read` still starts (and runs everything) rather than failing on a
+  # permission it was not given.
+  scope:
+    name: Change Scope
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    if: github.event_name == 'pull_request' && inputs.run_build
+    outputs:
+      config: ${{ steps.scope.outputs.config }}
+      build: ${{ steps.scope.outputs.build }}
+      lint: ${{ steps.scope.outputs.lint }}
+    steps:
+      # The test merge commit, its base and the pull request's commits (the
+      # script counts them). Credentials stay: the script lists
+      # refs/pull/<n>/head with them; it runs no code of the repository.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: The scope checkout directory is not the caller's
+        run: |
+          if [ -e .ci-scope ]; then
+            echo "::error::.ci-scope exists in this repository; the workflow checks its scope script out there."
+            exit 1
+          fi
+
+      - name: Check out the scope script and rules
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci-scope
+          sparse-checkout: |
+            scripts/ci
+            lint
+            .github/workflows
+          persist-credentials: false
+
+      - name: Decide
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The call's configuration, part of what a pass is recorded under.
+          SCOPE_INPUTS: ${{ toJSON(inputs) }}
+          SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+          # This job's own check run, whose name gives the caller's prefix.
+          SCOPE_CHECK_RUN_ID: ${{ job.check_run_id }}
+          SCOPE_HAS_TOKEN: ${{ secrets.GH_PAT != '' }}
+        run: |
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/ci-scope"
+          mv .ci-scope "$RUNNER_TEMP/ci-scope"
+          python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
+            --rules-dir "$RUNNER_TEMP/ci-scope" \
+            --rules-path .github/workflows/go-ci-reusable.yml --rules-path lint \
+            --job "build=Build & Test" --job "lint=Lint"
+
   build-and-test:
     name: Build & Test
-    if: inputs.run_build
+    needs: scope
+    # Skipped only on a `skip` from a Change Scope that succeeded: a failed or
+    # skipped Change Scope (!cancelled() lets this job run after it) runs it.
+    if: ${{ !cancelled() && inputs.run_build && (needs.scope.result != 'success' || needs.scope.outputs.build != 'skip' || github.run_attempt != '1') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
+
+      # Read by Change Scope on later runs: this job, this tree, these rules.
+      - name: Record the tree under test
+        env:
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::build tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -212,7 +293,8 @@ jobs:
 
   lint:
     name: Lint
-    if: inputs.run_build && inputs.lint
+    needs: scope
+    if: ${{ !cancelled() && inputs.run_build && inputs.lint && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip' || github.run_attempt != '1') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # The third-party lint action runs here: it gets no write access.
     permissions:
@@ -221,6 +303,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Record the tree under test
+        env:
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::lint tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -293,6 +380,9 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           echo "Shared rules from $WORKFLOW_REPO at $WORKFLOW_SHA"
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/shared-rules"
           mv .shared-rules/lint "$RUNNER_TEMP/shared-rules"
           rm -rf .shared-rules
 

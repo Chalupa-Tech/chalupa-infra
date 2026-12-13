@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# Tests the change scope of the shared CI workflows (platform phase-126): what
+# each kind of diff runs, in three parts.
+#
+# 1. change_scope_test.py: scripts/ci/change_scope.py's classes (a version
+#    heading, anything else) and its decision (a heavy job is skipped only
+#    when its latest created and latest completed runs passed on the same tree
+#    and configuration, and none is unfinished), on real git repositories and
+#    a fake GitHub behind the script's own paging.
+# 2. The wiring of go-ci-reusable.yml, python-ci-reusable.yml and
+#    image-check-reusable.yml, read as YAML: each job Change Scope can skip
+#    depends on it with !cancelled() (a failed or skipped Change Scope runs
+#    it) and records the tree it tests under the key the script is given;
+#    each job's (or gated step's) whole condition is evaluated with
+#    workflow-job.py over every Change Scope result, answer and input switch
+#    and must skip only on `skip` from a Change Scope that succeeded; Change
+#    Scope runs the script and rules of the workflow's own commit, from a
+#    cleared directory, with the call's configuration and the full history;
+#    the jobs that read more than the change never read Change Scope; Change
+#    Scope inherits the caller's permissions, and every other job of the
+#    Python and image workflows reads contents only (the Go jobs keep the
+#    caller's, as before).
+# 3. Each workflow's Change Scope and the Python Tests job, run through
+#    workflow-job.py on a test merge commit: Change Scope answers "run" for
+#    every job when it cannot read GitHub, even with a stale scope directory
+#    left in RUNNER_TEMP, and a changed input changes its configuration; the
+#    Tests job skips only its test command, never check_command.
+#
+# The live check is a caller's pull requests (platform phase-126, item 7).
+#
+# Usage: scripts/ci-tests/ci-change-scope-test.sh
+# Needs: bash, git, python3 with PyYAML.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+RUNNER="$ROOT/scripts/ci-tests/workflow-job.py"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/ci-change-scope-test.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+PASS=0
+FAIL=0
+ok() { PASS=$((PASS + 1)); echo "ok: $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
+
+echo "== 1. change_scope.py"
+if python3 "$ROOT/scripts/ci-tests/change_scope_test.py"; then
+  ok "change_scope_test.py"
+else
+  bad "change_scope_test.py"
+fi
+
+echo "== 2. workflow wiring"
+if python3 -B - "$ROOT" <<'PY'
+import importlib.util, itertools, re, shlex, sys, yaml
+root = sys.argv[1]
+spec = importlib.util.spec_from_file_location("workflow_job", f"{root}/scripts/ci-tests/workflow-job.py")
+wj = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wj)
+# The inputs that gate a job beside Change Scope.
+INPUT_GATES = {("go-ci-reusable.yml", "build"): ["run_build"], ("go-ci-reusable.yml", "lint"): ["run_build", "lint"]}
+
+
+def gate_errors(wf, where, cond, key, inputs):
+    """Evaluates a condition over every Change Scope result and answer, run
+    attempt and value of the inputs that gate it: it must hold exactly when
+    those inputs are on and Change Scope succeeded with `skip` on attempt 1."""
+    out = []
+    for result, answer, attempt, *vals in itertools.product(("success", "failure", "skipped"), ("skip", "run", ""),
+                                                           ("1", "2"), *[(True, False)] * len(inputs)):
+        ctx = wj.Ctx({"needs": {"scope": {"result": result, "outputs": {key: answer}}},
+                      "inputs": dict(zip(inputs, vals)), "github": {"run_attempt": attempt}})
+        got = ctx.condition(cond)
+        want = all(vals) and not (result == "success" and answer == "skip" and attempt == "1")
+        if got != want:
+            out.append(f"{wf}: {where} {'runs' if got else 'is skipped'} when Change Scope ended {result} "
+                       f"with {key}={answer!r} on attempt {attempt} and {dict(zip(inputs, vals))}")
+    return out
+# workflow: (scope keys -> job id, the jobs that must never read Change Scope)
+WORKFLOWS = {
+    "go-ci-reusable.yml": ({"build": "build-and-test", "lint": "lint"}, ["pr-title", "check-changelog"]),
+    "python-ci-reusable.yml": ({"tests": "tests", "lint": "lint"}, ["pr-title", "check-changelog", "db-tests"]),
+    "image-check-reusable.yml": ({"image": "image-check"}, []),
+}
+errors = []
+def err(wf, msg): errors.append(f"{wf}: {msg}")
+
+for wf, (keys, always) in WORKFLOWS.items():
+    path = f"{root}/.github/workflows/{wf}"
+    text = open(path).read()
+    doc = yaml.safe_load(text)
+    jobs = doc["jobs"]
+    scope = jobs.get("scope")
+    if not scope:
+        err(wf, "no scope job"); continue
+    if scope.get("name") != "Change Scope":
+        err(wf, "the scope job is not named Change Scope")
+    if "permissions" in scope:
+        err(wf, "Change Scope sets permissions: a caller without checks: read could not start the workflow")
+    if "permissions" in doc:
+        err(wf, "a workflow-level permissions key limits Change Scope too; set it per job")
+    for jid, job in jobs.items():
+        if jid != "scope" and wf != "go-ci-reusable.yml" and job.get("permissions") != {"contents": "read"}:
+            err(wf, f"{jid} does not set permissions: contents: read")
+    decide = next((s for s in scope["steps"] if s.get("id") == "scope"), None)
+    if not decide:
+        err(wf, "Change Scope has no step with id scope"); continue
+    line = decide["run"].replace("\\\n", " ")
+    args = shlex.split(line[line.index("python3 -I "):])
+    given = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "--job")
+    rules_paths = [args[i + 1] for i, a in enumerate(args) if a == "--rules-path"]
+    if f".github/workflows/{wf}" not in rules_paths:
+        err(wf, "the rules do not include the workflow's own file")
+    if "lint" in keys and "lint" not in rules_paths:
+        err(wf, "the rules do not include lint/, which the Lint job reads")
+    denv = decide.get("env", {})
+    want_env = {"SCOPE_INPUTS": "${{ toJSON(inputs) }}",
+                "SCOPE_RUNNER": "${{ vars.CI_RUNNER || 'ubuntu-latest' }}",
+                "SCOPE_CHECK_RUN_ID": "${{ job.check_run_id }}",
+                "SCOPE_HAS_TOKEN": "${{ secrets.GH_PAT != '' }}" if "GH_PAT" in str(doc[True]["workflow_call"].get("secrets", {})) else "false"}
+    for k, v in want_env.items():
+        if str(denv.get(k)) != v:
+            err(wf, f"Change Scope's {k} is {denv.get(k)!r}, want {v!r}")
+    for jid, job in jobs.items():
+        if job.get("runs-on") != "${{ vars.CI_RUNNER || 'ubuntu-latest' }}":
+            err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records")
+    if scope["steps"][0].get("with", {}).get("fetch-depth") != 0:
+        err(wf, "Change Scope's checkout is not the full history (it counts the pull request's commits)")
+    guard = scope["steps"][1]
+    if guard.get("name") != "The scope checkout directory is not the caller's" or "if" in guard \
+            or not re.search(r'if \[ -e \.ci-scope \]; then\n.*\n\s*exit 1\n\s*fi', guard.get("run", "")):
+        err(wf, "Change Scope does not refuse a caller repository that has its own .ci-scope before checking out there")
+    pinned = scope["steps"][2].get("with", {})
+    if (pinned.get("repository"), pinned.get("ref"), pinned.get("path")) != \
+            ("${{ job.workflow_repository }}", "${{ job.workflow_sha }}", ".ci-scope"):
+        err(wf, "the scope script and rules are not checked out from this workflow's own commit into .ci-scope")
+    # A directory left at the destination would take the checkout inside it
+    # and leave its own script and rules to run.
+    commands = [l.strip() for l in decide["run"].splitlines() if l.strip() and not l.strip().startswith("#")]
+    if commands[:2] != ['rm -rf "$RUNNER_TEMP/ci-scope"', 'mv .ci-scope "$RUNNER_TEMP/ci-scope"'] or 'python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py"' not in decide["run"] \
+            or '--rules-dir "$RUNNER_TEMP/ci-scope"' not in decide["run"]:
+        err(wf, "Change Scope does not clear its destination, move the checkout there and run and hash from it")
+    sparse = pinned.get("sparse-checkout", "").split()
+    for p in rules_paths + ["scripts/ci"]:
+        if not any(p == s or p.startswith(s + "/") for s in sparse):
+            err(wf, f"{p} is not in the scope checkout")
+    if set(given) != set(keys):
+        err(wf, f"Change Scope decides {sorted(given)}, the wiring expects {sorted(keys)}")
+    outputs = scope.get("outputs", {})
+    for key in list(keys) + ["config"]:
+        if outputs.get(key) != f"${{{{ steps.scope.outputs.{key} }}}}":
+            err(wf, f"Change Scope does not output {key}")
+    for key, jid in keys.items():
+        job = jobs[jid]
+        if given.get(key) != job.get("name"):
+            err(wf, f"--job {key} names {given.get(key)!r}, the job is named {job.get('name')!r}")
+        if job.get("needs") != "scope":
+            err(wf, f"{jid} does not need scope")
+        cond = str(job.get("if", ""))
+        # workflow-job.py does not model a failed need, so the status function
+        # GitHub needs to start a job after one is checked by name.
+        if not (cond == "${{ !cancelled() }}" or cond.startswith("${{ !cancelled() && ")):
+            err(wf, f"{jid}: without !cancelled() first a failed or skipped Change Scope would skip it")
+        # A re-run of failed jobs reuses this run's Change Scope answer, so a
+        # later attempt always does the work.
+        gate = f"(needs.scope.result != 'success' || needs.scope.outputs.{key} != 'skip' || github.run_attempt != '1')"
+        step_gate = gate[1:-1]
+        step_gated = [s for s in job["steps"] if str(s.get("if", "")) == step_gate]
+        inputs = INPUT_GATES.get((wf, key), [])
+        if step_gated:
+            # The job itself runs whatever Change Scope says; its gated steps do not.
+            if cond != "${{ !cancelled() }}":
+                err(wf, f"{jid} has a job condition beside its gated steps: {cond}")
+            for st in step_gated:
+                errors.extend(gate_errors(wf, f"{jid} / {st.get('name')}", st["if"], key, []))
+        else:
+            errors.extend(gate_errors(wf, jid, cond, key, inputs))
+        for s in job["steps"]:
+            text = str(s.get("if", "")) + cond
+            if re.search(r"needs\.scope\.outputs\.\w+ (==|!=) 'run'", text):
+                err(wf, f"{jid}: a test on 'run' would skip when Change Scope gave no answer")
+            if "needs.scope.outputs" in str(s.get("if", "")) and str(s.get("if", "")) != step_gate:
+                err(wf, f"{jid} / {s.get('name')}: reads Change Scope other than through the gate")
+        if "needs.scope.outputs" in cond and gate not in cond:
+            err(wf, f"{jid}: reads Change Scope other than through the gate")
+        records = [s for s in job["steps"] if "ci-tested-tree::" in str(s.get("run", ""))]
+        if len(records) != 1:
+            err(wf, f"{jid} has {len(records)} record steps, not 1"); continue
+        rec = records[0]
+        if rec["run"].strip() != f"echo \"::notice title=ci-tested-tree::{key} tree=$(git rev-parse 'HEAD^{{tree}}') config=${{CONFIG:-none}}\"":
+            err(wf, f"{jid} records under another key or format: {rec['run']}")
+        if rec.get("env", {}).get("CONFIG") != "${{ needs.scope.outputs.config }}":
+            err(wf, f"{jid}'s record does not carry Change Scope's config")
+        steps = job["steps"]
+        i = steps.index(rec)
+        if not any("actions/checkout" in str(s.get("uses", "")) for s in steps[:i]):
+            err(wf, f"{jid} records before its checkout")
+        if step_gated:
+            # The record is made only when the gated work runs.
+            if str(rec.get("if", "")) != step_gate:
+                err(wf, f"{jid} records the tree when its tests are skipped")
+            if steps.index(step_gated[-1]) < i:
+                err(wf, f"{jid} records after the work it vouches for")
+    for jid in always:
+        if "scope" in str(jobs[jid].get("needs", "")) or "needs.scope" in yaml.safe_dump(jobs[jid]):
+            err(wf, f"{jid} reads more than the change and must not depend on Change Scope")
+    if wf == "python-ci-reusable.yml":
+        checks = next(s for s in jobs["tests"]["steps"] if s.get("name") == "Repository checks")
+        if "scope" in str(checks.get("if", "")):
+            err(wf, "check_command must run whatever Change Scope decides")
+for e in errors:
+    print(e)
+sys.exit(1 if errors else 0)
+PY
+then
+  ok "workflow wiring"
+else
+  bad "workflow wiring"
+fi
+
+echo "== 3. jobs run through workflow-job.py"
+# A test merge commit, as a pull_request run checks out.
+REPO="$WORK/repo"
+git init -q -b main "$REPO"
+git -C "$REPO" config user.name t; git -C "$REPO" config user.email t@t; git -C "$REPO" config commit.gpgsign false
+echo "# Changelog" > "$REPO/CHANGELOG.md"; git -C "$REPO" add -A; git -C "$REPO" commit -qm "chore: first (#1)"
+git -C "$REPO" checkout -qb pr; echo "x" > "$REPO/README.md"; git -C "$REPO" add -A; git -C "$REPO" commit -qm "docs: x"
+HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
+git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m merge pr
+
+json() { python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+
+# run_scope <workflow> [inputs JSON]: Change Scope with the scope checkout put
+# where its checkout step would, an API it cannot read, and a stale scope
+# directory left in RUNNER_TEMP whose script would answer skip.
+run_scope() {
+  local wf="$1" inputs="${2:-}"
+  [ -n "$inputs" ] || inputs='{"run_build": true}'
+  rm -rf "$REPO/.ci-scope" "$WORK/runner"; mkdir -p "$WORK/runner/ci-scope/scripts/ci" "$REPO/.ci-scope/.github"
+  printf '%s\n' 'import os' 'print("STALE-SCRIPT-RAN")' \
+    'open(os.environ["GITHUB_OUTPUT"], "a").write("build=skip\nlint=skip\ntests=skip\nimage=skip\n")' \
+    > "$WORK/runner/ci-scope/scripts/ci/change_scope.py"
+  cp -R "$ROOT/scripts" "$ROOT/lint" "$REPO/.ci-scope/"
+  cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
+  cat > "$WORK/ctx.json" <<EOF
+{"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}}}},
+ "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": ""}, "secrets": {"GH_PAT": ""},
+ "job": {"check_run_id": 7}}
+EOF
+  set +e
+  (cd "$REPO" && RUNNER_TEMP="$WORK/runner" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 \
+    GITHUB_EVENT_NAME=pull_request GITHUB_API_URL=file:///nonexistent-api JOB_OUTPUTS="$WORK/outputs.json" \
+    python3 "$RUNNER" "$ROOT/.github/workflows/$wf" scope "$WORK/ctx.json" \
+      --skip "The scope checkout directory is not the caller's") > "$WORK/log" 2>&1
+  RC=$?
+  set -e
+}
+
+for case in "go-ci-reusable.yml build lint" "python-ci-reusable.yml tests lint" "image-check-reusable.yml image"; do
+  read -r wf keys <<< "$case"
+  run_scope "$wf"
+  want=$(for k in $keys; do printf '%s=run ' "$k"; done)
+  got=$(python3 -c 'import json,sys; o=json.load(open(sys.argv[1]))["scope"]["outputs"]; print(" ".join(f"{k}={o.get(k)}" for k in sys.argv[2:]), end=" ")' "$WORK/outputs.json" $keys 2>/dev/null || true)
+  # The configuration was computed (toJSON(inputs) reached the script) and the
+  # API was what it could not read.
+  if [ "$RC" = 0 ] && [ "$got" = "$want" ] && grep -q "Running every job: GET commits/" "$WORK/log" \
+     && grep -qE "^config=[0-9a-f]{64}$" "$WORK/log" && ! grep -q STALE-SCRIPT-RAN "$WORK/log"; then
+    ok "$wf: Change Scope that cannot read GitHub runs every job"
+  else
+    bad "$wf: Change Scope gave '$got' (rc $RC), want '$want'"; cat "$WORK/log"
+  fi
+done
+
+# The configuration follows the call's inputs, through toJSON(inputs).
+config_of() { run_scope go-ci-reusable.yml "$1"; grep -E "^config=" "$WORK/log" | tail -1; }
+one=$(config_of '{"run_build": true, "race": true}')
+two=$(config_of '{"run_build": true, "race": false}')
+if [ -n "$one" ] && [ -n "$two" ] && [ "$one" != "$two" ]; then
+  ok "go-ci-reusable.yml: a different input gives a different configuration"
+else
+  bad "go-ci-reusable.yml: inputs do not reach the configuration ($one, $two)"
+fi
+
+# tests_job <decision> <result>: the Python Tests job with Change Scope's
+# answer for tests and its own result; sets LOG and RC.
+tests_job() {
+  cat > "$WORK/ctx.json" <<EOF
+{"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN"},
+ "needs": {"scope": {"result": $(json "$2"), "outputs": {"tests": $(json "$1"), "config": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
+ "github": {"event_name": "pull_request", "run_attempt": $(json "${3:-1}")}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
+EOF
+  set +e
+  LOG=$(cd "$REPO" && python3 "$RUNNER" "$ROOT/.github/workflows/python-ci-reusable.yml" tests "$WORK/ctx.json" 2>&1)
+  RC=$?
+  set -e
+}
+
+tests_job skip success
+if [ "$RC" = 0 ] && ! grep -q TESTS-RAN <<< "$LOG" && grep -q CHECKS-RAN <<< "$LOG" && ! grep -q ci-tested-tree <<< "$LOG"; then
+  ok "python Tests on skip: check_command runs, the tests do not, nothing is recorded"
+else
+  bad "python Tests on skip"; echo "$LOG"
+fi
+# A failed Change Scope's outputs are not trusted, even a `skip` it wrote, and a
+# later attempt (a re-run of failed jobs reuses the answer) does the work.
+for answer in "run success 1" " success 1" "skip failure 1" "skip skipped 1" " failure 1" "skip success 2"; do
+  read -r decision result attempt <<< "$answer" || true
+  [ -z "$attempt" ] && { attempt="$result"; result="$decision"; decision=""; }
+  tests_job "$decision" "$result" "$attempt"
+  if [ "$RC" = 0 ] && grep -q TESTS-RAN <<< "$LOG" && grep -q CHECKS-RAN <<< "$LOG" \
+     && grep -qE "::notice title=ci-tested-tree::tests tree=[0-9a-f]{40} config=a{64}" <<< "$LOG"; then
+    ok "python Tests on '${decision}' from a Change Scope that ended ${result}, attempt ${attempt}: tests and check_command run, the tree is recorded"
+  else
+    bad "python Tests on '${decision}' from a Change Scope that ended ${result}, attempt ${attempt}"; echo "$LOG"
+  fi
+done
+
+echo
+echo "passed: $PASS, failed: $FAIL"
+[ "$FAIL" = 0 ]

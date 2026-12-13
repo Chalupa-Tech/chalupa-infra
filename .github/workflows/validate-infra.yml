@@ -14,6 +14,7 @@ on:
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
+      - 'scripts/ci/**'
       - 'k8s/platform/**'
       - '.github/scripts/**'
       - 'ansible/**'
@@ -31,6 +32,7 @@ on:
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
       - 'scripts/ci-tests/**'
+      - 'scripts/ci/**'
       - 'k8s/platform/**'
       - '.github/scripts/**'
       - 'ansible/**'
@@ -51,6 +53,7 @@ jobs:
       charts: ${{ steps.filter.outputs.charts }}
       imagecheck: ${{ steps.filter.outputs.imagecheck }}
       pythonci: ${{ steps.filter.outputs.pythonci }}
+      changescope: ${{ steps.filter.outputs.changescope }}
       goci: ${{ steps.filter.outputs.goci }}
       deploydetect: ${{ steps.filter.outputs.deploydetect }}
       tailscale: ${{ steps.filter.outputs.tailscale }}
@@ -84,6 +87,16 @@ jobs:
               - 'scripts/ci-tests/image-check/**'
               - 'scripts/ci-tests/image-check-inputs-test.sh'
               - 'scripts/ci-tests/workflow-job.py'
+              - '.github/workflows/validate-infra.yml'
+            changescope:
+              - '.github/workflows/go-ci-reusable.yml'
+              - '.github/workflows/python-ci-reusable.yml'
+              - '.github/workflows/image-check-reusable.yml'
+              - 'scripts/ci/**'
+              - 'scripts/ci-tests/ci-change-scope-test.sh'
+              - 'scripts/ci-tests/change_scope_test.py'
+              - 'scripts/ci-tests/workflow-job.py'
+              - 'lint/**'
               - '.github/workflows/validate-infra.yml'
             goci:
               - '.github/workflows/go-ci-reusable.yml'
@@ -233,6 +246,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.imagecheck == 'true'
     uses: ./.github/workflows/image-check-reusable.yml
+    # No checks: read: its Change Scope cannot read earlier runs, so the check
+    # always runs here and image-check-ran below can require both outcomes.
+    permissions:
+      contents: read
     with:
       context: scripts/ci-tests/image-check
       platforms: linux/amd64,linux/arm64
@@ -259,6 +276,23 @@ jobs:
           set -euo pipefail
           echo "built=$BUILT tested=$TESTED"
           [[ "$BUILT" == success && "$TESTED" == success ]]
+
+  # What each kind of diff runs in the shared Go and Python CI and the image
+  # check (platform phase-126): scripts/ci/change_scope.py and the workflows'
+  # Change Scope wiring.
+  ci-change-scope-test:
+    name: CI Change Scope Test
+    needs: changes
+    if: needs.changes.outputs.changescope == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test change_scope.py and the Change Scope wiring
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/ci-change-scope-test.sh
 
   # The reusable Python CI's Tests and Lint jobs, run through workflow-job.py
   # with the ruff and Semgrep versions the workflow pins. Its real run is a
