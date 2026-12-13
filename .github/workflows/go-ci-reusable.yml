@@ -148,7 +148,10 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
           export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
-          go mod download
+          # Load what Build, Test and lint load, the way they load it: test
+          # imports included, and from vendor/ when the module vendors.
+          # `go mod download` ignored vendor/ and fetched every module.
+          go list -deps -test ./... > /dev/null
 
       - name: Start TimescaleDB
         if: inputs.timescaledb_image != ''
@@ -229,9 +232,8 @@ jobs:
       # action below never sees the credential. The URL rewrite is passed
       # through GIT_CONFIG_* variables, so it exists only for this step's
       # processes and a failed download cannot leave the token in global git
-      # config. Without a token there is nothing private to fetch (and `go mod
-      # download` would fail even where vendor/ would do), so the step is a
-      # no-op and the lint action fetches what it needs itself.
+      # config. Without a token there is nothing private to fetch, so the step
+      # is a no-op and the lint action fetches what it needs itself.
       - name: Download private modules
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
@@ -243,7 +245,10 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
           export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
-          go mod download
+          # Load what Build, Test and lint load, the way they load it: test
+          # imports included, and from vendor/ when the module vendors.
+          # `go mod download` ignored vendor/ and fetched every module.
+          go list -deps -test ./... > /dev/null
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9

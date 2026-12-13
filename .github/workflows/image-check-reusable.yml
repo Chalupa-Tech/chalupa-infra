@@ -90,10 +90,19 @@ jobs:
       # No build record artifact: it holds BuildKit's raw logs, readable by
       # anyone who can read the run, where a build step could echo GH_PAT.
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
-      # The tested image's tag: this run attempt's own, on a daemon that can
-      # outlive the job.
-      LOCAL_TAG: image-check-local:${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      # The tested image's tag, on a daemon that can outlive the job: this job's
+      # own. Run id and attempt are shared by matrix legs and by two calls of
+      # this workflow in one run, so a random part makes it unique per job.
+      - name: Name this job's image
+        id: tag
+        env:
+          RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          RAND=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+          echo "local=image-check-local:${RUN}-${RAND}" >> "$GITHUB_OUTPUT"
+
       - name: Validate inputs
         id: inputs
         run: |
@@ -229,7 +238,7 @@ jobs:
           file: ${{ inputs.dockerfile }}
           platforms: ${{ steps.inputs.outputs.native }}
           load: true
-          tags: ${{ env.LOCAL_TAG }}
+          tags: ${{ steps.tag.outputs.local }}
           build-args: ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
@@ -288,6 +297,8 @@ jobs:
       - name: Run the test command in the image
         id: test
         if: ${{ inputs.test_command != '' }}
+        env:
+          LOCAL_TAG: ${{ steps.tag.outputs.local }}
         run: |
           set -euo pipefail
           read -ra CMD <<< "$TEST_COMMAND"
@@ -297,12 +308,26 @@ jobs:
       # On our own runner (label chalupa-fw) the Docker daemon outlives the
       # job: take this job's image away even when the scan or the test failed,
       # since a failed scan means the image holds the token. The tag is this
-      # run attempt's own, so no other job's image can be removed.
+      # job's own, so no other job's image can be removed. Done means Docker
+      # says the tag does not exist; any other answer is retried, then fails.
       - name: Remove the loaded image
-        if: ${{ always() && inputs.test_command != '' }}
+        if: ${{ always() && inputs.test_command != '' && steps.tag.outputs.local != '' }}
+        env:
+          LOCAL_TAG: ${{ steps.tag.outputs.local }}
         run: |
-          docker image inspect "$LOCAL_TAG" >/dev/null 2>&1 || exit 0
-          if ! docker image rm --force "$LOCAL_TAG"; then
-            echo "::error::Could not remove $LOCAL_TAG from the runner's Docker."
-            exit 1
-          fi
+          set -uo pipefail
+          WHY=""
+          for TRY in 1 2 3; do
+            # Its answer is not the test: the inspect below is.
+            docker image rm --force "$LOCAL_TAG" >/dev/null 2>&1 || true
+            if ERR=$(docker image inspect "$LOCAL_TAG" 2>&1 >/dev/null); then
+              WHY="the image is still there"
+            elif grep -qi 'no such' <<< "$ERR"; then
+              exit 0
+            else
+              WHY="Docker answered: $ERR"
+            fi
+            [ "$TRY" = 3 ] || sleep 5
+          done
+          echo "::error::Could not confirm that $LOCAL_TAG is gone from the runner's Docker ($WHY)."
+          exit 1

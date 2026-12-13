@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (platform phase-121, review of #623)
+
+- `go-ci-reusable.yml`: Build and Test's and Lint's "Download private modules" steps run `go list -deps -test ./...` in place of `go mod download`, so they load what the later steps load, the way those load it: a vendored module needs no network there, and a dependency only a test imports is fetched while the token is present.
+- `image-check-reusable.yml`: the tested image's tag has a random part, so two jobs of one run attempt (matrix legs, or two calls of the workflow) never share it.
+  Removing it is done only when Docker says the tag does not exist; a daemon that does not answer, or an image that stays, is retried and then fails the job.
+- `scripts/ci-tests/go-ci-prefetch-test.sh` (a new `Go CI Prefetch Test` job) runs both download steps offline on a vendored module, one with a dependency it cannot fetch, and one whose only use of a dependency is in a test.
+  `image-check-inputs-test.sh` checks that two jobs get different tags and runs the removal against a Docker that has removed the image, never had it, does not answer, or keeps it.
+
 ### Changed (paper-trading-realism phase-20, the reconciler pages)
 
 - `alert-rules.yaml`: a new `paper-trader-reconcile` group replaces the warning-level `PaperTraderReconcilerStalled`.

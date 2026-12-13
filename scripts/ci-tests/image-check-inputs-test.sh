@@ -22,6 +22,28 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin"
 printf '#!/bin/sh\necho amd64\n' > "$WORK/bin/dpkg"
 chmod +x "$WORK/bin/dpkg"
+# docker answers as DOCKER_STUB says: absent (the default: no such image),
+# removed (rm works, then no such image), down (the daemon does not answer),
+# stuck (rm fails and the image is still there).
+cat > "$WORK/bin/docker" <<'SH'
+#!/bin/sh
+NO="Error response from daemon: No such image: $4"
+DOWN="Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+case "${DOCKER_STUB:-absent} $1 $2" in
+  "absent image "*) echo "$NO" >&2; exit 1 ;;
+  "removed image rm") exit 0 ;;
+  "removed image inspect") echo "$NO" >&2; exit 1 ;;
+  "down image "*) echo "$DOWN" >&2; exit 1 ;;
+  "stuck image rm") echo "Error response from daemon: conflict" >&2; exit 1 ;;
+  "stuck image inspect") echo "[{}]"; exit 0 ;;
+esac
+echo "docker stub: unexpected call: $*" >&2
+exit 2
+SH
+chmod +x "$WORK/bin/docker"
+# The removal retries after a pause; the tests need not wait for it.
+printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/sleep"
+chmod +x "$WORK/bin/sleep"
 
 PASS=0
 FAIL=0
@@ -156,7 +178,8 @@ for job_id, job in wf["jobs"].items():
             "Load the runner's platform": "${{ inputs.test_command != '' }}",
             "Export every platform for the secret scan": "${{ env.HAS_PAT == 'true' }}",
             "Check the secret is in no layer": "${{ env.HAS_PAT == 'true' }}",
-            "Run the test command in the image": "${{ inputs.test_command != '' }}"}
+            "Run the test command in the image": "${{ inputs.test_command != '' }}",
+            "Remove the loaded image": "${{ always() && inputs.test_command != '' && steps.tag.outputs.local != '' }}"}
     for name, cond in want.items():
         if name not in conds or conds[name] != cond:
             print(f"{job_id} / {name}: condition {conds.get(name, 'missing step')!r}, want {cond!r}")
@@ -237,6 +260,35 @@ for name, (blob, want) in cases.items():
 sys.exit(bad)
 PY
 check "the secret scan finds a leak in a layer or the config, and passes a clean image" rc_is 0
+
+# The tested image's tag is this job's own: two jobs of one run attempt (matrix
+# legs, or two calls of the workflow) get different tags (review class R2).
+tag_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag"]["outputs"]["local"])' "$1/out.json"; }
+case_ tag-first app "" "linux/amd64" "" "python run_tests.py"
+FIRST=$(tag_of "$CASE_DIR")
+case_ tag-second app "" "linux/amd64" "" "python run_tests.py"
+SECOND=$(tag_of "$CASE_DIR")
+check "the tag names the run and attempt ($SECOND)" grep -qE '^image-check-local:1-1-[0-9a-f]{16}$' <<< "$SECOND"
+check "two jobs of one attempt get different tags ($FIRST, $SECOND)" test "$FIRST" != "$SECOND"
+
+# Removing the image is done only when Docker says the tag does not exist
+# (review class E1): a daemon that does not answer, or an image that stays,
+# fails the job after the retries.
+case_ remove-absent app "" "linux/amd64" "" "python run_tests.py"
+check "the removal ran" has "--- run: Remove the loaded image"
+check "an image already gone passes" rc_is 0
+DOCKER_STUB=removed case_ remove-removed app "" "linux/amd64" "" "python run_tests.py"
+check "an image removed passes" rc_is 0
+DOCKER_STUB=down case_ remove-daemon-down app "" "linux/amd64" "" "python run_tests.py"
+check "a daemon that does not answer fails" rc_is 1
+check "says what Docker answered" has "Docker answered: Cannot connect to the Docker daemon"
+DOCKER_STUB=stuck case_ remove-stuck app "" "linux/amd64" "" "python run_tests.py"
+check "an image that stays fails" rc_is 1
+check "says the image is still there" has "the image is still there"
+case_ remove-after-failure app "" "linux/arm64" "" "python run_tests.py"
+check "the removal runs after a failed step" has "--- run: Remove the loaded image"
+case_ remove-no-test app "" "linux/amd64" "" ""
+check "no test command, no removal" has "--- not run (if): Remove the loaded image"
 
 echo "image-check-inputs: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]
