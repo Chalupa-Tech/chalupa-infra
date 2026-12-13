@@ -21,14 +21,18 @@ was given):
   even an empty one, could follow a failure on this tree that the base's pass
   would otherwise hide).
 
-Evidence is GitHub's check runs. Each heavy job, when it runs, records
+Evidence is GitHub's check runs of this caller's own job: the exact name
+"<caller prefix>/ <job name>", the prefix read from this job's own check run
+(job.check_run_id). Each heavy job, when it runs, records
 `ci-tested-tree: <job> tree=<tree> config=<config>` as a notice annotation on
 its own check run. On a commit, the job's executed runs (completed and not
-skipped) are read: the one created last and the one completed last must both
-be successes that recorded this tree and configuration, or the job runs. A
-failure that recorded nothing (it failed before the record step) therefore
-blocks a skip, as does any run of the job on the pull request's head that is
-not finished (its result could land after this run's skipped check run).
+skipped) are read: the one created last and every one tied for the latest
+completion must be successes carrying exactly one record, of this tree and
+configuration, or the job runs. A failure that recorded nothing (it failed
+before the record step) therefore blocks a skip, as does any unfinished run of
+the job, or another unfinished Change Scope of this caller, on a commit whose
+evidence is used. The base's pass is used only when the job never executed on
+the pull request's head.
 
 Anything this script cannot establish means "run": not a pull request, a
 re-run attempt, no configuration, no test merge commit, an API or git error
@@ -38,6 +42,23 @@ only when this job succeeded.
 
 Writes `<job>=run|skip`, `config=<id>` and `class=<class>` to $GITHUB_OUTPUT
 and a table to $GITHUB_STEP_SUMMARY.
+
+Known limits (accepted in platform phase-126's review):
+- Evidence is bound to the tree and configuration, not to one workflow file
+  or pull request: a pass from another caller workflow whose job has the same
+  name, or from a pull request wrongly named by a squash subject's "(#N)",
+  counts only if it tested the identical tree with the identical
+  configuration, which is the same test.
+- A record printed on purpose by the pull request's own code is not guarded
+  against: code that can do that can as easily make its tests pass.
+- Inputs that move outside the workflow (action tags such as @v6, the runner
+  image, toolchain downloads, the token's value) are not in the configuration,
+  as they are not between two runs of one commit.
+- A concurrent run whose Change Scope has finished but whose heavy check run
+  does not exist yet is not seen; a skip then rests on an earlier pass of the
+  identical tree.
+- Check runs come from at most GitHub's 1,000 most recent check suites of a
+  commit; a pull request head with more is not handled.
 
 Usage:
   change_scope.py --rules-dir DIR --rules-path PATH [--rules-path PATH]...
@@ -214,22 +235,32 @@ class GitHub:
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise Unknown(f"GET {path}: {e}") from None
 
-    def pages(self, path, key=None):
-        """Every item of a paged list, or Unknown past MAX_PAGES."""
+    def pages(self, path, key=None, expect=None):
+        """Every item of a paged list; Unknown past MAX_PAGES, or if the
+        count differs from `expect` (or, with `key`, from the list's own
+        total_count)."""
         items = []
         for page in range(1, MAX_PAGES + 1):
-            got = self.get(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
-            got = got[key] if key else got
+            body = self.get(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+            got = body[key] if key else body
+            if key and expect is None:
+                expect = body.get("total_count")
+                if not isinstance(expect, int):
+                    raise Unknown(f"{path}: no total_count")
             items.extend(got)
             if len(got) < 100:
-                return items
-        raise Unknown(f"{path}: more than {MAX_PAGES * 100} items")
+                break
+        else:
+            raise Unknown(f"{path}: more than {MAX_PAGES * 100} items")
+        if expect is not None and len(items) != expect:
+            raise Unknown(f"{path}: read {len(items)} items of {expect}")
+        return items
 
     def check_runs(self, sha):
         return self.pages(f"commits/{sha}/check-runs?filter=all", "check_runs")
 
-    def annotations(self, check_run_id):
-        return self.pages(f"check-runs/{check_run_id}/annotations")
+    def annotations(self, check_run_id, count):
+        return self.pages(f"check-runs/{check_run_id}/annotations", expect=count)
 
 
 def own_run(check_run, run_id):
@@ -253,6 +284,11 @@ def caller_prefix(gh, head_sha, run_id, check_run_id=""):
             and ((c.get("name") or "") == SCOPE_NAME or (c.get("name") or "").endswith(" / " + SCOPE_NAME))]
     if len(mine) != 1:
         raise Unknown(f"check run {check_run_id} is not a {SCOPE_NAME} check run of this run on the head")
+    # Another caller job of this run with the same name would share the
+    # prefix, and this run's checks are left out of the evidence.
+    twins = [c for c in actions_runs(gh, head_sha) if own_run(c, run_id) and c.get("name") == mine[0]["name"]]
+    if len(twins) != 1:
+        raise Unknown(f"{len(twins)} check runs of this run are named {mine[0]['name']!r}")
     return mine[0]["name"][: -len(SCOPE_NAME)]
 
 
@@ -271,9 +307,10 @@ def job_runs(gh, sha, name, run_id):
 
 def records(gh, check_run):
     """The (job, tree, config) records of a check run."""
-    if not (check_run.get("output") or {}).get("annotations_count"):
+    count = (check_run.get("output") or {}).get("annotations_count")
+    if not isinstance(count, int) or count < 1:
         return set()
-    notes = [a for a in gh.annotations(check_run["id"]) if a.get("title") == RECORD_TITLE]
+    notes = [a for a in gh.annotations(check_run["id"], count) if a.get("title") == RECORD_TITLE]
     # A job records once; more than one record says nothing about which tree
     # its result is for.
     if len(notes) != 1:
@@ -283,19 +320,21 @@ def records(gh, check_run):
 
 
 def evidence(gh, runs, job, tree, config):
-    """("pass" | "fail" | "pending" | "none", why) for one commit's runs of
-    the job.
+    """("pass" | "fail" | "pending" | "none" | "absent", why) for one
+    commit's runs of the job.
 
     pending: a run of the job is not finished (its result could land after
     this run's skipped check run). pass: the executed run created last and
     every run tied for the latest completion are successes that recorded this
-    job, tree and configuration. fail: one of them is not a success. none: no
-    executed run, or the latest passed on another tree or configuration."""
+    job, tree and configuration. fail: one of them is not a success. none:
+    the latest passed on another tree or configuration. absent: no run of the
+    job executed on the commit (the only state that lets a release PR use
+    its base's pass)."""
     if any(c.get("status") != "completed" for c in runs):
         return "pending", "a run of the job is not finished"
     executed = [c for c in runs if c.get("conclusion") != "skipped"]
     if not executed:
-        return "none", "no run"
+        return "absent", "no run"
     if not all(c.get("completed_at") for c in executed):
         return "fail", "a finished run has no completion time, so its order is unknown"
     last_done = max(c.get("completed_at") or "" for c in executed)
@@ -366,7 +405,9 @@ def decide(env, jobs, config, gh):
         if state == "pass":
             out[job] = ("skip", "passed on this tree")
             continue
-        if state in ("fail", "pending"):
+        if state != "absent":
+            # A run of the job on this tree that is not a clean pass here
+            # is never replaced by the base's pass.
             out[job] = ("run", f"on this head, {reason}")
             continue
         if base_lookup is None:

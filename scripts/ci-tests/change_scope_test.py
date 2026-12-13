@@ -124,6 +124,7 @@ class FakeGitHub(cs.GitHub):
         self.next_id = 100
         self.clock = 0
         self.fail = None
+        self.total = {}  # sha -> total_count to report, if not the true one
 
     def add(self, sha, name, conclusion, record=None, status="completed", run_id="4000", app="github-actions",
             completed_at=None, extra_notes=0):
@@ -164,7 +165,10 @@ class FakeGitHub(cs.GitHub):
         m = re.match(r"commits/([0-9a-f]{40})/check-runs\?filter=all&", path)
         if m:
             items = self.runs.get(m[1], [])
-            return {"check_runs": items[(page - 1) * per: page * per]}
+            for c in items:  # as GitHub reports it, unless a test says otherwise
+                if c["id"] in self.notes and "fixed_count" not in c:
+                    c["output"] = {"annotations_count": len(self.notes[c["id"]])}
+            return {"total_count": self.total.get(m[1], len(items)), "check_runs": items[(page - 1) * per: page * per]}
         m = re.match(r"check-runs/(\d+)/annotations\?", path)
         if m:
             return self.notes.get(int(m[1]), [])[(page - 1) * per: page * per]
@@ -386,6 +390,55 @@ class Decisions(Case):
         gh.runs[self.head][-1]["id"] = 1  # created first, completed last
         self.assertEqual(self.decide(gh)[0]["build"], "run")
 
+    def test_a_failure_created_last_runs_though_an_older_pass_finished_later(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T12:00:00Z")
+        gh.runs[self.head][0]["id"], gh.runs[self.head][1]["id"] = gh.runs[self.head][1]["id"], gh.runs[self.head][0]["id"]
+        self.assertEqual(self.decide(gh)[0]["build"], "run")
+
+    def test_a_tied_pass_of_another_tree_runs(self):
+        # Every run tied for the latest completion needs the record, not only the newest.
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", "0" * 40, CONFIG), completed_at="2026-12-13T11:00:00Z")
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
+        self.assertEqual(self.decide(gh)[0]["build"], "run")
+
+    def test_two_identical_records_record_nothing(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        cid = gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        gh.notes[cid].append(dict(gh.notes[cid][-1]))
+        self.assertEqual(self.decide(gh)[0]["build"], "run")
+
+    def test_annotations_short_of_their_count_record_nothing(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        cid = gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        c = gh.runs[self.head][-1]
+        c["fixed_count"] = True
+        c["output"] = {"annotations_count": 2}
+        with self.assertRaises(cs.Unknown):
+            self.decide(gh)
+
+    def test_check_runs_short_of_their_total_are_unknown(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        gh.total[self.head] = 5
+        with self.assertRaises(cs.Unknown):
+            self.decide(gh)
+
+    def test_two_caller_jobs_with_one_name_in_a_run_are_unknown(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        mine = gh.add(self.head, "ci / Change Scope", "success", run_id=RUN_ID)
+        gh.add(self.head, "ci / Change Scope", "success", run_id=RUN_ID)
+        with self.assertRaises(cs.Unknown):
+            cs.caller_prefix(gh, self.head, RUN_ID, str(mine))
+
     def test_a_cancelled_latest_run_is_run_again(self):
         self.build(CODE)
         gh = FakeGitHub()
@@ -483,6 +536,30 @@ class Decisions(Case):
         gh.add(self.m_head, "ci / Build & Test", "success", ("build", self.base_tree, CONFIG))
         self.assertEqual(self.decide(gh)[0]["build"], "run")
 
+    def release_head_runs(self, head_note):
+        # The release tree's own runs, if any, decide: a pass under another
+        # configuration or a run with two records does not open the fallback.
+        self.build(VERSION)
+        gh = FakeGitHub()
+        gh.add(self.m_head, "ci / Build & Test", "success", ("build", self.base_tree, CONFIG))
+        if head_note == "other config":
+            gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, "b" * 64))
+        elif head_note == "two records":
+            cid = gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+            gh.notes[cid].append(dict(gh.notes[cid][-1]))
+        else:
+            gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG))
+        return self.decide(gh)[0]["build"]
+
+    def test_a_release_head_passed_under_another_config_does_not_use_the_base(self):
+        self.assertEqual(self.release_head_runs("other config"), "run")
+
+    def test_a_release_head_with_two_records_does_not_use_the_base(self):
+        self.assertEqual(self.release_head_runs("two records"), "run")
+
+    def test_a_release_head_that_failed_does_not_use_the_base(self):
+        self.assertEqual(self.release_head_runs("failure"), "run")
+
     def test_an_unchanged_tree_does_not_use_the_base(self):
         # Only a release PR borrows the base's pass.
         self.build({})
@@ -505,7 +582,8 @@ class Decisions(Case):
         gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
         mine = gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=RUN_ID)
         gh.add(self.head, "ci / Change Scope", None, status="queued", run_id=RUN_ID)
-        self.assertEqual(self.decide(gh, SCOPE_CHECK_RUN_ID=str(mine))[0]["build"], "run")
+        with self.assertRaises(cs.Unknown):  # main answers run for every job
+            self.decide(gh, SCOPE_CHECK_RUN_ID=str(mine))
 
     def test_a_run_with_two_records_records_nothing(self):
         self.build(CODE)
