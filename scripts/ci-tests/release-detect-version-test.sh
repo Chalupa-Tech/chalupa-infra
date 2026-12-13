@@ -361,7 +361,7 @@ EOF
 chmod +x "$CASE_DIR/bin/git"
 PATH="$CASE_DIR/bin:$PATH" run_step
 check "exit 1" rc_is 1
-check "says git describe failed" has log "::error::git describe found no tag, yet the repository has tags or they could not be listed: fatal: detected dubious ownership"
+check "says the last release is not known" has log "::error::No release tag is reachable from HEAD, yet the repository has some (v0.13.0 )"
 check "no PR from 0.0.0" lacks gh "gh pr create"
 
 # git's own "no tag" answer is not enough when the tags cannot be listed
@@ -394,7 +394,7 @@ git tag -d v0.13.0 >/dev/null
 echo 1234567890123456789012345678901234567890 > .git/refs/tags/v0.13.0
 run_step
 check "exit 1" rc_is 1
-check "says the repository has tags" has log "yet the repository has tags"
+check "names the tag that does not resolve" has log "::error::Release tag v0.13.0 does not resolve to a commit"
 check "no PR from 0.0.0" lacks gh "gh pr create"
 
 # Tags that HEAD cannot reach are not "no prior tag" either.
@@ -407,6 +407,59 @@ commit "feat: on a branch the tag is not on (#2)"
 run_step
 check "exit 1" rc_is 1
 check "no PR from 0.0.0" lacks gh "gh pr create"
+
+# Only vX.Y.Z tags are releases (review class R13). A prerelease tag nearer
+# than the last release is not the base: a feat after v0.13.0 is v0.14.0.
+new_case prerelease-nearer
+commit "fix: something (#92)"
+git tag -a v0.14.0-rc.1 -m rc
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+commit "feat(book): thing (#93)"
+run_step
+check "exit 0" rc_is 0
+check "base is the last release, not the prerelease" has log "Last tag: v0.13.0"
+check "promotes v0.14.0" has gh "--title chore: promote Unreleased to v0.14.0"
+
+# The stray tags some repositories carry ('v', 'vUnreleased') are not the base.
+new_case stray-tags
+commit "fix: something (#92)"
+git tag v
+git tag vUnreleased
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+commit "feat(book): thing (#93)"
+run_step
+check "exit 0" rc_is 0
+check "base is v0.13.0" has log "Last tag: v0.13.0"
+check "promotes v0.14.0" has gh "--title chore: promote Unreleased to v0.14.0"
+
+# A prerelease tag on a branch is no reason to refuse a first release.
+new_case prerelease-only
+git tag -d v0.13.0 >/dev/null
+git checkout -q -b rc-branch
+commit "feat: candidate (#1)"
+git tag -a v0.1.0-rc.1 -m rc
+git checkout -q main
+changelog "### Added
+- thing" ""
+commit "feat: first (#2)"
+run_step
+check "exit 0" rc_is 0
+check "first release from 0.0.0" has log "No prior tags. Scanning full history."
+check "promotes v0.1.0" has gh "--title chore: promote Unreleased to v0.1.0"
+
+# A readable older release cannot hide a newer one git cannot read (review
+# class R8): every release tag must resolve before any is the base.
+new_case newer-tag-unreadable
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+commit "feat(book): thing (#91)"
+echo 1234567890123456789012345678901234567890 > .git/refs/tags/v0.14.0
+run_step
+check "exit 1" rc_is 1
+check "names the tag that does not resolve" has log "::error::Release tag v0.14.0 does not resolve to a commit"
+check "no PR from the older tag" lacks gh "gh pr create"
 
 echo "release-detect-version: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

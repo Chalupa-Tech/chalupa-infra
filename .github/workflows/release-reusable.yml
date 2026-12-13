@@ -281,19 +281,35 @@ jobs:
           # prefixes on each commit since LAST_TAG.
           # ---------------------------------------------------------------
           echo "Tier 2: deriving version from conventional commits."
-          # No prior tag only when git lists the tags reachable from HEAD and
-          # there are none: any other failure (a workspace git refuses, a
-          # broken tag) would number the release from 0.0.0. So "no prior tag"
-          # means the repository has no tag at all: `git tag -l` lists a tag
-          # ref it cannot read, where `git describe` and `git tag --merged`
-          # skip it without a word, and it lists tags HEAD cannot reach.
-          # Its stderr is kept with its output: a warning is not "no tag".
-          if LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null); then
+          # The base is the nearest release tag: exactly vX.Y.Z. Other tags
+          # (a prerelease, or the stray 'v' and 'vUnreleased' some repositories
+          # carry) never number a release.
+          # Every release tag must resolve to a commit first: `git describe`
+          # and `git tag --merged` skip a tag ref git cannot read without a
+          # word, so a readable older tag could hide a newer one. `git tag -l`
+          # lists every tag ref, readable or not.
+          # No prior release only when the repository has no release tag at
+          # all: any other failure (a workspace git refuses, a tag HEAD cannot
+          # reach) would number the release from 0.0.0.
+          RELEASE_TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          if ! ALL_TAGS=$(git tag -l); then
+            echo "::error::git could not list the repository's tags."
+            exit 1
+          fi
+          RELEASE_TAGS=$(grep -E "$RELEASE_TAG_RE" <<< "$ALL_TAGS" || true)
+          for T in $RELEASE_TAGS; do
+            if ! git rev-parse -q --verify "refs/tags/$T^{commit}" >/dev/null; then
+              echo "::error::Release tag $T does not resolve to a commit, so the last release is not known."
+              exit 1
+            fi
+          done
+          if LAST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' 2>/dev/null) \
+             && [[ "$LAST_TAG" =~ $RELEASE_TAG_RE ]]; then
             :
-          elif ALL_TAGS=$(git tag -l 2>&1) && [[ -z "$ALL_TAGS" ]]; then
+          elif [[ -z "$RELEASE_TAGS" ]]; then
             LAST_TAG=""
           else
-            echo "::error::git describe found no tag, yet the repository has tags or they could not be listed: $(git describe --tags --abbrev=0 2>&1 >/dev/null)"
+            echo "::error::No release tag is reachable from HEAD, yet the repository has some ($(head -3 <<< "$RELEASE_TAGS" | tr '\n' ' ')), so the last release is not known."
             exit 1
           fi
           if [[ -z "$LAST_TAG" ]]; then
