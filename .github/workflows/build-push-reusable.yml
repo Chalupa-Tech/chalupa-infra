@@ -1,6 +1,16 @@
 ---
 name: Reusable Build & Push
 
+# Runner: every job runs on the label in the calling repository's Actions
+# variable RELEASE_RUNNER, or on ubuntu-latest when the variable is not set.
+# These jobs hold the Tailscale OAuth client, the Gitea registry password and
+# GH_PAT, so the label must name a runner we own, never a third party's.
+# The runner needs Docker with Buildx, git, gh, jq, yq and passwordless sudo;
+# nothing here installs them, and a missing one is found only after the tag
+# and the GitHub release exist.
+# An organization variable of the same name counts as set, and a label no
+# runner serves leaves the job queued; it does not fall back.
+
 on:
   workflow_call:
     inputs:
@@ -47,7 +57,7 @@ on:
 jobs:
   build-push:
     name: Build & Push Multi-Arch Image
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RELEASE_RUNNER || 'ubuntu-latest' }}
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     # Inputs reach shell only through env: GitHub expands ${{ }} in a run:

@@ -32,6 +32,14 @@ name: Reusable Python CI
 # out to a directory inside the workspace and moved out before anything
 # scans or tests it; a caller that tracks that directory is refused, so the
 # checkout cannot replace the caller's own files.
+#
+# Runner: every job runs on the label in the calling repository's Actions
+# variable CI_RUNNER, or on ubuntu-latest when the variable is not set.
+# The value is one label (a string, never a list), for example a hosted
+# x64 runner from another provider. An organization variable of the same
+# name counts as set, so to go back set the repository's variable to
+# ubuntu-latest or delete it at every level. A label no runner serves does
+# not fall back: the job waits in the queue.
 
 on:
   workflow_call:
@@ -73,7 +81,7 @@ jobs:
   # Kept in step with go-ci-reusable.yml's job of the same name.
   pr-title:
     name: Conventional PR Title
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     steps:
       - name: Validate PR title
@@ -101,7 +109,7 @@ jobs:
 
   tests:
     name: Tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # Full depth: a check_command may read main's history (the rig's
       # criteria check walks origin/main's first-parent line).
@@ -141,7 +149,7 @@ jobs:
     # Either input alone is a mistake the job reports, not a reason to skip:
     # a skipped job counts as passing a required check.
     if: inputs.timescaledb_image != '' || inputs.db_test_command != ''
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Validate inputs
         env:
@@ -221,7 +229,7 @@ jobs:
   # No input turns it off: a skipped job passes a required check.
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -310,7 +318,7 @@ jobs:
   # a deleted CHANGELOG.md fails here whether or not the release gate is on.
   check-changelog:
     name: Enforce Changelog
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v6

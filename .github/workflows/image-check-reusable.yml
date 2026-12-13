@@ -16,6 +16,14 @@ name: Reusable Image Check
 # /tmp a tmpfs, no network, the image's own user, entrypoint cleared.
 # test_command is split on whitespace and run without a shell (an image built
 # FROM scratch has none); a command that needs a shell names a script.
+#
+# Runner: every job runs on the label in the calling repository's Actions
+# variable CI_RUNNER, or on ubuntu-latest when the variable is not set.
+# The value is one label (a string, never a list), for example a hosted
+# x64 runner from another provider. An organization variable of the same
+# name counts as set, so to go back set the repository's variable to
+# ubuntu-latest or delete it at every level. A label no runner serves does
+# not fall back: the job waits in the queue.
 
 on:
   workflow_call:
@@ -64,7 +72,7 @@ permissions:
 jobs:
   image-check:
     name: Build Image (no push) and Test It
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     outputs:
       built: ${{ steps.build.outcome }}
@@ -82,6 +90,9 @@ jobs:
       # No build record artifact: it holds BuildKit's raw logs, readable by
       # anyone who can read the run, where a build step could echo GH_PAT.
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      # The tested image's tag: this run attempt's own, on a daemon that can
+      # outlive the job.
+      LOCAL_TAG: image-check-local:${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Validate inputs
         id: inputs
@@ -218,7 +229,7 @@ jobs:
           file: ${{ inputs.dockerfile }}
           platforms: ${{ steps.inputs.outputs.native }}
           load: true
-          tags: image-check:local
+          tags: ${{ env.LOCAL_TAG }}
           build-args: ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
@@ -281,4 +292,17 @@ jobs:
           set -euo pipefail
           read -ra CMD <<< "$TEST_COMMAND"
           docker run --rm --entrypoint "" --network none --read-only --tmpfs /tmp:rw,exec,size=512m \
-            image-check:local "${CMD[@]}"
+            "$LOCAL_TAG" "${CMD[@]}"
+
+      # On our own runner (label chalupa-fw) the Docker daemon outlives the
+      # job: take this job's image away even when the scan or the test failed,
+      # since a failed scan means the image holds the token. The tag is this
+      # run attempt's own, so no other job's image can be removed.
+      - name: Remove the loaded image
+        if: ${{ always() && inputs.test_command != '' }}
+        run: |
+          docker image inspect "$LOCAL_TAG" >/dev/null 2>&1 || exit 0
+          if ! docker image rm --force "$LOCAL_TAG"; then
+            echo "::error::Could not remove $LOCAL_TAG from the runner's Docker."
+            exit 1
+          fi

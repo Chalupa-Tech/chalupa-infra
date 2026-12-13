@@ -21,6 +21,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - go-paper-trader: every book's `risk:` block sets `duplicateWindow: 10s` and `priceCollarBps: 500` (v0.21.0's duplicate-order gate and price collar), and the configmap template renders both keys.
   Older versions ignore them, and `release-check-paper-trader-books.sh` passes on both the deployed and these books with v0.21.0.
 
+### Fixed (Gitea registry token URL after the loopback change)
+
+- `gitea_setup` role: the nginx proxy tells Gitea the request came over `https` on port 443, as it did through `tailscale serve`, instead of its own listener's `http` and port 80.
+  Gitea trusts the proxy's headers and built the registry's token URL from them: `Bearer realm="http://gitea.tailbecff0.ts.net/v2/token"`.
+  Once port 80 was published on loopback only (the change below), every `docker login` and image pull from another host failed on that URL with "connection refused": go-notify v0.13.2's build failed at the login step (2026-12-13), and a node pulling an image it does not hold fails the same way.
+  Applying it recreates the `gitea-nginx-proxy` container, so the registry is unavailable for a moment.
+
+### Security (platform phase-121, credentials on a reused runner)
+
+- `go-ci-reusable.yml` Build & Test fetches private modules with `GH_PAT` in one step (`go mod download`, the rewrite in that step's `GIT_CONFIG_*` variables, as Lint already did) instead of `git config --global`.
+  Build and Test, and so the repository's test binaries, no longer see the token, and on a runner whose home directory outlives the job, such as our own runner `chalupa-fw`, it no longer stays in `~/.gitconfig` for every later job on the host.
+  On GitHub's runners nothing else changes.
+- `image-check-reusable.yml` loads the tested image under a tag of its own run attempt (`image-check-local:<run id>-<attempt>`, was `image-check:local`) and removes it in a last step that runs whatever failed before it, failing the job if Docker refuses: when the secret scan fails, that image holds the token, and on a reused runner it stayed in Docker.
+
+### Security (Gitea host ports bound to loopback)
+
+- `gitea_setup` role: the Gitea container's HTTP (3000) and SSH (2222) ports and the nginx proxy's port 80 are published on `127.0.0.1` only.
+  They were published on every interface of a host with a public address, so Gitea's web site, API and container registry answered anyone on the internet over plain HTTP on ports 80 and 3000 (seen 2026-12-13: `/v2/` returned the registry's 401 challenge and `/api/v1/version` returned the version).
+  Nothing changes for clients: `tailscale serve` on 443 forwards to `localhost:80`, and the role's own API calls use `http://localhost:3000`.
+  Applying it recreates the `gitea` and `gitea-nginx-proxy` containers, so the registry is unavailable for a moment.
+
+### Changed (CI runner chosen by the calling repository)
+
+- `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml`: every job's `runs-on` is `${{ vars.CI_RUNNER || 'ubuntu-latest' }}`.
+  A repository with no `CI_RUNNER` Actions variable runs exactly as before; one that sets it moves those jobs to that runner label with no change to its own workflow files.
+  The value must be a single label for an x64 Linux runner with Docker and Buildx.
+  An organization variable of the same name also counts as set, and a label that no runner serves leaves the job queued; it does not fall back.
+  `release-reusable.yml` and `build-push-reusable.yml` take `${{ vars.RELEASE_RUNNER || 'ubuntu-latest' }}` the same way. Those jobs hold the Tailscale OAuth client, the Gitea registry password and `GH_PAT`, so `RELEASE_RUNNER` is only ever set to a runner we own, never a third party's; that runner needs Docker with Buildx, git, gh, jq, yq and passwordless sudo.
+  Go CI and the image check pass `GH_PAT` when the caller gives it, so a repository that passes it should not set `CI_RUNNER` until that secret is replaced by one that can only read go-platform.
+  Why: the organisation's included Actions minutes ran out on 2026-12-12 and private repositories' jobs stopped starting; this lets each private repository move its CI to another hosted runner while public repositories stay on GitHub's.
+- `go-ci-reusable.yml` does not save `setup-go`'s or `golangci-lint`'s cache when `CI_RUNNER` is `chalupa-fw`, our own runner: its caches stay on its disk, and saving them to GitHub from there held a job for 17 minutes (2026-12-13).
+
 ### Added (platform phase-114e, reusable Python CI)
 
 - `python-ci-reusable.yml`: the Python repositories' CI, as `go-ci-reusable.yml` is the Go ones'. Jobs `Conventional PR Title`, `Tests` (`test_command`, then the caller's `check_command`, which runs even after a test failure), `Database Tests` (a TimescaleDB `timescaledb_image` and `db_test_command`, given `TIMESCALEDB_URL` and main's migrations as `TIMESCALEDB_MIGRATIONS`; skipped when no image is given), `Lint` and `Enforce Changelog` (with the same `changelog_release_gate`).
