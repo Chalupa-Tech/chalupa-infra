@@ -77,6 +77,12 @@ class Repo:
                     p.rmdir()
                 sh("git", "update-index", "--add", "--cacheinfo", f"160000,{data[1]},{path}", cwd=self.work)
                 continue
+            elif isinstance(data, tuple) and data[0] == "exec":
+                p.write_text(data[1])
+                p.chmod(0o755)
+                sh("git", "add", path, cwd=self.work)
+                sh("git", "update-index", "--chmod=+x", path, cwd=self.work)
+                continue
             elif isinstance(data, bytes):
                 p.write_bytes(data)
             else:
@@ -282,6 +288,10 @@ class Classes(Case):
                    base_files={"main.go": "package main\n", "CHANGELOG.md": "## [Unreleased]"})
         self.assertEqual(self.klass(), "code")
 
+    def test_changelog_made_executable_is_code(self):
+        self.build({"CHANGELOG.md": ("exec", VERSION["CHANGELOG.md"])})
+        self.assertEqual(self.klass(), "code")
+
     def test_changelog_not_utf8(self):
         self.build({"CHANGELOG.md": CHANGELOG.encode() + b"\n## [0.2.0] \xff\n"})
         self.assertEqual(self.klass(), "code")
@@ -423,6 +433,14 @@ class Decisions(Case):
         with self.assertRaises(cs.Unknown):
             self.decide(gh)
 
+    def test_check_runs_without_a_total_are_unknown(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        gh.total[self.head] = None
+        with self.assertRaises(cs.Unknown):
+            self.decide(gh)
+
     def test_check_runs_short_of_their_total_are_unknown(self):
         self.build(CODE)
         gh = FakeGitHub()
@@ -547,6 +565,11 @@ class Decisions(Case):
         elif head_note == "two records":
             cid = gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
             gh.notes[cid].append(dict(gh.notes[cid][-1]))
+        elif head_note == "pending":
+            gh.add(self.head, "ci / Build & Test", None, status="in_progress")
+        elif head_note == "skipped":
+            gh.add(self.head, "ci / Build & Test", "skipped")
+            gh.add(self.head, "ci / Build & Test", "skipped")
         else:
             gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG))
         return self.decide(gh)[0]["build"]
@@ -556,6 +579,13 @@ class Decisions(Case):
 
     def test_a_release_head_with_two_records_does_not_use_the_base(self):
         self.assertEqual(self.release_head_runs("two records"), "run")
+
+    def test_a_release_head_with_an_unfinished_run_does_not_use_the_base(self):
+        self.assertEqual(self.release_head_runs("pending"), "run")
+
+    def test_a_release_head_with_only_skipped_runs_uses_the_base(self):
+        # A skipped check run executed nothing: the head is still untested.
+        self.assertEqual(self.release_head_runs("skipped"), "skip")
 
     def test_a_release_head_that_failed_does_not_use_the_base(self):
         self.assertEqual(self.release_head_runs("failure"), "run")
