@@ -54,6 +54,7 @@ jobs:
       imagecheck: ${{ steps.filter.outputs.imagecheck }}
       pythonci: ${{ steps.filter.outputs.pythonci }}
       changescope: ${{ steps.filter.outputs.changescope }}
+      goci: ${{ steps.filter.outputs.goci }}
       deploydetect: ${{ steps.filter.outputs.deploydetect }}
       tailscale: ${{ steps.filter.outputs.tailscale }}
     steps:
@@ -74,6 +75,8 @@ jobs:
               - '.github/workflows/build-push-reusable.yml'
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
+              - 'scripts/ci-tests/gitea-hosts-test.sh'
+              - '.github/workflows/image-tag-existence-gate.yml'
               - 'scripts/ci-tests/workflow-job.py'
               - '.github/workflows/validate-infra.yml'
             imagecheck:
@@ -94,6 +97,10 @@ jobs:
               - 'scripts/ci-tests/change_scope_test.py'
               - 'scripts/ci-tests/workflow-job.py'
               - 'lint/**'
+              - '.github/workflows/validate-infra.yml'
+            goci:
+              - '.github/workflows/go-ci-reusable.yml'
+              - 'scripts/ci-tests/go-ci-prefetch-test.sh'
               - '.github/workflows/validate-infra.yml'
             pythonci:
               - '.github/workflows/python-ci-reusable.yml'
@@ -166,6 +173,9 @@ jobs:
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh
 
+      - name: Test the Gitea hosts line of the release and build-push workflows
+        run: scripts/ci-tests/gitea-hosts-test.sh
+
   deploy-infra-detect-test:
     name: Deploy Trigger Test
     needs: changes
@@ -209,6 +219,25 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/image-check-inputs-test.sh
+
+  go-ci-prefetch-test:
+    name: Go CI Prefetch Test
+    needs: changes
+    if: needs.changes.outputs.goci == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25'
+          cache: false
+
+      - name: Test the private module download of go-ci-reusable.yml
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/go-ci-prefetch-test.sh
 
   # The reusable image check, called on a fixture: the build argument
   # reaches the build, and the test command runs read-only with no network.
