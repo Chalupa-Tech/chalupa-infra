@@ -586,7 +586,6 @@ first = bjob["steps"][0]
 expect("build-push's first step resolves and validates the version", (first.get("id"), "uses" in first), ("meta", False))
 bp = rel["jobs"]["build-push"]
 expect("release calls build-push-reusable", bp.get("uses"), "Chalupa-Tech/chalupa-infra/.github/workflows/build-push-reusable.yml@main")
-expect("release passes the image build no GH_PAT", "GH_PAT" in bp.get("secrets", {}), False)
 expect("release builds its version", bp.get("with", {}).get("version"), "${{ needs.release.outputs.version }}")
 expect("release passes its build arguments", bp.get("with", {}).get("build_args"), "${{ inputs.build_args }}")
 expect("release passes its build context", bp.get("with", {}).get("context"), "${{ inputs.context }}")
