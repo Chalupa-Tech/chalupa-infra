@@ -43,13 +43,13 @@ name: Reusable Python CI
 #
 # Change scope (platform phase-126), as in go-ci-reusable.yml: the Tests
 # job's test command and the Lint job are skipped when the same job already
-# passed on the exact tree they would test, under the same workflow and shared
-# rules (the pull request's own tree, or the base's for a change no build or
-# test reads). Always run: Conventional PR Title, Enforce Changelog, the Tests
-# job's check_command (it reads main's history and the changed files) and
-# Database Tests (it reads chalupa-infra main's migrations, not only this
-# tree). The caller grants `checks: read` (with `contents: read`); without it
-# everything runs.
+# passed on the exact tree they would test, with the same configuration (the
+# pull request's own tree, or the base's for a release PR's version headings).
+# Always run: Conventional PR Title, Enforce Changelog, the Tests job's
+# check_command (it reads main's history and the changed files), so it must
+# not rely on anything test_command leaves behind, and Database Tests (it
+# reads chalupa-infra main's migrations, not only this tree). The caller
+# grants `checks: read` (with `contents: read`); without it everything runs.
 
 on:
   workflow_call:
@@ -64,7 +64,7 @@ on:
         required: true
         type: string
       check_command:
-        description: 'Run in the Tests job after the tests, even when they fail: the repository''s own checks (the rig''s criteria check and canary scan). The checkout has full history.'
+        description: 'Run in the Tests job after the tests, even when they fail or are skipped (Change Scope): the repository''s own checks (the rig''s criteria check and canary scan). It must not rely on anything test_command leaves behind, such as a virtual environment. The checkout has full history.'
         required: false
         type: string
         default: ''
@@ -127,15 +127,16 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     outputs:
-      rules: ${{ steps.scope.outputs.rules }}
+      config: ${{ steps.scope.outputs.config }}
       tests: ${{ steps.scope.outputs.tests }}
       lint: ${{ steps.scope.outputs.lint }}
     steps:
-      # The test merge commit and its base. Credentials stay: the script lists
+      # The test merge commit, its base and the pull request's commits (the
+      # script counts them). Credentials stay: the script lists
       # refs/pull/<n>/head with them; it runs no code of the repository.
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: The scope checkout directory is not the caller's
         run: |
@@ -161,6 +162,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The call's configuration, part of what a pass is recorded under.
+          SCOPE_INPUTS: ${{ toJSON(inputs) }}
+          SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+          SCOPE_HAS_TOKEN: 'false'
         run: |
           mv .ci-scope "$RUNNER_TEMP/ci-scope"
           python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
@@ -192,13 +197,13 @@ jobs:
 
       # Read by Change Scope on later runs: this job, this tree, these rules.
       - name: Record the tree under test
-        if: needs.scope.outputs.tests != 'skip'
+        if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip'
         env:
-          RULES: ${{ needs.scope.outputs.rules }}
-        run: echo "::notice title=ci-tested-tree::tests tree=$(git rev-parse 'HEAD^{tree}') rules=${RULES:-none}"
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::tests tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Tests
-        if: needs.scope.outputs.tests != 'skip'
+        if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip'
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
         run: |
@@ -309,7 +314,7 @@ jobs:
   lint:
     name: Lint
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.lint != 'skip' }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -320,8 +325,8 @@ jobs:
 
       - name: Record the tree under test
         env:
-          RULES: ${{ needs.scope.outputs.rules }}
-        run: echo "::notice title=ci-tested-tree::lint tree=$(git rev-parse 'HEAD^{tree}') rules=${RULES:-none}"
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::lint tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       # The tools' own interpreter, whatever version the caller runs: Semgrep
       # needs 3.10 or later. The caller's version is ruff's target below.

@@ -26,10 +26,12 @@ name: Reusable Image Check
 # not fall back: the job waits in the queue.
 #
 # Change scope (platform phase-126), as in go-ci-reusable.yml: the image check
-# is skipped when it already passed on the exact tree it would build, under
-# this workflow's same text (the pull request's own tree, or the base's for a
-# change no build or test reads: a version heading, root or docs/ Markdown).
-# The release builds the image again from main either way. The caller grants
+# is skipped when it already passed on the exact tree it would build, with
+# the same configuration (this file, the inputs, the runner label, whether
+# GH_PAT was given): the pull request's own tree, or the base's for a release
+# PR's version headings. A build_args value that holds the commit changes the
+# configuration on every new test merge commit. The release builds the image
+# again from main either way. The caller grants
 # `checks: read` (with `contents: read`); without it the check always runs.
 # When skipped, the outputs `built` and `tested` are empty.
 
@@ -85,14 +87,15 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     outputs:
-      rules: ${{ steps.scope.outputs.rules }}
+      config: ${{ steps.scope.outputs.config }}
       image: ${{ steps.scope.outputs.image }}
     steps:
-      # The test merge commit and its base. Credentials stay: the script lists
+      # The test merge commit, its base and the pull request's commits (the
+      # script counts them). Credentials stay: the script lists
       # refs/pull/<n>/head with them; it runs no code of the repository.
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: The scope checkout directory is not the caller's
         run: |
@@ -117,6 +120,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The call's configuration, part of what a pass is recorded under.
+          # build_args often carries the commit (RIG_COMMIT=github.sha), so a
+          # pass then counts only for the same test merge commit.
+          SCOPE_INPUTS: ${{ toJSON(inputs) }}
+          SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+          SCOPE_HAS_TOKEN: ${{ secrets.GH_PAT != '' }}
         run: |
           mv .ci-scope "$RUNNER_TEMP/ci-scope"
           python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
@@ -127,8 +136,9 @@ jobs:
   image-check:
     name: Build Image (no push) and Test It
     needs: scope
-    # !cancelled(): runs when Change Scope failed or was skipped too.
-    if: ${{ !cancelled() && needs.scope.outputs.image != 'skip' }}
+    # Skipped only on a `skip` from a Change Scope that succeeded: a failed or
+    # skipped Change Scope (!cancelled() lets this job run after it) runs it.
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.image != 'skip') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions:
@@ -231,8 +241,8 @@ jobs:
       # Read by Change Scope on later runs: this job, this tree, these rules.
       - name: Record the tree under test
         env:
-          RULES: ${{ needs.scope.outputs.rules }}
-        run: echo "::notice title=ci-tested-tree::image tree=$(git rev-parse 'HEAD^{tree}') rules=${RULES:-none}"
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::image tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       # The paths checked above as text, checked again on disk: the context
       # and the Dockerfile exist and resolve inside the checkout (a symlink

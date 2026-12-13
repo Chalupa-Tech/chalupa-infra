@@ -44,7 +44,7 @@ run_job() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
  "github": {"event_name": "pull_request"},
- "needs": {"scope": {"outputs": {"tests": "", "lint": "", "rules": ""}}},
+ "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": ""}}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
 EOF
@@ -333,7 +333,7 @@ check "the Lint job's only if: is Change Scope's and the workflow has no lint in
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 cond = wf["jobs"]["lint"].get("if")
-sys.exit(0 if cond == "${{ !cancelled() && needs.scope.outputs.lint != 'skip' }}"
+sys.exit(0 if cond == "${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip') }}"
          and "lint" not in wf[True]["workflow_call"]["inputs"] else 1)
 PY
 

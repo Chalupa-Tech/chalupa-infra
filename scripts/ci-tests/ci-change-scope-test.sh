@@ -3,15 +3,16 @@
 # each kind of diff runs, in three parts.
 #
 # 1. change_scope_test.py: scripts/ci/change_scope.py's classes (a version
-#    heading, prose no build or test reads, anything else) and its decision
-#    (a heavy job is skipped only when its latest run on the same tree and
-#    rules passed, and none is unfinished), on real git repositories and a
-#    fake GitHub.
+#    heading, anything else) and its decision (a heavy job is skipped only
+#    when its latest created and latest completed runs passed on the same tree
+#    and configuration, and none is unfinished), on real git repositories and
+#    a fake GitHub behind the script's own paging.
 # 2. The wiring of go-ci-reusable.yml, python-ci-reusable.yml and
 #    image-check-reusable.yml, read as YAML: each job Change Scope can skip
 #    depends on it with !cancelled() (a failed or skipped Change Scope runs
 #    it), records the tree it tests under the key the script is given, and is
-#    skipped only on `skip`; the jobs that read more than the change never
+#    skipped only on `skip` from a Change Scope that succeeded; Change Scope
+#    is given the call's configuration and the full history; the jobs that read more than the change never
 #    read Change Scope; Change Scope inherits the caller's permissions and
 #    every other job reads contents only.
 # 3. Each workflow's Change Scope and the Python Tests job, run through
@@ -83,6 +84,18 @@ for wf, (keys, always) in WORKFLOWS.items():
         err(wf, "the rules do not include the workflow's own file")
     if "lint" in keys and "lint" not in rules_paths:
         err(wf, "the rules do not include lint/, which the Lint job reads")
+    denv = decide.get("env", {})
+    want_env = {"SCOPE_INPUTS": "${{ toJSON(inputs) }}",
+                "SCOPE_RUNNER": "${{ vars.CI_RUNNER || 'ubuntu-latest' }}",
+                "SCOPE_HAS_TOKEN": "${{ secrets.GH_PAT != '' }}" if "GH_PAT" in str(doc[True]["workflow_call"].get("secrets", {})) else "false"}
+    for k, v in want_env.items():
+        if str(denv.get(k)) != v:
+            err(wf, f"Change Scope's {k} is {denv.get(k)!r}, want {v!r}")
+    for jid, job in jobs.items():
+        if job.get("runs-on") != "${{ vars.CI_RUNNER || 'ubuntu-latest' }}":
+            err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records")
+    if scope["steps"][0].get("with", {}).get("fetch-depth") != 0:
+        err(wf, "Change Scope's checkout is not the full history (it counts the pull request's commits)")
     sparse = scope["steps"][2].get("with", {}).get("sparse-checkout", "").split()
     for p in rules_paths + ["scripts/ci"]:
         if not any(p == s or p.startswith(s + "/") for s in sparse):
@@ -90,7 +103,7 @@ for wf, (keys, always) in WORKFLOWS.items():
     if set(given) != set(keys):
         err(wf, f"Change Scope decides {sorted(given)}, the wiring expects {sorted(keys)}")
     outputs = scope.get("outputs", {})
-    for key in list(keys) + ["rules"]:
+    for key in list(keys) + ["config"]:
         if outputs.get(key) != f"${{{{ steps.scope.outputs.{key} }}}}":
             err(wf, f"Change Scope does not output {key}")
     for key, jid in keys.items():
@@ -102,28 +115,34 @@ for wf, (keys, always) in WORKFLOWS.items():
         cond = str(job.get("if", ""))
         if "!cancelled()" not in cond:
             err(wf, f"{jid}: without !cancelled() a failed or skipped Change Scope would skip it")
-        gate = f"needs.scope.outputs.{key} != 'skip'"
-        step_gated = [s for s in job["steps"] if gate in str(s.get("if", ""))]
+        gate = f"(needs.scope.result != 'success' || needs.scope.outputs.{key} != 'skip')"
+        step_gate = gate[1:-1]
+        step_gated = [s for s in job["steps"] if str(s.get("if", "")) == step_gate]
         if gate not in cond and not step_gated:
             err(wf, f"{jid} is not skipped on {key} == skip")
         for s in job["steps"]:
-            if re.search(r"needs\.scope\.outputs\.\w+ (==|!=) 'run'", str(s.get("if", "")) + cond):
+            text = str(s.get("if", "")) + cond
+            if re.search(r"needs\.scope\.outputs\.\w+ (==|!=) 'run'", text):
                 err(wf, f"{jid}: a test on 'run' would skip when Change Scope gave no answer")
+            if "needs.scope.outputs" in str(s.get("if", "")) and str(s.get("if", "")) != step_gate:
+                err(wf, f"{jid} / {s.get('name')}: reads Change Scope other than through the gate")
+        if "needs.scope.outputs" in cond and gate not in cond:
+            err(wf, f"{jid}: reads Change Scope other than through the gate")
         records = [s for s in job["steps"] if "ci-tested-tree::" in str(s.get("run", ""))]
         if len(records) != 1:
             err(wf, f"{jid} has {len(records)} record steps, not 1"); continue
         rec = records[0]
-        if f"ci-tested-tree::{key} tree=$(git rev-parse 'HEAD^{{tree}}') rules=${{RULES:-none}}" not in rec["run"]:
+        if f"ci-tested-tree::{key} tree=$(git rev-parse 'HEAD^{{tree}}') config=${{CONFIG:-none}}" not in rec["run"]:
             err(wf, f"{jid} records under another key or format: {rec['run']}")
-        if rec.get("env", {}).get("RULES") != "${{ needs.scope.outputs.rules }}":
-            err(wf, f"{jid}'s record does not carry Change Scope's rules")
+        if rec.get("env", {}).get("CONFIG") != "${{ needs.scope.outputs.config }}":
+            err(wf, f"{jid}'s record does not carry Change Scope's config")
         steps = job["steps"]
         i = steps.index(rec)
         if not any("actions/checkout" in str(s.get("uses", "")) for s in steps[:i]):
             err(wf, f"{jid} records before its checkout")
         if step_gated:
             # The record is made only when the gated work runs.
-            if gate not in str(rec.get("if", "")):
+            if str(rec.get("if", "")) != step_gate:
                 err(wf, f"{jid} records the tree when its tests are skipped")
             if steps.index(step_gated[-1]) < i:
                 err(wf, f"{jid} records after the work it vouches for")
@@ -165,7 +184,7 @@ run_scope() {
   cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
   cat > "$WORK/ctx.json" <<EOF
 {"inputs": {"run_build": true}, "github": {"event_name": "pull_request", "token": "x", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}}}},
- "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
+ "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": ""}, "secrets": {"GH_PAT": ""}}
 EOF
   set +e
   (cd "$REPO" && RUNNER_TEMP="$WORK/runner" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 \
@@ -181,19 +200,22 @@ for case in "go-ci-reusable.yml build lint" "python-ci-reusable.yml tests lint" 
   run_scope "$wf"
   want=$(for k in $keys; do printf '%s=run ' "$k"; done)
   got=$(python3 -c 'import json,sys; o=json.load(open(sys.argv[1]))["scope"]["outputs"]; print(" ".join(f"{k}={o.get(k)}" for k in sys.argv[2:]), end=" ")' "$WORK/outputs.json" $keys 2>/dev/null || true)
-  if [ "$RC" = 0 ] && [ "$got" = "$want" ] && grep -q "Running every job" "$WORK/log"; then
+  # The configuration was computed (toJSON(inputs) reached the script) and the
+  # API was what it could not read.
+  if [ "$RC" = 0 ] && [ "$got" = "$want" ] && grep -q "Running every job: GET commits/" "$WORK/log" \
+     && grep -qE "^config=[0-9a-f]{64}$" "$WORK/log"; then
     ok "$wf: Change Scope that cannot read GitHub runs every job"
   else
     bad "$wf: Change Scope gave '$got' (rc $RC), want '$want'"; cat "$WORK/log"
   fi
 done
 
-# tests_job <decision>: the Python Tests job with Change Scope's answer for
-# tests; sets LOG and RC.
+# tests_job <decision> <result>: the Python Tests job with Change Scope's
+# answer for tests and its own result; sets LOG and RC.
 tests_job() {
   cat > "$WORK/ctx.json" <<EOF
 {"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN"},
- "needs": {"scope": {"outputs": {"tests": $(json "$1"), "rules": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
+ "needs": {"scope": {"result": $(json "$2"), "outputs": {"tests": $(json "$1"), "config": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
  "github": {"event_name": "pull_request"}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
 EOF
   set +e
@@ -202,19 +224,22 @@ EOF
   set -e
 }
 
-tests_job skip
+tests_job skip success
 if [ "$RC" = 0 ] && ! grep -q TESTS-RAN <<< "$LOG" && grep -q CHECKS-RAN <<< "$LOG" && ! grep -q ci-tested-tree <<< "$LOG"; then
   ok "python Tests on skip: check_command runs, the tests do not, nothing is recorded"
 else
   bad "python Tests on skip"; echo "$LOG"
 fi
-for decision in run ""; do
-  tests_job "$decision"
+# A failed Change Scope's outputs are not trusted, even a `skip` it wrote.
+for answer in "run success" " success" "skip failure" "skip skipped" " failure"; do
+  read -r decision result <<< "$answer" || true
+  [ -z "$result" ] && { result="$decision"; decision=""; }
+  tests_job "$decision" "$result"
   if [ "$RC" = 0 ] && grep -q TESTS-RAN <<< "$LOG" && grep -q CHECKS-RAN <<< "$LOG" \
-     && grep -qE "::notice title=ci-tested-tree::tests tree=[0-9a-f]{40} rules=a{64}" <<< "$LOG"; then
-    ok "python Tests on '${decision}': tests and check_command run, the tree is recorded"
+     && grep -qE "::notice title=ci-tested-tree::tests tree=[0-9a-f]{40} config=a{64}" <<< "$LOG"; then
+    ok "python Tests on '${decision}' from a Change Scope that ended ${result}: tests and check_command run, the tree is recorded"
   else
-    bad "python Tests on '${decision}'"; echo "$LOG"
+    bad "python Tests on '${decision}' from a Change Scope that ended ${result}"; echo "$LOG"
   fi
 done
 

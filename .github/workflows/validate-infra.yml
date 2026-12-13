@@ -217,6 +217,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.imagecheck == 'true'
     uses: ./.github/workflows/image-check-reusable.yml
+    # No checks: read: its Change Scope cannot read earlier runs, so the check
+    # always runs here and image-check-ran below can require both outcomes.
+    permissions:
+      contents: read
     with:
       context: scripts/ci-tests/image-check
       platforms: linux/amd64,linux/arm64
@@ -229,8 +233,6 @@ jobs:
       GH_PAT: image-check-dummy-secret
 
   # The call above can pass with steps skipped; this needs both to have run.
-  # Its Change Scope never skips the check here: this workflow grants no
-  # `checks: read`, so it cannot read earlier runs and runs everything.
   image-check-ran:
     name: Image Check Workflow Ran
     needs: [changes, image-check-test]

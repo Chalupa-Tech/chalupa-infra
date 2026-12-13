@@ -30,13 +30,14 @@ name: Reusable Go CI
 # not fall back: the job waits in the queue.
 #
 # Change scope (platform phase-126): Build & Test and Lint are skipped when a
-# run of the same job already passed on the exact tree they would test, under
-# the same workflow and shared rules: the pull request's own tree (a title or
-# description edit), or, for a change no build or test reads (a CHANGELOG.md
-# version heading, Markdown at the root or under docs/), the base's tree. The
-# Change Scope job decides with scripts/ci/change_scope.py; each heavy job runs
-# unless it answers `skip`, so a failed or skipped Change Scope runs everything.
-# It reads check runs, so the caller grants `checks: read` (with
+# run of the same job already passed on the exact tree they would test, with
+# the same configuration (this file, lint/, the inputs, the runner label,
+# whether GH_PAT was given): the pull request's own tree (a title or
+# description edit), or, for a one-commit pull request whose only change is
+# CHANGELOG.md version headings (a release PR), the base's tree. The Change
+# Scope job decides with scripts/ci/change_scope.py (its docstring has the
+# rule); each heavy job runs unless a Change Scope that succeeded answers
+# `skip`. It reads check runs, so the caller grants `checks: read` (with
 # `contents: read`); without it everything runs. A skipped job reports
 # "skipped", which a required check accepts.
 
@@ -135,15 +136,16 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request' && inputs.run_build
     outputs:
-      rules: ${{ steps.scope.outputs.rules }}
+      config: ${{ steps.scope.outputs.config }}
       build: ${{ steps.scope.outputs.build }}
       lint: ${{ steps.scope.outputs.lint }}
     steps:
-      # The test merge commit and its base. Credentials stay: the script lists
+      # The test merge commit, its base and the pull request's commits (the
+      # script counts them). Credentials stay: the script lists
       # refs/pull/<n>/head with them; it runs no code of the repository.
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: The scope checkout directory is not the caller's
         run: |
@@ -169,6 +171,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The call's configuration, part of what a pass is recorded under.
+          SCOPE_INPUTS: ${{ toJSON(inputs) }}
+          SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+          SCOPE_HAS_TOKEN: ${{ secrets.GH_PAT != '' }}
         run: |
           mv .ci-scope "$RUNNER_TEMP/ci-scope"
           python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
@@ -179,8 +185,9 @@ jobs:
   build-and-test:
     name: Build & Test
     needs: scope
-    # !cancelled(): runs when Change Scope failed or was skipped too.
-    if: ${{ !cancelled() && inputs.run_build && needs.scope.outputs.build != 'skip' }}
+    # Skipped only on a `skip` from a Change Scope that succeeded: a failed or
+    # skipped Change Scope (!cancelled() lets this job run after it) runs it.
+    if: ${{ !cancelled() && inputs.run_build && (needs.scope.result != 'success' || needs.scope.outputs.build != 'skip') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
@@ -188,8 +195,8 @@ jobs:
       # Read by Change Scope on later runs: this job, this tree, these rules.
       - name: Record the tree under test
         env:
-          RULES: ${{ needs.scope.outputs.rules }}
-        run: echo "::notice title=ci-tested-tree::build tree=$(git rev-parse 'HEAD^{tree}') rules=${RULES:-none}"
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::build tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -272,7 +279,7 @@ jobs:
   lint:
     name: Lint
     needs: scope
-    if: ${{ !cancelled() && inputs.run_build && inputs.lint && needs.scope.outputs.lint != 'skip' }}
+    if: ${{ !cancelled() && inputs.run_build && inputs.lint && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # The third-party lint action runs here: it gets no write access.
     permissions:
@@ -284,8 +291,8 @@ jobs:
 
       - name: Record the tree under test
         env:
-          RULES: ${{ needs.scope.outputs.rules }}
-        run: echo "::notice title=ci-tested-tree::lint tree=$(git rev-parse 'HEAD^{tree}') rules=${RULES:-none}"
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::lint tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Set up Go
         uses: actions/setup-go@v6
