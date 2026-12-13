@@ -1,7 +1,7 @@
 # One-time load of SEC filing history for the universe (news-signals phase 1j,
 # chalupa-brain workstreams/news-signals/briefs/2026-12-edgar-filings-collector.md).
 # Not part of the chart (Helm renders templates/ only, so ArgoCD never applies it):
-# apply it by hand once go-event-feed v0.8.0 is deployed, and delete it after.
+# apply it by hand once go-event-feed v0.8.1 is deployed (v0.8.0 skipped a company whose older file held a filing dated the day after its announced span), and delete it after.
 #
 #   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-event-feed/jobs/filings-history.yaml
 #   kubectl -n schwab-ddowell logs -f job/go-event-feed-filings-history
@@ -55,7 +55,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: filings-history
-          image: gitea.tailbecff0.ts.net/chalupa-tech/go-event-feed:v0.8.0
+          image: gitea.tailbecff0.ts.net/chalupa-tech/go-event-feed:v0.8.1
           command: ["./filings-history"]
           # 2 SEC requests a second (at most 4 allowed) beside the feed's 5: under SEC's 10.
           args: ["-sec-per-sec", "2"]
