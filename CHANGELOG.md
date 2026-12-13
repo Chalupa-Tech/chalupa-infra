@@ -9,14 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (platform phase-121, review of #623)
 
-- `go-ci-reusable.yml`: Build and Test's and Lint's "Download private modules" steps run `go list -deps -test ./...` in place of `go mod download`, so they load what the later steps load, the way those load it: a vendored module needs no network there, and a dependency only a test imports is fetched while the token is present.
+- `go-ci-reusable.yml`: the "Download private modules" steps load packages with `go list` in place of `go mod download`, so they load what the later steps load, the way those load it: a vendored module needs no network there, and a dependency only a test imports is fetched while the token is present.
+  Build and Test's step loads Build's packages and Test's, with the race build tag when Test runs with `-race`; Lint's loads test files with no tags, as golangci-lint does.
 - `image-check-reusable.yml`: the tested image's tag has a random part, so two jobs of one run attempt (matrix legs, or two calls of the workflow) never share it.
-  Removing it is done only when Docker says the tag does not exist; a daemon that does not answer, or an image that stays, is retried and then fails the job.
+  Removing it is done only when Docker says that tag does not exist (`No such image: <tag>`); a daemon that does not answer, or an image that stays, is retried and then fails the job.
   The exported archive of every platform's image, which holds the token when the scan fails, is removed at the end of the job.
-- `release-reusable.yml`: only git's own "no tag" answer from `git describe` means no prior tag; any other failure stops the version step, where it numbered the release from 0.0.0.
-- `release-reusable.yml` and `build-push-reusable.yml`: "Add Gitea to /etc/hosts" fails, naming the lookup's answer, when neither lookup finds Gitea's address, where it wrote `null gitea.tailbecff0.ts.net`; `scripts/ci-tests/gitea-hosts-test.sh` tests it and that the two blocks stay the same.
-- `scripts/ci-tests/go-ci-prefetch-test.sh` (a new `Go CI Prefetch Test` job) runs both download steps offline on a vendored module, one with a dependency it cannot fetch, and one whose only use of a dependency is in a test.
-  `image-check-inputs-test.sh` checks that two jobs get different tags and runs the removal against a Docker that has removed the image, never had it, does not answer, or keeps it.
+- `release-reusable.yml`: no prior tag only when `git describe` finds none and `git tag --merged HEAD` lists none; any other failure stops the version step, where it numbered the release from 0.0.0.
+- `release-reusable.yml` and `build-push-reusable.yml`: "Add Gitea to /etc/hosts" fails, naming the lookup's answer, when neither lookup finds Gitea's address, where it wrote `null gitea.tailbecff0.ts.net`, and its fallback takes the peer whose MagicDNS name is `gitea.tailbecff0.ts.net`, not any peer whose OS hostname is `gitea`; `scripts/ci-tests/gitea-hosts-test.sh` tests it and that the two blocks stay the same.
+- `scripts/ci-tests/go-ci-prefetch-test.sh` (a new `Go CI Prefetch Test` job) runs both download steps offline on a vendored module, one with a dependency it cannot fetch, one whose only use of a dependency is in a test, and tests built only with or only without `race`.
+  `image-check-inputs-test.sh` checks that two jobs get different tags, runs the removal against a Docker that removes exactly the requested tag, never had it, does not answer, fails before reaching a daemon, or keeps it, and checks that the archive is removed after a scan that fails on it.
 
 ### Changed (paper-trading-realism phase-20, the reconciler pages)
 

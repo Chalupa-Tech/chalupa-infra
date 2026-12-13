@@ -322,7 +322,7 @@ jobs:
             docker image rm --force "$LOCAL_TAG" >/dev/null 2>&1 || true
             if ERR=$(docker image inspect "$LOCAL_TAG" 2>&1 >/dev/null); then
               WHY="the image is still there"
-            elif grep -qi 'no such' <<< "$ERR"; then
+            elif grep -qF "No such image: $LOCAL_TAG" <<< "$ERR"; then
               exit 0
             else
               WHY="Docker answered: $ERR"

@@ -143,15 +143,22 @@ jobs:
       - name: Download private modules
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
+          RACE: ${{ inputs.race }}
         if: env.GH_PAT != ''
         run: |
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
           export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
-          # Load what Build, Test and lint load, the way they load it: test
-          # imports included, and from vendor/ when the module vendors.
+          # Load what Build and Test load, the way they load them: from
+          # vendor/ when the module vendors, Build's packages, and Test's
+          # with test imports and, as Test runs, the race build tag.
           # `go mod download` ignored vendor/ and fetched every module.
-          go list -deps -test ./... > /dev/null
+          go list -deps ./... > /dev/null
+          if [ "$RACE" = true ]; then
+            go list -deps -test -race ./... > /dev/null
+          else
+            go list -deps -test ./... > /dev/null
+          fi
 
       - name: Start TimescaleDB
         if: inputs.timescaledb_image != ''
@@ -245,9 +252,9 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
           export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
-          # Load what Build, Test and lint load, the way they load it: test
-          # imports included, and from vendor/ when the module vendors.
-          # `go mod download` ignored vendor/ and fetched every module.
+          # Load what lint loads, the way it loads it: from vendor/ when the
+          # module vendors, test files included, no build tags (golangci-lint's
+          # defaults; no caller sets others). `go mod download` ignored vendor/.
           go list -deps -test ./... > /dev/null
 
       - name: golangci-lint

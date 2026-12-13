@@ -7,7 +7,10 @@
 #   reads vendor/, as Build does. (`go mod download` ignored vendor/ and failed.)
 # - Without vendor/ the step does resolve: a dependency it cannot fetch fails it.
 # - A dependency only a test imports is resolved too.
-# - The two steps load the graph with the same commands.
+# - Build and Test's step loads Test's graph with the race build tag when
+#   Test runs with -race (the input's default), and without it when not:
+#   a race-only test import is resolved, a !race one is not needed.
+# - Lint's step loads the graph with no build tags, as golangci-lint does.
 #
 # Each step's run: block is taken from the workflow and run with `bash -e`,
 # offline (GOPROXY=off), with a dummy GH_PAT.
@@ -42,7 +45,7 @@ print(steps[0]["run"])
 PY
 done
 
-# module <dir> <vendored: yes|no> <import from main.go> <import from main_test.go>
+# module <dir> <vendored: yes|no> <import from main.go> [<test file build line> <import from it>]
 module() {
   local dir="$WORK/$1"
   mkdir -p "$dir"
@@ -58,8 +61,10 @@ GOMOD
   else
     printf 'package main\n\nfunc main() {}\n' > "$dir/main.go"
   fi
-  if [ -n "$4" ]; then
-    printf 'package main\n\nimport (\n\t"testing"\n\n\t"%s"\n)\n\nfunc TestF(t *testing.T) { dep.F() }\n' "$4" > "$dir/main_test.go"
+  if [ -n "${5:-}" ]; then
+    { [ -n "$4" ] && printf '%s\n\n' "$4"
+      printf 'package main\n\nimport (\n\t"testing"\n\n\t"%s"\n)\n\nfunc TestF(t *testing.T) { dep.F() }\n' "$5"
+    } > "$dir/main_test.go"
   fi
   if [ "$2" = yes ]; then
     mkdir -p "$dir/vendor/example.invalid/dep"
@@ -68,35 +73,41 @@ GOMOD
   fi
 }
 
-# run <case> <job> <module dir>: the step, offline, in the module.
+# run <job> <module dir> <race>: the step, offline, in the module.
 run() {
-  CASE="$1-$2"
+  CASE="$2-$1-race=$3"
   set +e
-  (cd "$WORK/$3" && env -u GOFLAGS GOPROXY=off GOWORK=off GOTOOLCHAIN=local GH_PAT=dummy \
-    bash -e "$WORK/$2.sh") > "$WORK/$CASE.log" 2>&1
+  (cd "$WORK/$2" && env -u GOFLAGS GOPROXY=off GOWORK=off GOTOOLCHAIN=local GH_PAT=dummy RACE="$3" \
+    bash -e "$WORK/$1.sh") > "$WORK/$CASE.log" 2>&1
   RC=$?
   set -e
 }
 rc_is() { [[ "$RC" == "$1" ]]; }
 
-module vendored yes example.invalid/dep example.invalid/dep
-module unvendored no example.invalid/dep ""
-module test-only no "" example.invalid/dep
+module vendored yes example.invalid/dep "" example.invalid/dep
+module unvendored no example.invalid/dep
+module test-only no "" "" example.invalid/dep
+module race-test no "" "//go:build race" example.invalid/dep
+module norace-test no "" "//go:build !race" example.invalid/dep
 
 for JOB in build-and-test lint; do
-  run vendored "$JOB" vendored
+  run "$JOB" vendored true
   check "a vendored module passes offline" rc_is 0
-  run unvendored "$JOB" unvendored
+  run "$JOB" unvendored true
   check "a dependency it cannot fetch fails the step" rc_is 1
-  run test-only "$JOB" test-only
+  run "$JOB" test-only true
   check "a dependency only a test imports is resolved" rc_is 1
 done
-
-CASE=same
-sed -n '/export GIT_CONFIG_COUNT/,$p' "$WORK/build-and-test.sh" > "$WORK/a"
-sed -n '/export GIT_CONFIG_COUNT/,$p' "$WORK/lint.sh" > "$WORK/b"
-diff "$WORK/a" "$WORK/b" > "$WORK/$CASE.log" 2>&1 && RC=0 || RC=$?
-check "both steps load the graph with the same commands" rc_is 0
+run build-and-test race-test true
+check "with -race, a race-only test import is resolved" rc_is 1
+run build-and-test norace-test true
+check "with -race, a !race test import is not needed" rc_is 0
+run build-and-test norace-test false
+check "without -race, a !race test import is resolved" rc_is 1
+run build-and-test race-test false
+check "without -race, a race-only test import is not needed" rc_is 0
+run lint norace-test true
+check "lint, with no tags, resolves a !race test import" rc_is 1
 
 echo "go-ci-prefetch: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

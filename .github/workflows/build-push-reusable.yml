@@ -210,7 +210,7 @@ jobs:
       - name: Add Gitea to /etc/hosts
         run: |
           # gitea-hosts: begin
-          GITEA_IP=$(tailscale ip -4 gitea.tailbecff0.ts.net 2>/dev/null || tailscale status --json | jq -r '.Peer[] | select(.HostName=="gitea") | .TailscaleIPs[0]')
+          GITEA_IP=$(tailscale ip -4 gitea.tailbecff0.ts.net 2>/dev/null || tailscale status --json | jq -r '.Peer[] | select(.DNSName=="gitea.tailbecff0.ts.net.") | .TailscaleIPs[0]')
           # Neither lookup found it (jq prints null, or nothing): say so here,
           # not as a failed login to a host named in a bad hosts line.
           if [[ ! "$GITEA_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then

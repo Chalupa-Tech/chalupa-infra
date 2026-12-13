@@ -361,7 +361,27 @@ EOF
 chmod +x "$CASE_DIR/bin/git"
 PATH="$CASE_DIR/bin:$PATH" run_step
 check "exit 1" rc_is 1
-check "says git describe failed" has log "::error::git describe failed, so the last tag is not known: fatal: detected dubious ownership"
+check "says git describe failed" has log "::error::git describe found no tag, yet HEAD has tags or they could not be listed: fatal: detected dubious ownership"
+check "no PR from 0.0.0" lacks gh "gh pr create"
+
+# git's own "no tag" answer is not enough when the tags cannot be listed
+# (a broken tag object): only an empty, successful listing means no tag.
+new_case tags-unlistable
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+commit "feat(book): thing (#91)"
+mkdir -p "$CASE_DIR/bin"
+cat > "$CASE_DIR/bin/git" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  describe) echo "fatal: No tags can describe HEAD." >&2; exit 128 ;;
+  tag) echo "error: bad tag object" >&2; exit 128 ;;
+esac
+exec $(command -v git) "\$@"
+EOF
+chmod +x "$CASE_DIR/bin/git"
+PATH="$CASE_DIR/bin:$PATH" run_step
+check "exit 1" rc_is 1
 check "no PR from 0.0.0" lacks gh "gh pr create"
 
 echo "release-detect-version: $PASS passed, $FAIL failed"

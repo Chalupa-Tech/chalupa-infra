@@ -23,17 +23,24 @@ mkdir -p "$WORK/bin"
 printf '#!/bin/sh\necho amd64\n' > "$WORK/bin/dpkg"
 chmod +x "$WORK/bin/dpkg"
 # docker answers as DOCKER_STUB says: absent (the default: no such image),
-# removed (rm works, then no such image), down (the daemon does not answer),
-# stuck (rm fails and the image is still there).
+# loaded (every tag is there until an rm names exactly it; the names removed
+# go to $DOCKER_STATE), down (the daemon does not answer), context (the CLI
+# fails before reaching a daemon, with "no such file" in its error), stuck
+# (rm fails and the image is still there). The tag is the last argument.
 cat > "$WORK/bin/docker" <<'SH'
-#!/bin/sh
-NO="Error response from daemon: No such image: $4"
+#!/bin/bash
+TAG="${*: -1}"
+NO="Error response from daemon: No such image: $TAG"
 DOWN="Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+CTX="failed to read current context: open /home/runner/.docker/contexts/meta/0a1b/meta.json: no such file or directory"
 case "${DOCKER_STUB:-absent} $1 $2" in
   "absent image "*) echo "$NO" >&2; exit 1 ;;
-  "removed image rm") exit 0 ;;
-  "removed image inspect") echo "$NO" >&2; exit 1 ;;
+  "loaded image rm") echo "$TAG" >> "$DOCKER_STATE"; exit 0 ;;
+  "loaded image inspect")
+    if grep -qxF -- "$TAG" "$DOCKER_STATE" 2>/dev/null; then echo "$NO" >&2; exit 1; fi
+    echo "[{}]"; exit 0 ;;
   "down image "*) echo "$DOWN" >&2; exit 1 ;;
+  "context image "*) echo "$CTX" >&2; exit 1 ;;
   "stuck image rm") echo "Error response from daemon: conflict" >&2; exit 1 ;;
   "stuck image inspect") echo "[{}]"; exit 0 ;;
 esac
@@ -67,7 +74,17 @@ EOF
   set +e
   # The runner's temp directory, holding what the export would have written.
   mkdir -p "$CASE_DIR/temp"
-  printf 'not a real archive\n' > "$CASE_DIR/temp/image.tar"
+  # With CASE_PAT, an OCI-shaped archive with the secret in a blob, so the
+  # scan fails on it.
+  if [ -n "${CASE_PAT:-}" ]; then
+    python3 - "$CASE_DIR/temp/image.tar" "$CASE_PAT" <<'PY'
+import io, sys, tarfile
+data = ("token=" + sys.argv[2]).encode()
+with tarfile.open(sys.argv[1], "w") as tar:
+    info = tarfile.TarInfo("blobs/sha256/a"); info.size = len(data)
+    tar.addfile(info, io.BytesIO(data))
+PY
+  fi
   (cd "$CASE_DIR/repo" && GITHUB_WORKSPACE="$CASE_DIR/repo" JOB_OUTPUTS="$CASE_DIR/out.json" PATH="$WORK/bin:$PATH" \
     RUNNER_TEMP="$CASE_DIR/temp" \
     python3 "$RUNNER" "$WF" image-check "$CASE_DIR/ctx.json" --skip "Run the test command in the image") \
@@ -141,6 +158,8 @@ refused test-not-built "does not build it" app "" "linux/arm64" "" "python run_t
 # here it reaches the scan and fails there, as no image was exported.
 CASE_PAT=dummy case_ scan-without-test app "" "linux/amd64" "" ""
 check "the scan ran" has "--- run: Check the secret is in no layer"
+check "the scan failed on the archive holding the secret" has "--- failed (1): Check the secret is in no layer"
+check "the archive removal ran after that failure" has "--- run: Remove the exported images"
 check "the exported images are removed after a failed scan" test ! -e "$CASE_DIR/temp/image.tar"
 case_ no-pat-no-scan app "" "linux/amd64" "" ""
 check "without a PAT the scan does not run" has "--- not run (if): Check the secret is in no layer"
@@ -282,8 +301,11 @@ check "two jobs of one attempt get different tags ($FIRST, $SECOND)" test "$FIRS
 case_ remove-absent app "" "linux/amd64" "" "python run_tests.py"
 check "the removal ran" has "--- run: Remove the loaded image"
 check "an image already gone passes" rc_is 0
-DOCKER_STUB=removed case_ remove-removed app "" "linux/amd64" "" "python run_tests.py"
+DOCKER_STUB=loaded DOCKER_STATE="$WORK/loaded.state" case_ remove-loaded app "" "linux/amd64" "" "python run_tests.py"
 check "an image removed passes" rc_is 0
+check "the tag removed is the job's own" grep -qxF "$(tag_of "$CASE_DIR")" "$WORK/loaded.state"
+DOCKER_STUB=context case_ remove-context-broken app "" "linux/amd64" "" "python run_tests.py"
+check "a CLI error mentioning 'no such file' is not taken for removal" rc_is 1
 DOCKER_STUB=down case_ remove-daemon-down app "" "linux/amd64" "" "python run_tests.py"
 check "a daemon that does not answer fails" rc_is 1
 check "says what Docker answered" has "Docker answered: Cannot connect to the Docker daemon"
