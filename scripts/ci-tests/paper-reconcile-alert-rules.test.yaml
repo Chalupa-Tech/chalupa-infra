@@ -1,0 +1,308 @@
+# promtool unit tests for the paper-trader-reconcile alert group, run by
+# paper-reconcile-alert-rules-test.sh, which writes rules.yaml next to this file.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 20s
+
+tests:
+
+  # Under promtool, time() at an eval is the eval timestamp in seconds, so
+  # a timestamp gauge is written as the second its event happened.
+
+  # No divergence yet: the gauge is 0 (an age of decades) all hour.
+  - name: a book with no divergence stays quiet
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+      - eval_time: 59m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+
+  # A divergence at 11m (660s): quiet at 10m, firing at the 11m evaluation
+  # (no for), still firing at 25m (age 840s, the last evaluation inside
+  # the window), quiet at 26m (age 900s).
+  - name: a divergence fires at its first evaluation and clears after 15m
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="broker_only_order"}'
+        values: '0x10 660x50'
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: broker_only_order
+              severity: critical
+      - eval_time: 25m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: broker_only_order
+              severity: critical
+      - eval_time: 26m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+
+  # The pod starts at 3m and its first sweep, before the first scrape,
+  # finds a divergence (170s); later sweeps are clean. The series first
+  # appears already holding it, which an increase() of the counter would
+  # never see. It fires at the first scrape.
+  - name: a divergence the first scrape already holds fires
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-2", book_id="sma-5x20", kind="position_qty_mismatch"}'
+        values: '_x3 170x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: sma-5x20
+              kind: position_qty_mismatch
+              severity: critical
+
+  # A divergence long ago (60s) and none since: quiet.
+  - name: an old divergence stays quiet
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-60s", kind="local_only_order"}'
+        values: '60x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+
+  # Divergences on every sweep keep it firing.
+  - name: a divergence on every sweep keeps firing
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="sma-5x20", kind="local_only_order"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: sma-5x20
+              kind: local_only_order
+              severity: critical
+
+  # A gauge whose values equal the sample timestamps is never stale.
+  - name: a sweep every 60s stays quiet
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '0+60x100'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+
+  # The pod still exposes the gauge but it froze at 600s (10m). Age passes
+  # 300s at 15m; the alert is pending for 2m and fires after 17m.
+  - name: a gauge that stops advancing fires after 5m plus 2m
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '0+60x10 600x50'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: PaperTraderReconcileStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: paper-1
+              book_id: alt-30s
+              severity: critical
+
+  # The gauge froze at 600s and the reconciler resumes at 21m (1260s): it
+  # fires at 20m and clears at the first evaluation after it resumes.
+  - name: a stale reconciler that resumes clears at once
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '0+60x10 600x9 1260+60x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PaperTraderReconcileStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: paper-1
+              book_id: alt-30s
+              severity: critical
+      - eval_time: 21m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+
+  # Two books on one pod: alt-30s sweeps every minute; sma-5x20's first
+  # sweep never completes, so its gauge holds the reconciler's start time
+  # (120s). Its age passes 300s after 7m, the rule is pending from 8m
+  # and fires at 10m; alt-30s stays quiet.
+  - name: a first sweep that never completes goes stale
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '120+60x30'
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="sma-5x20"}'
+        values: '120x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PaperTraderReconcileStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: paper-1
+              book_id: sma-5x20
+              severity: critical
+
+  # paper_held_fills: a hold that clears within 5m stays quiet; one held
+  # from 10m fires at 15m (for: 5m), not at 14m, and clears when it lands.
+  - name: a held fill fires after 5m and a blip does not
+    interval: 1m
+    input_series:
+      - series: 'paper_held_fills{namespace="schwab", pod="paper-1", book_id="alt-30s"}'
+        values: '0x9 1x10 0x20'
+      - series: 'paper_held_fills{namespace="schwab", pod="paper-1", book_id="limit-example"}'
+        values: '0x9 1x3 0x30'
+    alert_rule_test:
+      - eval_time: 14m40s
+        alertname: PaperTraderFillsHeld
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: PaperTraderFillsHeld
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: PaperTraderFillsHeld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: schwab
+              book_id: alt-30s
+      - eval_time: 21m
+        alertname: PaperTraderFillsHeld
+        exp_alerts: []
+
+  # A series whose very first sample is already positive (a pod that held
+  # a fill before its first scrape) waits the full 5m too: pending from
+  # 10m, quiet at 14m, firing at 15m.
+  - name: a held fill in the first scrape waits 5m
+    interval: 1m
+    input_series:
+      - series: 'paper_held_fills{namespace="schwab", pod="paper-2", book_id="sma-5x20"}'
+        values: '_x10 1x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: PaperTraderFillsHeld
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: PaperTraderFillsHeld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: schwab
+              book_id: sma-5x20
+
+  # A divergence is kept through a restart or a vanished series until its
+  # 15m window ends; a stale gauge that vanishes clears at once (pod-level
+  # alerts cover a missing pod). Divergence at 11m, the old pod's series
+  # gone at 17m and the new pod's gauge back at 0; the stale gauge froze
+  # at 600s and the pod is gone at 21m.
+  - name: a divergence survives a restart and a vanished stale gauge clears
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-3", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '0x10 660x5 stale'
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-4", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '_x17 0x20'
+      - series: 'paper_reconcile_last_run_timestamp_seconds{namespace="schwab", pod="paper-3", book_id="alt-30s"}'
+        values: '0+60x10 600x9 stale'
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: cash_mismatch
+              severity: critical
+      - eval_time: 25m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: cash_mismatch
+              severity: critical
+      - eval_time: 26m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PaperTraderReconcileStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              pod: paper-3
+              book_id: alt-30s
+              severity: critical
+      - eval_time: 21m
+        alertname: PaperTraderReconcileStale
+        exp_alerts: []
+
+  # Two books diverge on the same kind at overlapping times: each fires on
+  # its own label set (the route then gives each its own group).
+  - name: two books diverging on one kind each fire
+    interval: 1m
+    input_series:
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="alt-30s", kind="cash_mismatch"}'
+        values: '0x10 660x30'
+      - series: 'paper_reconcile_last_divergence_timestamp_seconds{namespace="schwab", pod="paper-1", book_id="sma-5x20", kind="cash_mismatch"}'
+        values: '0x12 780x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: cash_mismatch
+              severity: critical
+      - eval_time: 13m
+        alertname: PaperTraderReconcileDivergence
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              book_id: alt-30s
+              kind: cash_mismatch
+              severity: critical
+          - exp_labels:
+              namespace: schwab
+              book_id: sma-5x20
+              kind: cash_mismatch
+              severity: critical

@@ -100,6 +100,7 @@ jobs:
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
+              - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/placement-test.py'
@@ -322,6 +323,12 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/nats-alert-rules-test.sh
+
+      # Same job (its name is a status check): paper-trading-realism phase-20.
+      - name: Test the paper-trader-reconcile alert rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/paper-reconcile-alert-rules-test.sh
 
       # Same job (its name is a status check): platform phase-98.
       - name: Test the LonghornBackupMissing rule

@@ -333,29 +333,6 @@ spec:
             summary: "paper-trader dropping AdapterEvents on book {{ "{{" }} $labels.book_id {{ "}}" }} at >1/s"
             description: "Drop rate is {{ "{{" }} $value | printf \"%.2f\" {{ "}}" }}/s sustained for 10m on the SimAdapter.Events() channel for book {{ "{{" }} $labels.book_id {{ "}}" }}. Durable lifecycle is preserved in paper_order_events, but in-process subscribers (dashboards, decision loops) are missing transitions. Inspect the Simulator health row on https://grafana.chalupatech.com/d/paper-trading and check go-paper-trader logs for slow consumers. Policy rationale: https://github.com/Chalupa-Tech/chalupa-brain/blob/main/workstreams/paper-trading-realism/briefs/2026-05-12-adapter-channel-backpressure-policy.md"
 
-        # Reconciler liveness. Steady-state for the SimAdapter is zero
-        # divergences — write-through consistency guarantees both sides
-        # come from the same event log. Zero healthy sweeps in 15m means
-        # every sweep reported a divergence (or the goroutine is stalled).
-        # `on(book_id) (paper_reconcile_last_run_timestamp_seconds > 0)`
-        # gates the alert until the reconciler has emitted at least one
-        # run for each book, defusing the deploy-window false fire when
-        # a new book is just coming up.
-        # Sized against the 2026-05-11 latent-failure mode where alt-30s
-        # / alt-60s / sma-5x20 had paper_reconcile_healthy_sweeps_total
-        # flat at zero since deploy and the dashboard row was a permanent
-        # red zero with no alert behind it.
-        - alert: PaperTraderReconcilerStalled
-          expr: |
-            increase(paper_reconcile_healthy_sweeps_total[15m]) == 0
-            and on(book_id) (paper_reconcile_last_run_timestamp_seconds > 0)
-          for: 5m
-          labels:
-            severity: warning
-          annotations:
-            summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} has had no healthy reconciler sweeps in 15m"
-            description: "Every reconciler sweep in the last 15m on book {{ "{{" }} $labels.book_id {{ "}}" }} has reported a divergence (or the goroutine is stalled). Drill into panel 923 (Divergence rate by kind) on https://grafana.chalupatech.com/d/paper-trading and check go-paper-trader logs for reconcile-loop errors."
-
         # Memory pressure. Working set vs container memory limit, sized
         # against the post-PR-#445 256 Mi limit and the post-phase-11e
         # bounded memory shape. Vector match is on pod + namespace +
@@ -636,6 +613,64 @@ spec:
           annotations:
             summary: "NATS stream {{ "{{" }} $labels.stream_name {{ "}}" }} is near its byte cap"
             description: "For 30 minutes the stream has held more than 95% of its max_bytes: low headroom, not yet proof of loss. With discard old, a first message (jsz) younger than max_age is a clue that the cap truncates the stream: check the stream's history (bytes and first sequence over the last days) before attributing it. With discard new, check the publisher's publish errors for refusals. To raise the cap, change its definition (go-platform streams for SCHWAB_MARKET, EVENTS, FINRA and LISTINGS, which take effect when the declaring service takes the release; go-schwab-feed for PRICES; data-contracts/nats/<stream>.yaml names the declarer), after checking NatsJetStreamReservedHigh headroom, or find what grew."
+
+    # The paper trader's reconciler compares each book's in-memory cash,
+    # positions and orders with the fold of paper_fills and
+    # paper_order_events every 60s, exactly and at a fill watermark
+    # (go-paper-trader v0.21.0, paper-trading-realism phase-20). The read
+    # races behind its old transient divergences are gone, so any
+    # divergence is real and pages.
+    # The first two rules replace the warning-level PaperTraderReconcilerStalled.
+    - name: paper-trader-reconcile
+      rules:
+        # Reads the age of the last divergent sweep per book and kind, not
+        # increase() of paper_reconciliation_divergence_total: the first
+        # sweep runs before the first scrape, and a series first scraped
+        # already holding its divergence shows no increase. The gauge is 0
+        # until a book's first divergence (excluded, not read as a time), and exists only in v0.21.0+,
+        # so the rule is inert against older images. The 15m lookback
+        # keeps a scraped divergence through a pod restart (the gauge
+        # resets to 0) or a vanished series. It fires for 15m
+        # after the last divergence: longer than Alertmanager's group
+        # interval plus scrape and evaluation lag, so one divergence
+        # always reaches a firing notification (the route in
+        # alertmanager-config.yaml groups these per book and kind).
+        - alert: PaperTraderReconcileDivergence
+          expr: (time() - max by (namespace, book_id, kind) (max_over_time(paper_reconcile_last_divergence_timestamp_seconds[15m]) > 0)) < 900
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} reconciler found a {{ "{{" }} $labels.kind {{ "}}" }} divergence"
+            description: "Cash, positions or orders held in memory for book {{ "{{" }} $labels.book_id {{ "}}" }} disagree with the fold of paper_fills and paper_order_events (kind {{ "{{" }} $labels.kind {{ "}}" }}). The page repeats on the critical route's interval while divergences continue; every one is a \"reconciliation discrepancy\" log line in go-paper-trader and a point on panel \"Divergence rate by kind\" on https://grafana.chalupatech.com/d/paper-trading."
+
+        # The gauge advances only when a sweep completes its comparison
+        # and is seeded with the reconciler's start time, so a stalled
+        # goroutine, a first sweep that never completes and reads that
+        # keep failing all go stale. A series that vanished (the pod is
+        # down) is covered by the pod-level alerts.
+        - alert: PaperTraderReconcileStale
+          expr: time() - paper_reconcile_last_run_timestamp_seconds > 300
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} reconciler has not completed a sweep for 5m"
+            description: "The last completed reconciler comparison for book {{ "{{" }} $labels.book_id {{ "}}" }} was more than 5 minutes ago: the reconcile goroutine is stalled or its reads keep failing, so divergences would go unseen. Look for \"reconciliation read error\" in the go-paper-trader logs and at panel \"Divergence rate by kind\" on https://grafana.chalupatech.com/d/paper-trading."
+
+        # A held fill is persisted, or appended with an unknown outcome,
+        # and not yet applied; the adapter retries it and the book places
+        # and fills nothing until it lands (v0.21.0). A database blip
+        # clears in seconds; 5m held means the book is stopped. The gauge
+        # exists only in v0.21.0+.
+        - alert: PaperTraderFillsHeld
+          expr: max by (namespace, book_id) (paper_held_fills) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} has held a fill for 5m and is not trading"
+            description: "Book {{ "{{" }} $labels.book_id {{ "}}" }} holds {{ "{{" }} $value {{ "}}" }} fill(s) it persisted or tried to persist but has not applied, so it refuses new orders (sim.ErrFillHeld) and writes no snapshot until its retry lands them. Look in the go-paper-trader logs for \"held\" and \"append failed\" (the paper_fills or paper_order_events write is failing) and for \"persisted fill refused by the fold\" or \"resting fill not applied\" (the writes succeeded but the fill cannot be applied: an application error, not the database)."
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info

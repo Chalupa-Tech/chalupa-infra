@@ -67,6 +67,12 @@ data:
 {{- if hasKey .risk "requireSufficientBuyingPower" }}
           requireSufficientBuyingPower: {{ .risk.requireSufficientBuyingPower }}
 {{- end }}
+{{- if hasKey .risk "duplicateWindow" }}
+          duplicateWindow: {{ .risk.duplicateWindow | quote }}
+{{- end }}
+{{- if hasKey .risk "priceCollarBps" }}
+          priceCollarBps: {{ .risk.priceCollarBps }}
+{{- end }}
 {{- end }}
 {{- /* phase-11j §6: single-symbol strategies (alternator,
        limit_example) carry the singular `symbol:` key; multi-symbol
