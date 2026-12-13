@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tests the "Add Gitea to /etc/hosts" block of release-reusable.yml and
-# build-push-reusable.yml (the same text in both, checked here): an address
+# Tests the "Add Gitea to /etc/hosts" block of release-reusable.yml,
+# build-push-reusable.yml and image-tag-existence-gate.yml (the same text in
+# all three, checked here): an address
 # found is written; a lookup that finds none (jq prints null) fails the step
 # and writes nothing (review class E1).
 #
@@ -23,7 +24,7 @@ check() {
   fi
 }
 
-for WF in release-reusable build-push-reusable; do
+for WF in release-reusable build-push-reusable image-tag-existence-gate; do
   python3 - "$ROOT/.github/workflows/$WF.yml" > "$WORK/$WF.sh" <<'PY'
 import sys
 text = open(sys.argv[1]).read()
@@ -33,8 +34,9 @@ print("\n".join(line[10:] for line in text[start:end].splitlines()))
 PY
 done
 CASE=same
-diff "$WORK/release-reusable.sh" "$WORK/build-push-reusable.sh" > "$WORK/$CASE.log" 2>&1 && RC=0 || RC=$?
-check "both workflows add the hosts line with the same block" test "$RC" = 0
+{ diff "$WORK/release-reusable.sh" "$WORK/build-push-reusable.sh" &&
+  diff "$WORK/release-reusable.sh" "$WORK/image-tag-existence-gate.sh"; } > "$WORK/$CASE.log" 2>&1 && RC=0 || RC=$?
+check "the three workflows add the hosts line with the same block" test "$RC" = 0
 
 mkdir -p "$WORK/bin"
 # TS_IP: what `tailscale ip` prints (empty: it fails); TS_JSON: the file

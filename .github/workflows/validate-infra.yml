@@ -73,6 +73,7 @@ jobs:
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
               - 'scripts/ci-tests/gitea-hosts-test.sh'
+              - '.github/workflows/image-tag-existence-gate.yml'
               - 'scripts/ci-tests/workflow-job.py'
               - '.github/workflows/validate-infra.yml'
             imagecheck:
