@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.monthly_report_v
 name: monthly_report_v
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Exactly what the monthly message shows: free entries' gate-passed lines, the holding scores in points after tax against the S&P 500 fund, and the chain head."

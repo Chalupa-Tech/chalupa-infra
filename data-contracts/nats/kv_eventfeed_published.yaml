@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.kv_eventfeed_published
 name: KV_EVENTFEED_PUBLISHED
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: The key-value bucket EVENTFEED_PUBLISHED (JetStream stream KV_EVENTFEED_PUBLISHED) in which go-event-feed keeps the change rule's records, the last content hash the EVENTS stream acknowledged per (source, source_event_id), so a restart does not republish every unchanged item (market-data phase 22).
