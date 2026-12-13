@@ -70,7 +70,8 @@ spec:
           env:
             - name: NATS_URL
               value: "nats://nats.nats.svc.cluster.local:4222"
-            # Replicas of EVENTS_HISTORY, which this Job declares: as nats.replicas in ../values.yaml.
+            # Required (the load refuses to publish without it): replicas of EVENTS_HISTORY,
+            # which this Job declares and updates in place; as nats.replicas in ../values.yaml.
             - name: NATS_REPLICAS
               value: "3"
             # Must equal feed.watchlist in ../values.yaml.
