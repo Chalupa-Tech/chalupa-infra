@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (Gitea host ports bound to loopback)
+
+- `gitea_setup` role: the Gitea container's HTTP (3000) and SSH (2222) ports and the nginx proxy's port 80 are published on `127.0.0.1` only.
+  They were published on every interface of a host with a public address, so Gitea's web site, API and container registry answered anyone on the internet over plain HTTP on ports 80 and 3000 (seen 2026-12-13: `/v2/` returned the registry's 401 challenge and `/api/v1/version` returned the version).
+  Nothing changes for clients: `tailscale serve` on 443 forwards to `localhost:80`, and the role's own API calls use `http://localhost:3000`.
+  Applying it recreates the `gitea` and `gitea-nginx-proxy` containers, so the registry is unavailable for a moment.
+
 ### Changed (CI runner chosen by the calling repository)
 
 - `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml`: every job's `runs-on` is `${{ vars.CI_RUNNER || 'ubuntu-latest' }}`.
