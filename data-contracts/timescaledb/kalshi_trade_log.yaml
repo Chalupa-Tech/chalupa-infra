@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.kalshi_trade_log
 name: kalshi_trade_log
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "One Kalshi trade the operator made: the market, our probability and where it came from, the price, the gap after fees, side, contracts and stake, recorded before the market settles."

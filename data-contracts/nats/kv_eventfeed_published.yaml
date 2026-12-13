@@ -1,0 +1,61 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kv_eventfeed_published
+name: KV_EVENTFEED_PUBLISHED
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: The key-value bucket EVENTFEED_PUBLISHED (JetStream stream KV_EVENTFEED_PUBLISHED) in which go-event-feed keeps the change rule's records, the last content hash the EVENTS stream acknowledged per (source, source_event_id), so a restart does not republish every unchanged item (market-data phase 22).
+  usage: Read whole by go-event-feed at start, before any poller runs, and trusted only when its key clean equals EVENTS' creation time and last sequence; the start then deletes clean at the revision it read and reads EVENTS again, trusting the records only if both succeed and EVENTS has not moved, so a marker vouches for one start. Records are written after each acknowledged publish and again when a record still seen is 7 to 10 days old; clean is written at a graceful shutdown only when every record write and every send succeeded and EVENTS moved by exactly the process's own acknowledged publishes (key <generation>.<the first 32 hex characters of sha256(source|source_event_id)>, value the content hash; key clean, EVENTS' creation time, last sequence and the generation it vouches for). Every purge starts a new generation, so a write still pending when a purge ran is never loaded.
+  limitations: A cache, not data. A crash, a failed record write or send, a publish to EVENTS by anything else, a recreated EVENTS, or losing the bucket (or JetStream refusing to declare it, which sets eventfeed_feature_up{feature="publish_cache"} to 0) makes the next start distrust it, purge it and republish every current item once, as before phase 22, and the store drops the unchanged ones. If that purge fails, the process keeps the rule in memory only and writes nothing to the bucket until it restarts, and that restart republishes once more. A key not seen for 30 days expires and is republished once if it reappears. At 128 MiB a write fails and is counted (eventfeed_publish_cache_write_errors_total), never failing a publish. Never restore it from a copy. After restoring EVENTS alone (without this bucket), delete the key clean (nats kv del EVENTFEED_PUBLISHED clean) before go-event-feed starts, since a restored EVENTS keeps its creation time and can reach the marker's sequence with other messages.
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KV_EVENTFEED_PUBLISHED
+schema:
+  - name: <cache key>
+    physicalName: "*"
+    physicalType: subject # a key of the bucket; its subject on the stream is $KV.EVENTFEED_PUBLISHED.<key>
+    description: One key per (source, source_event_id) published, and the key clean; written by go-event-feed (internal/publisher/cache.go, internal/publisher/dedup.go).
+slaProperties:
+  - { property: retention, value: 30d, description: a key not written for 30 days expires; a key the sweeps still see is written again after 7 to 10 days }
+customProperties:
+  - property: replaceability
+    value: derived # rebuilt by one republish of every current item
+  - property: producer
+    value: go-event-feed, Dedup.Publish through KVStore.Put, and Dedup.Close through KVStore.PutClean (internal/publisher/dedup.go, internal/publisher/cache.go)
+  - property: transport
+    value: direct # a key-value bucket on JetStream; no consumer
+  - property: readers
+    value:
+      - go-event-feed, Dedup.Seed through KVStore.Load at start (internal/publisher/dedup.go, internal/publisher/cache.go)
+  - property: clock
+    value: { event: none, receipt: "the record's write time (the KV entry's created time)" }
+  - property: policy
+    value:
+      retention: { declared: "history 1, TTL 30 days, max 128 MiB, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/cache.go CacheConfig)", live: "max age 30d (the TTL), 134217728 bytes, limits retention, discard new, R3 (data-register collect 2026-12-13 07:40 UTC: 10384 messages, 1734099 bytes, first 07:00:34 UTC); file storage and history 1 are not read by collect" }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "30d after the last write" }, { tier: deleted, after: "30d after the last write" }]
+  - property: quality
+    value: { completeness: none, timeliness: none, uniqueness: "one value per key", validity: "none; a wrong hash republishes one item, which the store drops as unchanged" }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: "eventfeed_feature_up{feature=\"publish_cache\"}; eventfeed_publish_cache_seeded_keys after a start; eventfeed_publish_cache_write_errors_total", alert: EventFeedFeatureDown }
+  - property: alerts
+    value:
+      - EventFeedFeatureDown (alert-rules.yaml)
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: nats-stream, target: KV_EVENTFEED_PUBLISHED }
+  - property: claims # each checked against the collection; values from the declarations cited in transport and policy
+    value:
+      - { measure: stream.subjects.subjects, equals: ["$KV.EVENTFEED_PUBLISHED.>"] }
+      - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }

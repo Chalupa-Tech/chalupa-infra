@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-paper-trader
-  tag: v0.20.0
+  tag: v0.21.0
   pullPolicy: IfNotPresent
 
 nats:
@@ -102,6 +102,12 @@ paperTrader:
       # future strategy that miscomputes available cash.
       risk:
         requireSufficientBuyingPower: true
+        # paper-trading-realism phase-20 (go-paper-trader v0.21.0+; older
+        # versions ignore both keys): refuse a second working-or-filled
+        # order with the same symbol, side and quantity within 10s, and a
+        # LIMIT / STOP_LIMIT priced more than 5% from the mid.
+        duplicateWindow: 10s
+        priceCollarBps: 500
       # paper-trading-realism phase-11j §6: alternator is single-symbol
       # by construction. Pre-phase-11j the YAML carried all 24
       # watchlist symbols here and the trader subscribed to every one
@@ -127,6 +133,8 @@ paperTrader:
       # the gate for the 30s-vs-60s comparison to remain apples-to-apples.
       risk:
         requireSufficientBuyingPower: true
+        duplicateWindow: 10s
+        priceCollarBps: 500
       symbol: AMD
     # paper-trading-realism phase-5: SMA-crossover book — the first
     # non-alternator strategy deployed. Gives the dashboard's
@@ -162,6 +170,8 @@ paperTrader:
       # under that constraint.
       risk:
         requireSufficientBuyingPower: true
+        duplicateWindow: 10s
+        priceCollarBps: 500
       symbols:
         - AMD
         - AMZN
@@ -213,6 +223,8 @@ paperTrader:
         latencyMs: 100
       risk:
         requireSufficientBuyingPower: true
+        duplicateWindow: 10s
+        priceCollarBps: 500
       # paper-trading-realism phase-11j §6: limit_example is single-
       # symbol by construction (matches alt books). Use the singular
       # `symbol:` shape.
@@ -245,6 +257,8 @@ paperTrader:
       # underlying strategy so the rejects stop happening.
       risk:
         requireSufficientBuyingPower: true
+        duplicateWindow: 10s
+        priceCollarBps: 500
       symbols:
         - AMD
         - AMZN
