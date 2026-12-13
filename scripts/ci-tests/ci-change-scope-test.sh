@@ -122,10 +122,12 @@ for wf, (keys, always) in WORKFLOWS.items():
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
         if code.count("vars.CI_RUNNER") != code.count("inputs.runner || vars.CI_RUNNER"):
             err(wf, "a reader of CI_RUNNER ignores the runner input")
+        if "secrets." in code:
+            err(wf, "a job reads a secret: a runner the caller names must hold none")
     want_env = {"SCOPE_INPUTS": "${{ toJSON(inputs) }}",
                 "SCOPE_RUNNER": label,
                 "SCOPE_CHECK_RUN_ID": "${{ job.check_run_id }}",
-                "SCOPE_HAS_TOKEN": "${{ secrets.GH_PAT != '' }}" if "GH_PAT" in str(doc[True]["workflow_call"].get("secrets", {})) else "false"}
+                "SCOPE_HAS_TOKEN": "${{ secrets.GH_PAT != '' }}" if wf == "image-check-reusable.yml" else "false"}
     for k, v in want_env.items():
         if str(denv.get(k)) != v:
             err(wf, f"Change Scope's {k} is {denv.get(k)!r}, want {v!r}")
