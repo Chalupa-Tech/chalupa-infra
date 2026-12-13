@@ -58,8 +58,9 @@ Known limits (accepted in platform phase-126's review):
 - A concurrent run whose Change Scope has finished but whose heavy check run
   does not exist yet is not seen; a skip then rests on an earlier pass of the
   identical tree.
-- Check runs come from at most GitHub's 1,000 most recent check suites of a
-  commit; a pull request head with more is not handled.
+- A commit's check runs are read from one page: a commit with more than 99
+  (about a dozen runs of a workflow) answers run, never a paged listing that
+  could shift between reads.
 
 Usage:
   change_scope.py --rules-dir DIR --rules-path PATH [--rules-path PATH]...
@@ -236,12 +237,12 @@ class GitHub:
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise Unknown(f"GET {path}: {e}") from None
 
-    def pages(self, path, key=None, expect=None):
-        """Every item of a paged list; Unknown past MAX_PAGES, or if the
+    def pages(self, path, key=None, expect=None, max_pages=MAX_PAGES):
+        """Every item of a paged list; Unknown past max_pages, or if the
         count differs from `expect` (or, with `key`, from the list's own
         total_count)."""
         items = []
-        for page in range(1, MAX_PAGES + 1):
+        for page in range(1, max_pages + 1):
             body = self.get(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
             got = body[key] if key else body
             if key and expect is None:
@@ -252,13 +253,16 @@ class GitHub:
             if len(got) < 100:
                 break
         else:
-            raise Unknown(f"{path}: more than {MAX_PAGES * 100} items")
+            raise Unknown(f"{path}: more than {max_pages * 100 - 1} items")
         if expect is not None and len(items) != expect:
             raise Unknown(f"{path}: read {len(items)} items of {expect}")
         return items
 
     def check_runs(self, sha):
-        return self.pages(f"commits/{sha}/check-runs?filter=all", "check_runs")
+        # One page only: a commit's check runs change while they are read
+        # (new runs arrive first), so pages read in turn can skip or repeat
+        # rows. A commit with more than 99 answers run.
+        return self.pages(f"commits/{sha}/check-runs?filter=all", "check_runs", max_pages=1)
 
     def annotations(self, check_run_id, count):
         return self.pages(f"check-runs/{check_run_id}/annotations", expect=count)

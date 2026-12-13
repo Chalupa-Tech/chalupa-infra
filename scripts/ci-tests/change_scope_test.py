@@ -396,8 +396,8 @@ class Decisions(Case):
         # The fake's clock: a run completed later sorts later, however many.
         self.build(CODE)
         gh = FakeGitHub()
-        for _ in range(110):
-            gh.add(self.head, "ci / Lint", "success")
+        for _ in range(110):  # on another commit: the clock is shared
+            gh.add(self.m_head, "ci / Lint", "success")
         gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
         gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG))
         gh.runs[self.head][-1]["id"] = 1  # created first, completed last
@@ -530,26 +530,22 @@ class Decisions(Case):
         gh.add(self.head, "ci / Build & Test", None, status="queued", run_id=RUN_ID)
         self.assertEqual(self.decide(gh)[0]["build"], "skip")
 
-    def test_a_failure_on_a_later_page_of_check_runs_is_read(self):
+    def test_check_runs_past_one_page_are_unknown(self):
+        # Pages of a live listing can shift between reads and drop a failure.
         self.build(CODE)
         gh = FakeGitHub()
         gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
-        gh.filler(self.head, 150)
-        gh.add(self.head, "ci / Build & Test", "failure")
-        self.assertEqual(self.decide(gh)[0]["build"], "run")
+        gh.filler(self.head, 97)  # 99 rows with this job's own Change Scope
+        self.assertEqual(self.decide(gh)[0]["build"], "skip")
+        gh.filler(self.head, 1)  # 100: there may be a second page
+        with self.assertRaises(cs.Unknown):
+            self.decide(gh)
 
     def test_a_record_on_a_later_page_of_annotations_is_read(self):
         self.build(CODE)
         gh = FakeGitHub()
         gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), extra_notes=120)
         self.assertEqual(self.decide(gh)[0]["build"], "skip")
-
-    def test_too_many_check_runs_is_unknown(self):
-        self.build(CODE)
-        gh = FakeGitHub()
-        gh.filler(self.head, cs.MAX_PAGES * 100)
-        with self.assertRaises(cs.Unknown):
-            self.decide(gh)
 
     def test_version_only_skips_what_passed_on_the_base(self):
         self.build(VERSION)
