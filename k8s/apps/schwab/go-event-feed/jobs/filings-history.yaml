@@ -13,15 +13,34 @@
 # The Job's name is reused and its pod template cannot change, so an earlier
 # run under this name (finished, or a v0.8.x run still publishing to EVENTS)
 # is deleted first, after its log is saved for the retry list below. A v0.8.x
-# run is cut over by: save its log, delete the Job, wait until
-# market-store-events has nothing pending or awaiting ack (it stores what that
-# run published to EVENTS), then apply this one with -companies.
+# run is cut over by: save its log; delete the Job and confirm its pod is gone
+#   kubectl -n schwab-ddowell delete job go-event-feed-filings-history --wait
+#   kubectl -n schwab-ddowell get pods -l job-name=go-event-feed-filings-history
+# (no pod listed: nothing still publishes to EVENTS); wait until
+# market-store-events has nothing pending or awaiting ack, read from JetStream
+# (below), as it stores what that run published; then apply this one with
+# -companies.
+#
+# A consumer's state is read from JetStream, not from the store's gauges
+# (they keep their last value when the store's poll fails or it restarts):
+#   kubectl get --raw "/api/v1/namespaces/nats/pods/nats-0:8222/proxy/jsz?consumers=true&acc=\$G"
+# and find the consumer by name under account_details[].stream_detail[]
+# .consumer_detail[]. Its cluster.leader names the server to ask again: only
+# the leader's counts are current (on 2026-12-13 a follower said 103,720
+# pending where the leader said 5,070). On the leader, num_pending and
+# num_ack_pending both 0 is drained.
 #
 # It publishes about 1.2 million events as source sec_history to the stream
 # EVENTS_HISTORY (subject events_history.sec_history.filing), never to EVENTS.
-# It declares EVENTS_HISTORY itself (NATS_REPLICAS below, as the feed's), then
-# waits up to 3 minutes for go-market-store's batched consumer on it,
-# market-store-events-history, and stops before publishing if it is not there.
+# It creates EVENTS_HISTORY when absent, with NATS_REPLICAS replicas (below,
+# required, as the feed's nats.replicas). An existing EVENTS_HISTORY is never
+# changed: if its replicas differ from NATS_REPLICAS, or its settings from
+# go-platform's definition, the run fails before publishing, so check the
+# stream's replicas (jsz above, stream_detail[].config.num_replicas) before
+# deleting a running Job. It then waits up to 3 minutes for go-market-store's
+# batched consumer on it, market-store-events-history, checks that the
+# consumer's filter takes events_history.sec_history.filing, and stops before
+# publishing otherwise.
 # It waits before each company (and every 500 publishes) while that consumer
 # has more than 5,000 messages to settle. Live events on EVENTS do not wait
 # behind the load, and EVENTS keeps its 7-day replay window. It reads the
@@ -30,9 +49,8 @@
 #
 # The last log line, "history load summary", gives "published": publishes
 # JetStream acknowledged, not rows stored. Once market-store-events-history
-# has drained (marketstore_events_history_consumer_pending and
-# marketstore_events_history_consumer_ack_pending both at 0 after the Job
-# exits: a batch can be delivered and still writing), the
+# has drained (num_pending and num_ack_pending both 0 in JetStream, as above,
+# after the Job exits: a batch can be delivered and still writing), the
 # rows this run stored are the check (received_at is the load's own time):
 #   SELECT count(*) FROM events
 #   WHERE source = 'sec_history' AND received_at >= '<the Job's start time>';
