@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (registry logins after the Gitea ports change)
+
+- Gitea's nginx proxy tells Gitea the request came over HTTPS on 443. With the ports bound to loopback (below), the registry still advertised its token address as `http://gitea.tailbecff0.ts.net/v2/token`, which nothing can reach any more, so `docker login` and every release's "Log in to Gitea registry" step failed from 2026-12-13.
+
 ### Security (Gitea host ports bound to loopback)
 
 - `gitea_setup` role: the Gitea container's HTTP (3000) and SSH (2222) ports and the nginx proxy's port 80 are published on `127.0.0.1` only.
