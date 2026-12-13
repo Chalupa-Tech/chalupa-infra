@@ -16,10 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security (platform phase-121, credentials on a reused runner)
 
-- `go-ci-reusable.yml` Build & Test passes `GH_PAT` to git through the job's environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0` in `$GITHUB_ENV`) instead of `git config --global`.
-  On a runner whose home directory outlives the job, such as our own runner `chalupa-fw`, the global form left the token in `~/.gitconfig` for every later job on the host; Lint already passed it through the step's environment.
-  On GitHub's runners nothing changes.
-- `image-check-reusable.yml` removes the loaded image `image-check:local` in a last step that runs whatever failed before it: when the secret scan fails, that image holds the token, and on a reused runner it stayed in Docker.
+- `go-ci-reusable.yml` Build & Test fetches private modules with `GH_PAT` in one step (`go mod download`, the rewrite in that step's `GIT_CONFIG_*` variables, as Lint already did) instead of `git config --global`.
+  Build and Test, and so the repository's test binaries, no longer see the token, and on a runner whose home directory outlives the job, such as our own runner `chalupa-fw`, it no longer stays in `~/.gitconfig` for every later job on the host.
+  On GitHub's runners nothing else changes.
+- `image-check-reusable.yml` loads the tested image under a tag of its own run attempt (`image-check-local:<run id>-<attempt>`, was `image-check:local`) and removes it in a last step that runs whatever failed before it, failing the job if Docker refuses: when the secret scan fails, that image holds the token, and on a reused runner it stayed in Docker.
 
 ### Security (Gitea host ports bound to loopback)
 

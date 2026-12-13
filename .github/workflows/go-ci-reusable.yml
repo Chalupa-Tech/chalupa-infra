@@ -135,19 +135,20 @@ jobs:
       - name: Allow the toolchain go.mod asks for
         run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
 
-      # Through the job's environment, not `git config --global`: on our own
-      # runner (label chalupa-fw) the home directory outlives the job, and the
-      # token would stay in ~/.gitconfig for every later job on the host.
-      - name: Configure Git for Private Modules
+      # Fetch private modules with the token in this step only, as Lint does:
+      # Build and Test never see it, so neither the repository's test binaries
+      # nor a later job on a reused runner (label chalupa-fw, whose home
+      # directory outlives the job) can read it. `git config --global` left it
+      # in ~/.gitconfig there.
+      - name: Download private modules
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         if: env.GH_PAT != ''
         run: |
-          {
-            echo "GIT_CONFIG_COUNT=1"
-            echo "GIT_CONFIG_KEY_0=url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
-            echo "GIT_CONFIG_VALUE_0=https://github.com/Chalupa-Tech"
-          } >> "$GITHUB_ENV"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
+          export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
+          go mod download
 
       - name: Start TimescaleDB
         if: inputs.timescaledb_image != ''
