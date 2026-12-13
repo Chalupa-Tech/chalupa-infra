@@ -23,7 +23,7 @@
 #
 # A consumer's state is read from JetStream, not from the store's gauges
 # (they keep their last value when the store's poll fails or it restarts):
-#   kubectl get --raw "/api/v1/namespaces/nats/pods/nats-0:8222/proxy/jsz?consumers=true&acc=\$G"
+#   kubectl get --raw "/api/v1/namespaces/nats/pods/nats-0:8222/proxy/jsz?config=true&accounts=true&streams=true&consumers=true"
 # and find the consumer by name under account_details[].stream_detail[]
 # .consumer_detail[]. Its cluster.leader names the server to ask again: only
 # the leader's counts are current (on 2026-12-13 a follower said 103,720
@@ -61,6 +61,10 @@
 # outcome="terminated"} and marketstore_event_messages_skipped_total over the
 # run, and account for the difference with
 # marketstore_event_messages_unchanged_total{source="sec_history"}.
+# A refused message is refused again by any rerun (the store refuses only
+# rows the database rejects), and a retry list holds only companies the load
+# did not publish whole: find a refused row in go-market-store's log
+# ("rejected") and fix it there, not by a retry.
 #
 # A retry is a second Job whose args add "-companies" and a list exactly as
 # printed (CIK=SYM[/SYM],...), which does not depend on the universe or
