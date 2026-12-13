@@ -6,8 +6,6 @@ name: Reusable Go CI
 #   jobs:
 #     ci:
 #       uses: Chalupa-Tech/chalupa-infra/.github/workflows/go-ci-reusable.yml@main
-#       secrets:
-#         GH_PAT: ${{ secrets.GH_PAT }}
 #
 # The caller must trigger on pull_request with
 # types: [opened, edited, synchronize, reopened], because the pr-title job
@@ -30,7 +28,7 @@ name: Reusable Go CI
 # not fall back: the job waits in the queue.
 #
 # A third-party runner (Sengi) is named by the `runner` input, never by
-# CI_RUNNER, in a caller that passes no GH_PAT:
+# CI_RUNNER, in a caller that passes no secret:
 #
 #     with:
 #       runner: ${{ vars.CI_RUNNER_TOKENLESS }}
@@ -38,13 +36,14 @@ name: Reusable Go CI
 # A re-run of an older run keeps that run's caller file, which may pass
 # GH_PAT, and reads the variables of today. It passes no `runner`, so it
 # stays on CI_RUNNER, which therefore names only a runner we own.
+# No job reads a secret, so none holds one: every Chalupa-Tech module a
+# caller builds against is public.
 # An unset variable is an empty input, and CI_RUNNER decides.
 #
 # Change scope (platform phase-126): Build & Test and Lint are skipped when a
 # run of the same job already passed on the exact tree they would test, with
-# the same configuration (this file, lint/, the inputs, the runner label,
-# whether GH_PAT was given): the pull request's own tree (a title or
-# description edit), or, for a one-commit pull request whose only change is
+# the same configuration (this file, lint/, the inputs and the runner label):
+# the pull request's own tree (a title or description edit), or, for a one-commit pull request whose only change is
 # CHANGELOG.md version headings (a release PR), the base's tree. The Change
 # Scope job decides with scripts/ci/change_scope.py (its docstring has the
 # rule); each heavy job runs unless a Change Scope that succeeded answers
@@ -56,7 +55,7 @@ on:
   workflow_call:
     inputs:
       runner:
-        description: 'Runner label for every job, ahead of the CI_RUNNER variable. The only way to name a third-party runner: the caller then passes no GH_PAT (header comment).'
+        description: 'Runner label for every job, ahead of the CI_RUNNER variable. The only way to name a third-party runner: the caller then passes no secret (header comment).'
         required: false
         type: string
         default: ''
@@ -102,7 +101,7 @@ on:
         default: false
     secrets:
       GH_PAT:
-        description: 'Lets go build fetch private Chalupa-Tech modules'
+        description: 'Ignored: no job reads it. Declared so that a caller still passing it stays valid (go-telemetry-mesh).'
         required: false
 
 jobs:
@@ -194,7 +193,7 @@ jobs:
           SCOPE_RUNNER: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
           # This job's own check run, whose name gives the caller's prefix.
           SCOPE_CHECK_RUN_ID: ${{ job.check_run_id }}
-          SCOPE_HAS_TOKEN: ${{ secrets.GH_PAT != '' }}
+          SCOPE_HAS_TOKEN: 'false'
         run: |
           # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
           # would take the move inside it and keep its own files in place.
@@ -236,31 +235,6 @@ jobs:
       # caller whose go.mod asks for a newer toolchain than go_version still built.
       - name: Allow the toolchain go.mod asks for
         run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
-
-      # Fetch private modules with the token in this step only, as Lint does:
-      # Build and Test never see it, so neither the repository's test binaries
-      # nor a later job on a reused runner (label chalupa-fw, whose home
-      # directory outlives the job) can read it. `git config --global` left it
-      # in ~/.gitconfig there.
-      - name: Download private modules
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-          RACE: ${{ inputs.race }}
-        if: env.GH_PAT != ''
-        run: |
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
-          export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
-          # Load what Build and Test load, the way they load them: from
-          # vendor/ when the module vendors, Build's packages, and Test's
-          # with test imports and, as Test runs, the race build tag.
-          # `go mod download` ignored vendor/ and fetched every module.
-          go list -deps ./... > /dev/null
-          if [ "$RACE" = true ]; then
-            go list -deps -test -race ./... > /dev/null
-          else
-            go list -deps -test ./... > /dev/null
-          fi
 
       - name: Start TimescaleDB
         if: inputs.timescaledb_image != ''
@@ -342,28 +316,6 @@ jobs:
       # caller whose go.mod asks for a newer toolchain than go_version still built.
       - name: Allow the toolchain go.mod asks for
         run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
-
-      # Fetch private modules with the token, then stop: the third-party lint
-      # action below never sees the credential. The URL rewrite is passed
-      # through GIT_CONFIG_* variables, so it exists only for this step's
-      # processes and a failed download cannot leave the token in global git
-      # config. Without a token there is nothing private to fetch, so the step
-      # is a no-op and the lint action fetches what it needs itself.
-      - name: Download private modules
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-        run: |
-          if [ -z "$GH_PAT" ]; then
-            echo "No GH_PAT: skipping module download."
-            exit 0
-          fi
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
-          export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
-          # Load what lint loads, the way it loads it: from vendor/ when the
-          # module vendors, test files included, no build tags (golangci-lint's
-          # defaults; no caller sets others). `go mod download` ignored vendor/.
-          go list -deps -test ./... > /dev/null
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9

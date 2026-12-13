@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase-127, no token for Go CI or image builds)
+
+- `go-ci-reusable.yml` takes a `runner` input, the only way a caller names a third-party runner; `CI_RUNNER` stays on our own, so a re-run of an older run never takes `GH_PAT` there.
+- No job of `go-ci-reusable.yml` reads `GH_PAT`: the Chalupa-Tech modules are public.
+  The secret stays declared, and ignored, for a caller that still passes it; `Go CI Prefetch Test` is removed with the download steps it tested.
+- `release-reusable.yml` passes the image build no `GH_PAT`.
+
 ### Changed (platform phase-126, CI runs only what the change needs)
 
 - `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml` have a `Change Scope` job (`scripts/ci/change_scope.py`) that skips a heavy job (Go `Build & Test` and `Lint`, the Python `Tests` job's test command and `Lint`, the image check) when the same caller's same job already passed on the exact tree it would test, with the same configuration: the workflow file, `lint/` where the workflow reads it, the call's inputs, the runner label and whether `GH_PAT` was given.
