@@ -291,26 +291,6 @@ jobs:
             exit 1
           fi
 
-      # COPY keeps each file's mode, so an image's files are only as readable
-      # as the checkout's. A runner with a strict umask checks out files only
-      # their owner can read, and an image that drops root (USER 10001) then
-      # cannot read its own code: py-ranking-rig's image test on Sengi,
-      # 2026-12-13, "Permission denied" on /app/run_tests.py. Give the context
-      # the modes of a checkout made under umask 022, so every runner builds the
-      # same image (the same step in image-check-reusable.yml and
-      # build-push-reusable.yml; image-check-inputs-test.sh keeps them identical).
-      - name: Give the build context a default checkout's modes
-        run: |
-          set -euo pipefail
-          # default-modes: begin
-          echo "umask $(umask), uid $(id -u); before:"
-          ls -ld -- "$BUILD_CONTEXT" "$BUILD_CONTEXT"/* 2>/dev/null | head -n 6 || true
-          # Read for all, search for all on directories (execute for all where
-          # anyone could already execute), write for the owner only. -R does not
-          # follow a link met on the way, so nothing outside the context changes.
-          chmod -R -- a+rX,go-w "$BUILD_CONTEXT"
-          # default-modes: end
-
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 

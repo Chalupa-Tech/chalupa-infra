@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed (platform phase-119, CI on Sengi runners)
-
-- `image-check-reusable.yml` and `build-push-reusable.yml` give the build context the modes of a checkout made under umask 022 (`chmod -R -- a+rX,go-w`) before building, and print the umask and the context's modes they found.
-  `COPY` keeps each file's mode, so on a runner with a strict umask an image that drops root could not read its own files: py-ranking-rig's image test on Sengi failed with "Permission denied" on `/app/run_tests.py` (2026-12-13).
-  A link met inside the context is not followed, so nothing outside it changes.
-- `scripts/ci-tests/image-check-inputs-test.sh` runs the step on a context left as umask 077 leaves it, and checks the step is the same text in both workflows and sits between the on-disk context check and the first build in every job that builds.
-
 ### Changed (platform phase-126, CI runs only what the change needs)
 
 - `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml` have a `Change Scope` job (`scripts/ci/change_scope.py`) that skips a heavy job (Go `Build & Test` and `Lint`, the Python `Tests` job's test command and `Lint`, the image check) when the same caller's same job already passed on the exact tree it would test, with the same configuration: the workflow file, `lint/` where the workflow reads it, the call's inputs, the runner label and whether `GH_PAT` was given.
