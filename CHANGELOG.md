@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `release-reusable.yml` and `build-push-reusable.yml` take `${{ vars.RELEASE_RUNNER || 'ubuntu-latest' }}` the same way. Those jobs hold the Tailscale OAuth client, the Gitea registry password and `GH_PAT`, so `RELEASE_RUNNER` is only ever set to a runner we own, never a third party's; that runner needs Docker with Buildx, git, gh, jq, yq and passwordless sudo.
   Go CI and the image check pass `GH_PAT` when the caller gives it, so a repository that passes it should not set `CI_RUNNER` until that secret is replaced by one that can only read go-platform.
   Why: the organisation's included Actions minutes ran out on 2026-12-12 and private repositories' jobs stopped starting; this lets each private repository move its CI to another hosted runner while public repositories stay on GitHub's.
+- `go-ci-reusable.yml` does not save `setup-go`'s or `golangci-lint`'s cache when `CI_RUNNER` is `chalupa-fw`, our own runner: its caches stay on its disk, and saving them to GitHub from there held a job for 17 minutes (2026-12-13).
 
 ### Added (platform phase-114e, reusable Python CI)
 
