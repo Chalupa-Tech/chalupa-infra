@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (CI runner chosen by the calling repository)
+
+- `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml`: every job's `runs-on` is `${{ vars.CI_RUNNER || 'ubuntu-latest' }}`.
+  A repository with no `CI_RUNNER` Actions variable runs exactly as before; one that sets it moves those jobs to that runner label with no change to its own workflow files.
+  The value must be a single label for an x64 Linux runner with Docker and Buildx.
+  An organization variable of the same name also counts as set, and a label that no runner serves leaves the job queued; it does not fall back.
+  `release-reusable.yml` and `build-push-reusable.yml` are unchanged and stay on `ubuntu-latest`: those jobs hold the Tailscale OAuth client, the Gitea registry password and `GH_PAT`, which must not reach a third-party runner.
+  Go CI and the image check pass `GH_PAT` when the caller gives it, so a repository that passes it should not set `CI_RUNNER` until that secret is replaced by one that can only read go-platform.
+  Why: the organisation's included Actions minutes ran out on 2026-12-12 and private repositories' jobs stopped starting; this lets each private repository move its CI to another hosted runner while public repositories stay on GitHub's.
+
 ### Added (platform phase-114e, reusable Python CI)
 
 - `python-ci-reusable.yml`: the Python repositories' CI, as `go-ci-reusable.yml` is the Go ones'. Jobs `Conventional PR Title`, `Tests` (`test_command`, then the caller's `check_command`, which runs even after a test failure), `Database Tests` (a TimescaleDB `timescaledb_image` and `db_test_command`, given `TIMESCALEDB_URL` and main's migrations as `TIMESCALEDB_MIGRATIONS`; skipped when no image is given), `Lint` and `Enforce Changelog` (with the same `changelog_release_gate`).
