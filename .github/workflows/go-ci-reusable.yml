@@ -126,6 +126,9 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
+          # Off on our own runner (label chalupa-fw): its Go caches stay on its
+          # disk, and saving them to GitHub from there held a job for 17 minutes.
+          cache: ${{ vars.CI_RUNNER != 'chalupa-fw' }}
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
@@ -205,6 +208,9 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
+          # Off on our own runner (label chalupa-fw): its Go caches stay on its
+          # disk, and saving them to GitHub from there held a job for 17 minutes.
+          cache: ${{ vars.CI_RUNNER != 'chalupa-fw' }}
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
@@ -238,6 +244,8 @@ jobs:
           # One run lists every finding: the default shows at most three
           # repeats of one message and hides the rest until they are fixed.
           args: --max-same-issues=0
+          # As for setup-go above: no cache upload from our own runner.
+          skip-save-cache: ${{ vars.CI_RUNNER == 'chalupa-fw' }}
 
       # The shared rules (chalupa-infra lint/, design in chalupa-brain
       # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md) run
