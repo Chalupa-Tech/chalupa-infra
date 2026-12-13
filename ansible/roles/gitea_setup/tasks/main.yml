@@ -117,8 +117,12 @@
       # Log level
       GITEA__log__LEVEL: Info
     ports:
-      - "{{ gitea_http_port }}:{{ gitea_http_port }}"
-      - "{{ gitea_ssh_port }}:22"
+      # Loopback only: this host has a public address and Docker publishes a
+      # bare "host:container" port on every interface, past any host firewall.
+      # People and the cluster reach Gitea through `tailscale serve` (443),
+      # and the provisioning tasks call http://localhost.
+      - "127.0.0.1:{{ gitea_http_port }}:{{ gitea_http_port }}"
+      - "127.0.0.1:{{ gitea_ssh_port }}:22"
     volumes:
       - "{{ gitea_data_dir }}/data:/data/gitea:Z"
     networks:
@@ -182,7 +186,9 @@
     state: started
     restart_policy: unless-stopped
     ports:
-      - "80:80"
+      # Loopback only, for the same reason as the Gitea container's ports:
+      # `tailscale serve --https=443 http://localhost:80` is the only client.
+      - "127.0.0.1:80:80"
     volumes:
       - "{{ gitea_data_dir }}/nginx/conf/gitea-ssl.conf:/etc/nginx/conf.d/default.conf:ro"
       - "{{ gitea_data_dir }}/nginx/ssl:/etc/nginx/ssl:ro"
