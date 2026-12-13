@@ -238,16 +238,21 @@ def actions_runs(gh, sha):
     return [c for c in gh.check_runs(sha) if (c.get("app") or {}).get("slug") == "github-actions"]
 
 
-def caller_prefix(gh, head_sha, run_id):
+def caller_prefix(gh, head_sha, run_id, check_run_id=""):
     """The prefix GitHub puts before this caller's job names ("ci / ", or ""
     for a workflow run directly), read from this job's own check run, so
-    evidence comes only from the same caller job. Unknown unless exactly one
-    Change Scope check run of this run is on the head."""
-    mine = [c["name"] for c in actions_runs(gh, head_sha)
+    evidence comes only from the same caller job. That check run is the one
+    with id `check_run_id` (job.check_run_id) when given, otherwise the only
+    Change Scope check run of this run on the head; Unknown if there is none
+    such."""
+    mine = [c for c in actions_runs(gh, head_sha)
             if own_run(c, run_id) and (c.get("name") == SCOPE_NAME or c.get("name", "").endswith(" / " + SCOPE_NAME))]
+    if check_run_id:
+        mine = [c for c in mine if str(c.get("id")) == check_run_id]
     if len(mine) != 1:
-        raise Unknown(f"cannot tell which caller job this is: {len(mine)} {SCOPE_NAME} check runs of this run on the head")
-    return mine[0][: -len(SCOPE_NAME)]
+        raise Unknown(f"cannot tell which caller job this is: {len(mine)} {SCOPE_NAME} check runs of this run on the head"
+                      + (f" with id {check_run_id}" if check_run_id else ""))
+    return mine[0]["name"][: -len(SCOPE_NAME)]
 
 
 def job_runs(gh, sha, name, run_id):
@@ -328,7 +333,7 @@ def decide(env, jobs, config, gh):
     if git_out("rev-parse", "HEAD^2") != head_sha:
         return run_all("the test merge commit is not of the pull request's head")
     run_id = env.get("GITHUB_RUN_ID", "")
-    prefix = caller_prefix(gh, head_sha, run_id)
+    prefix = caller_prefix(gh, head_sha, run_id, env.get("SCOPE_CHECK_RUN_ID", ""))
     # Another run of this caller still deciding could run a job whose result
     # lands after this run's skipped check run.
     if any(c.get("name") == prefix + SCOPE_NAME and c.get("status") != "completed" and not own_run(c, run_id)

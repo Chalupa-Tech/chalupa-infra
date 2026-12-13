@@ -558,6 +558,22 @@ class Decisions(Case):
         gh.add(self.head, "Build & Test", "success", ("build", self.tree, CONFIG))
         self.assertEqual(self.decide(gh)[0]["build"], "skip")
 
+    def test_two_callers_in_one_run_are_told_apart_by_check_run_id(self):
+        # The rig: ci (python-ci) and Image (image-check) in one run.
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        gh.add(self.head, "Image / Build & Test", "failure", ("build", self.tree, CONFIG))
+        ci = gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=RUN_ID)
+        image = gh.add(self.head, "Image / Change Scope", None, status="in_progress", run_id=RUN_ID)
+        self.assertEqual(self.decide(gh, SCOPE_CHECK_RUN_ID=str(ci))[0]["build"], "skip")
+        self.assertEqual(self.decide(gh, SCOPE_CHECK_RUN_ID=str(image))[0]["build"], "run")
+        with self.assertRaises(cs.Unknown):
+            cs.caller_prefix(gh, self.head, RUN_ID, "")
+        for wrong in ("1", str(gh.add(self.head, "ci / Lint", "success", run_id=RUN_ID))):
+            with self.assertRaises(cs.Unknown):
+                cs.caller_prefix(gh, self.head, RUN_ID, wrong)
+
     def test_an_unknown_caller_raises(self):
         # Two callers of the reusable in one run, or none visible: Unknown, so main runs everything.
         self.build(CODE)

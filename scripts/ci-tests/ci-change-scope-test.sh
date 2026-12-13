@@ -115,6 +115,7 @@ for wf, (keys, always) in WORKFLOWS.items():
     denv = decide.get("env", {})
     want_env = {"SCOPE_INPUTS": "${{ toJSON(inputs) }}",
                 "SCOPE_RUNNER": "${{ vars.CI_RUNNER || 'ubuntu-latest' }}",
+                "SCOPE_CHECK_RUN_ID": "${{ job.check_run_id }}",
                 "SCOPE_HAS_TOKEN": "${{ secrets.GH_PAT != '' }}" if "GH_PAT" in str(doc[True]["workflow_call"].get("secrets", {})) else "false"}
     for k, v in want_env.items():
         if str(denv.get(k)) != v:
@@ -240,7 +241,8 @@ run_scope() {
   cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
   cat > "$WORK/ctx.json" <<EOF
 {"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}}}},
- "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": ""}, "secrets": {"GH_PAT": ""}}
+ "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": ""}, "secrets": {"GH_PAT": ""},
+ "job": {"check_run_id": 7}}
 EOF
   set +e
   (cd "$REPO" && RUNNER_TEMP="$WORK/runner" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 \
