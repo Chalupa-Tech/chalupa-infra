@@ -17,8 +17,9 @@
 #    Scope runs the script and rules of the workflow's own commit, from a
 #    cleared directory, with the call's configuration and the full history;
 #    the jobs that read more than the change never read Change Scope; Change
-#    Scope inherits the caller's permissions and every other job reads
-#    contents only.
+#    Scope inherits the caller's permissions, and every other job of the
+#    Python and image workflows reads contents only (the Go jobs keep the
+#    caller's, as before).
 # 3. Each workflow's Change Scope and the Python Tests job, run through
 #    workflow-job.py on a test merge commit: Change Scope answers "run" for
 #    every job when it cannot read GitHub, even with a stale scope directory
@@ -123,6 +124,10 @@ for wf, (keys, always) in WORKFLOWS.items():
             err(wf, f"{jid} runs on {job.get('runs-on')!r}, not the label SCOPE_RUNNER records")
     if scope["steps"][0].get("with", {}).get("fetch-depth") != 0:
         err(wf, "Change Scope's checkout is not the full history (it counts the pull request's commits)")
+    guard = scope["steps"][1]
+    if guard.get("name") != "The scope checkout directory is not the caller's" or "if" in guard \
+            or not re.search(r'if \[ -e \.ci-scope \]; then\n.*\n\s*exit 1\n\s*fi', guard.get("run", "")):
+        err(wf, "Change Scope does not refuse a caller repository that has its own .ci-scope before checking out there")
     pinned = scope["steps"][2].get("with", {})
     if (pinned.get("repository"), pinned.get("ref"), pinned.get("path")) != \
             ("${{ job.workflow_repository }}", "${{ job.workflow_sha }}", ".ci-scope"):
@@ -178,7 +183,7 @@ for wf, (keys, always) in WORKFLOWS.items():
         if len(records) != 1:
             err(wf, f"{jid} has {len(records)} record steps, not 1"); continue
         rec = records[0]
-        if f"ci-tested-tree::{key} tree=$(git rev-parse 'HEAD^{{tree}}') config=${{CONFIG:-none}}" not in rec["run"]:
+        if rec["run"].strip() != f"echo \"::notice title=ci-tested-tree::{key} tree=$(git rev-parse 'HEAD^{{tree}}') config=${{CONFIG:-none}}\"":
             err(wf, f"{jid} records under another key or format: {rec['run']}")
         if rec.get("env", {}).get("CONFIG") != "${{ needs.scope.outputs.config }}":
             err(wf, f"{jid}'s record does not carry Change Scope's config")

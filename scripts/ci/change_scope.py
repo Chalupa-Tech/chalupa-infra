@@ -168,12 +168,21 @@ def config_id(rules_dir, rules_paths, env):
         top = root / rel
         if not top.exists():
             raise Unknown(f"rules path {rel} is missing from {rules_dir}")
-        files = [top] if top.is_file() else sorted(p for p in top.rglob("*") if p.is_file())
-        for f in files:
-            field(b"file")
+        # Every entry, a symbolic link as its target (never followed), a
+        # directory by its name alone.
+        entries = [top] if not top.is_dir() or top.is_symlink() else sorted(top.rglob("*"))
+        for f in entries:
             field(f.relative_to(root).as_posix().encode())
-            field(b"x" if os.access(f, os.X_OK) else b"-")
-            field(f.read_bytes())
+            if f.is_symlink():
+                field(b"link")
+                field(os.readlink(f).encode())
+            elif f.is_dir():
+                field(b"dir")
+            elif f.is_file():
+                field(b"file-x" if os.access(f, os.X_OK) else b"file")
+                field(f.read_bytes())
+            else:
+                raise Unknown(f"{f} is neither a file, a directory nor a link")
     for key in ("SCOPE_INPUTS", "SCOPE_RUNNER", "SCOPE_HAS_TOKEN"):
         if key not in env:
             raise Unknown(f"{key} is not set")
@@ -275,6 +284,8 @@ def evidence(gh, runs, job, tree, config):
     executed = [c for c in runs if c.get("conclusion") != "skipped"]
     if not executed:
         return "none", "no run"
+    if not all(c.get("completed_at") for c in executed):
+        return "fail", "a finished run has no completion time, so its order is unknown"
     last_done = max(c.get("completed_at") or "" for c in executed)
     latest = [max(executed, key=lambda c: c["id"])]
     latest += [c for c in executed if (c.get("completed_at") or "") == last_done and c is not latest[0]]
@@ -318,6 +329,11 @@ def decide(env, jobs, config, gh):
         return run_all("the test merge commit is not of the pull request's head")
     run_id = env.get("GITHUB_RUN_ID", "")
     prefix = caller_prefix(gh, head_sha, run_id)
+    # Another run of this caller still deciding could run a job whose result
+    # lands after this run's skipped check run.
+    if any(c.get("name") == prefix + SCOPE_NAME and c.get("status") != "completed" and not own_run(c, run_id)
+           for c in actions_runs(gh, head_sha)):
+        return run_all(f"another run's {SCOPE_NAME} on this head is not finished")
     base = git_out("rev-parse", "HEAD^1")
     tree = git_out("rev-parse", "HEAD^{tree}")
     klass, why = classify(base, "HEAD")

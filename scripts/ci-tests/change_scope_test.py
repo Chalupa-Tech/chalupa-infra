@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -142,7 +143,8 @@ class FakeGitHub(cs.GitHub):
         self.runs.setdefault(sha, []).append({
             "id": cid, "name": name, "status": status,
             "conclusion": conclusion if done else None,
-            "completed_at": (completed_at or f"2026-12-13T10:{self.clock:02d}:00Z") if done else None,
+            "completed_at": (completed_at or (datetime(2026, 12, 13, 10) + timedelta(seconds=self.clock))
+                             .strftime("%Y-%m-%dT%H:%M:%SZ")) if done else None,
             "app": {"slug": app},
             "details_url": f"https://github.com/o/r/actions/runs/{run_id}/job/{cid}",
             "output": {"annotations_count": len(notes)},
@@ -352,6 +354,32 @@ class Decisions(Case):
         gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
         gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG), completed_at="2026-12-13T11:00:00Z")
         self.assertEqual(self.decide(gh)[0]["build"], "skip")
+
+    def test_a_finished_run_without_a_completion_time_runs(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG))
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        gh.runs[self.head][0]["completed_at"] = None
+        self.assertEqual(self.decide(gh)[0]["build"], "run")
+
+    def test_another_runs_unfinished_change_scope_runs_everything(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id="4001")
+        self.assertEqual(self.decide(gh)[0], {"build": "run", "lint": "run"})
+
+    def test_the_times_order_past_an_hour_of_runs(self):
+        # The fake's clock: a run completed later sorts later, however many.
+        self.build(CODE)
+        gh = FakeGitHub()
+        for _ in range(110):
+            gh.add(self.head, "ci / Lint", "success")
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        gh.add(self.head, "ci / Build & Test", "failure", ("build", self.tree, CONFIG))
+        gh.runs[self.head][-1]["id"] = 1  # created first, completed last
+        self.assertEqual(self.decide(gh)[0]["build"], "run")
 
     def test_a_cancelled_latest_run_is_run_again(self):
         self.build(CODE)
@@ -595,6 +623,29 @@ class Main(Case):
         self.assertEqual((rc, out["build"], out["config"]), (0, "run", ""))
         self.assertIn("SCOPE_INPUTS is not set", log)
 
+    def test_a_pass_on_this_tree_is_written_as_skip(self):
+        # The whole path: main() reads GitHub, decides and writes the answer.
+        self.build(CODE)
+        _, first, _ = self.run_main({})
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, first["config"]))
+        gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=RUN_ID)
+        real = cs.GitHub
+        cs.GitHub = lambda *a, **k: gh
+        try:
+            rc, out, log = self.run_main({})
+        finally:
+            cs.GitHub = real
+        self.assertEqual((rc, out["class"], out["build"], out["lint"], out["config"]),
+                         (0, "code", "skip", "run", first["config"]), log)
+
+    def test_no_pull_request_head_runs_everything(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        for bad in ("", "not-a-sha", self.head.upper()):
+            self.assertEqual(self.decide(gh, PR_HEAD_SHA=bad)[0], {"build": "run", "lint": "run"})
+
     def test_an_unwritable_summary_still_answers(self):
         self.build(VERSION)
         rc, out, log = self.run_main({}, summary=str(Path(self.tmp.name) / "no-such-dir" / "summary"))
@@ -616,6 +667,26 @@ class Main(Case):
         (d / "lint" / "x.yml").chmod(0o644)
         (d / "lint" / "x.yml").write_text("c\n")
         self.assertNotEqual(one, cs.config_id(d, ["wf.yml", "lint"], self.ENV))
+
+    def test_config_follows_symbolic_links_as_links(self):
+        d = Path(self.tmp.name) / "s"
+        (d / "lint" / "a").mkdir(parents=True)
+        (d / "lint" / "a" / "x.yml").write_text("a\n")
+        (d / "lint" / "b.yml").write_text("a\n")
+        (d / "lint" / "c.yml").symlink_to("b.yml")
+        one = cs.config_id(d, ["lint"], self.ENV)
+        (d / "lint" / "c.yml").unlink()
+        (d / "lint" / "c.yml").symlink_to("a/x.yml")  # same bytes, another target
+        self.assertNotEqual(one, cs.config_id(d, ["lint"], self.ENV))
+        (d / "lint" / "c.yml").unlink()
+        (d / "lint" / "c.yml").write_text("a\n")  # a file in place of the link
+        self.assertNotEqual(one, cs.config_id(d, ["lint"], self.ENV))
+        (d / "lint" / "c.yml").unlink()
+        (d / "lint" / "d").symlink_to("a")  # a linked directory is named, not followed
+        two = cs.config_id(d, ["lint"], self.ENV)
+        (d / "lint" / "d").unlink()
+        (d / "lint" / "d").symlink_to("b.yml")
+        self.assertNotEqual(two, cs.config_id(d, ["lint"], self.ENV))
 
     def test_config_has_no_ambiguous_boundaries(self):
         # One file holding what two files would serialise to, without lengths.
