@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Gitea registry token URL after the loopback change)
+
+- `gitea_setup` role: the nginx proxy tells Gitea the request came over `https` on port 443, as it did through `tailscale serve`, instead of its own listener's `http` and port 80.
+  Gitea trusts the proxy's headers and built the registry's token URL from them: `Bearer realm="http://gitea.tailbecff0.ts.net/v2/token"`.
+  Once port 80 was published on loopback only (the change below), every `docker login` and image pull from another host failed on that URL with "connection refused": go-notify v0.13.2's build failed at the login step (2026-12-13), and a node pulling an image it does not hold fails the same way.
+  Applying it recreates the `gitea-nginx-proxy` container, so the registry is unavailable for a moment.
+
+### Security (platform phase-121, credentials on a reused runner)
+
+- `go-ci-reusable.yml` Build & Test fetches private modules with `GH_PAT` in one step (`go mod download`, the rewrite in that step's `GIT_CONFIG_*` variables, as Lint already did) instead of `git config --global`.
+  Build and Test, and so the repository's test binaries, no longer see the token, and on a runner whose home directory outlives the job, such as our own runner `chalupa-fw`, it no longer stays in `~/.gitconfig` for every later job on the host.
+  On GitHub's runners nothing else changes.
+- `image-check-reusable.yml` loads the tested image under a tag of its own run attempt (`image-check-local:<run id>-<attempt>`, was `image-check:local`) and removes it in a last step that runs whatever failed before it, failing the job if Docker refuses: when the secret scan fails, that image holds the token, and on a reused runner it stayed in Docker.
+
 ### Security (Gitea host ports bound to loopback)
 
 - `gitea_setup` role: the Gitea container's HTTP (3000) and SSH (2222) ports and the nginx proxy's port 80 are published on `127.0.0.1` only.
