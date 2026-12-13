@@ -332,5 +332,37 @@ check "creates its own PR" has gh "gh pr create -R o/r --title chore: promote Un
 check "never merges the other-base PR" lacks gh "gh pr merge https://github.com/o/r/pull/9"
 check "merges the PR into main" has gh "gh pr merge https://github.com/o/r/pull/42 -R o/r --squash --auto --delete-branch"
 
+# No tag at all: Tier 2 numbers from 0.0.0 over the whole history.
+new_case no-tags
+git tag -d v0.13.0 >/dev/null
+changelog "### Added
+- thing" ""
+commit "feat: first (#1)"
+run_step
+check "exit 0" rc_is 0
+check "says there is no prior tag" has log "No prior tags. Scanning full history."
+check "promotes to v0.1.0" has gh "--title chore: promote Unreleased to v0.1.0"
+
+# git describe failing for another reason is not "no tag" (review class E1):
+# the step stops instead of numbering the release from 0.0.0.
+new_case describe-fails
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+commit "feat(book): thing (#91)"
+mkdir -p "$CASE_DIR/bin"
+cat > "$CASE_DIR/bin/git" <<EOF
+#!/usr/bin/env bash
+if [[ "\$1" == describe ]]; then
+  echo "fatal: detected dubious ownership in repository at '\$PWD'" >&2
+  exit 128
+fi
+exec $(command -v git) "\$@"
+EOF
+chmod +x "$CASE_DIR/bin/git"
+PATH="$CASE_DIR/bin:$PATH" run_step
+check "exit 1" rc_is 1
+check "says git describe failed" has log "::error::git describe failed, so the last tag is not known: fatal: detected dubious ownership"
+check "no PR from 0.0.0" lacks gh "gh pr create"
+
 echo "release-detect-version: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

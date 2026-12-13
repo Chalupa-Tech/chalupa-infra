@@ -72,6 +72,7 @@ jobs:
               - '.github/workflows/build-push-reusable.yml'
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
+              - 'scripts/ci-tests/gitea-hosts-test.sh'
               - 'scripts/ci-tests/workflow-job.py'
               - '.github/workflows/validate-infra.yml'
             imagecheck:
@@ -157,6 +158,9 @@ jobs:
 
       - name: Test the deploy job, tag push and input handling
         run: scripts/ci-tests/release-deploy-test.sh
+
+      - name: Test the Gitea hosts line of the release and build-push workflows
+        run: scripts/ci-tests/gitea-hosts-test.sh
 
   deploy-infra-detect-test:
     name: Deploy Trigger Test

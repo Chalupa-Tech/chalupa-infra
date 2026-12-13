@@ -281,7 +281,17 @@ jobs:
           # prefixes on each commit since LAST_TAG.
           # ---------------------------------------------------------------
           echo "Tier 2: deriving version from conventional commits."
-          LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          # Only git's own "no tag" answer means no prior tag: any other
+          # failure (a workspace git refuses, a broken clone) would number
+          # the release from 0.0.0.
+          if DESCRIBED=$(git describe --tags --abbrev=0 2>&1); then
+            LAST_TAG="$DESCRIBED"
+          elif grep -qE 'No names found|No tags can describe' <<< "$DESCRIBED"; then
+            LAST_TAG=""
+          else
+            echo "::error::git describe failed, so the last tag is not known: $DESCRIBED"
+            exit 1
+          fi
           if [[ -z "$LAST_TAG" ]]; then
             LAST_VERSION="0.0.0"
             RANGE="HEAD"
@@ -648,8 +658,16 @@ jobs:
       - name: Add Gitea to /etc/hosts
         if: steps.deployed.outputs.skip == 'false'
         run: |
+          # gitea-hosts: begin
           GITEA_IP=$(tailscale ip -4 gitea.tailbecff0.ts.net 2>/dev/null || tailscale status --json | jq -r '.Peer[] | select(.HostName=="gitea") | .TailscaleIPs[0]')
+          # Neither lookup found it (jq prints null, or nothing): say so here,
+          # not as a failed login to a host named in a bad hosts line.
+          if [[ ! "$GITEA_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not find Gitea's tailnet address (the lookup gave '${GITEA_IP}')."
+            exit 1
+          fi
           echo "${GITEA_IP} gitea.tailbecff0.ts.net" | sudo tee -a /etc/hosts
+          # gitea-hosts: end
 
       # The tag must still name the image the build-push job built: another
       # push of the same tag (a rebuild) would put a different image behind

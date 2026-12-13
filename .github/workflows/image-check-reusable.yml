@@ -331,3 +331,10 @@ jobs:
           done
           echo "::error::Could not confirm that $LOCAL_TAG is gone from the runner's Docker ($WHY)."
           exit 1
+
+      # The archive of every platform's image holds the token when the scan
+      # failed. The runner empties its temp directory between jobs; on our own
+      # runner a job stopped before that would leave it, so it goes here.
+      - name: Remove the exported images
+        if: ${{ always() && env.HAS_PAT == 'true' }}
+        run: rm -f "${RUNNER_TEMP:?}/image.tar"

@@ -65,7 +65,11 @@ case_() {
  "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {"run_id": "1", "run_attempt": "1"}}
 EOF
   set +e
+  # The runner's temp directory, holding what the export would have written.
+  mkdir -p "$CASE_DIR/temp"
+  printf 'not a real archive\n' > "$CASE_DIR/temp/image.tar"
   (cd "$CASE_DIR/repo" && GITHUB_WORKSPACE="$CASE_DIR/repo" JOB_OUTPUTS="$CASE_DIR/out.json" PATH="$WORK/bin:$PATH" \
+    RUNNER_TEMP="$CASE_DIR/temp" \
     python3 "$RUNNER" "$WF" image-check "$CASE_DIR/ctx.json" --skip "Run the test command in the image") \
     > "$CASE_DIR/log" 2>&1
   RC=$?
@@ -137,6 +141,7 @@ refused test-not-built "does not build it" app "" "linux/arm64" "" "python run_t
 # here it reaches the scan and fails there, as no image was exported.
 CASE_PAT=dummy case_ scan-without-test app "" "linux/amd64" "" ""
 check "the scan ran" has "--- run: Check the secret is in no layer"
+check "the exported images are removed after a failed scan" test ! -e "$CASE_DIR/temp/image.tar"
 case_ no-pat-no-scan app "" "linux/amd64" "" ""
 check "without a PAT the scan does not run" has "--- not run (if): Check the secret is in no layer"
 
