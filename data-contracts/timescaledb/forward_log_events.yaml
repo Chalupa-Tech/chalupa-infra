@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_events
 name: forward_log_events
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "A comparator fund's start, strategy change, closure or rename, with the filing or page that states it."

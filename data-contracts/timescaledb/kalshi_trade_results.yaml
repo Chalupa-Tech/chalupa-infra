@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.kalshi_trade_results
 name: kalshi_trade_results
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Each Kalshi trade with its market's settlement and result, read from the collected Kalshi rows."

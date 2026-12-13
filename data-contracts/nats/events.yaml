@@ -7,7 +7,7 @@ status: active
 domain: market-data
 description:
   purpose: News, earnings, analyst, insider and prediction-market events polled by go-event-feed, held until go-market-store writes them to the events table.
-  usage: One durable consumer, market-store-events, writes the events table. Nothing else reads the stream.
+  usage: One durable consumer, market-store-events, writes the events table. go-event-feed reads only the stream's creation time and last sequence, at start and shutdown. Nothing else reads the stream.
   limitations: The byte cap is 512 MiB from go-event-feed v0.6.0 (deployed 2026-12-11 16:29 UTC, market-data phase 35; go-platform v0.6.0 EventsMaxBytes); under the earlier 128 MiB cap the stream held about 5 of its 7 days at about 25 MB a day. At that rate 512 MiB is about 20 days, so the 7-day age limit binds first, but news_wide (v0.6.0) adds headline volume, measured in market-data phase 35's live check; a store outage longer than 7 days, or longer than what the cap holds if that is less, loses events. Never deploy a go-event-feed earlier than v0.6.0, which would declare the stream back to 128 MiB and evict everything above it. NatsStreamAtByteCap (over 95% of the cap for 30 minutes) fires while the stream sits at its cap, outage or not, and does not itself show a loss; each go-event-feed restart republishes about 11 MB into it (market-data phase 22). Messages the store skipped (insider lines, market-data phase 21) survive here only until they are evicted.
 servers:
   - server: nats
@@ -52,6 +52,7 @@ customProperties:
   - property: readers
     value:
       - go-market-store events consumer, market-store-events (go-market-store internal/consumer/events.go)
+      - go-event-feed at start and shutdown, the stream's creation time and last sequence only (internal/publisher/publisher.go EventsTail; market-data phase 22)
   - property: clock
     value: { event: "envelope event_time (when it happens) and published_at (the source's time), both optional", receipt: "received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:268), not JetStream's" }
   - property: policy
@@ -61,7 +62,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "7d or 512 MiB, whichever comes first" }, { tier: deleted, after: "7d or 512 MiB" }]
   - property: quality
-    value: { completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes (internal/event/event.go MsgID); an in-memory change filter that a restart empties", validity: "none on the stream; the consumer rejects bad messages by reason" }
+    value: { completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes, one id per publish (internal/publisher/dedup.go sendID); a change filter kept across a graceful restart in the bucket EVENTFEED_PUBLISHED when the start can trust it (market-data phase 22); otherwise, after a crash or any failure, the start republishes every current item once. After restoring EVENTS from a backup, delete that bucket's key clean first (data-contracts/nats/kv_eventfeed_published.yaml)", validity: "none on the stream; the consumer rejects bad messages by reason" }
   - property: backup
     value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal

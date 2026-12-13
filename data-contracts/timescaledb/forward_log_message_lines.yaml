@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_message_lines
 name: forward_log_message_lines
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The rows of the monthly message (ranked names, the Roth book's names and changes), written only after the rig's gate(tags, 'discord', ...) passed them."

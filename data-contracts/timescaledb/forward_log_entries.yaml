@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.forward_log_entries
 name: forward_log_entries
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "One entry per period, book and model (or comparator fund): the month's recorded ranking, written before the period's first open, chained by hash."
