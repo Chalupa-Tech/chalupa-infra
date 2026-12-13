@@ -1953,9 +1953,9 @@ Limitations: Empty until market-data phase 26.
 
 <a id="timescaledb-market-public-option-snapshots"></a>`timescaledb.market.public.option_snapshots` · `data-contracts/timescaledb/option_snapshots.yaml` · active
 
-Option chain snapshots of the watched underlyings, one row per contract per snapshot, kept as research history.
+Option chain snapshots of the watched underlyings, and of each S&P 500 stock once a day from a best-effort sweep that starts at 15:45 ET on days the market is open (go-schwab-feed 0.20.0 on), one row per contract per snapshot, kept as research history.
 Shown as a row count on the Schwab Trading dashboard; no service or backtest reads it yet.
-Limitations: Partial chains are possible when a multi-part publish fails after retries (go-schwab-feed internal/metrics/metrics.go option_snapshot_publish_failures_total). Prices are 4-byte reals.
+Limitations: The 1545 trigger names the slot, not the time of the prices. Each chain is fetched in turn and snapshot_at is its own fetch time, up to 16:00 ET, so read as-of by snapshot_at. A chain Schwab refused until the sweep ended is missing for that day, and the S&P 500 list is a copy inside go-schwab-feed. Partial chains are possible when a multi-part publish fails after retries (go-schwab-feed internal/metrics/metrics.go option_snapshot_publish_failures_total). Prices are 4-byte reals.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

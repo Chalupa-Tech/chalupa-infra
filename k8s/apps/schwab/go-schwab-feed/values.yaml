@@ -28,6 +28,13 @@ feed:
   quoteInterval: "10s"
   offHoursQuoteInterval: "5m"
   optionsInterval: "30m"
+  # The fixed snapshot that also takes the S&P 500 (go-schwab-feed >= v0.20.0;
+  # older images ignore it). Remove to turn the wide set off.
+  optionsWideSnapshot: "15:45"
+  # Chain requests a minute for the symbols the wide set adds: about 500 in 7
+  # minutes, which leaves time to retry refusals before 16:00. The most
+  # rateLimit 100 allows (the feed wants 30 left for the other pollers).
+  optionsWideRate: "70"
   positionInterval: "15m"
   historyInterval: "24h"
   intradayInterval: "30m"
