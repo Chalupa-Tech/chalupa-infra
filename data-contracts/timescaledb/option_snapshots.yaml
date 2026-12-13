@@ -6,7 +6,7 @@ version: 1.0.0
 status: active
 domain: market-data
 description:
-  purpose: Option chain snapshots of the watched underlyings, one row per contract per snapshot, kept as research history.
+  purpose: Option chain snapshots of the watched underlyings, and once a day at 15:45 ET of every S&P 500 stock, one row per contract per snapshot, kept as research history.
   usage: Shown as a row count on the Schwab Trading dashboard; no service or backtest reads it yet.
   limitations: Partial chains are possible when a multi-part publish fails after retries (go-schwab-feed internal/metrics/metrics.go option_snapshot_publish_failures_total). Prices are 4-byte reals.
 servers:
