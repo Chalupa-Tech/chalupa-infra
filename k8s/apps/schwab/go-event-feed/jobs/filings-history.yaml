@@ -19,7 +19,13 @@
 # (no pod listed: nothing still publishes to EVENTS); wait until
 # market-store-events has nothing pending or awaiting ack, read from JetStream
 # (below), as it stores what that run published; then apply this one with
-# -companies.
+# -companies. The cut-over is checked once both consumers have drained: the
+# stored count from the first run's start (the query below with the v0.8.x
+# Job's start time) against the two runs' "published" and the rows the store
+# found unchanged. A shortfall the counters below do not explain (EVENTS
+# evicting or expiring a message before market-store-events took it) is
+# repaired by applying this Job with the v0.8.x run's whole "history load
+# starting" list: the store drops rows it already holds unchanged.
 #
 # A consumer's state is read from JetStream, not from the store's gauges
 # (they keep their last value when the store's poll fails or it restarts):
@@ -34,13 +40,16 @@
 # EVENTS_HISTORY (subject events_history.sec_history.filing), never to EVENTS.
 # It creates EVENTS_HISTORY when absent, with NATS_REPLICAS replicas (below,
 # required, as the feed's nats.replicas). An existing EVENTS_HISTORY is never
-# changed: if its replicas differ from NATS_REPLICAS, or its settings from
-# go-platform's definition, the run fails before publishing, so check the
-# stream's replicas (jsz above, stream_detail[].config.num_replicas) before
-# deleting a running Job. It then waits up to 3 minutes for go-market-store's
-# batched consumer on it, market-store-events-history, checks that the
-# consumer's filter takes events_history.sec_history.filing, and stops before
-# publishing otherwise.
+# changed: the run fails before publishing if its replicas differ from
+# NATS_REPLICAS, or any setting from go-platform's definition (file storage,
+# subjects, work queue, discard new, 128 MiB, 2-minute duplicates, and no age
+# or message-count limit, subject transform, republish, mirror or source), so
+# check an existing stream's config in jsz above (stream_detail[].config)
+# before deleting a running Job. It then waits up to 3 minutes for
+# go-market-store's batched consumer on it: config.durable_name must be
+# market-store-events-history (an ephemeral consumer of that name is refused)
+# and its filter must take events_history.sec_history.filing, else it stops
+# before publishing.
 # It waits before each company (and every 500 publishes) while that consumer
 # has more than 5,000 messages to settle. Live events on EVENTS do not wait
 # behind the load, and EVENTS keeps its 7-day replay window. It reads the
@@ -61,10 +70,13 @@
 # outcome="terminated"} and marketstore_event_messages_skipped_total over the
 # run, and account for the difference with
 # marketstore_event_messages_unchanged_total{source="sec_history"}.
-# A refused message is refused again by any rerun (the store refuses only
-# rows the database rejects), and a retry list holds only companies the load
-# did not publish whole: find a refused row in go-market-store's log
-# ("rejected") and fix it there, not by a retry.
+# A terminated message (refused by the database, undecodable, or a subject
+# that disagrees with its body) left the queue without a row, and a retry list
+# holds only companies the load did not publish whole. Find the reason in
+# go-market-store's log and the terminated advisories, fix the cause, then
+# apply this Job with -companies naming the affected companies, or the whole
+# "history load starting" list when they cannot be told apart; check the
+# count again after the drain.
 #
 # A retry is a second Job whose args add "-companies" and a list exactly as
 # printed (CIK=SYM[/SYM],...), which does not depend on the universe or
