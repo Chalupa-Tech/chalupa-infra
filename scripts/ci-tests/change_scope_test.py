@@ -197,8 +197,13 @@ class Case(unittest.TestCase):
         e = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_RUN_ATTEMPT": "1",
              "GITHUB_RUN_ID": RUN_ID, "PR_HEAD_SHA": self.head}
         e.update(env)
-        if not any(cs.own_run(c, e["GITHUB_RUN_ID"]) and c["name"].endswith(cs.SCOPE_NAME) for c in gh.runs.get(self.head, [])):
-            gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=e["GITHUB_RUN_ID"])
+        # This job's own check run: the one the test made, else a new one.
+        mine = [c["id"] for c in gh.runs.get(self.head, [])
+                if cs.own_run(c, e["GITHUB_RUN_ID"]) and c["name"].endswith(cs.SCOPE_NAME)]
+        if not mine:
+            mine = [gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=e["GITHUB_RUN_ID"])]
+        if "SCOPE_CHECK_RUN_ID" not in e and len(mine) == 1:
+            e["SCOPE_CHECK_RUN_ID"] = str(mine[0])
         out, klass, _ = cs.decide(e, JOBS, CONFIG, gh)
         return {k: d for k, (d, _) in out.items()}, klass
 
@@ -478,12 +483,48 @@ class Decisions(Case):
         gh.add(self.m_head, "ci / Build & Test", "success", ("build", self.base_tree, CONFIG))
         self.assertEqual(self.decide(gh)[0]["build"], "run")
 
-    def test_an_unchanged_tree_uses_the_base(self):
-        # The pull request's tree is the base's: the base's pass is this tree's.
+    def test_an_unchanged_tree_does_not_use_the_base(self):
+        # Only a release PR borrows the base's pass.
         self.build({})
         gh = FakeGitHub()
         gh.add(self.m_head, "ci / Build & Test", "success", ("build", self.base_tree, CONFIG))
-        self.assertEqual(self.decide(gh), ({"build": "skip", "lint": "run"}, "unchanged"))
+        self.assertEqual(self.decide(gh), ({"build": "run", "lint": "run"}, "unchanged"))
+
+    def test_an_unfinished_change_scope_on_the_base_pull_request_runs_it(self):
+        self.build(VERSION)
+        gh = FakeGitHub()
+        gh.add(self.m_head, "ci / Build & Test", "success", ("build", self.base_tree, CONFIG))
+        self.assertEqual(self.decide(gh)[0]["build"], "skip")
+        gh.add(self.m_head, "ci / Change Scope", None, status="in_progress", run_id="4002")
+        self.assertEqual(self.decide(gh)[0]["build"], "run")
+
+    def test_a_second_unfinished_change_scope_of_this_run_counts(self):
+        # Only this job's own check run is left out, not the whole run.
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        mine = gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=RUN_ID)
+        gh.add(self.head, "ci / Change Scope", None, status="queued", run_id=RUN_ID)
+        self.assertEqual(self.decide(gh, SCOPE_CHECK_RUN_ID=str(mine))[0]["build"], "run")
+
+    def test_a_run_with_two_records_records_nothing(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        cid = gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        # Before and after the true record: neither one may win.
+        other = {"title": cs.RECORD_TITLE, "message": f"build tree={'0' * 40} config={CONFIG}"}
+        gh.notes[cid].insert(0, other)
+        self.assertEqual(self.decide(gh)[0]["build"], "run")
+        gh.notes[cid] = gh.notes[cid][1:] + [other]
+        self.assertEqual(self.decide(gh)[0]["build"], "run")
+
+    def test_no_check_run_id_runs_everything(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, CONFIG))
+        for missing in ("", "ci / Change Scope"):
+            with self.assertRaises(cs.Unknown):
+                cs.caller_prefix(gh, self.head, RUN_ID, missing)
 
     def test_version_only_with_a_second_commit_does_not_use_the_base(self):
         # An empty commit after a failure on this tree must not launder it.
@@ -645,11 +686,11 @@ class Main(Case):
         _, first, _ = self.run_main({})
         gh = FakeGitHub()
         gh.add(self.head, "ci / Build & Test", "success", ("build", self.tree, first["config"]))
-        gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=RUN_ID)
+        mine = gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=RUN_ID)
         real = cs.GitHub
         cs.GitHub = lambda *a, **k: gh
         try:
-            rc, out, log = self.run_main({})
+            rc, out, log = self.run_main({"SCOPE_CHECK_RUN_ID": str(mine)})
         finally:
             cs.GitHub = real
         self.assertEqual((rc, out["class"], out["build"], out["lint"], out["config"]),
@@ -684,25 +725,20 @@ class Main(Case):
         (d / "lint" / "x.yml").write_text("c\n")
         self.assertNotEqual(one, cs.config_id(d, ["wf.yml", "lint"], self.ENV))
 
-    def test_config_follows_symbolic_links_as_links(self):
+    def test_a_symbolic_link_in_the_rules_is_unknown(self):
+        # Where it points depends on where the job puts the rules.
         d = Path(self.tmp.name) / "s"
-        (d / "lint" / "a").mkdir(parents=True)
-        (d / "lint" / "a" / "x.yml").write_text("a\n")
+        (d / "lint").mkdir(parents=True)
         (d / "lint" / "b.yml").write_text("a\n")
         (d / "lint" / "c.yml").symlink_to("b.yml")
-        one = cs.config_id(d, ["lint"], self.ENV)
+        with self.assertRaises(cs.Unknown):
+            cs.config_id(d, ["lint"], self.ENV)
         (d / "lint" / "c.yml").unlink()
-        (d / "lint" / "c.yml").symlink_to("a/x.yml")  # same bytes, another target
-        self.assertNotEqual(one, cs.config_id(d, ["lint"], self.ENV))
-        (d / "lint" / "c.yml").unlink()
-        (d / "lint" / "c.yml").write_text("a\n")  # a file in place of the link
-        self.assertNotEqual(one, cs.config_id(d, ["lint"], self.ENV))
-        (d / "lint" / "c.yml").unlink()
-        (d / "lint" / "d").symlink_to("a")  # a linked directory is named, not followed
-        two = cs.config_id(d, ["lint"], self.ENV)
+        (d / "lint" / "d").symlink_to(".")
+        with self.assertRaises(cs.Unknown):
+            cs.config_id(d, ["lint"], self.ENV)
         (d / "lint" / "d").unlink()
-        (d / "lint" / "d").symlink_to("b.yml")
-        self.assertNotEqual(two, cs.config_id(d, ["lint"], self.ENV))
+        self.assertTrue(cs.config_id(d, ["lint"], self.ENV))
 
     def test_config_has_no_ambiguous_boundaries(self):
         # One file holding what two files would serialise to, without lengths.

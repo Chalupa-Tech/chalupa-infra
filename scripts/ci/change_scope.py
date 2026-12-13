@@ -168,15 +168,14 @@ def config_id(rules_dir, rules_paths, env):
         top = root / rel
         if not top.exists():
             raise Unknown(f"rules path {rel} is missing from {rules_dir}")
-        # Every entry, a symbolic link as its target (never followed), a
-        # directory by its name alone.
+        # Every entry, a directory by its name alone; no symbolic links.
         entries = [top] if not top.is_dir() or top.is_symlink() else sorted(top.rglob("*"))
         for f in entries:
             field(f.relative_to(root).as_posix().encode())
             if f.is_symlink():
-                field(b"link")
-                field(os.readlink(f).encode())
-            elif f.is_dir():
+                # Where it points depends on where the job puts the rules.
+                raise Unknown(f"{f.relative_to(root)} is a symbolic link")
+            if f.is_dir():
                 field(b"dir")
             elif f.is_file():
                 field(b"file-x" if os.access(f, os.X_OK) else b"file")
@@ -242,17 +241,23 @@ def caller_prefix(gh, head_sha, run_id, check_run_id=""):
     """The prefix GitHub puts before this caller's job names ("ci / ", or ""
     for a workflow run directly), read from this job's own check run, so
     evidence comes only from the same caller job. That check run is the one
-    with id `check_run_id` (job.check_run_id) when given, otherwise the only
-    Change Scope check run of this run on the head; Unknown if there is none
-    such."""
+    with id `check_run_id` (job.check_run_id); Unknown without it, or if it is
+    not a Change Scope check run of this run on the head."""
+    if not re.fullmatch(r"[0-9]+", check_run_id or ""):
+        raise Unknown("no check run id for this job (job.check_run_id)")
     mine = [c for c in actions_runs(gh, head_sha)
-            if own_run(c, run_id) and (c.get("name") == SCOPE_NAME or c.get("name", "").endswith(" / " + SCOPE_NAME))]
-    if check_run_id:
-        mine = [c for c in mine if str(c.get("id")) == check_run_id]
+            if own_run(c, run_id) and str(c.get("id")) == check_run_id
+            and (c.get("name") == SCOPE_NAME or c.get("name", "").endswith(" / " + SCOPE_NAME))]
     if len(mine) != 1:
-        raise Unknown(f"cannot tell which caller job this is: {len(mine)} {SCOPE_NAME} check runs of this run on the head"
-                      + (f" with id {check_run_id}" if check_run_id else ""))
+        raise Unknown(f"check run {check_run_id} is not a {SCOPE_NAME} check run of this run on the head")
     return mine[0]["name"][: -len(SCOPE_NAME)]
+
+
+def deciding(gh, sha, name, check_run_id):
+    """Whether another Change Scope of this caller on a commit is unfinished:
+    a job it runs could land after this run's skipped check run."""
+    return any(c.get("name") == name and c.get("status") != "completed" and str(c.get("id")) != check_run_id
+               for c in actions_runs(gh, sha))
 
 
 def job_runs(gh, sha, name, run_id):
@@ -265,14 +270,13 @@ def records(gh, check_run):
     """The (job, tree, config) records of a check run."""
     if not (check_run.get("output") or {}).get("annotations_count"):
         return set()
-    out = set()
-    for a in gh.annotations(check_run["id"]):
-        if a.get("title") != RECORD_TITLE:
-            continue
-        m = RECORD_RE.match((a.get("message") or "").strip())
-        if m:
-            out.add((m["job"], m["tree"], m["config"]))
-    return out
+    notes = [a for a in gh.annotations(check_run["id"]) if a.get("title") == RECORD_TITLE]
+    # A job records once; more than one record says nothing about which tree
+    # its result is for.
+    if len(notes) != 1:
+        return set()
+    m = RECORD_RE.match((notes[0].get("message") or "").strip())
+    return {(m["job"], m["tree"], m["config"])} if m else set()
 
 
 def evidence(gh, runs, job, tree, config):
@@ -333,24 +337,24 @@ def decide(env, jobs, config, gh):
     if git_out("rev-parse", "HEAD^2") != head_sha:
         return run_all("the test merge commit is not of the pull request's head")
     run_id = env.get("GITHUB_RUN_ID", "")
-    prefix = caller_prefix(gh, head_sha, run_id, env.get("SCOPE_CHECK_RUN_ID", ""))
-    # Another run of this caller still deciding could run a job whose result
-    # lands after this run's skipped check run.
-    if any(c.get("name") == prefix + SCOPE_NAME and c.get("status") != "completed" and not own_run(c, run_id)
-           for c in actions_runs(gh, head_sha)):
-        return run_all(f"another run's {SCOPE_NAME} on this head is not finished")
+    check_run_id = env.get("SCOPE_CHECK_RUN_ID", "")
+    prefix = caller_prefix(gh, head_sha, run_id, check_run_id)
+    if deciding(gh, head_sha, prefix + SCOPE_NAME, check_run_id):
+        return run_all(f"another {SCOPE_NAME} of this caller on this head is not finished")
     base = git_out("rev-parse", "HEAD^1")
     tree = git_out("rev-parse", "HEAD^{tree}")
     klass, why = classify(base, "HEAD")
 
     base_lookup, base_note = None, ""
-    if klass in ("unchanged", "version-only"):
+    if klass == "version-only":
         commits = int(git_out("rev-list", "--count", "HEAD^1..HEAD^2"))
         if commits != 1:
             base_note = f"the pull request has {commits} commits, so the base's pass is not used"
         else:
             m_head, base_note = squash_pr_head(base)
-            if m_head:
+            if m_head and deciding(gh, m_head, prefix + SCOPE_NAME, check_run_id):
+                base_note = f"a {SCOPE_NAME} on {base_note} is not finished"
+            elif m_head:
                 base_lookup = (m_head, git_out("rev-parse", f"{base}^{{tree}}"))
 
     out = {}
