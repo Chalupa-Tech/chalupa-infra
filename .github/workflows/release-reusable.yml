@@ -555,7 +555,8 @@ jobs:
       TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
       GITEA_REGISTRY_USER: ${{ secrets.GITEA_REGISTRY_USER }}
       GITEA_REGISTRY_PASSWORD: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
-      GH_PAT: ${{ secrets.GH_PAT }}
+      # No GH_PAT: a release build fetches nothing private, so the image
+      # build never holds the token.
 
   deploy:
     name: Update Image Tag in chalupa-infra
