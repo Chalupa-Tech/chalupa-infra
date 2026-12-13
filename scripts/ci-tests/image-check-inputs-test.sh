@@ -40,7 +40,8 @@ case_() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": {"context": $(json "$2"), "dockerfile": $(json "$3"), "platforms": $(json "$4"),
             "build_args": $(json "$5"), "test_command": $(json "$6")},
- "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {"run_id": "1", "run_attempt": "1"}}
+ "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {"run_id": "1", "run_attempt": "1"},
+ "needs": {"scope": {"outputs": {"rules": "", "image": ""}}}}
 EOF
   set +e
   (cd "$CASE_DIR/repo" && GITHUB_WORKSPACE="$CASE_DIR/repo" JOB_OUTPUTS="$CASE_DIR/out.json" PATH="$WORK/bin:$PATH" \
@@ -138,6 +139,9 @@ for job_id, job in wf["jobs"].items():
         if key.upper().startswith("INPUT_"):
             print(f"{job_id}: job env {key} is read by actions as an input")
             bad = 1
+    # Change Scope (scripts/ci-tests/ci-change-scope-test.sh tests it) builds nothing.
+    if job_id == "scope":
+        continue
     builds = [st for st in job.get("steps", []) if st.get("uses", "").startswith("docker/build-push-action")]
     # Two builds: every release platform with no push, then the runner's loaded for the test.
     shapes = [(st["with"].get("platforms"), st["with"].get("load"), st["with"].get("push"), st["with"].get("outputs"))

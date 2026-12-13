@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase-126, CI runs only what the change needs)
+
+- `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml` have a `Change Scope` job (`scripts/ci/change_scope.py`) that skips a heavy job (Go `Build & Test` and `Lint`, the Python `Tests` job's test command and `Lint`, the image check) when the same job already passed on the exact tree it would test, under the same workflow and shared rules.
+  That tree is the pull request's own (a title or description edit, or a push that changes nothing, runs only the cheap checks), or the base's for a change no build or test reads: a `CHANGELOG.md` whose only change is version headings, or Markdown at the root or under `docs/` that no `go:embed` can reach and no other file names.
+  So a release PR skips the heavy jobs only when the base commit's tree already passed them; a PR merged while behind `main` leaves an untested tree, and the next release PR then runs everything.
+  Each heavy job that runs records `ci-tested-tree: <job> tree=<tree> rules=<rules>` as a notice; of the completed runs with that record the latest decides, only a success skips, and an unfinished run of the job on the PR's head, a re-run attempt, or anything the script cannot read runs everything.
+  `Conventional PR Title`, `Enforce Changelog`, the Python `check_command` and `Database Tests` (which reads `main`'s migrations) always run.
+- The caller grants `checks: read` (with `contents: read`) for Change Scope to read earlier runs; without it every job runs, as before. `Change Scope` sets no permissions of its own, so a caller without `checks: read` still starts; `python-ci-reusable.yml` and `image-check-reusable.yml` set `contents: read` per job instead of for the whole workflow.
+- A skipped job reports "skipped", which a required check accepts; its check run replaces the earlier one under the same name only when that one passed on the same tree.
+- `scripts/ci-tests/ci-change-scope-test.sh` (validate-infra `CI Change Scope Test`) tests the classes, the decision against a fake GitHub, the wiring of the three workflows and the Tests job with each answer.
+
 ### Changed (paper-trading-realism phase-20, the reconciler pages)
 
 - `alert-rules.yaml`: a new `paper-trader-reconcile` group replaces the warning-level `PaperTraderReconcilerStalled`.

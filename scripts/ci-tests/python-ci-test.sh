@@ -44,6 +44,7 @@ run_job() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
  "github": {"event_name": "pull_request"},
+ "needs": {"scope": {"outputs": {"tests": "", "lint": "", "rules": ""}}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
 EOF
@@ -324,12 +325,16 @@ versions = [s["with"]["python-version"] for s in steps if str(s.get("uses", ""))
 sys.exit(0 if versions and all("inputs." not in str(v) for v in versions) else 1)
 PY
 
-# Lint has no switch: a skipped job would pass a required check.
+# Lint has no switch: a skipped job would pass a required check. Only Change
+# Scope skips it, when it already passed on the same tree and rules
+# (ci-change-scope-test.sh); no input does.
 new_case lint-always
-check "the Lint job has no if: and the workflow no lint input" python3 -I - "$WF" <<'PY'
+check "the Lint job's only if: is Change Scope's and the workflow has no lint input" python3 -I - "$WF" <<'PY'
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
-sys.exit(0 if "if" not in wf["jobs"]["lint"] and "lint" not in wf[True]["workflow_call"]["inputs"] else 1)
+cond = wf["jobs"]["lint"].get("if")
+sys.exit(0 if cond == "${{ !cancelled() && needs.scope.outputs.lint != 'skip' }}"
+         and "lint" not in wf[True]["workflow_call"]["inputs"] else 1)
 PY
 
 # --- Enforce Changelog -------------------------------------------------------
