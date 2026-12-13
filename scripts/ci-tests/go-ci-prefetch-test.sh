@@ -109,5 +109,31 @@ check "without -race, a race-only test import is not needed" rc_is 0
 run lint norace-test true
 check "lint, with no tags, resolves a !race test import" rc_is 1
 
+# Build compiles without -race even when Test uses it: a !race production
+# import is in Build's graph and must be loaded too.
+module norace-main no ""
+printf '//go:build !race\n\npackage main\n\nimport "example.invalid/dep"\n\nvar _ = dep.F\n' > "$WORK/norace-main/dep_norace.go"
+run build-and-test norace-main true
+check "with -race, a !race production import is still resolved, for Build" rc_is 1
+
+# The step's RACE is the workflow's race input, whose default is true, as Test's is.
+CASE=race-wiring
+python3 - "$WF" > "$WORK/$CASE.log" 2>&1 <<'PY' && RC=0 || RC=$?
+import sys, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+on = wf.get("on", wf.get(True))
+race = on["workflow_call"]["inputs"]["race"]
+steps = {s.get("name"): s for s in wf["jobs"]["build-and-test"]["steps"]}
+bad = []
+if race.get("default") is not True:
+    bad.append(f"race input default {race.get('default')!r}")
+for name in ("Download private modules", "Test"):
+    if steps[name].get("env", {}).get("RACE") != "${{ inputs.race }}":
+        bad.append(f"{name}: RACE is {steps[name].get('env', {}).get('RACE')!r}")
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
+check "the download step and Test read RACE from the race input" rc_is 0
+
 echo "go-ci-prefetch: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

@@ -283,13 +283,17 @@ jobs:
           echo "Tier 2: deriving version from conventional commits."
           # No prior tag only when git lists the tags reachable from HEAD and
           # there are none: any other failure (a workspace git refuses, a
-          # broken tag) would number the release from 0.0.0.
+          # broken tag) would number the release from 0.0.0. So "no prior tag"
+          # means the repository has no tag at all: `git tag -l` lists a tag
+          # ref it cannot read, where `git describe` and `git tag --merged`
+          # skip it without a word, and it lists tags HEAD cannot reach.
+          # Its stderr is kept with its output: a warning is not "no tag".
           if LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null); then
             :
-          elif REACHABLE=$(git tag --merged HEAD) && [[ -z "$REACHABLE" ]]; then
+          elif ALL_TAGS=$(git tag -l 2>&1) && [[ -z "$ALL_TAGS" ]]; then
             LAST_TAG=""
           else
-            echo "::error::git describe found no tag, yet HEAD has tags or they could not be listed: $(git describe --tags --abbrev=0 2>&1 >/dev/null)"
+            echo "::error::git describe found no tag, yet the repository has tags or they could not be listed: $(git describe --tags --abbrev=0 2>&1 >/dev/null)"
             exit 1
           fi
           if [[ -z "$LAST_TAG" ]]; then

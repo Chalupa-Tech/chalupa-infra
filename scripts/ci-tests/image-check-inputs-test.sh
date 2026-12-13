@@ -41,6 +41,12 @@ case "${DOCKER_STUB:-absent} $1 $2" in
     echo "[{}]"; exit 0 ;;
   "down image "*) echo "$DOWN" >&2; exit 1 ;;
   "context image "*) echo "$CTX" >&2; exit 1 ;;
+  # flaky: the first inspect finds no daemon, later ones say the tag is gone.
+  "flaky image rm") exit 0 ;;
+  "flaky image inspect")
+    echo inspect >> "$DOCKER_STATE"
+    if [ "$(grep -c . "$DOCKER_STATE")" = 1 ]; then echo "$DOWN" >&2; exit 1; fi
+    echo "$NO" >&2; exit 1 ;;
   "stuck image rm") echo "Error response from daemon: conflict" >&2; exit 1 ;;
   "stuck image inspect") echo "[{}]"; exit 0 ;;
 esac
@@ -159,6 +165,7 @@ refused test-not-built "does not build it" app "" "linux/arm64" "" "python run_t
 CASE_PAT=dummy case_ scan-without-test app "" "linux/amd64" "" ""
 check "the scan ran" has "--- run: Check the secret is in no layer"
 check "the scan failed on the archive holding the secret" has "--- failed (1): Check the secret is in no layer"
+check "for the reason it exists" has "::error::the secret is in the image: image.tar"
 check "the archive removal ran after that failure" has "--- run: Remove the exported images"
 check "the exported images are removed after a failed scan" test ! -e "$CASE_DIR/temp/image.tar"
 case_ no-pat-no-scan app "" "linux/amd64" "" ""
@@ -306,6 +313,27 @@ check "an image removed passes" rc_is 0
 check "the tag removed is the job's own" grep -qxF "$(tag_of "$CASE_DIR")" "$WORK/loaded.state"
 DOCKER_STUB=context case_ remove-context-broken app "" "linux/amd64" "" "python run_tests.py"
 check "a CLI error mentioning 'no such file' is not taken for removal" rc_is 1
+DOCKER_STUB=flaky DOCKER_STATE="$WORK/flaky.state" case_ remove-flaky app "" "linux/amd64" "" "python run_tests.py"
+check "a daemon that answers on the retry passes" rc_is 0
+check "it took the retry" test "$(grep -c . "$WORK/flaky.state")" = 2
+
+# The archive goes before anything that waits on Docker, and the Docker
+# removal has a time limit of its own (review class R10).
+CASE_DIR="$WORK/cleanup-order"; mkdir -p "$CASE_DIR"
+python3 - "$WF" > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["image-check"]["steps"]
+names = [s.get("name") for s in steps]
+a, d = names.index("Remove the exported images"), names.index("Remove the loaded image")
+bad = []
+if a > d:
+    bad.append("the archive is removed after the Docker image")
+if steps[d].get("timeout-minutes") != 5:
+    bad.append(f"Docker removal timeout {steps[d].get('timeout-minutes')!r}")
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
+check "the archive goes first, and the Docker removal has a time limit" rc_is 0
 DOCKER_STUB=down case_ remove-daemon-down app "" "linux/amd64" "" "python run_tests.py"
 check "a daemon that does not answer fails" rc_is 1
 check "says what Docker answered" has "Docker answered: Cannot connect to the Docker daemon"

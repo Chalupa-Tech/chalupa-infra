@@ -361,7 +361,7 @@ EOF
 chmod +x "$CASE_DIR/bin/git"
 PATH="$CASE_DIR/bin:$PATH" run_step
 check "exit 1" rc_is 1
-check "says git describe failed" has log "::error::git describe found no tag, yet HEAD has tags or they could not be listed: fatal: detected dubious ownership"
+check "says git describe failed" has log "::error::git describe found no tag, yet the repository has tags or they could not be listed: fatal: detected dubious ownership"
 check "no PR from 0.0.0" lacks gh "gh pr create"
 
 # git's own "no tag" answer is not enough when the tags cannot be listed
@@ -381,6 +381,30 @@ exec $(command -v git) "\$@"
 EOF
 chmod +x "$CASE_DIR/bin/git"
 PATH="$CASE_DIR/bin:$PATH" run_step
+check "exit 1" rc_is 1
+check "no PR from 0.0.0" lacks gh "gh pr create"
+
+# A tag ref git cannot read, with real git: describe and `tag --merged` skip
+# it without a word and exit as if there were no tag; `tag -l` lists it.
+new_case broken-tag-ref
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+commit "feat(book): thing (#91)"
+git tag -d v0.13.0 >/dev/null
+echo 1234567890123456789012345678901234567890 > .git/refs/tags/v0.13.0
+run_step
+check "exit 1" rc_is 1
+check "says the repository has tags" has log "yet the repository has tags"
+check "no PR from 0.0.0" lacks gh "gh pr create"
+
+# Tags that HEAD cannot reach are not "no prior tag" either.
+new_case tag-unreachable
+git checkout -q --orphan other
+git rm -rq --cached . >/dev/null
+changelog "### Added
+- thing" ""
+commit "feat: on a branch the tag is not on (#2)"
+run_step
 check "exit 1" rc_is 1
 check "no PR from 0.0.0" lacks gh "gh pr create"
 
