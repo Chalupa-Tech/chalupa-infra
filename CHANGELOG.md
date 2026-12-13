@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Gitea registry token URL after the loopback change)
+
+- `gitea_setup` role: the nginx proxy tells Gitea the request came over `https` on port 443, as it did through `tailscale serve`, instead of its own listener's `http` and port 80.
+  Gitea trusts the proxy's headers and built the registry's token URL from them: `Bearer realm="http://gitea.tailbecff0.ts.net/v2/token"`.
+  Once port 80 was published on loopback only (the change below), every `docker login` and image pull from another host failed on that URL with "connection refused": go-notify v0.13.2's build failed at the login step (2026-12-13), and a node pulling an image it does not hold fails the same way.
+  Applying it recreates the `gitea-nginx-proxy` container, so the registry is unavailable for a moment.
+
 ### Security (platform phase-121, credentials on a reused runner)
 
 - `go-ci-reusable.yml` Build & Test passes `GH_PAT` to git through the job's environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0` in `$GITHUB_ENV`) instead of `git config --global`.
