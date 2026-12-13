@@ -61,19 +61,19 @@ INPUT_GATES = {("go-ci-reusable.yml", "build"): ["run_build"], ("go-ci-reusable.
 
 
 def gate_errors(wf, where, cond, key, inputs):
-    """Evaluates a condition over every Change Scope result and answer and
-    every value of the inputs that gate it: it must hold exactly when those
-    inputs are on and Change Scope did not succeed with `skip`."""
+    """Evaluates a condition over every Change Scope result and answer, run
+    attempt and value of the inputs that gate it: it must hold exactly when
+    those inputs are on and Change Scope succeeded with `skip` on attempt 1."""
     out = []
-    for result, answer, *vals in itertools.product(("success", "failure", "skipped"), ("skip", "run", ""),
-                                                  *[(True, False)] * len(inputs)):
+    for result, answer, attempt, *vals in itertools.product(("success", "failure", "skipped"), ("skip", "run", ""),
+                                                           ("1", "2"), *[(True, False)] * len(inputs)):
         ctx = wj.Ctx({"needs": {"scope": {"result": result, "outputs": {key: answer}}},
-                      "inputs": dict(zip(inputs, vals))})
+                      "inputs": dict(zip(inputs, vals)), "github": {"run_attempt": attempt}})
         got = ctx.condition(cond)
-        want = all(vals) and not (result == "success" and answer == "skip")
+        want = all(vals) and not (result == "success" and answer == "skip" and attempt == "1")
         if got != want:
             out.append(f"{wf}: {where} {'runs' if got else 'is skipped'} when Change Scope ended {result} "
-                       f"with {key}={answer!r} and {dict(zip(inputs, vals))}")
+                       f"with {key}={answer!r} on attempt {attempt} and {dict(zip(inputs, vals))}")
     return out
 # workflow: (scope keys -> job id, the jobs that must never read Change Scope)
 WORKFLOWS = {
@@ -160,7 +160,9 @@ for wf, (keys, always) in WORKFLOWS.items():
         # GitHub needs to start a job after one is checked by name.
         if not (cond == "${{ !cancelled() }}" or cond.startswith("${{ !cancelled() && ")):
             err(wf, f"{jid}: without !cancelled() first a failed or skipped Change Scope would skip it")
-        gate = f"(needs.scope.result != 'success' || needs.scope.outputs.{key} != 'skip')"
+        # A re-run of failed jobs reuses this run's Change Scope answer, so a
+        # later attempt always does the work.
+        gate = f"(needs.scope.result != 'success' || needs.scope.outputs.{key} != 'skip' || github.run_attempt != '1')"
         step_gate = gate[1:-1]
         step_gated = [s for s in job["steps"] if str(s.get("if", "")) == step_gate]
         inputs = INPUT_GATES.get((wf, key), [])
@@ -284,7 +286,7 @@ tests_job() {
   cat > "$WORK/ctx.json" <<EOF
 {"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN"},
  "needs": {"scope": {"result": $(json "$2"), "outputs": {"tests": $(json "$1"), "config": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
- "github": {"event_name": "pull_request"}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
+ "github": {"event_name": "pull_request", "run_attempt": $(json "${3:-1}")}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
 EOF
   set +e
   LOG=$(cd "$REPO" && python3 "$RUNNER" "$ROOT/.github/workflows/python-ci-reusable.yml" tests "$WORK/ctx.json" 2>&1)
@@ -298,16 +300,17 @@ if [ "$RC" = 0 ] && ! grep -q TESTS-RAN <<< "$LOG" && grep -q CHECKS-RAN <<< "$L
 else
   bad "python Tests on skip"; echo "$LOG"
 fi
-# A failed Change Scope's outputs are not trusted, even a `skip` it wrote.
-for answer in "run success" " success" "skip failure" "skip skipped" " failure"; do
-  read -r decision result <<< "$answer" || true
-  [ -z "$result" ] && { result="$decision"; decision=""; }
-  tests_job "$decision" "$result"
+# A failed Change Scope's outputs are not trusted, even a `skip` it wrote, and a
+# later attempt (a re-run of failed jobs reuses the answer) does the work.
+for answer in "run success 1" " success 1" "skip failure 1" "skip skipped 1" " failure 1" "skip success 2"; do
+  read -r decision result attempt <<< "$answer" || true
+  [ -z "$attempt" ] && { attempt="$result"; result="$decision"; decision=""; }
+  tests_job "$decision" "$result" "$attempt"
   if [ "$RC" = 0 ] && grep -q TESTS-RAN <<< "$LOG" && grep -q CHECKS-RAN <<< "$LOG" \
      && grep -qE "::notice title=ci-tested-tree::tests tree=[0-9a-f]{40} config=a{64}" <<< "$LOG"; then
-    ok "python Tests on '${decision}' from a Change Scope that ended ${result}: tests and check_command run, the tree is recorded"
+    ok "python Tests on '${decision}' from a Change Scope that ended ${result}, attempt ${attempt}: tests and check_command run, the tree is recorded"
   else
-    bad "python Tests on '${decision}' from a Change Scope that ended ${result}"; echo "$LOG"
+    bad "python Tests on '${decision}' from a Change Scope that ended ${result}, attempt ${attempt}"; echo "$LOG"
   fi
 done
 

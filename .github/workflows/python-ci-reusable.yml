@@ -202,13 +202,13 @@ jobs:
 
       # Read by Change Scope on later runs: this job, this tree, these rules.
       - name: Record the tree under test
-        if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip'
+        if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1'
         env:
           CONFIG: ${{ needs.scope.outputs.config }}
         run: echo "::notice title=ci-tested-tree::tests tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Tests
-        if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip'
+        if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1'
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
         run: |
@@ -322,7 +322,7 @@ jobs:
   lint:
     name: Lint
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip') }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip' || github.run_attempt != '1') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read

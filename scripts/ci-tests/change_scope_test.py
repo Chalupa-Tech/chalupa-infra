@@ -131,6 +131,7 @@ class FakeGitHub(cs.GitHub):
         self.clock = 0
         self.fail = None
         self.total = {}  # sha -> total_count to report, if not the true one
+        self.listings = {}  # sha -> times its check runs were listed
 
     def add(self, sha, name, conclusion, record=None, status="completed", run_id="4000", app="github-actions",
             completed_at=None, extra_notes=0):
@@ -170,6 +171,8 @@ class FakeGitHub(cs.GitHub):
         per = int(re.search(r"[?&]per_page=(\d+)", path)[1])
         m = re.match(r"commits/([0-9a-f]{40})/check-runs\?filter=all&", path)
         if m:
+            if page == 1:
+                self.listings[m[1]] = self.listings.get(m[1], 0) + 1
             items = self.runs.get(m[1], [])
             for c in items:  # as GitHub reports it, unless a test says otherwise
                 if c["id"] in self.notes and "fixed_count" not in c:
@@ -456,6 +459,15 @@ class Decisions(Case):
         gh.add(self.head, "ci / Change Scope", "success", run_id=RUN_ID)
         with self.assertRaises(cs.Unknown):
             cs.caller_prefix(gh, self.head, RUN_ID, str(mine))
+
+    def test_each_commit_is_listed_once_per_decision(self):
+        # The guards and the evidence read one listing, so a Change Scope
+        # visible to one is visible to the other.
+        self.build(VERSION)
+        gh = FakeGitHub()
+        gh.add(self.m_head, "ci / Build & Test", "success", ("build", self.base_tree, CONFIG))
+        self.assertEqual(self.decide(gh)[0]["build"], "skip")
+        self.assertEqual(gh.listings, {self.head: 1, self.m_head: 1})
 
     def test_a_cancelled_latest_run_is_run_again(self):
         self.build(CODE)

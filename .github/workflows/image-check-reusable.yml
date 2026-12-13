@@ -143,7 +143,7 @@ jobs:
     needs: scope
     # Skipped only on a `skip` from a Change Scope that succeeded: a failed or
     # skipped Change Scope (!cancelled() lets this job run after it) runs it.
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.image != 'skip') }}
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.image != 'skip' || github.run_attempt != '1') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions:

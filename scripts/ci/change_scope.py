@@ -38,7 +38,8 @@ Anything this script cannot establish means "run": not a pull request, a
 re-run attempt, no configuration, no test merge commit, an API or git error
 (the caller's workflow must grant `checks: read`), more history than it reads.
 It never fails the job; it prints why and answers "run". A job reads its answer
-only when this job succeeded.
+only when this job succeeded, and only on attempt 1 (a re-run of failed jobs
+reuses this job's outputs without running it again).
 
 Writes `<job>=run|skip`, `config=<id>` and `class=<class>` to $GITHUB_OUTPUT
 and a table to $GITHUB_STEP_SUMMARY.
@@ -263,6 +264,23 @@ class GitHub:
         return self.pages(f"check-runs/{check_run_id}/annotations", expect=count)
 
 
+class Snapshot:
+    """One listing of each commit's check runs for a whole decision, so the
+    guards and the evidence judge the same rows."""
+
+    def __init__(self, gh):
+        self.gh = gh
+        self.runs = {}
+
+    def check_runs(self, sha):
+        if sha not in self.runs:
+            self.runs[sha] = self.gh.check_runs(sha)
+        return self.runs[sha]
+
+    def annotations(self, check_run_id, count):
+        return self.gh.annotations(check_run_id, count)
+
+
 def own_run(check_run, run_id):
     return f"/actions/runs/{run_id}/" in (check_run.get("details_url") or "")
 
@@ -378,6 +396,7 @@ def decide(env, jobs, config, gh):
         return run_all("HEAD is not a test merge commit")
     if git_out("rev-parse", "HEAD^2") != head_sha:
         return run_all("the test merge commit is not of the pull request's head")
+    gh = Snapshot(gh)
     run_id = env.get("GITHUB_RUN_ID", "")
     check_run_id = env.get("SCOPE_CHECK_RUN_ID", "")
     prefix = caller_prefix(gh, head_sha, run_id, check_run_id)
