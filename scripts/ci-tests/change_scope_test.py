@@ -739,6 +739,19 @@ class Main(Case):
             cs.config_id(d, ["lint"], self.ENV)
         (d / "lint" / "d").unlink()
         self.assertTrue(cs.config_id(d, ["lint"], self.ENV))
+        # A link above a rules path is not read through either.
+        (d / "real" / "workflows").mkdir(parents=True)
+        (d / "real" / "workflows" / "wf.yml").write_text("x\n")
+        (d / ".github").symlink_to("real")
+        with self.assertRaises(cs.Unknown):
+            cs.config_id(d, [".github/workflows/wf.yml"], self.ENV)
+
+    def test_a_check_run_without_a_name_is_not_ours(self):
+        self.build(CODE)
+        gh = FakeGitHub()
+        mine = gh.add(self.head, "ci / Change Scope", None, status="in_progress", run_id=RUN_ID)
+        gh.runs[self.head].insert(0, {**gh.runs[self.head][0], "id": 1, "name": None})
+        self.assertEqual(cs.caller_prefix(gh, self.head, RUN_ID, str(mine)), "ci / ")
 
     def test_config_has_no_ambiguous_boundaries(self):
         # One file holding what two files would serialise to, without lengths.

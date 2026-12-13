@@ -168,6 +168,9 @@ def config_id(rules_dir, rules_paths, env):
         top = root / rel
         if not top.exists():
             raise Unknown(f"rules path {rel} is missing from {rules_dir}")
+        for parent in [*reversed(top.relative_to(root).parents)][1:]:
+            if (root / parent).is_symlink():
+                raise Unknown(f"{parent} is a symbolic link")
         # Every entry, a directory by its name alone; no symbolic links.
         entries = [top] if not top.is_dir() or top.is_symlink() else sorted(top.rglob("*"))
         for f in entries:
@@ -247,7 +250,7 @@ def caller_prefix(gh, head_sha, run_id, check_run_id=""):
         raise Unknown("no check run id for this job (job.check_run_id)")
     mine = [c for c in actions_runs(gh, head_sha)
             if own_run(c, run_id) and str(c.get("id")) == check_run_id
-            and (c.get("name") == SCOPE_NAME or c.get("name", "").endswith(" / " + SCOPE_NAME))]
+            and ((c.get("name") or "") == SCOPE_NAME or (c.get("name") or "").endswith(" / " + SCOPE_NAME))]
     if len(mine) != 1:
         raise Unknown(f"check run {check_run_id} is not a {SCOPE_NAME} check run of this run on the head")
     return mine[0]["name"][: -len(SCOPE_NAME)]
