@@ -512,7 +512,7 @@ Limitations: A cache, not data. A crash, a failed record write or send, a publis
 | Transport | direct |
 | Readers | go-event-feed, Dedup.Seed through KVStore.Load at start (internal/publisher/dedup.go, internal/publisher/cache.go) |
 | Clock | event: none, receipt: the record's write time (the KV entry's created time) |
-| Policy | retention: (declared: history 1, TTL 30 days, max 128 MiB, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/cache.go CacheConfig), live: not yet deployed), compression: none |
+| Policy | retention: (declared: history 1, TTL 30 days, max 128 MiB, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/cache.go CacheConfig), live: max age 30d (the TTL), 134217728 bytes, limits retention, discard new, R3 (data-register collect 2026-12-13 07:40 UTC: 10384 messages, 1734099 bytes, first 07:00:34 UTC); file storage and history 1 are not read by collect), compression: none |
 | Aging | tier: hot, until: 30d after the last write; tier: deleted, after: 30d after the last write |
 | Quality | completeness: none, timeliness: none, uniqueness: one value per key, validity: none; a wrong hash republishes one item, which the store drops as unchanged |
 | Backup | none |
