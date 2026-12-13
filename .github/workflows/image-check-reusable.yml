@@ -290,3 +290,10 @@ jobs:
           read -ra CMD <<< "$TEST_COMMAND"
           docker run --rm --entrypoint "" --network none --read-only --tmpfs /tmp:rw,exec,size=512m \
             image-check:local "${CMD[@]}"
+
+      # On our own runner (label chalupa-fw) the Docker daemon outlives the
+      # job: take the loaded image away even when the scan or the test failed,
+      # since a failed scan means the image holds the token.
+      - name: Remove the loaded image
+        if: ${{ always() && inputs.test_command != '' }}
+        run: docker image rm --force image-check:local >/dev/null 2>&1 || true

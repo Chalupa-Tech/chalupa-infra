@@ -135,12 +135,19 @@ jobs:
       - name: Allow the toolchain go.mod asks for
         run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
 
+      # Through the job's environment, not `git config --global`: on our own
+      # runner (label chalupa-fw) the home directory outlives the job, and the
+      # token would stay in ~/.gitconfig for every later job on the host.
       - name: Configure Git for Private Modules
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         if: env.GH_PAT != ''
         run: |
-          git config --global url."https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech".insteadOf "https://github.com/Chalupa-Tech"
+          {
+            echo "GIT_CONFIG_COUNT=1"
+            echo "GIT_CONFIG_KEY_0=url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
+            echo "GIT_CONFIG_VALUE_0=https://github.com/Chalupa-Tech"
+          } >> "$GITHUB_ENV"
 
       - name: Start TimescaleDB
         if: inputs.timescaledb_image != ''

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (platform phase-121, credentials on a reused runner)
+
+- `go-ci-reusable.yml` Build & Test passes `GH_PAT` to git through the job's environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0` in `$GITHUB_ENV`) instead of `git config --global`.
+  On a runner whose home directory outlives the job, such as our own runner `chalupa-fw`, the global form left the token in `~/.gitconfig` for every later job on the host; Lint already passed it through the step's environment.
+  On GitHub's runners nothing changes.
+- `image-check-reusable.yml` removes the loaded image `image-check:local` in a last step that runs whatever failed before it: when the secret scan fails, that image holds the token, and on a reused runner it stayed in Docker.
+
 ### Security (Gitea host ports bound to loopback)
 
 - `gitea_setup` role: the Gitea container's HTTP (3000) and SSH (2222) ports and the nginx proxy's port 80 are published on `127.0.0.1` only.
