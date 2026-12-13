@@ -29,7 +29,7 @@ vault:
 # SEC's company tickers file, once a day after Nasdaq's evening update. SEC asks every
 # automated client to declare who it is in the User-Agent, so the value is configuration:
 # go-event-feed sends it to sec.gov only.
-# The same sec.Client serves every SEC poller (one request limit for all of them): from v0.7.0 also
+# The same sec.Client serves every SEC poller (one request limit for all of them): from v0.8.0 also
 # filings_watchlist and filings_universe, which read data.sec.gov's per-company filing index (about
 # 13 requests a minute). The one-time history load is jobs/filings-history.yaml, applied by hand.
 listings:
