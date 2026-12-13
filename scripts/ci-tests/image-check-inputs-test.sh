@@ -72,6 +72,18 @@ case_() {
   printf 'FROM scratch\n' > "$CASE_DIR/repo/app/Dockerfile"
   printf 'FROM scratch\n' > "$CASE_DIR/elsewhere/Dockerfile"
   ln -s "$CASE_DIR/elsewhere" "$CASE_DIR/repo/outside"
+  # With CASE_MODES, app/ as a checkout under umask 077 leaves it, plus a
+  # group-writable file and a link to a file outside the repository.
+  if [ -n "${CASE_MODES:-}" ]; then
+    mkdir -p "$CASE_DIR/repo/app/sub"
+    printf 'x\n' > "$CASE_DIR/repo/app/sub/data"
+    printf '#!/bin/sh\n' > "$CASE_DIR/repo/app/run.sh"
+    printf 'y\n' > "$CASE_DIR/repo/app/shared"
+    ln -s "$CASE_DIR/elsewhere/Dockerfile" "$CASE_DIR/repo/app/link-out"
+    chmod 600 "$CASE_DIR/repo/app/Dockerfile" "$CASE_DIR/repo/app/sub/data" "$CASE_DIR/elsewhere/Dockerfile"
+    chmod 700 "$CASE_DIR/repo/app" "$CASE_DIR/repo/app/sub" "$CASE_DIR/repo/app/run.sh"
+    chmod 664 "$CASE_DIR/repo/app/shared"
+  fi
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": {"context": $(json "$2"), "dockerfile": $(json "$3"), "platforms": $(json "$4"),
             "build_args": $(json "$5"), "test_command": $(json "$6")},
@@ -248,7 +260,9 @@ CHECKS = (("build_args", "          # One line per KEY=VALUE.", 'done <<< "$BUIL
           ("path", "          # A repository-relative path:", "          }\n", sys.argv[1:]),
           ("on-disk path", "          # The context and its Dockerfile on disk", "(a symlink is refused).\"\n", sys.argv[1:]),
           # release takes no platforms input.
-          ("platforms", "          # Buildx platforms:", "          fi\n", [sys.argv[1], sys.argv[3]]))
+          ("platforms", "          # Buildx platforms:", "          fi\n", [sys.argv[1], sys.argv[3]]),
+          # release builds nothing itself: it calls build-push.
+          ("default modes", "      # COPY keeps each file's mode", "          # default-modes: end\n", [sys.argv[1], sys.argv[3]]))
 for what, first, last, paths in CHECKS:
     blocks = [block(p, first, last) for p in paths]
     if len(set(blocks)) != 1:
@@ -257,6 +271,44 @@ for what, first, last, paths in CHECKS:
 sys.exit(bad)
 PY
 check "image-check, release and build-push check build_args, paths and platforms with the same blocks" rc_is 0
+
+# The modes step runs after the context is checked on disk and before any
+# build, in both workflows that build.
+CASE_DIR="$WORK/modes-order"; mkdir -p "$CASE_DIR"
+python3 - "$WF" "$ROOT/.github/workflows/build-push-reusable.yml" > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+import sys, yaml
+bad = 0
+for path in sys.argv[1:]:
+    for job_id, job in yaml.safe_load(open(path))["jobs"].items():
+        steps = job.get("steps", [])
+        names = [s.get("name") for s in steps]
+        builds = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("docker/build-push-action@")]
+        if not builds:
+            continue
+        if "Give the build context a default checkout's modes" not in names:
+            print(f"{path} / {job_id}: builds without the modes step"); bad = 1; continue
+        m = names.index("Give the build context a default checkout's modes")
+        checked = [i for i, n in enumerate(names) if n in ("Resolve the context and Dockerfile", "Check the build context")]
+        if not checked or m < checked[0] or m > builds[0]:
+            print(f"{path} / {job_id}: the modes step is not between the on-disk check and the first build"); bad = 1
+sys.exit(bad)
+PY
+check "every job that builds sets default modes after the on-disk check and before the build" rc_is 0
+
+# The modes step, run as the workflow runs it, on a context checked out under
+# umask 077 and a group-writable file: files 644, directories and executables
+# 755; a link to a file outside the context leaves that file as it was.
+mode_of() { python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$1"; }
+CASE_MODES=1 case_ modes app "" "linux/amd64" "" "python run_tests.py"
+check "the job passes" rc_is 0
+check "prints the umask it found" has "umask "
+check "the context directory is 755" test "$(mode_of "$CASE_DIR/repo/app")" = 755
+check "a 600 file is 644" test "$(mode_of "$CASE_DIR/repo/app/Dockerfile")" = 644
+check "a 700 directory is 755" test "$(mode_of "$CASE_DIR/repo/app/sub")" = 755
+check "a 600 file in it is 644" test "$(mode_of "$CASE_DIR/repo/app/sub/data")" = 644
+check "a 700 script is 755" test "$(mode_of "$CASE_DIR/repo/app/run.sh")" = 755
+check "a 664 file is 644" test "$(mode_of "$CASE_DIR/repo/app/shared")" = 644
+check "a file outside the context, linked from it, keeps 600" test "$(mode_of "$CASE_DIR/elsewhere/Dockerfile")" = 600
 
 # The secret scan, run as the workflow runs it, on images a docker save could
 # produce: it finds the secret in a gzipped layer's file and in the config,
