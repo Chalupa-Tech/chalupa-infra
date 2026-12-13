@@ -20,6 +20,14 @@ name: Reusable Go CI
 # ("Build & Test", "Enforce Changelog"). GitHub reports a job of a called
 # workflow as "<caller job id> / <job name>", so a caller whose job id is
 # `ci` is reported as "ci / Build & Test".
+#
+# Runner: every job runs on the label in the calling repository's Actions
+# variable CI_RUNNER, or on ubuntu-latest when the variable is not set.
+# The value is one label (a string, never a list), for example a hosted
+# x64 runner from another provider. An organization variable of the same
+# name counts as set, so to go back set the repository's variable to
+# ubuntu-latest or delete it at every level. A label no runner serves does
+# not fall back: the job waits in the queue.
 
 on:
   workflow_call:
@@ -72,7 +80,7 @@ on:
 jobs:
   pr-title:
     name: Conventional PR Title
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     steps:
       - name: Validate PR title
@@ -110,7 +118,7 @@ jobs:
   build-and-test:
     name: Build & Test
     if: inputs.run_build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -118,18 +126,29 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
+          # Off on our own runner (label chalupa-fw): its Go caches stay on its
+          # disk, and saving them to GitHub from there held a job for 17 minutes.
+          cache: ${{ vars.CI_RUNNER != 'chalupa-fw' }}
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
       - name: Allow the toolchain go.mod asks for
         run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
 
-      - name: Configure Git for Private Modules
+      # Fetch private modules with the token in this step only, as Lint does:
+      # Build and Test never see it, so neither the repository's test binaries
+      # nor a later job on a reused runner (label chalupa-fw, whose home
+      # directory outlives the job) can read it. `git config --global` left it
+      # in ~/.gitconfig there.
+      - name: Download private modules
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         if: env.GH_PAT != ''
         run: |
-          git config --global url."https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech".insteadOf "https://github.com/Chalupa-Tech"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
+          export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
+          go mod download
 
       - name: Start TimescaleDB
         if: inputs.timescaledb_image != ''
@@ -184,7 +203,7 @@ jobs:
   lint:
     name: Lint
     if: inputs.run_build && inputs.lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # The third-party lint action runs here: it gets no write access.
     permissions:
       contents: read
@@ -197,6 +216,9 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
+          # Off on our own runner (label chalupa-fw): its Go caches stay on its
+          # disk, and saving them to GitHub from there held a job for 17 minutes.
+          cache: ${{ vars.CI_RUNNER != 'chalupa-fw' }}
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
@@ -230,6 +252,8 @@ jobs:
           # One run lists every finding: the default shows at most three
           # repeats of one message and hides the rest until they are fixed.
           args: --max-same-issues=0
+          # As for setup-go above: no cache upload from our own runner.
+          skip-save-cache: ${{ vars.CI_RUNNER == 'chalupa-fw' }}
 
       # The shared rules (chalupa-infra lint/, design in chalupa-brain
       # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md) run
@@ -287,7 +311,7 @@ jobs:
 
   check-changelog:
     name: Enforce Changelog
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v6

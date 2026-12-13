@@ -4,8 +4,10 @@ name: Shared Rules
 # Design: chalupa-brain workstreams/platform/briefs/2026-12-enforcement-mechanisms.md.
 #
 # - lint/golangci-rules.yml and lint/semgrep/rules.yml are run in every Go
-#   repository by go-ci-reusable.yml's Lint job, and the Semgrep file by
-#   py-ranking-rig's CI: here they are checked (config verify, rule tests).
+#   repository by go-ci-reusable.yml's Lint job, and the Semgrep file (with
+#   lint/ruff.toml) in every Python repository by python-ci-reusable.yml's:
+#   here they are checked (config verify, rule tests). validate-infra.yml's
+#   python-ci-test runs ruff.toml and the Semgrep rules through that workflow.
 # - lint/squawk.toml: squawk over the TimescaleDB migrations.
 # - lint/kyverno: our Kyverno policies, tested, then applied to every app
 #   chart as `helm template` renders it.
