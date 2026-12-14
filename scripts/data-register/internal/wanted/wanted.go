@@ -445,7 +445,71 @@ func Duplicates(es []*Entry) []string {
 		}
 		names[strings.ToLower(e.Name)] = e.RelPath
 	}
+	return append(out, sharedSignals(es)...)
+}
+
+// sharedSignals lists names that two wanted entries both watch. Promotion
+// takes any one appearsAs name as proof that the dataset arrived, so a stream,
+// table or subject family that carries a second dataset would promote the
+// entry still waiting when the other one ships (the EDGAR stream carries
+// statements and insiders, built by different phases). Each entry watches
+// only names its own dataset alone produces.
+func sharedSignals(es []*Entry) []string {
+	var out []string
+	type seen struct{ kind, name, path string }
+	var all []seen
+	for _, e := range es {
+		streams, tables, subjects := e.AppearsAs()
+		for _, n := range streams {
+			all = append(all, seen{"stream", n, e.RelPath})
+		}
+		for _, n := range tables {
+			all = append(all, seen{"table", n, e.RelPath})
+		}
+		for _, n := range subjects {
+			all = append(all, seen{"subject", n, e.RelPath})
+		}
+	}
+	for i, a := range all {
+		for _, b := range all[i+1:] {
+			if a.kind != b.kind || a.path == b.path {
+				continue
+			}
+			same := a.name == b.name
+			if a.kind == "subject" {
+				same = subjectsIntersect(a.name, b.name)
+			}
+			if same {
+				out = append(out, fmt.Sprintf("%s: appearsAs %s %s overlaps %s %s in %s: a shared name would promote both entries when either dataset ships", b.path, b.kind, b.name, a.kind, a.name, a.path))
+			}
+		}
+	}
 	return out
+}
+
+// subjectsIntersect reports whether some concrete subject matches both
+// patterns (same token rules as subjectWithin): edgar.*.filing and
+// edgar.statements.* both match edgar.statements.filing though neither
+// contains the other.
+func subjectsIntersect(a, b string) bool {
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; ; i++ {
+		inX, inY := i < len(x), i < len(y)
+		switch {
+		case inX && x[i] == ">":
+			return inY // > needs one or more tokens: the other pattern has one here
+		case inY && y[i] == ">":
+			return inX
+		case !inX && !inY:
+			return true
+		case !inX || !inY:
+			return false
+		case x[i] == "*" || y[i] == "*" || x[i] == y[i]:
+			continue
+		default:
+			return false
+		}
+	}
 }
 
 // subjectWithin reports whether every subject the collected subject p can

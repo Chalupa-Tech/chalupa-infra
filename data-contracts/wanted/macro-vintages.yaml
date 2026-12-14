@@ -6,11 +6,11 @@ version: 0.1.0
 status: wanted
 domain: data-estate
 description:
-  purpose: "Macro series as first published (ALFRED and Philadelphia Fed vintages), with factor returns."
+  purpose: "Macro series as first published (ALFRED vintages) and the Treasury par yield curve; factor returns are wanted in factor-returns.yaml, and the Philadelphia Fed real-time data set is in no build prompt yet."
   usage: "The macro interactions of the reference model; each vintage is what was known on its date."
 customProperties:
   - property: source
-    value: { what: "ALFRED through the FRED API, Philadelphia Fed real-time data, factor returns", where: "1f [MR2b]", terms: "unknown: one request per series per vintage date (1f [MR2b])" }
+    value: { what: "ALFRED through the FRED API; the Treasury daily par yield curve files", where: "chalupa-brain market-data history-backfills brief section 2.3; 1f [MR2b]", terms: "unknown: one request per series per vintage date (1f [MR2b])" }
   - property: cost
     value: "free"
   - property: servesPlan
@@ -20,10 +20,10 @@ customProperties:
   - property: backfillable
     value: { answer: "yes", reason: "vintages are kept by their publishers" }
   - property: owner
-    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+    value: { collector: "go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; build prompt market-data phase-42c" }
   - property: gate
     value: "1f section 6 check"
   - property: measurement
     value: "source arm, macro group (sufficiency 3.3, arm 3)"
   - property: appearsAs
-    value: { streams: [], tables: [], subjectsLike: [] }
+    value: { streams: [], tables: [public.macro_series, public.macro_observations, public.treasury_par_yields], subjectsLike: ["macro.observations", "macro.curve"] }

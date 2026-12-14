@@ -172,6 +172,38 @@ func TestPromoted(t *testing.T) {
 	}
 }
 
+// Two entries watching one stream, table or subject family would both be
+// promoted when either dataset ships, so the register refuses the overlap.
+func TestDuplicatesRefusesSharedSignals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b map[string]any
+		want int
+	}{
+		{"shared stream", map[string]any{"streams": []any{"ZZTEST"}}, map[string]any{"streams": []any{"ZZTEST"}}, 1},
+		{"shared table", map[string]any{"tables": []any{"public.zz_test"}}, map[string]any{"tables": []any{"public.zz_test"}}, 1},
+		{"nested subjects", map[string]any{"subjectsLike": []any{"zztest.>"}}, map[string]any{"subjectsLike": []any{"zztest.curve"}}, 1},
+		{"sibling subjects", map[string]any{"subjectsLike": []any{"zztest.a.>"}}, map[string]any{"subjectsLike": []any{"zztest.b.>"}}, 0},
+		{"crossing wildcards", map[string]any{"subjectsLike": []any{"zztest.*.filing"}}, map[string]any{"subjectsLike": []any{"zztest.statements.*"}}, 1},
+		{"tail against one token", map[string]any{"subjectsLike": []any{"zztest.>"}}, map[string]any{"subjectsLike": []any{"zztest"}}, 0},
+		{"different lengths", map[string]any{"subjectsLike": []any{"zztest.*"}}, map[string]any{"subjectsLike": []any{"zztest.a.b"}}, 0},
+		{"stream named like a table", map[string]any{"streams": []any{"ZZX"}}, map[string]any{"tables": []any{"ZZX"}}, 0},
+	} {
+		es := repoEntries(t)
+		set(es[0], "appearsAs", tc.a)
+		set(es[1], "appearsAs", tc.b)
+		var got []string
+		for _, d := range Duplicates(es) {
+			if strings.Contains(d, "overlaps") {
+				got = append(got, d)
+			}
+		}
+		if len(got) != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
 func TestLoadRejectsSourceDeclaration(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "wanted"), 0o755); err != nil {
