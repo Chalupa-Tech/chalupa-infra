@@ -10,7 +10,7 @@ description:
   usage: "The fundamentals feature group in the source arm."
 customProperties:
   - property: source
-    value: { what: "EDGAR bulk statement data sets, nightly and monthly files", where: "1f [SC7; SC4]", terms: "unknown: 10 requests a second at most (1c [EPE3a])" }
+    value: { what: "EDGAR bulk statement data sets, nightly and monthly files", where: "1f [SC7; SC4]", terms: "public information (licences brief [LF5f]); 10 requests a second at most (1c [EPE3a])" }
   - property: cost
     value: "free"
   - property: servesPlan
@@ -20,10 +20,10 @@ customProperties:
   - property: backfillable
     value: { answer: "yes", reason: "bulk statement files are public history" }
   - property: owner
-    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+    value: { collector: "go-event-feed statements-history, a CronJob publishing to stream EDGAR; go-market-store writes", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md sections 2.1, 4, 5; build prompt market-data phase-42a" }
   - property: gate
     value: "1f section 6 checks; EDGAR must pass them before Sharadar is considered (sufficiency section 4, paid tier)"
   - property: measurement
     value: "source arm, fundamentals group (sufficiency 3.3, arm 3)"
   - property: appearsAs
-    value: { streams: [], tables: [], subjectsLike: [] }
+    value: { streams: [EDGAR], tables: [public.statement_submissions, public.statement_values, public.statement_tags, public.statement_fetches], subjectsLike: ["edgar.statements.>"] }

@@ -20,10 +20,10 @@ customProperties:
   - property: backfillable
     value: { answer: "yes", reason: "vintages are kept by their publishers" }
   - property: owner
-    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+    value: { collector: "go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; build prompts market-data phase-42c (vintages, curve) and phase-42e (factor files, parked)" }
   - property: gate
     value: "1f section 6 check"
   - property: measurement
     value: "source arm, macro group (sufficiency 3.3, arm 3)"
   - property: appearsAs
-    value: { streams: [], tables: [], subjectsLike: [] }
+    value: { streams: [MACRO], tables: [public.macro_series, public.macro_observations, public.treasury_par_yields, public.factor_returns], subjectsLike: ["macro.>"] }

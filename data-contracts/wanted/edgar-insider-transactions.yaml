@@ -20,10 +20,10 @@ customProperties:
   - property: backfillable
     value: { answer: "yes", reason: "public filings from 2006 (1c [EPE4a])" }
   - property: owner
-    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
+    value: { collector: "go-event-feed insiders-history, a CronJob publishing to stream EDGAR; go-market-store writes", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.2; build prompt market-data phase-42b" }
   - property: gate
     value: "the 1f section 6 checks"
   - property: measurement
     value: "source arm, event-features group (sufficiency 3.3, arm 3)"
   - property: appearsAs
-    value: { streams: [], tables: [], subjectsLike: [] }
+    value: { streams: [EDGAR], tables: [public.insider_submissions, public.insider_owners, public.insider_transactions, public.insider_holdings, public.insider_footnotes, public.insider_fetches], subjectsLike: ["edgar.insiders.>"] }
