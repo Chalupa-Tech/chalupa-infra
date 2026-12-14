@@ -9,7 +9,9 @@ workstreams/platform/prompts/phase-126-ci-runs-only-what-the-change-needs.md.
 A heavy job is skipped only when a run of that same job has already passed on
 the exact tree it would test now, with the same configuration (the workflow
 file, the shared rules, the call's inputs, the runner label, whether a token
-was given):
+was given). An input named with --commit-input holds a commit the job only
+names: a 40-hex value counts as "a commit was given", whichever it is, and any
+other value counts as itself.
 
 - the pull request's own tree (HEAD's), on the pull request's head commit: a
   title or description edit, or a re-push of the same head, does not run the
@@ -65,6 +67,7 @@ Known limits (accepted in platform phase-126's review):
 Usage:
   change_scope.py --rules-dir DIR --rules-path PATH [--rules-path PATH]...
                   --job KEY=DISPLAY NAME [--job KEY=DISPLAY NAME]...
+                  [--commit-input NAME]...
 
 Environment (set by Actions or the step): GITHUB_REPOSITORY, GITHUB_EVENT_NAME,
 GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_API_URL, GH_TOKEN, PR_HEAD_SHA, and
@@ -93,6 +96,7 @@ HEADING_RE = re.compile(r"^##[ \t]+\[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]([ \t]
 LINK_RE = re.compile(r"^\[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]:[ \t]+\S+[ \t]*$")
 # The squash-merge subject GitHub writes: "<title> (#<number>)".
 SQUASH_RE = re.compile(r"\(#([0-9]+)\)$")
+COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 
 REGULAR = "100644"
 MAX_PAGES = 10
@@ -176,7 +180,21 @@ def classify(base, head):
 
 # --- configuration ---------------------------------------------------------
 
-def config_id(rules_dir, rules_paths, env):
+def without_commits(inputs, names):
+    """SCOPE_INPUTS with each named input's commit replaced by `true`, which no
+    string input can hold. A value that is not a commit stays, so the job runs
+    and its own input check sees it."""
+    data = json.loads(inputs)
+    if not isinstance(data, dict):
+        raise Unknown("SCOPE_INPUTS is not a JSON object")
+    for name in names:
+        value = data.get(name)
+        if isinstance(value, str) and COMMIT_RE.fullmatch(value):
+            data[name] = True
+    return json.dumps(data, sort_keys=True)
+
+
+def config_id(rules_dir, rules_paths, env, commit_inputs=()):
     """sha256 over the named files and directories of the workflow's own
     commit and the call's configuration: a change to any of them makes every
     earlier record stale."""
@@ -211,8 +229,11 @@ def config_id(rules_dir, rules_paths, env):
     for key in ("SCOPE_INPUTS", "SCOPE_RUNNER", "SCOPE_HAS_TOKEN"):
         if key not in env:
             raise Unknown(f"{key} is not set")
+        value = env[key]
+        if key == "SCOPE_INPUTS" and commit_inputs:
+            value = without_commits(value, commit_inputs)
         field(key.encode())
-        field(env[key].encode())
+        field(value.encode())
     return h.hexdigest()
 
 
@@ -450,6 +471,7 @@ def main(argv=None):
     ap.add_argument("--rules-dir", required=True)
     ap.add_argument("--rules-path", action="append", required=True)
     ap.add_argument("--job", action="append", required=True, help="KEY=DISPLAY NAME")
+    ap.add_argument("--commit-input", action="append", default=[])
     a = ap.parse_args(argv)
     jobs = {}
     for spec in a.job:
@@ -461,7 +483,7 @@ def main(argv=None):
     env = os.environ
     config = ""
     try:
-        config = config_id(a.rules_dir, a.rules_path, env)
+        config = config_id(a.rules_dir, a.rules_path, env, a.commit_input)
         gh = GitHub(env.get("GITHUB_API_URL", "https://api.github.com"), env["GITHUB_REPOSITORY"], env.get("GH_TOKEN", ""))
         decisions, klass, why = decide(env, jobs, config, gh)
     except (Unknown, KeyError, ValueError) as e:

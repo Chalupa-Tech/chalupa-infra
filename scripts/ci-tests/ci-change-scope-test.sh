@@ -295,6 +295,43 @@ else
   bad "go-ci-reusable.yml: inputs do not reach the configuration ($one, $two)"
 fi
 
+# Every input the image check declares reaches its configuration, so one added
+# later is covered too; only which commit provenance_commit holds does not.
+cat > "$WORK/image-inputs.py" <<'EOF'
+import json, sys, yaml
+doc = yaml.safe_load(open(f"{sys.argv[1]}/.github/workflows/image-check-reusable.yml"))
+declared = doc.get("on", doc.get(True))["workflow_call"]["inputs"]
+base = {k: v.get("default", "") for k, v in declared.items()}
+base["provenance_commit"] = "a" * 40
+print(json.dumps(base))
+for name in base:
+    if name != "provenance_commit":
+        print(json.dumps({**base, name: f"{base[name]}changed"}))
+EOF
+python3 -B "$WORK/image-inputs.py" "$ROOT" > "$WORK/image-inputs.jsonl"
+image_config() { run_scope image-check-reusable.yml "$1"; grep -E "^config=" "$WORK/log" | tail -1; }
+base_inputs=$(head -1 "$WORK/image-inputs.jsonl")
+base=$(image_config "$base_inputs")
+same=""
+while read -r changed; do
+  got=$(image_config "$changed")
+  { [ -n "$got" ] && [ "$got" != "$base" ]; } || same="$same $changed"
+done < <(tail -n +2 "$WORK/image-inputs.jsonl")
+if [ -n "$base" ] && [ -z "$same" ] && [ "$(wc -l < "$WORK/image-inputs.jsonl")" -gt 6 ]; then
+  ok "image-check-reusable.yml: every other input changes the configuration"
+else
+  bad "image-check-reusable.yml: inputs left out of the configuration:$same"
+fi
+a40=$(printf 'a%.0s' {1..40})
+b40=$(printf 'b%.0s' {1..40})
+other=$(image_config "${base_inputs/$a40/$b40}")
+none=$(image_config "${base_inputs/$a40/}")
+if [ "$other" = "$base" ] && [ -n "$none" ] && [ "$none" != "$base" ]; then
+  ok "image-check-reusable.yml: which commit provenance_commit holds is not configuration, giving one is"
+else
+  bad "image-check-reusable.yml: provenance_commit ($base, $other, $none)"
+fi
+
 # tests_job <decision> <result>: the Python Tests job with Change Scope's
 # answer for tests and its own result; sets LOG and RC.
 tests_job() {

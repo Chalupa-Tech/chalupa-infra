@@ -4,6 +4,9 @@
 FROM busybox:1.37.0
 ARG CHECK_VALUE
 RUN test -n "$CHECK_VALUE" && printf '%s\n' "$CHECK_VALUE" > /check-value
+# The provenance_commit input arrives as the argument provenance_arg names.
+ARG CHECK_COMMIT
+RUN printf '%s' "$CHECK_COMMIT" | grep -Eqx '[0-9a-f]{40}'
 # validate-infra.yml passes a dummy secret; the step sees it (its sha256 below,
 # so the value itself is in no RUN line of the build history) and writes nothing
 # of it. The workflow's own scan checks no layer holds it.
