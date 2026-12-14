@@ -88,9 +88,9 @@ Every other column is what the entry says.
 | 1 | [DAILY_PRICES_WITH_CORPORATE_ACTIONS](#wanted-daily_prices_with_corporate_actions) | wanted | free | learning-curve protocol, breadth arm (sufficiency 3.3, arm 1); the labels for every arm | yes | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 3 | [EDGAR_EARNINGS_DATES](#wanted-edgar_earnings_dates) | wanted | free | source arm, event features (sufficiency 3.3, arm 3); the earnings leg of news-signals phase 2a | yes | news-signals phase 1j filings index, then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 4 | [EDGAR_STATEMENT_VALUES](#wanted-edgar_statement_values) | wanted | free | source arm, fundamentals group (sufficiency 3.3, arm 3) | yes | go-event-feed statements-history, a CronJob publishing to stream EDGAR; go-market-store writes | 6 names | not collected, nothing measured | not collected, nothing measured |
-| 5 | [EDGAR_INSIDER_TRANSACTIONS](#wanted-edgar_insider_transactions) | wanted | free | source arm, event-features group (sufficiency 3.3, arm 3) | yes | go-event-feed insiders-history, a CronJob publishing to stream EDGAR; go-market-store writes | 8 names | not collected, nothing measured | not collected, nothing measured |
+| 5 | [EDGAR_INSIDER_TRANSACTIONS](#wanted-edgar_insider_transactions) | wanted | free | source arm, event-features group (sufficiency 3.3, arm 3) | yes | go-event-feed insiders-history, a CronJob publishing to stream EDGAR; go-market-store writes | 7 names | not collected, nothing measured | not collected, nothing measured |
 | 6 | [OSAP_PREDICTORS](#wanted-osap_predictors) | wanted | free | source arm, published-predictors group (sufficiency 3.3, arm 3) | yes | none: a formula source for the feature catalogue only, since its files are keyed by CRSP's identifier | by hand | not collected, nothing measured | not collected, nothing measured |
-| 7 | [MACRO_VINTAGES](#wanted-macro_vintages) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | yes | go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes | 6 names | not collected, nothing measured | not collected, nothing measured |
+| 7 | [MACRO_VINTAGES](#wanted-macro_vintages) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | yes | go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes | 3 names | not collected, nothing measured | not collected, nothing measured |
 | 9 | [KALSHI_HISTORY](#wanted-kalshi_history) | wanted | free | the resolution study (data-needs brief); not the learning-curve protocol | unknown | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 10 | [NORGATE_SURVIVORSHIP_FREE_PRICES](#wanted-norgate_survivorship_free_prices) | priced | priced, not bought: $630 or $787.50 a year, by package (1c [GP1a; GP1b]) | every arm, once the free screen warrants it (roadmap decision 3); the breadth arm is re-run on it | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 11 | [IBORROWDESK_BORROW_FEES](#wanted-iborrowdesk_borrow_fees) | priced | priced, not bought: $29 a month (1c [GP4b]) | any short leg of the news-signals plans | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
@@ -145,7 +145,7 @@ The fundamentals feature group in the source arm.
 - owner: collector: go-event-feed statements-history, a CronJob publishing to stream EDGAR; go-market-store writes, scoped: yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md sections 2.1, 4, 5; build prompt market-data phase-42a, storage: market database tables (operator, 2026-12-14, decision H1)
 - gate: 1f section 6 checks; EDGAR must pass them before Sharadar is considered (sufficiency section 4, paid tier)
 - measurement: source arm, fundamentals group (sufficiency 3.3, arm 3)
-- appearsAs: streams: EDGAR, subjectsLike: edgar.statements.>, tables: public.statement_submissions; public.statement_values; public.statement_tags; public.statement_fetches
+- appearsAs: streams: , subjectsLike: edgar.statements.>, tables: public.statement_submissions; public.statement_values; public.statement_concepts; public.statement_fetches; public.statement_fetch_counts
 - measured: not collected, nothing measured
 
 ### Wanted: EDGAR_INSIDER_TRANSACTIONS
@@ -162,7 +162,7 @@ An event feature group for the source arm; the Finnhub insider feed carries only
 - owner: collector: go-event-feed insiders-history, a CronJob publishing to stream EDGAR; go-market-store writes, scoped: yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.2; build prompt market-data phase-42b, storage: market database tables (operator, 2026-12-14, decision H1)
 - gate: the 1f section 6 checks
 - measurement: source arm, event-features group (sufficiency 3.3, arm 3)
-- appearsAs: streams: EDGAR, subjectsLike: edgar.insiders.>, tables: public.insider_submissions; public.insider_owners; public.insider_transactions; public.insider_holdings; public.insider_footnotes; public.insider_fetches
+- appearsAs: streams: , subjectsLike: edgar.insiders.>, tables: public.insider_submissions; public.insider_owners; public.insider_transactions; public.insider_holdings; public.insider_footnotes; public.insider_fetches
 - measured: not collected, nothing measured
 
 ### Wanted: OSAP_PREDICTORS
@@ -196,7 +196,7 @@ The macro interactions of the reference model; each vintage is what was known on
 - owner: collector: go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes, scoped: yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; build prompts market-data phase-42c (vintages, curve) and phase-42e (factor files, parked), storage: market database tables (operator, 2026-12-14, decision H1)
 - gate: 1f section 6 check
 - measurement: source arm, macro group (sufficiency 3.3, arm 3)
-- appearsAs: streams: MACRO, subjectsLike: macro.>, tables: public.macro_series; public.macro_observations; public.treasury_par_yields; public.factor_returns
+- appearsAs: streams: , subjectsLike: macro.observations, tables: public.macro_series; public.macro_observations
 - measured: not collected, nothing measured
 
 ### Wanted: KALSHI_HISTORY

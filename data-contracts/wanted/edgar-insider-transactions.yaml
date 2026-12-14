@@ -26,4 +26,4 @@ customProperties:
   - property: measurement
     value: "source arm, event-features group (sufficiency 3.3, arm 3)"
   - property: appearsAs
-    value: { streams: [EDGAR], tables: [public.insider_submissions, public.insider_owners, public.insider_transactions, public.insider_holdings, public.insider_footnotes, public.insider_fetches], subjectsLike: ["edgar.insiders.>"] }
+    value: { streams: [], tables: [public.insider_submissions, public.insider_owners, public.insider_transactions, public.insider_holdings, public.insider_footnotes, public.insider_fetches], subjectsLike: ["edgar.insiders.>"] }

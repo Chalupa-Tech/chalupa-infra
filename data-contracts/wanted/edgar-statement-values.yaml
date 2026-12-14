@@ -26,4 +26,4 @@ customProperties:
   - property: measurement
     value: "source arm, fundamentals group (sufficiency 3.3, arm 3)"
   - property: appearsAs
-    value: { streams: [EDGAR], tables: [public.statement_submissions, public.statement_values, public.statement_tags, public.statement_fetches], subjectsLike: ["edgar.statements.>"] }
+    value: { streams: [], tables: [public.statement_submissions, public.statement_values, public.statement_concepts, public.statement_fetches, public.statement_fetch_counts], subjectsLike: ["edgar.statements.>"] }

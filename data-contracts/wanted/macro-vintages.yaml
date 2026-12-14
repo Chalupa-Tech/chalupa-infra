@@ -26,4 +26,4 @@ customProperties:
   - property: measurement
     value: "source arm, macro group (sufficiency 3.3, arm 3)"
   - property: appearsAs
-    value: { streams: [MACRO], tables: [public.macro_series, public.macro_observations, public.treasury_par_yields, public.factor_returns], subjectsLike: ["macro.>"] }
+    value: { streams: [], tables: [public.macro_series, public.macro_observations], subjectsLike: ["macro.observations"] }
