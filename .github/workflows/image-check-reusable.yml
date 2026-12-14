@@ -29,11 +29,16 @@ name: Reusable Image Check
 # is skipped when it already passed on the exact tree it would build, with
 # the same configuration (this file, the inputs, the runner label, whether
 # GH_PAT was given): the pull request's own tree, or the base's for a release
-# PR's version headings. A build_args value that holds the commit changes the
-# configuration on every new test merge commit. The release builds the image
-# again from main either way. The caller grants
-# `checks: read` (with `contents: read`); without it the check always runs.
-# When skipped, the outputs `built` and `tested` are empty.
+# PR's version headings. The release builds the image again from main either
+# way. The caller grants `checks: read` (with `contents: read`); without it the
+# check always runs. When skipped, the outputs `built` and `tested` are empty.
+#
+# A job whose inputs hold the commit cannot reuse the base's pass: a build_args
+# value such as ${{ github.sha }} is part of the configuration and differs on
+# every new test merge commit, so the check runs again. A Dockerfile that only
+# needs to be given a commit (to write it into a file, say) names that build
+# argument in placeholder_commit_arg instead: the check throws its image away,
+# so it passes 40 zeros, the same build every time.
 
 on:
   workflow_call:
@@ -55,6 +60,11 @@ on:
         default: 'linux/arm64,linux/amd64'
       build_args:
         description: 'Docker build args, newline-separated KEY=VALUE'
+        required: false
+        type: string
+        default: ''
+      placeholder_commit_arg:
+        description: 'Build arg, its name ending in _COMMIT, that the check sets to 40 zeros'
         required: false
         type: string
         default: ''
@@ -158,6 +168,9 @@ jobs:
       DOCKERFILE: ${{ inputs.dockerfile }}
       PLATFORMS: ${{ inputs.platforms }}
       BUILD_ARGS: ${{ inputs.build_args }}
+      PLACEHOLDER_COMMIT_ARG: ${{ inputs.placeholder_commit_arg }}
+      # Never a real commit, so a pass says nothing that depends on which.
+      PLACEHOLDER_COMMIT: '0000000000000000000000000000000000000000'
       TEST_COMMAND: ${{ inputs.test_command }}
       # Whether a GH_PAT was given (a step condition cannot read secrets).
       HAS_PAT: ${{ secrets.GH_PAT != '' }}
@@ -202,6 +215,17 @@ jobs:
             echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
             exit 1
           fi
+          # The placeholder build argument joins build_args for the checks
+          # below, so it cannot set a reserved name or one build_args sets.
+          PLACEHOLDER=""
+          if [[ -n "$PLACEHOLDER_COMMIT_ARG" ]]; then
+            if [[ ! "$PLACEHOLDER_COMMIT_ARG" =~ ^[A-Za-z_][A-Za-z0-9_]*_COMMIT$ ]]; then
+              echo "::error::placeholder_commit_arg '$PLACEHOLDER_COMMIT_ARG' is not a name ending in _COMMIT."
+              exit 1
+            fi
+            PLACEHOLDER="$PLACEHOLDER_COMMIT_ARG=$PLACEHOLDER_COMMIT"
+            BUILD_ARGS+=$'\n'"$PLACEHOLDER"
+          fi
           # One line per KEY=VALUE. BuildKit's automatic arguments (platform
           # and TARGETSTAGE), its BUILDKIT_* controls and the PAT build-push-reusable.yml sets are not
           # the caller's, and a key given twice would let the last one win
@@ -243,6 +267,7 @@ jobs:
           # must build that platform too.
           NATIVE="linux/$(dpkg --print-architecture)"
           echo "native=$NATIVE" >> "$GITHUB_OUTPUT"
+          echo "placeholder=$PLACEHOLDER" >> "$GITHUB_OUTPUT"
           if [[ -n "$TEST_COMMAND" && ",${PLATFORMS//[[:blank:]]/}," != *",$NATIVE,"* ]]; then
             echo "::error::test_command runs in the $NATIVE image, and platforms '$PLATFORMS' does not build it."
             exit 1
@@ -305,7 +330,9 @@ jobs:
           file: ${{ inputs.dockerfile }}
           platforms: ${{ inputs.platforms }}
           push: false
-          build-args: ${{ inputs.build_args }}
+          build-args: |
+            ${{ steps.inputs.outputs.placeholder }}
+            ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
       # Same inputs, one platform, from the builder's cache: the image tested
@@ -319,7 +346,9 @@ jobs:
           platforms: ${{ steps.inputs.outputs.native }}
           load: true
           tags: ${{ steps.tag.outputs.local }}
-          build-args: ${{ inputs.build_args }}
+          build-args: |
+            ${{ steps.inputs.outputs.placeholder }}
+            ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
       # Every platform's image, from the builder's cache, as one OCI archive
@@ -332,7 +361,9 @@ jobs:
           file: ${{ inputs.dockerfile }}
           platforms: ${{ inputs.platforms }}
           outputs: type=oci,dest=${{ runner.temp }}/image.tar
-          build-args: ${{ inputs.build_args }}
+          build-args: |
+            ${{ steps.inputs.outputs.placeholder }}
+            ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
       # The secret reached the build only as a mount: no layer of any platform,

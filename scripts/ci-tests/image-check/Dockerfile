@@ -4,6 +4,9 @@
 FROM busybox:1.37.0
 ARG CHECK_VALUE
 RUN test -n "$CHECK_VALUE" && printf '%s\n' "$CHECK_VALUE" > /check-value
+# The argument placeholder_commit_arg names arrives as 40 zeros.
+ARG CHECK_COMMIT
+RUN test "$CHECK_COMMIT" = "0000000000000000000000000000000000000000"
 # validate-infra.yml passes a dummy secret; the step sees it (its sha256 below,
 # so the value itself is in no RUN line of the build history) and writes nothing
 # of it. The workflow's own scan checks no layer holds it.

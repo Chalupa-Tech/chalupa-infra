@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (platform phase-126a, a placeholder commit for the image check)
+
+- `image-check-reusable.yml` takes `placeholder_commit_arg`, a build argument name ending in `_COMMIT` that the check sets to 40 zeros.
+  A Dockerfile that must be given a commit no longer needs `${{ github.sha }}` in `build_args`, so a release PR's image check can reuse the base's pass.
+  A caller that keeps the commit in `build_args` is unchanged and still runs on every release PR.
+
 ### Changed (platform phase-127, no token for Go CI or image builds)
 
 - `go-ci-reusable.yml` takes a `runner` input, the only way a caller names a third-party runner; `CI_RUNNER` stays on our own, so a re-run of an older run never takes `GH_PAT` there.
@@ -18,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml` have a `Change Scope` job (`scripts/ci/change_scope.py`) that skips a heavy job (Go `Build & Test` and `Lint`, the Python `Tests` job's test command and `Lint`, the image check) when the same caller's same job already passed on the exact tree it would test, with the same configuration: the workflow file, `lint/` where the workflow reads it, the call's inputs, the runner label and whether `GH_PAT` was given.
   That tree is the pull request's own (a title or description edit runs only the cheap checks), or the base's for a one-commit pull request whose only change is to `CHANGELOG.md`, with at least one changed line a version heading and the rest headings, their link references or blank lines (a release PR).
-  So a release PR skips the heavy jobs only when the base commit's tree already passed them; a PR merged while behind `main` leaves an untested tree, and the next release PR then runs everything.
+  So a release PR skips a heavy job only when the base commit's tree already passed it; a PR merged while behind `main` leaves an untested tree, and the next release PR then runs everything.
+  A job whose inputs hold the commit (an image check with `${{ github.sha }}` in `build_args`) cannot reuse the base's pass and runs on every release PR.
   Each heavy job that runs records `ci-tested-tree: <job> tree=<tree> config=<config>` as a notice.
   This caller's job is told apart from another caller's by the prefix of Change Scope's own check run, found by `job.check_run_id`; without it every job runs.
   On a commit, the job's run created last and every run tied for the latest completion must be successes with that record, and no run of the job may be unfinished; a failure with no record (one before the record step), a run with more than one record or no completion time, an unfinished Change Scope of the same caller on a commit whose evidence is used, any executed run of the job on a release PR's own head (the base's pass is then not used), runs or annotations short of GitHub's counts, more than 99 check runs on a commit, a symbolic link among the rules, a re-run attempt, or anything the script cannot read runs the job.
