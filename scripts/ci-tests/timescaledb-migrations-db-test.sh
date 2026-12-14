@@ -842,13 +842,13 @@ for d in 1990-12-24 1992-11-27 2013-11-29 2019-11-29 2024-07-03 2024-11-29; do
     || fail "019 fixture: the chunk holding $d is not compressed"
 done
 # Every column of every ECL row, timestamps to the microsecond.
-rows019() { sql "SELECT string_agg(concat_ws('|', fetch_id, trade_date, open, high, low, close, volume, adjustment, received_at AT TIME ZONE 'UTC',
-                   assumed_known_at AT TIME ZONE 'UTC', encode(row_hash, 'hex'), vendor, coalesce(subscription_id, '-')), E'\n' ORDER BY trade_date, fetch_id) FROM price_daily WHERE symbol = 'ECL'"; }
+rows019() { sql "SELECT string_agg(concat_ws('|', source, fetch_id, trade_date, open, high, low, close, volume, adjustment, received_at AT TIME ZONE 'UTC',
+                   assumed_known_at AT TIME ZONE 'UTC', encode(row_hash, 'hex'), vendor, quote_nullable(subscription_id)), E'\n' ORDER BY trade_date, fetch_id) FROM price_daily WHERE symbol = 'ECL'"; }
 want019() {  # "fetch date stamp" per row, in rows019's order
   local out="" line f d t
   while read -r f d t; do
     [ -n "$out" ] && out+=$'\n'
-    out+="$f|$d|1|2|3|4|5|split|2026-12-01 00:00:00.123456|$d $t|$(printf 'ab%.0s' $(seq 32))|free|-"
+    out+="schwab|$f|$d|1|2|3|4|5|split|2026-12-01 00:00:00.123456|$d $t|$(printf 'ab%.0s' $(seq 32))|free|NULL"
   done
   printf '%s' "$out"
 }
@@ -884,13 +884,21 @@ due019() { sql "WITH e(d, h) AS (VALUES $closes019) SELECT count(*) FROM price_d
                   AND p.fetch_id IN (SELECT fetch_id FROM price_fetches WHERE kind = 'full')${1:-}"; }
 [ "$(due019 " AND p.symbol = 'ECL'")" = 4 ] || fail "019 fixture: ECL rows due: $(due019 " AND p.symbol = 'ECL'")"
 due="$(due019)"
+# The role is only ever set LOCAL, so it cannot outlive the file's transaction.
+if grep -Eiq "SET[[:space:]]+(SESSION[[:space:]]+)?session_replication_role" "$chart/migrations/019_price_early_close_stamps.sql"; then
+  fail "019 sets session_replication_role without LOCAL"
+fi
 # In the file's own transaction, after it: the triggers are on again (rolled back, so nothing is applied yet).
 role="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "BEGIN" -f "$chart/migrations/019_price_early_close_stamps.sql" \
           -c "SHOW session_replication_role" -c "ROLLBACK" 2>/dev/null | tail -1)"
 [ "$role" = origin ] || fail "019 leaves session_replication_role at '$role' in its transaction"
 [ "$(rows019)" = "$(want019 <<<"$before019")" ] || fail "019 fixture changed by the rolled-back run: $(rows019)"
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '019'"
+# Under a decompression limit of one tuple: 019 must lift TimescaleDB's limit for itself to update compressed rows.
+# (migrate.sh sets PGOPTIONS itself, so the limit is the scratch database's default for new sessions.)
+sql "ALTER DATABASE \"$db\" SET timescaledb.max_tuples_decompressed_per_dml_transaction = 1"
 out="$(migrate 2>&1)" || fail "019 run: $out"
+sql "ALTER DATABASE \"$db\" RESET timescaledb.max_tuples_decompressed_per_dml_transaction"
 [ "$(rows019)" = "$(want019 <<<"$after019")" ] || fail "019 rows: $(rows019)"
 grep -q "re-stamped $due full-fetch rows" <<<"$out" || fail "019 did not report the $due rows due: $out"
 [ "$(due019)" = 0 ] || fail "019 left $(due019) rows at 16:00"
