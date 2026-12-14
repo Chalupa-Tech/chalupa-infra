@@ -24,6 +24,16 @@ name: Reusable Image Check
 # name counts as set, so to go back set the repository's variable to
 # ubuntu-latest or delete it at every level. A label no runner serves does
 # not fall back: the job waits in the queue.
+#
+# Change scope (platform phase-126), as in go-ci-reusable.yml: the image check
+# is skipped when it already passed on the exact tree it would build, with
+# the same configuration (this file, the inputs, the runner label, whether
+# GH_PAT was given): the pull request's own tree, or the base's for a release
+# PR's version headings. A build_args value that holds the commit changes the
+# configuration on every new test merge commit. The release builds the image
+# again from main either way. The caller grants
+# `checks: read` (with `contents: read`); without it the check always runs.
+# When skipped, the outputs `built` and `tested` are empty.
 
 on:
   workflow_call:
@@ -66,14 +76,78 @@ on:
         description: 'Outcome of the test command in the image (skipped without one)'
         value: ${{ jobs.image-check.outputs.tested }}
 
-permissions:
-  contents: read
+# Each job but Change Scope sets `permissions: contents: read`; Change Scope
+# inherits the caller's, so a caller that does not grant `checks: read` still
+# starts (and runs the check) rather than failing on a permission it lacks.
 
 jobs:
+  # Kept in step with go-ci-reusable.yml's job of the same name.
+  scope:
+    name: Change Scope
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    if: github.event_name == 'pull_request'
+    outputs:
+      config: ${{ steps.scope.outputs.config }}
+      image: ${{ steps.scope.outputs.image }}
+    steps:
+      # The test merge commit, its base and the pull request's commits (the
+      # script counts them). Credentials stay: the script lists
+      # refs/pull/<n>/head with them; it runs no code of the repository.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: The scope checkout directory is not the caller's
+        run: |
+          if [ -e .ci-scope ]; then
+            echo "::error::.ci-scope exists in this repository; the workflow checks its scope script out there."
+            exit 1
+          fi
+
+      - name: Check out the scope script and rules
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci-scope
+          sparse-checkout: |
+            scripts/ci
+            .github/workflows
+          persist-credentials: false
+
+      - name: Decide
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The call's configuration, part of what a pass is recorded under.
+          # build_args often carries the commit (RIG_COMMIT=github.sha), so a
+          # pass then counts only for the same test merge commit.
+          SCOPE_INPUTS: ${{ toJSON(inputs) }}
+          SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+          # This job's own check run, whose name gives the caller's prefix.
+          SCOPE_CHECK_RUN_ID: ${{ job.check_run_id }}
+          SCOPE_HAS_TOKEN: ${{ secrets.GH_PAT != '' }}
+        run: |
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/ci-scope"
+          mv .ci-scope "$RUNNER_TEMP/ci-scope"
+          python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
+            --rules-dir "$RUNNER_TEMP/ci-scope" \
+            --rules-path .github/workflows/image-check-reusable.yml \
+            --job "image=Build Image (no push) and Test It"
+
   image-check:
     name: Build Image (no push) and Test It
+    needs: scope
+    # Skipped only on a `skip` from a Change Scope that succeeded: a failed or
+    # skipped Change Scope (!cancelled() lets this job run after it) runs it.
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.image != 'skip' || github.run_attempt != '1') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
+    permissions:
+      contents: read
     outputs:
       built: ${{ steps.build.outcome }}
       tested: ${{ steps.test.outcome }}
@@ -90,10 +164,19 @@ jobs:
       # No build record artifact: it holds BuildKit's raw logs, readable by
       # anyone who can read the run, where a build step could echo GH_PAT.
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
-      # The tested image's tag: this run attempt's own, on a daemon that can
-      # outlive the job.
-      LOCAL_TAG: image-check-local:${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      # The tested image's tag, on a daemon that can outlive the job: this job's
+      # own. Run id and attempt are shared by matrix legs and by two calls of
+      # this workflow in one run, so a random part makes it unique per job.
+      - name: Name this job's image
+        id: tag
+        env:
+          RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          RAND=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+          echo "local=image-check-local:${RUN}-${RAND}" >> "$GITHUB_OUTPUT"
+
       - name: Validate inputs
         id: inputs
         run: |
@@ -169,6 +252,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # Read by Change Scope on later runs: this job, this tree, these rules.
+      - name: Record the tree under test
+        env:
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::image tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
+
       # The paths checked above as text, checked again on disk: the context
       # and the Dockerfile exist and resolve inside the checkout (a symlink
       # could point anywhere on the runner).
@@ -229,7 +318,7 @@ jobs:
           file: ${{ inputs.dockerfile }}
           platforms: ${{ steps.inputs.outputs.native }}
           load: true
-          tags: ${{ env.LOCAL_TAG }}
+          tags: ${{ steps.tag.outputs.local }}
           build-args: ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
@@ -288,21 +377,48 @@ jobs:
       - name: Run the test command in the image
         id: test
         if: ${{ inputs.test_command != '' }}
+        env:
+          LOCAL_TAG: ${{ steps.tag.outputs.local }}
         run: |
           set -euo pipefail
           read -ra CMD <<< "$TEST_COMMAND"
           docker run --rm --entrypoint "" --network none --read-only --tmpfs /tmp:rw,exec,size=512m \
             "$LOCAL_TAG" "${CMD[@]}"
 
+      # The archive of every platform's image holds the token when the scan
+      # failed. The runner empties its temp directory between jobs; on our own
+      # runner a job stopped before that would leave it, so it goes here,
+      # before anything that waits on Docker.
+      - name: Remove the exported images
+        if: ${{ always() && env.HAS_PAT == 'true' }}
+        run: rm -f "${RUNNER_TEMP:?}/image.tar"
+
       # On our own runner (label chalupa-fw) the Docker daemon outlives the
       # job: take this job's image away even when the scan or the test failed,
       # since a failed scan means the image holds the token. The tag is this
-      # run attempt's own, so no other job's image can be removed.
+      # job's own, so no other job's image can be removed. Done means Docker
+      # says the tag does not exist; any other answer is retried, then fails.
+      # A daemon that takes a request and never answers fails the step at its
+      # time limit, not the job's.
       - name: Remove the loaded image
-        if: ${{ always() && inputs.test_command != '' }}
+        if: ${{ always() && inputs.test_command != '' && steps.tag.outputs.local != '' }}
+        timeout-minutes: 5
+        env:
+          LOCAL_TAG: ${{ steps.tag.outputs.local }}
         run: |
-          docker image inspect "$LOCAL_TAG" >/dev/null 2>&1 || exit 0
-          if ! docker image rm --force "$LOCAL_TAG"; then
-            echo "::error::Could not remove $LOCAL_TAG from the runner's Docker."
-            exit 1
-          fi
+          set -uo pipefail
+          WHY=""
+          for TRY in 1 2 3; do
+            # Its answer is not the test: the inspect below is.
+            docker image rm --force "$LOCAL_TAG" >/dev/null 2>&1 || true
+            if ERR=$(docker image inspect "$LOCAL_TAG" 2>&1 >/dev/null); then
+              WHY="the image is still there"
+            elif grep -qF "No such image: $LOCAL_TAG" <<< "$ERR"; then
+              exit 0
+            else
+              WHY="Docker answered: $ERR"
+            fi
+            [ "$TRY" = 3 ] || sleep 5
+          done
+          echo "::error::Could not confirm that $LOCAL_TAG is gone from the runner's Docker ($WHY)."
+          exit 1

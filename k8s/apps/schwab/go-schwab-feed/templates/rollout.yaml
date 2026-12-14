@@ -68,6 +68,12 @@ spec:
             {{- end }}
             - name: OPTIONS_INTERVAL
               value: {{ .Values.feed.optionsInterval | quote }}
+            {{- if .Values.feed.optionsWideSnapshot }}
+            - name: OPTIONS_WIDE_SNAPSHOT
+              value: {{ .Values.feed.optionsWideSnapshot | quote }}
+            - name: OPTIONS_WIDE_RATE
+              value: {{ .Values.feed.optionsWideRate | quote }}
+            {{- end }}
             - name: POSITION_INTERVAL
               value: {{ .Values.feed.positionInterval | quote }}
             - name: HISTORY_INTERVAL

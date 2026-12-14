@@ -22,6 +22,41 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin"
 printf '#!/bin/sh\necho amd64\n' > "$WORK/bin/dpkg"
 chmod +x "$WORK/bin/dpkg"
+# docker answers as DOCKER_STUB says: absent (the default: no such image),
+# loaded (every tag is there until an rm names exactly it; the names removed
+# go to $DOCKER_STATE), down (the daemon does not answer), context (the CLI
+# fails before reaching a daemon, with "no such file" in its error), stuck
+# (rm fails and the image is still there). The tag is the last argument.
+cat > "$WORK/bin/docker" <<'SH'
+#!/bin/bash
+TAG="${*: -1}"
+NO="Error response from daemon: No such image: $TAG"
+DOWN="Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+CTX="failed to read current context: open /home/runner/.docker/contexts/meta/0a1b/meta.json: no such file or directory"
+case "${DOCKER_STUB:-absent} $1 $2" in
+  "absent image "*) echo "$NO" >&2; exit 1 ;;
+  "loaded image rm") echo "$TAG" >> "$DOCKER_STATE"; exit 0 ;;
+  "loaded image inspect")
+    if grep -qxF -- "$TAG" "$DOCKER_STATE" 2>/dev/null; then echo "$NO" >&2; exit 1; fi
+    echo "[{}]"; exit 0 ;;
+  "down image "*) echo "$DOWN" >&2; exit 1 ;;
+  "context image "*) echo "$CTX" >&2; exit 1 ;;
+  # flaky: the first inspect finds no daemon, later ones say the tag is gone.
+  "flaky image rm") exit 0 ;;
+  "flaky image inspect")
+    echo inspect >> "$DOCKER_STATE"
+    if [ "$(grep -c . "$DOCKER_STATE")" = 1 ]; then echo "$DOWN" >&2; exit 1; fi
+    echo "$NO" >&2; exit 1 ;;
+  "stuck image rm") echo "Error response from daemon: conflict" >&2; exit 1 ;;
+  "stuck image inspect") echo "[{}]"; exit 0 ;;
+esac
+echo "docker stub: unexpected call: $*" >&2
+exit 2
+SH
+chmod +x "$WORK/bin/docker"
+# The removal retries after a pause; the tests need not wait for it.
+printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/sleep"
+chmod +x "$WORK/bin/sleep"
 
 PASS=0
 FAIL=0
@@ -40,10 +75,25 @@ case_() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": {"context": $(json "$2"), "dockerfile": $(json "$3"), "platforms": $(json "$4"),
             "build_args": $(json "$5"), "test_command": $(json "$6")},
- "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {"run_id": "1", "run_attempt": "1"}}
+ "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {"run_id": "1", "run_attempt": "1"},
+ "needs": {"scope": {"result": "success", "outputs": {"config": "", "image": ""}}}}
 EOF
   set +e
+  # The runner's temp directory, holding what the export would have written.
+  mkdir -p "$CASE_DIR/temp"
+  # With CASE_PAT, an OCI-shaped archive with the secret in a blob, so the
+  # scan fails on it.
+  if [ -n "${CASE_PAT:-}" ]; then
+    python3 - "$CASE_DIR/temp/image.tar" "$CASE_PAT" <<'PY'
+import io, sys, tarfile
+data = ("token=" + sys.argv[2]).encode()
+with tarfile.open(sys.argv[1], "w") as tar:
+    info = tarfile.TarInfo("blobs/sha256/a"); info.size = len(data)
+    tar.addfile(info, io.BytesIO(data))
+PY
+  fi
   (cd "$CASE_DIR/repo" && GITHUB_WORKSPACE="$CASE_DIR/repo" JOB_OUTPUTS="$CASE_DIR/out.json" PATH="$WORK/bin:$PATH" \
+    RUNNER_TEMP="$CASE_DIR/temp" \
     python3 "$RUNNER" "$WF" image-check "$CASE_DIR/ctx.json" --skip "Run the test command in the image") \
     > "$CASE_DIR/log" 2>&1
   RC=$?
@@ -115,6 +165,10 @@ refused test-not-built "does not build it" app "" "linux/arm64" "" "python run_t
 # here it reaches the scan and fails there, as no image was exported.
 CASE_PAT=dummy case_ scan-without-test app "" "linux/amd64" "" ""
 check "the scan ran" has "--- run: Check the secret is in no layer"
+check "the scan failed on the archive holding the secret" has "--- failed (1): Check the secret is in no layer"
+check "for the reason it exists" has "::error::the secret is in the image: image.tar"
+check "the archive removal ran after that failure" has "--- run: Remove the exported images"
+check "the exported images are removed after a failed scan" test ! -e "$CASE_DIR/temp/image.tar"
 case_ no-pat-no-scan app "" "linux/amd64" "" ""
 check "without a PAT the scan does not run" has "--- not run (if): Check the secret is in no layer"
 
@@ -138,6 +192,9 @@ for job_id, job in wf["jobs"].items():
         if key.upper().startswith("INPUT_"):
             print(f"{job_id}: job env {key} is read by actions as an input")
             bad = 1
+    # Change Scope (scripts/ci-tests/ci-change-scope-test.sh tests it) builds nothing.
+    if job_id == "scope":
+        continue
     builds = [st for st in job.get("steps", []) if st.get("uses", "").startswith("docker/build-push-action")]
     # Two builds: every release platform with no push, then the runner's loaded for the test.
     shapes = [(st["with"].get("platforms"), st["with"].get("load"), st["with"].get("push"), st["with"].get("outputs"))
@@ -156,7 +213,8 @@ for job_id, job in wf["jobs"].items():
             "Load the runner's platform": "${{ inputs.test_command != '' }}",
             "Export every platform for the secret scan": "${{ env.HAS_PAT == 'true' }}",
             "Check the secret is in no layer": "${{ env.HAS_PAT == 'true' }}",
-            "Run the test command in the image": "${{ inputs.test_command != '' }}"}
+            "Run the test command in the image": "${{ inputs.test_command != '' }}",
+            "Remove the loaded image": "${{ always() && inputs.test_command != '' && steps.tag.outputs.local != '' }}"}
     for name, cond in want.items():
         if name not in conds or conds[name] != cond:
             print(f"{job_id} / {name}: condition {conds.get(name, 'missing step')!r}, want {cond!r}")
@@ -237,6 +295,59 @@ for name, (blob, want) in cases.items():
 sys.exit(bad)
 PY
 check "the secret scan finds a leak in a layer or the config, and passes a clean image" rc_is 0
+
+# The tested image's tag is this job's own: two jobs of one run attempt (matrix
+# legs, or two calls of the workflow) get different tags (review class R2).
+tag_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag"]["outputs"]["local"])' "$1/out.json"; }
+case_ tag-first app "" "linux/amd64" "" "python run_tests.py"
+FIRST=$(tag_of "$CASE_DIR")
+case_ tag-second app "" "linux/amd64" "" "python run_tests.py"
+SECOND=$(tag_of "$CASE_DIR")
+check "the tag names the run and attempt ($SECOND)" grep -qE '^image-check-local:1-1-[0-9a-f]{16}$' <<< "$SECOND"
+check "two jobs of one attempt get different tags ($FIRST, $SECOND)" test "$FIRST" != "$SECOND"
+
+# Removing the image is done only when Docker says the tag does not exist
+# (review class E1): a daemon that does not answer, or an image that stays,
+# fails the job after the retries.
+case_ remove-absent app "" "linux/amd64" "" "python run_tests.py"
+check "the removal ran" has "--- run: Remove the loaded image"
+check "an image already gone passes" rc_is 0
+DOCKER_STUB=loaded DOCKER_STATE="$WORK/loaded.state" case_ remove-loaded app "" "linux/amd64" "" "python run_tests.py"
+check "an image removed passes" rc_is 0
+check "the tag removed is the job's own" grep -qxF "$(tag_of "$CASE_DIR")" "$WORK/loaded.state"
+DOCKER_STUB=context case_ remove-context-broken app "" "linux/amd64" "" "python run_tests.py"
+check "a CLI error mentioning 'no such file' is not taken for removal" rc_is 1
+DOCKER_STUB=flaky DOCKER_STATE="$WORK/flaky.state" case_ remove-flaky app "" "linux/amd64" "" "python run_tests.py"
+check "a daemon that answers on the retry passes" rc_is 0
+check "it took the retry" test "$(grep -c . "$WORK/flaky.state")" = 2
+
+# The archive goes before anything that waits on Docker, and the Docker
+# removal has a time limit of its own (review class R10).
+CASE_DIR="$WORK/cleanup-order"; mkdir -p "$CASE_DIR"
+python3 - "$WF" > "$CASE_DIR/log" 2>&1 <<'PY' && RC=0 || RC=$?
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["image-check"]["steps"]
+names = [s.get("name") for s in steps]
+a, d = names.index("Remove the exported images"), names.index("Remove the loaded image")
+bad = []
+if a > d:
+    bad.append("the archive is removed after the Docker image")
+if steps[d].get("timeout-minutes") != 5:
+    bad.append(f"Docker removal timeout {steps[d].get('timeout-minutes')!r}")
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
+check "the archive goes first, and the Docker removal has a time limit" rc_is 0
+DOCKER_STUB=down case_ remove-daemon-down app "" "linux/amd64" "" "python run_tests.py"
+check "a daemon that does not answer fails" rc_is 1
+check "says what Docker answered" has "Docker answered: Cannot connect to the Docker daemon"
+DOCKER_STUB=stuck case_ remove-stuck app "" "linux/amd64" "" "python run_tests.py"
+check "an image that stays fails" rc_is 1
+check "says the image is still there" has "the image is still there"
+case_ remove-after-failure app "" "linux/arm64" "" "python run_tests.py"
+check "the removal runs after a failed step" has "--- run: Remove the loaded image"
+case_ remove-no-test app "" "linux/amd64" "" ""
+check "no test command, no removal" has "--- not run (if): Remove the loaded image"
 
 echo "image-check-inputs: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

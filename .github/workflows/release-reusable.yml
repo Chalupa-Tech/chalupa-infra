@@ -281,7 +281,37 @@ jobs:
           # prefixes on each commit since LAST_TAG.
           # ---------------------------------------------------------------
           echo "Tier 2: deriving version from conventional commits."
-          LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          # The base is the nearest release tag: exactly vX.Y.Z. Other tags
+          # (a prerelease, or the stray 'v' and 'vUnreleased' some repositories
+          # carry) never number a release.
+          # Every release tag must resolve to a commit first: `git describe`
+          # and `git tag --merged` skip a tag ref git cannot read without a
+          # word, so a readable older tag could hide a newer one. `git tag -l`
+          # lists every tag ref, readable or not.
+          # No prior release only when the repository has no release tag at
+          # all: any other failure (a workspace git refuses, a tag HEAD cannot
+          # reach) would number the release from 0.0.0.
+          RELEASE_TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          if ! ALL_TAGS=$(git tag -l); then
+            echo "::error::git could not list the repository's tags."
+            exit 1
+          fi
+          RELEASE_TAGS=$(grep -E "$RELEASE_TAG_RE" <<< "$ALL_TAGS" || true)
+          for T in $RELEASE_TAGS; do
+            if ! git rev-parse -q --verify "refs/tags/$T^{commit}" >/dev/null; then
+              echo "::error::Release tag $T does not resolve to a commit, so the last release is not known."
+              exit 1
+            fi
+          done
+          if LAST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' 2>/dev/null) \
+             && [[ "$LAST_TAG" =~ $RELEASE_TAG_RE ]]; then
+            :
+          elif [[ -z "$RELEASE_TAGS" ]]; then
+            LAST_TAG=""
+          else
+            echo "::error::No release tag is reachable from HEAD, yet the repository has some ($(head -3 <<< "$RELEASE_TAGS" | tr '\n' ' ')), so the last release is not known."
+            exit 1
+          fi
           if [[ -z "$LAST_TAG" ]]; then
             LAST_VERSION="0.0.0"
             RANGE="HEAD"
@@ -525,7 +555,8 @@ jobs:
       TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
       GITEA_REGISTRY_USER: ${{ secrets.GITEA_REGISTRY_USER }}
       GITEA_REGISTRY_PASSWORD: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
-      GH_PAT: ${{ secrets.GH_PAT }}
+      # No GH_PAT: a release build fetches nothing private, so the image
+      # build never holds the token.
 
   deploy:
     name: Update Image Tag in chalupa-infra
@@ -648,8 +679,16 @@ jobs:
       - name: Add Gitea to /etc/hosts
         if: steps.deployed.outputs.skip == 'false'
         run: |
-          GITEA_IP=$(tailscale ip -4 gitea.tailbecff0.ts.net 2>/dev/null || tailscale status --json | jq -r '.Peer[] | select(.HostName=="gitea") | .TailscaleIPs[0]')
+          # gitea-hosts: begin
+          GITEA_IP=$(tailscale ip -4 gitea.tailbecff0.ts.net 2>/dev/null || tailscale status --json | jq -r '.Peer[] | select(.DNSName=="gitea.tailbecff0.ts.net.") | .TailscaleIPs[0]')
+          # Neither lookup found it (jq prints null, or nothing): say so here,
+          # not as a failed login to a host named in a bad hosts line.
+          if [[ ! "$GITEA_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not find Gitea's tailnet address (the lookup gave '${GITEA_IP}')."
+            exit 1
+          fi
           echo "${GITEA_IP} gitea.tailbecff0.ts.net" | sudo tee -a /etc/hosts
+          # gitea-hosts: end
 
       # The tag must still name the image the build-push job built: another
       # push of the same tag (a rebuild) would put a different image behind

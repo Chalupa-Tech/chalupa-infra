@@ -586,6 +586,10 @@ first = bjob["steps"][0]
 expect("build-push's first step resolves and validates the version", (first.get("id"), "uses" in first), ("meta", False))
 bp = rel["jobs"]["build-push"]
 expect("release calls build-push-reusable", bp.get("uses"), "Chalupa-Tech/chalupa-infra/.github/workflows/build-push-reusable.yml@main")
+# The whole mapping, so neither `inherit` nor a token under another name passes.
+expect("release passes the image build only its tailnet and registry secrets", bp.get("secrets"),
+       {n: "${{ secrets.%s }}" % n for n in ("TS_OAUTH_CLIENT_ID", "TS_OAUTH_CLIENT_SECRET",
+                                             "GITEA_REGISTRY_USER", "GITEA_REGISTRY_PASSWORD")})
 expect("release builds its version", bp.get("with", {}).get("version"), "${{ needs.release.outputs.version }}")
 expect("release passes its build arguments", bp.get("with", {}).get("build_args"), "${{ inputs.build_args }}")
 expect("release passes its build context", bp.get("with", {}).get("context"), "${{ inputs.context }}")

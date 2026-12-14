@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase-127, no token for Go CI or image builds)
+
+- `go-ci-reusable.yml` takes a `runner` input, the only way a caller names a third-party runner; `CI_RUNNER` stays on our own, so a re-run of an older run never takes `GH_PAT` there.
+- No job of `go-ci-reusable.yml` reads `GH_PAT`: the Chalupa-Tech modules are public.
+  The secret stays declared, and ignored, for a caller that still passes it; `Go CI Prefetch Test` is removed with the download steps it tested.
+- `release-reusable.yml` passes the image build no `GH_PAT`.
+
+### Changed (platform phase-126, CI runs only what the change needs)
+
+- `go-ci-reusable.yml`, `python-ci-reusable.yml` and `image-check-reusable.yml` have a `Change Scope` job (`scripts/ci/change_scope.py`) that skips a heavy job (Go `Build & Test` and `Lint`, the Python `Tests` job's test command and `Lint`, the image check) when the same caller's same job already passed on the exact tree it would test, with the same configuration: the workflow file, `lint/` where the workflow reads it, the call's inputs, the runner label and whether `GH_PAT` was given.
+  That tree is the pull request's own (a title or description edit runs only the cheap checks), or the base's for a one-commit pull request whose only change is to `CHANGELOG.md`, with at least one changed line a version heading and the rest headings, their link references or blank lines (a release PR).
+  So a release PR skips the heavy jobs only when the base commit's tree already passed them; a PR merged while behind `main` leaves an untested tree, and the next release PR then runs everything.
+  Each heavy job that runs records `ci-tested-tree: <job> tree=<tree> config=<config>` as a notice.
+  This caller's job is told apart from another caller's by the prefix of Change Scope's own check run, found by `job.check_run_id`; without it every job runs.
+  On a commit, the job's run created last and every run tied for the latest completion must be successes with that record, and no run of the job may be unfinished; a failure with no record (one before the record step), a run with more than one record or no completion time, an unfinished Change Scope of the same caller on a commit whose evidence is used, any executed run of the job on a release PR's own head (the base's pass is then not used), runs or annotations short of GitHub's counts, more than 99 check runs on a commit, a symbolic link among the rules, a re-run attempt, or anything the script cannot read runs the job.
+  A job reads the answer only from a Change Scope that succeeded, and only on a run's first attempt: a re-run of failed jobs reuses Change Scope's answer, so it always does the work.
+  `Conventional PR Title`, `Enforce Changelog`, the Python `check_command` (which now must not rely on anything `test_command` leaves behind) and `Database Tests` (which reads `main`'s migrations) always run.
+  Markdown is not skipped: a glob or a `COPY . .` can read it unnamed.
+- The caller grants `checks: read` (with `contents: read`) for Change Scope to read earlier runs; without it every job runs, as before.
+  `Change Scope` sets no permissions of its own, so a caller without `checks: read` still starts; `python-ci-reusable.yml` and `image-check-reusable.yml` set `contents: read` per job instead of for the whole workflow.
+- A skipped job reports "skipped", which a required check accepts.
+- Every shared workflow clears its `$RUNNER_TEMP` destination before moving a checkout there, so a directory a reused runner kept cannot stand in for it.
+- `scripts/ci-tests/ci-change-scope-test.sh` (validate-infra `CI Change Scope Test`) tests the classes, the decision against a fake GitHub, the wiring of the three workflows (each gate evaluated over every Change Scope outcome) and the jobs run end to end; `workflow-job.py` evaluates `toJSON(<context path>)`.
+
+### Fixed (platform phase-121, review of #623)
+
+- `go-ci-reusable.yml`: the "Download private modules" steps load packages with `go list` in place of `go mod download`, so they load what the later steps load, the way those load it: a vendored module needs no network there, and a dependency only a test imports is fetched while the token is present.
+  Build and Test's step loads Build's packages and Test's, with the race build tag when Test runs with `-race`; Lint's loads test files with no tags, as golangci-lint does.
+- `image-check-reusable.yml`: the tested image's tag has a random part, so two jobs of one run attempt (matrix legs, or two calls of the workflow) never share it.
+  Removing it is done only when Docker says that tag does not exist (`No such image: <tag>`); a daemon that does not answer, or an image that stays, is retried and then fails the job.
+  The exported archive of every platform's image, which holds the token when the scan fails, is removed at the end of the job, before the Docker removal, which has a 5-minute limit.
+- `release-reusable.yml`: the version base is the nearest tag of exactly `vX.Y.Z`, so a prerelease tag, or the stray `v` and `vUnreleased` tags go-market-store, go-schwab-accounts-and-trading and go-telemetry-mesh carry, never numbers a release.
+  Every release tag must resolve to a commit before any is used (`git describe` and `git tag --merged` skip one git cannot read without a word, so an older tag could hide a newer one), and "no prior release" means the repository has no release tag at all; otherwise the version step stops, where it numbered the release from 0.0.0 or from an older tag.
+- `release-reusable.yml`, `build-push-reusable.yml` and `image-tag-existence-gate.yml`: "Add Gitea to /etc/hosts" fails, naming the lookup's answer, when neither lookup finds Gitea's address, where it wrote `null gitea.tailbecff0.ts.net`, and its fallback takes the peer whose MagicDNS name is `gitea.tailbecff0.ts.net`, not any peer whose OS hostname is `gitea`; `scripts/ci-tests/gitea-hosts-test.sh` tests it and that the three blocks stay the same.
+- `scripts/ci-tests/go-ci-prefetch-test.sh` (a new `Go CI Prefetch Test` job) runs both download steps offline on a vendored module, one with a dependency it cannot fetch, one whose only use of a dependency is in a test, and tests built only with or only without `race`.
+  `image-check-inputs-test.sh` checks that two jobs get different tags, runs the removal against a Docker that removes exactly the requested tag, never had it, does not answer, fails before reaching a daemon, or keeps it, and checks that the archive is removed after a scan that fails on it.
+
 ### Changed (paper-trading-realism phase-20, the reconciler pages)
 
 - `alert-rules.yaml`: a new `paper-trader-reconcile` group replaces the warning-level `PaperTraderReconcilerStalled`.

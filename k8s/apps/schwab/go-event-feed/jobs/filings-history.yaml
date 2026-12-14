@@ -1,25 +1,82 @@
 # One-time load of SEC filing history for the universe (news-signals phase 1j,
 # chalupa-brain workstreams/news-signals/briefs/2026-12-edgar-filings-collector.md).
 # Not part of the chart (Helm renders templates/ only, so ArgoCD never applies it):
-# apply it by hand once go-event-feed v0.8.1 is deployed (v0.8.0 skipped a company whose older file held a filing dated the day after its announced span), and delete it after.
+# apply it by hand once go-event-feed v0.9.0 is deployed, and delete it after.
+# v0.9.0 publishes to EVENTS_HISTORY (market-data phase 41b, chalupa-brain
+# workstreams/market-data/briefs/2026-12-phase-41-bulk-events.md); v0.8.0 and
+# v0.8.1 published to EVENTS, and v0.8.0 skipped a company whose older file
+# held a filing dated the day after its announced span.
 #
 #   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-event-feed/jobs/filings-history.yaml
 #   kubectl -n schwab-ddowell logs -f job/go-event-feed-filings-history
 #
-# It never declares or changes the EVENTS stream. It publishes about 1.2 million
-# events as source sec_history to EVENTS, waiting before each company (and every
-# 500 publishes) while the store's market-store-events consumer has more than
-# 5,000 messages to settle, so it takes about a day. It reads the account's
-# holdings once and stops if it cannot (add "-no-holdings" to args to load
-# without them).
+# The Job's name is reused and its pod template cannot change, so an earlier
+# run under this name (finished, or a v0.8.x run still publishing to EVENTS)
+# is deleted first, after its log is saved for the retry list below. A v0.8.x
+# run is cut over by: save its log; delete the Job and confirm its pod is gone
+#   kubectl -n schwab-ddowell delete job go-event-feed-filings-history --wait
+#   kubectl -n schwab-ddowell get pods -l job-name=go-event-feed-filings-history
+# (no pod listed: nothing still publishes to EVENTS); wait until
+# market-store-events has nothing pending or awaiting ack, read from JetStream
+# (below), as it stores what that run published; then apply this one with
+# -companies. The cut-over is checked once both consumers have drained: the
+# stored count from the first run's start (the query below with the v0.8.x
+# Job's start time) against the two runs' "published" and the rows the store
+# found unchanged. A shortfall the counters below do not explain (EVENTS
+# evicting or expiring a message before market-store-events took it) is
+# repaired by applying this Job with the v0.8.x run's whole "history load
+# starting" list: the store drops rows it already holds unchanged.
+#
+# A consumer's state is read from JetStream, not from the store's gauges
+# (they keep their last value when the store's poll fails or it restarts):
+#   kubectl get --raw "/api/v1/namespaces/nats/pods/nats-0:8222/proxy/jsz?config=true&accounts=true&streams=true&consumers=true"
+# and find the consumer by name under account_details[].stream_detail[]
+# .consumer_detail[]. Its cluster.leader names the server to ask again: only
+# the leader's counts are current (on 2026-12-13 a follower said 103,720
+# pending where the leader said 5,070). On the leader, num_pending and
+# num_ack_pending both 0 is drained.
+#
+# It publishes about 1.2 million events as source sec_history to the stream
+# EVENTS_HISTORY (subject events_history.sec_history.filing), never to EVENTS.
+# It creates EVENTS_HISTORY when absent, with NATS_REPLICAS replicas (below,
+# required, as the feed's nats.replicas). An existing EVENTS_HISTORY is never
+# changed: the run fails before publishing if its replicas differ from
+# NATS_REPLICAS, or any setting from go-platform's definition (file storage,
+# subjects, work queue, discard new, 128 MiB, 2-minute duplicates, and no age
+# or message-count limit, subject transform, republish, mirror or source), so
+# check an existing stream's config in jsz above (stream_detail[].config)
+# before deleting a running Job. It then waits up to 3 minutes for
+# go-market-store's batched consumer on it: config.durable_name must be
+# market-store-events-history (an ephemeral consumer of that name is refused)
+# and its filter must take events_history.sec_history.filing, else it stops
+# before publishing.
+# It waits before each company (and every 500 publishes) while that consumer
+# has more than 5,000 messages to settle. Live events on EVENTS do not wait
+# behind the load, and EVENTS keeps its 7-day replay window. It reads the
+# account's holdings once and stops if it cannot (add "-no-holdings" to args
+# to load without them).
 #
 # The last log line, "history load summary", gives "published": publishes
-# JetStream acknowledged, not rows stored. Once the consumer has drained, the
+# JetStream acknowledged, not rows stored. Once market-store-events-history
+# has drained (num_pending and num_ack_pending both 0 in JetStream, as above,
+# after the Job exits: a batch can be delivered and still writing), the
 # rows this run stored are the check (received_at is the load's own time):
 #   SELECT count(*) FROM events
 #   WHERE source = 'sec_history' AND received_at >= '<the Job's start time>';
 # On a first load it equals "published"; on a repeat, rows the store found
-# unchanged are not stored again, so it is lower.
+# unchanged are not stored again, so it is lower. A message the store refused
+# is settled without a row too: before taking a shortfall as unchanged rows,
+# check natsconn_messages_settled_total{consumer="market-store-events-history",
+# outcome="terminated"} and marketstore_event_messages_skipped_total over the
+# run, and account for the difference with
+# marketstore_event_messages_unchanged_total{source="sec_history"}.
+# A terminated message (refused by the database, undecodable, or a subject
+# that disagrees with its body) left the queue without a row, and a retry list
+# holds only companies the load did not publish whole. Find the reason in
+# go-market-store's log and the terminated advisories, fix the cause, then
+# apply this Job with -companies naming the affected companies, or the whole
+# "history load starting" list when they cannot be told apart; check the
+# count again after the drain.
 #
 # A retry is a second Job whose args add "-companies" and a list exactly as
 # printed (CIK=SYM[/SYM],...), which does not depend on the universe or
@@ -31,10 +88,9 @@
 # whole load as -companies reads it; the store drops rows it already holds
 # unchanged.
 #
-# EVENTS keeps at most 512 MiB (discard old); the load's ~1 GB passes through
-# it, so for about a week afterwards the stream holds hours, not 7 days, of
-# live events for a replay. Nothing unsettled is lost: the load waits while
-# the store has more than 5,000 messages to settle, far less than the stream.
+# EVENTS_HISTORY is a work queue of at most 128 MiB (discard new): a message
+# leaves once stored, and a full stream refuses the publish rather than
+# dropping a stored message. The 5,000-message wait keeps it near 4 MB.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -55,13 +111,17 @@ spec:
       restartPolicy: Never
       containers:
         - name: filings-history
-          image: gitea.tailbecff0.ts.net/chalupa-tech/go-event-feed:v0.8.1
+          image: gitea.tailbecff0.ts.net/chalupa-tech/go-event-feed:v0.9.0
           command: ["./filings-history"]
           # 2 SEC requests a second (at most 4 allowed) beside the feed's 5: under SEC's 10.
           args: ["-sec-per-sec", "2"]
           env:
             - name: NATS_URL
               value: "nats://nats.nats.svc.cluster.local:4222"
+            # Required (the load refuses to publish without it): replicas of EVENTS_HISTORY when
+            # this Job creates it, and must equal an existing stream's; as nats.replicas in ../values.yaml.
+            - name: NATS_REPLICAS
+              value: "3"
             # Must equal feed.watchlist in ../values.yaml.
             - name: WATCHLIST
               value: "AIED,AIEQ,AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,MTUM,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"

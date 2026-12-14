@@ -6,8 +6,6 @@ name: Reusable Go CI
 #   jobs:
 #     ci:
 #       uses: Chalupa-Tech/chalupa-infra/.github/workflows/go-ci-reusable.yml@main
-#       secrets:
-#         GH_PAT: ${{ secrets.GH_PAT }}
 #
 # The caller must trigger on pull_request with
 # types: [opened, edited, synchronize, reopened], because the pr-title job
@@ -28,10 +26,39 @@ name: Reusable Go CI
 # name counts as set, so to go back set the repository's variable to
 # ubuntu-latest or delete it at every level. A label no runner serves does
 # not fall back: the job waits in the queue.
+#
+# A third-party runner (Sengi) is named by the `runner` input, never by
+# CI_RUNNER, in a caller that passes no secret:
+#
+#     with:
+#       runner: ${{ vars.CI_RUNNER_TOKENLESS }}
+#
+# A re-run of an older run keeps that run's caller file, which may pass
+# GH_PAT, and reads the variables of today. It passes no `runner`, so it
+# stays on CI_RUNNER, which therefore names only a runner we own.
+# No job reads a secret, so none holds one: every Chalupa-Tech module a
+# caller builds against is public.
+# An unset variable is an empty input, and CI_RUNNER decides.
+#
+# Change scope (platform phase-126): Build & Test and Lint are skipped when a
+# run of the same job already passed on the exact tree they would test, with
+# the same configuration (this file, lint/, the inputs and the runner label):
+# the pull request's own tree (a title or description edit), or, for a one-commit pull request whose only change is
+# CHANGELOG.md version headings (a release PR), the base's tree. The Change
+# Scope job decides with scripts/ci/change_scope.py (its docstring has the
+# rule); each heavy job runs unless a Change Scope that succeeded answers
+# `skip`. It reads check runs, so the caller grants `checks: read` (with
+# `contents: read`); without it everything runs. A skipped job reports
+# "skipped", which a required check accepts.
 
 on:
   workflow_call:
     inputs:
+      runner:
+        description: 'Runner label for every job, ahead of the CI_RUNNER variable. The only way to name a third-party runner: the caller then passes no secret (header comment).'
+        required: false
+        type: string
+        default: ''
       go_version:
         description: 'Go toolchain version for setup-go'
         required: false
@@ -74,14 +101,16 @@ on:
         default: false
     secrets:
       GH_PAT:
-        description: 'Lets go build fetch private Chalupa-Tech modules'
+        description: 'Ignored: no job reads it. Declared so that a caller still passing it stays valid (go-telemetry-mesh).'
         required: false
 
 jobs:
   pr-title:
     name: Conventional PR Title
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
+    # Reads the event only: no token permission at all.
+    permissions: {}
     steps:
       - name: Validate PR title
         env:
@@ -115,12 +144,84 @@ jobs:
             exit 1
           fi
 
+  # Decides which heavy jobs this change needs (header comment). No
+  # permissions key: it inherits the caller's, so a caller without
+  # `checks: read` still starts (and runs everything) rather than failing on a
+  # permission it was not given.
+  scope:
+    name: Change Scope
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+    if: github.event_name == 'pull_request' && inputs.run_build
+    outputs:
+      config: ${{ steps.scope.outputs.config }}
+      build: ${{ steps.scope.outputs.build }}
+      lint: ${{ steps.scope.outputs.lint }}
+    steps:
+      # The test merge commit, its base and the pull request's commits (the
+      # script counts them). Credentials stay: the script lists
+      # refs/pull/<n>/head with them; it runs no code of the repository.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: The scope checkout directory is not the caller's
+        run: |
+          if [ -e .ci-scope ]; then
+            echo "::error::.ci-scope exists in this repository; the workflow checks its scope script out there."
+            exit 1
+          fi
+
+      - name: Check out the scope script and rules
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci-scope
+          sparse-checkout: |
+            scripts/ci
+            lint
+            .github/workflows
+          persist-credentials: false
+
+      - name: Decide
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The call's configuration, part of what a pass is recorded under.
+          SCOPE_INPUTS: ${{ toJSON(inputs) }}
+          SCOPE_RUNNER: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+          # This job's own check run, whose name gives the caller's prefix.
+          SCOPE_CHECK_RUN_ID: ${{ job.check_run_id }}
+          SCOPE_HAS_TOKEN: 'false'
+        run: |
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/ci-scope"
+          mv .ci-scope "$RUNNER_TEMP/ci-scope"
+          python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
+            --rules-dir "$RUNNER_TEMP/ci-scope" \
+            --rules-path .github/workflows/go-ci-reusable.yml --rules-path lint \
+            --job "build=Build & Test" --job "lint=Lint"
+
   build-and-test:
     name: Build & Test
-    if: inputs.run_build
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    needs: scope
+    # Skipped only on a `skip` from a Change Scope that succeeded: a failed or
+    # skipped Change Scope (!cancelled() lets this job run after it) runs it.
+    if: ${{ !cancelled() && inputs.run_build && (needs.scope.result != 'success' || needs.scope.outputs.build != 'skip' || github.run_attempt != '1') }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+    # A read-only token, whatever the caller grants: the runner may be third-party.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
+
+      # Read by Change Scope on later runs: this job, this tree, these rules.
+      - name: Record the tree under test
+        env:
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::build tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -128,27 +229,12 @@ jobs:
           go-version: ${{ inputs.go_version }}
           # Off on our own runner (label chalupa-fw): its Go caches stay on its
           # disk, and saving them to GitHub from there held a job for 17 minutes.
-          cache: ${{ vars.CI_RUNNER != 'chalupa-fw' }}
+          cache: ${{ (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw' }}
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
       - name: Allow the toolchain go.mod asks for
         run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
-
-      # Fetch private modules with the token in this step only, as Lint does:
-      # Build and Test never see it, so neither the repository's test binaries
-      # nor a later job on a reused runner (label chalupa-fw, whose home
-      # directory outlives the job) can read it. `git config --global` left it
-      # in ~/.gitconfig there.
-      - name: Download private modules
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-        if: env.GH_PAT != ''
-        run: |
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
-          export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
-          go mod download
 
       - name: Start TimescaleDB
         if: inputs.timescaledb_image != ''
@@ -202,8 +288,9 @@ jobs:
 
   lint:
     name: Lint
-    if: inputs.run_build && inputs.lint
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    needs: scope
+    if: ${{ !cancelled() && inputs.run_build && inputs.lint && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip' || github.run_attempt != '1') }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     # The third-party lint action runs here: it gets no write access.
     permissions:
       contents: read
@@ -212,38 +299,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Record the tree under test
+        env:
+          CONFIG: ${{ needs.scope.outputs.config }}
+        run: echo "::notice title=ci-tested-tree::lint tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
+
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
           # Off on our own runner (label chalupa-fw): its Go caches stay on its
           # disk, and saving them to GitHub from there held a job for 17 minutes.
-          cache: ${{ vars.CI_RUNNER != 'chalupa-fw' }}
+          cache: ${{ (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw' }}
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
       - name: Allow the toolchain go.mod asks for
         run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
-
-      # Fetch private modules with the token, then stop: the third-party lint
-      # action below never sees the credential. The URL rewrite is passed
-      # through GIT_CONFIG_* variables, so it exists only for this step's
-      # processes and a failed download cannot leave the token in global git
-      # config. Without a token there is nothing private to fetch (and `go mod
-      # download` would fail even where vendor/ would do), so the step is a
-      # no-op and the lint action fetches what it needs itself.
-      - name: Download private modules
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-        run: |
-          if [ -z "$GH_PAT" ]; then
-            echo "No GH_PAT: skipping module download."
-            exit 0
-          fi
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_PAT}@github.com/Chalupa-Tech.insteadOf"
-          export GIT_CONFIG_VALUE_0="https://github.com/Chalupa-Tech"
-          go mod download
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
@@ -253,7 +325,7 @@ jobs:
           # repeats of one message and hides the rest until they are fixed.
           args: --max-same-issues=0
           # As for setup-go above: no cache upload from our own runner.
-          skip-save-cache: ${{ vars.CI_RUNNER == 'chalupa-fw' }}
+          skip-save-cache: ${{ (inputs.runner || vars.CI_RUNNER) == 'chalupa-fw' }}
 
       # The shared rules (chalupa-infra lint/, design in chalupa-brain
       # workstreams/platform/briefs/2026-12-enforcement-mechanisms.md) run
@@ -281,6 +353,9 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           echo "Shared rules from $WORKFLOW_REPO at $WORKFLOW_SHA"
+          # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
+          # would take the move inside it and keep its own files in place.
+          rm -rf "$RUNNER_TEMP/shared-rules"
           mv .shared-rules/lint "$RUNNER_TEMP/shared-rules"
           rm -rf .shared-rules
 
@@ -311,8 +386,11 @@ jobs:
 
   check-changelog:
     name: Enforce Changelog
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
+    # A read-only token, whatever the caller grants: the runner may be third-party.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
