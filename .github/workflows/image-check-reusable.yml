@@ -220,7 +220,7 @@ jobs:
           PLACEHOLDER=""
           if [[ -n "$PLACEHOLDER_COMMIT_ARG" ]]; then
             if [[ ! "$PLACEHOLDER_COMMIT_ARG" =~ ^[A-Za-z_][A-Za-z0-9_]*_COMMIT$ ]]; then
-              echo "::error::placeholder_commit_arg '$PLACEHOLDER_COMMIT_ARG' is not a build argument name ending in _COMMIT."
+              echo "::error::placeholder_commit_arg '$PLACEHOLDER_COMMIT_ARG' is not a name ending in _COMMIT."
               exit 1
             fi
             PLACEHOLDER="$PLACEHOLDER_COMMIT_ARG=$PLACEHOLDER_COMMIT"
