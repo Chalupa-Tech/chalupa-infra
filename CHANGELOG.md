@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (platform phase-126a, a commit the image only names)
 
-- `image-check-reusable.yml` takes `provenance_commit` (40 lowercase hex) and `provenance_arg` (the build argument it is passed as).
+- `image-check-reusable.yml` takes `provenance_commit` (40 lowercase hex) and `provenance_arg` (the build argument it is passed as, a name ending in `_COMMIT`).
   Change Scope leaves out which commit it is, not whether one is given or its name, so a release PR's image check can reuse the base's pass.
   A caller that keeps the commit in `build_args` is unchanged and still runs on every release PR.
 

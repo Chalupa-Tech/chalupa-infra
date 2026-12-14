@@ -66,7 +66,7 @@ on:
         type: string
         default: ''
       provenance_arg:
-        description: 'Build arg that receives provenance_commit; give both or neither'
+        description: 'Build arg that receives provenance_commit, its name ending in _COMMIT; give both or neither'
         required: false
         type: string
         default: ''
@@ -225,8 +225,10 @@ jobs:
           # The provenance build argument joins build_args for the checks below,
           # so it cannot set a reserved name or one build_args already sets.
           if [[ -n "$PROVENANCE_ARG$PROVENANCE_COMMIT" ]]; then
-            if [[ ! "$PROVENANCE_ARG" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-              echo "::error::provenance_arg '$PROVENANCE_ARG' is not a build argument name."
+            # Only *_COMMIT: an argument BuildKit reads itself (such as
+            # SOURCE_DATE_EPOCH) would make the value matter to the build.
+            if [[ ! "$PROVENANCE_ARG" =~ ^[A-Za-z_][A-Za-z0-9_]*_COMMIT$ ]]; then
+              echo "::error::provenance_arg '$PROVENANCE_ARG' is not a build argument name ending in _COMMIT."
               exit 1
             fi
             if [[ ! "$PROVENANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
@@ -342,8 +344,8 @@ jobs:
           platforms: ${{ inputs.platforms }}
           push: false
           build-args: |
-            ${{ inputs.build_args }}
             ${{ steps.inputs.outputs.provenance }}
+            ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
       # Same inputs, one platform, from the builder's cache: the image tested
@@ -358,8 +360,8 @@ jobs:
           load: true
           tags: ${{ steps.tag.outputs.local }}
           build-args: |
-            ${{ inputs.build_args }}
             ${{ steps.inputs.outputs.provenance }}
+            ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
       # Every platform's image, from the builder's cache, as one OCI archive
@@ -373,8 +375,8 @@ jobs:
           platforms: ${{ inputs.platforms }}
           outputs: type=oci,dest=${{ runner.temp }}/image.tar
           build-args: |
-            ${{ inputs.build_args }}
             ${{ steps.inputs.outputs.provenance }}
+            ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
       # The secret reached the build only as a mount: no layer of any platform,

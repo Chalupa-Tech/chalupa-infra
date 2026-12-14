@@ -138,7 +138,9 @@ provenance provenance-name-with-value "is not a build argument name" "A=B" "$SHA
 provenance provenance-no-commit "is not a 40-character commit id" IMAGE_COMMIT ""
 provenance provenance-short-commit "is not a 40-character commit id" IMAGE_COMMIT abc123
 provenance provenance-two-lines "is not a 40-character commit id" IMAGE_COMMIT "$SHA"$'\n'"X=1"
-provenance provenance-reserved "the build sets it" GITHUB_PAT "$SHA"
+provenance provenance-reserved "the build sets it" BUILDKIT_SOURCE_COMMIT "$SHA"
+provenance provenance-timestamp "ending in _COMMIT" SOURCE_DATE_EPOCH "$SHA"
+provenance provenance-pat "ending in _COMMIT" GITHUB_PAT "$SHA"
 provenance provenance-twice "sets RIG_COMMIT twice" RIG_COMMIT "$SHA" "$ARGS"
 
 CASE_DIR="$WORK/provenance-wired"; mkdir -p "$CASE_DIR"
@@ -146,7 +148,8 @@ cat > "$CASE_DIR/wired.py" <<'EOF'
 import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["image-check"]
 builds = [s for s in job["steps"] if str(s.get("uses", "")).startswith("docker/build-push-action@")]
-want = "${{ inputs.build_args }}\n${{ steps.inputs.outputs.provenance }}\n"
+# The provenance line first: a build_args value cut off at a NUL keeps it.
+want = "${{ steps.inputs.outputs.provenance }}\n${{ inputs.build_args }}\n"
 bad = [s.get("name") for s in builds if s["with"].get("build-args") != want]
 print(len(builds), bad)
 sys.exit(1 if bad or len(builds) != 3 else 0)
