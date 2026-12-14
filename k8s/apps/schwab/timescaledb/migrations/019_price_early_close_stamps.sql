@@ -14,14 +14,19 @@
 -- price_daily is never updated otherwise: price_daily_no_update (and price_daily_guard) sit on the
 -- hypertable and on every chunk, so the update runs with session_replication_role = replica, set
 -- LOCAL: every trigger is off for this transaction only, and on again at its commit or rollback.
--- An UPDATE on a compressed chunk decompresses the batches it touches (TimescaleDB 2.19); the
--- compression policy compresses them again.
+-- An UPDATE on a compressed chunk decompresses every batch it may touch (TimescaleDB 2.19), and a
+-- batch is one symbol's rows of one 360-day chunk, so this decompresses most of the table's rows (3.7
+-- million on 2026-12-14). TimescaleDB refuses a transaction that decompresses more than 100,000 tuples
+-- by default: the limit is lifted for this transaction only. Each date is its own UPDATE with the date
+-- written as a constant, so chunk exclusion and the batches' trade_date bounds keep each statement to
+-- the chunk and batches holding that date. The compression policy compresses the chunks again.
 --
 -- The dates are py-ranking-rig's exchange.early_close sessions from 1990 to 2030, the same as
 -- go-market-store's models.CloseHour (both repos test against one golden file, session_closes.csv).
 
 SET LOCAL search_path = pg_catalog;
 SET LOCAL lock_timeout = '10s';
+SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0;
 
 CREATE TEMPORARY TABLE early_closes (trade_date date PRIMARY KEY, close_hour integer NOT NULL) ON COMMIT DROP;
 INSERT INTO early_closes (trade_date, close_hour) VALUES
@@ -52,19 +57,27 @@ INSERT INTO early_closes (trade_date, close_hour) VALUES
 DO $$
 DECLARE
   n bigint;
+  total bigint;
+  day date;
+  hour integer;
 BEGIN
   IF (SELECT count(*) FROM early_closes) <> 88 THEN
     RAISE EXCEPTION '019: expected the 88 early closes of 1990 to 2030';
   END IF;
 
   SET LOCAL session_replication_role = replica;
-  UPDATE public.price_daily d
-     SET assumed_known_at = (e.trade_date + make_time(e.close_hour, 0, 0)) AT TIME ZONE 'America/New_York'
-    FROM early_closes e
-   WHERE d.trade_date = e.trade_date
-     AND d.assumed_known_at = (e.trade_date + TIME '16:00') AT TIME ZONE 'America/New_York'
-     AND d.fetch_id IN (SELECT f.fetch_id FROM public.price_fetches f WHERE f.kind = 'full');
-  GET DIAGNOSTICS n = ROW_COUNT;
+  total := 0;
+  FOR day, hour IN SELECT trade_date, close_hour FROM early_closes ORDER BY trade_date LOOP
+    EXECUTE format(
+      'UPDATE public.price_daily d
+          SET assumed_known_at = (%1$L::date + make_time(%2$s, 0, 0)) AT TIME ZONE %4$L
+        WHERE d.trade_date = %1$L::date
+          AND d.assumed_known_at = (%1$L::date + %3$L::time) AT TIME ZONE %4$L
+          AND d.fetch_id IN (SELECT f.fetch_id FROM public.price_fetches f WHERE f.kind = %5$L)',
+      day, hour, '16:00', 'America/New_York', 'full');
+    GET DIAGNOSTICS n = ROW_COUNT;
+    total := total + n;
+  END LOOP;
   SET LOCAL session_replication_role = origin;
 
   IF EXISTS (SELECT 1 FROM public.price_daily d JOIN early_closes e USING (trade_date)
@@ -72,6 +85,9 @@ BEGIN
                 AND d.fetch_id IN (SELECT f.fetch_id FROM public.price_fetches f WHERE f.kind = 'full')) THEN
     RAISE EXCEPTION '019: a full-fetch row on an early close is still stamped 16:00';
   END IF;
-  RAISE NOTICE '019: re-stamped % full-fetch rows on early-close dates', n;
+  IF current_setting('session_replication_role') <> 'origin' THEN
+    RAISE EXCEPTION '019: triggers are still off';
+  END IF;
+  RAISE NOTICE '019: re-stamped % full-fetch rows on early-close dates', total;
 END
 $$;

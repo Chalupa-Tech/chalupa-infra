@@ -814,39 +814,70 @@ out="$(migrate)" || fail "018 re-run: $out"
 [ "$(snapshot)" = "$before" ] || fail "the re-run changed the forward log"
 [ "$(sql "SELECT count(*) FROM forward_log_events")" = 2 ] || fail "the re-run seeded the events twice"
 
-echo "== early-close stamps (019): only full-fetch rows on early closes move, from 16:00 to the close, compressed chunks too"
-# Fixture rows written past the guards (replica), as the store wrote them before phase 37: every stamp 16:00 New York.
-G=00000000-0000-0000-0000-000000000019 H=00000000-0000-0000-0000-00000000001a
-ny16() { echo "(DATE '$1' + TIME '16:00') AT TIME ZONE 'America/New_York'"; }
+echo "== early-close stamps (019): only full-fetch rows on early closes still at 16:00 move, to the close, compressed chunks too"
+# Fixture rows written past the guards (replica), as the store wrote them before phase 37.
+G=00000000-0000-0000-0000-000000000019 H=00000000-0000-0000-0000-00000000001a R=00000000-0000-0000-0000-00000000001b
+ny() { echo "(DATE '$1' + TIME '$2') AT TIME ZONE 'America/New_York'"; }
 ecl() {  # fetch_id date assumed_known_at
   echo "INSERT INTO price_daily (source, symbol, trade_date, open, high, low, close, volume, adjustment, fetch_id, received_at, assumed_known_at, row_hash)
-        VALUES ('schwab', 'ECL', DATE '$2', 1, 1, 1, 1, 1, 'split', '$1', TIMESTAMPTZ '2026-12-01 00:00:00+00', $3, decode(repeat('00', 32), 'hex'));"
+        VALUES ('schwab', 'ECL', DATE '$2', 1, 2, 3, 4, 5, 'split', '$1', TIMESTAMPTZ '2026-12-01 00:00:00.123456+00', $3, decode(repeat('ab', 32), 'hex'));"
 }
+done_at="TIMESTAMPTZ '2026-12-02 00:00:00+00'"
 sql "SET session_replication_role = replica;
-     INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at)
-       VALUES ('$G', 'schwab', 'ECL', 'full', NULL, DATE '1990-12-24', DATE '2019-11-29', 4, 'complete', $started),
-              ('$H', 'schwab', 'ECL', 'append', '$G', DATE '2024-11-29', DATE '2024-11-29', 1, 'complete', $started);
-     $(ecl "$G" 1990-12-24 "$(ny16 1990-12-24)") $(ecl "$G" 2002-07-03 "$(ny16 2002-07-03)")
-     $(ecl "$G" 2019-11-27 "$(ny16 2019-11-27)") $(ecl "$G" 2019-11-29 "$(ny16 2019-11-29)")
-     $(ecl "$H" 2024-11-29 "$(ny16 2024-11-29)")"
-sql "SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('price_daily', older_than => DATE '2020-01-01') c" >/dev/null
-[ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'price_daily' AND is_compressed AND range_end <= '2020-01-01'")" -ge 1 ] \
-  || fail "019 fixture: no compressed price_daily chunk"
-stamps() { sql "SELECT string_agg(trade_date || '@' || to_char(assumed_known_at AT TIME ZONE 'UTC', 'HH24:MI'), ',' ORDER BY trade_date) FROM price_daily WHERE symbol = 'ECL'"; }
-[ "$(stamps)" = "1990-12-24@21:00,2002-07-03@20:00,2019-11-27@21:00,2019-11-29@21:00,2024-11-29@21:00" ] || fail "019 fixture: $(stamps)"
+     INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at, completed_at)
+       VALUES ('$G', 'schwab', 'ECL', 'full', NULL, DATE '1990-12-24', DATE '2019-11-29', 5, 'complete', $started, $done_at),
+              ('$H', 'schwab', 'ECL', 'append', '$G', DATE '2024-11-29', DATE '2024-11-29', 1, 'complete', $started, $done_at),
+              ('$R', 'schwab', NULL, 'raw_daily', NULL, DATE '2019-11-29', DATE '2019-11-29', 1, 'complete', $started, $done_at);
+     $(ecl "$G" 1990-12-24 "$(ny 1990-12-24 16:00)") $(ecl "$G" 2002-07-03 "$(ny 2002-07-03 16:00)")
+     $(ecl "$G" 2019-11-27 "$(ny 2019-11-27 16:00)") $(ecl "$G" 2019-11-29 "$(ny 2019-11-29 16:00)")
+     $(ecl "$G" 2013-11-29 "$(ny 2013-11-29 15:00)")
+     $(ecl "$H" 2024-11-29 "$(ny 2024-11-29 16:00)")
+     $(ecl "$R" 2019-11-29 "$(ny 2019-11-29 16:00)")" >/dev/null
+# Compress exactly the chunks that hold the early-close fixture rows, and check they are.
+for d in 1990-12-24 2013-11-29 2019-11-29 2024-11-29; do
+  sql "SELECT compress_chunk(c.chunk, if_not_compressed => true) FROM (SELECT format('%I.%I', chunk_schema, chunk_name)::regclass AS chunk
+         FROM timescaledb_information.chunks WHERE hypertable_name = 'price_daily' AND DATE '$d' >= range_start AND DATE '$d' < range_end) c" >/dev/null
+  [ "$(sql "SELECT bool_and(is_compressed) FROM timescaledb_information.chunks WHERE hypertable_name = 'price_daily' AND DATE '$d' >= range_start AND DATE '$d' < range_end")" = t ] \
+    || fail "019 fixture: the chunk holding $d is not compressed"
+done
+# Every column of every ECL row, timestamps to the microsecond.
+rows019() { sql "SELECT string_agg(concat_ws('|', fetch_id, trade_date, open, high, low, close, volume, adjustment, received_at AT TIME ZONE 'UTC',
+                   assumed_known_at AT TIME ZONE 'UTC', encode(row_hash, 'hex'), vendor, coalesce(subscription_id, '-')), E'\n' ORDER BY trade_date, fetch_id) FROM price_daily WHERE symbol = 'ECL'"; }
+want019() {  # the five stamps (UTC) in row order: 1990-12-24, 2002-07-03, 2013-11-29, 2019-11-27, 2019-11-29 full, 2019-11-29 raw, 2024-11-29
+  local stamps=("$@") dates=(1990-12-24 2002-07-03 2013-11-29 2019-11-27 2019-11-29 2019-11-29 2024-11-29) fetches=("$G" "$G" "$G" "$G" "$G" "$R" "$H") i out=""
+  for i in "${!dates[@]}"; do
+    out+="${fetches[$i]}|${dates[$i]}|1|2|3|4|5|split|2026-12-01 00:00:00.123456|${stamps[$i]}|$(printf 'ab%.0s' $(seq 32))|free|-"
+    [ "$i" -lt 6 ] && out+=$'\n'
+  done
+  printf '%s' "$out"
+}
+before019=(  "1990-12-24 21:00:00" "2002-07-03 20:00:00" "2013-11-29 20:00:00" "2019-11-27 21:00:00" "2019-11-29 21:00:00" "2019-11-29 21:00:00" "2024-11-29 21:00:00")
+after019=(   "1990-12-24 19:00:00" "2002-07-03 20:00:00" "2013-11-29 20:00:00" "2019-11-27 21:00:00" "2019-11-29 18:00:00" "2019-11-29 21:00:00" "2024-11-29 21:00:00")
+[ "$(rows019)" = "$(want019 "${before019[@]}")" ] || fail "019 fixture: $(rows019)"
+# Rows elsewhere in the database (015's fixture is dated from today) can fall on an early close too: the
+# file's own count must equal the full-fetch rows on its dates still at 16:00, ECL's two among them.
+closes019="$(grep -o "(DATE '[0-9-]*', [0-9]*)" "$chart/migrations/019_price_early_close_stamps.sql" | paste -sd, -)"
+[ "$(grep -o "DATE '" <<<"$closes019" | wc -l | tr -d ' ')" = 88 ] || fail "019 fixture: did not read 88 early closes from the file"
+due019() { sql "WITH e(d, h) AS (VALUES $closes019) SELECT count(*) FROM price_daily p JOIN e ON e.d = p.trade_date
+                WHERE p.assumed_known_at = (e.d + TIME '16:00') AT TIME ZONE 'America/New_York'
+                  AND p.fetch_id IN (SELECT fetch_id FROM price_fetches WHERE kind = 'full')${1:-}"; }
+[ "$(due019 " AND p.symbol = 'ECL'")" = 2 ] || fail "019 fixture: ECL rows due: $(due019 " AND p.symbol = 'ECL'")"
+due="$(due019)"
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '019'"
 out="$(migrate 2>&1)" || fail "019 run: $out"
-# 1990-12-24 closed at 14:00 (EST), 2019-11-29 at 13:00; 2002-07-03 had no early close and 2019-11-27 is an
-# ordinary session; the append's row keeps its stamp.
-[ "$(stamps)" = "1990-12-24@19:00,2002-07-03@20:00,2019-11-27@21:00,2019-11-29@18:00,2024-11-29@21:00" ] || fail "019 stamps: $(stamps)"
-[ "$(sql "SELECT count(*) FROM price_daily WHERE symbol = 'ECL' AND close = 1 AND volume = 1")" = 5 ] || fail "019 changed another column"
+# Only the two full-fetch rows on early closes still at 16:00 move: 1990-12-24 to its 14:00 (EST), 2019-11-29 to 13:00.
+# 2002-07-03 had no early close, 2019-11-27 is ordinary, the 2013 row's stamp was not 16:00, and the
+# append and raw_daily rows keep theirs; no other column changes.
+[ "$(rows019)" = "$(want019 "${after019[@]}")" ] || fail "019 rows: $(rows019)"
+grep -q "re-stamped $due full-fetch rows" <<<"$out" || fail "019 did not report the $due rows due: $out"
+[ "$(due019)" = 0 ] || fail "019 left $(due019) rows at 16:00"
 # The triggers are on again after the file: an update is still refused.
 if out="$(sql "UPDATE price_daily SET volume = 2 WHERE symbol = 'ECL'" 2>&1)"; then fail "an update was accepted after 019"; fi
 grep -q "append-only" <<<"$out" || fail "019: wrong failure for an update: $out"
-[ "$(sql "SHOW session_replication_role")" = origin ] || fail "session_replication_role leaked"
-# A re-run changes nothing.
+# A re-run updates nothing.
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '019'"
 out="$(migrate 2>&1)" || fail "019 re-run: $out"
-[ "$(stamps)" = "1990-12-24@19:00,2002-07-03@20:00,2019-11-27@21:00,2019-11-29@18:00,2024-11-29@21:00" ] || fail "019 re-run stamps: $(stamps)"
+grep -q "re-stamped 0 full-fetch rows" <<<"$out" || fail "019 re-run changed rows: $out"
+[ "$(rows019)" = "$(want019 "${after019[@]}")" ] || fail "019 re-run rows: $(rows019)"
 
 echo "ok"
