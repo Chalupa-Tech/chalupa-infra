@@ -477,7 +477,7 @@ func sharedSignals(es []*Entry) []string {
 			}
 			same := a.name == b.name
 			if a.kind == "subject" {
-				same = subjectWithin(a.name, b.name) || subjectWithin(b.name, a.name)
+				same = subjectsIntersect(a.name, b.name)
 			}
 			if same {
 				out = append(out, fmt.Sprintf("%s: appearsAs %s %s overlaps %s %s in %s: a shared name would promote both entries when either dataset ships", b.path, b.kind, b.name, a.kind, a.name, a.path))
@@ -485,6 +485,31 @@ func sharedSignals(es []*Entry) []string {
 		}
 	}
 	return out
+}
+
+// subjectsIntersect reports whether some concrete subject matches both
+// patterns (same token rules as subjectWithin): edgar.*.filing and
+// edgar.statements.* both match edgar.statements.filing though neither
+// contains the other.
+func subjectsIntersect(a, b string) bool {
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; ; i++ {
+		inX, inY := i < len(x), i < len(y)
+		switch {
+		case inX && x[i] == ">":
+			return inY // > needs one or more tokens: the other pattern has one here
+		case inY && y[i] == ">":
+			return inX
+		case !inX && !inY:
+			return true
+		case !inX || !inY:
+			return false
+		case x[i] == "*" || y[i] == "*" || x[i] == y[i]:
+			continue
+		default:
+			return false
+		}
+	}
 }
 
 // subjectWithin reports whether every subject the collected subject p can

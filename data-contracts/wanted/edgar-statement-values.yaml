@@ -6,11 +6,11 @@ version: 0.1.0
 status: wanted
 domain: data-estate
 description:
-  purpose: "Financial statement values as filed, from EDGAR bulk files, with each value's filing date."
+  purpose: "Financial statement values as filed, from EDGAR companyfacts, each stamped with its filing's acceptance time."
   usage: "The fundamentals feature group in the source arm."
 customProperties:
   - property: source
-    value: { what: "EDGAR bulk statement data sets, nightly and monthly files", where: "1f [SC7; SC4]", terms: "public information (licences brief [LF5f]); 10 requests a second at most (1c [EPE3a])" }
+    value: { what: "EDGAR companyfacts with acceptance times from submissions: the nightly bulk zips for history, per filer for live filings; the quarterly Financial Statement Data Sets as a cross-check only", where: "chalupa-brain market-data history-backfills brief, decision H3 and section 3; 1f [SC7; SC4]", terms: "public information (licences brief [LF5f]); 10 requests a second at most (1c [EPE3a])" }
   - property: cost
     value: "free"
   - property: servesPlan
@@ -18,7 +18,7 @@ customProperties:
   - property: priority
     value: { rank: 4, basis: "data-sufficiency brief section 4 row 3 and section 5 hand-off, third; data-needs brief hand-off to 1d", override: none }
   - property: backfillable
-    value: { answer: "yes", reason: "bulk statement files are public history" }
+    value: { answer: "yes", reason: "the bulk companyfacts and submissions files hold every XBRL filing since 2009" }
   - property: owner
     value: { collector: "go-event-feed statements-history, a CronJob publishing to stream EDGAR; go-market-store writes", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md sections 2.1, 4, 5; build prompt market-data phase-42a" }
   - property: gate

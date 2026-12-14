@@ -20,7 +20,7 @@ customProperties:
   - property: backfillable
     value: { answer: "yes", reason: "one download of the published set (1f [PA4b])" }
   - property: owner
-    value: { collector: "none: a formula source for the feature catalogue only, since its files are keyed by CRSP's identifier", storage: "not loaded", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 1" }
+    value: { collector: "scheduled batch job (not yet scoped)", storage: "Parquet panel with a manifest (roadmap section 8), not the cluster database", scoped: "no" }
   - property: gate
     value: "1f section 6 check"
   - property: measurement
