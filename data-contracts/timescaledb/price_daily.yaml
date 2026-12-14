@@ -32,7 +32,7 @@ schema:
       - { name: adjustment, physicalType: text, required: true, description: "none, split or split_dividend: what the source applied; Schwab's history is split" }
       - { name: fetch_id, physicalType: uuid, required: true, primaryKey: true, primaryKeyPosition: 4 }
       - { name: received_at, physicalType: timestamptz, required: true, description: "when the loader received Schwab's response" }
-      - { name: assumed_known_at, physicalType: timestamptz, required: true, description: "16:00 New York of the trade date for full fetches, received_at otherwise" }
+      - { name: assumed_known_at, physicalType: timestamptz, required: true, description: "the trade date's close in New York for full fetches (16:00, or 13:00 on an early close from 1990: go-market-store models.CloseOf, migration 019), received_at otherwise" }
       - { name: row_hash, physicalType: bytea, required: true, description: "sha256 of the delivered values, 32 bytes" }
       - { name: vendor, physicalType: text, required: true, description: "free" }
       - { name: subscription_id, physicalType: text, description: "NULL for free sources" }

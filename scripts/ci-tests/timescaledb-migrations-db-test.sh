@@ -814,4 +814,39 @@ out="$(migrate)" || fail "018 re-run: $out"
 [ "$(snapshot)" = "$before" ] || fail "the re-run changed the forward log"
 [ "$(sql "SELECT count(*) FROM forward_log_events")" = 2 ] || fail "the re-run seeded the events twice"
 
+echo "== early-close stamps (019): only full-fetch rows on early closes move, from 16:00 to the close, compressed chunks too"
+# Fixture rows written past the guards (replica), as the store wrote them before phase 37: every stamp 16:00 New York.
+G=00000000-0000-0000-0000-000000000019 H=00000000-0000-0000-0000-00000000001a
+ny16() { echo "(DATE '$1' + TIME '16:00') AT TIME ZONE 'America/New_York'"; }
+ecl() {  # fetch_id date assumed_known_at
+  echo "INSERT INTO price_daily (source, symbol, trade_date, open, high, low, close, volume, adjustment, fetch_id, received_at, assumed_known_at, row_hash)
+        VALUES ('schwab', 'ECL', DATE '$2', 1, 1, 1, 1, 1, 'split', '$1', TIMESTAMPTZ '2026-12-01 00:00:00+00', $3, decode(repeat('00', 32), 'hex'));"
+}
+sql "SET session_replication_role = replica;
+     INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at)
+       VALUES ('$G', 'schwab', 'ECL', 'full', NULL, DATE '1990-12-24', DATE '2019-11-29', 4, 'complete', $started),
+              ('$H', 'schwab', 'ECL', 'append', '$G', DATE '2024-11-29', DATE '2024-11-29', 1, 'complete', $started);
+     $(ecl "$G" 1990-12-24 "$(ny16 1990-12-24)") $(ecl "$G" 2002-07-03 "$(ny16 2002-07-03)")
+     $(ecl "$G" 2019-11-27 "$(ny16 2019-11-27)") $(ecl "$G" 2019-11-29 "$(ny16 2019-11-29)")
+     $(ecl "$H" 2024-11-29 "$(ny16 2024-11-29)")"
+sql "SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('price_daily', older_than => DATE '2020-01-01') c" >/dev/null
+[ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'price_daily' AND is_compressed AND range_end <= '2020-01-01'")" -ge 1 ] \
+  || fail "019 fixture: no compressed price_daily chunk"
+stamps() { sql "SELECT string_agg(trade_date || '@' || to_char(assumed_known_at AT TIME ZONE 'UTC', 'HH24:MI'), ',' ORDER BY trade_date) FROM price_daily WHERE symbol = 'ECL'"; }
+[ "$(stamps)" = "1990-12-24@21:00,2002-07-03@20:00,2019-11-27@21:00,2019-11-29@21:00,2024-11-29@21:00" ] || fail "019 fixture: $(stamps)"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '019'"
+out="$(migrate 2>&1)" || fail "019 run: $out"
+# 1990-12-24 closed at 14:00 (EST), 2019-11-29 at 13:00; 2002-07-03 had no early close and 2019-11-27 is an
+# ordinary session; the append's row keeps its stamp.
+[ "$(stamps)" = "1990-12-24@19:00,2002-07-03@20:00,2019-11-27@21:00,2019-11-29@18:00,2024-11-29@21:00" ] || fail "019 stamps: $(stamps)"
+[ "$(sql "SELECT count(*) FROM price_daily WHERE symbol = 'ECL' AND close = 1 AND volume = 1")" = 5 ] || fail "019 changed another column"
+# The triggers are on again after the file: an update is still refused.
+if out="$(sql "UPDATE price_daily SET volume = 2 WHERE symbol = 'ECL'" 2>&1)"; then fail "an update was accepted after 019"; fi
+grep -q "append-only" <<<"$out" || fail "019: wrong failure for an update: $out"
+[ "$(sql "SHOW session_replication_role")" = origin ] || fail "session_replication_role leaked"
+# A re-run changes nothing.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '019'"
+out="$(migrate 2>&1)" || fail "019 re-run: $out"
+[ "$(stamps)" = "1990-12-24@19:00,2002-07-03@20:00,2019-11-27@21:00,2019-11-29@18:00,2024-11-29@21:00" ] || fail "019 re-run stamps: $(stamps)"
+
 echo "ok"
