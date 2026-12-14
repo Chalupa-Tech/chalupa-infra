@@ -35,12 +35,10 @@ name: Reusable Image Check
 #
 # A job whose inputs hold the commit cannot reuse the base's pass: a build_args
 # value such as ${{ github.sha }} is part of the configuration and differs on
-# every new test merge commit, so the check runs again. A commit the image only
-# names (a label, a version file) goes in provenance_commit instead, with the
-# build argument's name in provenance_arg: the name is part of the
-# configuration, the commit is not. A skip then rests on a build that named an
-# older commit, so nothing that decides whether the image builds or its test
-# passes may depend on which commit it is.
+# every new test merge commit, so the check runs again. A Dockerfile that only
+# needs to be given a commit (to write it into a file, say) names that build
+# argument in placeholder_commit_arg instead: the check throws its image away,
+# so it passes 40 zeros, the same build every time.
 
 on:
   workflow_call:
@@ -65,13 +63,8 @@ on:
         required: false
         type: string
         default: ''
-      provenance_arg:
-        description: 'Build arg that receives provenance_commit, its name ending in _COMMIT; give both or neither'
-        required: false
-        type: string
-        default: ''
-      provenance_commit:
-        description: 'Commit the image names (40 hex), passed as provenance_arg; not part of the scope configuration'
+      placeholder_commit_arg:
+        description: 'Build arg, its name ending in _COMMIT, that the check sets to 40 zeros'
         required: false
         type: string
         default: ''
@@ -138,8 +131,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # The call's configuration, part of what a pass is recorded under.
-          # A commit in build_args makes a pass count only for the same test
-          # merge commit; provenance_commit's is left out (--commit-input).
+          # build_args often carries the commit (RIG_COMMIT=github.sha), so a
+          # pass then counts only for the same test merge commit.
           SCOPE_INPUTS: ${{ toJSON(inputs) }}
           SCOPE_RUNNER: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
           # This job's own check run, whose name gives the caller's prefix.
@@ -153,7 +146,6 @@ jobs:
           python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/change_scope.py" \
             --rules-dir "$RUNNER_TEMP/ci-scope" \
             --rules-path .github/workflows/image-check-reusable.yml \
-            --commit-input provenance_commit \
             --job "image=Build Image (no push) and Test It"
 
   image-check:
@@ -176,8 +168,9 @@ jobs:
       DOCKERFILE: ${{ inputs.dockerfile }}
       PLATFORMS: ${{ inputs.platforms }}
       BUILD_ARGS: ${{ inputs.build_args }}
-      PROVENANCE_ARG: ${{ inputs.provenance_arg }}
-      PROVENANCE_COMMIT: ${{ inputs.provenance_commit }}
+      PLACEHOLDER_COMMIT_ARG: ${{ inputs.placeholder_commit_arg }}
+      # Never a real commit, so a pass says nothing that depends on which.
+      PLACEHOLDER_COMMIT: '0000000000000000000000000000000000000000'
       TEST_COMMAND: ${{ inputs.test_command }}
       # Whether a GH_PAT was given (a step condition cannot read secrets).
       HAS_PAT: ${{ secrets.GH_PAT != '' }}
@@ -222,20 +215,16 @@ jobs:
             echo "::error::platforms '$PLATFORMS' is not a comma-separated list of os/arch."
             exit 1
           fi
-          # The provenance build argument joins build_args for the checks below,
-          # so it cannot set a reserved name or one build_args already sets.
-          if [[ -n "$PROVENANCE_ARG$PROVENANCE_COMMIT" ]]; then
-            # Only *_COMMIT: an argument BuildKit reads itself (such as
-            # SOURCE_DATE_EPOCH) would make the value matter to the build.
-            if [[ ! "$PROVENANCE_ARG" =~ ^[A-Za-z_][A-Za-z0-9_]*_COMMIT$ ]]; then
-              echo "::error::provenance_arg '$PROVENANCE_ARG' is not a build argument name ending in _COMMIT."
+          # The placeholder build argument joins build_args for the checks
+          # below, so it cannot set a reserved name or one build_args sets.
+          PLACEHOLDER=""
+          if [[ -n "$PLACEHOLDER_COMMIT_ARG" ]]; then
+            if [[ ! "$PLACEHOLDER_COMMIT_ARG" =~ ^[A-Za-z_][A-Za-z0-9_]*_COMMIT$ ]]; then
+              echo "::error::placeholder_commit_arg '$PLACEHOLDER_COMMIT_ARG' is not a build argument name ending in _COMMIT."
               exit 1
             fi
-            if [[ ! "$PROVENANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::provenance_commit '$PROVENANCE_COMMIT' is not a 40-character commit id."
-              exit 1
-            fi
-            BUILD_ARGS+=$'\n'"$PROVENANCE_ARG=$PROVENANCE_COMMIT"
+            PLACEHOLDER="$PLACEHOLDER_COMMIT_ARG=$PLACEHOLDER_COMMIT"
+            BUILD_ARGS+=$'\n'"$PLACEHOLDER"
           fi
           # One line per KEY=VALUE. BuildKit's automatic arguments (platform
           # and TARGETSTAGE), its BUILDKIT_* controls and the PAT build-push-reusable.yml sets are not
@@ -278,9 +267,7 @@ jobs:
           # must build that platform too.
           NATIVE="linux/$(dpkg --print-architecture)"
           echo "native=$NATIVE" >> "$GITHUB_OUTPUT"
-          # The build argument line the two provenance inputs make, checked
-          # above; empty without them.
-          echo "provenance=${PROVENANCE_COMMIT:+$PROVENANCE_ARG=$PROVENANCE_COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "placeholder=$PLACEHOLDER" >> "$GITHUB_OUTPUT"
           if [[ -n "$TEST_COMMAND" && ",${PLATFORMS//[[:blank:]]/}," != *",$NATIVE,"* ]]; then
             echo "::error::test_command runs in the $NATIVE image, and platforms '$PLATFORMS' does not build it."
             exit 1
@@ -344,7 +331,7 @@ jobs:
           platforms: ${{ inputs.platforms }}
           push: false
           build-args: |
-            ${{ steps.inputs.outputs.provenance }}
+            ${{ steps.inputs.outputs.placeholder }}
             ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
@@ -360,7 +347,7 @@ jobs:
           load: true
           tags: ${{ steps.tag.outputs.local }}
           build-args: |
-            ${{ steps.inputs.outputs.provenance }}
+            ${{ steps.inputs.outputs.placeholder }}
             ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 
@@ -375,7 +362,7 @@ jobs:
           platforms: ${{ inputs.platforms }}
           outputs: type=oci,dest=${{ runner.temp }}/image.tar
           build-args: |
-            ${{ steps.inputs.outputs.provenance }}
+            ${{ steps.inputs.outputs.placeholder }}
             ${{ inputs.build_args }}
           secrets: ${{ secrets.GH_PAT != '' && format('gh_pat={0}', secrets.GH_PAT) || '' }}
 

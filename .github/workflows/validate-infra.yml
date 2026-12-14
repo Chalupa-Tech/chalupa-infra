@@ -231,8 +231,7 @@ jobs:
       platforms: linux/amd64,linux/arm64
       build_args: |
         CHECK_VALUE=from-the-caller
-      provenance_arg: CHECK_COMMIT
-      provenance_commit: ${{ github.sha }}
+      placeholder_commit_arg: CHECK_COMMIT
       test_command: /check.sh
     # A dummy, not a credential: the fixture checks it reaches the build step
     # as a secret and no layer.

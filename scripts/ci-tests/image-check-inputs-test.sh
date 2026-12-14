@@ -75,7 +75,7 @@ case_() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": {"context": $(json "$2"), "dockerfile": $(json "$3"), "platforms": $(json "$4"),
             "build_args": $(json "$5"), "test_command": $(json "$6"),
-            "provenance_arg": $(json "${CASE_ARG:-}"), "provenance_commit": $(json "${CASE_COMMIT:-}")},
+            "placeholder_commit_arg": $(json "${CASE_ARG:-}")},
  "secrets": {"GH_PAT": $(json "${CASE_PAT:-}")}, "github": {"run_id": "1", "run_attempt": "1"},
  "needs": {"scope": {"result": "success", "outputs": {"config": "", "image": ""}}}}
 EOF
@@ -123,39 +123,35 @@ ARGS=$'RIG_COMMIT=0123456789abcdef0123456789abcdef01234567\n'
 case_ good app "" "linux/arm64,linux/amd64" "$ARGS" "python run_tests.py"
 check "exit 0" rc_is 0
 check "native platform found" grep -qF "\"native\": \"linux/amd64\"" "$CASE_DIR/out.json"
-check "no provenance line without the inputs" grep -qF "\"provenance\": \"\"" "$CASE_DIR/out.json"
+check "no placeholder line without the input" grep -qF "\"placeholder\": \"\"" "$CASE_DIR/out.json"
 
-SHA=fedcba9876543210fedcba9876543210fedcba98
-CASE_ARG=IMAGE_COMMIT CASE_COMMIT=$SHA case_ provenance app "" "linux/amd64" "$ARGS" ""
+CASE_ARG=IMAGE_COMMIT case_ placeholder app "" "linux/amd64" "$ARGS" ""
 check "exit 0" rc_is 0
-check "the line the builds get" grep -qF "\"provenance\": \"IMAGE_COMMIT=$SHA\"" "$CASE_DIR/out.json"
-# provenance <name> <error text> <arg> <commit> [build_args]
-provenance() {
-  CASE_ARG="$3" CASE_COMMIT="$4" refused "$1" "$2" app "" "linux/amd64" "${5:-}" ""
+check "the line the builds get" grep -qF "\"placeholder\": \"IMAGE_COMMIT=0000000000000000000000000000000000000000\"" "$CASE_DIR/out.json"
+# placeholder <name> <error text> <arg> [build_args]
+placeholder() {
+  CASE_ARG="$3" refused "$1" "$2" app "" "linux/amd64" "${4:-}" ""
 }
-provenance provenance-no-name "is not a build argument name" "" "$SHA"
-provenance provenance-name-with-value "is not a build argument name" "A=B" "$SHA"
-provenance provenance-no-commit "is not a 40-character commit id" IMAGE_COMMIT ""
-provenance provenance-short-commit "is not a 40-character commit id" IMAGE_COMMIT abc123
-provenance provenance-two-lines "is not a 40-character commit id" IMAGE_COMMIT "$SHA"$'\n'"X=1"
-provenance provenance-reserved "the build sets it" BUILDKIT_SOURCE_COMMIT "$SHA"
-provenance provenance-timestamp "ending in _COMMIT" SOURCE_DATE_EPOCH "$SHA"
-provenance provenance-pat "ending in _COMMIT" GITHUB_PAT "$SHA"
-provenance provenance-twice "sets RIG_COMMIT twice" RIG_COMMIT "$SHA" "$ARGS"
+placeholder placeholder-with-value "ending in _COMMIT" "A=B_COMMIT"
+placeholder placeholder-timestamp "ending in _COMMIT" SOURCE_DATE_EPOCH
+placeholder placeholder-reserved "the build sets it" BUILDKIT_SOURCE_COMMIT
+placeholder placeholder-twice "sets RIG_COMMIT twice" RIG_COMMIT "$ARGS"
 
-CASE_DIR="$WORK/provenance-wired"; mkdir -p "$CASE_DIR"
-cat > "$CASE_DIR/wired.py" <<'EOF'
+CASE_DIR="$WORK/placeholder-wired"; mkdir -p "$CASE_DIR"
+cat > "$CASE_DIR/wired.py" <<'PY'
 import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["image-check"]
 builds = [s for s in job["steps"] if str(s.get("uses", "")).startswith("docker/build-push-action@")]
-# The provenance line first: a build_args value cut off at a NUL keeps it.
-want = "${{ steps.inputs.outputs.provenance }}\n${{ inputs.build_args }}\n"
+# The placeholder line first: a build_args value cut off at a NUL keeps it.
+want = "${{ steps.inputs.outputs.placeholder }}\n${{ inputs.build_args }}\n"
 bad = [s.get("name") for s in builds if s["with"].get("build-args") != want]
+if job["env"]["PLACEHOLDER_COMMIT"] != "0" * 40:
+    bad.append("PLACEHOLDER_COMMIT is not a constant of zeros")
 print(len(builds), bad)
 sys.exit(1 if bad or len(builds) != 3 else 0)
-EOF
+PY
 python3 -B "$CASE_DIR/wired.py" "$WF" > "$CASE_DIR/log" 2>&1 && RC=0 || RC=$?
-check "all three builds get build_args and the provenance line" rc_is 0
+check "all three builds get the constant placeholder and build_args" rc_is 0
 
 case_ good-dockerfile . app/Dockerfile "linux/amd64" "" ""
 check "exit 0" rc_is 0

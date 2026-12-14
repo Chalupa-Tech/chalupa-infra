@@ -9,7 +9,6 @@ a fake behind the script's own GitHub.get, so its paging runs too.
 """
 import contextlib
 import io
-import json
 import os
 import re
 import subprocess
@@ -841,29 +840,6 @@ class Main(Case):
         (d / "lint" / "x.yml").chmod(0o644)
         (d / "lint" / "x.yml").write_text("c\n")
         self.assertNotEqual(one, cs.config_id(d, ["wf.yml", "lint"], self.ENV))
-
-    def test_only_a_commit_in_a_commit_input_is_left_out_of_the_config(self):
-        d = Path(self.tmp.name) / "c"
-        d.mkdir()
-        (d / "wf.yml").write_text("a\n")
-
-        def config(commit_inputs=("provenance_commit",), **inputs):
-            data = {"build_args": "A=1", "provenance_commit": "", **inputs}
-            env = {**self.ENV, "SCOPE_INPUTS": json.dumps(data)}
-            return cs.config_id(d, ["wf.yml"], env, commit_inputs)
-
-        one = config(provenance_commit="a" * 40)
-        self.assertEqual(one, config(provenance_commit="b" * 40))
-        self.assertNotEqual(one, config(), "no commit given")
-        for value in ("a" * 39, "A" * 40, "a" * 40 + "\n", "<commit>", "true"):
-            self.assertNotEqual(one, config(provenance_commit=value), repr(value))
-        self.assertNotEqual(one, config(provenance_commit="a" * 40, build_args="A=2"))
-        # A commit in any other input, or without the flag, still counts.
-        self.assertNotEqual(config(provenance_commit="c" * 40, build_args="a" * 40),
-                            config(provenance_commit="c" * 40, build_args="b" * 40))
-        self.assertNotEqual(config((), provenance_commit="a" * 40), config((), provenance_commit="b" * 40))
-        with self.assertRaises(cs.Unknown):
-            cs.config_id(d, ["wf.yml"], {**self.ENV, "SCOPE_INPUTS": "[]"}, ("provenance_commit",))
 
     def test_a_symbolic_link_in_the_rules_is_unknown(self):
         # Where it points depends on where the job puts the rules.
