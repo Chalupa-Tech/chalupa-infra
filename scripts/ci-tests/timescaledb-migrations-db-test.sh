@@ -911,4 +911,64 @@ out="$(migrate 2>&1)" || fail "019 re-run: $out"
 grep -q "re-stamped 0 full-fetch rows" <<<"$out" || fail "019 re-run changed rows: $out"
 [ "$(rows019)" = "$(want019 <<<"$after019")" ] || fail "019 re-run rows: $(rows019)"
 
+echo "== split_special (020): the new label and actions are accepted, compressed chunks too; a relabel is a new full fetch"
+# The hypertable and every chunk carry the one new check (the chunks inherit it).
+adjchecks() { sql "SELECT count(*) FILTER (WHERE pg_get_constraintdef(k.oid) LIKE '%''split_special''%'), count(*) FROM pg_constraint k
+                    WHERE k.contype = 'c' AND k.conname = 'price_daily_adjustment_check'
+                      AND (k.conrelid = 'price_daily'::regclass OR k.conrelid IN (SELECT inhrelid FROM pg_inherits WHERE inhparent = 'price_daily'::regclass))"; }
+rels020="$(sql "SELECT count(*) + 1 FROM pg_inherits WHERE inhparent = 'price_daily'::regclass")"
+[ "$(adjchecks)" = "$rels020|$rels020" ] || fail "020: adjustment checks (new|all) $(adjchecks), want $rels020 of each"
+# A lost ledger re-runs 020 over compressed chunks holding rows (015's and 019's fixtures).
+[ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'price_daily' AND is_compressed")" -ge 2 ] || fail "020 fixture: fewer than 2 compressed chunks"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '020'"
+out="$(migrate 2>&1)" || fail "020 re-run over compressed chunks: $out"
+[ "$(adjchecks)" = "$rels020|$rels020" ] || fail "020 re-run: adjustment checks $(adjchecks)"
+# A second check on the column is not accepted as done: the file fails and changes nothing.
+sql "ALTER TABLE price_daily ADD CONSTRAINT price_daily_adjustment_extra CHECK (adjustment <> 'x') NOT VALID"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '020'"
+if out="$(migrate 2>&1)"; then fail "020 accepted a second adjustment check"; fi
+grep -q "do not carry exactly the new adjustment check" <<<"$out" || fail "020 second check: wrong failure: $out"
+sql "ALTER TABLE price_daily DROP CONSTRAINT price_daily_adjustment_extra"
+out="$(migrate 2>&1)" || fail "020 run after dropping the second check: $out"
+# Rows: a split series, then its relabel. o1 is in a compressed chunk (019 compressed it).
+o1="DATE '1992-11-27'"
+[ "$(sql "SELECT bool_and(is_compressed) FROM timescaledb_information.chunks WHERE hypertable_name = 'price_daily' AND $o1 >= range_start AND $o1 < range_end")" = t ] \
+  || fail "020 fixture: the chunk holding 1992-11-27 is not compressed"
+SA=00000000-0000-0000-0000-000000000201 SB=00000000-0000-0000-0000-000000000202
+SC=00000000-0000-0000-0000-000000000203 SD=00000000-0000-0000-0000-000000000204
+spc_st() {  # fetch_id kind status row_count first_date last_date [base]
+  local base="NULL"; [ -n "${7:-}" ] && base="'$7'"
+  echo "INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at)
+        VALUES ('$1', 'schwab', 'SPC', '$2', $base, $5, $6, $4, '$3', $started)"
+}
+spc_row() {  # fetch_id date close adjustment
+  echo "INSERT INTO price_daily (source, symbol, trade_date, open, high, low, close, volume, adjustment, fetch_id, received_at, assumed_known_at, row_hash)
+        VALUES ('schwab', 'SPC', $2, $3, $3, $3, $3, 100, '$4', '$1', now(), ($2 + TIME '16:00') AT TIME ZONE 'America/New_York', decode(repeat('00', 32), 'hex'))"
+}
+spc_series() { sql "SELECT coalesce(string_agg(close::text || ':' || adjustment, ',' ORDER BY trade_date), '') FROM price_series('SPC', ${1:-now()})"; }
+pw "$(spc_st "$SA" full loading NULL NULL NULL); $(spc_row "$SA" "$o1" 5 split); $(spc_row "$SA" "$d1" 10 split)"
+pw "$(spc_st "$SA" full complete 2 "$o1" "$d1")"
+sa_done="$(sql "SELECT completed_at FROM price_fetches_complete WHERE fetch_id = '$SA'")"
+before020="$(spc_series "TIMESTAMPTZ '$sa_done'")"
+[ "$before020" = "5:split,10:split" ] || fail "020: the split series: $before020"
+# An append under the new label on a split base is refused: a relabel must be a full fetch.
+pw "$(spc_st "$SB" append loading NULL NULL NULL "$SA"); $(spc_row "$SB" "$d3" 11 split_special)"
+refused "$(spc_st "$SB" append complete 1 "$d3" "$d3" "$SA")" "a split_special append on a split base" "adjustment basis"
+# The relabelled full fetch: rows in a compressed chunk and a recent one.
+pw "$(spc_st "$SC" full loading NULL NULL NULL); $(spc_row "$SC" "$o1" 4.9 split_special); $(spc_row "$SC" "$d1" 10 split_special); $(spc_row "$SC" "$d3" 11 split_special)"
+pw "$(spc_st "$SC" full complete 3 "$o1" "$d3")"
+[ "$(spc_series)" = "4.9:split_special,10:split_special,11:split_special" ] || fail "020: the relabelled series: $(spc_series)"
+# As of the split fetch's completion the answer is the one read before the relabel.
+[ "$(spc_series "TIMESTAMPTZ '$sa_done'")" = "$before020" ] || fail "020: the as-of read changed: $(spc_series "TIMESTAMPTZ '$sa_done'")"
+# Labels and actions not in the lists are still refused, in a compressed chunk and a recent one.
+refused "$(spc_st "$SD" full loading NULL NULL NULL); $(spc_row "$SD" "$o1" 1 special)" "an unknown adjustment in a compressed chunk" "price_daily_adjustment_check"
+refused "$(spc_st "$SD" full loading NULL NULL NULL); $(spc_row "$SD" "$d1" 1 special)" "an unknown adjustment in a recent chunk" "price_daily_adjustment_check"
+ca() {  # action ratio amount
+  echo "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, amount, known_at, row_hash)
+        VALUES ('inferred', 'SPC', '$1', $d1, $2, $3, now(), decode(repeat('01', 32), 'hex'))"
+}
+pw "$(ca special_dividend NULL 0.1); $(ca spinoff 0.7980845 NULL)"
+[ "$(sql "SELECT string_agg(action, ',' ORDER BY action) FROM corporate_actions WHERE symbol = 'SPC'")" = "special_dividend,spinoff" ] || fail "020: the new actions were not stored"
+refused "$(ca special 1 NULL)" "an unknown action" "corporate_actions_action_check"
+
 echo "ok"

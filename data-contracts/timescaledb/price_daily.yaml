@@ -29,7 +29,7 @@ schema:
       - { name: low, physicalType: numeric }
       - { name: close, physicalType: numeric }
       - { name: volume, physicalType: int8 }
-      - { name: adjustment, physicalType: text, required: true, description: "none, split or split_dividend: what the source applied; Schwab's history is split" }
+      - { name: adjustment, physicalType: text, required: true, description: "none, split, split_dividend or split_special: what the source applied. Schwab's history is split_special from go-schwab-feed's phase-28g release (splits divided out, spin-offs by one ratio, special dividends subtracted, regular dividends not adjusted; migration 020); fetches before it are labelled split" }
       - { name: fetch_id, physicalType: uuid, required: true, primaryKey: true, primaryKeyPosition: 4 }
       - { name: received_at, physicalType: timestamptz, required: true, description: "when the loader received Schwab's response" }
       - { name: assumed_known_at, physicalType: timestamptz, required: true, description: "the trade date's close in New York for full fetches (16:00; on an early close from 1990 the exchange's close, 13:00, or 14:00 on 24 December 1990, 1991 and 1992 and 27 November 1992: go-market-store models.CloseOf, migration 019), received_at otherwise" }
