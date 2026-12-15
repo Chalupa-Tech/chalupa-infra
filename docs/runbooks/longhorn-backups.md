@@ -2,6 +2,8 @@
 
 Longhorn backs up the observability and NATS volumes to MinIO on fw1 every night (platform phase-98).
 timescaledb is not in it: CloudNativePG backs it up to the `cnpg-backups` bucket (the timescaledb chart's `ScheduledBackup`, platform phase-93).
+The `longhorn-backups` bucket stays on fw1: the nightly B2 copy (`offsite-copy`, `k8s/platform/openbao/values.yaml`) copies the openbao, etcd and cnpg buckets only.
+Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `schwab-ddowell/sharadar-data`, attached only while one of its Jobs runs, gets backed up.
 
 ## What runs
 

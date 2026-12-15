@@ -28,6 +28,11 @@ longhorn:
     # from templates/backup-target-secret.yaml.
     backupTarget: s3://longhorn-backups@us-east-1/
     backupTargetCredentialSecret: longhorn-backup-target
+    # A recurring backup attaches a detached volume, backs it up and detaches it
+    # (data-estate phase 1zy). Without it Longhorn 1.7 skips detached volumes, and
+    # schwab-ddowell/sharadar-data is attached only while one of its Jobs runs.
+    # Every other claim in a backup group is attached by its workload already.
+    allowRecurringJobWhileVolumeDetached: true
 
   persistence:
     # local-path is the default StorageClass — Longhorn must be explicitly requested

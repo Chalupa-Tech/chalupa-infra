@@ -15,7 +15,8 @@ image:
 
 # The pulls are snapshots that cannot be downloaded again (p1 and x1, 2026-12-11),
 # so the volume keeps its data when its claim goes (longhorn-single: Retain, two
-# replicas) and is in the nightly backup that is copied off-site
+# replicas) and is in the daily Longhorn backup to MinIO on fw1, which the B2
+# copy does not cover: the operator's copy of p1 and x1 is the second site
 # (docs/runbooks/longhorn-backups.md). Size: p1 1.5 GB, x1 2.1 GB, a 14-table
 # pull about 3.7 GB (zipped, read in place; session 402's and 421's check 9),
 # digests a few MB each, and check 9 wants the next pull, 3 GB for the SEC files
