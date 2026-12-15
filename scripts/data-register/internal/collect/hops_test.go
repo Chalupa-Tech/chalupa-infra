@@ -55,8 +55,9 @@ func TestHopReadsOneWindow(t *testing.T) {
 		t.Fatalf("hop SQL asked %d times", len(q))
 	}
 	end := fmt.Sprintf("to_timestamp(%d)", now.Unix()-600)
+	start := fmt.Sprintf("to_timestamp(%d)", now.Unix()-600-86400)
 	for _, want := range []string{
-		`"time" > ` + end + ` - interval '1 day'`,
+		`"time" > ` + start + ` and`,
 		`"time" <= ` + end,
 		`count(distinct ("symbol", "time", "time", "time", "time")) as hop_distinct`,
 	} {
@@ -64,7 +65,7 @@ func TestHopReadsOneWindow(t *testing.T) {
 			t.Errorf("hop SQL lacks %q:\n%s", want, q[0])
 		}
 	}
-	if strings.Contains(q[0], "now()") {
+	if strings.Contains(q[0], "now()") || strings.Contains(q[0], "interval") {
 		t.Errorf("hop SQL reads the database's now: %s", q[0])
 	}
 	at := now.Unix() - 600
@@ -110,7 +111,7 @@ func TestHopFindsRowsLostBetweenStreamAndTable(t *testing.T) {
 // from the day's busiest minute let 372 missing quotes pass).
 func TestHopQuietEdgesAllowNoDifference(t *testing.T) {
 	w := &world{edit: func(r string, b []byte) ([]byte, error) {
-		if strings.HasPrefix(r, "promql ") && strings.Contains(r, "[2m] @ ") {
+		if strings.HasPrefix(r, "promql ") && strings.Contains(r, "[2m] @ ") && !strings.Contains(r, "count_over_time(") {
 			return vector(sample("0", "type", "quote")), nil
 		}
 		return hopRows(78801, 78801, 78801)(r, b)
@@ -183,5 +184,25 @@ func TestHopsNameEveryColumn(t *testing.T) {
 		if h.stream == "" || h.kind == "" {
 			t.Errorf("%s: stream %q kind %q", target, h.stream, h.kind)
 		}
+	}
+}
+
+// A scrape gap at an end leaves a batch published there in neither the day
+// nor the edge count, so with fewer than 3 samples around either end the
+// verdict is not read, never true (entry 16 #1).
+func TestHopScrapeGapAtAnEndIsNotAVerdict(t *testing.T) {
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if strings.HasPrefix(r, "promql ") && strings.Contains(r, "count_over_time(") &&
+			strings.Contains(r, fmt.Sprintf("@ %d)", now.Unix()-600+60)) {
+			return vector(sample("1", "type", "quote")), nil
+		}
+		return b, nil
+	}}
+	f := hopFact(t, w)
+	if c := f.Args["covered"]; !c.Known() || c.True() {
+		t.Errorf("covered %s, want a known false", value.Format(c))
+	}
+	if a := f.Args["agrees"]; a.Known() {
+		t.Errorf("agrees %s, want not read", value.Format(a))
 	}
 }

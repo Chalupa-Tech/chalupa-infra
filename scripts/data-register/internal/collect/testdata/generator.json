@@ -2745,6 +2745,118 @@
    "/warnings[promql:root-size status]": "{\"kind\":\"status\",\"read\":\"promql:root-size\"}"
   }
  },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796385060))) | answer: isPartial": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-start-samples partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-start-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796385060))) | answer: status error": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-start-samples status]": "{\"kind\":\"status\",\"read\":\"promql:hop-start-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796385060))) | answer: warnings": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-start-samples partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-start-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796385060))) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-start-samples ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-start-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796385060))) | duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-start-samples ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-start-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796385060))) | evaluated at another time": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-start-samples shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-start-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796385060))) | renamed data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/problems[promql:hop-start-samples mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-start-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796385060))) | unknown words": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-start-samples status]": "{\"kind\":\"status\",\"read\":\"promql:hop-start-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796471460))) | answer: isPartial": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-end-samples partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-end-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796471460))) | answer: status error": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-end-samples status]": "{\"kind\":\"status\",\"read\":\"promql:hop-end-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796471460))) | answer: warnings": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-end-samples partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-end-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796471460))) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-end-samples ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-end-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796471460))) | duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-end-samples ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-end-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796471460))) | evaluated at another time": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-end-samples shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-end-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796471460))) | renamed data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/problems[promql:hop-end-samples mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-end-samples\"}"
+  }
+ },
+ "promql round(min by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[2m] @ 1796471460))) | unknown words": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-end-samples status]": "{\"kind\":\"status\",\"read\":\"promql:hop-end-samples\"}"
+  }
+ },
  "promql round(sum by (type) (increase(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400))) | answer: isPartial": {
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",

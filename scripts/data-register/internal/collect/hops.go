@@ -23,7 +23,11 @@ import (
 // message's envelope time, set just before it is published. The slack is what
 // the producer published in the two minutes around each end (one before, one
 // after), read as two separate counts, so it covers the unscraped tail and a
-// quiet end allows almost nothing. A difference past it is messages lost or
+// quiet end allows almost nothing. A scrape gap at an end would leave a
+// batch published there in neither the day nor the edge count, so the
+// verdict is given only when the counter has at least 3 of its 4 samples in
+// each edge's two minutes, and is not read otherwise (entry 16 #1). A
+// difference past the slack is messages lost or
 // doubled between the producer and the table; the count of rows written twice
 // under one identity is reported beside it.
 //
@@ -75,16 +79,24 @@ const (
 )
 
 // hopQueries are the PromQL reads of a hop for the day ending at end (Unix
-// seconds): the messages of the day, and those of the two minutes around
-// each end of it, each read at its own fixed instant. All are rounded, since
-// a count is read only as a whole number.
-func hopQueries(h hop, end int64) (day, endEdge, startEdge string) {
+// seconds): the messages of the day, those of the two minutes around each
+// end of it, and the fewest samples any producer series has in each of those
+// two minutes; each is read at its own fixed instant. All are rounded, since a
+// count is read only as a whole number.
+func hopQueries(h hop, end int64) (day, endEdge, startEdge, endSamples, startSamples string) {
 	sel := fmt.Sprintf(`schwab_feed_nats_publishes_total{namespace=%q,type=%q}`, hopNamespace, h.kind)
+	start := end - 86400
 	day = fmt.Sprintf(`round(sum by (type) (increase(%s[1d] @ %d)))`, sel, end)
 	endEdge = fmt.Sprintf(`round(sum by (type) (increase(%s[2m] @ %d)))`, sel, end+60)
-	startEdge = fmt.Sprintf(`round(sum by (type) (increase(%s[2m] @ %d)))`, sel, end-86400+60)
-	return day, endEdge, startEdge
+	startEdge = fmt.Sprintf(`round(sum by (type) (increase(%s[2m] @ %d)))`, sel, start+60)
+	endSamples = fmt.Sprintf(`round(min by (type) (count_over_time(%s[2m] @ %d)))`, sel, end+60)
+	startSamples = fmt.Sprintf(`round(min by (type) (count_over_time(%s[2m] @ %d)))`, sel, start+60)
+	return day, endEdge, startEdge, endSamples, startSamples
 }
+
+// hopMinSamples is the fewest scrapes, of the 4 a 30 s interval gives, that
+// two minutes around an end must hold for the verdict to be given.
+const hopMinSamples = 3
 
 // hop appends the hop fact of a table that has one; g guards the table's
 // time column.
@@ -96,20 +108,25 @@ func (c *Collector) hop(d *snapshot.Dataset, k *contract.Contract, g *source.Gua
 	}
 	want := map[string]string{"type": h.kind}
 	end := c.src.At - hopEndAgo
-	qDay, qEnd, qStart := hopQueries(h, end)
+	qDay, qEnd, qStart, qEndN, qStartN := hopQueries(h, end)
 	v, _ := c.src.PromQL("promql:hop-day", c.Cfg.VMBase, qDay)
 	published := v.ScalarOf(value.Count, want)
 	e1, _ := c.src.PromQL("promql:hop-end-edge", c.Cfg.VMBase, qEnd)
 	e0, _ := c.src.PromQL("promql:hop-start-edge", c.Cfg.VMBase, qStart)
 	slack := value.Sum(value.Count, e1.ScalarOf(value.Count, want), e0.ScalarOf(value.Count, want))
+	n1, _ := c.src.PromQL("promql:hop-end-samples", c.Cfg.VMBase, qEndN)
+	n0, _ := c.src.PromQL("promql:hop-start-samples", c.Cfg.VMBase, qStartN)
+	covered := value.And(
+		value.AtLeast(n1.ScalarOf(value.Count, want), hopMinSamples),
+		value.AtLeast(n0.ScalarOf(value.Count, want), hopMinSamples))
 
 	rows := value.Unread(value.Count, value.ReadFailed)
 	keys, distinct := rows, rows
 	q := source.QuoteIdent
 	res, _ := c.src.Query("sql:hop", c.Cfg.DB, g, fmt.Sprintf(
-		`select count(*) as hop_rows, count(distinct (%[3]s, %[4]s)) as hop_keys, count(distinct (%[5]s, %[6]s, %[7]s, %[8]s, %[9]s)) as hop_distinct from %[1]s where %[2]s > to_timestamp(%[10]d) - interval '1 day' and %[2]s <= to_timestamp(%[10]d)`,
+		`select count(*) as hop_rows, count(distinct (%[3]s, %[4]s)) as hop_keys, count(distinct (%[5]s, %[6]s, %[7]s, %[8]s, %[9]s)) as hop_distinct from %[1]s where %[2]s > to_timestamp(%[11]d) and %[2]s <= to_timestamp(%[10]d)`,
 		q(ms.Target), q(ms.TimeColumn), q(h.key[0]), q(h.key[1]),
-		q(h.id[0]), q(h.id[1]), q(h.id[2]), q(h.id[3]), q(h.id[4]), end))
+		q(h.id[0]), q(h.id[1]), q(h.id[2]), q(h.id[3]), q(h.id[4]), end, end-86400))
 	if res != nil {
 		if row, ok := res.One(); ok {
 			rows = row.Num("hop_rows", value.Count)
@@ -122,11 +139,12 @@ func (c *Collector) hop(d *snapshot.Dataset, k *contract.Contract, g *source.Gua
 		held, key = keys, "hop.day.snapshots"
 	}
 	diff := value.Minus(value.Count, published, held)
-	agrees := value.And(
+	agrees := value.When(covered, value.And(
 		value.AtLeast(value.Minus(value.Count, slack, diff), 0),
-		value.AtLeast(value.Sum(value.Count, slack, diff), 0))
+		value.AtLeast(value.Sum(value.Count, slack, diff), 0)),
+		value.Unread(value.Flag, value.NoSample))
 	d.Facts = append(d.Facts, value.F(key,
 		"stream", c.names.N(value.NStream, h.stream, ""),
-		"published", published, "held", held, "slack", slack, "agrees", agrees,
+		"published", published, "held", held, "slack", slack, "covered", covered, "agrees", agrees,
 		"doubled", value.Minus(value.Count, rows, distinct)))
 }
