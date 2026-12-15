@@ -996,7 +996,13 @@ sql "SET ROLE rtest_owner;
 # set as the NOLOGIN owner, TimescaleDB 2.19 fails building the compressed table (column does not exist).
 psql --no-psqlrc -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -Atq -d "$db" \
   -c "ALTER TABLE rtest.ledger SET (timescaledb.compress, timescaledb.compress_orderby = 'time DESC')" >/dev/null
-sql "SELECT compress_chunk(c) FROM show_chunks('rtest.ledger') c ORDER BY c LIMIT 1" >/dev/null
+if ! out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -Atq -d "$db" \
+     -c "SELECT compress_chunk(c) FROM show_chunks('rtest.ledger') c ORDER BY c LIMIT 1" 2>&1)"; then
+  diag="$(sql "SELECT h.id, h.schema_name || '.' || h.table_name, c.relacl, (SELECT string_agg(a.attname || coalesce(':' || a.attacl::text, ''), ',' ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)
+               FROM _timescaledb_catalog.hypertable h JOIN pg_class c ON c.oid = format('%I.%I', h.schema_name, h.table_name)::regclass
+               WHERE h.id = (SELECT id FROM _timescaledb_catalog.hypertable WHERE table_name = 'ledger') OR h.id = (SELECT compressed_hypertable_id FROM _timescaledb_catalog.hypertable WHERE table_name = 'ledger')" 2>&1)"
+  fail "021 fixture: compress_chunk on rtest.ledger: $out; hypertables: $diag"
+fi
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "SET ROLE rtest_owner" \
   -c "CREATE MATERIALIZED VIEW rtest.ledger_daily WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', time) AS day, sum(v) AS v FROM rtest.ledger GROUP BY 1 WITH NO DATA" >/dev/null
 decl021() {  # extra YAML lines for the rtest set
