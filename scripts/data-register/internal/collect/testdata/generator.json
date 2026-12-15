@@ -394,8 +394,8 @@
    "/streams[1]/messages": "{\"kind\":\"count\",\"num\":10000,\"state\":\"measured\"}",
    "/streams[1]/name": "{\"kind\":\"name\",\"set\":\"stream\",\"state\":\"withheld\",\"why\":\"unreviewed\"}",
    "/streams[1]/replicas": "{\"kind\":\"count\",\"num\":3,\"state\":\"measured\"}",
-   "/streams[1]/replicasCurrent": "{\"kind\":\"count\",\"num\":3,\"state\":\"measured\"}",
-   "/streams[1]/replicasTotal": "{\"kind\":\"count\",\"num\":3,\"state\":\"measured\"}",
+   "/streams[1]/replicasCurrent": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/streams[1]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/streams[1]/retention": "{\"kind\":\"word\",\"set\":\"stream.retention\",\"state\":\"measured\",\"text\":\"limits\"}",
    "/streams[1]/subjects": "{\"kind\":\"list\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/streams[EVENTS]/bytes": "{\"kind\":\"bytes\",\"num\":134000000,\"state\":\"provisional\",\"why\":\"follower\"}",
@@ -665,7 +665,9 @@
    "/streams[1]/replicasCurrent": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"follower\"}",
    "/streams[1]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"follower\"}",
    "/streams[1]/retention": "{\"kind\":\"word\",\"set\":\"stream.retention\",\"state\":\"measured\",\"text\":\"limits\"}",
-   "/streams[1]/subjects": "{\"kind\":\"list\",\"state\":\"not-read\",\"why\":\"partial\"}"
+   "/streams[1]/subjects": "{\"kind\":\"list\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/streams[EVENTS]/replicasCurrent": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/streams[EVENTS]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}"
   }
  },
  "jsz nats-1 | renamed account_details[].stream_detail[].cluster.replicas": {
@@ -921,7 +923,9 @@
    "/streams[1]/replicasCurrent": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"follower\"}",
    "/streams[1]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"follower\"}",
    "/streams[1]/retention": "{\"kind\":\"word\",\"set\":\"stream.retention\",\"state\":\"measured\",\"text\":\"limits\"}",
-   "/streams[1]/subjects": "{\"kind\":\"list\",\"state\":\"not-read\",\"why\":\"partial\"}"
+   "/streams[1]/subjects": "{\"kind\":\"list\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/streams[EVENTS]/replicasCurrent": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/streams[EVENTS]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}"
   }
  },
  "jsz nats-2 | renamed account_details[].stream_detail[].cluster.replicas": {

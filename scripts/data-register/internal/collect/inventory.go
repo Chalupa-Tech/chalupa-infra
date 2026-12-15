@@ -226,6 +226,23 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			if _, l := byName.Get(lead.Server); l != value.Absent || inRoster != len(byName.Keys()) {
 				followers = value.Unread(value.Count, value.Conflict)
 			}
+			// and the roster agrees with the copies every server's whole
+			// /jsz gave: a server the roster lists holds a copy of the
+			// stream, and one it does not list (nor the leader) holds none.
+			// A follower listed current whose own read lacks the stream,
+			// or a copy the roster does not know, is a reassignment between
+			// reads, not a current replica (Codex review 466 #5).
+			holds := map[string]bool{}
+			for _, cp := range copies {
+				holds[cp.Server] = true
+			}
+			isLeader := map[string]bool{lead.Server: true}
+			for _, srv := range c.Cfg.JSZ {
+				_, l := byName.Get(srv.Server)
+				if (l == value.Found || isLeader[srv.Server]) != holds[srv.Server] {
+					followers = value.Unread(value.Count, value.Conflict)
+				}
+			}
 			st.ReplicasCurrent = value.When(value.AtLeast(followers, 0), value.Sum(value.Count, value.CountTrue(ok...), value.Of(value.Count, 1)), followers)
 			// the leader's list must account for every configured replica
 			st.ReplicasTotal = value.Agree(value.Count, value.Sum(value.Count, followers, value.Of(value.Count, 1)), replicas)

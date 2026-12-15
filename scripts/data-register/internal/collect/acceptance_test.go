@@ -1206,3 +1206,24 @@ func TestSeriesBoundToTheVerifiedSource(t *testing.T) {
 		t.Errorf("rows per day from another instance than the size: %v", d.RowsPerDay)
 	}
 }
+
+// Codex review 466 #5: the leader lists nats-1 as a current follower of
+// EVENTS, but nats-1's own whole /jsz holds no copy of it: the roster and
+// the copies disagree, so the replica counts are not known.
+func TestRosterAgreesWithTheCopies(t *testing.T) {
+	w := &world{edit: rewrite("jsz nats-1", func(v any) any {
+		ad := v.(map[string]any)["account_details"].([]any)[0].(map[string]any)
+		var keep []any
+		for _, x := range ad["stream_detail"].([]any) {
+			if x.(map[string]any)["name"] != "EVENTS" {
+				keep = append(keep, x)
+			}
+		}
+		ad["stream_detail"] = keep
+		return v
+	})}
+	st, _ := run(t, w).Stream("EVENTS")
+	if st == nil || st.ReplicasTotal.State != value.NotRead || st.ReplicasCurrent.State != value.NotRead {
+		t.Errorf("a follower whose read lacks the stream: %v", st)
+	}
+}
