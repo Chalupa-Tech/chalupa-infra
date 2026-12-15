@@ -10,6 +10,7 @@ Design and measurements: chalupa-brain `workstreams/platform/briefs/2026-12-enfo
 | `ruff.toml` | `python-ci-reusable.yml` Lint job, every Python repository (a repository's own `ruff.toml` is not read; `tests` directories are skipped here, not by the caller) | yes |
 | `squawk.toml` | `shared-rules.yml`, over `k8s/apps/schwab/timescaledb/migrations/*.sql` | yes |
 | `kyverno/policies/` | `shared-rules.yml`, over `helm template` of each chart under `k8s/apps` | yes |
+| `check_datasource_secrets.py` | `shared-rules.yml`, over every YAML, template and JSON file under `k8s/` | yes |
 
 `shared-rules.yml` also runs the rules' own tests: `semgrep --test --strict lint/semgrep/`, `kyverno test --require-tests lint/kyverno/tests` and `golangci-lint config verify`.
 The Kyverno policies cover Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, Argo Rollouts and CloudNativePG Clusters; a chart that renders another kind of workload adds it to both policies with a test case.

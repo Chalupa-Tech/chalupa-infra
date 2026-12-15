@@ -1,0 +1,10 @@
+{
+  "datasources": [
+    {
+      "name": "Example",
+      "secureJsonData": {
+        "password": "not-a-real-password"
+      }
+    }
+  ]
+}

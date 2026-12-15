@@ -1,0 +1,22 @@
+# The password comes from the Grafana pod's environment.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-ds-example
+data:
+  example.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Example
+        type: postgres
+        user: grafana
+        jsonData:
+          password: "this is jsonData, not a secret field"
+        secureJsonData:
+          password: ${EXAMPLE_PASSWORD}
+          token: $EXAMPLE_TOKEN
+          apiKey: "$__env{EXAMPLE_API_KEY}"
+          tlsClientKey: $__file{/etc/secrets/tls.key}
+          empty: ""
+          templated: {{ .Values.example.reference }}
+        version: 1

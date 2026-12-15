@@ -1,0 +1,7 @@
+datasources:
+  - name: Example
+    secureJsonData:
+      tlsClientKey: |
+        -----BEGIN PRIVATE KEY-----
+        not-a-real-key
+        -----END PRIVATE KEY-----

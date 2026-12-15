@@ -1,0 +1,14 @@
+# A ConfigMap whose datasource carries the password itself.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-ds-example
+data:
+  example.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Example
+        type: postgres
+        user: grafana
+        secureJsonData:
+          password: "not-a-real-password"
