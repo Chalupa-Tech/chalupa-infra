@@ -1112,3 +1112,48 @@ func TestStreamFirstTime(t *testing.T) {
 		t.Error("the epoch as a first time: the run went on")
 	}
 }
+
+// Codex review 466 #1 and #4: a failed etcd attempt recorded with no
+// location is a not-ready snapshot, not a hole in the ready ones; one path
+// on two nodes is two files; an earlier Cluster's Backups count in none of
+// the Cluster's figures; a Backup made in the Cluster's own second is of
+// no known incarnation.
+func TestRecoveryIdentityAndAttempts(t *testing.T) {
+	healthy := run(t, &world{})
+	etcd := func(f func(items []any) []any) *world {
+		return &world{edit: rewrite("etcd", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = f(m["items"].([]any))
+			return v
+		})}
+	}
+	failed := etcd(func(items []any) []any {
+		return append(items, obj{"metadata": obj{"name": "failed-save"}, "spec": obj{"nodeName": "dpi2"}, "status": obj{"readyToUse": false}})
+	})
+	if d := run(t, failed).Datasets["backups.etcd"]; !d.Rows.Known() || d.Rows.F() != healthy.Datasets["backups.etcd"].Rows.F() || !d.LastSuccess.Known() {
+		t.Errorf("a failed attempt with no location: rows %v last %v", d.Rows, d.LastSuccess)
+	}
+	twoNodes := etcd(func(items []any) []any {
+		return append(items, clone(snap("dpi3", "file:///var/lib/rancher/k3s/server/db/snapshots/a", "12Mi", 12*time.Hour, true)))
+	})
+	if d := run(t, twoNodes).Datasets["backups.etcd"]; !d.Rows.Known() || d.Rows.F() != healthy.Datasets["backups.etcd"].Rows.F()+1 {
+		t.Errorf("one path on two nodes: rows %v", d.Rows)
+	}
+	withBackup := func(b obj) *world {
+		return &world{edit: rewrite("backups", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = append(m["items"].([]any), clone(b))
+			return v
+		})}
+	}
+	earlier := backup("timescaledb", "failed", time.Hour)
+	earlier["metadata"] = obj{"creationTimestamp": ago(40 * day)}
+	if d := run(t, withBackup(earlier)).Datasets["backups.cnpg"]; d.Rows.F() != healthy.Datasets["backups.cnpg"].Rows.F() || len(d.Facts) != len(healthy.Datasets["backups.cnpg"].Facts) {
+		t.Errorf("an earlier Cluster's failed backup counted: rows %v facts %v", d.Rows, d.Facts)
+	}
+	same := backup("timescaledb", "completed", time.Hour)
+	same["metadata"] = obj{"creationTimestamp": ago(30 * day)} // the Cluster's own second
+	if d := run(t, withBackup(same)).Datasets["backups.cnpg"]; d.Rows.Known() || d.LastSuccess.Known() {
+		t.Errorf("a backup of the Cluster's own second: rows %v last %v", d.Rows, d.LastSuccess)
+	}
+}

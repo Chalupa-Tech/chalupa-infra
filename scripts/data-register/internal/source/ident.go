@@ -231,6 +231,23 @@ func IndexBy(items []*Doc, whole bool, key func(*Doc) (string, bool)) *Index {
 // ByName keys objects by metadata.name.
 func ByName(d *Doc) (string, bool) { return d.str("metadata.name") }
 
+// SnapshotFile keys an etcd snapshot file by what K3s takes as its
+// identity: a local file by its node and path (one path on two nodes is
+// two files), a remote one by its storage endpoint and location (Codex
+// review 466 #4).
+func SnapshotFile(d *Doc) (string, bool) {
+	loc, ok := d.str("spec.location")
+	if !ok || loc == "" {
+		return "", false
+	}
+	if strings.HasPrefix(loc, "file://") {
+		n, ok := d.str("spec.nodeName")
+		return "local\x00" + n + "\x00" + loc, ok && n != ""
+	}
+	ep, ok := d.optStr("spec.s3.endpoint")
+	return "remote\x00" + ep + "\x00" + loc, ok
+}
+
 // ByNamespacedName keys objects by namespace/name.
 func ByNamespacedName(d *Doc) (string, bool) {
 	ns, ok1 := d.str("metadata.namespace")

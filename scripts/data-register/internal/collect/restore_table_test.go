@@ -303,9 +303,9 @@ var restoredDefects = []cited{
 		edits: one("internal/value/logic.go", "\t\tword = proven[0].Word\n\t}\n", "\t\treturn keep(W(set, proven[0].Word), proven[0].When)\n\t}\n")}},
 	// ---- phase 1m item 5 (session 466): recovery evidence
 	{[]string{"345#8", "e4#19", "1m:backup-incarnation"}, "a Backup of an earlier Cluster of the same name counted", restoration{pkg: pCollect, run: "^TestRecoveryEvidenceIsThisIncarnations$",
-		edits: one("internal/collect/recipes.go", "\t\tcase at.Before(born):\n\t\t\t// an earlier Cluster's\n", "\t\tcase at.Before(born) && false:\n")}},
+		edits: one("internal/collect/recipes.go", "\t\t\tcase at.Before(born):\n", "\t\t\tcase at.Before(born) && false:\n")}},
 	{[]string{"345#8", "1m:backup-unknown-creation"}, "a Backup of no known creation taken as an earlier Cluster's", restoration{pkg: pCollect, run: "^TestRecoveryEvidenceIsThisIncarnations$",
-		edits: one("internal/collect/recipes.go", "\t\tcase !bornOK || !ok:\n", "\t\tcase !bornOK || (!ok && false):\n")}},
+		edits: one("internal/collect/recipes.go", "\t\t\tcase !bornOK || !ok || at.Equal(born):\n", "\t\t\tcase !bornOK || (!ok && false) || at.Equal(born):\n")}},
 	{[]string{"345#8", "e4#19", "1m:location-identity"}, "two snapshot objects at one location counted as two", restoration{pkg: pCollect, run: "^TestRecoveryEvidenceIsThisIncarnations$",
 		edits: one("internal/collect/recipes.go", "if _, lk := byLoc.Get(l); lk == value.Ambiguous {", "if _, lk := byLoc.Get(l); lk == value.Ambiguous && false {")}},
 	{[]string{"345#8", "1m:chunk-window"}, "the chunk-span rate over backfilled history", restoration{pkg: pCollect, run: "^TestRecoveryEvidenceIsThisIncarnations$",
@@ -327,6 +327,15 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", `t, n := s.TimeOrNone("state.first_ts"), s.Num("state.messages", value.Count)`, `t, n := s.Time("state.first_ts"), s.Num("state.messages", value.Count)`)}},
 	{[]string{"345#8", "1m:first-zero-messages"}, "a zero first time beside messages read as none", restoration{pkg: pCollect, run: "^TestStreamFirstTime$",
 		edits: one("internal/collect/inventory.go", "\tcase (t.State == value.NotApplicable) != (n.F() == 0):\n", "\tcase false:\n")}},
+	// ---- Codex review 466 (session 466, entry 2)
+	{[]string{"466#1", "1m:etcd-failed-keyed"}, "a failed etcd attempt with no location voids the ready count", restoration{pkg: pCollect, run: "^TestRecoveryIdentityAndAttempts$",
+		edits: one("internal/collect/recipes.go", "byLoc := source.IndexBy(readyFiles, fs.OK(), source.SnapshotFile)", "byLoc := source.IndexBy(fs.Items(\"items\"), fs.OK(), source.SnapshotFile)")}},
+	{[]string{"466#4", "1m:etcd-node-identity"}, "one path on two nodes taken as one file", restoration{pkg: pCollect, run: "^TestRecoveryIdentityAndAttempts$",
+		edits: one("internal/collect/recipes.go", "byLoc := source.IndexBy(readyFiles, fs.OK(), source.SnapshotFile)", "byLoc := source.IndexBy(readyFiles, fs.OK(), source.ByField(\"spec.location\"))")}},
+	{[]string{"466#4", "1m:backup-counts-incarnation"}, "an earlier Cluster's Backups counted in the Cluster's figures", restoration{pkg: pCollect, run: "^TestRecoveryIdentityAndAttempts$",
+		edits: one("internal/collect/recipes.go", "\t\t\t\tcontinue // an earlier Cluster's\n", "\t\t\t\t// an earlier Cluster's\n")}},
+	{[]string{"466#4", "1m:backup-same-second"}, "a Backup of the Cluster's own second taken as this Cluster's", restoration{pkg: pCollect, run: "^TestRecoveryIdentityAndAttempts$",
+		edits: one("internal/collect/recipes.go", "\t\t\tcase !bornOK || !ok || at.Equal(born):\n", "\t\t\tcase !bornOK || !ok:\n")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},

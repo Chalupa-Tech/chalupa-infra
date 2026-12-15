@@ -643,18 +643,36 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	ns, cluster, _ := strings.Cut(k.Measure().Target, "/")
 	d.RowsPerDay, d.BytesPerDay, d.Bytes = value.NA(value.PerDay, ""), value.NA(value.BytesDay, ""), value.NA(value.Bytes, value.NotExposed)
-	bs, p := c.src.Kube("kube:backups", source.CNPGBackups, ns)
 	// A Backup is this Cluster's only if it was made after the Cluster
 	// was: one of the same cluster name made before it belongs to an
 	// earlier Cluster deleted and created again, and recovers nothing of
-	// this one (Codex review 345 #8). The Cluster is read below; the
-	// Backups' creation times wait for it.
-	type done struct{ created, stopped value.Value }
+	// this one (Codex review 345 #8). Creation times have second
+	// precision, so one made in the Cluster's own second, or one whose
+	// creation or Cluster cannot be read, is of no known incarnation, and
+	// the counts and the last success are not known (Codex review 466 #4).
+	cl, clp := c.src.KubeGet("kube:cnpg-cluster", source.CNPGClusters, ns, cluster)
+	var born time.Time
+	bornOK := false
+	if clp == nil {
+		cl.At("status") // a Cluster the operator has not reconciled is no answer
+		born, bornOK = cl.Time("metadata.creationTimestamp").Time()
+	}
+	bs, p := c.src.Kube("kube:backups", source.CNPGBackups, ns)
 	var completed []value.Value
-	var made []done
 	if p == nil {
-		mine, whole := source.Filter(bs.Items("items"), "spec.cluster.name", cluster)
+		named, whole := source.Filter(bs.Items("items"), "spec.cluster.name", cluster)
 		whole = whole && bs.OK()
+		var mine []*source.Doc
+		for _, b := range named {
+			at, ok := b.Time("metadata.creationTimestamp").Time()
+			switch {
+			case !bornOK || !ok || at.Equal(born):
+				whole = false
+			case at.Before(born):
+				continue // an earlier Cluster's
+			}
+			mine = append(mine, b)
+		}
 		counts, other := map[string]int{}, 0
 		for _, b := range mine {
 			ph := b.OptEnum("status.phase", "backup.phase")
@@ -668,7 +686,7 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 				completed = append(completed, value.Unread(value.Time, ph.Why))
 			}
 			if value.Is(ph, "completed").True() {
-				made = append(made, done{b.Time("metadata.creationTimestamp"), b.Time("status.stoppedAt")})
+				completed = append(completed, b.Time("status.stoppedAt"))
 			}
 		}
 		d.Rows = value.CountOf(len(mine), whole, -1)
@@ -688,23 +706,9 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	} else {
 		completed = append(completed, value.Unread(value.Time, value.ReadFailed))
 	}
-	cl, p := c.src.KubeGet("kube:cnpg-cluster", source.CNPGClusters, ns, cluster)
-	if p != nil {
+	if clp != nil {
 		d.LastSuccess, d.Oldest = value.Unread(value.Time, value.ReadFailed), value.Unread(value.Time, value.ReadFailed)
 		return
-	}
-	cl.At("status") // a Cluster the operator has not reconciled is no answer
-	born, bornOK := cl.Time("metadata.creationTimestamp").Time()
-	for _, m := range made {
-		switch at, ok := m.created.Time(); {
-		case !bornOK || !ok:
-			// which Cluster it was made for is not known
-			completed = append(completed, value.Unread(value.Time, value.Missing))
-		case at.Before(born):
-			// an earlier Cluster's
-		default:
-			completed = append(completed, m.stopped)
-		}
 	}
 	// The Cluster records the last success even when the Backup object is
 	// gone; the newest completed object counts too.
@@ -836,12 +840,14 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 	// the count not known.
 	var snaps []etcdSnap
 	var ready, notReady []value.Value
+	var readyFiles []*source.Doc
 	for _, f := range fs.Items("items") {
 		r := f.Flag("status.readyToUse")
 		ready, notReady = append(ready, r), append(notReady, value.Not(r))
 		if !r.True() {
 			continue
 		}
+		readyFiles = append(readyFiles, f)
 		snaps = append(snaps, etcdSnap{node: f.Name(c.names, value.NNode, "spec.nodeName", ""), loc: f.Scheme("spec.location"),
 			bytes: f.Quantity("status.size"), at: f.Time("status.creationTime")})
 	}
@@ -851,10 +857,12 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	d.Rows, d.Bytes = value.CountTrue(ready...), value.Sum(value.Bytes, all...)
 	d.LastSuccess = value.Latest(times...)
-	// A location is a snapshot's identity: two objects naming one file
-	// are one recovery point, listed twice (Codex review 345 #8), so the
-	// count and the bytes are not known.
-	byLoc := source.IndexBy(fs.Items("items"), fs.OK(), source.ByField("spec.location"))
+	// A ready file's identity (source.SnapshotFile): two objects naming
+	// one file are one recovery point, listed twice (Codex review 345 #8),
+	// so the count and the bytes are not known. A failed attempt is no
+	// recovery point and K3s may record it with no location: it is
+	// counted under not ready, not keyed (Codex review 466 #1).
+	byLoc := source.IndexBy(readyFiles, fs.OK(), source.SnapshotFile)
 	for _, l := range byLoc.Keys() {
 		if _, lk := byLoc.Get(l); lk == value.Ambiguous {
 			d.Rows, d.Bytes = value.Unread(value.Count, value.Conflict), value.Unread(value.Bytes, value.Conflict)
