@@ -54,7 +54,7 @@ var restoredDefects = []cited{
 	{[]string{"e4#15"}, "a controller reference without a uid accepted", restoration{pkg: pSource, run: "^TestControlledBy$",
 		edits: one("internal/source/ident.go", `if !ok1 || !ok2 || !ok3 || r.Kind == "" || r.Name == "" || r.UID == "" {`, `if !ok1 || !ok2 || r.Kind == "" || r.Name == "" || ok3 != ok3 {`)}},
 	{[]string{"e4#73"}, "a claim's owner taken from the first pod listed", restoration{pkg: pCollect, run: "^TestClaimOwnerNeedsAgreement$",
-		edits: one("internal/collect/inventory.go", "c.inv.owners[cl] = value.Agree(value.Name, os...)", "c.inv.owners[cl] = os[0]")}},
+		edits: one("internal/collect/inventory.go", "c.inv.owners[cl] = agreeOwners(os)", "c.inv.owners[cl] = os[0].name")}},
 	// ---- P3 exactly one
 	{[]string{"e2#32", "e2#64", "e4#45", "e4#63"}, "a repeated or derived key resolved by overwrite", restoration{pkg: pSource, run: "^TestKeyedByDerivedCollision$",
 		edits: one("internal/source/decoders.go", "\t\tif _, seen := out[k]; seen || dup[k] {\n\t\t\tv.bad(Ambiguous)\n\t\t\tdup[k] = true\n\t\t\tdelete(out, k)\n\t\t\tcontinue\n\t\t}\n", "\t\t_ = dup\n")}},
