@@ -10,7 +10,8 @@
 #   PSQL="kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market" \
 #     k8s/apps/schwab/timescaledb/checks/restricted-grants.sh
 # Read-only: the SQL runs in a READ ONLY transaction that is rolled back.
-# Exit: 0 no problems; 1 problems listed; 2 the check could not run or did not finish.
+# Exit: 0 no problems; 1 problems listed; 2 the check could not run, did not finish, or ran in a database
+# other than EXPECT_DB (default market).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 decl_file="${1:-$here/../restricted-schemas.yaml}"
@@ -74,7 +75,9 @@ out="$(printf 'BEGIN READ ONLY;\n%s\nROLLBACK;\n' "$check_sql" \
   || { echo "restricted grants: the check did not run (psql failed)" >&2; exit 2; }
 # The SQL's last line says it ran to the end; anything less is not a pass.
 last="$(tail -n 1 <<<"$out")"
-[ "$last" = "restricted-grants-complete |  | " ] || { echo "restricted grants: the check did not finish: ${out:-no output}" >&2; exit 2; }
+expect_db="${EXPECT_DB:-market}"   # the database the declaration is for; CI sets its own
+[ "$last" = "restricted-grants-complete | $expect_db | " ] \
+  || { echo "restricted grants: the check did not finish in database $expect_db: ${out:-no output}" >&2; exit 2; }
 out="$(sed '$d' <<<"$out")"
 n_sets="$(python3 -I -c 'import json, sys; print(len(json.loads(sys.argv[1])))' "$decl")"
 if [ -n "$out" ]; then

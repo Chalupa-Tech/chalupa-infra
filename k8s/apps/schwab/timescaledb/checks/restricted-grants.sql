@@ -201,6 +201,14 @@ v AS (
   WHERE r <> ALL (d.writers) AND pr.p <> 'SELECT'
     AND (has_table_privilege(r, x.oid, pr.p)
          OR (pr.p IN ('INSERT', 'UPDATE', 'REFERENCES') AND has_any_column_privilege(r, x.oid, pr.p)))
+  UNION ALL  -- a sequence's own privilege: USAGE lets a reader advance it
+  SELECT 'relation-reader-writes', x.oid::regclass::text, r || ' holds USAGE'
+  FROM rels x JOIN pg_class c ON c.oid = x.oid AND c.relkind = 'S' JOIN decl d ON d.schema = x.schema CROSS JOIN unnest(d.readers) r
+  WHERE r <> ALL (d.writers) AND has_sequence_privilege(r, x.oid, 'USAGE')
+  UNION ALL
+  SELECT 'relation-grant-option', x.oid::regclass::text, r || ' may grant USAGE'
+  FROM rels x JOIN pg_class c ON c.oid = x.oid AND c.relkind = 'S' JOIN decl d ON d.schema = x.schema CROSS JOIN unnest(d.readers || d.writers) r
+  WHERE has_sequence_privilege(r, x.oid, 'USAGE WITH GRANT OPTION')
   UNION ALL
   SELECT 'relation-grant-option', x.oid::regclass::text, r || ' may grant ' || pr.p
   FROM rels x JOIN decl d ON d.schema = x.schema CROSS JOIN unnest(d.readers || d.writers) r CROSS JOIN priv pr
@@ -283,6 +291,15 @@ v AS (
     AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
     AND vw.relnamespace NOT IN (SELECT nspoid FROM nsp n WHERE n.schema = d.schema)
     AND p.oid::regprocedure::text <> ALL (d.released) AND vw.oid::regclass::text <> ALL (d.released)
+  UNION ALL  -- an aggregate runs its component functions without the caller's EXECUTE on them
+  SELECT DISTINCT 'unreleased-function', p.oid::regprocedure::text, 'SECURITY DEFINER as ' || pg_get_userbyid(p.proowner)
+         || ', a component of aggregate ' || ag.aggfnoid::regprocedure::text
+  FROM decl d JOIN pg_proc p ON pg_get_userbyid(p.proowner) = ANY (d.readers || d.writers || ARRAY[d.owner, 'postgres'])
+  JOIN pg_aggregate ag ON p.oid IN (ag.aggtransfn, ag.aggfinalfn, ag.aggcombinefn, ag.aggserialfn, ag.aggdeserialfn,
+                                    ag.aggmtransfn, ag.aggminvtransfn, ag.aggmfinalfn)
+  WHERE p.prosecdef
+    AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
+    AND p.oid::regprocedure::text <> ALL (d.released) AND ag.aggfnoid::regprocedure::text <> ALL (d.released)
   UNION ALL
   SELECT 'released-missing', d.schema, 'released ' || rl || ' does not exist'
   FROM decl d CROSS JOIN unnest(d.released) rl
@@ -300,6 +317,7 @@ v AS (
     AND cn.nspname NOT LIKE '\_timescaledb%' AND cn.nspname NOT LIKE 'timescaledb\_%'
     AND c.oid NOT IN (SELECT oid FROM rels) AND cn.oid NOT IN (SELECT nspoid FROM nsp)
     AND (has_table_privilege(p.m, c.oid, 'INSERT') OR has_table_privilege(p.m, c.oid, 'UPDATE')
+         OR has_table_privilege(p.m, c.oid, 'DELETE') OR has_table_privilege(p.m, c.oid, 'TRUNCATE')
          OR has_any_column_privilege(p.m, c.oid, 'INSERT') OR has_any_column_privilege(p.m, c.oid, 'UPDATE'))
   UNION ALL
   SELECT 'release-path', p.schema, p.who || ' can create in schema ' || n.nspname
@@ -337,4 +355,5 @@ v AS (
 )
 SELECT kind, object, detail FROM v ORDER BY kind, object, detail;
 -- The runner requires this last line: without it the audit did not run to the end.
-SELECT 'restricted-grants-complete', '', '';
+-- It names the database audited, so the runner can refuse a clean result from another one.
+SELECT 'restricted-grants-complete', current_database(), '';

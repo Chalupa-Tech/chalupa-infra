@@ -918,7 +918,7 @@ grep -q "re-stamped 0 full-fetch rows" <<<"$out" || fail "019 re-run changed row
 
 
 echo "== restricted schemas (020, 021): no login reads everything, and the grants check holds"
-export PGDATABASE="$db"   # checks/restricted-grants.sh connects through the environment
+export PGDATABASE="$db" EXPECT_DB="$db"   # checks/restricted-grants.sh connects through the environment
 # 020: with pg_read_all_data and pg_write_all_data gone, grafana and marketstore keep exactly what they
 # hold now on every relation in public, less the four private ones (data-boundaries phase 2).
 private020="'kalshi_trade_log', 'kalshi_trade_results', 'operator_pick_entries', 'operator_pick_lines'"
@@ -1092,6 +1092,13 @@ breach021 relation-access "sequence USAGE for an outsider" \
 breach021 unreleased-function "a SECURITY DEFINER function in a schema the outsider cannot use" \
   "CREATE FUNCTION rtest.rt_hidden() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM rtest.ledger'; ALTER FUNCTION rtest.rt_hidden() OWNER TO rtest_owner; GRANT EXECUTE ON FUNCTION rtest.rt_hidden() TO rt_outsider" \
   "DROP FUNCTION rtest.rt_hidden()"
+breach021 unreleased-function "a SECURITY DEFINER aggregate component" \
+  "CREATE FUNCTION public.rt_sfn(bigint, int) RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM rtest.ledger'; REVOKE ALL ON FUNCTION public.rt_sfn(bigint, int) FROM PUBLIC; CREATE AGGREGATE public.rt_agg(int) (SFUNC = public.rt_sfn, STYPE = bigint, INITCOND = '0')" \
+  "DROP AGGREGATE public.rt_agg(int); DROP FUNCTION public.rt_sfn(bigint, int)"
+breach021 relation-reader-writes "sequence USAGE for a reader" \
+  "CREATE SEQUENCE rtest.rt_seq2; ALTER SEQUENCE rtest.rt_seq2 OWNER TO rtest_owner; GRANT SELECT, USAGE ON SEQUENCE rtest.rt_seq2 TO rt_reader" "DROP SEQUENCE rtest.rt_seq2"
+breach021 release-path "a reader that can delete outside" \
+  "CREATE TABLE public.rt_out3 (x int); GRANT DELETE ON public.rt_out3 TO rt_reader" "DROP TABLE public.rt_out3"
 breach021 foreign-server "a foreign server" "CREATE FOREIGN DATA WRAPPER rt_fdw; CREATE SERVER rt_srv FOREIGN DATA WRAPPER rt_fdw" "DROP SERVER rt_srv; DROP FOREIGN DATA WRAPPER rt_fdw"
 breach021 can-become "a reader that can SET ROLE to the writer" "GRANT rt_writer TO rt_reader WITH INHERIT FALSE" "REVOKE rt_writer FROM rt_reader"
 breach021 default-privilege "a default privilege for an outsider" \
@@ -1126,6 +1133,9 @@ out="$(check021)" || fail "after dropping rtest3 the check still fails: $out"
 # A check that cannot run, or stops early, is never a pass.
 if out="$(PSQL=false "$chart/checks/restricted-grants.sh" "$work/decl021.yaml" 2>&1)"; then fail "the grants check passed without a database"; else rc=$?; fi
 [ "$rc" = 2 ] || fail "the grants check without a database exited $rc, not 2: $out"
+# A clean result from a database other than the one declared is not a pass.
+if out="$(EXPECT_DB=market_elsewhere "$chart/checks/restricted-grants.sh" "$work/decl021.yaml" 2>&1)"; then fail "the grants check passed in the wrong database"; else rc=$?; fi
+[ "$rc" = 2 ] || fail "the grants check in the wrong database exited $rc, not 2: $out"
 breach021 undeclared-set "a set created and not declared" \
   "SELECT migrations.create_restricted_schema('rtest2', 'rtest2_owner', ARRAY['rt_reader']::name[])" \
   "DROP SCHEMA rtest2"
