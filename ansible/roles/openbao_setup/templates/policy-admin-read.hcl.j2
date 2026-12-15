@@ -1,0 +1,79 @@
+# admin-read: see how OpenBao is configured, read no secret.
+# Held through the identity group `admins` (oidc_setup.yml), so an ordinary
+# OIDC or userpass login of a managed user with openbao_admin_read: true can
+# list policies, auth roles and identities without the root token.
+# Writes stay with this role's Ansible run (root token), so OpenBao changes
+# stay in code.
+#
+# Nothing here reads secret/ or any OIDC client (a client read returns its
+# secret), and no path grants create, update, delete or sudo.
+
+# Policies: names and their text.
+path "sys/policies/acl" {
+  capabilities = ["list"]
+}
+path "sys/policies/acl/*" {
+  capabilities = ["read"]
+}
+
+# Which auth methods and secret engines are mounted (no configuration values).
+path "sys/auth" {
+  capabilities = ["read"]
+}
+path "sys/mounts" {
+  capabilities = ["read"]
+}
+
+# Who logs in as what: roles and users carry policy names, not credentials.
+path "auth/kubernetes/role" {
+  capabilities = ["list"]
+}
+path "auth/kubernetes/role/*" {
+  capabilities = ["read"]
+}
+path "auth/oidc/role" {
+  capabilities = ["list"]
+}
+path "auth/oidc/role/*" {
+  capabilities = ["read"]
+}
+path "auth/userpass/users" {
+  capabilities = ["list"]
+}
+path "auth/userpass/users/*" {
+  capabilities = ["read"]
+}
+
+# Identities and groups, and the policies they carry.
+path "identity/entity/name" {
+  capabilities = ["list"]
+}
+path "identity/entity/name/*" {
+  capabilities = ["read"]
+}
+path "identity/entity/id" {
+  capabilities = ["list"]
+}
+path "identity/entity/id/*" {
+  capabilities = ["read"]
+}
+path "identity/group/name" {
+  capabilities = ["list"]
+}
+path "identity/group/name/*" {
+  capabilities = ["read"]
+}
+path "identity/group/id" {
+  capabilities = ["list"]
+}
+path "identity/group/id/*" {
+  capabilities = ["read"]
+}
+
+# The claims each OIDC scope puts in a token (Grafana's role comes from here).
+path "identity/oidc/scope" {
+  capabilities = ["list"]
+}
+path "identity/oidc/scope/*" {
+  capabilities = ["read"]
+}

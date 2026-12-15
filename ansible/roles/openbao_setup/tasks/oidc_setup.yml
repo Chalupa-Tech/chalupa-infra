@@ -109,6 +109,44 @@
       {{ openbao_setup_entity_reads.results | map(attribute='json.data.id') | list | join(',') }}
   no_log: true
 
+# ── admin-read: list policies, roles and identities without the root token ──
+# Granted through an identity group, so every login of the entity (OIDC or
+# userpass) carries it. Members are the managed users with
+# openbao_admin_read: true. The POST sets the whole member list: removing the
+# flag removes the member on the next run.
+- name: Write admin-read policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/admin-read"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: "{{ lookup('template', 'policy-admin-read.hcl.j2') }}"
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
+- name: Upsert identity group admins (admin-read)
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/identity/group/name/admins"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      type: internal
+      policies: ["admin-read"]
+      member_entity_ids: "{{ openbao_setup_admin_reads | map(attribute='json.data.id') | list }}"
+    status_code: [200, 204]
+    validate_certs: false
+  vars:
+    openbao_setup_admin_reads: >-
+      {{ openbao_setup_entity_reads.results
+         | selectattr('item.openbao_admin_read', 'defined')
+         | selectattr('item.openbao_admin_read') }}
+  no_log: true
+
 # ── Helper macro: create OIDC key, assignment, and client ─────────────────────
 # We loop over each service definition
 - name: Create OIDC keys
