@@ -390,8 +390,8 @@ func TestFetcherNotJSONBodyIsProblem(t *testing.T) {
 // A named get whose answer is another object, in name or namespace, or has
 // no identity, is no answer: no recipe reads it.
 func TestKubeNamedGetMismatch(t *testing.T) {
-	for _, body := range []string{`{"kind":"Pod","metadata":{"name":"other","namespace":"ns","uid":"u"}}`, `{"kind":"Pod","metadata":{"name":"mine","namespace":"other","uid":"u"}}`,
-		`{"kind":"Pod","metadata":{"namespace":"ns","uid":"u"}}`, `{"spec":{}}`} {
+	for _, body := range []string{`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"other","namespace":"ns","uid":"u"}}`, `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"mine","namespace":"other","uid":"u"}}`,
+		`{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"ns","uid":"u"}}`, `{"spec":{}}`} {
 		f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
 		m := f.Mark()
 		if d, p := f.KubeGet("one", Pods, "ns", "mine"); p == nil || d != nil {
@@ -401,14 +401,14 @@ func TestKubeNamedGetMismatch(t *testing.T) {
 			t.Errorf("%s: got %v", body, got)
 		}
 	}
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"kind":"Pod","metadata":{"name":"mine","namespace":"ns","uid":"u"}}`)}}
+	f := &Fetcher{R: &fakeRunner{body: []byte(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"mine","namespace":"ns","uid":"u"}}`)}}
 	if d, p := f.KubeGet("one", Pods, "ns", "mine"); p != nil || !d.OK() {
 		t.Fatalf("the object asked for refused: %v", p)
 	}
 }
 
 func TestCallAccess(t *testing.T) {
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"items":[{"kind":"Pod","metadata":{"namespace":"ns","name":"p","uid":"u"},"a":"1"}]}`)}}
+	f := &Fetcher{R: &fakeRunner{body: []byte(`{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"ns","name":"p","uid":"u"},"a":"1"}]}`)}}
 	d, _ := f.Kube("r", Pods, "ns")
 	for _, it := range d.Items("items") {
 		it.str("a")

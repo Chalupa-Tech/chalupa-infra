@@ -53,6 +53,7 @@ var rawAllowed = map[string]string{
 	"Ref.UID":          "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Res.Cluster":      "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Res.Kind":         "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Res.Group":        "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Res.Name":         "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"SQL.Container":    "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"SQL.Database":     "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",

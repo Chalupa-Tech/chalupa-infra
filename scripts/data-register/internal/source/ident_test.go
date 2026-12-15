@@ -9,11 +9,11 @@ import (
 )
 
 func job(ns, name, uid string, extra string) string {
-	return fmt.Sprintf(`{"kind":"Job","metadata":{"namespace":%q,"name":%q,"uid":%q%s}}`, ns, name, uid, extra)
+	return fmt.Sprintf(`{"apiVersion":"batch/v1","kind":"Job","metadata":{"namespace":%q,"name":%q,"uid":%q%s}}`, ns, name, uid, extra)
 }
 
 func list(items ...string) string {
-	return `{"kind":"List","items":[` + strings.Join(items, ",") + `]}`
+	return `{"apiVersion":"v1","kind":"List","metadata":{"resourceVersion":""},"items":[` + strings.Join(items, ",") + `]}`
 }
 
 // A read whose objects are not the ones asked for is no answer (P1):
@@ -28,10 +28,23 @@ func TestKubeIdentity(t *testing.T) {
 		{"whole", list(ok, job("ns1", "b", "u2", "")), ""},
 		{"another kind", list(strings.Replace(ok, `"Job"`, `"CronJob"`, 1)), Shape},
 		{"empty uid", list(job("ns1", "a", "", "")), Shape},
-		{"no uid", list(`{"kind":"Job","metadata":{"namespace":"ns1","name":"a"}}`), Shape},
+		{"no uid", list(`{"apiVersion":"batch/v1","kind":"Job","metadata":{"namespace":"ns1","name":"a"}}`), Shape},
 		{"another namespace", list(job("ns2", "a", "u1", "")), Shape},
 		{"one uid twice", list(ok, job("ns1", "b", "u1", "")), Ambiguous},
 		{"one name twice", list(ok, job("ns1", "a", "u2", "")), Ambiguous},
+		// Codex review 345 #6: a list is one whole list of the kind and
+		// API group asked for
+		{"a JobList", `{"apiVersion":"batch/v1","kind":"JobList","metadata":{},"items":[` + ok + `]}`, ""},
+		{"another group's kind", list(strings.Replace(ok, `"batch/v1"`, `"example.com/v1"`, 1)), Shape},
+		{"the core group's kind", list(strings.Replace(ok, `"batch/v1"`, `"v1"`, 1)), Shape},
+		{"no apiVersion", list(strings.Replace(ok, `"apiVersion":"batch/v1",`, ``, 1)), Shape},
+		{"no envelope", `{"items":[` + ok + `]}`, Partial},
+		{"another list kind", `{"apiVersion":"batch/v1","kind":"CronJobList","metadata":{},"items":[` + ok + `]}`, Partial},
+		{"a List of another version", `{"apiVersion":"v2","kind":"List","metadata":{},"items":[` + ok + `]}`, Partial},
+		{"a JobList of another group", `{"apiVersion":"apps/v1","kind":"JobList","metadata":{},"items":[` + ok + `]}`, Partial},
+		{"a continue token", `{"apiVersion":"v1","kind":"List","metadata":{"continue":"abc"},"items":[` + ok + `]}`, Partial},
+		{"a remaining count", `{"apiVersion":"v1","kind":"List","metadata":{"remainingItemCount":3},"items":[` + ok + `]}`, Partial},
+		{"an empty continue token", `{"apiVersion":"v1","kind":"List","metadata":{"continue":""},"items":[` + ok + `]}`, ""},
 	}
 	for _, c := range cases {
 		f := &Fetcher{R: &fakeRunner{body: []byte(c.body)}}
@@ -142,9 +155,9 @@ func TestEnum(t *testing.T) {
 // Ownership needs the controller reference's kind, name and uid to be the
 // owner's own, in one namespace (P2): e4#15, e4#50, e4#73.
 func TestControlledBy(t *testing.T) {
-	owner := mustDecode(t, `{"kind":"CronJob","metadata":{"namespace":"ns1","name":"backup","uid":"cj1"}}`)
+	owner := mustDecode(t, `{"apiVersion":"batch/v1","kind":"CronJob","metadata":{"namespace":"ns1","name":"backup","uid":"cj1"}}`)
 	child := func(ns, refs string) *Doc {
-		return mustDecode(t, `{"kind":"Job","metadata":{"namespace":"`+ns+`","name":"j","uid":"j1","ownerReferences":[`+refs+`]}}`)
+		return mustDecode(t, `{"apiVersion":"batch/v1","kind":"Job","metadata":{"namespace":"`+ns+`","name":"j","uid":"j1","ownerReferences":[`+refs+`]}}`)
 	}
 	ref := func(kind, name, uid string, ctl bool) string {
 		return fmt.Sprintf(`{"kind":%q,"name":%q,"uid":%q,"controller":%v}`, kind, name, uid, ctl)
@@ -177,7 +190,7 @@ func TestControlledBy(t *testing.T) {
 // A claim's volume is the one its volumeName names and whose claimRef
 // points back at it (P2): e4#3, e4#8.
 func TestBoundPV(t *testing.T) {
-	pvc := mustDecode(t, `{"kind":"PersistentVolumeClaim","metadata":{"namespace":"ns1","name":"data","uid":"c2"},"spec":{"volumeName":"pv-new"}}`)
+	pvc := mustDecode(t, `{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"namespace":"ns1","name":"data","uid":"c2"},"spec":{"volumeName":"pv-new"}}`)
 	pvs := func(ref string) *Index {
 		d := mustDecode(t, `[{"metadata":{"name":"pv-new"},"spec":{"claimRef":`+ref+`}},{"metadata":{"name":"pv-old"},"spec":{"claimRef":{"namespace":"ns1","name":"data","uid":"c1"}}}]`)
 		return IndexBy(d.Elems(), true, ByName)
@@ -191,7 +204,7 @@ func TestBoundPV(t *testing.T) {
 	if _, l := BoundPV(pvc, pvs(`{"namespace":"ns1","name":"data","uid":"c1"}`)); l != value.Ambiguous {
 		t.Errorf("predecessor's volume: %v", l)
 	}
-	unbound := mustDecode(t, `{"kind":"PersistentVolumeClaim","metadata":{"namespace":"ns1","name":"data","uid":"c2"},"spec":{}}`)
+	unbound := mustDecode(t, `{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"namespace":"ns1","name":"data","uid":"c2"},"spec":{}}`)
 	if _, l := BoundPV(unbound, pvs(`{}`)); l != value.Absent {
 		t.Errorf("unbound: %v", l)
 	}

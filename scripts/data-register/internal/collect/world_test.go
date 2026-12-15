@@ -195,6 +195,13 @@ func complete(r string, args []string, body []byte) []byte {
 	if !ok {
 		return body
 	}
+	apiVersions := map[string]string{"replicasets": "apps/v1", "longhorn-volumes": "longhorn.io/v1beta2", "longhorn-engines": "longhorn.io/v1beta2",
+		"longhorn-nodes": "longhorn.io/v1beta2", "backups": "postgresql.cnpg.io/v1", "scheduled-backups": "postgresql.cnpg.io/v1",
+		"cnpg-cluster": "postgresql.cnpg.io/v1", "cronjob": "batch/v1", "jobs": "batch/v1", "etcd": "k3s.cattle.io/v1"}
+	apiVersion := apiVersions[r]
+	if apiVersion == "" {
+		apiVersion = "v1"
+	}
 	cluster := r == "pvs" || r == "nodes" || r == "etcd"
 	ns := ""
 	for i, a := range args {
@@ -209,6 +216,9 @@ func complete(r string, args []string, body []byte) []byte {
 	fill := func(i int, o obj) {
 		if _, ok := o["kind"]; !ok {
 			o["kind"] = kind
+		}
+		if _, ok := o["apiVersion"]; !ok {
+			o["apiVersion"] = apiVersion
 		}
 		md, _ := o["metadata"].(obj)
 		if md == nil {
@@ -239,6 +249,13 @@ func complete(r string, args []string, body []byte) []byte {
 		}
 	}
 	if items, ok := v["items"].([]any); ok {
+		// kubectl's envelope: one whole list
+		if _, ok := v["kind"]; !ok {
+			v["kind"], v["apiVersion"] = "List", "v1"
+		}
+		if _, ok := v["metadata"]; !ok {
+			v["metadata"] = obj{"resourceVersion": ""}
+		}
 		for i, x := range items {
 			if o, ok := x.(obj); ok {
 				fill(i, o)

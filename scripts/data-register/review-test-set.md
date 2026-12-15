@@ -37,7 +37,7 @@ Totals: caught 49, fixed 4, open 44, partly 27, primitive 12.
 | e4#4 | P1 | Phase 1 redaction placeholders can block snapshot upgrades | primitive | `TestKubeIdentity`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
 | e4#6 | P1 | The primary selector accepts a pod that fails its own identity checks | primitive | `TestKubeIdentity`, `TestKubeSelectChecksLabels`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
 | e4#9 | P1 | The database restart check accepts an unverified primary | primitive | `TestKubeIdentity`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
-| e4#28 | P1 | Named Kubernetes reads accept the wrong resource type | primitive | `TestKubeIdentity`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
+| e4#28 | P1 | Named Kubernetes reads accept the wrong resource type | primitive | `TestKubeIdentity`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named; session 466: each object's kind is checked with its API group (a Longhorn Node is not a Node), and a list must be one whole list (its envelope, no continue token or remaining count, 345 #6) |
 | e4#29 | P1 | Kubernetes list reads accept conflicting object identities | caught | `TestKubeIdentity` |
 | e4#30 | P1 | The NATS read lost its nonempty server identity check | caught | `TestNATSIdentity` |
 | e4#34 | P1 | NATS authority is assigned without verifying the account or server | caught | `TestNATSIdentity` |

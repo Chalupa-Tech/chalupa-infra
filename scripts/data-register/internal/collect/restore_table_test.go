@@ -245,6 +245,15 @@ var restoredDefects = []cited{
 		edits: one("internal/source/decoders.go", `if !ok || (w != "" && got != w) {`, `if _, _ = got, w; !ok {`)}},
 	{[]string{"1m:aggregate-exact"}, "an aggregate's extra labels accepted", restoration{pkg: pSource, run: "^TestScalarNamesItsSeries$",
 		edits: one("internal/source/decoders.go", `if len(v.samples[0].labels) != len(by) || !v.carries(0, by) {`, `if !v.carries(0, by) {`)}},
+	// ---- phase 1m item 4 (session 466): a Kubernetes list is one whole list
+	{[]string{"345#6", "1m:list-envelope"}, "a list read without its envelope", restoration{pkg: pSource, run: "^TestKubeIdentity$",
+		edits: one("internal/source/ident.go", "if why := listFault(r, d); why != \"\" {", "if why := listFault(r, d); false && why != \"\" {")}},
+	{[]string{"345#6", "1m:list-continue"}, "a list with a continue token read as whole", restoration{pkg: pSource, run: "^TestKubeIdentity$",
+		edits: one("internal/source/ident.go", `if c, ok := d.optStr("metadata.continue"); !ok || c != "" {`, `if c, ok := d.optStr("metadata.continue"); false && (!ok || c != "") {`)}},
+	{[]string{"345#6", "1m:list-remaining"}, "a list with a remaining count read as whole", restoration{pkg: pSource, run: "^TestKubeIdentity$",
+		edits: one("internal/source/ident.go", `if d.has("metadata.remainingItemCount") {`, `if false {`)}},
+	{[]string{"e4#28", "345#6", "1m:kind-group"}, "a kind checked without its API group", restoration{pkg: pSource, run: "^TestKubeIdentity$",
+		edits: one("internal/source/ident.go", "case o.kind != r.Kind || o.group != r.Group:", "case o.kind != r.Kind:")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},

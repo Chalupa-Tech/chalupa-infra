@@ -14,10 +14,14 @@ import (
 // and each answers "not known" rather than guess (brief
 // 2026-12-read-layer-primitives, P1 to P4).
 
-// Res is a Kubernetes resource the collector reads and the kind its objects
-// carry: a response whose objects are of another kind is no answer.
+// Res is a Kubernetes resource the collector reads and the kind and API
+// group its objects carry: a response whose objects are of another kind,
+// or of the same kind in another group (a Longhorn Node is not a Node), is
+// no answer.
 type Res struct {
 	Name, Kind string
+	// Group is the API group, "" for the core group.
+	Group string
 	// Cluster is true for a cluster-scoped resource.
 	Cluster bool
 }
@@ -27,24 +31,65 @@ var (
 	PVCs              = Res{Name: "persistentvolumeclaims", Kind: "PersistentVolumeClaim"}
 	PVs               = Res{Name: "persistentvolumes", Kind: "PersistentVolume", Cluster: true}
 	Nodes             = Res{Name: "nodes", Kind: "Node", Cluster: true}
-	Jobs              = Res{Name: "jobs.batch", Kind: "Job"}
-	CronJobs          = Res{Name: "cronjobs.batch", Kind: "CronJob"}
-	ReplicaSets       = Res{Name: "replicasets.apps", Kind: "ReplicaSet"}
-	LonghornVolumes   = Res{Name: "volumes.longhorn.io", Kind: "Volume"}
-	LonghornEngines   = Res{Name: "engines.longhorn.io", Kind: "Engine"}
-	LonghornNodes     = Res{Name: "nodes.longhorn.io", Kind: "Node"}
-	CNPGClusters      = Res{Name: "clusters.postgresql.cnpg.io", Kind: "Cluster"}
-	CNPGBackups       = Res{Name: "backups.postgresql.cnpg.io", Kind: "Backup"}
-	CNPGScheduled     = Res{Name: "scheduledbackups.postgresql.cnpg.io", Kind: "ScheduledBackup"}
-	EtcdSnapshotFiles = Res{Name: "etcdsnapshotfiles.k3s.cattle.io", Kind: "ETCDSnapshotFile", Cluster: true}
+	Jobs              = Res{Name: "jobs.batch", Kind: "Job", Group: "batch"}
+	CronJobs          = Res{Name: "cronjobs.batch", Kind: "CronJob", Group: "batch"}
+	ReplicaSets       = Res{Name: "replicasets.apps", Kind: "ReplicaSet", Group: "apps"}
+	LonghornVolumes   = Res{Name: "volumes.longhorn.io", Kind: "Volume", Group: "longhorn.io"}
+	LonghornEngines   = Res{Name: "engines.longhorn.io", Kind: "Engine", Group: "longhorn.io"}
+	LonghornNodes     = Res{Name: "nodes.longhorn.io", Kind: "Node", Group: "longhorn.io"}
+	CNPGClusters      = Res{Name: "clusters.postgresql.cnpg.io", Kind: "Cluster", Group: "postgresql.cnpg.io"}
+	CNPGBackups       = Res{Name: "backups.postgresql.cnpg.io", Kind: "Backup", Group: "postgresql.cnpg.io"}
+	CNPGScheduled     = Res{Name: "scheduledbackups.postgresql.cnpg.io", Kind: "ScheduledBackup", Group: "postgresql.cnpg.io"}
+	EtcdSnapshotFiles = Res{Name: "etcdsnapshotfiles.k3s.cattle.io", Kind: "ETCDSnapshotFile", Group: "k3s.cattle.io", Cluster: true}
 )
 
+// apiGroup is the group of an apiVersion: "v1" is the core group "",
+// "apps/v1" is "apps". ok is false for an apiVersion that is neither.
+func apiGroup(apiVersion string) (string, bool) {
+	g, v, found := strings.Cut(apiVersion, "/")
+	if !found {
+		return "", g != ""
+	}
+	return g, g != "" && v != "" && !strings.Contains(v, "/")
+}
+
+// listFault says why a list response is not one whole list of r, or "":
+// its envelope is a List (kubectl's) or an r.Kind+"List" of r's group, and
+// it says nothing is left to read: a continue token or a remaining count
+// means the items are one page of more (Codex review 345 #6).
+func listFault(r Res, d *Doc) string {
+	kind, ok1 := d.str("kind")
+	av, ok2 := d.str("apiVersion")
+	g, ok3 := apiGroup(av)
+	switch {
+	case !ok1 || !ok2 || !ok3:
+		return "a list without its kind or apiVersion"
+	case kind == "List" && av == "v1":
+	case kind == r.Kind+"List" && g == r.Group:
+	default:
+		return "a list of another kind"
+	}
+	if c, ok := d.optStr("metadata.continue"); !ok || c != "" {
+		return "a list with more to read (a continue token)"
+	}
+	if d.has("metadata.remainingItemCount") {
+		return "a list with more to read (a remaining count)"
+	}
+	return ""
+}
+
 // object is one object's identity as the API server reports it.
-type object struct{ kind, ns, name, uid string }
+type object struct{ kind, group, ns, name, uid string }
 
 func readObject(d *Doc) (object, bool) {
 	var o object
 	var ok1, ok2, ok3 bool
+	av, okv := d.str("apiVersion")
+	g, okg := apiGroup(av)
+	if !okv || !okg {
+		return o, false
+	}
+	o.group = g
 	o.kind, ok1 = d.str("kind")
 	o.name, ok2 = d.str("metadata.name")
 	o.uid, ok3 = d.str("metadata.uid")
@@ -63,8 +108,8 @@ func identityFault(r Res, ns string, sel map[string]string, objs []*Doc) string 
 		o, ok := readObject(d)
 		switch {
 		case !ok:
-			return "an object without kind, name or uid"
-		case o.kind != r.Kind:
+			return "an object without apiVersion, kind, name or uid"
+		case o.kind != r.Kind || o.group != r.Group:
 			return "an object of another kind"
 		case r.Cluster && o.ns != "":
 			return "a namespaced object from a cluster-scoped read"
@@ -106,6 +151,10 @@ func (f *Fetcher) kube(read string, r Res, ns, name string, sel map[string]strin
 			return nil, f.failed(&Problem{Read: read, Kind: Shape})
 		}
 	} else {
+		if why := listFault(r, d); why != "" {
+			f.logf("%s: %s", read, why)
+			return nil, f.failed(&Problem{Read: read, Kind: Partial})
+		}
 		objs = d.Items("items")
 	}
 	if why := identityFault(r, ns, sel, objs); why != "" {
