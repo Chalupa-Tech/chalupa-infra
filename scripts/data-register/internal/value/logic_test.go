@@ -1,6 +1,9 @@
 package value
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 var (
 	yes     = Bool(true)
@@ -150,5 +153,29 @@ func TestCanonicalWords(t *testing.T) {
 				t.Errorf("%s %q: got %q (%v), want %q", set, in, got, v, want)
 			}
 		}
+	}
+}
+
+// Codex review 345 #12: a verdict keeps the provenance of the weakest
+// input it rests on, not only of the one it chose. A smallest value beside
+// a provisional one, a latest time beside a provisional one, and one rule
+// proven beside a provisional false rule are provisional.
+func TestVerdictsKeepTheWeakestInput(t *testing.T) {
+	if m := Min(Count, Of(Count, 1), Prov(Count, 5)); m.F() != 1 || m.State != Provisional {
+		t.Errorf("min beside a provisional value: %+v", m)
+	}
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	p := At(t0)
+	p.State, p.Why = Provisional, Follower
+	if l := Latest(At(t0.Add(time.Hour)), p); l.State != Provisional {
+		t.Errorf("latest beside a provisional time: %+v", l)
+	}
+	provNo := Bool(false)
+	provNo.State, provNo.Why = Provisional, Follower
+	if d := Decide("cron.run", "unfinished", Rule{"succeeded", Bool(true)}, Rule{"failed", provNo}); d.Text != "succeeded" || d.State != Provisional {
+		t.Errorf("one rule proven beside a provisional false one: %+v", d)
+	}
+	if d := Decide("cron.run", "unfinished", Rule{"succeeded", Bool(true)}, Rule{"failed", Bool(false)}); d.State != Measured {
+		t.Errorf("measured rules: %+v", d)
 	}
 }

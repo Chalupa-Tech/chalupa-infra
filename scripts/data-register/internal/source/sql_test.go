@@ -52,6 +52,12 @@ func TestQueryBracket(t *testing.T) {
 	if _, p := query(t, f, g); p == nil || p.Kind != Moved {
 		t.Errorf("a partition attached during the scan: %v", p)
 	}
+	// a detach (CONCURRENTLY takes no lock the scan's waits on) likewise
+	detached := strings.Replace(tokA, `, "1002"]`, `]`, 1)
+	f = &Fetcher{R: &fakeRunner{body: sqlAnswer(tokA, `[]`, detached)}}
+	if _, p := query(t, f, g); p == nil || p.Kind != Moved {
+		t.Errorf("a partition detached during the scan: %v", p)
+	}
 	f = &Fetcher{R: &fakeRunner{body: sqlAnswer(tokA, `[]`, tokA)}}
 	if _, p := query(t, f, &Guard{Target: "public.t", OID: "999"}); p == nil || p.Kind != Moved {
 		t.Errorf("a table replaced since the catalog read: %v", p)

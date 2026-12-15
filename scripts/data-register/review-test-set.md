@@ -19,15 +19,16 @@ Session 369 moved it to the package boundary: `source` exports no raw accessor, 
 The remaining rules resolve calls through type information and are held by `testdata/lintbad`, code written to each bypass of Codex review 345 #14 (`TestStaticCheckFlagsBadCode`).
 It reports two allowlisted exact matches (an API kind and a CSI driver name).
 
-The generator (`internal/collect/generator_test.go`) runs 332 well-formed wrong answers against the fake cluster.
+The generator (`internal/collect/generator_test.go`) runs 368 well-formed wrong answers against the fake cluster.
 Each has a committed expectation (`testdata/generator.json`): the run stops, or exactly the named values change, to not read or to a conflict, and nothing else changes.
 `TestBrokenCollectors` requires it to fail on two deliberately broken collectors.
+The generator compares each faulted run with the healthy one, so a formula wrong in both passes it; `TestHealthyValuesByHand` states the healthy run's numbers as formulas over the fake world's inputs (session 466, Codex review 369 #3).
 
 Every row marked caught or partly names a defect restored in `internal/collect/restore_table_test.go`.
 `DATA_REGISTER_RESTORE=1 go test -run TestRestoredDefects ./internal/collect` restores each through `go test -overlay` and requires the cited test to fail; in session 369 all 51 did.
 Rows whose credit did not hold were corrected or given a test: e2#49 (the size cap), e4#63 (the generator, not the primitive's test), e4#73, e4#19 and e4#38.
 
-Totals: caught 49, fixed 4, open 44, partly 27, primitive 12.
+Totals: caught 57, fixed 4, open 44, partly 19, primitive 12.
 
 | Finding | Pattern | Title | State | Caught by, or why not |
 |---|---|---|---|---|
@@ -70,12 +71,12 @@ Totals: caught 49, fixed 4, open 44, partly 27, primitive 12.
 | e4#14 | P5 | Contradictory Job status still records a successful backup run | caught | `TestDecide` |
 | e4#38 | P5 | Longhorn counts partial or stale engine modes as current health | partly | `TestLonghornHealthNeedsActiveEngineAndKnownModes`: two active engines, and an unknown mode, each make health not read; stale modes are not detected |
 | e4#49 | P5 | Conflicting Job conditions can report success | caught | `TestDecide` |
-| e2#24 | P6 | Follower state becomes measured cap and configuration facts | partly | `TestFlagsKeepTheirInputsState`, `TestProvisionalDoc`; Codex review 345 #12: Decide, Min and Latest keep only the chosen input's provenance |
+| e2#24 | P6 | Follower state becomes measured cap and configuration facts | caught | `TestFlagsKeepTheirInputsState`, `TestProvisionalDoc`, `TestVerdictsKeepTheWeakestInput`: Decide, Min and Latest keep the least trustworthy state of every input compared (Codex review 345 #12, session 466) |
 | e2#60 | P6 | The NATS rate query can use a follower or a different account | caught | `TestStoreAndRateNameTheirSeries` (session 466): the rate is the leader's own series (the server whose `/jsz` copy leads, `server_name`) in the account read, checked by `ScalarOf`; no agreed leader, no rate; restored by dropping the server or the account from the series asked for |
 | e4#24 | P6 | The database size query can switch instances between samples | caught | `TestMetricAttribution` (session 369): one evaluation time for every query, verified on each sample; the database size is the primary pod's own series, not a maximum |
 | e4#36 | P6 | Follower activity is published as a measured timestamp and pause state | caught | `TestProvisionalDoc` |
 | e4#43 | P6 | Database size can come from a different PostgreSQL cluster | caught | `TestMetricAttribution` (session 369): one evaluation time for every query, verified on each sample; the database size is the primary pod's own series, not a maximum |
-| e2#25 | P7 | An incomplete JetStream replica roster can look fully current | partly | `TestCountOf`; Codex review 345 #5: an index with an unkeyable row still answers Found; rosters are not reconciled to the owner's expected members |
+| e2#25 | P7 | An incomplete JetStream replica roster can look fully current | caught | `TestCountOf`, `TestIndex`, `TestReplicaRosterIsTheClusters`: an index not whole answers no key, and the followers listed must be the servers read other than the leader (Codex review 345 #5, session 466) |
 | e2#28 | P7 | A partial multi-PVC read produces a measured subtotal | fixed | a claim not found adds a not-read part to the total (`pvc`); no finding-specific test |
 | e2#29 | P7 | Missing TimescaleDB job statistics turn into zero failures | fixed | a job without statistics has not-applicable failures (`has_stats`); no finding-specific test |
 | e2#30 | P7 | Incomplete SQL range results produce measured row rates | primitive | `Doc.One` on the time-range result (no finding-specific test) |
@@ -86,23 +87,23 @@ Totals: caught 49, fixed 4, open 44, partly 27, primitive 12.
 | e2#52 | P7 | A missing PVC disappears from the aggregate | fixed | as e2#28 |
 | e2#55 | P7 | VictoriaMetrics series counts survive a missing success status | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored, the VictoriaMetrics status gate off fails it (`vm-tsdb` unknown words) |
 | e2#58 | P7 | An unread oldest timestamp still yields a known row rate | partly | `TestUnreadOldestGivesNoRate`; Codex review 345 #8: missing keys, zero-time sentinels, location identity and backup incarnation are not checked |
-| e2#59 | P7 | A short JetStream replica list masks degraded replication | partly | `TestShortReplicaListIsNotATotal`; Codex review 345 #5: an index with an unkeyable row still answers Found; rosters are not reconciled to the owner's expected members |
-| e4#18 | P7 | A truncated replica list can report every NATS replica current | partly | `TestCountOf`; Codex review 345 #5: an index with an unkeyable row still answers Found; rosters are not reconciled to the owner's expected members |
+| e2#59 | P7 | A short JetStream replica list masks degraded replication | caught | `TestShortReplicaListIsNotATotal`, `TestIndex`, `TestReplicaRosterIsTheClusters`: an index not whole answers no key, and the followers listed must be the servers read other than the leader (Codex review 345 #5, session 466) |
+| e4#18 | P7 | A truncated replica list can report every NATS replica current | caught | `TestCountOf`, `TestIndex`, `TestReplicaRosterIsTheClusters`: an index not whole answers no key, and the followers listed must be the servers read other than the leader (Codex review 345 #5, session 466) |
 | e4#33 | P7 | A ready etcd snapshot with a missing timestamp sentinel becomes 'never' | open | the zero-time sentinel is not yet malformed |
-| e4#37 | P7 | Partial NATS peer data produces measured replica totals | partly | `TestShortReplicaListIsNotATotal`; Codex review 345 #5: an index with an unkeyable row still answers Found; rosters are not reconciled to the owner's expected members |
+| e4#37 | P7 | Partial NATS peer data produces measured replica totals | caught | `TestShortReplicaListIsNotATotal`, `TestIndex`, `TestReplicaRosterIsTheClusters`: an index not whole answers no key, and the followers listed must be the servers read other than the leader (Codex review 345 #5, session 466) |
 | e4#40 | P7 | Malformed optional paths become definite absence | caught | `TestOptionalWrongShapeIsNotAbsent` |
 | e4#44 | P7 | Partitioned tables look empty and trigger the small-table scan | open | a partitioned parent can still trigger the small-table count |
 | e4#48 | P7 | An unreconciled CNPG Cluster still yields a known latest backup | partly | an unreconciled Cluster is a read problem (`status` required; restored, `TestClusterWithoutStatus` fails; session 369: `TestFaultInjection` no longer did, because a field the code stops reading is classed optional and skipped); the last success can still come from Backup objects |
 | e4#74 | P7 | An empty exact count can pass collection without a problem | primitive | `Doc.One`: a result that is not exactly one row is a shape problem (no finding-specific test) |
-| e4#10 | P8 | A partition can join the scan after the SQL guard passes | partly | `TestQueryBracket`; Codex review 345 #2: the bracket accepts guard false, checks the oid after the scan, and does not see a detach |
-| e4#13 | P8 | The SQL descendant check can race an attach operation | partly | `TestQueryBracket`; Codex review 345 #2: the bracket accepts guard false, checks the oid after the scan, and does not see a detach |
-| e4#42 | P8 | SQL measurements can mix generations of a recreated relation | partly | `TestQueryBracket`; Codex review 345 #2: the bracket accepts guard false, checks the oid after the scan, and does not see a detach |
+| e4#10 | P8 | A partition can join the scan after the SQL guard passes | caught | `TestQueryBracket` (attach, detach, replaced table, restart), `TestQueryGuardHolds`: a guard not true is refused and the catalog's oid is checked inside the guard, before the scan (Codex review 345 #2, session 466) |
+| e4#13 | P8 | The SQL descendant check can race an attach operation | caught | `TestQueryBracket` (attach, detach, replaced table, restart), `TestQueryGuardHolds`: a guard not true is refused and the catalog's oid is checked inside the guard, before the scan (Codex review 345 #2, session 466) |
+| e4#42 | P8 | SQL measurements can mix generations of a recreated relation | caught | `TestQueryBracket` (attach, detach, replaced table, restart), `TestQueryGuardHolds`: a guard not true is refused and the catalog's oid is checked inside the guard, before the scan (Codex review 345 #2, session 466) |
 | e4#47 | P8 | The restart check misses an in-place PostgreSQL restart | caught | `TestQueryBracket` |
 | e2#31 | P9 | The SQL timeout leaves collection itself unbounded | caught | `TestKubectlIsBounded` |
 | e2#48 | P9 | SQL row-rate evidence does not establish the claimed seven-day window | partly | the window is bounded on both sides; the evidence the fact cites is unchanged |
 | e2#49 | P9 | A stuck or oversized kubectl read can block the whole collection | caught | `TestKubectlIsBounded`: an endless body with a far deadline is stopped by the output cap (until session 369 the deadline stopped it, so the cap was untested) |
 | e2#57 | P9 | The seven-day SQL count includes future rows | caught | `TestStaticCheck` rule query-one-bound, now on the rendered query: constant text and `source.Ident` pieces only, both bounds on the same column in either interval spelling; `TestStaticCheckFlagsBadCode` holds each bypass |
-| e2#70 | P9 | The SQL read layer does not enforce the advertised seven-day window or scan budget | partly | `TestKubectlIsBounded`: every call has a deadline and an output cap; Codex review 345 #13: stderr is not capped and no server-side scan budget exists |
+| e2#70 | P9 | The SQL read layer does not enforce the advertised seven-day window or scan budget | partly | `TestKubectlIsBounded`: every call has a deadline and an output cap; `TestKubectlStderrIsCapped`: stderr is kept to 64 KiB; `TestQueryGuardHolds`: every statement runs under `statement_timeout`. Open: the seven-day window is not enforced by the server (Codex review 345 #13) |
 | e2#65 | P10 | Integer decoding loses precision before checking it | partly | `TestIntExact`; Codex review 345 #10: Num and OptNum convert through float64 before checking |
 | e2#78 | P10 | Alert coverage ignores subsequent YAML documents | caught | `TestStreamsReadWhatIsDeployed` (session 369; session 466): every YAML document of every file Helm renders is read, and a rule kind must be a VMRule of `operator.victoriametrics.com/v1beta1` |
 | e2#79 | P10 | Coverage manually reparses regular-expression matchers | caught | `TestStreamsReadWhatIsDeployed` (session 369): a matcher's names come from the regex parse tree, so `(?:A\|B)` and factored alternations are listed; repeats and case folding are not |

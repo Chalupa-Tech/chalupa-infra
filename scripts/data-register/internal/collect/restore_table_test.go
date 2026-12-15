@@ -294,6 +294,13 @@ var restoredDefects = []cited{
 		edits: one("internal/source/sql.go", `"c.oid = " + lit + "::regclass and c.oid = " + Literal(oid) + "::oid and c.relkind`, `"c.oid = " + lit + "::regclass and c.relkind`)}},
 	{[]string{"345#13", "1m:stderr-cap"}, "stderr kept whole", restoration{pkg: pSource, run: "^TestKubectlStderrIsCapped$",
 		edits: one("internal/source/source.go", "stderr := &head{max: 64 << 10}", "stderr := &head{max: 1 << 30}")}},
+	// ---- phase 1m item 6 (session 466): verdicts keep the weakest input's provenance
+	{[]string{"345#12", "e2#24", "1m:min-prov"}, "the smallest value keeps only its own provenance", restoration{pkg: pValue, run: "^TestVerdictsKeepTheWeakestInput$",
+		edits: one("internal/value/value.go", "\treturn keep(*best, weakest)\n", "\treturn *best\n")}},
+	{[]string{"345#12", "e2#24", "1m:latest-prov"}, "the latest time keeps only its own provenance", restoration{pkg: pValue, run: "^TestVerdictsKeepTheWeakestInput$",
+		edits: one("internal/value/value.go", "\treturn keep(best, weakest)\n", "\treturn best\n")}},
+	{[]string{"345#12", "e2#24", "1m:decide-prov"}, "a proven outcome keeps only its rule's provenance", restoration{pkg: pValue, run: "^TestVerdictsKeepTheWeakestInput$",
+		edits: one("internal/value/logic.go", "\t\tword = proven[0].Word\n\t}\n", "\t\treturn keep(W(set, proven[0].Word), proven[0].When)\n\t}\n")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},
