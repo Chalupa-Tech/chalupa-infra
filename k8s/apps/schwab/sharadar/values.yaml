@@ -26,7 +26,11 @@ storage:
   size: 20Gi
   storageClassName: longhorn-single
   mountPath: /sharadar
-  backupGroup: backup-14d
+  # No Longhorn backups until they are encrypted: Sharadar's yes (question 1,
+  # 2026-12-08) is for "your own encrypted backups", and MinIO on fw1 has no
+  # encryption set. The pulls are on two replicas; p1 and x1 also on the
+  # operator's machine. Platform phase-98a encrypts them; then set backup-14d.
+  backupGroup: ""
   # Empty: the claim is provisioned. A restore sets the restored PV's name, a rollback
   # the original's, by PR before the claim is deleted (docs/runbooks/longhorn-backups.md).
   volumeName: ""
