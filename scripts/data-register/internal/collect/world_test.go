@@ -373,10 +373,12 @@ var promAnswers = []struct {
 	match string
 	body  []byte
 }{
-	// the quote hop: 78,802 published over the day, 372 in the two minutes
-	// before its two ends (186 a minute, market hours at both)
-	{`[2m] offset 1d10m`, vector(sample("372", "type", "quote"))},
-	{`schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1d] offset 10m`, vector(sample("78802", "type", "quote"))},
+	// the quote hop, its day ending 10 minutes before now: 78,802 published
+	// over the day, 200 in the two minutes around its end and 172 around its
+	// start (each read at its own instant, so a wrong one finds no answer)
+	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600+60), vector(sample("200", "type", "quote"))},
+	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600-86400+60), vector(sample("172", "type", "quote"))},
+	{fmt.Sprintf(`type="quote"}[1d] @ %d)`, now.Unix()-600), vector(sample("78802", "type", "quote"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"} offset 30d`, vector(
 		sample("1000000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
 		sample("4000000000", "namespace", "observability", "persistentvolumeclaim", "vmsingle-vmstack"),

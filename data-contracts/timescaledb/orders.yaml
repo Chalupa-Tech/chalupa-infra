@@ -56,7 +56,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "empty because nothing arrives to store (data-estate phase 2, session 483): all 577 market.orders messages the stream held on 2026-12-15 (its two days) carried an empty order list (the feed asks for orders entered in the last 7 days, go-schwab-feed internal/schwab/client.go:648), consistent with no position changing quantity from 2026-11-19 to 2026-12-15; before the two days held, that no order or trade arrived is read from positions only", timeliness: none, uniqueness: "unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150)", validity: none }
+    value: { completeness: "empty, and nothing arrived to store in the two days held (data-estate phase 2, session 483): all 577 market.orders messages the stream held on 2026-12-15 (its two days) carried an empty order list (the feed asks for orders entered in the last 7 days, go-schwab-feed internal/schwab/client.go:648), consistent with no position changing quantity from 2026-11-19 to 2026-12-15; before the two days held it is unknown: unchanged positions rule out a net trade, not a canceled order or a round trip between snapshots", timeliness: none, uniqueness: "unique index (order_id, time), upsert updates status, filled_qty, filled_price and filled_time (internal/store/store.go:144-150)", validity: none }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

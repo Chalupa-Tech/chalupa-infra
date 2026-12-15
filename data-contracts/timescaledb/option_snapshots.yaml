@@ -59,7 +59,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "checked 2026-12-15 (data-estate phase 2, session 483): the 1,125 market.options messages of 2026-12-13 19:00 to 2026-12-15 18:00 UTC, 301,713 contracts, equal the rows per symbol per snapshot, every part present; the collector's hop.day compares the producer's counter (schwab_feed_nats_publishes_total) over the day to 10 minutes before the collection with what the table holds of that day, within what was published in the two minutes before each end, and counts rows written twice under one identity, claimed true (chains published against distinct symbol and snapshot_at: a chain counts if any of its contracts is there, so a missing part is not seen); go-schwab-feed counts contracts dropped by the moneyness filter and snapshots skipped (internal/metrics/metrics.go:128-147)", timeliness: none, uniqueness: "unique key (symbol, snapshot_at, expiry, strike, type); a redelivered message inserts nothing (internal/store/store.go:296)", validity: "consumer skips wrong-version and undecodable messages and bad contracts, counted by reason (internal/consumer/options.go:112-169)" }
+    value: { completeness: "checked 2026-12-15 (data-estate phase 2, session 483): the 1,125 market.options messages of 2026-12-13 19:00 to 2026-12-15 18:00 UTC, 301,713 contracts, equal the rows per symbol per snapshot, every part present; not a collector hop: schwab_feed_nats_publishes_total of type options counts a chain's parts (go-schwab-feed internal/feed/publisher.go sendOption) and the table keeps no part number, so a counter-to-table check needs a count of contracts published (data-estate phase 3); go-schwab-feed counts contracts dropped by the moneyness filter and snapshots skipped (internal/metrics/metrics.go:128-147)", timeliness: none, uniqueness: "unique key (symbol, snapshot_at, expiry, strike, type); a redelivered message inserts nothing (internal/store/store.go:296)", validity: "consumer skips wrong-version and undecodable messages and bad contracts, counted by reason (internal/consumer/options.go:112-169)" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
@@ -72,7 +72,3 @@ customProperties:
     value: public market data
   - property: measure
     value: { kind: hypertable, target: public.option_snapshots, timeColumn: snapshot_at }
-  - property: claims # checked against each collection (data-estate phase 2, session 483)
-    value:
-      - { measure: hop.day.snapshots.agrees, equals: true }
-      - { measure: hop.day.snapshots.doubled, equals: 0 }

@@ -26,8 +26,9 @@ func hopRows(rows, keys, distinct int) func(string, []byte) ([]byte, error) {
 	})
 }
 
-// The healthy world: 78,802 published, 78,790 in the table, slack 372 (the
-// two minutes before each end): they agree, and nothing is doubled.
+// The healthy world: 78,802 published, 78,790 in the table, slack 372 (200
+// around the day's end and 172 around its start, read separately, so a slack
+// made any other way from them is wrong): they agree, and nothing is doubled.
 func TestHopAgreesWithinTheEdges(t *testing.T) {
 	f := hopFact(t, &world{})
 	for arg, want := range map[string]string{"published": "78,802", "held": "78,790", "slack": "372", "doubled": "0"} {
@@ -66,21 +67,29 @@ func TestHopReadsOneWindow(t *testing.T) {
 	if strings.Contains(q[0], "now()") {
 		t.Errorf("hop SQL reads the database's now: %s", q[0])
 	}
-	var day, edges bool
-	for r, calls := range w.asked {
-		for _, c := range calls {
-			if !strings.HasPrefix(r, "promql ") || !strings.Contains(r, `type="quote"`) {
-				continue
+	at := now.Unix() - 600
+	want := map[string]bool{
+		fmt.Sprintf("[1d] @ %d)", at):          false,
+		fmt.Sprintf("[2m] @ %d)", at+60):       false,
+		fmt.Sprintf("[2m] @ %d)", at-86400+60): false,
+	}
+	for r := range w.asked {
+		if !strings.HasPrefix(r, "promql ") || !strings.Contains(r, `type="quote"`) {
+			continue
+		}
+		if strings.Contains(r, "offset") {
+			t.Errorf("%s reads relative to the evaluation time", r)
+		}
+		for k := range want {
+			if strings.Contains(r, k) {
+				want[k] = true
 			}
-			if !strings.Contains(c, fmt.Sprintf("time=%d", now.Unix())) {
-				t.Errorf("%s not read at the pinned time: %s", r, c)
-			}
-			day = day || strings.Contains(r, "[1d] offset 10m")
-			edges = edges || strings.Contains(r, "[2m] offset 10m") && strings.Contains(r, "[2m] offset 1d10m")
 		}
 	}
-	if !day || !edges {
-		t.Errorf("day read %v, edge read %v", day, edges)
+	for k, seen := range want {
+		if !seen {
+			t.Errorf("no hop read at %s", k)
+		}
 	}
 }
 
@@ -101,7 +110,7 @@ func TestHopFindsRowsLostBetweenStreamAndTable(t *testing.T) {
 // from the day's busiest minute let 372 missing quotes pass).
 func TestHopQuietEdgesAllowNoDifference(t *testing.T) {
 	w := &world{edit: func(r string, b []byte) ([]byte, error) {
-		if strings.HasPrefix(r, "promql ") && strings.Contains(r, "[2m] offset 1d10m") {
+		if strings.HasPrefix(r, "promql ") && strings.Contains(r, "[2m] @ ") {
 			return vector(sample("0", "type", "quote")), nil
 		}
 		return hopRows(78801, 78801, 78801)(r, b)
@@ -125,8 +134,10 @@ func TestHopCountsRowsWrittenTwice(t *testing.T) {
 func TestHopKeyedComparesMessages(t *testing.T) {
 	saved := hops["public.quotes"]
 	defer func() { hops["public.quotes"] = saved }()
-	hops["public.quotes"] = hop{stream: "SCHWAB_MARKET", kind: "quote", keyed: true,
-		key: [2]string{"symbol", "time"}, id: [5]string{"symbol", "time", "price", "price", "price"}}
+	// the registered movers hop, under the fake world's quote counter
+	h := hops["public.movers"]
+	h.kind = "quote"
+	hops["public.quotes"] = h
 	w := &world{edit: hopRows(300000, 78802, 300000)}
 	if fs := factsOf(run(t, &world{edit: hopRows(300000, 78802, 300000)}).Datasets["db.quotes"], "hop.day"); len(fs) != 0 {
 		t.Errorf("a keyed hop wrote hop.day")
@@ -143,7 +154,7 @@ func TestHopKeyedComparesMessages(t *testing.T) {
 // A counter not scraped is not a loss: the flag is not read, never false.
 func TestHopCounterNotReadIsNotALoss(t *testing.T) {
 	w := &world{edit: func(r string, b []byte) ([]byte, error) {
-		if r == `promql round(sum by (type) (increase(schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1d] offset 10m)))` {
+		if strings.HasPrefix(r, "promql ") && strings.Contains(r, `type="quote"}[1d] @ `) {
 			return vector(), nil
 		}
 		return b, nil
