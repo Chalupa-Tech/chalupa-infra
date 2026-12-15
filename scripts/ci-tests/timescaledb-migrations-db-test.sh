@@ -969,7 +969,7 @@ out="$("$chart/checks/restricted-grants.sh" "$chart/restricted-schemas.yaml" 2>&
 sql "CREATE ROLE rt_reader NOLOGIN; CREATE ROLE rt_writer NOLOGIN; CREATE ROLE rt_outsider NOLOGIN"
 for bad in "'public', 'rtest_owner', ARRAY['rt_reader']::name[]" "'_timescaledb_x', 'rtest_owner', ARRAY['rt_reader']::name[]" \
            "'rtest', 'grafana', ARRAY['rt_reader']::name[]" "'rtest', 'rtest_owner', ARRAY['no_such_role']::name[]" \
-           "'rtest', 'rtest_owner', ARRAY['postgres']::name[]" "'rtest', 'rtest_owner', '{}'::name[]" "'Rtest', 'rtest_owner', ARRAY['rt_reader']::name[]"; do
+           "'rtest', 'rtest_owner', ARRAY['postgres']::name[]" "'rtest', 'rtest_owner', '{}'::name[]" "'rtest', 'rtest_owner', ARRAY['pg_monitor']::name[]" "'Rtest', 'rtest_owner', ARRAY['rt_reader']::name[]"; do
   if out="$(sql "SELECT migrations.create_restricted_schema($bad)" 2>&1)"; then fail "021 accepted ($bad)"; fi
 done
 # A reader with members would hand the set to them; an owner that exists already may carry defaults.
@@ -1058,6 +1058,18 @@ breach021 unreleased-function "a SECURITY DEFINER function anyone can run" \
   "CREATE FUNCTION public.rt_leak() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM rtest.ledger'" "DROP FUNCTION public.rt_leak()"
 breach021 release-path "a reader that can write outside" "GRANT INSERT ON public.quotes TO rt_reader" "REVOKE INSERT ON public.quotes FROM rt_reader"
 breach021 release-path "a writer that can create outside" "GRANT CREATE ON SCHEMA public TO rt_writer" "REVOKE CREATE ON SCHEMA public FROM rt_writer"
+breach021 release-path "a writer that can create schemas" "GRANT CREATE ON DATABASE $db TO rt_writer" "REVOKE CREATE ON DATABASE $db FROM rt_writer"
+breach021 release-path "a reader that owns a large object" "SELECT lo_create(424242); ALTER LARGE OBJECT 424242 OWNER TO rt_reader" "SELECT lo_unlink(424242)"
+breach021 foreign-server "a foreign server" "CREATE FOREIGN DATA WRAPPER rt_fdw; CREATE SERVER rt_srv FOREIGN DATA WRAPPER rt_fdw" "DROP SERVER rt_srv; DROP FOREIGN DATA WRAPPER rt_fdw"
+breach021 can-become "a reader that can SET ROLE to the writer" "GRANT rt_writer TO rt_reader WITH INHERIT FALSE" "REVOKE rt_writer FROM rt_reader"
+breach021 default-privilege "a default privilege for an outsider" \
+  "ALTER DEFAULT PRIVILEGES FOR ROLE rtest_owner IN SCHEMA rtest GRANT SELECT ON TABLES TO rt_outsider" \
+  "ALTER DEFAULT PRIVILEGES FOR ROLE rtest_owner IN SCHEMA rtest REVOKE SELECT ON TABLES FROM rt_outsider"
+breach021 relation-reader-writes "a reader that may add triggers" "GRANT TRIGGER ON rtest.plain TO rt_reader" "REVOKE TRIGGER ON rtest.plain FROM rt_reader"
+breach021 privileged-role "a login that sees other sessions' queries" "GRANT pg_monitor TO rt_outsider" "REVOKE pg_monitor FROM rt_outsider"
+printf 'restricted_sets:\n  - {schema: rtest, owner: rtest_owner, readers: [rt_reader, rt_ghost], writers: [rt_writer], why: x}\n' >"$work/ghost021.yaml"
+if out="$("$chart/checks/restricted-grants.sh" "$work/ghost021.yaml" 2>&1)"; then fail "the grants check missed a declared role that does not exist"; else rc=$?; fi
+[ "$rc" = 1 ] && grep -q "^role-missing | rtest | rt_ghost" <<<"$out" || fail "a declared role that does not exist: exit $rc, $out"
 breach021 publication "a publication of the set" "CREATE PUBLICATION rt_pub FOR TABLE rtest.plain" "DROP PUBLICATION rt_pub"
 breach021 publication "a publication of the schema" "CREATE PUBLICATION rt_pub FOR TABLES IN SCHEMA rtest" "DROP PUBLICATION rt_pub"
 breach021 publication "a publication of the chunks' schema" "CREATE PUBLICATION rt_pub FOR TABLES IN SCHEMA _timescaledb_internal" "DROP PUBLICATION rt_pub"
@@ -1102,5 +1114,7 @@ grep -q "^released-missing | " <<<"$out" || fail "a missing released object was 
 # The declaration file itself is checked before anything connects.
 printf 'restricted_sets:\n  - {schema: rtest, owner: rtest_owner, readers: [rt_reader]}\n' >"$work/bad021.yaml"
 if out="$("$chart/checks/restricted-grants.sh" "$work/bad021.yaml" 2>&1)"; then fail "a set with no why passed"; fi
+printf 'restricted_sets:\n  - {schema: rtest, owner: rtest_owner, readers: [pg_monitor], why: x}\n' >"$work/bad021.yaml"
+if out="$("$chart/checks/restricted-grants.sh" "$work/bad021.yaml" 2>&1)"; then fail "a predefined role as a reader passed"; fi
 
 echo "ok"

@@ -17,7 +17,7 @@
 --   - creates the owner role NOLOGIN for a new set, and refuses an owner that already exists for a new
 --     set, or that can log in, holds an attribute or has members;
 --   - refuses readers and writers that do not exist yet (CloudNativePG's managed roles or an earlier
---     migration create them), that are the owner or superusers, or that have members;
+--     migration create them), that are the owner, superusers or predefined (pg_*) roles, or that have members;
 --   - creates the schema owned by the owner, revokes everything on it from PUBLIC, and grants USAGE
 --     to the readers and writers;
 --   - sets the owner's default privileges: SELECT on tables for readers; SELECT, INSERT, UPDATE and
@@ -74,7 +74,8 @@ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) THEN
       RAISE EXCEPTION 'restricted schema %: role % does not exist yet', p_schema, r;
     END IF;
-    IF r = p_owner OR (SELECT rolsuper FROM pg_roles WHERE rolname = r) THEN
+    -- A predefined role (pg_*) has members and rights the set cannot see.
+    IF r = p_owner OR r LIKE 'pg\_%' OR (SELECT rolsuper FROM pg_roles WHERE rolname = r) THEN
       RAISE EXCEPTION 'restricted schema %: % cannot be a reader or writer', p_schema, r;
     END IF;
     -- A member of a reader or writer would get the set too, without being named.

@@ -10,7 +10,9 @@
 --   privileged-role    a role other than postgres that is superuser, BYPASSRLS, CREATEROLE or REPLICATION
 --                      (CloudNativePG's streaming_replica may have REPLICATION only), or a member of a role
 --                      that reads or writes everything (pg_read_all_data, pg_write_all_data, the
---                      server-file roles) or of a superuser. Checked whether or not any set is declared.
+--                      server-file roles, pg_read_all_stats and pg_monitor, which see other sessions' query
+--                      text with its literals) or of a superuser. Checked whether or not any set is declared.
+--   role-missing       a declared reader, writer or release path that does not exist
 --   undeclared-set     a schema migrations.create_restricted_schema marked (its comment) that the file does
 --                      not declare, or the reverse
 --   schema-*, owner-*  the schema's owner, PUBLIC on the schema, USAGE or CREATE for undeclared roles
@@ -21,27 +23,43 @@
 --                      materialization and internal views of every continuous aggregate over them: any privilege, column
 --                      privileges included, for an undeclared role or PUBLIC; writes for a reader; grant
 --                      options; an owner other than the set's owner
---   can-become         an undeclared role that is a member of a declared reader or writer
+--   can-become         an undeclared role that is a member of a declared reader or writer, or a reader
+--                      that is a member of the set's writer or owner (SET ROLE needs no INHERIT)
+--   default-privilege  a default privilege in the set's schema, or the owner's anywhere, for a role the
+--                      set does not name or for PUBLIC: it reaches the next relation made
 --   unreleased-*       a view, materialized view or continuous aggregate outside the set (another set's
 --                      schema included) that reads it; a SECURITY DEFINER function whose owner can read
 --                      it that an undeclared role can execute, or that a trigger outside the set fires
 --                      (a trigger needs no EXECUTE from the role whose write fires it); not in released
---   release-path       a reader or writer that can write, or create, outside restricted schemas and is
---                      not listed in release_paths
+--   release-path       a reader or writer that can write, or create (a schema in the database too), outside
+--                      restricted schemas, or owns a large object, and is not listed in release_paths
+--   foreign-server     any foreign server: a user mapping can log in as a declared role
 --   publication        a publication that includes any of the set's relations, however it names them
 --                      (pg_publication_tables expands schemas and partitions)
+-- Not checked, and so not protected against: a reader or writer passing values out through setval on a
+-- sequence outside the set, NOTIFY, or timing; a foreign key from outside into the set, which lets the
+-- outside table's writers test whether a key exists; SECURITY DEFINER functions that belong to an
+-- extension. A postgres-owned SECURITY DEFINER function that another role can execute is reported for
+-- every set, since the check cannot tell what it reads: release it in each set, or give it a narrower owner.
 -- Superusers are skipped in the per-role checks: postgres reads everything by design, and any other
 -- superuser is already a privileged-role row.
 SET search_path = pg_catalog, pg_temp;
 
 WITH RECURSIVE
-decl AS (
+decl_in AS (
   SELECT d->>'schema' AS schema, d->>'owner' AS owner,
          ARRAY(SELECT jsonb_array_elements_text(coalesce(d->'readers', '[]'))) AS readers,
          ARRAY(SELECT jsonb_array_elements_text(coalesce(d->'writers', '[]'))) AS writers,
          ARRAY(SELECT jsonb_array_elements_text(coalesce(d->'released', '[]'))) AS released,
          ARRAY(SELECT jsonb_array_elements_text(coalesce(d->'release_paths', '[]'))) AS release_paths
   FROM jsonb_array_elements(:'decl'::jsonb) d
+),
+decl AS (  -- the privilege functions raise on a role that does not exist: those are role-missing rows
+  SELECT schema, owner,
+         ARRAY(SELECT x FROM unnest(readers) x WHERE x IN (SELECT rolname FROM pg_roles)) AS readers,
+         ARRAY(SELECT x FROM unnest(writers) x WHERE x IN (SELECT rolname FROM pg_roles)) AS writers,
+         released, release_paths
+  FROM decl_in
 ),
 nsp AS (
   SELECT d.*, n.oid AS nspoid FROM decl d JOIN pg_namespace n ON n.nspname = d.schema
@@ -96,13 +114,19 @@ v AS (
       CASE WHEN r.rolreplication AND r.rolname <> 'streaming_replica' THEN 'replication' END,
       (SELECT string_agg('member of ' || p.rolname, ', ' ORDER BY p.rolname) FROM pg_roles p
         WHERE p.rolname IN ('pg_read_all_data', 'pg_write_all_data', 'pg_read_server_files',
-                            'pg_write_server_files', 'pg_execute_server_program')
+                            'pg_write_server_files', 'pg_execute_server_program', 'pg_read_all_stats', 'pg_monitor')
           AND pg_has_role(r.oid, p.oid, 'MEMBER')),
       (SELECT string_agg('member of superuser ' || s.rolname, ', ' ORDER BY s.rolname) FROM pg_roles s
         WHERE s.rolsuper AND s.oid <> r.oid AND pg_has_role(r.oid, s.oid, 'MEMBER'))
     ) AS flags
   ) f
   WHERE r.rolname <> 'postgres' AND r.rolname NOT LIKE 'pg\_%' AND f.flags <> ''
+
+  -- role-missing
+  UNION ALL
+  SELECT 'role-missing', d.schema, x || ' is declared but does not exist'
+  FROM decl_in d CROSS JOIN unnest(d.readers || d.writers || d.release_paths) x
+  WHERE x NOT IN (SELECT rolname FROM pg_roles)
 
   -- undeclared-set
   UNION ALL
@@ -162,9 +186,9 @@ v AS (
   UNION ALL
   SELECT 'relation-reader-writes', x.oid::regclass::text, r || ' holds ' || pr.p
   FROM rels x JOIN decl d ON d.schema = x.schema CROSS JOIN unnest(d.readers) r CROSS JOIN priv pr
-  WHERE r <> ALL (d.writers) AND pr.p IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+  WHERE r <> ALL (d.writers) AND pr.p <> 'SELECT'
     AND (has_table_privilege(r, x.oid, pr.p)
-         OR (pr.p IN ('INSERT', 'UPDATE') AND has_any_column_privilege(r, x.oid, pr.p)))
+         OR (pr.p IN ('INSERT', 'UPDATE', 'REFERENCES') AND has_any_column_privilege(r, x.oid, pr.p)))
   UNION ALL
   SELECT 'relation-grant-option', x.oid::regclass::text, r || ' may grant ' || pr.p
   FROM rels x JOIN decl d ON d.schema = x.schema CROSS JOIN unnest(d.readers || d.writers) r CROSS JOIN priv pr
@@ -181,6 +205,25 @@ v AS (
   FROM decl d CROSS JOIN unnest(d.readers || d.writers) a JOIN pg_roles ar ON ar.rolname = a CROSS JOIN ordinary r
   WHERE r.oid <> ar.oid AND pg_has_role(r.oid, ar.oid, 'MEMBER')
     AND r.rolname NOT IN (SELECT role FROM allowed al WHERE al.schema = d.schema)
+  UNION ALL
+  SELECT 'can-become', d.schema, 'reader ' || r || ' is a member of ' || w
+  FROM decl d CROSS JOIN unnest(d.readers) r CROSS JOIN unnest(d.writers || ARRAY[d.owner]) w
+  WHERE r <> ALL (d.writers) AND r <> w AND w IN (SELECT rolname FROM pg_roles)
+    AND pg_has_role(r, w, 'MEMBER')
+
+  -- default-privilege
+  UNION ALL
+  SELECT 'default-privilege', d.schema,
+         'for ' || pg_get_userbyid(da.defaclrole) || coalesce(' in ' || dn.nspname, ' everywhere') || ': '
+         || CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END || ' gets ' || a.privilege_type
+         || ' on ' || CASE da.defaclobjtype WHEN 'r' THEN 'tables' WHEN 'S' THEN 'sequences' WHEN 'f' THEN 'functions'
+                                            WHEN 'T' THEN 'types' WHEN 'n' THEN 'schemas' ELSE da.defaclobjtype::text END
+  FROM nsp d JOIN pg_default_acl da ON da.defaclnamespace = d.nspoid
+                                     OR (da.defaclnamespace = 0 AND pg_get_userbyid(da.defaclrole) = d.owner)
+  LEFT JOIN pg_namespace dn ON dn.oid = da.defaclnamespace
+  CROSS JOIN LATERAL aclexplode(da.defaclacl) a
+  WHERE da.defaclobjtype IN ('r', 'S')
+    AND (a.grantee = 0 OR pg_get_userbyid(a.grantee) NOT IN (SELECT role FROM allowed al WHERE al.schema = d.schema))
 
   -- unreleased-*
   UNION ALL
@@ -242,6 +285,19 @@ v AS (
   WHERE r <> ALL (d.release_paths) AND n.oid NOT IN (SELECT nspoid FROM nsp)
     AND n.nspname NOT LIKE 'pg\_temp\_%' AND n.nspname NOT LIKE 'pg\_toast\_temp\_%'
     AND has_schema_privilege(r, n.oid, 'CREATE')
+  UNION ALL
+  SELECT 'release-path', d.schema, r || ' can create schemas in the database'
+  FROM decl d CROSS JOIN unnest(d.readers || d.writers) r
+  WHERE r <> ALL (d.release_paths) AND has_database_privilege(r, current_database(), 'CREATE')
+  UNION ALL
+  SELECT 'release-path', d.schema, r || ' owns large object ' || lo.oid
+  FROM decl d CROSS JOIN unnest(d.readers || d.writers) r JOIN pg_largeobject_metadata lo ON pg_get_userbyid(lo.lomowner) = r
+  WHERE r <> ALL (d.release_paths)
+
+  -- foreign-server
+  UNION ALL
+  SELECT 'foreign-server', fs.srvname::text, 'a user mapping on it can log in as any role'
+  FROM pg_foreign_server fs WHERE EXISTS (SELECT FROM decl)
 
   -- publication
   UNION ALL

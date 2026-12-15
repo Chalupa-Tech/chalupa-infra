@@ -21,7 +21,7 @@ doc = yaml.safe_load(open(sys.argv[1])) or {}
 if set(doc) - {"restricted_sets"}:
     sys.exit(f"{sys.argv[1]}: unknown top-level keys {sorted(set(doc) - {'restricted_sets'})}")
 sets = doc.get("restricted_sets") or []
-ident = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+ident = re.compile(r"^(?!pg_)[a-z][a-z0-9_]{0,62}$")  # never a predefined pg_* role
 keys = {"schema", "owner", "readers", "writers", "released", "release_paths", "why"}
 seen = set()
 for s in sets:
