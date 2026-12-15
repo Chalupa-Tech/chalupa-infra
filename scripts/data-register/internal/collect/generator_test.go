@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,8 +173,13 @@ func disagree(v any, key string, alts map[string][]string) any {
 		}
 		return out
 	case json.Number:
+		// written as the sources write it: a whole number stays an
+		// integer's text, never a float's exponent form
+		if i, err := strconv.ParseInt(string(x), 10, 64); err == nil {
+			return json.Number(strconv.FormatInt(i+1, 10))
+		}
 		if f, err := x.Float64(); err == nil {
-			return json.Number(fmt.Sprint(f + 1))
+			return json.Number(strconv.FormatFloat(f+1, 'f', -1, 64))
 		}
 	case bool:
 		return !x

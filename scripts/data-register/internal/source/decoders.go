@@ -2,8 +2,10 @@ package source
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,9 +61,13 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			continue
 		}
 		// the evaluation time: a number, and the one asked for
-		if t, isNum := number(pair[0].v); !isNum {
+		// compared exactly, from the number's text: a float rounds a
+		// time 100 ns away to the one asked (Codex review 369 #7)
+		if t, isNum := pair[0].v.(json.Number); !isNum {
 			pair[0].fail(pair[0].path, "not a number")
-		} else if f.At != 0 && t != float64(f.At) {
+		} else if r, ok := new(big.Rat).SetString(string(t)); !ok {
+			pair[0].fail(pair[0].path, "not a number")
+		} else if f.At != 0 && r.Cmp(big.NewRat(f.At, 1)) != 0 {
 			pair[0].fail(pair[0].path, "evaluated at another time than the one asked")
 		}
 		s, ok := pair[1].strSelf()

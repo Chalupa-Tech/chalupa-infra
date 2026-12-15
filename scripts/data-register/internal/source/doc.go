@@ -430,21 +430,44 @@ func (d *Doc) optInt(path string, def int64) (int64, bool) {
 func (d *Doc) Num(path string, k value.Kind) value.Value { return d.state(d.num0(path, k)) }
 
 func (d *Doc) num0(path string, k value.Kind) value.Value {
+	if k == value.Count || k == value.Bytes {
+		return d.whole0(path, k)
+	}
 	f, ok := d.float(path)
 	if !ok {
 		return value.Unread(k, value.Missing)
 	}
-	if f < 0 && (k == value.Count || k == value.Bytes) {
-		d.fail(join(d.path, path), "negative")
+	return value.Of(k, f)
+}
+
+// whole0 is a count or size read from the number's own text, never through
+// a float (Codex review 345 #10): "5.0000000000000001" is not 5, and a
+// number past float64's exact integers is malformed, not rounded to one.
+// A whole number written with a fraction or an exponent ("5.0", "5e0") is
+// refused too: the sources write counts as integers.
+func (d *Doc) whole0(path string, k value.Kind) value.Value {
+	v, full, ok := d.req(path)
+	if !ok {
 		return value.Unread(k, value.Missing)
 	}
-	if k == value.Count || k == value.Bytes {
-		if f != math.Trunc(f) {
-			d.fail(join(d.path, path), "not a whole number")
-			return value.Unread(k, value.Missing)
-		}
+	n, isNum := v.(json.Number)
+	if !isNum {
+		d.fail(full, "not a number")
+		return value.Unread(k, value.Missing)
 	}
-	return value.Of(k, f)
+	i, err := strconv.ParseInt(string(n), 10, 64)
+	switch {
+	case err != nil:
+		d.fail(full, "not a whole number in range")
+		return value.Unread(k, value.Missing)
+	case i < 0:
+		d.fail(full, "negative")
+		return value.Unread(k, value.Missing)
+	case i >= value.MaxExact:
+		d.fail(full, "past the exact integers")
+		return value.Unread(k, value.Missing)
+	}
+	return value.Of(k, float64(i))
 }
 
 // OptNum is Num with absence meaning the value given.

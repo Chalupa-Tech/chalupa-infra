@@ -146,8 +146,12 @@ func Est(k Kind, v float64, why Reason) Value { return reading(k, Estimate, v, w
 // Prov is a provisional number of kind k (read from a follower).
 func Prov(k Kind, v float64) Value { return reading(k, Provisional, v, Follower) }
 
+// MaxExact bounds a count or size: below it every integer is a float64 of
+// its own; 2^53 itself may be 2^53+1 rounded.
+const MaxExact = 1 << 53
+
 func reading(k Kind, s State, v float64, why Reason) Value {
-	if (k == Count || k == Bytes) && (v < 0 || v != math.Trunc(v) || v > 1<<53) {
+	if (k == Count || k == Bytes) && (v < 0 || v != math.Trunc(v) || v >= MaxExact) {
 		return Unread(k, Missing)
 	}
 	return num(k, s, v, why)

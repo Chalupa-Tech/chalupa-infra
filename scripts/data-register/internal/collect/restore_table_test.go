@@ -254,6 +254,15 @@ var restoredDefects = []cited{
 		edits: one("internal/source/ident.go", `if d.has("metadata.remainingItemCount") {`, `if false {`)}},
 	{[]string{"e4#28", "345#6", "1m:kind-group"}, "a kind checked without its API group", restoration{pkg: pSource, run: "^TestKubeIdentity$",
 		edits: one("internal/source/ident.go", "case o.kind != r.Kind || o.group != r.Group:", "case o.kind != r.Kind:")}},
+	// ---- phase 1m item 6 (session 466): exact numbers
+	{[]string{"345#10", "1m:count-float"}, "a count read through a float", restoration{pkg: pSource, run: "^TestCountsReadExactly$",
+		edits: one("internal/source/doc.go", "\tif k == value.Count || k == value.Bytes {\n\t\treturn d.whole0(path, k)\n\t}\n", "")}},
+	{[]string{"345#10", "1m:max-exact"}, "2^53, a rounded 2^53+1, measured", restoration{pkg: pSource, run: "^TestCountsReadExactly$",
+		edits: one("internal/value/value.go", "v != math.Trunc(v) || v >= MaxExact) {", "v != math.Trunc(v) || v > MaxExact) {")}},
+	{[]string{"369#7", "1m:time-float"}, "the evaluation time compared as a float", restoration{pkg: pSource, run: "^TestEvaluationTimeExact$",
+		edits: one("internal/source/decoders.go", "f.At != 0 && r.Cmp(big.NewRat(f.At, 1)) != 0 {", "f.At != 0 && func() bool { x, _ := r.Float64(); return x != float64(f.At) }() {")}},
+	{[]string{"1m:limit-in-doubt"}, "a disputed stream limit read as none", restoration{pkg: pCollect, run: "^TestStreamLimitInDoubtIsNotNone$",
+		edits: one("internal/collect/recipes.go", "\tif st.MaxBytes.State == value.NotApplicable {\n", "\tif !st.MaxBytes.Known() {\n")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},

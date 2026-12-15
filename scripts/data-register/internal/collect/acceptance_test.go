@@ -957,3 +957,26 @@ func TestStoreAndRateNameTheirSeries(t *testing.T) {
 		t.Errorf("another flag read as the retention period: %v", f)
 	}
 }
+
+// Copies that disagree on a stream's byte limit leave the limit not known,
+// not absent: only 0 or -1 says a stream has none (found by the generator,
+// session 466, once its mutations wrote integers as integers).
+func TestStreamLimitInDoubtIsNotNone(t *testing.T) {
+	w := &world{edit: rewrite("jsz nats-1", func(v any) any {
+		for _, a := range v.(map[string]any)["account_details"].([]any) {
+			for _, sd := range a.(map[string]any)["stream_detail"].([]any) {
+				if m := sd.(map[string]any); m["name"] == "EVENTS" {
+					m["config"].(map[string]any)["max_bytes"] = json.Number("268435456")
+				}
+			}
+		}
+		return v
+	})}
+	d := run(t, w).Datasets["nats.events"]
+	if d.Limit == nil {
+		t.Fatal("a byte limit the copies disagree on read as no limit")
+	}
+	if d.Limit.Bytes.Known() || d.Limit.Used.Known() {
+		t.Errorf("a disputed limit measured: %v %v", d.Limit.Bytes, d.Limit.Used)
+	}
+}

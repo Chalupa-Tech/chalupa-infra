@@ -327,8 +327,12 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 		d.RowsPerDay = value.Unread(value.PerDay, value.Follower)
 	}
 	d.BytesPerDay = value.As(value.Mul(value.BytesDay, d.RowsPerDay, value.Div(value.Bytes, st.Bytes, st.Messages)), value.Estimate, value.PerRow)
-	if !st.MaxBytes.Known() {
-		return // no byte limit
+	// No byte limit only when the copies say so (0 or -1): a limit the
+	// copies disagree on, or that cannot be read, is a limit not known,
+	// not one that is not there (found by the generator once its
+	// mutations wrote integers as integers).
+	if st.MaxBytes.State == value.NotApplicable {
+		return
 	}
 	d.Limit = limit(value.W("limit", "stream-max-bytes"), st.Bytes, st.MaxBytes, value.NA(value.Days, value.NoGrowth))
 	switch {

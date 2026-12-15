@@ -311,3 +311,53 @@ func TestProvisionalDoc(t *testing.T) {
 		}
 	}
 }
+
+// Codex review 345 #10: a count or size is read from the number's own
+// text, so a fraction below float64's precision, an exponent, or an
+// integer past the exact ones is malformed, not rounded into a count.
+func TestCountsReadExactly(t *testing.T) {
+	d := mustDecode(t, `{"ok":42,"max":9007199254740991,"tiny":5.0000000000000001,"frac":5.0,"exp":5e0,"big":9007199254740993,"two53":9007199254740992,"neg":-1,"s":"5"}`)
+	if v := d.num0("ok", value.Count); v.State != value.Measured || v.F() != 42 {
+		t.Errorf("42: %v", v)
+	}
+	if v := d.num0("max", value.Bytes); v.State != value.Measured || v.F() != 9007199254740991 {
+		t.Errorf("2^53-1: %v", v)
+	}
+	for _, path := range []string{"tiny", "frac", "exp", "big", "two53", "neg", "s"} {
+		for _, k := range []value.Kind{value.Count, value.Bytes} {
+			if v := d.num0(path, k); v.Known() {
+				t.Errorf("%s as %s: read as %v", path, k, v)
+			}
+		}
+	}
+	if d.OK() {
+		t.Error("malformed counts left the document whole")
+	}
+	// a duration is not a count: its fraction is its own
+	if v := mustDecode(t, `{"x":1.5}`).num0("x", value.Seconds); v.F() != 1.5 {
+		t.Errorf("1.5 s: %v", v)
+	}
+	if v := value.Of(value.Count, 1<<53); v.Known() {
+		t.Errorf("2^53, which 2^53+1 rounds to, measured: %v", v)
+	}
+}
+
+// Codex review 369 #7: the evaluation time is compared with the one asked
+// from the number's text, so an answer 100 ns away is not the instant.
+func TestEvaluationTimeExact(t *testing.T) {
+	at := func(ts string) *Problem {
+		f := &Fetcher{R: &fakeRunner{body: []byte(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[` + ts + `,"1"]}]}}`)}, At: 1764000000}
+		_, p := f.PromQL("q", "/base", "up")
+		return p
+	}
+	for _, ts := range []string{"1764000000", "1764000000.000"} {
+		if p := at(ts); p != nil {
+			t.Errorf("%s: the instant asked refused: %v", ts, p)
+		}
+	}
+	for _, ts := range []string{"1764000000.0000001", "1763999999.9999999", "1764000001"} {
+		if p := at(ts); p == nil {
+			t.Errorf("%s: read as the instant asked", ts)
+		}
+	}
+}
