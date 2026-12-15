@@ -12,6 +12,10 @@ written out by hand is caught even while it equals today's. Every `image` and
 `imageName` string in the second result is checked. A template that the chart's
 values switch off is not seen.
 
+A base image (a directory of base-images/, such as cnpg-timescaledb, the
+database's) is not a release image: no release moves it, and a chart pins it by
+digest. It is allowed only so pinned.
+
 Usage: check.py CHART_DIR...
 """
 import os
@@ -28,6 +32,16 @@ OWN = re.compile(r"(^|/)chalupa-tech/")
 NEXT_TAG = "v9999.0.0"
 # The sed in release-reusable.yml's "Update image tag" step.
 RELEASE_LINE = re.compile(r"(?m)^  tag:.*")
+BASE_IMAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "base-images")
+BASE_REF = re.compile(r"(?:^|/)chalupa-tech/([a-z0-9._-]+)(?::[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$")
+
+
+def base_image(ref):
+    """(is one of base-images/, is pinned by digest) for an image reference."""
+    m = BASE_REF.search(ref)
+    if not m or not os.path.isdir(os.path.join(BASE_IMAGES, m.group(1))):
+        return False, False
+    return True, bool(m.group(2))
 
 
 def images(node):
@@ -76,6 +90,12 @@ def release(chart, into):
 def problems(chart):
     try:
         own = own_images(chart)
+        base = {ref for ref in own if base_image(ref)[0]}
+        unpinned = [f"runs the base image {ref}, which must be pinned by digest (@sha256:...)"
+                    for ref in sorted(base) if not base_image(ref)[1]]
+        if unpinned:
+            return unpinned
+        own -= base
         if not own:
             return []
         if image_values(chart) is None:
@@ -86,7 +106,7 @@ def problems(chart):
             if image is None or image["tag"] != NEXT_TAG:
                 return ["a release rewrites the `  tag:` lines of values.yaml, and that does not move image.tag"]
             expected = f"{image['registry']}/{image['repository']}:{NEXT_TAG}"
-            moved = own_images(released)
+            moved = {ref for ref in own_images(released) if not base_image(ref)[0]}
     except RuntimeError as err:
         return [str(err)]
     return [f"after a release of {NEXT_TAG} still runs {ref}, not {expected}" for ref in sorted(moved - {expected})]
