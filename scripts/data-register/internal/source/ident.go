@@ -242,8 +242,10 @@ func SnapshotFile(d *Doc) (string, bool) {
 	}
 	// a local file as Scheme reads one: file:// or an absolute path
 	if strings.HasPrefix(loc, "file://") || strings.HasPrefix(loc, "/") {
+		// one file, one key: file:///a and /a are the same path (Codex
+		// review 466 entry 10 #2)
 		n, ok := d.str("spec.nodeName")
-		return "local\x00" + n + "\x00" + loc, ok && n != ""
+		return "local\x00" + n + "\x00" + strings.TrimPrefix(loc, "file://"), ok && n != ""
 	}
 	ep, ok := d.optStr("spec.s3.endpoint")
 	return "remote\x00" + ep + "\x00" + loc, ok

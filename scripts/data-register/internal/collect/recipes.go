@@ -439,18 +439,23 @@ func volumeLimit(nominal ...value.Value) value.Value {
 // instance the store's first read came from (Codex review 466 #2).
 func (c *Collector) storeScalar(read, q, job string, k value.Kind) value.Value {
 	v, _ := c.src.PromQL(read, c.Cfg.VMBase, q)
+	return v.PinnedAggregateOf(k, map[string]string{"job": job, "instance": ""}, c.pin(job))
+}
+
+// pin is the instance a store job's reads are bound to in this run.
+func (c *Collector) pin(job string) *source.Pin {
 	if c.storePins == nil {
 		c.storePins = map[string]*source.Pin{}
 	}
 	if c.storePins[job] == nil {
 		c.storePins[job] = &source.Pin{}
 	}
-	return v.PinnedAggregateOf(k, map[string]string{"job": job, "instance": ""}, c.storePins[job])
+	return c.storePins[job]
 }
 
 func (c *Collector) flag(d *snapshot.Dataset, job string) {
 	v, _ := c.src.PromQL("promql:retention-flag", c.Cfg.VMBase, fmt.Sprintf(`flag{name="retentionPeriod",job=%q}`, job))
-	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", v.OneLabelOf("value", "duration-flag", map[string]string{"name": "retentionPeriod", "job": job})))
+	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", v.PinnedOneLabelOf("value", "duration-flag", map[string]string{"name": "retentionPeriod", "job": job}, c.pin(job))))
 }
 
 const (

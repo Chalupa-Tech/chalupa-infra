@@ -160,7 +160,12 @@ func (v *Vector) label(i int, name string) (string, bool) {
 // Keyed is each sample's value keyed by its labels joined with "/" (see
 // KeyedBy).
 func (v *Vector) keyed(labels ...string) map[string]float64 {
-	return v.keyedBy(func(get func(string) (string, bool)) (string, bool) {
+	return v.keyedBy(joined(labels), labels...)
+}
+
+// joined is the key of labels' values joined with "/".
+func joined(labels []string) func(get func(string) (string, bool)) (string, bool) {
+	return func(get func(string) (string, bool)) (string, bool) {
 		parts := make([]string, len(labels))
 		for j, l := range labels {
 			s, ok := get(l)
@@ -170,7 +175,7 @@ func (v *Vector) keyed(labels ...string) map[string]float64 {
 			parts[j] = s
 		}
 		return strings.Join(parts, "/"), true
-	}, labels...)
+	}
 }
 
 // KeyedBy is each sample's value under the key made from its labels. A
@@ -179,10 +184,24 @@ func (v *Vector) keyed(labels ...string) map[string]float64 {
 // samples with one key, including a key derived from labels that differ
 // (an IP cut from two instances, e2#32), are ambiguous and both left out.
 func (v *Vector) keyedBy(key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]float64 {
+	m := v.keyedSamples(key, labels...)
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]float64, len(m))
+	for k, s := range m {
+		out[k] = s.v
+	}
+	return out
+}
+
+// keyedSamples is keyedBy with each sample whole: its value and whether
+// its text was exactly that value.
+func (v *Vector) keyedSamples(key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]vsample {
 	if v == nil {
 		return nil
 	}
-	out := map[string]float64{}
+	out := map[string]vsample{}
 	dup := map[string]bool{}
 	for i, s := range v.samples {
 		k, ok := key(func(l string) (string, bool) { return v.label(i, l) })
@@ -198,7 +217,7 @@ func (v *Vector) keyedBy(key func(get func(string) (string, bool)) (string, bool
 			delete(out, k)
 			continue
 		}
-		out[k] = s.v
+		out[k] = s
 	}
 	return out
 }
@@ -263,18 +282,40 @@ func (v *Vector) PinnedAggregateOf(k value.Kind, by map[string]string, pin *Pin)
 	if !x.Known() {
 		return x
 	}
+	if why, ok := v.onPin(pin); !ok {
+		return value.Unread(k, why)
+	}
+	return x
+}
+
+// PinnedOneLabelOf is OneLabelOf whose series must come from the instance
+// pin holds, or sets it: a store's flag is the flag of the instance its
+// size and rate were read from (Codex review 466 entry 10 #5).
+func (v *Vector) PinnedOneLabelOf(label, set string, want map[string]string, pin *Pin) value.Value {
+	x := v.OneLabelOf(label, set, want)
+	if !x.Known() {
+		return x
+	}
+	if why, ok := v.onPin(pin); !ok {
+		return value.UnreadWord(set, why)
+	}
+	return x
+}
+
+// onPin checks the one sample's instance against pin, setting it if unset.
+func (v *Vector) onPin(pin *Pin) (value.Reason, bool) {
 	inst, ok := v.label(0, "instance")
 	switch {
 	case !ok || inst == "":
 		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Shape})
-		return value.Unread(k, value.Missing)
+		return value.Missing, false
 	case !pin.set:
 		pin.instance, pin.set = inst, true
 	case inst != pin.instance:
 		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
-		return value.Unread(k, value.Conflict)
+		return value.Conflict, false
 	}
-	return x
+	return "", true
 }
 
 // AggregateOf is the value of an aggregate read by the labels of by: the

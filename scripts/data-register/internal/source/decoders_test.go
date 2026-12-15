@@ -419,6 +419,13 @@ func TestWholeNumbersFromTheWireText(t *testing.T) {
 			t.Errorf("bytes %q: %v, want known %v", text, got, want)
 		}
 	}
+	// and through a keyed read (Codex review 466 entry 10 #7)
+	for text, want := range map[string]bool{"5": true, "5.0000000000000001": false} {
+		v, _, _ := ok(t, body(sample(`"job":"j","instance":"i"`, text)))
+		if got := v.Values(value.Bytes, "instance")["i"]; got.Known() != want {
+			t.Errorf("keyed bytes %q: %v, want known %v", text, got, want)
+		}
+	}
 	// a rate need not be whole
 	v, _, _ := ok(t, body(sample(`"job":"j","instance":"i"`, "5.5")))
 	if got := v.AggregateOf(value.PerDay, by); !got.Known() || got.F() != 5.5 {

@@ -1205,6 +1205,17 @@ func TestSeriesBoundToTheVerifiedSource(t *testing.T) {
 	if d.RowsPerDay.Known() {
 		t.Errorf("rows per day from another instance than the size: %v", d.RowsPerDay)
 	}
+	// the flag from another instance than the size (entry 10 #5)
+	w = &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !strings.Contains(r, "retentionPeriod") || !strings.Contains(r, "vmsingle-vmstack") {
+			return b, nil
+		}
+		return bytes.ReplaceAll(b, []byte(`"10.42.5.93:8428"`), []byte(`"10.42.5.94:8428"`)), nil
+	}}
+	fs := factsOf(run(t, w).Datasets["obs.vm"], "store.retention-flag")
+	if len(fs) != 1 || fs[0].Args["flag"].Known() {
+		t.Errorf("a flag from another instance: %v", fs)
+	}
 }
 
 // Codex review 466 #5: the leader lists nats-1 as a current follower of
@@ -1243,6 +1254,17 @@ func TestSweepSites466(t *testing.T) {
 	if d := run(t, bare).Datasets["backups.etcd"]; !d.Rows.Known() || d.Rows.F() != healthy.Datasets["backups.etcd"].Rows.F()+2 {
 		t.Errorf("one absolute path on two nodes: rows %v", d.Rows)
 	}
+	// one file written two ways on one node is one file (entry 10 #2)
+	alias := &world{edit: rewrite("etcd", func(v any) any {
+		m := v.(map[string]any)
+		a := clone(snap("dpi2", "/var/lib/rancher/k3s/server/db/snapshots/a", "12Mi", 12*time.Hour, true))
+		a.(map[string]any)["metadata"].(map[string]any)["name"] = "dpi2-alias-of-a"
+		m["items"] = append(m["items"].([]any), a)
+		return v
+	})}
+	if d := run(t, alias).Datasets["backups.etcd"]; d.Rows.Known() {
+		t.Errorf("file:///a and /a on one node counted as two: rows %v", d.Rows)
+	}
 	for name, sb := range map[string]any{
 		"suspend unreadable": obj{"spec": obj{"cluster": obj{"name": "timescaledb"}, "suspend": "maybe"}},
 		"cluster unreadable": obj{"spec": obj{"suspend": false}},
@@ -1276,5 +1298,50 @@ func TestSweepSites466(t *testing.T) {
 	}
 	if v, _ := s.Volume("observability/server-volume-victoria-traces-vt-single-server-0"); v == nil || v.Growth30d.State != value.NotApplicable {
 		t.Errorf("a claim aged by a later clock: %v", v)
+	}
+}
+
+// Codex review 466 entry 10 #6: every copy of EVENTS says one replica and
+// its leader lists no follower, but two servers still hold a copy (a
+// downscale between reads): not one healthy replica.
+func TestOneReplicaHeldByOneServer(t *testing.T) {
+	one := func(server string, keep bool) func(string, []byte) ([]byte, error) {
+		return rewrite("jsz "+server, func(v any) any {
+			ad := v.(map[string]any)["account_details"].([]any)[0].(map[string]any)
+			var out []any
+			for _, x := range ad["stream_detail"].([]any) {
+				m := x.(map[string]any)
+				if m["name"] == "EVENTS" {
+					if !keep {
+						continue
+					}
+					m["config"].(map[string]any)["num_replicas"] = 1
+					delete(m["cluster"].(map[string]any), "replicas")
+				}
+				out = append(out, x)
+			}
+			ad["stream_detail"] = out
+			return v
+		})
+	}
+	edits := []func(string, []byte) ([]byte, error){one("nats-0", true), one("nats-1", true), one("nats-2", false)}
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		for _, e := range edits {
+			var err error
+			if b, err = e(r, b); err != nil {
+				return nil, err
+			}
+		}
+		return b, nil
+	}}
+	// not applicable is what one healthy replica reads as: here it must
+	// be a conflict
+	st, _ := run(t, w).Stream("EVENTS")
+	if st == nil || st.ReplicasTotal.State != value.NotRead || st.ReplicasTotal.Why != value.Conflict || st.ReplicasCurrent.Why != value.Conflict {
+		t.Errorf("one replica held by two servers: %v", st)
+	}
+	edits[1] = one("nats-1", false)
+	if st, _ := run(t, w).Stream("EVENTS"); st == nil || st.ReplicasTotal.State != value.NotApplicable {
+		t.Errorf("one replica held by its leader alone: %v", st)
 	}
 }

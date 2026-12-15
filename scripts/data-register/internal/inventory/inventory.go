@@ -384,8 +384,11 @@ func renderedStreams(f, text string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
 		}
+		// a list as Argo CD's unstructured objects read one: any object
+		// with an items array, whatever its kind (Codex review 466 entry
+		// 10 #8)
 		docs := []vmrule{m.vmrule}
-		if strings.HasSuffix(m.Kind, "List") {
+		if m.Items != nil || strings.HasSuffix(m.Kind, "List") {
 			docs = m.Items
 		}
 		for _, doc := range docs {

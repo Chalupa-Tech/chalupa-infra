@@ -237,21 +237,27 @@ func GuardFor(rels *Index, target, timeCol string) (*Guard, value.Lookup) {
 
 // Values is each sample's value of kind k keyed by its labels (see KeyedBy).
 func (v *Vector) Values(k value.Kind, labels ...string) map[string]value.Value {
-	return asValues(k, v.keyed(labels...))
+	return asValues(k, v.keyedSamples(joined(labels), labels...))
 }
 
 // ValuesBy is KeyedBy with values of kind k.
 func (v *Vector) ValuesBy(k value.Kind, key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]value.Value {
-	return asValues(k, v.keyedBy(key, labels...))
+	return asValues(k, v.keyedSamples(key, labels...))
 }
 
-func asValues(k value.Kind, m map[string]float64) map[string]value.Value {
+func asValues(k value.Kind, m map[string]vsample) map[string]value.Value {
 	if m == nil {
 		return nil // the answer could not be keyed: nothing in it is read
 	}
 	out := make(map[string]value.Value, len(m))
 	for key, x := range m {
-		out[key] = value.Of(k, x)
+		if (k == value.Count || k == value.Bytes) && !x.exact {
+			// a whole number from the server's text, as scalar reads it
+			// (Codex review 466 entry 10 #7)
+			out[key] = value.Unread(k, value.Missing)
+			continue
+		}
+		out[key] = value.Of(k, x.v)
 	}
 	return out
 }

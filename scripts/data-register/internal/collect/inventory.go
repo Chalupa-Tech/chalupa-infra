@@ -200,7 +200,14 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		switch {
 		case len(reps) > 0:
 		case value.Not(value.AtLeast(replicas, 2)).True():
-			// one replica: no followers to list
+			// one replica: no followers to list, and only the leader
+			// holds a copy; a copy on another server is a roster that
+			// is not the copies' (a downscale between reads), not one
+			// replica (Codex review 466 entry 10 #6)
+			// (the leader is one of the copies, so that is exactly one)
+			if len(copies) != 1 {
+				st.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Conflict), value.Unread(value.Count, value.Conflict)
+			}
 		default:
 			// a replicated stream whose leader lists no follower: the
 			// roster is not known, not empty (Codex review 345 #5)
