@@ -80,7 +80,9 @@ nonempty_file() { [[ -s "$1" ]]; }
 # psql in a pod. -X and one -c per call: each call is its own session.
 q() { local ns="$1" pod="$2"; shift 2
   kubectl -n "$ns" exec "$pod" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" "$@"; }
-live() { q "$LIVE_NS" "$LIVE_POD" -c "$1"; }
+# Live reads run in read-only transactions: a statement that would write fails.
+live() { kubectl -n "$LIVE_NS" exec "$LIVE_POD" -c postgres -- env PGOPTIONS='-c default_transaction_read_only=on' \
+  psql -X -v ON_ERROR_STOP=1 -At -d "$DB" -c "$1"; }
 
 # Waits until the Cluster reports healthy; prints the seconds taken.
 wait_healthy() { local name="$1" limit="${2:-1800}" start; start=$(now)
@@ -116,10 +118,12 @@ print(cl["metadata"]["name"], cl["spec"]["bootstrap"]["initdb"]["database"], nam
 [[ -n "${S3_SECRET:-}" ]] || die "could not read the live cluster's name, database and backup Secret from the chart"
 LIVE_POD="$(kubectl -n "$LIVE_NS" get pod -l "cnpg.io/cluster=$LIVE_CLUSTER,cnpg.io/instanceRole=primary" -o jsonpath='{.items[0].metadata.name}')"
 [[ -n "$LIVE_POD" ]] || die "no primary pod for $LIVE_CLUSTER in $LIVE_NS"
+OWNER="$(live "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")"
+[[ "$OWNER" =~ ^[a-z_][a-z0-9_]*$ ]] || die "could not read the owner of live's $DB (got '$OWNER')"
 cluster_json() {
-  RENDER="$REPORT.render.yaml" BACKUP_ID="$BACKUP_ID" python3 -I - "$1" "$NS" "$IMAGE" "$NODE" "$SIZE" "$DB" "$LIVE_CLUSTER" <<'PY'
+  RENDER="$REPORT.render.yaml" BACKUP_ID="$BACKUP_ID" python3 -I - "$1" "$NS" "$IMAGE" "$NODE" "$SIZE" "$DB" "$LIVE_CLUSTER" "$OWNER" <<'PY'
 import json, os, sys, yaml
-name, ns, image, node, size, db, live_name = sys.argv[1:]
+name, ns, image, node, size, db, live_name, owner = sys.argv[1:]
 cl = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"]
 if len(cl) != 1:
     sys.exit(f"{len(cl)} Clusters in the chart's render")
@@ -132,7 +136,9 @@ spec.update({
     "imageName": image,
     "affinity": {"nodeSelector": {"kubernetes.io/hostname": node}},
     "storage": {"size": size, "storageClass": live["storage"]["storageClass"]},
-    "bootstrap": {"recovery": {"source": "live", "database": db, "owner": "marketstore",
+    # The owner live's database has: CloudNativePG grants the database to
+    # the owner named here once recovery ends.
+    "bootstrap": {"recovery": {"source": "live", "database": db, "owner": owner,
                                "recoveryTarget": {"backupID": os.environ["BACKUP_ID"]}}},
     "externalClusters": [{"name": "live", "barmanObjectStore": {
         "destinationPath": live["backup"]["barmanObjectStore"]["destinationPath"],
@@ -185,8 +191,17 @@ run_job() { local pod="$1" id="$2" s out; s=$(now)
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "no job id ('$id')"; return 1; }
   if out="$(q "$NS" "$pod" -c "CALL run_job($id)" 2>&1)"; then echo "job $id ok in $(( $(now) - s )) s"
   else echo "job $id failed: $(tail -n 1 <<<"$out")"; return 1; fi; }
-migration() { { echo 'BEGIN;'; cat "$MIGRATION"; echo 'ROLLBACK;'; } \
-  | kubectl -n "$NS" exec -i "$1" -c postgres -- psql -X -v ON_ERROR_STOP=1 -q -d "$DB" 2>&1; }
+# The migration, read once; psql exits 3 on an SQL error with ON_ERROR_STOP,
+# anything else (kubectl, transport) is not the database's answer.
+if [[ -n "$MIGRATION" ]]; then
+  MIGRATION_SQL="$(cat "$MIGRATION")"
+  [[ -n "${MIGRATION_SQL//[[:space:]]/}" ]] || { echo "MIGRATION $MIGRATION is empty" >&2; exit 2; }
+fi
+mig_rc=0
+migration() { local out; mig_rc=0
+  out="$(printf 'BEGIN;\n%s\nROLLBACK;\n' "$MIGRATION_SQL" \
+    | kubectl -n "$NS" exec -i "$1" -c postgres -- psql -X -v ON_ERROR_STOP=1 -q -d "$DB" 2>&1)" || mig_rc=$?
+  printf '%s' "$out"; }
 
 # ---------------------------------------------------------------------------
 : >"$REPORT"
@@ -220,7 +235,10 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": s.get("type", "O
                   "metadata": {"name": s["metadata"]["name"], "namespace": sys.argv[1]},
                   "data": {k: s["data"][k] for k in ("ACCESS_KEY_ID", "ACCESS_SECRET_KEY")}}))' "$NS" \
   | kubectl apply -f - >/dev/null; }
-creds_out() { kubectl -n "$NS" delete secret "$S3_SECRET" --ignore-not-found >/dev/null; }
+# Confirmed gone, or the run stops and says so.
+creds_out() { kubectl -n "$NS" delete secret "$S3_SECRET" --ignore-not-found --wait=true >/dev/null \
+  && [[ -z "$(kubectl -n "$NS" get secret "$S3_SECRET" --ignore-not-found -o name)" ]] \
+  || die "the copied backup credentials ($NS/$S3_SECRET) could not be confirmed deleted: delete them by hand"; }
 
 rep "## Timings"
 rep ""
@@ -232,8 +250,8 @@ P="$C-1"
 creds_in
 restore "$C"
 creds_out
-check "copy's database has live's owner" "$(q "$NS" "$P" -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")" \
-  eq "$(q "$NS" "$P" -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")" "$(live "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")"
+copy_owner="$(q "$NS" "$P" -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")"
+check "copy's database has live's owner" "copy $copy_owner, live $OWNER" eq "$copy_owner" "$OWNER"
 check "copy runs a bookworm image" "$(codename "$P")" eq "$(codename "$P")" bookworm
 check "copy runs the image's digest" "$(image_digest "$P")" eq "$(image_digest "$P")" "${IMAGE##*@}"
 installed="$(ext "$P")"
@@ -259,8 +277,11 @@ shape="$(q "$NS" "$P" -c "SELECT (SELECT count(*) FROM timescaledb_information.h
 # update. Reported, not judged.
 mig_before="n/a"
 if [[ -n "$MIGRATION" ]]; then
-  if out="$(migration "$P")"; then mig_before="applies (rolled back)"; ok=""
-  else mig_before="refused: $(grep -m1 -E 'ERROR' <<<"$out" || tail -n 1 <<<"$out")"; ok=1; fi
+  migration "$P" >"$REPORT.mig-before"; out="$(cat "$REPORT.mig-before")"
+  ok=""
+  if (( mig_rc == 0 )); then mig_before="applies (rolled back)"
+  elif (( mig_rc == 3 )) && grep -q 'ERROR:' <<<"$out"; then mig_before="refused: $(grep -m1 'ERROR:' <<<"$out")"; ok=1
+  else mig_before="no answer from the database (exit $mig_rc): $(tail -n 1 <<<"$out")"; fi
   check "migration $(basename "$MIGRATION") is refused at $installed (the reason for the update)" "$mig_before" test -n "$ok"
 fi
 
@@ -269,6 +290,11 @@ counts "$P" "$REPORT.before"
 
 # A blocked or failing update leaves the version in place: ALTER EXTENSION is
 # one transaction (brief, "Phase 132 must measure", item 4).
+# Before the update: what the scheduler did on the old library under the new
+# PostgreSQL minor (TimescaleDB before 2.32.1 fails every background job on
+# PostgreSQL 16.16 with "cannot drop portal", upstream PR 11015). Measured.
+prelog="$(kubectl -n "$NS" logs "$P" -c postgres)" || die "cannot read $P's log"
+portal_before="$(grep -c 'cannot drop portal' <<<"$prelog" || true)"
 update_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 start=$(now)
 if out="$(q "$NS" "$P" -c "ALTER EXTENSION timescaledb UPDATE TO '$TARGET'" 2>&1)"; then upd=ok; else upd="failed: $out"; fi
@@ -306,6 +332,22 @@ t_up=$(( $(now) - start ))
 wait_healthy "$C" >/dev/null
 step "instance restart after the update (annotate to postgres up; healthy)" "$t_up; $(( $(now) - start ))"
 
+# The scheduler, not run_job: wait for the shortest-interval job's next
+# scheduled run to finish after the restart, and require it to succeed.
+restart_at="$(started)"
+sched_job="$(q "$NS" "$P" -c "SELECT job_id FROM timescaledb_information.jobs WHERE scheduled AND hypertable_name IS NOT NULL ORDER BY schedule_interval, job_id LIMIT 1")"
+[[ "$sched_job" =~ ^[0-9]+$ ]] || die "no scheduled job to watch"
+sched_res=""; start=$(now)
+while (( $(now) - start < 900 )); do
+  sched_res="$(q "$NS" "$P" -c "SELECT last_run_status FROM timescaledb_information.job_stats WHERE job_id = $sched_job AND last_run_started_at > '$restart_at' AND job_status <> 'Running'")"
+  [[ -n "$sched_res" ]] && break
+  sleep 10
+done
+check "scheduled job $sched_job runs and succeeds after the restart" "${sched_res:-no run in 900 s} ($(( $(now) - start )) s)" eq "$sched_res" Success
+postlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$start" +%Y-%m-%dT%H:%M:%SZ)")" || die "cannot read $P's log"
+portal_after="$(grep -c 'cannot drop portal' <<<"$postlog" || true)"
+check "no 'cannot drop portal' error after the update and restart" "$portal_after" eq "$portal_after" 0
+
 log "post-update checks"
 counts "$P" "$REPORT.after"
 check "row count per hypertable unchanged by the update and restart" "$(wc -l <"$REPORT.after") hypertables" \
@@ -331,7 +373,8 @@ check "no job errors since the update" "$job_errors" eq "$job_errors" 0
 
 mig_after="n/a"
 if [[ -n "$MIGRATION" ]]; then
-  out="$(migration "$P")" && ok=1 || ok=""
+  migration "$P" >"$REPORT.mig-after"; out="$(cat "$REPORT.mig-after")"
+  if (( mig_rc == 0 )); then ok=1; else ok=""; fi
   mig_after="$([[ -n "$ok" ]] && echo "applies (rolled back)" || echo "refused: $(grep -m1 -E 'ERROR' <<<"$out" || tail -n 1 <<<"$out")")"
   check "migration $(basename "$MIGRATION") applies at $TARGET (rolled back)" "$mig_after" test -n "$ok"
 fi
@@ -372,6 +415,8 @@ while IFS='|' read -r t n newest; do
     check "$t: the copy's newest is live's or a little older" "no rows on either" true
   elif [[ -z "$newest" ]]; then
     check "$t: the copy's newest is live's or a little older" "copy has no rows, live's newest $lnew" false
+  elif [[ ! "$newest" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}([ T][0-9:.]+([+-][0-9:]+)?)?$ ]]; then
+    check "$t: the copy's newest is live's or a little older" "the copy's newest '$newest' is not a time or date" false
   else
     # The literal takes the column's type (timestamptz, or date for price_daily).
     behind="$(live "SELECT CASE WHEN max($c) < '$newest' THEN 'newer than live'
@@ -398,7 +443,7 @@ metadata: {name: $C2-market, namespace: $NS}
 spec:
   cluster: {name: $C2}
   name: $DB
-  owner: postgres
+  owner: $OWNER
   ensure: present
   databaseReclaimPolicy: retain
   extensions:
@@ -442,6 +487,7 @@ rep "| Versions | copy at $installed; the image's default $target |"
 rep "| Shape | $shape |"
 rep "| Migration $(basename "${MIGRATION:-none}") at $installed | $mig_before |"
 rep "| Update | $upd, ${t_update} s |"
+rep "| 'cannot drop portal' errors on the old library, restore to update | $portal_before |"
 rep "| ERROR/FATAL lines in the instance log, update to restart | $pre_restart_errors ${rep_pre_errors:-} |"
 rep "| Database resource \`extensions:\` (second copy) | $db_res |"
 rep ""
