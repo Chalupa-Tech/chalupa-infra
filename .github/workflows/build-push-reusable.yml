@@ -38,6 +38,11 @@ on:
         required: false
         type: string
         default: '.'
+      extra_tag:
+        description: 'One more tag to push, as written (e.g. 16.16-ts2.32.3, for a consumer that reads a version from a tag without a v). Empty pushes none.'
+        required: false
+        type: string
+        default: ''
     secrets:
       TS_OAUTH_CLIENT_ID:
         required: true
@@ -68,6 +73,7 @@ jobs:
       BUILD_ARGS: ${{ inputs.build_args }}
       BUILD_CONTEXT: ${{ inputs.context }}
       PLATFORMS: ${{ inputs.platforms }}
+      EXTRA_TAG: ${{ inputs.extra_tag }}
       # No build record artifact: it holds BuildKit's raw logs, readable by
       # anyone who can read the run, where a build step could echo GH_PAT.
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
@@ -132,6 +138,20 @@ jobs:
             fi
             SEEN+="$KEY "
           done <<< "$BUILD_ARGS"
+
+          # One Docker tag, checked against Docker's tag grammar before the tag
+          # list is built (a ',' would add a tag). `latest` and the commit tag
+          # are the build's own.
+          if [ -n "$EXTRA_TAG" ]; then
+            if [[ ! "$EXTRA_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+              echo "::error::extra_tag '$EXTRA_TAG' is not a Docker tag."
+              exit 1
+            fi
+            if [[ "$EXTRA_TAG" == latest || "$EXTRA_TAG" =~ ^[0-9a-f]{7}$ ]]; then
+              echo "::error::extra_tag '$EXTRA_TAG' is a tag this build sets itself."
+              exit 1
+            fi
+          fi
 
           SHA_SHORT=$(echo "$GITHUB_SHA" | head -c 7)
           echo "sha_short=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
@@ -254,6 +274,10 @@ jobs:
           if [ "$HAS_VERSION" = "true" ]; then
             TAGS="${TAGS},${REGISTRY}:v${VERSION}"
           fi
+          if [ -n "$EXTRA_TAG" ]; then
+            TAGS="${TAGS},${REGISTRY}:${EXTRA_TAG}"
+          fi
+          echo "Tags: ${TAGS}"
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push
@@ -280,27 +304,31 @@ jobs:
       # Tailscale + /etc/hosts entries set up earlier in the job make
       # gitea.tailbecff0.ts.net reachable here.
       - name: Verify version tag landed in Gitea
-        if: ${{ steps.meta.outputs.has_version == 'true' }}
+        if: ${{ steps.meta.outputs.has_version == 'true' || inputs.extra_tag != '' }}
         env:
           GITEA_USER: ${{ secrets.GITEA_REGISTRY_USER }}
           GITEA_PASS: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          TAG="v${VERSION}"
-          IMAGE="gitea.tailbecff0.ts.net/chalupa-tech/${IMAGE_NAME}:${TAG}"
-          echo "Verifying $IMAGE is reachable..."
-          status=$(curl -sS -o /dev/null -w '%{http_code}' \
-            -u "${GITEA_USER}:${GITEA_PASS}" \
-            -H 'Accept: application/vnd.oci.image.index.v1+json' \
-            -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
-            -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
-            -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
-            "https://gitea.tailbecff0.ts.net/v2/chalupa-tech/${IMAGE_NAME}/manifests/${TAG}" || echo "000")
-          if [ "$status" != "200" ]; then
-            echo "::error::Image $IMAGE was NOT found in Gitea after push (HTTP $status)."
-            echo "::error::This is the bug class that bit sessions 68 + 100."
-            echo "::error::Manual recovery: re-run this workflow_call from the caller, or push the tag locally."
-            exit 1
-          fi
-          echo "OK: $IMAGE is reachable in Gitea."
+          TAGS=()
+          if [ -n "$VERSION" ]; then TAGS+=("v${VERSION}"); fi
+          if [ -n "$EXTRA_TAG" ]; then TAGS+=("$EXTRA_TAG"); fi
+          for TAG in "${TAGS[@]}"; do
+            IMAGE="gitea.tailbecff0.ts.net/chalupa-tech/${IMAGE_NAME}:${TAG}"
+            echo "Verifying $IMAGE is reachable..."
+            status=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -u "${GITEA_USER}:${GITEA_PASS}" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json' \
+              -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+              -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+              -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://gitea.tailbecff0.ts.net/v2/chalupa-tech/${IMAGE_NAME}/manifests/${TAG}" || echo "000")
+            if [ "$status" != "200" ]; then
+              echo "::error::Image $IMAGE was NOT found in Gitea after push (HTTP $status)."
+              echo "::error::This is the bug class that bit sessions 68 + 100."
+              echo "::error::Manual recovery: re-run this workflow_call from the caller, or push the tag locally."
+              exit 1
+            fi
+            echo "OK: $IMAGE is reachable in Gitea."
+          done

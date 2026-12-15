@@ -144,7 +144,7 @@ ctx() {
 {
   "inputs": {"image_name": $(json "$1"), "values_path": $(json "$2"), "version": $(json "$3"),
              "platforms": $(json "${CTX_PLATFORMS:-linux/arm64}"), "build_args": $(json "${CTX_BUILD_ARGS:-}"),
-             "context": $(json "${CTX_CONTEXT:-.}")},
+             "context": $(json "${CTX_CONTEXT:-.}"), "extra_tag": $(json "${CTX_EXTRA_TAG:-}")},
   "secrets": {"TS_OAUTH_CLIENT_ID": "id", "TS_OAUTH_CLIENT_SECRET": "s", "GH_PAT": "pat",
               "GITEA_REGISTRY_USER": "u", "GITEA_REGISTRY_PASSWORD": "p"},
   "needs": {"release": {"outputs": {"version": $(json "$3"), "new_release": "true"}},
@@ -511,6 +511,21 @@ for platforms in "linux/amd64 --push" "--load" "linux/amd64,"; do
   check "exit 1" rc_is 1
   check "refused: not os/arch" has log "is not a comma-separated list of os/arch"
 done
+
+# extra_tag: one Docker tag, never one the build sets itself (latest, the commit's).
+for tag in "a,b" "-x" "latest" "0123456" "1.0 2.0"; do
+  new_service "build-push-refused-extra-tag-$(printf '%s' "$tag" | tr -c 'A-Za-z0-9' '-')"
+  CTX_EXTRA_TAG="$tag" ctx go-notify "$VALUES" 0.7.0
+  run_job "$WF_BUILD" build-push
+  check "exit 1" rc_is 1
+  check "refused: extra_tag $tag" has log "::error::extra_tag"
+done
+
+new_service build-push-extra-tag
+CTX_EXTRA_TAG="16.16-ts2.32.3" ctx go-notify "$VALUES" ""
+run_job "$WF_BUILD" build-push
+check "extra_tag accepted" lacks log "::error::extra_tag"
+check "extra_tag in the tag list" has log "Tags: gitea.tailbecff0.ts.net/chalupa-tech/go-notify:0123456,gitea.tailbecff0.ts.net/chalupa-tech/go-notify:latest,gitea.tailbecff0.ts.net/chalupa-tech/go-notify:16.16-ts2.32.3"
 
 # On disk, after checkout, before the network: a context linked out of the
 # repository, and a Dockerfile linked to a file inside it.

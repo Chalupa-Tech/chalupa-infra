@@ -2,7 +2,10 @@
 # Runs the migration Job's script against a real TimescaleDB, the way a fresh
 # cluster sees it: the chart's bootstrap SQL first, then the migrations.
 # Needs psql, helm, python3 with PyYAML, and a superuser connection to an empty
-# server in PGHOST/PGUSER/PGPASSWORD (CI supplies a service container).
+# server in PGHOST/PGUSER/PGPASSWORD (CI runs base-images/cnpg-timescaledb).
+# TSDB_UPDATE=1: after the first run of every migration, update the extension
+# to the server's default version (the order the live database takes), and run
+# the rest of the script on it.
 set -euo pipefail
 
 chart="$(cd "$(dirname "$0")/../.." && pwd)/k8s/apps/schwab/timescaledb"
@@ -152,6 +155,17 @@ out="$(migrate)" || fail "first run: $out"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name LIKE 'merge\_quote\_candles%' AND scheduled")" = 3 ] || fail "three scheduled jobs"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE NOT baseline")" = "$all" ] || fail "ledger rows"
 
+installed="$(sql "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")"
+if [ -n "${TSDB_UPDATE:-}" ]; then
+  [ -z "${OUT:-}" ] || fail "OUT writes the catalog at the installed version; run it without TSDB_UPDATE"
+  target="$(sql "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
+  echo "== the extension updates from $installed to $target, after every migration ran at $installed"
+  # The update's own session, the statement its first (the loader refuses an
+  # update in a session that has already loaded the old library).
+  psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -c "ALTER EXTENSION timescaledb UPDATE TO '$target'" || fail "ALTER EXTENSION UPDATE TO $target"
+  [ "$(sql "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")" = "$target" ] || fail "the extension is not at $target after the update"
+fi
+
 # The catalog the chart produces, compared with the committed copy that the
 # dataset register's check reads (data-contracts/schema-catalog.json). Same
 # relation filter as the register's collector. Taken here, before this script
@@ -205,6 +219,15 @@ SELECT jsonb_pretty(jsonb_build_object(
 SQL
 norm() { python3 -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1])), sys.stdout, indent=2, sort_keys=True); print()' "$1"; }
 norm "$work/catalog.json" >"$work/catalog.norm.json"
+if [ -n "${TSDB_UPDATE:-}" ]; then
+  # The committed catalog is the installed version's: after the update every
+  # relation and policy must be the same, and only the version differs.
+  python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])); assert c["timescaledb"] == sys.argv[2], "the committed catalog names " + c["timescaledb"] + ", the bootstrap installed " + sys.argv[2]; c["timescaledb"] = sys.argv[3]; json.dump(c, open(sys.argv[4], "w"))' \
+    "$catalog" "$installed" "$target" "$work/catalog.committed.json" || fail "the committed catalog is not the installed version's"
+  catalog="$work/catalog.committed.json"
+  norm "$catalog" >"$work/catalog.committed.norm.json"
+  catalog="$work/catalog.committed.norm.json"
+fi
 if [ -n "${OUT:-}" ]; then
   cp "$work/catalog.norm.json" "$OUT"
   echo "wrote $OUT"

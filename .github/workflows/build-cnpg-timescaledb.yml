@@ -1,0 +1,100 @@
+---
+name: Build cnpg-timescaledb
+
+# The market database's image (base-images/cnpg-timescaledb). Its own workflow,
+# not a job in build-base-images.yml: that one rebuilds every Monday and on any
+# base-images change, and each rebuild of this image would push a new digest
+# under the same version tag. This one builds only when the image's own files
+# change (or by hand), and the chart pins the digest it records.
+#
+# A pull request builds both platforms and pushes nothing; the migration DB
+# test in validate-infra.yml builds the runner's platform again and runs every
+# migration on it. A merge to main builds and pushes
+# gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb under <sha>, latest
+# and <pg minor>-ts<timescaledb> (e.g. 16.16-ts2.32.3), the form CloudNativePG
+# reads a major from (it refuses a tag starting with v, or latest).
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'base-images/cnpg-timescaledb/**'
+      - '.github/workflows/build-cnpg-timescaledb.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'base-images/cnpg-timescaledb/**'
+      - '.github/workflows/build-cnpg-timescaledb.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The version tag, read from the Dockerfile so the two cannot disagree.
+  tag:
+    name: Version tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the PostgreSQL minor and the TimescaleDB version
+        id: tag
+        run: |
+          set -euo pipefail
+          f=base-images/cnpg-timescaledb/Dockerfile
+          pg="$(sed -nE 's#^ARG BASE=ghcr\.io/cloudnative-pg/postgresql:([0-9]+\.[0-9]+)-[0-9]{12}-system-trixie@sha256:[0-9a-f]{64}$#\1#p' "$f")"
+          ts="$(sed -nE "s#^ARG TSDB_VERSION=([0-9]+\.[0-9]+\.[0-9]+)\$#\1#p" "$f")"
+          if [[ ! "$pg" =~ ^[0-9]+\.[0-9]+$ || ! "$ts" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$f: could not read one ARG BASE (a system-trixie tag pinned by digest) and one ARG TSDB_VERSION (got '$pg', '$ts')."
+            exit 1
+          fi
+          echo "tag=${pg}-ts${ts}" | tee -a "$GITHUB_OUTPUT"
+
+  check:
+    name: Build both platforms (no push)
+    if: github.event_name == 'pull_request'
+    needs: tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: base-images/cnpg-timescaledb
+          platforms: linux/arm64,linux/amd64
+          push: false
+
+  build:
+    name: Build and push
+    if: github.event_name != 'pull_request'
+    needs: tag
+    uses: ./.github/workflows/build-push-reusable.yml
+    with:
+      image_name: cnpg-timescaledb
+      context: base-images/cnpg-timescaledb
+      extra_tag: ${{ needs.tag.outputs.tag }}
+    secrets:
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
+      GITEA_REGISTRY_USER: ${{ secrets.GITEA_REGISTRY_USER }}
+      GITEA_REGISTRY_PASSWORD: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
+
+  # The digest to pin, in the run's summary and log.
+  digest:
+    name: Digest
+    needs: [tag, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print the image reference to pin
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          ref="gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:${TAG}@${DIGEST}"
+          echo "$ref"
+          echo "Pin: \`$ref\`" >> "$GITHUB_STEP_SUMMARY"

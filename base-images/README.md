@@ -38,6 +38,28 @@ interact with OpenBao (secrets) and NATS (messaging).
 - No shell — `bao`, `nats`, and `jq` must be invoked directly as the container entrypoint or via
   `exec` form; not usable in shell scripts without a shell layer
 
+### `cnpg-timescaledb`
+
+**Registry:** `gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb`
+
+The market database's image (`k8s/apps/schwab/timescaledb`): CloudNativePG's `system` PostgreSQL 16
+base for Debian trixie, pinned by digest, plus Timescale's `timescaledb-2-postgresql-16` and
+`timescaledb-2-loader-postgresql-16` packages, each pinned by SHA-256. Built by its own workflow,
+`build-cnpg-timescaledb.yml`, only when its files change, never on the weekly schedule: the chart
+pins the digest, and a rebuild would move the version tag.
+
+**Tags:** `<sha_short>`, `latest`, and `<pg minor>-ts<timescaledb>` (e.g. `16.16-ts2.32.3`), the
+form CloudNativePG reads the PostgreSQL major from. Pin it as `<image>:<that tag>@sha256:<digest>`:
+CloudNativePG refuses a bare digest, `latest` and a tag starting with `v`.
+
+**Upgrades:** Timescale's package ships the library of every TimescaleDB version from 2.13.0, so
+the image runs a database still at an older version until `ALTER EXTENSION timescaledb UPDATE`.
+The build fails unless the image holds `TSDB_INSTALLED`'s library, the update script from it to
+`TSDB_VERSION`, and a control file naming `TSDB_VERSION`. The migration DB test in
+`validate-infra.yml` builds the image and runs every migration on it, at the installed version
+and after the update. Procedure: chalupa-brain
+`workstreams/platform/briefs/2026-12-database-upgrades.md`.
+
 ## Tagging Strategy
 
 Tags are driven by git tags on this repo (`chalupa-infra`):
