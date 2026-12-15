@@ -143,6 +143,11 @@ func TestHopKeyedComparesMessages(t *testing.T) {
 		t.Errorf("a keyed hop wrote hop.day")
 	}
 	f := hopFactKey(t, w, "hop.day.snapshots")
+	q := w.asked["sql hop public.quotes"]
+	if len(q) != 1 || !strings.Contains(q[0], `count(distinct ("index_symbol", "time")) as hop_keys`) ||
+		!strings.Contains(q[0], `count(distinct ("index_symbol", "time", "symbol", "symbol", "symbol")) as hop_distinct`) {
+		t.Errorf("keyed hop SQL does not count the movers key and id: %v", q)
+	}
 	if got := value.Format(f.Args["held"]); got != "78,802" {
 		t.Errorf("held %s, want the keys", got)
 	}
