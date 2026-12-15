@@ -53,6 +53,12 @@ clusters = [d for d in docs if d["kind"] == "Cluster"]
 if len(clusters) != 1:
     sys.exit(f"{len(clusters)} Cluster objects in the render")
 initdb = clusters[0]["spec"]["bootstrap"]["initdb"]
+# CloudNativePG grants inRoles after initdb and after every migration, so a predefined read-all role
+# there would undo 022 whatever the database tests show.
+for role in (clusters[0]["spec"].get("managed") or {}).get("roles") or []:
+    bad = {"pg_read_all_data", "pg_write_all_data"} & set(role.get("inRoles") or [])
+    if bad:
+        sys.exit(f"managed role {role['name']} has inRoles {sorted(bad)}")
 handled = {"database", "owner", "postInitTemplateSQL", "postInitApplicationSQL", "postInitApplicationSQLRefs"}
 if set(initdb) - handled:
     sys.exit(f"initdb keys this script does not apply: {sorted(set(initdb) - handled)}")
@@ -122,6 +128,13 @@ for f in "$work"/boot/*.sql; do
   psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f "$f" >/dev/null || fail "bootstrap step $(basename "$f")"
 done
 [ "$(sql "SELECT count(*) FROM pg_extension WHERE extname = 'timescaledb'")" = 1 ] || fail "bootstrap did not install timescaledb"
+# Before any migration: no login holds read-all from the bootstrap, and both services can already work on
+# what the bootstrap created (a rebuilt cluster serves them before the migration Job runs).
+[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE g.rolname IN ('pg_read_all_data', 'pg_write_all_data')")" = 0 ] \
+  || fail "the bootstrap grants a predefined read-all or write-all role"
+[ "$(sql "SELECT has_table_privilege('grafana', 'public.quotes', 'SELECT') AND has_schema_privilege('grafana', 'public', 'USAGE')
+            AND has_table_privilege('marketstore', 'public.quotes', 'SELECT, INSERT, UPDATE, DELETE') AND has_schema_privilege('marketstore', 'public', 'USAGE')")" = t ] \
+  || fail "after the bootstrap alone, grafana cannot read quotes or marketstore cannot write them"
 
 echo "== fresh cluster: both migrations run"
 out="$(migrate)" || fail "first run: $out"
