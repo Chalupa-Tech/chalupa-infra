@@ -450,6 +450,13 @@ func (d *Doc) condition0(path, typ string) value.Value {
 // Ref is a reference one object holds to another.
 type Ref struct{ Kind, Name, UID string }
 
+// Self is the object's own identity as a reference: its kind, name and
+// uid, as the read that listed it proved them.
+func Self(d *Doc) (Ref, bool) {
+	o, ok := readObject(d)
+	return Ref{Kind: o.kind, Name: o.name, UID: o.uid}, ok
+}
+
 // Controller is the one ownerReferences entry with controller true (at most
 // one may have it, K4), complete with kind, name and uid. None is Absent;
 // a malformed list is Incomplete; two controllers are Ambiguous.

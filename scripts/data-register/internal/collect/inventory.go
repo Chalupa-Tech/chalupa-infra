@@ -543,7 +543,7 @@ func (c *Collector) readPods() error {
 	}
 	rss := source.IndexBy(rsl.Items("items"), rsl.OK(), source.ByNamespacedName)
 	idx := source.IndexBy(pods.Items("items"), pods.OK(), source.ByNamespacedName)
-	held := map[string][]value.Value{}
+	held := map[string][]owned{}
 	running := map[string]map[string]bool{}
 	inScope := map[string]bool{}
 	for _, ns := range c.Cfg.Scope {
@@ -563,7 +563,7 @@ func (c *Collector) readPods() error {
 		if !ok {
 			return fmt.Errorf("pod %s: its volumes could not be read", key)
 		}
-		owner := c.ownerOf(key, pod, rss)
+		owner, uid := c.ownerOf(key, pod, rss)
 		phase := pod.Enum("status.phase", "pod.phase")
 		// Unknown: the node stopped reporting, and the pod may run
 		unsure := !phase.Known() || value.Is(phase, "Unknown").True()
@@ -580,7 +580,9 @@ func (c *Collector) readPods() error {
 			st := source.IndexBy(pod.OptItems("status.containerStatuses"), pod.OK(), source.ByField("name"))
 			// an owner that cannot be named counts as one of its own: it
 			// still makes the container name shared
-			who := value.Format(owner)
+			// and two incarnations of one owner (one kind and name, two
+			// uids) are two owners (Codex review 369 #8)
+			who := value.Format(owner) + " " + uid
 			if !owner.Known() {
 				who = "pod " + key
 			}
@@ -618,7 +620,7 @@ func (c *Collector) readPods() error {
 			}
 		}
 		for _, cl := range claims {
-			held[cl] = append(held[cl], owner)
+			held[cl] = append(held[cl], owned{owner, uid})
 		}
 	}
 	if ps := pods.Problems(); len(ps) > 0 {
@@ -627,40 +629,72 @@ func (c *Collector) readPods() error {
 	c.inv.running = running
 	c.inv.owners = map[string]value.Value{}
 	for cl, os := range held {
-		c.inv.owners[cl] = value.Agree(value.Name, os...)
+		c.inv.owners[cl] = agreeOwners(os)
 	}
 	return nil
 }
 
-// ownerOf is the owner of the pod at key (namespace/name).
-func (c *Collector) ownerOf(key string, pod *source.Doc, rss *source.Index) value.Value {
+// owned is an owner as rendered and the uid of the object it names.
+type owned struct {
+	name value.Value
+	uid  string
+}
+
+// agreeOwners is the one owner of every pod mounting a claim: their names
+// agree, and so do the uids behind them. Two controllers of one kind and
+// name (an owner deleted and created again) render alike and are not one
+// owner (Codex review 369 #8, 345 #7).
+func agreeOwners(os []owned) value.Value {
+	names := make([]value.Value, len(os))
+	uids := map[string]bool{}
+	for i, o := range os {
+		names[i] = o.name
+		uids[o.uid] = true
+	}
+	v := value.Agree(value.Name, names...)
+	if v.Known() && len(uids) != 1 {
+		return value.UnreadName(value.NOwner, value.Conflict)
+	}
+	return v
+}
+
+// ownerOf is the owner of the pod at key (namespace/name), and the uid of
+// the object that owner names: the pod's own, its controller's, or the
+// Deployment's behind its ReplicaSet. The uid is kept beside the rendered
+// name, which drops it, so owners are compared with it (Codex review 369
+// #8). An owner not read has no uid.
+func (c *Collector) ownerOf(key string, pod *source.Doc, rss *source.Index) (value.Value, string) {
 	ns, name, _ := strings.Cut(key, "/")
 	ref, l := pod.Controller()
 	switch l {
 	case value.Absent:
-		return c.names.N(value.NOwner, "Pod/"+name, "")
+		self, ok := source.Self(pod)
+		if !ok {
+			return value.UnreadName(value.NOwner, value.Missing), ""
+		}
+		return c.names.N(value.NOwner, "Pod/"+name, ""), self.UID
 	case value.Found:
 	default:
-		return value.UnreadName(value.NOwner, l.Why())
+		return value.UnreadName(value.NOwner, l.Why()), ""
 	}
 	if ref.Kind != "ReplicaSet" {
-		return c.names.N(value.NOwner, ref.Kind+"/"+ref.Name, "")
+		return c.names.N(value.NOwner, ref.Kind+"/"+ref.Name, ""), ref.UID
 	}
 	rs, l := rss.Get(ns + "/" + ref.Name)
 	if l != value.Found {
-		return value.UnreadName(value.NOwner, l.Why())
+		return value.UnreadName(value.NOwner, l.Why()), ""
 	}
 	if f := source.ControlledBy(pod, rs); !f.True() {
 		// the ReplicaSet of that name is not the one the pod names
-		return value.UnreadName(value.NOwner, value.Conflict)
+		return value.UnreadName(value.NOwner, value.Conflict), ""
 	}
 	switch dref, l := rs.Controller(); l {
 	case value.Found:
-		return c.names.N(value.NOwner, dref.Kind+"/"+dref.Name, "")
+		return c.names.N(value.NOwner, dref.Kind+"/"+dref.Name, ""), dref.UID
 	case value.Absent:
-		return c.names.N(value.NOwner, "ReplicaSet/"+ref.Name, "")
+		return c.names.N(value.NOwner, "ReplicaSet/"+ref.Name, ""), ref.UID
 	default:
-		return value.UnreadName(value.NOwner, l.Why())
+		return value.UnreadName(value.NOwner, l.Why()), ""
 	}
 }
 

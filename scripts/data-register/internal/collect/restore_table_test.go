@@ -272,6 +272,11 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", "l != value.Absent || inRoster != len(byName.Keys()) {", "l != value.Absent || (inRoster != len(byName.Keys()) && false) {")}},
 	{[]string{"345#5", "1m:roster-leader"}, "the leader listed as its own follower", restoration{pkg: pCollect, run: "^TestReplicaRosterIsTheClusters$",
 		edits: one("internal/collect/inventory.go", "if _, l := byName.Get(lead.Server); l != value.Absent || inRoster", "if _, l := byName.Get(lead.Server); (l != value.Absent && false) || inRoster")}},
+	// ---- phase 1m item 1, class ownership-compared-after-identity-loss (session 466)
+	{[]string{"369#8", "1m:owner-uid-agree"}, "owners agreed by rendered name alone", restoration{pkg: pCollect, run: "^TestClaimOwnerIsOneIncarnation$",
+		edits: one("internal/collect/inventory.go", "\tif v.Known() && len(uids) != 1 {\n", "\tif false {\n")}},
+	{[]string{"369#8", "1m:owner-uid-dropped"}, "a controller's uid dropped before agreement", restoration{pkg: pCollect, run: "^TestClaimOwnerIsOneIncarnation$",
+		edits: one("internal/collect/inventory.go", `return c.names.N(value.NOwner, ref.Kind+"/"+ref.Name, ""), ref.UID`, `return c.names.N(value.NOwner, ref.Kind+"/"+ref.Name, ""), ""`)}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},

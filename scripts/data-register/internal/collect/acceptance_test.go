@@ -1016,3 +1016,27 @@ func TestReplicaRosterIsTheClusters(t *testing.T) {
 		}
 	}
 }
+
+// Codex review 369 #8 (345 #7): two pods mounting one claim whose
+// controllers have one kind and name but two uids (an owner deleted and
+// created again) have two owners, not one: the claim's owner is not read.
+// A second pod of the same incarnation agrees.
+func TestClaimOwnerIsOneIncarnation(t *testing.T) {
+	second := func(uid string) *world {
+		return &world{edit: rewrite("pods", func(v any) any {
+			items := v.(map[string]any)["items"].([]any)
+			p := clone(pod("schwab-ddowell", "timescaledb-9", "Running", "Cluster/timescaledb", []string{"x"}, "timescaledb-1")).(map[string]any)
+			if uid != "" {
+				p["metadata"].(map[string]any)["ownerReferences"].([]any)[0].(map[string]any)["uid"] = uid
+			}
+			v.(map[string]any)["items"] = append(items, p)
+			return v
+		})}
+	}
+	if v, _ := run(t, second("")).Volume("schwab-ddowell/timescaledb-1"); v == nil || !v.Owner.Known() {
+		t.Fatalf("two pods of one owner: %v", v)
+	}
+	if v, _ := run(t, second("uid-another-incarnation")).Volume("schwab-ddowell/timescaledb-1"); v == nil || v.Owner.Known() {
+		t.Errorf("two incarnations of Cluster/timescaledb read as one owner: %v", v)
+	}
+}
