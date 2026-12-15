@@ -209,21 +209,32 @@
 # before OpenBao moved to openbao.chalupatech.com kept the old
 # pi-k3s.chalupatech.com discovery URL, and Gitea's OpenBao sign-in answered
 # 500 ("no provider for OpenBao") until it was updated (2026-12-15).
-# A fingerprint of the values on docker1 says when they last reached Gitea:
-# only a change runs update-oauth, and then Gitea restarts, because a running
-# Gitea keeps a provider it has loaded and does not re-read an updated one.
+# The source is updated when its sign-in does not redirect to OpenBao with this
+# client ID, or when the values differ from the fingerprint kept on docker1 of
+# those last applied (the secret cannot be read back). An update restarts
+# Gitea, which keeps a provider it has loaded. After any change the sign-in
+# must redirect to OpenBao before the fingerprint is written.
+- name: Check the OpenBao client credentials from OpenBao are not empty
+  ansible.builtin.assert:
+    that:
+      - gitea_oidc_client_id | length > 0
+      - gitea_oidc_client_secret | length > 0
+    fail_msg: The Gitea OIDC client ID or secret read from OpenBao is empty
+    quiet: true
+
 - name: List Gitea's auth sources
   ansible.builtin.command: docker exec -u git gitea gitea admin auth list --vertical-bars
   register: gitea_auth_list
   changed_when: false
 
-# Columns are ID | Name | Type | Enabled; a name may hold spaces, so a row is
-# split on the bars and the name compared whole.
+# Columns are ID | Name | Type | Enabled, padded with tabs; a name may hold
+# spaces, so a row is split on the bars, only the tab padding is stripped, and
+# the name is compared whole.
 - name: Find the OpenBao auth source in Gitea
   ansible.builtin.set_fact:
     gitea_setup_auth_rows: >-
       {{ gitea_auth_list.stdout_lines[1:] | reject('match', '^\s*$')
-         | map('split', '|') | map('map', 'trim') | map('list') | list }}
+         | map('split', '|') | map('map', 'regex_replace', '^\t+|\t+$', '') | map('list') | list }}
     gitea_setup_openbao_values:
       name: OpenBao
       provider: openidConnect
@@ -244,11 +255,25 @@
       Gitea's auth source list has an unexpected header or row, more than one
       source named OpenBao, or one that is not OAuth2; fix it by hand
 
+- name: Check the OpenBao auth source is enabled
+  ansible.builtin.assert:
+    that: gitea_setup_auth_rows | selectattr('1', 'equalto', 'OpenBao') | rejectattr('3', 'equalto', 'true') | list | length == 0
+    fail_msg: >-
+      Gitea's OpenBao auth source is disabled; this role does not enable it.
+      Enable it in Gitea's admin pages, or remove it so the role adds it again
+
 - name: Read the fingerprint of the OpenBao source values last applied
   ansible.builtin.slurp:
     src: "{{ gitea_data_dir }}/.openbao-auth-source.sha256"
   register: gitea_setup_openbao_applied
   failed_when: false
+
+- name: Try the OpenBao sign-in as it is
+  ansible.builtin.uri:
+    url: "http://localhost:{{ gitea_http_port }}/user/oauth2/OpenBao"
+    follow_redirects: none
+    status_code: [200, 301, 302, 303, 307, 308, 404, 500]
+  register: gitea_setup_signin_before
 
 - name: Decide whether the OpenBao source needs adding or updating
   ansible.builtin.set_fact:
@@ -256,14 +281,17 @@
       {{ (gitea_setup_auth_rows | selectattr('1', 'equalto', 'OpenBao') | map('first') | list + [''])[0] }}
     gitea_setup_openbao_fingerprint: "{{ gitea_setup_openbao_values | to_json(sort_keys=true) | hash('sha256') }}"
     gitea_setup_openbao_applied_fingerprint: "{{ (gitea_setup_openbao_applied.content | default('') | b64decode | trim) }}"
+    gitea_setup_signin_prefix: https://openbao.chalupatech.com/ui/vault/identity/oidc/provider/default/authorize?
+    gitea_setup_signin_client: "client_id={{ gitea_oidc_client_id | urlencode }}"
+  no_log: true
 
-# The secret goes in on stdin, not in docker exec's arguments, which Docker
-# records in its exec events.
 - name: Register OpenBao as OIDC login provider in Gitea
   ansible.builtin.command:
+    # The secret goes in on stdin, not in docker exec's arguments, which Docker
+    # records in its exec events.
     argv: >-
       {{ ['docker', 'exec', '-i', '-u', 'git', 'gitea', 'sh', '-c',
-          'IFS= read -r s; exec gitea admin auth "$@" --secret "$s"', 'sh']
+          'IFS= read -r s && [ -n "$s" ] || exit 64; exec gitea admin auth "$@" --secret "$s"', 'sh']
          + (['update-oauth', '--id=' ~ gitea_setup_openbao_source_id] if gitea_setup_openbao_source_id else ['add-oauth'])
          + ['--name=' ~ gitea_setup_openbao_values.name,
             '--provider=' ~ gitea_setup_openbao_values.provider,
@@ -275,6 +303,8 @@
   when: >-
     not gitea_setup_openbao_source_id
     or gitea_setup_openbao_fingerprint != gitea_setup_openbao_applied_fingerprint
+    or not (gitea_setup_signin_before.location | default('')).startswith(gitea_setup_signin_prefix)
+    or gitea_setup_signin_client not in (gitea_setup_signin_before.location | default('')).split('?', 1)[-1].split('&')
   changed_when: true
   no_log: true
 
@@ -286,6 +316,8 @@
   when:
     - gitea_setup_openbao_registered is changed
     - gitea_setup_openbao_source_id | length > 0
+  # The module returns the container's inspect data, its database password included.
+  no_log: true
 
 - name: Wait for Gitea after the restart
   ansible.builtin.uri:
@@ -300,7 +332,20 @@
     - gitea_setup_openbao_registered is changed
     - gitea_setup_openbao_source_id | length > 0
 
-# Inline, not a handler: it must follow the update it records, in this run.
+- name: Check the OpenBao sign-in now redirects to OpenBao with this client  # noqa: no-handler
+  ansible.builtin.uri:
+    url: "http://localhost:{{ gitea_http_port }}/user/oauth2/OpenBao"
+    follow_redirects: none
+    status_code: [302, 303, 307]
+  register: gitea_setup_signin_after
+  retries: 6
+  delay: 5
+  until: >-
+    (gitea_setup_signin_after.location | default('')).startswith(gitea_setup_signin_prefix)
+    and gitea_setup_signin_client in (gitea_setup_signin_after.location | default('')).split('?', 1)[-1].split('&')
+  when: gitea_setup_openbao_registered is changed
+
+# Inline, not a handler: it must follow the change it records, in this run.
 - name: Record the fingerprint of the OpenBao source values applied  # noqa: no-handler
   ansible.builtin.copy:
     content: "{{ gitea_setup_openbao_fingerprint }}\n"
