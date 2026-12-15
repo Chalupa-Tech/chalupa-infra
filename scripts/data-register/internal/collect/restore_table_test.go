@@ -323,6 +323,10 @@ var restoredDefects = []cited{
 		edits: one("internal/value/names.go", "\tif err != nil || msecs/msecsPer31Days > maxMonths {\n", "\tif _ = msecs; err != nil {\n")}},
 	{[]string{"345#11", "e2#88", "1m:quantity-clamp"}, "a quantity the owner clamped read as a size", restoration{pkg: pSource, run: "^TestParseQuantity$",
 		edits: one("internal/source/doc.go", "q.CmpInt64(math.MaxInt64) >= 0 {", "q.CmpInt64(math.MaxInt64) > 0 {")}},
+	{[]string{"345#8", "1m:first-zero-none"}, "NATS's zero first time, its \"none\", read as malformed", restoration{pkg: pCollect, run: "^TestStreamFirstTime$",
+		edits: one("internal/collect/inventory.go", `t, n := s.TimeOrNone("state.first_ts"), s.Num("state.messages", value.Count)`, `t, n := s.Time("state.first_ts"), s.Num("state.messages", value.Count)`)}},
+	{[]string{"345#8", "1m:first-zero-messages"}, "a zero first time beside messages read as none", restoration{pkg: pCollect, run: "^TestStreamFirstTime$",
+		edits: one("internal/collect/inventory.go", "\tcase (t.State == value.NotApplicable) != (n.F() == 0):\n", "\tcase false:\n")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},

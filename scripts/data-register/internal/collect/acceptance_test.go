@@ -1081,3 +1081,34 @@ func TestRecoveryEvidenceIsThisIncarnations(t *testing.T) {
 		t.Errorf("the chunk-span read is not bounded to recent chunks: %v", q)
 	}
 }
+
+// An empty stream's first_ts is Go's zero time, NATS's "none" (live,
+// session 466): its oldest message is not applicable, not malformed. A
+// zero time beside messages is not read; the Unix epoch is a malformed
+// answer, which stops the run (Codex review 345 #8).
+func TestStreamFirstTime(t *testing.T) {
+	s := run(t, &world{})
+	tok, _ := s.Stream("SCHWAB_TOKENS")
+	if tok == nil || tok.FirstTime.State != value.NotApplicable {
+		t.Fatalf("an empty stream's first time: %v", tok)
+	}
+	if ev, _ := s.Stream("EVENTS"); ev == nil || !ev.FirstTime.Known() {
+		t.Fatalf("a stream's first time: %v", ev)
+	}
+	firstTS := func(ts string) *world {
+		return &world{edit: rewrite("jsz nats-0", func(v any) any {
+			for _, x := range v.(map[string]any)["account_details"].([]any)[0].(map[string]any)["stream_detail"].([]any) {
+				if m := x.(map[string]any); m["name"] == "EVENTS" {
+					m["state"].(map[string]any)["first_ts"] = ts
+				}
+			}
+			return v
+		})}
+	}
+	if ev, _ := run(t, firstTS("0001-01-01T00:00:00Z")).Stream("EVENTS"); ev == nil || ev.FirstTime.State != value.NotRead {
+		t.Errorf("zero beside messages: %v", ev)
+	}
+	if _, err := collector(firstTS("1970-01-01T00:00:00Z")).Collect(); err == nil {
+		t.Error("the epoch as a first time: the run went on")
+	}
+}

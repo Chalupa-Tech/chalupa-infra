@@ -454,9 +454,15 @@ func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxB
 			reps = append(reps, obj{"name": s, "current": true, "offline": false, "lag": 0})
 		}
 	}
+	// NATS writes Go's zero time as an empty stream's first_ts (seen live,
+	// session 466)
+	first := ago(3 * day)
+	if msgs == 0 {
+		first = "0001-01-01T00:00:00Z"
+	}
 	return obj{"name": name,
 		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "discard": "old", "num_replicas": 3},
-		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": ago(3 * day)},
+		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": first},
 		"cluster":         obj{"leader": leader, "replicas": reps},
 		"consumer_detail": consumers}
 }

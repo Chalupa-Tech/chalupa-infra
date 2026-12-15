@@ -497,6 +497,21 @@ func (d *Doc) time0(path string) value.Value {
 	return d.timeOf(path, s)
 }
 
+// TimeOrNone is the time at path (required) from an owner that writes
+// Go's zero time for "none": NATS's state.first_ts of a stream holding no
+// message. That zero time is not applicable, not a sentinel; the Unix
+// epoch and any other malformed time still fail. Use it only where the
+// owner documents the zero time so (the live run of session 466 showed
+// NATS does).
+func (d *Doc) TimeOrNone(path string) value.Value {
+	if s, ok := d.str(path); ok && s == goZeroTime {
+		return d.state(value.NA(value.Time, value.Empty))
+	}
+	return d.Time(path)
+}
+
+const goZeroTime = "0001-01-01T00:00:00Z"
+
 // OptTime is the time at path; absent or empty is "never" (not applicable).
 func (d *Doc) OptTime(path string) value.Value { return d.state(d.optTime0(path)) }
 

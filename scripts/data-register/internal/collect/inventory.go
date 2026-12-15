@@ -105,6 +105,21 @@ func (c *Collector) readStreams() error {
 	return nil
 }
 
+// firstTime is a stream's oldest message time: none when it holds no
+// message, which NATS writes as Go's zero time; a zero time beside
+// messages, or a time beside none, contradicts itself (Codex review 345
+// #8).
+func firstTime(s *source.Doc) value.Value {
+	t, n := s.TimeOrNone("state.first_ts"), s.Num("state.messages", value.Count)
+	switch {
+	case !t.Known() && t.State != value.NotApplicable, !n.Known():
+		return t
+	case (t.State == value.NotApplicable) != (n.F() == 0):
+		return value.Unread(value.Time, value.Conflict)
+	}
+	return t
+}
+
 func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot.Stream {
 	if len(copies) == 0 {
 		// every server lists the stream twice: nothing of it is known
@@ -154,7 +169,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		Replicas:  replicas,
 		Messages:  count("state.messages", value.Count),
 		Bytes:     count("state.bytes", value.Bytes),
-		FirstTime: s.Time("state.first_ts"),
+		FirstTime: firstTime(s),
 		Leader:    value.UnreadName(value.NServer, value.Follower),
 		Subjects:  value.Agree(value.List, subjects...),
 		// 0 and -1 are no limit; max_age is in nanoseconds.
