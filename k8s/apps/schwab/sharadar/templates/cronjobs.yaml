@@ -2,7 +2,9 @@
 Three suspended templates, never scheduled; each run is a Job made from one
 (`kubectl create job --from=cronjob/<name>`). Order and commands:
 scripts/sharadar_checks/README.md in py-ranking-rig. run.sh holds the volume's
-lock for a whole run, so a second Job exits 7 while one runs.
+lock for a whole run, so a second Job exits 7 while one runs. That lock is the
+only guard: concurrencyPolicy governs scheduled runs, never a Job made with
+--from, so these templates set none.
 */}}
 {{- $templates := list
   (dict "name" "sharadar-receive" "mode" "receive" "deadline" .Values.job.activeDeadlineSeconds.receive "key" false)
@@ -20,7 +22,6 @@ metadata:
 spec:
   suspend: true
   schedule: "0 0 1 1 *"
-  concurrencyPolicy: Forbid
   jobTemplate:
     spec:
       {{- include "sharadar.jobSpec" (dict "root" $ "mode" .mode "deadline" .deadline "key" .key) | nindent 6 }}
