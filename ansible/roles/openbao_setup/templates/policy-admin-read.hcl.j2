@@ -2,11 +2,12 @@
 # Held through the identity group `admins` (oidc_setup.yml), so an ordinary
 # OIDC or userpass login of a managed user with openbao_admin_read: true can
 # list policies, auth roles and identities without the root token.
-# Writes stay with this role's Ansible run (root token), so OpenBao changes
-# stay in code.
 #
-# Nothing here reads secret/ or any OIDC client (a client read returns its
-# secret), and no path grants create, update, delete or sudo.
+# What this policy adds: list and read only. Nothing here reads secret/ or any
+# OIDC client (a client read returns its secret), and no path grants create,
+# update, delete or sudo; configuration changes stay with this role's Ansible
+# run. A member's login also keeps its user-<name>-policy, which has writes of
+# its own (policy-user.hcl.j2): this file does not narrow those.
 
 # Policies: names and their text.
 path "sys/policies/acl" {
