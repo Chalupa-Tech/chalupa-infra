@@ -119,7 +119,7 @@ PSQL="kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U pos
 ```
 
 What a set must not have:
-- a grant on any of its relations, chunks, compressed chunks or continuous-aggregate materializations to a role it does not name, or to PUBLIC, column grants and grant options included;
+- a grant on any of its relations, chunks, compressed chunks or continuous-aggregate materializations to a role it does not name, or to PUBLIC, column grants, sequence USAGE and grant options included;
 - a parent table outside the set that one of its tables inherits from: reading the parent reads the child's rows;
 - a view, materialized view or continuous aggregate outside the schema that reads it, in another restricted set too, unless declared in `released`;
 - a `SECURITY DEFINER` function whose owner can read it and that another role can execute, or that a trigger outside the set fires or a view outside it calls (neither needs the caller's EXECUTE), unless declared in `released`;

@@ -970,6 +970,12 @@ sql "SET ROLE papertrader; CREATE TABLE public.rt_pt020 (id bigserial PRIMARY KE
 [ "$(seqs020 marketstore | tr ' ' '\n' | grep '^rt_pt020_id_seq:' | paste -sd ' ' -)" = "rt_pt020_id_seq:SELECT rt_pt020_id_seq:UPDATE" ] || fail "020: marketstore's rights on papertrader's later sequence: $(seqs020 marketstore)"
 [ "$(seqs020 grafana | tr ' ' '\n' | grep '^rt_pt020_id_seq:')" = "rt_pt020_id_seq:SELECT" ] || fail "020: grafana's rights on papertrader's later sequence: $(seqs020 grafana)"
 sql "DROP TABLE public.rt_pt020"
+# Both logins reach public through their own USAGE, not PUBLIC's.
+sql "REVOKE USAGE ON SCHEMA public FROM PUBLIC"
+[ "$(sql "SET ROLE grafana; SELECT count(*) FROM public.quotes")" = "$(sql "SELECT count(*) FROM public.quotes")" ] || fail "020: grafana cannot read public without PUBLIC's USAGE"
+sql "SET ROLE marketstore; INSERT INTO public.quotes (time, symbol, price, volume, source) VALUES (TIMESTAMPTZ '2099-06-02 15:00:00+00', 'RT020', 1, 1, 't')" \
+  || fail "020: marketstore cannot write public without PUBLIC's USAGE"
+sql "GRANT USAGE ON SCHEMA public TO PUBLIC"
 # No login reads everything now, and nothing is declared: the check passes on the migrated database.
 out="$("$chart/checks/restricted-grants.sh" "$chart/restricted-schemas.yaml" 2>&1)" || fail "the grants check on the migrated database: $out"
 
@@ -1081,6 +1087,11 @@ breach021 release-path "a reader that can update another role's large object" \
 breach021 unreleased-function "a SECURITY DEFINER function a view calls" \
   "CREATE FUNCTION public.rt_vf() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM rtest.ledger'; REVOKE ALL ON FUNCTION public.rt_vf() FROM PUBLIC; CREATE VIEW public.rt_fv AS SELECT public.rt_vf() AS n" \
   "DROP VIEW public.rt_fv; DROP FUNCTION public.rt_vf()"
+breach021 relation-access "sequence USAGE for an outsider" \
+  "CREATE SEQUENCE rtest.rt_seq; ALTER SEQUENCE rtest.rt_seq OWNER TO rtest_owner; GRANT USAGE ON SEQUENCE rtest.rt_seq TO rt_outsider" "DROP SEQUENCE rtest.rt_seq"
+breach021 unreleased-function "a SECURITY DEFINER function in a schema the outsider cannot use" \
+  "CREATE FUNCTION rtest.rt_hidden() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM rtest.ledger'; ALTER FUNCTION rtest.rt_hidden() OWNER TO rtest_owner; GRANT EXECUTE ON FUNCTION rtest.rt_hidden() TO rt_outsider" \
+  "DROP FUNCTION rtest.rt_hidden()"
 breach021 foreign-server "a foreign server" "CREATE FOREIGN DATA WRAPPER rt_fdw; CREATE SERVER rt_srv FOREIGN DATA WRAPPER rt_fdw" "DROP SERVER rt_srv; DROP FOREIGN DATA WRAPPER rt_fdw"
 breach021 can-become "a reader that can SET ROLE to the writer" "GRANT rt_writer TO rt_reader WITH INHERIT FALSE" "REVOKE rt_writer FROM rt_reader"
 breach021 default-privilege "a default privilege for an outsider" \
@@ -1137,5 +1148,8 @@ printf 'restricted_sets:\n  - {schema: rtest, owner: rtest_owner, readers: [rt_r
 if out="$("$chart/checks/restricted-grants.sh" "$work/bad021.yaml" 2>&1)"; then fail "a set with no why passed"; fi
 printf 'restricted_sets:\n  - {schema: rtest, owner: rtest_owner, readers: [pg_monitor], why: x}\n' >"$work/bad021.yaml"
 if out="$("$chart/checks/restricted-grants.sh" "$work/bad021.yaml" 2>&1)"; then fail "a predefined role as a reader passed"; fi
+printf 'restricted_sets:\n  - schema: rtest\n    owner: rtest_owner\n    readers: [rt_reader]\n    readers: [rt_reader, rt_outsider]\n    why: x\n' >"$work/bad021.yaml"
+if out="$("$chart/checks/restricted-grants.sh" "$work/bad021.yaml" 2>&1)"; then fail "a declaration with a repeated key passed"; fi
+grep -q "duplicate key 'readers'" <<<"$out" || fail "a repeated key was refused for another reason: $out"
 
 echo "ok"

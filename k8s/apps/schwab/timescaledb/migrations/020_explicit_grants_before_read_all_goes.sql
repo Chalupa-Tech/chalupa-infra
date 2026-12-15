@@ -18,6 +18,8 @@
 -- object in public under another role's SET ROLE grants it explicitly.
 -- A table created in a restricted schema gets none of them.
 
+-- The predefined roles give USAGE on every schema whatever its ACL; public's USAGE for PUBLIC is not assumed.
+GRANT USAGE ON SCHEMA public TO marketstore, grafana;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO marketstore;
 -- pg_write_all_data gives UPDATE on sequences (enough for nextval) and pg_read_all_data SELECT; not USAGE.
 GRANT SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO marketstore;

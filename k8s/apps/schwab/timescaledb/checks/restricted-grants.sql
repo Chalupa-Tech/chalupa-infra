@@ -183,6 +183,11 @@ v AS (
   WHERE r.rolname NOT IN (SELECT role FROM allowed a WHERE a.schema = x.schema)
     AND (has_table_privilege(r.oid, x.oid, pr.p)
          OR (pr.p IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') AND has_any_column_privilege(r.oid, x.oid, pr.p)))
+  UNION ALL  -- a sequence's USAGE shows its last value in pg_sequences, schema USAGE or not
+  SELECT 'relation-access', x.oid::regclass::text, r.rolname || ' holds USAGE'
+  FROM rels x JOIN pg_class c ON c.oid = x.oid AND c.relkind = 'S' CROSS JOIN ordinary r
+  WHERE r.rolname NOT IN (SELECT role FROM allowed a WHERE a.schema = x.schema)
+    AND has_sequence_privilege(r.oid, x.oid, 'USAGE')
   UNION ALL
   SELECT 'relation-public', x.oid::regclass::text, 'PUBLIC holds ' || a.privilege_type
   FROM rels x JOIN pg_class c ON c.oid = x.oid CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE a.grantee = 0
@@ -256,7 +261,8 @@ v AS (
     AND pn.nspname NOT IN ('pg_catalog', 'information_schema')
     AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
     AND r.rolname NOT IN (SELECT role FROM allowed a WHERE a.schema = d.schema)
-    AND has_function_privilege(r.oid, p.oid, 'EXECUTE') AND has_schema_privilege(r.oid, p.pronamespace, 'USAGE')
+    -- No schema USAGE needed: a wrapper whose body is bound at creation calls it without a name lookup.
+    AND has_function_privilege(r.oid, p.oid, 'EXECUTE')
     AND p.oid::regprocedure::text <> ALL (d.released)
   UNION ALL
   SELECT DISTINCT 'unreleased-function', p.oid::regprocedure::text, 'SECURITY DEFINER as ' || pg_get_userbyid(p.proowner)

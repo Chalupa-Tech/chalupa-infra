@@ -17,7 +17,22 @@ decl_file="${1:-$here/../restricted-schemas.yaml}"
 
 decl="$(python3 -I - "$decl_file" <<'PY'
 import json, re, sys, yaml
-doc = yaml.safe_load(open(sys.argv[1])) or {}
+
+class Loader(yaml.SafeLoader):
+    pass
+
+def no_duplicates(loader, node, deep=False):
+    # A repeated key would let a later readers: or released: replace an earlier one unseen.
+    seen = set()
+    for k, _ in node.value:
+        key = loader.construct_object(k, deep=deep)
+        if key in seen:
+            sys.exit(f"{sys.argv[1]}: duplicate key {key!r} (line {k.start_mark.line + 1})")
+        seen.add(key)
+    return loader.construct_mapping(node, deep=deep)
+
+Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, no_duplicates)
+doc = yaml.load(open(sys.argv[1]), Loader=Loader) or {}
 if set(doc) - {"restricted_sets"}:
     sys.exit(f"{sys.argv[1]}: unknown top-level keys {sorted(set(doc) - {'restricted_sets'})}")
 sets = doc.get("restricted_sets") or []
