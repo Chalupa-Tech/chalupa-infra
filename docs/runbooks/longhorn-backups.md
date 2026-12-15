@@ -3,7 +3,7 @@
 Longhorn backs up every claim in the `backup-7d` and `backup-14d` groups (the table under "What runs") to MinIO on fw1 every night (platform phase-98).
 timescaledb is not in it: CloudNativePG backs it up to the `cnpg-backups` bucket (the timescaledb chart's `ScheduledBackup`, platform phase-93).
 The `longhorn-backups` bucket stays on fw1: the nightly B2 copy (`offsite-copy`, `k8s/platform/openbao/values.yaml`) copies the openbao, etcd and cnpg buckets only.
-Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `schwab-ddowell/sharadar-data`, attached only while one of its Jobs runs, gets backed up.
+Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `schwab-ddowell/sharadar-data`, attached only while one of its Jobs runs, will be backed up once it rejoins a group.
 
 ## What runs
 
@@ -39,7 +39,7 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | git: victoria-traces values, `persistentVolume.extraLabels` |
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
-| `schwab-ddowell/sharadar-data` | `backup-14d` | git: the sharadar chart's `templates/pvc.yaml` (data-estate phase 1zy): the Sharadar pulls, which cannot be downloaded again |
+| `schwab-ddowell/sharadar-data` | none until encrypted (`backup-14d` after platform phase-98a) | git: the sharadar chart's `templates/pvc.yaml` (data-estate phase 1zy): the Sharadar pulls, which cannot be downloaded again |; out of the group since #661, because Sharadar's yes covers encrypted backups only and these have no encryption set
 
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
@@ -93,11 +93,11 @@ for v in json.load(sys.stdin)["items"]:
 kubectl -n longhorn-system get backupvolumes.longhorn.io
 ```
 
-Two alerts watch the eight claims.
+Two alerts watch the seven claims in a backup group.
 `LonghornBackupMissing` fires when a claim has had no completed backup for 30h.
 It finds each claim's volume through kube-state-metrics' current binding (`kube_persistentvolumeclaim_info`), not Longhorn's labels, which a released volume keeps: after a claim is recreated, its old volume's backups do not count for the new one.
 It holds a binding for 6h after its series stops, so an overdue claim keeps firing through a gap; `LonghornBackupUnwatched` fires for the claim 2h after the series stops (claim deleted or renamed, kube-state-metrics not scraped), before that hold ends.
-If Longhorn's own metrics stop, every claim looks unbacked and `LonghornBackupMissing` fires for all eight.
+If Longhorn's own metrics stop, every claim looks unbacked and `LonghornBackupMissing` fires for all seven.
 Both rules list the same claims, and `scripts/ci-tests/longhorn-backup-alert-test.sh` fails if they differ: a claim added to or renamed in one goes in the other.
 
 ## Turning backups off

@@ -757,9 +757,7 @@ spec:
               label_replace(label_replace(label_replace(
                 last_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim=~"vmsingle-vmstack|observability-grafana|server-volume-victoria-logs-victoria-logs-single-server-0|server-volume-victoria-traces-vt-single-server-0"}[6h])
                 or
-                last_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim=~"nats-js-nats-[0-2]"}[6h])
-                or
-                last_over_time(kube_persistentvolumeclaim_info{namespace="schwab-ddowell", persistentvolumeclaim=~"sharadar-data"}[6h]),
+                last_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim=~"nats-js-nats-[0-2]"}[6h]),
               "volume", "$1", "volumename", "(.+)"), "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")
             )
             unless on (volume)
@@ -779,7 +777,7 @@ spec:
         # deleted or renamed, kube-state-metrics down) drops out of it after
         # 6h. This fires first, 2h after the series stops. Its own rule, not an
         # `or` in the one above, so that rule's tests can feed one claim at a
-        # time. Same eight claims: longhorn-backup-alert-test.sh fails if the
+        # time. Same seven claims (schwab-ddowell/sharadar-data rejoins with its backups, platform phase-98a): longhorn-backup-alert-test.sh fails if the
         # two lists differ.
         - alert: LonghornBackupUnwatched
           expr: |
@@ -790,7 +788,6 @@ spec:
             or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-0"}[1h])
             or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-1"}[1h])
             or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-2"}[1h])
-            or absent_over_time(kube_persistentvolumeclaim_info{namespace="schwab-ddowell", persistentvolumeclaim="sharadar-data"}[1h])
           for: 1h
           labels:
             severity: warning
