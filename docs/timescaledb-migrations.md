@@ -126,6 +126,8 @@ What a set must not have:
 - a reader or writer that can also write (a single column too) or create outside restricted schemas, unless declared in `release_paths`;
 - a publication that includes any of its relations, by table, by schema (the chunks' schema too) or through a parent.
 
+A grant on single columns of a compressed hypertable fails in TimescaleDB 2.19.3 (`column "<name>" of relation "_compressed_hypertable_N" does not exist`, measured in the DB test), so give a role a whole table or a released view, not columns.
+
 The script exits 0 when nothing is found, 1 with the list of problems, and 2 when the check could not run or did not finish: an exit of 2 is never a pass.
 
 ## What stays in the bootstrap SQL
