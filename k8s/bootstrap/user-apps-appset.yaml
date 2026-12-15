@@ -63,7 +63,7 @@ spec:
             namespace: schwab-ddowell
             wave: "1"
           # The Sharadar pulls and checks (data-estate phase 1zy): suspended Job
-          # templates, the paid key from OpenBao, and the pulls' backed-up volume.
+          # templates, the paid key from OpenBao, and the pulls' retained volume.
           - name: schwab-ddowell-sharadar
             path: k8s/apps/schwab/sharadar
             namespace: schwab-ddowell

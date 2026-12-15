@@ -15,8 +15,8 @@ image:
 
 # The pulls are snapshots that cannot be downloaded again (p1 and x1, 2026-12-11),
 # so the volume keeps its data when its claim goes (longhorn-single: Retain, two
-# replicas) and is in the daily Longhorn backup to MinIO on fw1, which the B2
-# copy does not cover: the operator's copy of p1 and x1 is the second site
+# replicas). It is in no Longhorn backup until those are encrypted (backupGroup
+# below); the operator's copy of p1 and x1 is the second copy, and p2 has none
 # (docs/runbooks/longhorn-backups.md). Size: p1 1.5 GB, x1 2.1 GB, a 14-table
 # pull about 3.7 GB (zipped, read in place; session 402's and 421's check 9),
 # digests a few MB each, and check 9 wants the next pull, 3 GB for the SEC files
@@ -29,7 +29,9 @@ storage:
   # No Longhorn backups until they are encrypted: Sharadar's yes (question 1,
   # 2026-12-08) is for "your own encrypted backups", and MinIO on fw1 has no
   # encryption set. The pulls are on two replicas; p1 and x1 also on the
-  # operator's machine. Platform phase-98a encrypts them; then set backup-14d.
+  # operator's machine. Platform phase-98a encrypts them; then set backup-14d
+  # and add the claim back to LonghornBackupMissing, LonghornBackupUnwatched and
+  # their test (scripts/ci-tests/longhorn-backup-alert*), which no longer list it.
   backupGroup: ""
   # Empty: the claim is provisioned. A restore sets the restored PV's name, a rollback
   # the original's, by PR before the claim is deleted (docs/runbooks/longhorn-backups.md).
