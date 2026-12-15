@@ -56,7 +56,7 @@ var restoredDefects = []cited{
 	{[]string{"e4#73"}, "a claim's owner taken from the first pod listed", restoration{pkg: pCollect, run: "^TestClaimOwnerNeedsAgreement$",
 		edits: one("internal/collect/inventory.go", "c.inv.owners[cl] = agreeOwners(os)", "c.inv.owners[cl] = os[0].name")}},
 	// ---- P3 exactly one
-	{[]string{"e2#32", "e2#64", "e4#45", "e4#63"}, "a repeated or derived key resolved by overwrite", restoration{pkg: pSource, run: "^TestKeyedByDerivedCollision$",
+	{[]string{"e2#32", "e2#64", "e4#45"}, "a repeated or derived key resolved by overwrite", restoration{pkg: pSource, run: "^TestKeyedByDerivedCollision$",
 		edits: one("internal/source/decoders.go", "\t\tif _, seen := out[k]; seen || dup[k] {\n\t\t\tv.bad(Ambiguous)\n\t\t\tdup[k] = true\n\t\t\tdelete(out, k)\n\t\t\tcontinue\n\t\t}\n", "\t\t_ = dup\n")}},
 	{[]string{"e4#63"}, "a node's first InternalIP taken", restoration{pkg: pCollect, run: "^TestGenerator$",
 		edits: one("internal/source/read.go", "\ta, l := x.Get(\"InternalIP\")\n", "\tvar a *Doc\n\tl := value.Absent\n\tfor _, ad := range n.OptItems(\"status.addresses\") {\n\t\tif t, _ := ad.str(\"type\"); t == \"InternalIP\" && a == nil {\n\t\t\ta, l = ad, value.Found\n\t\t}\n\t}\n\t_ = x\n")}},
@@ -64,7 +64,7 @@ var restoredDefects = []cited{
 		edits: one("internal/source/decoders.go", "\t\t\tif seen[k] {\n", "\t\t\tif false {\n")}},
 	{[]string{"e2#41", "e4#41"}, "a flag label taken from the first of several samples", restoration{pkg: pSource, run: "^TestExpositionDuplicates$",
 		edits: one("internal/source/decoders.go", "\tif len(hits) != 1 {\n\t\treturn \"\", false\n\t}\n\tfor _, l := range hits[0].Label {", "\tif len(hits) == 0 {\n\t\treturn \"\", false\n\t}\n\tfor _, l := range hits[0].Label {")}},
-	{[]string{"e4#17", "e4#57"}, "first-row-wins for duplicate consumers", brokenCollectors[0]},
+	{[]string{"e4#17", "e4#57"}, "first-row-wins for duplicate consumers", broken("first-row-wins for duplicate consumers")},
 	{[]string{"e4#35"}, "a consumer listed twice on another copy not a conflict", restoration{pkg: pCollect, run: "^TestGenerator$",
 		edits: one("internal/collect/inventory.go", "\t\t\tcase value.Ambiguous:\n\t\t\t\tkdup = true\n", "")}},
 	{[]string{"e4#67"}, "two conditions of one type: the first taken", restoration{pkg: pSource, run: "^TestCondition$",
@@ -90,8 +90,8 @@ var restoredDefects = []cited{
 	{[]string{"e2#25", "e4#18"}, "a list shorter than its declared size counted", restoration{pkg: pValue, run: "^TestCountOf$",
 		edits: one("internal/value/logic.go", "\tcase declared >= 0 && int64(n) != declared:\n\t\treturn Unread(Count, Conflict)\n", "")}},
 	{[]string{"e2#59", "e4#37"}, "the configured replicas taken as the total", restoration{pkg: pCollect, run: "^TestShortReplicaListIsNotATotal$",
-		edits: one("internal/collect/inventory.go", "st.ReplicasTotal = value.Agree(value.Count, value.Sum(value.Count, followers, value.Of(value.Count, 1)), replicas)", "st.ReplicasTotal = replicas")}},
-	{[]string{"e2#33", "e2#55"}, "the VictoriaMetrics status gate off", brokenCollectors[1]},
+		edits: one("internal/source/read.go", "\ta, l := x.Get(\"InternalIP\")\n", "\ta, l := x.Get(\"InternalIP\")\n\tfor _, it := range n.OptItems(\"status.addresses\") {\n\t\tif ty, _ := it.str(\"type\"); ty == \"InternalIP\" {\n\t\t\ta, l = it, value.Found\n\t\t\tbreak\n\t\t}\n\t}\n")}},
+	{[]string{"e2#33", "e2#55"}, "the VictoriaMetrics status gate off", broken("the VictoriaMetrics status gate off")},
 	{[]string{"e2#37"}, "PromQL warnings accepted", restoration{pkg: pSource, run: "^TestVectorPartialAnswer$",
 		edits: one("internal/source/decoders.go", "\tif ws := d.OptItems(\"warnings\"); len(ws) > 0 {", "\tif ws := d.OptItems(\"warnings\"); len(ws) < 0 {")}},
 	{[]string{"e2#37"}, "VictoriaMetrics isPartial accepted", restoration{pkg: pSource, run: "^TestVectorPartialAnswer$",
@@ -455,4 +455,15 @@ func failures(out string) string {
 		}
 	}
 	return strings.Join(fs, " ")
+}
+
+// broken is the broken collector of that id: by name, not by position,
+// so a credit cannot drift onto another collector (review 466 R15 sweep).
+func broken(id string) restoration {
+	for _, b := range brokenCollectors {
+		if b.id == id {
+			return b
+		}
+	}
+	panic("no broken collector " + id)
 }

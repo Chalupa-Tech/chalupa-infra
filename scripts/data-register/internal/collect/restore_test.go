@@ -103,7 +103,7 @@ func restoreAndRun(t *testing.T, r restoration) (failed bool, out string) {
 		// a build failure is not the test catching the defect
 		t.Fatalf("%s: the restored code did not build or run:\n%s", r.id, out)
 	}
-	if strings.Contains(out, "\npanic: ") || strings.Contains(out, "panic: test timed out") {
+	if strings.Contains(out, "\npanic: ") || strings.Contains(out, "panic: test timed out") || strings.Contains(out, "\nfatal error: ") {
 		// a panic or a timeout is not the test catching the defect: the
 		// restored code never reached the wrong answer the row credits
 		// (Codex review 466 #8)
