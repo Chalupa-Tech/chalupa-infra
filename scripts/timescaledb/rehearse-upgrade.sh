@@ -92,6 +92,11 @@ nonempty_file() { [[ -s "$1" ]]; }
 # psql in a pod. -X and one -c per call: each call is its own session.
 q() { local ns="$1" pod="$2"; shift 2
   kubectl -n "$ns" exec "$pod" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" "$@"; }
+# mark <pod>: writes a line to the instance log and sets m to its text, the
+# positive control for a log read (a quiet log is a clean one, an unread one
+# is not).
+mark() { m="rehearse-upgrade marker $(date +%s)-$RANDOM"
+  q "$NS" "$1" -c "DO \$\$BEGIN RAISE WARNING '$m'; END\$\$" >/dev/null 2>&1 || die "cannot write a marker to $1's log"; }
 # Live reads run in read-only transactions: a statement that would write fails.
 live() { kubectl -n "$LIVE_NS" exec "$LIVE_POD" -c postgres -- env PGOPTIONS='-c default_transaction_read_only=on' \
   psql -X -v ON_ERROR_STOP=1 -At -d "$DB" -c "$1"; }
@@ -374,8 +379,7 @@ counts "$P" "$REPORT.before"
 # Before the update: what the scheduler did on the old library under the new
 # PostgreSQL minor (TimescaleDB before 2.32.1 fails every background job on
 # PostgreSQL 16.16 with "cannot drop portal", upstream PR 11015). Measured.
-prelog="$(kubectl -n "$NS" logs "$P" -c postgres)" || die "cannot read $P's log"
-portal_before="$(grep -c 'cannot drop portal' <<<"$prelog" || true)"
+portal_before="$(q "$NS" "$P" -c "SELECT count(*) FROM timescaledb_information.job_errors WHERE err_message LIKE 'cannot drop portal%'")"
 fix_record "$P"
 record_fix_main="$record_fix"
 update_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -394,14 +398,18 @@ pre_restart="$(run_job "$P" "$light_job")" && pre_ok=1 || pre_ok=""
 check "a job runs after the update, before the restart" "$pre_restart" test -n "$pre_ok"
 # The log since the update began: a read that fails stops the run, a clean
 # log counts zero.
+mark "$P"
 podlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$update_at")" || die "cannot read $P's log"
 # A positive control: an empty or unparsed log is not a clean one.
-grep -q '"error_severity":"' <<<"$podlog" || die "$P's log since the update has no JSON log lines; cannot judge it"
+grep -qF "$m" <<<"$podlog" || die "$P's log since the update lacks this run's marker; cannot judge it"
 portal_pre="$(grep -c 'cannot drop portal' <<<"$podlog" || true)"
-errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" | grep -v 'cannot drop portal' || true)"
+# The update stops the old library's background workers: those FATAL lines
+# are expected.
+errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" | grep -v 'cannot drop portal' \
+  | grep -vE '"message":"terminating background worker [^"]*(\\"[^"]*)*due to administrator command' || true)"
 pre_restart_errors="$(grep -c . <<<"$errlines" || true)"
 rep_pre_errors="$(grep -oE '"message":"[^"]{0,160}' <<<"$errlines" | sort | uniq -c | head -n 5 | tr '\n' ';' || true)"
-check "no ERROR, FATAL or PANIC in the instance log between the update and the restart, but the old library's 'cannot drop portal' ($portal_pre)" "$pre_restart_errors ${rep_pre_errors}" eq "$pre_restart_errors" 0
+check "no ERROR, FATAL or PANIC in the instance log between the update and the restart, but the old library's 'cannot drop portal' ($portal_pre) and its workers' termination" "$pre_restart_errors ${rep_pre_errors}" eq "$pre_restart_errors" 0
 
 started() { q "$NS" "$P" -c "SELECT pg_postmaster_start_time()" 2>/dev/null || true; }
 was="$(started)"
@@ -431,8 +439,9 @@ while (( $(now) - start < 900 )); do
   sleep 10
 done
 check "scheduled job $sched_job runs and succeeds after the restart" "${sched_res:-no run in 900 s} ($(( $(now) - start )) s)" eq "$sched_res" Success
+mark "$P"
 postlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$start" +%Y-%m-%dT%H:%M:%SZ)")" || die "cannot read $P's log"
-grep -q '"error_severity":"' <<<"$postlog" || die "$P's log since the restart has no JSON log lines; cannot judge it"
+grep -qF "$m" <<<"$postlog" || die "$P's log since the restart lacks this run's marker; cannot judge it"
 portal_after="$(grep -c 'cannot drop portal' <<<"$postlog" || true)"
 check "no 'cannot drop portal' error after the update and restart" "$portal_after" eq "$portal_after" 0
 catalog_checks "copy at $TARGET" "$P"
@@ -579,7 +588,7 @@ rep "| Shape | $shape |"
 rep "| Migration $(basename "${MIGRATION:-none}") at $installed | $mig_before |"
 rep "| Version record | $record_fix_main |"
 rep "| Update | $upd, ${t_update} s |"
-rep "| 'cannot drop portal' errors on the old library, restore to update | $portal_before |"
+rep "| Jobs failed with 'cannot drop portal' on the old library (job_errors, restore to update) | $portal_before |"
 rep "| ERROR/FATAL lines in the instance log, update to restart | $pre_restart_errors ${rep_pre_errors:-} |"
 rep "| Database resource \`extensions:\` (second copy) | $db_res |"
 rep ""
