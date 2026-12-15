@@ -397,12 +397,14 @@ jobs:
       - name: Every stream and table has a contract, and REPORT.md is current
         run: scripts/ci-tests/data-register-test.sh
 
-  # On the database's own image, built here from base-images/cnpg-timescaledb
+  # On the database's own images, built here from base-images/cnpg-timescaledb
   # for the runner's platform (build-cnpg-timescaledb.yml builds and pushes
-  # both). Two legs: every migration at the version the chart's bootstrap
-  # installs, and the same with `ALTER EXTENSION timescaledb UPDATE` to the
-  # image's default version after the first run, the order the live database
-  # takes, so CI tests the upgrade and the migrations that follow it.
+  # both platforms). Three legs:
+  # - bookworm, every migration at the version the chart's bootstrap installs;
+  # - bookworm, the same with `ALTER EXTENSION timescaledb UPDATE` to the
+  #   image's default version after the first run, the order the live database
+  #   takes, so CI tests the update and the migrations that follow it;
+  # - trixie, which cannot start the chart's version, bootstrapped at its own.
   timescaledb-migrations-db-test:
     name: TimescaleDB Migrations DB Test (${{ matrix.leg }})
     needs: changes
@@ -412,21 +414,32 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - leg: installed version
+          - leg: bookworm, chart version
+            distro: bookworm
             update: ''
-          - leg: after the update
+            at_default: ''
+          - leg: bookworm, after the update
+            distro: bookworm
             update: '1'
+            at_default: ''
+          - leg: trixie, image version
+            distro: trixie
+            update: ''
+            at_default: '1'
     env:
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: ci
       TSDB_UPDATE: ${{ matrix.update }}
+      TSDB_BOOTSTRAP_AT_DEFAULT: ${{ matrix.at_default }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Build the database image
-        run: docker build -t cnpg-timescaledb:ci base-images/cnpg-timescaledb
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: docker build --build-arg "DISTRO=$DISTRO" -t cnpg-timescaledb:ci base-images/cnpg-timescaledb
 
       # The image has no entrypoint that makes a database (CloudNativePG's
       # instance manager does that), so the server is made here: initdb, then

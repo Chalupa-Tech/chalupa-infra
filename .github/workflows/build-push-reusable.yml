@@ -39,7 +39,7 @@ on:
         type: string
         default: '.'
       extra_tag:
-        description: 'One more tag to push, as written (e.g. 16.16-ts2.32.3, for a consumer that reads a version from a tag without a v). Empty pushes none.'
+        description: 'One more tag to push, lowercase (e.g. 16.16-ts2.32.3-trixie, for a consumer that reads a version from a tag without a v). Empty pushes none.'
         required: false
         type: string
         default: ''
@@ -140,11 +140,12 @@ jobs:
           done <<< "$BUILD_ARGS"
 
           # One Docker tag, checked against Docker's tag grammar before the tag
-          # list is built (a ',' would add a tag). `latest` and the commit tag
-          # are the build's own.
+          # list is built (a ',' would add a tag), lowercase only: Gitea folds a
+          # tag's case, so LATEST would replace latest. `latest` and the commit
+          # tag are the build's own.
           if [ -n "$EXTRA_TAG" ]; then
-            if [[ ! "$EXTRA_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
-              echo "::error::extra_tag '$EXTRA_TAG' is not a Docker tag."
+            if [[ ! "$EXTRA_TAG" =~ ^[a-z0-9_][a-z0-9_.-]{0,127}$ ]]; then
+              echo "::error::extra_tag '$EXTRA_TAG' is not a lowercase Docker tag."
               exit 1
             fi
             if [[ "$EXTRA_TAG" == latest || "$EXTRA_TAG" =~ ^[0-9a-f]{7}$ ]]; then

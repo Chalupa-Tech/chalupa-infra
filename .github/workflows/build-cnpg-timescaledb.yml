@@ -7,12 +7,18 @@ name: Build cnpg-timescaledb
 # under the same version tag. This one builds only when the image's own files
 # change (or by hand), and the chart pins the digest it records.
 #
-# A pull request builds both platforms and pushes nothing; the migration DB
-# test in validate-infra.yml builds the runner's platform again and runs every
-# migration on it. A merge to main builds and pushes
-# gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb under <sha>, latest
-# and <pg minor>-ts<timescaledb> (e.g. 16.16-ts2.32.3), the form CloudNativePG
-# reads a major from (it refuses a tag starting with v, or latest).
+# One Dockerfile, two images (build argument DISTRO): bookworm starts the
+# database at TimescaleDB 2.19.3 and updates it; trixie serves it from 2.21.4
+# (Timescale's trixie packages start there). See the Dockerfile.
+#
+# A pull request builds both platforms of both and pushes nothing; the
+# migration DB test in validate-infra.yml builds them again for the runner's
+# platform and runs every migration on them. A merge to main builds and pushes
+# gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb under <sha>, latest and
+# <pg minor>-ts<timescaledb>-<distro> (e.g. 16.16-ts2.32.3-trixie), the form
+# CloudNativePG reads a major from (it refuses a tag starting with v, or latest).
+# <sha> and latest name whichever of the two pushed last: pin the version tag
+# with its digest, never those.
 
 on:
   pull_request:
@@ -31,12 +37,14 @@ permissions:
   contents: read
 
 jobs:
-  # The version tag, read from the Dockerfile so the two cannot disagree.
+  # The version tags, read from the Dockerfile so the two cannot disagree
+  # (check.sh in the build checks the PostgreSQL binary against the same tag).
   tag:
-    name: Version tag
+    name: Version tags
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      bookworm: ${{ steps.tag.outputs.bookworm }}
+      trixie: ${{ steps.tag.outputs.trixie }}
     steps:
       - uses: actions/checkout@v4
       - name: Read the PostgreSQL minor and the TimescaleDB version
@@ -44,19 +52,23 @@ jobs:
         run: |
           set -euo pipefail
           f=base-images/cnpg-timescaledb/Dockerfile
-          pg="$(sed -nE 's#^ARG BASE=ghcr\.io/cloudnative-pg/postgresql:([0-9]+\.[0-9]+)-[0-9]{12}-system-trixie@sha256:[0-9a-f]{64}$#\1#p' "$f")"
           ts="$(sed -nE "s#^ARG TSDB_VERSION=([0-9]+\.[0-9]+\.[0-9]+)\$#\1#p" "$f")"
-          if [[ ! "$pg" =~ ^[0-9]+\.[0-9]+$ || ! "$ts" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::$f: could not read one ARG BASE (a system-trixie tag pinned by digest) and one ARG TSDB_VERSION (got '$pg', '$ts')."
-            exit 1
-          fi
-          echo "tag=${pg}-ts${ts}" | tee -a "$GITHUB_OUTPUT"
+          [[ "$ts" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$f: no single ARG TSDB_VERSION (got '$ts')."; exit 1; }
+          for d in bookworm trixie; do
+            pg="$(sed -nE "s#^ARG BASE_${d}=ghcr\.io/cloudnative-pg/postgresql:([0-9]+\.[0-9]+)-[0-9]{12}-system-${d}@sha256:[0-9a-f]{64}\$#\1#p" "$f")"
+            [[ "$pg" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::$f: no single ARG BASE_${d} (a system-${d} tag pinned by digest; got '$pg')."; exit 1; }
+            echo "${d}=${pg}-ts${ts}-${d}" | tee -a "$GITHUB_OUTPUT"
+          done
 
   check:
-    name: Build both platforms (no push)
+    name: Build ${{ matrix.distro }} for both platforms (no push)
     if: github.event_name == 'pull_request'
     needs: tag
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [bookworm, trixie]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -66,35 +78,58 @@ jobs:
         with:
           context: base-images/cnpg-timescaledb
           platforms: linux/arm64,linux/amd64
+          build-args: DISTRO=${{ matrix.distro }}
           push: false
 
-  build:
-    name: Build and push
+  # One job per release, not a matrix: a reusable workflow's outputs from a
+  # matrix keep only one leg's digest.
+  build-bookworm:
+    name: Build and push bookworm
     if: github.event_name != 'pull_request'
     needs: tag
     uses: ./.github/workflows/build-push-reusable.yml
     with:
       image_name: cnpg-timescaledb
       context: base-images/cnpg-timescaledb
-      extra_tag: ${{ needs.tag.outputs.tag }}
+      build_args: DISTRO=bookworm
+      extra_tag: ${{ needs.tag.outputs.bookworm }}
     secrets:
       TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
       TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
       GITEA_REGISTRY_USER: ${{ secrets.GITEA_REGISTRY_USER }}
       GITEA_REGISTRY_PASSWORD: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
 
-  # The digest to pin, in the run's summary and log.
+  # After bookworm, so latest and <sha> end on the image the database runs last.
+  build-trixie:
+    name: Build and push trixie
+    if: github.event_name != 'pull_request'
+    needs: [tag, build-bookworm]
+    uses: ./.github/workflows/build-push-reusable.yml
+    with:
+      image_name: cnpg-timescaledb
+      context: base-images/cnpg-timescaledb
+      build_args: DISTRO=trixie
+      extra_tag: ${{ needs.tag.outputs.trixie }}
+    secrets:
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
+      GITEA_REGISTRY_USER: ${{ secrets.GITEA_REGISTRY_USER }}
+      GITEA_REGISTRY_PASSWORD: ${{ secrets.GITEA_REGISTRY_PASSWORD }}
+
+  # The references to pin, in the run's summary and log.
   digest:
-    name: Digest
-    needs: [tag, build]
+    name: Digests
+    needs: [tag, build-bookworm, build-trixie]
     runs-on: ubuntu-latest
     steps:
-      - name: Print the image reference to pin
+      - name: Print the image references to pin
         env:
-          TAG: ${{ needs.tag.outputs.tag }}
-          DIGEST: ${{ needs.build.outputs.digest }}
+          BOOKWORM: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:${{ needs.tag.outputs.bookworm }}@${{ needs.build-bookworm.outputs.digest }}
+          TRIXIE: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:${{ needs.tag.outputs.trixie }}@${{ needs.build-trixie.outputs.digest }}
         run: |
           set -euo pipefail
-          ref="gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:${TAG}@${DIGEST}"
-          echo "$ref"
-          echo "Pin: \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
+          for ref in "$BOOKWORM" "$TRIXIE"; do
+            [[ "$ref" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest in $ref"; exit 1; }
+            echo "$ref"
+            echo "- \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
+          done
