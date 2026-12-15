@@ -53,6 +53,12 @@ clusters = [d for d in docs if d["kind"] == "Cluster"]
 if len(clusters) != 1:
     sys.exit(f"{len(clusters)} Cluster objects in the render")
 initdb = clusters[0]["spec"]["bootstrap"]["initdb"]
+# CloudNativePG grants inRoles after initdb and after every migration, so a predefined read-all role
+# there would undo 022 whatever the database tests show.
+for role in (clusters[0]["spec"].get("managed") or {}).get("roles") or []:
+    bad = {"pg_read_all_data", "pg_write_all_data"} & set(role.get("inRoles") or [])
+    if bad:
+        sys.exit(f"managed role {role['name']} has inRoles {sorted(bad)}")
 handled = {"database", "owner", "postInitTemplateSQL", "postInitApplicationSQL", "postInitApplicationSQLRefs"}
 if set(initdb) - handled:
     sys.exit(f"initdb keys this script does not apply: {sorted(set(initdb) - handled)}")
@@ -122,6 +128,22 @@ for f in "$work"/boot/*.sql; do
   psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f "$f" >/dev/null || fail "bootstrap step $(basename "$f")"
 done
 [ "$(sql "SELECT count(*) FROM pg_extension WHERE extname = 'timescaledb'")" = 1 ] || fail "bootstrap did not install timescaledb"
+# Before any migration: no login holds read-all from the bootstrap, and both services can already work on
+# what the bootstrap created (a rebuilt cluster serves them before the migration Job runs).
+[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE g.rolname IN ('pg_read_all_data', 'pg_write_all_data')")" = 0 ] \
+  || fail "the bootstrap grants a predefined read-all or write-all role"
+# One privilege per call: has_table_privilege reads 'SELECT, INSERT' as either, not both.
+[ "$(sql "SELECT has_table_privilege('grafana', 'public.quotes', 'SELECT') AND has_schema_privilege('grafana', 'public', 'USAGE')
+            AND has_table_privilege('marketstore', 'public.quotes', 'SELECT') AND has_table_privilege('marketstore', 'public.quotes', 'INSERT')
+            AND has_table_privilege('marketstore', 'public.quotes', 'UPDATE') AND has_table_privilege('marketstore', 'public.quotes', 'DELETE')
+            AND has_schema_privilege('marketstore', 'public', 'USAGE')")" = t ] \
+  || fail "after the bootstrap alone, grafana cannot read quotes or marketstore cannot write them"
+# A table papertrader makes before the migration Job (EnsureSchema at startup) is read by grafana too.
+sql "SET ROLE papertrader; CREATE TABLE public.rt_pt_boot (id bigserial PRIMARY KEY)"
+[ "$(sql "SELECT has_table_privilege('grafana', 'public.rt_pt_boot', 'SELECT') AND has_sequence_privilege('grafana', 'public.rt_pt_boot_id_seq', 'SELECT')
+            AND has_table_privilege('marketstore', 'public.rt_pt_boot', 'INSERT') AND has_sequence_privilege('marketstore', 'public.rt_pt_boot_id_seq', 'UPDATE')")" = t ] \
+  || fail "after the bootstrap alone, a table papertrader makes is not reached by grafana and marketstore"
+sql "DROP TABLE public.rt_pt_boot"
 
 echo "== fresh cluster: both migrations run"
 out="$(migrate)" || fail "first run: $out"
@@ -919,8 +941,8 @@ grep -q "re-stamped 0 full-fetch rows" <<<"$out" || fail "019 re-run changed row
 
 echo "== restricted schemas (020, 021): no login reads everything, and the grants check holds"
 export PGDATABASE="$db" EXPECT_DB="$db"   # checks/restricted-grants.sh connects through the environment
-# 020: with pg_read_all_data and pg_write_all_data gone, grafana and marketstore keep exactly what they
-# hold now on every relation in public, less the four private ones (data-boundaries phase 2).
+# 020 and 022: with pg_read_all_data and pg_write_all_data gone, grafana and marketstore keep exactly what
+# those roles gave them on every relation in public, less the four private ones (data-boundaries phase 2).
 private020="'kalshi_trade_log', 'kalshi_trade_results', 'operator_pick_entries', 'operator_pick_lines'"
 privs020() {  # role
   sql "SELECT coalesce(string_agg(c.relname || ':' || p, ' ' ORDER BY c.relname, p), '')
@@ -940,11 +962,18 @@ g_before="$(privs020 rt_ref_ra)" m_before="$(privs020 rt_ref_rw)" gs_before="$(s
 sql "DROP ROLE rt_ref_ra; DROP ROLE rt_ref_rw"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)"; }
 c_before="$(counts020)"
-# The grants check fails on the database as it is today: both logins read everything.
+# 022 takes read-all away. Given back as the bootstrap gave it before 022, the check names both logins,
+# and 022 run again revokes it (a live database had the memberships when 022 first ran).
+readall022() { sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles r ON r.oid = m.member
+                    WHERE r.rolname IN ('grafana', 'marketstore') AND g.rolname IN ('pg_read_all_data', 'pg_write_all_data')"; }
+[ "$(readall022)" = 0 ] || fail "022: a login still holds read-all after the migrations ran"
+sql "GRANT pg_read_all_data, pg_write_all_data TO marketstore; GRANT pg_read_all_data TO grafana"
 out="$("$chart/checks/restricted-grants.sh" "$chart/restricted-schemas.yaml" 2>&1)" && fail "the grants check passed with read-all logins: $out"
 grep -q "privileged-role | grafana | member of pg_read_all_data" <<<"$out" || fail "the grants check missed grafana's read-all: $out"
 grep -q "privileged-role | marketstore | member of pg_read_all_data, member of pg_write_all_data" <<<"$out" || fail "the grants check missed marketstore's: $out"
-sql "REVOKE pg_read_all_data FROM grafana; REVOKE pg_read_all_data, pg_write_all_data FROM marketstore"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '022'"
+out="$(migrate 2>&1)" || fail "022 run again: $out"
+[ "$(readall022)" = 0 ] || fail "022 left a read-all membership"
 [ "$(privs020 grafana)" = "$g_before" ] || fail "020: grafana without read-all differs: $(diff <(tr ' ' '\n' <<<"$g_before") <(tr ' ' '\n' <<<"$(privs020 grafana)"))"
 [ "$(privs020 marketstore)" = "$m_before" ] || fail "020: marketstore without read-all/write-all differs: $(diff <(tr ' ' '\n' <<<"$m_before") <(tr ' ' '\n' <<<"$(privs020 marketstore)"))"
 [ "$(seqs020 marketstore)" = "$ms_before" ] || fail "020: marketstore's sequence rights differ: $(seqs020 marketstore) (read-all and write-all gave: $ms_before)"

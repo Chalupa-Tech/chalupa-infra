@@ -53,9 +53,10 @@ spec:
         # CloudNativePG reconciles this list both ways, so price_writer (migration
         # 015, whose role go-market-store's price transactions SET) must be named
         # here or the next reconcile revokes it and every price write fails.
+        # No pg_read_all_data or pg_write_all_data: they reach every schema, a
+        # restricted one included. Its rights in public are explicit (migration
+        # 020), and 022 revokes the two memberships as well.
         inRoles:
-          - pg_read_all_data
-          - pg_write_all_data
           - price_writer
       # The price tables' writer role: INSERT and SELECT on them only (grants in
       # migration 015). NOLOGIN; marketstore takes it with SET LOCAL ROLE.
@@ -68,8 +69,8 @@ spec:
         login: true
         passwordSecret:
           name: timescaledb-grafana-secret
-        inRoles:
-          - pg_read_all_data
+        # No inRoles: its SELECT on public is explicit (migration 020), and
+        # pg_read_all_data would also read every restricted schema (022 revokes it).
       # papertrader owns its own tables (paper_fills, paper_positions,
       # paper_cash) via EnsureSchema at app startup; CREATE + USAGE on
       # schema public is granted in timescaledb-init-roles. No blanket
