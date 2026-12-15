@@ -61,7 +61,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (book_id, client_order_id), schema.sql:269", validity: "NOT NULL columns only" }
+    value: { completeness: "checked once by hand 2026-12-15 (data-estate phase 2, session 483), no repeatable check: the filled orders equal the fills in every book (alt-30s 51,755, alt-60s 21,632, alt-v03 106, buy-and-hold 42, limit-example 1,138, sma-5x20 16,623 at the recount), with equal quantity, price, side and symbol; no unfilled order has a filled quantity", timeliness: "none", uniqueness: "primary key (book_id, client_order_id), schema.sql:269; no non-zero broker_order_id repeats within a book (broker_order_id 0 is every rejected or canceled order)", validity: "NOT NULL columns only" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

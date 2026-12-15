@@ -57,7 +57,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "unknown", timeliness: "unknown", uniqueness: "primary key (source, order_id, observed_at)", validity: "NOT NULL columns only" }
+    value: { completeness: "empty because nothing arrives to store (data-estate phase 2, session 483): all 577 market.orders messages held on 2026-12-15 carried an empty order list (the feed asks for orders entered in the last 7 days, go-schwab-feed internal/schwab/client.go:648), consistent with no position changing quantity from 2026-11-19 to 2026-12-15; an order placed and canceled would leave positions unchanged, so no live order is not proven", timeliness: "unknown", uniqueness: "primary key (source, order_id, observed_at)", validity: "NOT NULL columns only" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

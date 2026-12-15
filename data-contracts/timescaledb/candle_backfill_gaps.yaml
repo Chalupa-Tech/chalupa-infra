@@ -55,7 +55,7 @@ customProperties:
   - property: aging
     value: none # stores nothing; rows appear and disappear as candles changes
   - property: quality
-    value: { completeness: these views are the completeness check on the quote-derived candles, timeliness: unknown, uniqueness: none, validity: none }
+    value: { completeness: "conditional: the views list existing quote-derived bars with no Schwab counterpart, so a quote-derived bar never written cannot appear, and a day (5m, 1d) or hour (1h) with no Schwab bar for any symbol shows nothing; read by hand (data-estate phase 2, session 483): the gap test matches the symbol, and the symbol-free EXISTS only gates the day or hour", timeliness: "the 5m view with one symbol and one day ran past the 30 s statement timeout twice on 2026-12-15 and raised the database pod from 676 to 857 MiB; its plan (EXPLAIN, about 3.2 million cost units) reads the symbol's whole 5m Schwab history in the anti-join and every symbol's 5m bars for the day guard, with no index bound on the day", uniqueness: none, validity: none }
   - property: backup
     value: none # a view stores nothing; the definition is in migration 001 in git
   - property: lossSignal

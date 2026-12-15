@@ -52,7 +52,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: none, timeliness: none, uniqueness: "unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206)", validity: none }
+    value: { completeness: "empty, and nothing arrived to store in the two days held (data-estate phase 2, session 483): all 49 market.transactions messages the stream held on 2026-12-15 (its two days) carried an empty list (the feed asks for TRADE transactions of the last 30 days, go-schwab-feed internal/schwab/client.go:755), consistent with no position changing quantity from 2026-11-19 to 2026-12-15; before the two days held it is unknown: unchanged positions rule out a net trade, not a canceled order or a round trip between snapshots", timeliness: none, uniqueness: "unique index (transaction_id, time), upsert updates amount, net_amount and description (internal/store/store.go:201-206)", validity: none }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
