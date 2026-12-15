@@ -1,0 +1,22 @@
+# Restricted data sets in the market database: one tenant's or one licensee's rows, each in its own
+# schema, readable only by the roles named here (rule: chalupa-brain
+# workstreams/data-boundaries/briefs/2026-12-restricted-data-rule.md; how to add one:
+# docs/timescaledb-migrations.md "Restricted schemas").
+#
+# checks/restricted-grants.sh reads this file, in CI (scripts/ci-tests/timescaledb-migrations-db-test.sh)
+# and against the live database, and fails on any role, view, function or publication that reaches a
+# set's rows without being named here. A set exists only once a migration has called
+# migrations.create_restricted_schema for it; one created and not declared here fails the check.
+#
+# Each entry:
+#   schema:        the set's schema
+#   owner:         its NOLOGIN owner role; every relation in the schema is owned by it
+#   readers:       roles that may SELECT; nothing else
+#   writers:       roles that may also INSERT, UPDATE and DELETE
+#   released:      derived objects outside the schema that read it: views (schema.name) and
+#                  SECURITY DEFINER functions (schema.name(argtypes)) that are the way data leaves the
+#                  set, each one reviewed (the rule's "derived data" section says who gates them)
+#   release_paths: readers or writers that can also write or create outside restricted schemas, so
+#                  can copy rows out; each one named here on purpose
+#   why:           one line: whose data, and why it is restricted
+restricted_sets: []
