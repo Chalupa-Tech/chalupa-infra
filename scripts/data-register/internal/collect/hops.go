@@ -36,7 +36,9 @@ import (
 // no part number, so the two sides have no unit in common (Codex review,
 // session 483, entry 10 #1).
 //
-// What the check cannot see: a loss and a doubling of equal size cancel in
+// What the check cannot see: a loss of up to twice the slack, since a batch
+// after the counter's last scrape before the end is in the slack, not the day;
+// a loss and a doubling of equal size cancel in
 // the count (the doubled count shows the second where the table has no
 // unique key); a producer pod that publishes and exits between two scrapes
 // is not in the counter, which shows as more rows than published, a
