@@ -107,6 +107,11 @@ Promote it then: write the collected contract and delete the wanted file.
 - **Recipes** (`internal/collect/recipes.go`): one per measure kind, built only from sources, values and facts.
 - **Claims** (`internal/report`): contract text reaches REPORT.md only through one function that marks it as claimed; the report keeps what contracts say apart from what was measured.
 
+Known limits of the stream reads (data-estate phase 1zr, review rounds 1 to 3; the register reads the servers one after another, not at one instant):
+- A consumer or a limit changed on one server between its read and the others' reads can look absent or differ for one collection; the next `collect` corrects it. Confirming against JetStream state bound to a stream incarnation is not built.
+- A stream whose copies are not its configured replicas (a placement move that holds both old and new peers) gives a partial `/jsz` read problem, so `collect` writes nothing until the move ends and it is run again.
+- A consumer's properties (filters, kind, paused) can come from a copy that is not the consumer's leader after a leadership conflict; only a consumer's absence is judged from a list read whole.
+
 `internal/collect` has the tests that hold this up: a fake cluster (`world_test.go`), a fault on every field of every read (`fault_test.go`), planted secrets in every string the cluster returns (`sentinel_test.go`), and a provenance test that rewrites every word of every contract (`internal/report/provenance_test.go`).
 
 ## Data Contract CLI
