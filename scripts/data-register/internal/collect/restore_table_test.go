@@ -268,9 +268,11 @@ var restoredDefects = []cited{
 	{[]string{"345#5", "1m:roster-absent"}, "a replicated stream with no follower listed read as complete", restoration{pkg: pCollect, run: "^TestReplicaRosterIsTheClusters$",
 		edits: one("internal/collect/inventory.go", "\t\t\tst.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Missing), value.Unread(value.Count, value.Missing)\n\t\t}\n", "\t\t}\n")}},
 	{[]string{"345#5", "1m:roster-members"}, "followers not reconciled to the servers read", restoration{pkg: pCollect, run: "^TestReplicaRosterIsTheClusters$",
-		edits: one("internal/collect/inventory.go", "l != value.Absent || inRoster != len(byName.Keys()) {", "l != value.Absent || (inRoster != len(byName.Keys()) && false) {")}},
+		// with the copies check of 466#5 off too: it catches the same roster
+		// by another path, so restoring one alone restores nothing
+		edits: []srcEdit{{"internal/collect/inventory.go", "l != value.Absent || inRoster != len(byName.Keys()) {", "l != value.Absent || (inRoster != len(byName.Keys()) && false) {"}, {"internal/collect/inventory.go", "if (l == value.Found || isLeader[srv.Server]) != holds[srv.Server] {", "if (l == value.Found || isLeader[srv.Server]) != holds[srv.Server] && false {"}}}},
 	{[]string{"345#5", "1m:roster-leader"}, "the leader listed as its own follower", restoration{pkg: pCollect, run: "^TestReplicaRosterIsTheClusters$",
-		edits: one("internal/collect/inventory.go", "if _, l := byName.Get(lead.Server); l != value.Absent || inRoster", "if _, l := byName.Get(lead.Server); (l != value.Absent && false) || inRoster")}},
+		edits: []srcEdit{{"internal/collect/inventory.go", "if _, l := byName.Get(lead.Server); l != value.Absent || inRoster", "if _, l := byName.Get(lead.Server); (l != value.Absent && false) || inRoster"}, {"internal/collect/inventory.go", "if (l == value.Found || isLeader[srv.Server]) != holds[srv.Server] {", "if (l == value.Found || isLeader[srv.Server]) != holds[srv.Server] && false {"}}}},
 	// ---- phase 1m item 1, class ownership-compared-after-identity-loss (session 466)
 	{[]string{"369#8", "1m:owner-uid-agree"}, "owners agreed by rendered name alone", restoration{pkg: pCollect, run: "^TestClaimOwnerIsOneIncarnation$",
 		edits: one("internal/collect/inventory.go", "\tif v.Known() && len(uids) != 1 {\n", "\tif false {\n")}},
