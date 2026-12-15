@@ -97,7 +97,7 @@ The rule, what it does and does not protect against, and who gates released data
    CREATE TABLE ledger.account_transactions (...);
    SELECT create_hypertable('ledger.account_transactions', 'time');
    RESET ROLE;
-   -- compression and retention policies as postgres, after RESET ROLE
+   -- compression (ALTER TABLE ... SET (timescaledb.compress)) and its policies as postgres, after RESET ROLE
    ```
 
    `create_restricted_schema` (migration 021) makes the `NOLOGIN` owner, the schema with nothing for PUBLIC, USAGE for the named roles, and the owner's default privileges: SELECT for readers, SELECT, INSERT, UPDATE and DELETE for writers, no EXECUTE for PUBLIC on functions.

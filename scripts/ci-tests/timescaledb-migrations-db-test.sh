@@ -992,9 +992,9 @@ sql "SET ROLE rtest_owner;
      CREATE TABLE rtest.plain (id int PRIMARY KEY);
      CREATE VIEW rtest.ledger_v AS SELECT time, v FROM rtest.ledger;
      INSERT INTO rtest.ledger VALUES ('2099-01-01', 1), ('2099-01-02', 2), ('2099-01-03', 3)" >/dev/null
-# Compression in a command of its own: psql -c runs one string as one transaction, and the compressed
-# table is not built correctly in the transaction that created and filled the hypertable.
-psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "SET ROLE rtest_owner" \
+# Compression is set as postgres, as a migration does after RESET ROLE (docs/timescaledb-migrations.md):
+# set as the NOLOGIN owner, TimescaleDB 2.19 fails building the compressed table (column does not exist).
+psql --no-psqlrc -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -Atq -d "$db" \
   -c "ALTER TABLE rtest.ledger SET (timescaledb.compress, timescaledb.compress_orderby = 'time DESC')" >/dev/null
 sql "SELECT compress_chunk(c) FROM show_chunks('rtest.ledger') c ORDER BY c LIMIT 1" >/dev/null
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "SET ROLE rtest_owner" \
