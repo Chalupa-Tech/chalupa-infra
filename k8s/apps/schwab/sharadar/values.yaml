@@ -60,6 +60,10 @@ tmpSizeLimit: 1Gi
 job:
   # Long enough to read a finished Job's log, the results, days later.
   ttlSecondsAfterFinished: 604800
+  # Finished Jobs kept per template (a Job made with --from is the CronJob's
+  # child, and Kubernetes' defaults, 3 and 1, would let a second failure delete
+  # the first one's log before its TTL).
+  historyLimit: 20
   # A stuck run holds the volume's lock; these bound it.
   activeDeadlineSeconds:
     receive: 21600

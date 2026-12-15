@@ -176,6 +176,9 @@ Restore into a **new** volume and look at it before touching the workload; the b
       Scale up and check the workload on the restored data, then resume the ArgoCD app.
    6. To go back: pause the app again, scale to 0, delete the claim, clear the original PV's `claimRef` (`kubectl patch pv "$PV" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'`), recreate the claim with `volumeName: $PV`, check it is `Bound`, scale up and resume.
 
+   `schwab-ddowell/sharadar-data` differs: the chart declares the claim with `storageClassName: longhorn-single`, which cannot change on a live claim, and every Job mounts that claim by name.
+   Give the restored PV and the recreated claim `storageClassName: longhorn-single` (not `""`), keep the name `sharadar-data`, and do it while no sharadar Job runs (`kubectl -n schwab-ddowell get jobs -l app.kubernetes.io/name=sharadar`); the app then stays in sync with no pause.
+
    Delete the original volume only once the workload has run on the restored data, and only with the operator's yes for that volume.
    The `Retain` on the restored PV (step 3 of the restore) protects the restored copy.
 

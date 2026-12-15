@@ -3,7 +3,8 @@
 # it. ArgoCD neither prunes nor deletes it, and the class keeps the volume when
 # the claim goes: p1 and x1 cannot be downloaded again. The two labels put it in
 # Longhorn's {{ .Values.storage.backupGroup }} recurring backups (MinIO on fw1,
-# copied to B2 nightly); LonghornBackupMissing watches it.
+# not copied off-site: the operator's copy of p1 and x1 is the second site);
+# LonghornBackupMissing watches it.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
