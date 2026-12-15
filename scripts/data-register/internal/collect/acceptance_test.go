@@ -1227,3 +1227,54 @@ func TestRosterAgreesWithTheCopies(t *testing.T) {
 		t.Errorf("a follower whose read lacks the stream: %v", st)
 	}
 }
+
+// The sweeps after Codex review 466: an absolute path is a local file
+// (R2), a schedule not read is a suspension not known (R13), and a claim's
+// age is from the evaluation time (R1).
+func TestSweepSites466(t *testing.T) {
+	healthy := run(t, &world{})
+	bare := &world{edit: rewrite("etcd", func(v any) any {
+		m := v.(map[string]any)
+		m["items"] = append(m["items"].([]any),
+			clone(snap("dpi2", "/var/lib/rancher/k3s/server/db/snapshots/z", "12Mi", 12*time.Hour, true)),
+			clone(snap("dpi3", "/var/lib/rancher/k3s/server/db/snapshots/z", "12Mi", 12*time.Hour, true)))
+		return v
+	})}
+	if d := run(t, bare).Datasets["backups.etcd"]; !d.Rows.Known() || d.Rows.F() != healthy.Datasets["backups.etcd"].Rows.F()+2 {
+		t.Errorf("one absolute path on two nodes: rows %v", d.Rows)
+	}
+	for name, sb := range map[string]any{
+		"suspend unreadable": obj{"spec": obj{"cluster": obj{"name": "timescaledb"}, "suspend": "maybe"}},
+		"cluster unreadable": obj{"spec": obj{"suspend": false}},
+	} {
+		w := &world{edit: rewrite("scheduled-backups", func(v any) any {
+			v.(map[string]any)["items"] = []any{sb}
+			return v
+		})}
+		fs := factsOf(run(t, w).Datasets["backups.cnpg"], "backup.suspended")
+		if len(fs) != 1 || fs[0].Args["suspended"].Known() {
+			t.Errorf("%s: suspension facts %v", name, fs)
+		}
+	}
+	if fs := factsOf(healthy.Datasets["backups.cnpg"], "backup.suspended"); len(fs) != 0 {
+		t.Errorf("a schedule known running: %v", fs)
+	}
+	// the clock moves on after the evaluation instant: the traces claim, 20
+	// days old then, is still too young for a 30-day growth
+	calls := 0
+	c := collector(&world{})
+	c.Now = func() time.Time {
+		calls++
+		if calls == 1 {
+			return now
+		}
+		return now.Add(11 * 24 * time.Hour)
+	}
+	s, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.Volume("observability/server-volume-victoria-traces-vt-single-server-0"); v == nil || v.Growth30d.State != value.NotApplicable {
+		t.Errorf("a claim aged by a later clock: %v", v)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
@@ -1119,5 +1120,8 @@ func (c *Collector) ageDays(v value.Value) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	return c.Now().Sub(t).Hours() / 24, true
+	// from the one instant every metric is evaluated at, not a clock read
+	// later: a claim created between the two would otherwise reach back to
+	// its predecessor's sample (Codex review 466 R1 sweep)
+	return time.Unix(c.src.At, 0).Sub(t).Hours() / 24, true
 }

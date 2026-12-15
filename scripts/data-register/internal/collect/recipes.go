@@ -745,13 +745,20 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	if p != nil {
 		return
 	}
-	mine, _ := source.Filter(sbs.Items("items"), "spec.cluster.name", cluster)
+	// A schedule that cannot be read, or a list not read whole, is a
+	// suspension not known, not a schedule running: the fact is published
+	// unless every schedule of the cluster is known not suspended (Codex
+	// review 466 R13 sweep).
+	mine, whole := source.Filter(sbs.Items("items"), "spec.cluster.name", cluster)
 	var suspended []value.Value
+	if !whole || !sbs.OK() {
+		suspended = append(suspended, value.Unread(value.Flag, value.Partial))
+	}
 	for _, sb := range mine {
 		suspended = append(suspended, sb.OptFlag("spec.suspend", false))
 	}
-	if value.Or(suspended...).True() {
-		d.Facts = append(d.Facts, value.F("backup.suspended"))
+	if any := value.Or(suspended...); !any.Known() || any.True() {
+		d.Facts = append(d.Facts, value.F("backup.suspended", "suspended", any))
 	}
 }
 

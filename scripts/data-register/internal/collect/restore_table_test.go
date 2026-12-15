@@ -353,6 +353,12 @@ var restoredDefects = []cited{
 		edits: one("internal/inventory/inventory.go", "\t}, caps)", "\t}, chartutil.DefaultCapabilities)")}},
 	{[]string{"466#3", "1m:render-list"}, "a rendered List's rules skipped", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
 		edits: one("internal/inventory/inventory.go", "\t\tif strings.HasSuffix(m.Kind, \"List\") {\n\t\t\tdocs = m.Items\n\t\t}\n", "")}},
+	{[]string{"466-sweep-R2", "1m:bare-path-local"}, "an absolute path keyed as a remote file", restoration{pkg: pCollect, run: "^TestSweepSites466$",
+		edits: one("internal/source/ident.go", `if strings.HasPrefix(loc, "file://") || strings.HasPrefix(loc, "/") {`, `if strings.HasPrefix(loc, "file://") {`)}},
+	{[]string{"466-sweep-R13", "1m:schedule-unread"}, "a schedule not read taken as running", restoration{pkg: pCollect, run: "^TestSweepSites466$",
+		edits: one("internal/collect/recipes.go", "if any := value.Or(suspended...); !any.Known() || any.True() {", "if any := value.Or(suspended...); any.True() {")}},
+	{[]string{"466-sweep-R1", "1m:age-fresh-clock"}, "a claim's age from a clock read after the evaluation time", restoration{pkg: pCollect, run: "^TestSweepSites466$",
+		edits: one("internal/collect/inventory.go", "return time.Unix(c.src.At, 0).Sub(t).Hours() / 24, true", "_ = time.Unix\n\treturn c.Now().Sub(t).Hours() / 24, true")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},

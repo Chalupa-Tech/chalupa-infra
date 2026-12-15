@@ -240,7 +240,8 @@ func SnapshotFile(d *Doc) (string, bool) {
 	if !ok || loc == "" {
 		return "", false
 	}
-	if strings.HasPrefix(loc, "file://") {
+	// a local file as Scheme reads one: file:// or an absolute path
+	if strings.HasPrefix(loc, "file://") || strings.HasPrefix(loc, "/") {
 		n, ok := d.str("spec.nodeName")
 		return "local\x00" + n + "\x00" + loc, ok && n != ""
 	}
