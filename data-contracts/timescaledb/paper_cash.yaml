@@ -50,7 +50,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "checked once by hand 2026-12-15 (data-estate phase 2, session 483), no repeatable check: the newest row per book equals the starting cash plus its fills up to last_order_id, which equals that book's fill count", timeliness: "1,440 rows a day for each of the five live books on 2026-12-14 and 15, no gap over 5 minutes; no alert", uniqueness: "unique index (book_id, time) idx_paper_cash_pk, schema.sql:152", validity: "NOT NULL columns only; buy-and-hold and sma-5x20 hold negative cash (to -4,548.80 and -3,039.09) in most rows while their equity stays positive, as the sim's arithmetic gives from the fills (its buying-power rule not read)" }
+    value: { completeness: "checked once by hand 2026-12-15 (data-estate phase 2, session 483), no repeatable check: in the newest row per book, cash less the fills up to last_order_id (the newest fill the row includes) is exactly the starting cash, 10,000 (5,000 for limit-example)", timeliness: "1,440 rows for each of the five live books on 2026-12-14 UTC, and no gap over 5 minutes in the 24 hours to the count on 2026-12-15; no alert", uniqueness: "unique index (book_id, time) idx_paper_cash_pk, schema.sql:152", validity: "NOT NULL columns only; buy-and-hold and sma-5x20 hold negative cash (to -4,548.80 and -3,039.09) in most rows while their equity stays positive, as the sim's arithmetic gives from the fills (its buying-power rule not read)" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

@@ -57,7 +57,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "checked 2026-12-15 (data-estate phase 2, session 483): the 124,930 market.quote messages of 2026-12-13 19:00 to 2026-12-15 18:00 UTC equal the rows per symbol per day (93 symbol-days, keyed on the envelope timestamp the store writes as time); on 2026-12-14 all 31 symbols were polled every 10 s in market hours and every 5 minutes otherwise, one off-hours poll in the 22:00 UTC hour missed for all 31; the collector's hop.day compares the producer's counter (schwab_feed_nats_publishes_total) over the day to 10 minutes before the collection with what the table holds of that day, within two minutes at the day's busiest, claimed true", timeliness: "none alerted", uniqueness: "no key; no repeated (symbol, time) among those rows", validity: "none in the store; candles_from_quotes keeps price > 0" }
+    value: { completeness: "checked 2026-12-15 (data-estate phase 2, session 483): the 124,930 market.quote messages of 2026-12-13 19:00 to 2026-12-15 18:00 UTC equal the rows per symbol per day (93 symbol-days, keyed on the envelope timestamp the store writes as time); on 2026-12-14 all 31 symbols were polled every 10 s in market hours and every 5 minutes otherwise, one off-hours poll in the 22:00 UTC hour missed for all 31; the collector's hop.day compares the producer's counter (schwab_feed_nats_publishes_total) over the day to 10 minutes before the collection with what the table holds of that day, within what was published in the two minutes before each end, and counts rows written twice under one identity, claimed true", timeliness: "none alerted", uniqueness: "no key; no repeated (symbol, time) among those rows", validity: "none in the store; candles_from_quotes keeps price > 0" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
@@ -73,3 +73,4 @@ customProperties:
   - property: claims # checked against each collection (data-estate phase 2, session 483)
     value:
       - { measure: hop.day.agrees, equals: true }
+      - { measure: hop.day.doubled, equals: 0 }

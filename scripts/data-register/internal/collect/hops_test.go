@@ -1,29 +1,39 @@
 package collect
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
-func hopFact(t *testing.T, w *world) value.Fact {
+func hopFactKey(t *testing.T, w *world, key string) value.Fact {
 	t.Helper()
-	fs := factsOf(run(t, w).Datasets["db.quotes"], "hop.day")
+	fs := factsOf(run(t, w).Datasets["db.quotes"], key)
 	if len(fs) != 1 {
-		t.Fatalf("hop.day facts: %d, want 1", len(fs))
+		t.Fatalf("%s facts: %d, want 1", key, len(fs))
 	}
 	return fs[0]
 }
 
-// The healthy world: 78,802 published, 78,790 in the table, slack 372 (two
-// minutes at 186 a minute): they agree.
-func TestHopAgreesWithinTwoBusyMinutes(t *testing.T) {
+func hopFact(t *testing.T, w *world) value.Fact { return hopFactKey(t, w, "hop.day") }
+
+// hopRows answers the hop's SQL read with the counts given.
+func hopRows(rows, keys, distinct int) func(string, []byte) ([]byte, error) {
+	return rewrite("sql hop public.quotes", func(any) any {
+		return []any{map[string]any{"hop_rows": rows, "hop_keys": keys, "hop_distinct": distinct}}
+	})
+}
+
+// The healthy world: 78,802 published, 78,790 in the table, slack 372 (the
+// two minutes before each end): they agree, and nothing is doubled.
+func TestHopAgreesWithinTheEdges(t *testing.T) {
 	f := hopFact(t, &world{})
-	if got := value.Format(f.Args["published"]); got != "78,802" {
-		t.Errorf("published %s", got)
-	}
-	if got := value.Format(f.Args["slack"]); got != "372" {
-		t.Errorf("slack %s", got)
+	for arg, want := range map[string]string{"published": "78,802", "held": "78,790", "slack": "372", "doubled": "0"} {
+		if got := value.Format(f.Args[arg]); got != want {
+			t.Errorf("%s %s, want %s", arg, got, want)
+		}
 	}
 	if !f.Args["agrees"].True() {
 		t.Errorf("agrees %s, want true", value.Format(f.Args["agrees"]))
@@ -33,23 +43,100 @@ func TestHopAgreesWithinTwoBusyMinutes(t *testing.T) {
 	}
 }
 
+// Both reads end at one instant, 10 minutes before the collection's pinned
+// time, and the SQL window is bounded at both ends by it, not by the
+// database's own now (Codex review, session 483, entry 2 #1).
+func TestHopReadsOneWindow(t *testing.T) {
+	w := &world{}
+	run(t, w)
+	q := w.asked["sql hop public.quotes"]
+	if len(q) != 1 {
+		t.Fatalf("hop SQL asked %d times", len(q))
+	}
+	end := fmt.Sprintf("to_timestamp(%d)", now.Unix()-600)
+	for _, want := range []string{
+		`"time" > ` + end + ` - interval '1 day'`,
+		`"time" <= ` + end,
+		`count(distinct ("symbol", "time", "time", "time", "time")) as hop_distinct`,
+	} {
+		if !strings.Contains(q[0], want) {
+			t.Errorf("hop SQL lacks %q:\n%s", want, q[0])
+		}
+	}
+	if strings.Contains(q[0], "now()") {
+		t.Errorf("hop SQL reads the database's now: %s", q[0])
+	}
+	var day, edges bool
+	for r, calls := range w.asked {
+		for _, c := range calls {
+			if !strings.HasPrefix(r, "promql ") || !strings.Contains(r, `type="quote"`) {
+				continue
+			}
+			if !strings.Contains(c, fmt.Sprintf("time=%d", now.Unix())) {
+				t.Errorf("%s not read at the pinned time: %s", r, c)
+			}
+			day = day || strings.Contains(r, "[1d] offset 10m")
+			edges = edges || strings.Contains(r, "[2m] offset 10m") && strings.Contains(r, "[2m] offset 1d10m")
+		}
+	}
+	if !day || !edges {
+		t.Errorf("day read %v, edge read %v", day, edges)
+	}
+}
+
 // What the check is for: the table holds a thousand fewer rows of the day
-// than the producer published (lost between the stream and the table).
+// than the producer published (lost between the stream and the table), or a
+// thousand more (doubled).
 func TestHopFindsRowsLostBetweenStreamAndTable(t *testing.T) {
-	w := &world{edit: rewrite("sql hop public.quotes", func(v any) any {
-		return []any{map[string]any{"hop": 77802}}
-	})}
-	f := hopFact(t, w)
-	a := f.Args["agrees"]
-	if !a.Known() || a.True() {
+	for _, rows := range []int{77802, 79802} {
+		a := hopFact(t, &world{edit: hopRows(rows, rows, rows)}).Args["agrees"]
+		if !a.Known() || a.True() {
+			t.Errorf("rows %d: agrees %s, want a known false", rows, value.Format(a))
+		}
+	}
+}
+
+// A quiet end allows almost nothing: with no message in the two minutes
+// before either end, one row missing is a disagreement (entry 2 #5: a slack
+// from the day's busiest minute let 372 missing quotes pass).
+func TestHopQuietEdgesAllowNoDifference(t *testing.T) {
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if strings.HasPrefix(r, "promql ") && strings.Contains(r, "[2m] offset 1d10m") {
+			return vector(sample("0", "type", "quote")), nil
+		}
+		return hopRows(78801, 78801, 78801)(r, b)
+	}}
+	if a := hopFact(t, w).Args["agrees"]; !a.Known() || a.True() {
 		t.Errorf("agrees %s, want a known false", value.Format(a))
 	}
-	// and as many more rows than published (doubled) is found the same way
-	w = &world{edit: rewrite("sql hop public.quotes", func(v any) any {
-		return []any{map[string]any{"hop": 79802}}
-	})}
-	if a := hopFact(t, w).Args["agrees"]; !a.Known() || a.True() {
-		t.Errorf("doubled: agrees %s, want a known false", value.Format(a))
+}
+
+// A message written twice leaves two rows with one identity, which the
+// doubled count shows even when the row count agrees (entry 2 #3).
+func TestHopCountsRowsWrittenTwice(t *testing.T) {
+	f := hopFact(t, &world{edit: hopRows(78790, 78790, 78700)})
+	if got := value.Format(f.Args["doubled"]); got != "90" {
+		t.Errorf("doubled %s, want 90", got)
+	}
+}
+
+// A keyed hop compares distinct message keys, under its own fact, so it
+// never reads as rows checked (entry 2 #3).
+func TestHopKeyedComparesMessages(t *testing.T) {
+	saved := hops["public.quotes"]
+	defer func() { hops["public.quotes"] = saved }()
+	hops["public.quotes"] = hop{stream: "SCHWAB_MARKET", kind: "quote", keyed: true,
+		key: [2]string{"symbol", "time"}, id: [5]string{"symbol", "time", "price", "price", "price"}}
+	w := &world{edit: hopRows(300000, 78802, 300000)}
+	if fs := factsOf(run(t, &world{edit: hopRows(300000, 78802, 300000)}).Datasets["db.quotes"], "hop.day"); len(fs) != 0 {
+		t.Errorf("a keyed hop wrote hop.day")
+	}
+	f := hopFactKey(t, w, "hop.day.snapshots")
+	if got := value.Format(f.Args["held"]); got != "78,802" {
+		t.Errorf("held %s, want the keys", got)
+	}
+	if !f.Args["agrees"].True() {
+		t.Errorf("agrees %s, want true", value.Format(f.Args["agrees"]))
 	}
 }
 
@@ -64,5 +151,21 @@ func TestHopCounterNotReadIsNotALoss(t *testing.T) {
 	a := hopFact(t, w).Args["agrees"]
 	if a.Known() {
 		t.Errorf("agrees %s, want not read", value.Format(a))
+	}
+}
+
+// Every column a hop's read names is a column: the fake world does not
+// parse SQL, so an empty name ("") reached the cluster once (session 483).
+func TestHopsNameEveryColumn(t *testing.T) {
+	for target, h := range hops {
+		cols := append(h.key[:], h.id[:]...)
+		for i, c := range cols {
+			if c == "" {
+				t.Errorf("%s: column %d is empty", target, i)
+			}
+		}
+		if h.stream == "" || h.kind == "" {
+			t.Errorf("%s: stream %q kind %q", target, h.stream, h.kind)
+		}
 	}
 }

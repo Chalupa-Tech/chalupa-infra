@@ -10,46 +10,73 @@ import (
 )
 
 // A hop is one stream-to-table step whose messages the producer counts as it
-// publishes them, and where each message is one row, or one distinct key, in
-// the table (data-estate phase 2, session 483). The check compares the
-// producer's counter over a day with what the table holds of that day.
+// publishes them (data-estate phase 2, session 483). The check compares the
+// producer's counter over a day with what the table holds of the same day:
+// both reads end 10 minutes before the collection's pinned time, so a
+// message published in the last minutes and not yet written is not counted
+// as lost, and both use that one instant, not each read's own now.
 //
-// The counter is read at VictoriaMetrics' scrapes, every 30 s, and the table
-// at the second, so the two may differ by what a minute at each end of the
-// day carries; the slack is two minutes at the day's busiest minute, read
-// from the same counter. A difference past that is messages lost or doubled
-// between the producer and the table. Session 483 counted each of these hops
-// message by message against the stream and found them equal, and the
-// counters equal to the table over the day to 2026-12-15 18:00 UTC.
+// The counter is read at VictoriaMetrics' scrapes, every 30 s, so each end
+// of its day can sit up to a scrape before the table's, and a row's time is
+// the message's envelope time, set as it is published. The slack is what
+// the producer published in the two minutes before each end, read from the
+// same counter, so a quiet end allows almost nothing. A difference past it
+// is messages lost or doubled between the producer and the table; the count
+// of rows written twice under one identity is reported beside it.
 //
-// The day ends 10 minutes before the collection, so a message published in
-// the last minutes and not yet written is not counted as lost.
+// What the check cannot see: a loss and a doubling of equal size cancel in
+// the count (the doubled count shows the second where the table has no
+// unique key); a producer pod that publishes and exits between two scrapes
+// is not in the counter, which shows as more rows than published, a
+// disagreement, unless its messages were also lost; and a keyed hop (one
+// message, several rows) counts messages present, not rows missing from a
+// message. Session 483 counted each hop message by message against the
+// stream and found them equal, and the counters equal to the table over the
+// day to 2026-12-15 18:00 UTC.
 type hop struct {
 	stream string // the stream the messages cross; a contract declares it
 	kind   string // the counter's type label
-	// key is what one message is in the table: none when one message is one
-	// row, else the two columns of the distinct key one message writes under.
-	key []string
+	// keyed is a hop whose message is several rows, all under key; the
+	// count compared is then of distinct keys, and the fact says so. Every
+	// hop names a key, since the read counts it either way: for one that is
+	// not keyed, the first two columns of its row's id.
+	keyed bool
+	key   [2]string
+	// id is the columns that identify one row, a column repeated to fill
+	// the five: two rows with one id are one message written twice.
+	id [5]string
 }
 
 // hops is keyed by the table a contract measures.
 var hops = map[string]hop{
-	"public.quotes":            {stream: "SCHWAB_MARKET", kind: "quote"},
-	"public.account_snapshots": {stream: "SCHWAB_MARKET", kind: "account"},
-	"public.movers":            {stream: "SCHWAB_MARKET", kind: "movers", key: []string{"index_symbol", "time"}},
-	"public.option_snapshots":  {stream: "SCHWAB_MARKET", kind: "options", key: []string{"symbol", "snapshot_at"}},
+	"public.quotes": {stream: "SCHWAB_MARKET", kind: "quote",
+		key: [2]string{"symbol", "time"},
+		id:  [5]string{"symbol", "time", "time", "time", "time"}},
+	"public.account_snapshots": {stream: "SCHWAB_MARKET", kind: "account",
+		key: [2]string{"source", "time"},
+		id:  [5]string{"source", "time", "time", "time", "time"}},
+	"public.movers": {stream: "SCHWAB_MARKET", kind: "movers", keyed: true,
+		key: [2]string{"index_symbol", "time"},
+		id:  [5]string{"index_symbol", "time", "symbol", "symbol", "symbol"}},
+	"public.option_snapshots": {stream: "SCHWAB_MARKET", kind: "options", keyed: true,
+		key: [2]string{"symbol", "snapshot_at"},
+		id:  [5]string{"symbol", "snapshot_at", "expiry", "strike", "type"}},
 }
 
-const hopNamespace = "schwab-ddowell"
+const (
+	hopNamespace = "schwab-ddowell"
+	hopEndAgo    = 600 // seconds before the collection the day ends
+)
 
-// hopQueries are the PromQL reads of a hop: the messages of the day, and
-// the most published in any one minute of it. Both are rounded, since a
-// count is read only as a whole number.
-func hopQueries(h hop) (day, busiest string) {
+// hopQueries are the PromQL reads of a hop, both evaluated at the
+// collection's pinned time: the messages of the day, and those of the two
+// minutes before each end of it. Both are rounded, since a count is read
+// only as a whole number.
+func hopQueries(h hop) (day, edges string) {
 	sel := fmt.Sprintf(`schwab_feed_nats_publishes_total{namespace=%q,type=%q}`, hopNamespace, h.kind)
 	day = fmt.Sprintf(`round(sum by (type) (increase(%s[1d] offset 10m)))`, sel)
-	busiest = fmt.Sprintf(`round(max by (type) (max_over_time((sum by (type) (increase(%s[1m])))[1d:1m] offset 10m)))`, sel)
-	return day, busiest
+	edges = fmt.Sprintf(`round(sum by (type) (increase(%[1]s[2m] offset 10m)) + sum by (type) (increase(%[1]s[2m] offset 1d10m)))`, sel)
+	return day, edges
 }
 
 // hop appends the hop fact of a table that has one; g guards the table's
@@ -61,35 +88,37 @@ func (c *Collector) hop(d *snapshot.Dataset, k *contract.Contract, g *source.Gua
 		return
 	}
 	want := map[string]string{"type": h.kind}
-	qDay, qBusy := hopQueries(h)
+	qDay, qEdges := hopQueries(h)
 	v, _ := c.src.PromQL("promql:hop-day", c.Cfg.VMBase, qDay)
 	published := v.ScalarOf(value.Count, want)
-	b, _ := c.src.PromQL("promql:hop-busiest", c.Cfg.VMBase, qBusy)
-	busiest := b.ScalarOf(value.Count, want)
+	e, _ := c.src.PromQL("promql:hop-edges", c.Cfg.VMBase, qEdges)
+	slack := e.ScalarOf(value.Count, want)
 
 	rows := value.Unread(value.Count, value.ReadFailed)
-	t, col := source.QuoteIdent(ms.Target), source.QuoteIdent(ms.TimeColumn)
-	var res *source.Doc
-	if len(h.key) == 0 {
-		res, _ = c.src.Query("sql:hop", c.Cfg.DB, g, fmt.Sprintf(
-			`select count(*) as hop from %[1]s where %[2]s > now() - interval '1 day 10 minutes' and %[2]s <= now() - interval '10 minutes'`,
-			t, col))
-	} else {
-		res, _ = c.src.Query("sql:hop", c.Cfg.DB, g, fmt.Sprintf(
-			`select count(distinct (%[3]s, %[4]s)) as hop from %[1]s where %[2]s > now() - interval '1 day 10 minutes' and %[2]s <= now() - interval '10 minutes'`,
-			t, col, source.QuoteIdent(h.key[0]), source.QuoteIdent(h.key[1])))
-	}
+	keys, distinct := rows, rows
+	q := source.QuoteIdent
+	end := c.src.At - hopEndAgo
+	res, _ := c.src.Query("sql:hop", c.Cfg.DB, g, fmt.Sprintf(
+		`select count(*) as hop_rows, count(distinct (%[3]s, %[4]s)) as hop_keys, count(distinct (%[5]s, %[6]s, %[7]s, %[8]s, %[9]s)) as hop_distinct from %[1]s where %[2]s > to_timestamp(%[10]d) - interval '1 day' and %[2]s <= to_timestamp(%[10]d)`,
+		q(ms.Target), q(ms.TimeColumn), q(h.key[0]), q(h.key[1]),
+		q(h.id[0]), q(h.id[1]), q(h.id[2]), q(h.id[3]), q(h.id[4]), end))
 	if res != nil {
 		if row, ok := res.One(); ok {
-			rows = row.Num("hop", value.Count)
+			rows = row.Num("hop_rows", value.Count)
+			keys = row.Num("hop_keys", value.Count)
+			distinct = row.Num("hop_distinct", value.Count)
 		}
 	}
-	slack := value.Scale(value.Count, busiest, 2)
-	diff := value.Minus(value.Count, published, rows)
+	held, key := rows, value.Key("hop.day")
+	if h.keyed {
+		held, key = keys, "hop.day.snapshots"
+	}
+	diff := value.Minus(value.Count, published, held)
 	agrees := value.And(
 		value.AtLeast(value.Minus(value.Count, slack, diff), 0),
 		value.AtLeast(value.Sum(value.Count, slack, diff), 0))
-	d.Facts = append(d.Facts, value.F("hop.day",
+	d.Facts = append(d.Facts, value.F(key,
 		"stream", c.names.N(value.NStream, h.stream, ""),
-		"published", published, "rows", rows, "slack", slack, "agrees", agrees))
+		"published", published, "held", held, "slack", slack, "agrees", agrees,
+		"doubled", value.Minus(value.Count, rows, distinct)))
 }

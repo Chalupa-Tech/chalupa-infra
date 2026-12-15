@@ -83,7 +83,7 @@ func routeOf(args []string) string {
 			return "sql count " + guardTarget(j)
 		case strings.Contains(j, "as last7"):
 			return "sql time-range " + guardTarget(j)
-		case strings.Contains(j, " as hop "):
+		case strings.Contains(j, " as hop_rows,"):
 			return "sql hop " + guardTarget(j)
 		}
 	case strings.Contains(j, "/api/v1/query?query="):
@@ -373,8 +373,9 @@ var promAnswers = []struct {
 	match string
 	body  []byte
 }{
-	// the quote hop: 78,802 published over the day, at most 186 in a minute
-	{`[1d:1m] offset 10m`, vector(sample("186", "type", "quote"))},
+	// the quote hop: 78,802 published over the day, 372 in the two minutes
+	// before its two ends (186 a minute, market hours at both)
+	{`[2m] offset 1d10m`, vector(sample("372", "type", "quote"))},
 	{`schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1d] offset 10m`, vector(sample("78802", "type", "quote"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"} offset 30d`, vector(
 		sample("1000000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
@@ -444,8 +445,9 @@ func (w *world) answer(r string) ([]byte, error) {
 	case strings.HasPrefix(r, "sql count "):
 		return js(arr{obj{"n": 1200}}), nil
 	case strings.HasPrefix(r, "sql hop "):
-		// the rows the quotes table holds of the day the producer counted
-		return js(arr{obj{"hop": 78790}}), nil
+		// the rows the quotes table holds of the day the producer counted,
+		// each under its own identity
+		return js(arr{obj{"hop_rows": 78790, "hop_keys": 78790, "hop_distinct": 78790}}), nil
 	case strings.HasPrefix(r, "sql time-range public.orders"):
 		// a young table: its oldest row is 2 days old
 		return js(arr{obj{"last7": 400, "oldest": ago(2 * day), "newest": ago(time.Hour)}}), nil
