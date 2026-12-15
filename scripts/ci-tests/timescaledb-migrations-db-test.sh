@@ -992,8 +992,7 @@ sql "SET ROLE rtest_owner;
      CREATE TABLE rtest.plain (id int PRIMARY KEY);
      CREATE VIEW rtest.ledger_v AS SELECT time, v FROM rtest.ledger;
      INSERT INTO rtest.ledger VALUES ('2099-01-01', 1), ('2099-01-02', 2), ('2099-01-03', 3)" >/dev/null
-# The aggregate before compression, as the owner. Made after compress_chunk, CI failed with column "v" of
-# the compressed hypertable not existing (TimescaleDB 2.19.3; cause not traced).
+# The aggregate as the owner, before compression.
 out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -Atq -d "$db" -c "SET ROLE rtest_owner" \
   -c "CREATE MATERIALIZED VIEW rtest.ledger_daily WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', time) AS day, sum(v) AS v FROM rtest.ledger GROUP BY 1 WITH NO DATA" 2>&1)" \
   || fail "021 fixture: the continuous aggregate: $out"
@@ -1015,11 +1014,11 @@ decl021() {  # extra YAML lines for the rtest set
 check021() { "$chart/checks/restricted-grants.sh" "$work/decl021.yaml" 2>&1; }
 breach021() {  # kind description setup-sql undo-sql [declaration extra]
   local out
-  sql "$3" >/dev/null
+  out="$(sql "$3" 2>&1)" || fail "021: setting up $2 failed: $out"
   decl021 "${5:-}"
   if out="$(check021)"; then fail "the grants check missed $2: $out"; fi
   grep -q "^$1 | " <<<"$out" || fail "the grants check reported $2 as something else: $out"
-  sql "$4" >/dev/null
+  out="$(sql "$4" 2>&1)" || fail "021: undoing $2 failed: $out"
   decl021
   out="$(check021)" || fail "after undoing $2 the check still fails: $out"
 }
@@ -1040,7 +1039,9 @@ done
 out="$(check021)" || fail "the grants check after new chunks and the aggregate: $out"
 # Each way around the set, one at a time: the check names it, and passes again once it is undone.
 breach021 relation-access "a table grant to an outsider" "GRANT SELECT ON rtest.plain TO rt_outsider" "REVOKE SELECT ON rtest.plain FROM rt_outsider"
-breach021 relation-access "a column grant to an outsider" "GRANT SELECT (v) ON rtest.ledger TO rt_outsider" "REVOKE SELECT (v) ON rtest.ledger FROM rt_outsider"
+# On a plain table: TimescaleDB 2.19.3 passes a column grant on a compressed hypertable on to its compressed
+# table, and fails there (column "v" of relation "_compressed_hypertable_N" does not exist).
+breach021 relation-access "a column grant to an outsider" "GRANT SELECT (id) ON rtest.plain TO rt_outsider" "REVOKE SELECT (id) ON rtest.plain FROM rt_outsider"
 breach021 relation-access "a grant on one chunk" "GRANT SELECT ON $chunk TO rt_outsider" "REVOKE SELECT ON $chunk FROM rt_outsider"
 breach021 relation-public "a grant to PUBLIC" "GRANT SELECT ON rtest.ledger TO PUBLIC" "REVOKE SELECT ON rtest.ledger FROM PUBLIC"
 breach021 relation-reader-writes "a write grant to a reader" "GRANT INSERT ON rtest.plain TO rt_reader" "REVOKE INSERT ON rtest.plain FROM rt_reader"
