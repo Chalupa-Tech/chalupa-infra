@@ -46,6 +46,26 @@ roles_made=1
 # Secret comes from an ExternalSecret template: its passwords become test values.
 # A bootstrap form this script does not apply fails, so nothing is skipped silently.
 helm template t "$chart" >"$work/render.yaml"
+
+# The chart's image must be the one this repo builds and this test runs: the
+# Gitea cnpg-timescaledb repo, tagged <PostgreSQL minor>-ts<TSDB_VERSION>-<distro>
+# from the Dockerfile as build-cnpg-timescaledb.yml tags it, pinned by digest.
+dockerfile="$chart/../../../../base-images/cnpg-timescaledb/Dockerfile"
+image="$(RENDER="$work/render.yaml" python3 -I -c '
+import os, yaml
+print([d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"][0]["spec"]["imageName"])')"
+[[ "$image" =~ @sha256:[0-9a-f]{64}$ ]] || fail "the chart's imageName $image is not pinned by digest"
+image_distro="${image%@*}"; image_distro="${image_distro##*-}"
+case "$image_distro" in bookworm|trixie) ;; *) fail "the chart's imageName $image names no bookworm or trixie build" ;; esac
+image_pg="$(sed -nE "s/^ARG BASE_${image_distro}=[^:]+:([0-9]+\.[0-9]+)-.*/\1/p" "$dockerfile")"
+image_ts="$(sed -nE 's/^ARG TSDB_VERSION=([0-9.]+)$/\1/p' "$dockerfile")"
+want="gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:${image_pg}-ts${image_ts}-${image_distro}"
+[ "${image%@*}" = "$want" ] || fail "the chart's imageName is ${image%@*}; this repo builds $want"
+# The leg that runs the chart's version runs the chart's distro.
+if [ -z "${TSDB_UPDATE:-}${TSDB_BOOTSTRAP_AT_DEFAULT:-}" ] && [ -n "${DISTRO:-}" ]; then
+  [ "$DISTRO" = "$image_distro" ] || fail "this leg built $DISTRO; the chart runs $image_distro"
+fi
+echo "== the chart runs $image"
 RENDER="$work/render.yaml" OUT="$work/boot" python3 -I - <<'PY'
 import os, re, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d]
