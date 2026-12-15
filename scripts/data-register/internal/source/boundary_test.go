@@ -19,6 +19,7 @@ import (
 var rawAllowed = map[string]string{
 	"ByName":           "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"ByNamespacedName": "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Fetcher.NATSServerID": "an identity the fetcher proved (/varz and /jsz agreed): collect only puts it in a selector and the labels a series must carry",
 	"SnapshotFile":     "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"CSIHandle":        "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Call.Access":      "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",

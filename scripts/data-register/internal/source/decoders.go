@@ -247,6 +247,36 @@ func (v *Vector) ScalarOf(k value.Kind, want map[string]string) value.Value {
 	return x
 }
 
+// Pin binds a run of aggregate reads to one instance: the first read that
+// answers sets it, and a later read from another instance is a mismatch,
+// not read (Codex review 466 #2: each query could answer from a different
+// replica of one job).
+type Pin struct {
+	instance string
+	set      bool
+}
+
+// PinnedAggregateOf is AggregateOf whose sample must come from the
+// instance pin holds, or sets it.
+func (v *Vector) PinnedAggregateOf(k value.Kind, by map[string]string, pin *Pin) value.Value {
+	x := v.AggregateOf(k, by)
+	if !x.Known() {
+		return x
+	}
+	inst, ok := v.label(0, "instance")
+	switch {
+	case !ok || inst == "":
+		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Shape})
+		return value.Unread(k, value.Missing)
+	case !pin.set:
+		pin.instance, pin.set = inst, true
+	case inst != pin.instance:
+		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
+		return value.Unread(k, value.Conflict)
+	}
+	return x
+}
+
 // AggregateOf is the value of an aggregate read by the labels of by: the
 // query aggregates by exactly those labels ("sum by (job, instance)"), so
 // the one sample's label set must be exactly by's keys, each with the

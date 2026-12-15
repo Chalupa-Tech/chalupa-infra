@@ -363,7 +363,7 @@ var (
 // nats_stream_last_seq series, on the server named.
 func natsRateLabels(stream, server string) []string {
 	return []string{"account", "$G", "account_id", "$G", "cluster", "nats", "job", "nats/nats", "pod", server,
-		"server_name", server, "server_id", "N" + strings.ToUpper(server), "stream_name", stream, "stream_leader", server, "is_stream_leader", "true"}
+		"server_name", server, "server_id", "SRV" + server, "stream_name", stream, "stream_leader", server, "is_stream_leader", "true"}
 }
 
 // promAnswers maps a query substring to its answer; the first match wins.
@@ -394,9 +394,9 @@ var promAnswers = []struct {
 	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000", dbLabels...))},
 	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000", dbLabels...))},
 	// each stream's leader's own series (jszStreams below names the leaders)
-	{`nats_stream_last_seq{stream_name="EVENTS",account="$G",server_name="nats-0"}`, vector(sample("2000", natsRateLabels("EVENTS", "nats-0")...))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET",account="$G",server_name="nats-2"}`, vector(sample("500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS",account="$G",server_name="nats-1"}`, vector(sample("3", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	{`nats_stream_last_seq{stream_name="EVENTS",account="$G",server_name="nats-0",server_id="SRVnats-0",is_stream_leader="true"}`, vector(sample("2000", natsRateLabels("EVENTS", "nats-0")...))},
+	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET",account="$G",server_name="nats-2",server_id="SRVnats-2",is_stream_leader="true"}`, vector(sample("500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS",account="$G",server_name="nats-1",server_id="SRVnats-1",is_stream_leader="true"}`, vector(sample("3", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
 	{`vm_data_size_bytes`, vector(sample("4000000000", vmStore...))},
 	{`vm_rows_added_to_storage_total`, vector(sample("90000000", vmStore...))},
 	{`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, vector(sample("1", "name", "retentionPeriod", "job", "vmsingle-vmstack", "value", "30d"))},

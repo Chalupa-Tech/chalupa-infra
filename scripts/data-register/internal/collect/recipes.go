@@ -320,9 +320,15 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 	// the stream, so a maximum over servers is any copy's, and a stream of
 	// one name in another account is another stream (Codex review 345 #3,
 	// e2#60). No leader, no rate.
-	if srv, ok := c.inv.leaders[name]; ok {
-		v, _ := c.src.PromQL("promql:stream-rate", c.Cfg.VMBase, fmt.Sprintf(`increase(nats_stream_last_seq{stream_name=%q,account=%q,server_name=%q}[1d])`, name, natsAccount, srv))
-		d.RowsPerDay = v.ScalarOf(value.PerDay, map[string]string{"stream_name": name, "account": natsAccount, "server_name": srv})
+	// The series must also say it is the leader's at the evaluation time
+	// and carry the server_id /varz and /jsz proved: leadership moved since,
+	// or a server name reused, is not the leader's series (Codex review
+	// 466 #2).
+	srv, ok := c.inv.leaders[name]
+	sid, idOK := c.src.NATSServerID(srv)
+	if ok && idOK {
+		v, _ := c.src.PromQL("promql:stream-rate", c.Cfg.VMBase, fmt.Sprintf(`increase(nats_stream_last_seq{stream_name=%q,account=%q,server_name=%q,server_id=%q,is_stream_leader="true"}[1d])`, name, natsAccount, srv, sid))
+		d.RowsPerDay = v.ScalarOf(value.PerDay, map[string]string{"stream_name": name, "account": natsAccount, "server_name": srv, "server_id": sid, "is_stream_leader": "true"})
 	} else {
 		d.RowsPerDay = value.Unread(value.PerDay, value.Follower)
 	}
@@ -429,9 +435,17 @@ func volumeLimit(nominal ...value.Value) value.Value {
 // instance)" over the store's job, and the answer must be one series of
 // that job (AggregateOf): another exporter of the metric, or a second
 // instance, is not summed in.
+// storeScalar reads one aggregate of a store's job, bound to the one
+// instance the store's first read came from (Codex review 466 #2).
 func (c *Collector) storeScalar(read, q, job string, k value.Kind) value.Value {
 	v, _ := c.src.PromQL(read, c.Cfg.VMBase, q)
-	return v.AggregateOf(k, map[string]string{"job": job, "instance": ""})
+	if c.storePins == nil {
+		c.storePins = map[string]*source.Pin{}
+	}
+	if c.storePins[job] == nil {
+		c.storePins[job] = &source.Pin{}
+	}
+	return v.PinnedAggregateOf(k, map[string]string{"job": job, "instance": ""}, c.storePins[job])
 }
 
 func (c *Collector) flag(d *snapshot.Dataset, job string) {

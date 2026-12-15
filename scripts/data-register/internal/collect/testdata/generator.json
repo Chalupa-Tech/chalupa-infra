@@ -1706,63 +1706,63 @@
    "/datasets/obs.vm/problems[promql:retention-flag status]": "{\"kind\":\"status\",\"read\":\"promql:retention-flag\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\"}[1d]) | answer: isPartial": {
+ "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\",server_id=\"SRVnats-0\",is_stream_leader=\"true\"}[1d]) | answer: isPartial": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.events/problems[promql:stream-rate partial]": "{\"kind\":\"partial\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\"}[1d]) | answer: status error": {
+ "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\",server_id=\"SRVnats-0\",is_stream_leader=\"true\"}[1d]) | answer: status error": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.events/problems[promql:stream-rate status]": "{\"kind\":\"status\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\"}[1d]) | answer: warnings": {
+ "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\",server_id=\"SRVnats-0\",is_stream_leader=\"true\"}[1d]) | answer: warnings": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.events/problems[promql:stream-rate partial]": "{\"kind\":\"partial\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\"}[1d]) | disagreeing duplicate data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\",server_id=\"SRVnats-0\",is_stream_leader=\"true\"}[1d]) | disagreeing duplicate data.result": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/nats.events/problems[promql:stream-rate ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\"}[1d]) | duplicate data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\",server_id=\"SRVnats-0\",is_stream_leader=\"true\"}[1d]) | duplicate data.result": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/nats.events/problems[promql:stream-rate ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\"}[1d]) | evaluated at another time": {
+ "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\",server_id=\"SRVnats-0\",is_stream_leader=\"true\"}[1d]) | evaluated at another time": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.events/problems[promql:stream-rate shape]": "{\"kind\":\"shape\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\"}[1d]) | renamed data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\",server_id=\"SRVnats-0\",is_stream_leader=\"true\"}[1d]) | renamed data.result": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/datasets/nats.events/problems[promql:stream-rate mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\"}[1d]) | unknown words": {
+ "promql increase(nats_stream_last_seq{stream_name=\"EVENTS\",account=\"$G\",server_name=\"nats-0\",server_id=\"SRVnats-0\",is_stream_leader=\"true\"}[1d]) | unknown words": {
   "changes": {
    "/datasets/nats.events/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.events/problems[promql:stream-rate status]": "{\"kind\":\"status\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.events/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\"}[1d]) | answer: isPartial": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\",server_id=\"SRVnats-2\",is_stream_leader=\"true\"}[1d]) | answer: isPartial": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -1770,7 +1770,7 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\"}[1d]) | answer: status error": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\",server_id=\"SRVnats-2\",is_stream_leader=\"true\"}[1d]) | answer: status error": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -1778,7 +1778,7 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\"}[1d]) | answer: warnings": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\",server_id=\"SRVnats-2\",is_stream_leader=\"true\"}[1d]) | answer: warnings": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -1786,7 +1786,7 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\"}[1d]) | disagreeing duplicate data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\",server_id=\"SRVnats-2\",is_stream_leader=\"true\"}[1d]) | disagreeing duplicate data.result": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -1794,7 +1794,7 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\"}[1d]) | duplicate data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\",server_id=\"SRVnats-2\",is_stream_leader=\"true\"}[1d]) | duplicate data.result": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -1802,7 +1802,7 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\"}[1d]) | evaluated at another time": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\",server_id=\"SRVnats-2\",is_stream_leader=\"true\"}[1d]) | evaluated at another time": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -1810,7 +1810,7 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\"}[1d]) | renamed data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\",server_id=\"SRVnats-2\",is_stream_leader=\"true\"}[1d]) | renamed data.result": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -1818,7 +1818,7 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\"}[1d]) | unknown words": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_MARKET\",account=\"$G\",server_name=\"nats-2\",server_id=\"SRVnats-2\",is_stream_leader=\"true\"}[1d]) | unknown words": {
   "changes": {
    "/datasets/nats.market/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.market/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -1826,56 +1826,56 @@
    "/datasets/nats.market/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\"}[1d]) | answer: isPartial": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\",server_id=\"SRVnats-1\",is_stream_leader=\"true\"}[1d]) | answer: isPartial": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.tokens/problems[promql:stream-rate partial]": "{\"kind\":\"partial\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\"}[1d]) | answer: status error": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\",server_id=\"SRVnats-1\",is_stream_leader=\"true\"}[1d]) | answer: status error": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.tokens/problems[promql:stream-rate status]": "{\"kind\":\"status\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\"}[1d]) | answer: warnings": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\",server_id=\"SRVnats-1\",is_stream_leader=\"true\"}[1d]) | answer: warnings": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.tokens/problems[promql:stream-rate partial]": "{\"kind\":\"partial\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\"}[1d]) | disagreeing duplicate data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\",server_id=\"SRVnats-1\",is_stream_leader=\"true\"}[1d]) | disagreeing duplicate data.result": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/nats.tokens/problems[promql:stream-rate ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\"}[1d]) | duplicate data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\",server_id=\"SRVnats-1\",is_stream_leader=\"true\"}[1d]) | duplicate data.result": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/nats.tokens/problems[promql:stream-rate ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\"}[1d]) | evaluated at another time": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\",server_id=\"SRVnats-1\",is_stream_leader=\"true\"}[1d]) | evaluated at another time": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.tokens/problems[promql:stream-rate shape]": "{\"kind\":\"shape\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\"}[1d]) | renamed data.result": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\",server_id=\"SRVnats-1\",is_stream_leader=\"true\"}[1d]) | renamed data.result": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/datasets/nats.tokens/problems[promql:stream-rate mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:stream-rate\"}",
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
- "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\"}[1d]) | unknown words": {
+ "promql increase(nats_stream_last_seq{stream_name=\"SCHWAB_TOKENS\",account=\"$G\",server_name=\"nats-1\",server_id=\"SRVnats-1\",is_stream_leader=\"true\"}[1d]) | unknown words": {
   "changes": {
    "/datasets/nats.tokens/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/nats.tokens/problems[promql:stream-rate status]": "{\"kind\":\"status\",\"read\":\"promql:stream-rate\"}",

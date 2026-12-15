@@ -636,6 +636,19 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 	return accts[0], nil
 }
 
+// NATSServerID is the server_id that server's /varz and /jsz agreed on
+// in this run (NATS): the identity a metric series from that server must
+// carry, since a server name can be reused by another server (Codex review
+// 466 #2). Not known before NATS has read that server.
+func (f *Fetcher) NATSServerID(server string) (string, bool) {
+	for id, s := range f.natsIDs {
+		if s == server {
+			return id, true
+		}
+	}
+	return "", false
+}
+
 // Flag is the boolean at path as a flag (required): not read when absent
 // or malformed, provisional from a follower's document.
 func (d *Doc) Flag(path string) value.Value {

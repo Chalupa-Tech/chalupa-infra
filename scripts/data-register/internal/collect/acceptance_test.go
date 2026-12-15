@@ -1157,3 +1157,52 @@ func TestRecoveryIdentityAndAttempts(t *testing.T) {
 		t.Errorf("a backup of the Cluster's own second: rows %v last %v", d.Rows, d.LastSuccess)
 	}
 }
+
+// Codex review 369 #1, 466 #8: the database's size is read only from the
+// series it asked for; one for another pod (a replica, a pod of the old
+// cluster) in the answer is not the database's size.
+func TestDatabaseSeriesIsTheOneAsked(t *testing.T) {
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !strings.HasPrefix(r, "promql ") || !strings.Contains(r, "cnpg_pg_database_size_bytes") || strings.Contains(r, "offset") {
+			return b, nil
+		}
+		return []byte(strings.ReplaceAll(string(b), `"timescaledb-1"`, `"timescaledb-2"`)), nil
+	}}
+	if s := run(t, w); s.Database.Bytes.Known() {
+		t.Errorf("another pod's series read as the database's size: %v", s.Database.Bytes)
+	}
+}
+
+// Codex review 466 #2: the rate is the leader's series at the evaluation
+// time, with the server_id /varz and /jsz proved; a store's reads all come
+// from one instance.
+func TestSeriesBoundToTheVerifiedSource(t *testing.T) {
+	for name, edit := range map[string][2]string{
+		"no longer the leader": {`"is_stream_leader":"true"`, `"is_stream_leader":"false"`},
+		"another server's id":  {`"server_id":"SRVnats-0"`, `"server_id":"SRVother"`},
+	} {
+		w := &world{edit: func(r string, b []byte) ([]byte, error) {
+			if !strings.Contains(r, "nats_stream_last_seq") || !strings.Contains(r, `"EVENTS"`) {
+				return b, nil
+			}
+			return bytes.ReplaceAll(b, []byte(edit[0]), []byte(edit[1])), nil
+		}}
+		if r := run(t, w).Datasets["nats.events"].RowsPerDay; r.Known() {
+			t.Errorf("%s: rows per day %v", name, r)
+		}
+	}
+	// the store's size from one instance, its other reads from another
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !strings.HasPrefix(r, "promql ") || !strings.Contains(r, `job="vmsingle-vmstack"`) || strings.Contains(r, "vm_data_size_bytes") {
+			return b, nil
+		}
+		return bytes.ReplaceAll(b, []byte(`"10.42.5.93:8428"`), []byte(`"10.42.5.94:8428"`)), nil
+	}}
+	d := run(t, w).Datasets["obs.vm"]
+	if !d.Bytes.Known() {
+		t.Fatalf("obs.vm bytes: %v", d.Bytes)
+	}
+	if d.RowsPerDay.Known() {
+		t.Errorf("rows per day from another instance than the size: %v", d.RowsPerDay)
+	}
+}
