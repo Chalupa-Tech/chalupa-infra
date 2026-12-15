@@ -367,6 +367,19 @@ func TestConsumerClaimsNeedAWholeList(t *testing.T) {
 	}
 }
 
+// A whole list proves a consumer absent only when every consumer in it has a
+// name the collection kept: one whose name was withheld may be the claimed one.
+func TestWithheldConsumerNameIsNotAbsence(t *testing.T) {
+	claims := []any{map[string]any{"measure": "consumer.kind", "subject": "gone", "equals": "durable"}}
+	d := streamFacts(value.Of(value.Seconds, 60), value.Of(value.Bytes, 1), value.Of(value.Count, 1))
+	d.Facts = append(d.Facts, value.F("consumer", "consumer", value.Value{State: value.Withheld, Kind: value.Name, Set: "consumer"},
+		"kind", value.W("consumer.kind", "durable"), "filters", value.ListOf(), "pending", value.Of(value.Count, 0),
+		"ackPending", value.Of(value.Count, 0), "lastActive", value.NA(value.Time, "")))
+	if v := claimVerdicts(t, claims, d)["consumer.kind of gone is durable"].Verdict; v != NotChecked {
+		t.Errorf("a withheld name beside a whole list: %s", v)
+	}
+}
+
 func claimsContract(claims []any) *contract.Contract {
 	c := ctr("n", "nats", "stream", []any{"x"}, "s", "A")
 	c.Custom = append(c.Custom, contract.Prop{Property: "claims", Value: claims})

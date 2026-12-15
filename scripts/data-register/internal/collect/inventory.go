@@ -186,6 +186,11 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	if conflict {
 		st.Leader, st.FirstTime = value.UnreadName(value.NServer, value.Conflict), value.Unread(value.Time, value.Conflict)
 	}
+	// a limit is the stream's only when every server that holds a copy was
+	// read: a lone copy can be a stale one (a reassignment between reads)
+	if !value.Agree(value.Count, replicas, value.CountOf(len(copies), true, -1)).Known() {
+		st.MaxAge, st.MaxBytes = value.Unread(value.Seconds, value.Partial), value.Unread(value.Bytes, value.Partial)
+	}
 	// No leader's report, or copies that disagree: the replica list is not
 	// known, which is not the same as a stream with one replica.
 	switch {
@@ -271,7 +276,14 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		kidx[i] = source.IndexBy(cp.D.OptItems("consumer_detail"), cp.D.OK(), source.ByField("name"))
 	}
 	mine := source.IndexBy(s.OptItems("consumer_detail"), s.OK(), source.ByField("name"))
-	st.ConsumersListed = consumersListed(authoritative, conflict, mine, s.OptNum("state.consumer_count", value.Count, value.Unread(value.Count, value.Missing)), replicas, copies, kidx)
+	// the copies are the stream's roster: the leader's own list of followers
+	// matched the servers read (ReplicasTotal), or the stream has one
+	// replica and one copy
+	roster := st.ReplicasTotal
+	if roster.State == value.NotApplicable {
+		roster = replicas
+	}
+	st.ConsumersListed = consumersListed(authoritative, conflict, mine, s.OptNum("state.consumer_count", value.Count, value.Unread(value.Count, value.Missing)), roster, copies, kidx)
 	for _, cname := range mine.Keys() {
 		k, kl := mine.Get(cname)
 		var kc []source.Copy
@@ -343,7 +355,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 // other. NATS leaves consumer_detail out of a stream with none and may cut a
 // long list, so an absent or short list says nothing about whether a
 // consumer exists.
-func consumersListed(authoritative, conflict bool, lead *source.Index, have, replicas value.Value, copies []source.Copy, kidx []*source.Index) value.Value {
+func consumersListed(authoritative, conflict bool, lead *source.Index, have, roster value.Value, copies []source.Copy, kidx []*source.Index) value.Value {
 	switch {
 	case conflict:
 		return value.Unread(value.Count, value.Conflict)
@@ -354,9 +366,9 @@ func consumersListed(authoritative, conflict bool, lead *source.Index, have, rep
 	if !n.Known() {
 		return n
 	}
-	// every server that holds a copy was read: the stream's configured
-	// replicas are the copies
-	if !value.Agree(value.Count, replicas, value.CountOf(len(copies), true, -1)).Known() {
+	// every server that holds a copy was read: the stream's validated roster
+	// is the copies
+	if !value.Agree(value.Count, roster, value.CountOf(len(copies), true, -1)).Known() {
 		return value.Unread(value.Count, value.Partial)
 	}
 	for i, cp := range copies {

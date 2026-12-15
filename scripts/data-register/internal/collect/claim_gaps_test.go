@@ -156,3 +156,35 @@ func TestConsumerListNeedsEveryCopy(t *testing.T) {
 		t.Errorf("copies that agree: %v", v)
 	}
 }
+
+// The copies must be the stream's roster, and a limit is the stream's only
+// when every copy was read.
+func TestRosterGatesConsumersAndLimits(t *testing.T) {
+	// the leader lists no follower: the roster is not the copies'
+	noRoster := editStreamOn([]string{"nats-0"}, "EVENTS", func(sd map[string]any) { delete(sd["cluster"].(map[string]any), "replicas") })
+	if v := consumerCountFact(t, noRoster, "nats.events"); v.Known() {
+		t.Errorf("a leader with no roster: read as a whole list of %v", v)
+	}
+	// only one of three servers lists the stream: a lone copy
+	lone := &world{edit: func(route string, b []byte) ([]byte, error) {
+		if route != "jsz nats-1" && route != "jsz nats-2" {
+			return b, nil
+		}
+		v, _ := decodeAny(b)
+		for _, a := range v.(map[string]any)["account_details"].([]any) {
+			m := a.(map[string]any)
+			var keep []any
+			for _, sd := range m["stream_detail"].([]any) {
+				if sd.(map[string]any)["name"] != "SCHWAB_TOKENS" { // EVENTS stays on all three
+					keep = append(keep, sd)
+				}
+			}
+			m["stream_detail"] = keep
+		}
+		return json.Marshal(v)
+	}}
+	st, _ := run(t, lone).Stream("SCHWAB_TOKENS")
+	if st != nil && (st.MaxBytes.Known() || st.MaxAge.Known() || st.ConsumersListed.Known()) {
+		t.Errorf("a lone copy decided a limit or the consumer list: %v %v %v", st.MaxAge, st.MaxBytes, st.ConsumersListed)
+	}
+}

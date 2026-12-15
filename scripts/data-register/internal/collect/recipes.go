@@ -297,6 +297,11 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 		// a copy listed twice, or copies that name different leaders
 		problem(d, "jsz", source.Ambiguous)
 	}
+	if st.MaxAge.Why == value.Partial || st.MaxBytes.Why == value.Partial {
+		// a limit not read from every copy of the stream: the read is
+		// incomplete, not the stream unlimited
+		problem(d, "jsz", source.Partial)
+	}
 	d.Rows, d.Bytes = st.Messages, st.Bytes
 	d.Oldest = value.When(value.Positive(st.Messages), st.FirstTime, value.NA(value.Time, value.Empty))
 	d.Facts = append(d.Facts, value.F("stream.config", "retention", st.Retention, "maxAge", st.MaxAge, "maxBytes", st.MaxBytes, "discard", st.Discard, "replicas", st.Replicas),

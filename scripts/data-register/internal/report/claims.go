@@ -150,8 +150,11 @@ func absentFromWholeList(cl contract.Claim, d *snapshot.Dataset) bool {
 	}
 	for _, f := range d.Facts {
 		if f.Key == "consumer" {
-			if sv, ok := f.Subject(); ok && sv.State == value.Measured && sv.Text == cl.Subject {
-				return false // listed
+			// listed, or a consumer whose name the collection did not keep
+			// (a name no contract declared when it was collected, or one the
+			// register's name filter refuses): it may be the claimed one
+			if sv, ok := f.Subject(); !ok || sv.State != value.Measured || sv.Text == cl.Subject {
+				return false
 			}
 		}
 	}
