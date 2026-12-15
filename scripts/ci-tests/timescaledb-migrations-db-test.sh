@@ -132,9 +132,18 @@ done
 # what the bootstrap created (a rebuilt cluster serves them before the migration Job runs).
 [ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE g.rolname IN ('pg_read_all_data', 'pg_write_all_data')")" = 0 ] \
   || fail "the bootstrap grants a predefined read-all or write-all role"
+# One privilege per call: has_table_privilege reads 'SELECT, INSERT' as either, not both.
 [ "$(sql "SELECT has_table_privilege('grafana', 'public.quotes', 'SELECT') AND has_schema_privilege('grafana', 'public', 'USAGE')
-            AND has_table_privilege('marketstore', 'public.quotes', 'SELECT, INSERT, UPDATE, DELETE') AND has_schema_privilege('marketstore', 'public', 'USAGE')")" = t ] \
+            AND has_table_privilege('marketstore', 'public.quotes', 'SELECT') AND has_table_privilege('marketstore', 'public.quotes', 'INSERT')
+            AND has_table_privilege('marketstore', 'public.quotes', 'UPDATE') AND has_table_privilege('marketstore', 'public.quotes', 'DELETE')
+            AND has_schema_privilege('marketstore', 'public', 'USAGE')")" = t ] \
   || fail "after the bootstrap alone, grafana cannot read quotes or marketstore cannot write them"
+# A table papertrader makes before the migration Job (EnsureSchema at startup) is read by grafana too.
+sql "SET ROLE papertrader; CREATE TABLE public.rt_pt_boot (id bigserial PRIMARY KEY)"
+[ "$(sql "SELECT has_table_privilege('grafana', 'public.rt_pt_boot', 'SELECT') AND has_sequence_privilege('grafana', 'public.rt_pt_boot_id_seq', 'SELECT')
+            AND has_table_privilege('marketstore', 'public.rt_pt_boot', 'INSERT') AND has_sequence_privilege('marketstore', 'public.rt_pt_boot_id_seq', 'UPDATE')")" = t ] \
+  || fail "after the bootstrap alone, a table papertrader makes is not reached by grafana and marketstore"
+sql "DROP TABLE public.rt_pt_boot"
 
 echo "== fresh cluster: both migrations run"
 out="$(migrate)" || fail "first run: $out"
