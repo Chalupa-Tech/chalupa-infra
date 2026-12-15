@@ -52,7 +52,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "none", timeliness: "none", uniqueness: "unique index (book_id, time, symbol) idx_paper_positions_pk, schema.sql:118", validity: "NOT NULL columns only" }
+    value: { completeness: "checked once by hand 2026-12-15 (data-estate phase 2, session 483), no repeatable check: the newest snapshot of each book equals its net fills per symbol; a snapshot holds rows only for symbols held, so a flat book writes none (alt-60s, flat from 2026-12-14 20:58 to 2026-12-15 14:31 UTC, has 265 snapshot times that day)", timeliness: "1,440 snapshot times a day for each book holding a position on 2026-12-14 and 15, no gap over 5 minutes; no alert", uniqueness: "unique index (book_id, time, symbol) idx_paper_positions_pk, schema.sql:118", validity: "NOT NULL columns only" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

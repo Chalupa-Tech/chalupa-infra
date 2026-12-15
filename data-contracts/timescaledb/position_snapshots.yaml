@@ -58,7 +58,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "unknown", timeliness: "unknown", uniqueness: "unique index (source, time, item) position_snapshots_key", validity: "NOT NULL columns only" }
+    value: { completeness: "checked 2026-12-15 (data-estate phase 2, session 483): the 4,966 positions in the 191 market.account messages of 2026-12-13 19:00 to 2026-12-15 18:00 UTC equal 4,966 rows (26 per snapshot); no position changed quantity between snapshots from 2026-11-19 to 2026-12-15", timeliness: "with account_snapshots", uniqueness: "unique index (source, time, item) position_snapshots_key", validity: "NOT NULL columns only" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

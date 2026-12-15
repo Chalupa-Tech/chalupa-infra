@@ -62,7 +62,7 @@ customProperties:
   - property: aging
     value: none # stores nothing; rows follow candles
   - property: quality
-    value: { completeness: unknown, timeliness: unknown, uniqueness: none, validity: these views are the agreement check between quote-derived and Schwab bars }
+    value: { completeness: unknown, timeliness: unknown, uniqueness: none, validity: "these views are the agreement check between quote-derived and Schwab bars; no candles row has source quote-derived (counted 2026-12-15, data-estate phase 2, session 483)" }
   - property: backup
     value: none # a view stores nothing; the definition is in migration 001 in git
   - property: lossSignal

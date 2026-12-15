@@ -52,7 +52,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: compressed, after: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "unknown", timeliness: "unknown", uniqueness: "one row per (time, symbol) by the GROUP BY", validity: "none" }
+    value: { completeness: "checked 2026-12-15 (data-estate phase 2, session 483): equal to the quote 1d rows in candles for 2026-12-01 to 2026-12-14 (410 rows)", timeliness: "unknown", uniqueness: "one row per (time, symbol) by the GROUP BY", validity: "none" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with the rest of the database
   - property: lossSignal

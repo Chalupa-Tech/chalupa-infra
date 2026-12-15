@@ -51,7 +51,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (book_id, client_order_id, time, to_state), schema.sql:236", validity: "NOT NULL columns only" }
+    value: { completeness: "checked once by hand 2026-12-15 (data-estate phase 2, session 483), no repeatable check: every order key in the log has a paper_orders row, and the latest event's to_state equals paper_orders.state for all 532,921 orders with events; the log starts 2026-05-09 20:34 UTC, so the 23,325 filled orders created 2026-04-18 to 2026-05-01 (alt-30s, alt-60s, sma-5x20, alt-v03) have no events, and no order since has none; each filled event matches its fill in price and quantity", timeliness: "none", uniqueness: "primary key (book_id, client_order_id, time, to_state), schema.sql:236; no order has two events with one to_state", validity: "NOT NULL columns only" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

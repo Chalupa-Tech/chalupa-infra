@@ -57,7 +57,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (book_id, client_order_id), unique (book_id, order_id), unique (book_id, broker_confirm_id), schema.sql:66-93", validity: "NOT NULL columns; EnsureSchema refuses a wrong-shape table (schema.sql:14-20)" }
+    value: { completeness: "checked once by hand 2026-12-15 (data-estate phase 2, session 483), no repeatable check: every fill has its filled order and every filled order one fill, in all six books; the net fills per symbol equal each book's newest paper_positions snapshot (fills after the snapshot left out); cash implied by the fills (no fee column, no adjustments) gives the same starting cash at three snapshots per book, 10,000 (5,000 for limit-example), the books.yaml startingCash not stored in the database; fill order_ids run without a gap", timeliness: "none", uniqueness: "primary key (book_id, client_order_id), unique (book_id, order_id), unique (book_id, broker_confirm_id), schema.sql:66-93; no duplicate (book, symbol, time, side, quantity, price)", validity: "NOT NULL columns; EnsureSchema refuses a wrong-shape table (schema.sql:14-20)" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

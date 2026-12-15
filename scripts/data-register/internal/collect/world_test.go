@@ -83,6 +83,8 @@ func routeOf(args []string) string {
 			return "sql count " + guardTarget(j)
 		case strings.Contains(j, "as last7"):
 			return "sql time-range " + guardTarget(j)
+		case strings.Contains(j, " as hop "):
+			return "sql hop " + guardTarget(j)
 		}
 	case strings.Contains(j, "/api/v1/query?query="):
 		u, _ := url.Parse(j[strings.Index(j, "/api/v1/query"):])
@@ -169,7 +171,7 @@ func (w *world) Kubectl(args ...string) ([]byte, error) {
 // target's oid as the catalog gives it.
 func (w *world) token(r string) string {
 	t := obj{"started": next(&w.started, "2026-12-01T00:00:00.000000Z"), "db": "16384"}
-	if strings.HasPrefix(r, "sql count ") || strings.HasPrefix(r, "sql time-range ") {
+	if strings.HasPrefix(r, "sql count ") || strings.HasPrefix(r, "sql time-range ") || strings.HasPrefix(r, "sql hop ") {
 		target := r[strings.LastIndex(r, " ")+1:]
 		t["rel"], t["parts"], t["guard"] = oidOf(target), arr{oidOf(target)}, true
 	}
@@ -371,6 +373,9 @@ var promAnswers = []struct {
 	match string
 	body  []byte
 }{
+	// the quote hop: 78,802 published over the day, at most 186 in a minute
+	{`[1d:1m] offset 10m`, vector(sample("186", "type", "quote"))},
+	{`schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1d] offset 10m`, vector(sample("78802", "type", "quote"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"} offset 30d`, vector(
 		sample("1000000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
 		sample("4000000000", "namespace", "observability", "persistentvolumeclaim", "vmsingle-vmstack"),
@@ -438,6 +443,9 @@ func (w *world) answer(r string) ([]byte, error) {
 	switch {
 	case strings.HasPrefix(r, "sql count "):
 		return js(arr{obj{"n": 1200}}), nil
+	case strings.HasPrefix(r, "sql hop "):
+		// the rows the quotes table holds of the day the producer counted
+		return js(arr{obj{"hop": 78790}}), nil
 	case strings.HasPrefix(r, "sql time-range public.orders"):
 		// a young table: its oldest row is 2 days old
 		return js(arr{obj{"last7": 400, "oldest": ago(2 * day), "newest": ago(time.Hour)}}), nil
