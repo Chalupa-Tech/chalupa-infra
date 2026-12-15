@@ -1,0 +1,28 @@
+---
+# The pulls and their digests (see values.yaml `storage`). Only the Jobs mount
+# it. ArgoCD neither prunes nor deletes it, and the class keeps the volume when
+# the claim goes: p1 and x1 cannot be downloaded again. The two labels put it in
+# Longhorn's {{ .Values.storage.backupGroup }} recurring backups (MinIO on fw1,
+# not copied off-site: the operator's copy of p1 and x1 is the second site);
+# LonghornBackupMissing watches it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sharadar-data
+  labels:
+    {{- include "sharadar.labels" . | nindent 4 }}
+    recurring-job.longhorn.io/source: enabled
+    recurring-job-group.longhorn.io/{{ .Values.storage.backupGroup }}: enabled
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.storage.storageClassName }}
+  {{- with .Values.storage.volumeName }}
+  # A restore or its rollback names the PV here (docs/runbooks/longhorn-backups.md):
+  # ArgoCD then recreates a deleted claim bound to that PV, never to a new empty one.
+  volumeName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}

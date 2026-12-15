@@ -135,6 +135,8 @@ tests:
         values: '1x20'
       - series: 'kube_persistentvolumeclaim_info{volumename="v7", persistentvolumeclaim="nats-js-nats-2", namespace="nats"}'
         values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v8", persistentvolumeclaim="sharadar-data", namespace="schwab-ddowell"}'
+        values: '1x20'
     alert_rule_test:
       - eval_time: 5h
         alertname: LonghornBackupUnwatched
@@ -157,6 +159,8 @@ tests:
         values: '1x20'
       - series: 'kube_persistentvolumeclaim_info{volumename="v7", persistentvolumeclaim="nats-js-nats-2", namespace="other"}'
         values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v8", persistentvolumeclaim="sharadar-data", namespace="schwab-ddowell"}'
+        values: '1x20'
       # nats-js-nats-2's binding reports until 2h, then its series stops.
       - series: 'kube_persistentvolumeclaim_info{volumename="v7", persistentvolumeclaim="nats-js-nats-2", namespace="nats"}'
         values: '1x4'
@@ -178,8 +182,9 @@ tests:
           - exp_labels: {severity: warning, volume: v5, pvc: nats-js-nats-0, pvc_namespace: nats}
           - exp_labels: {severity: warning, volume: v6, pvc: nats-js-nats-1, pvc_namespace: nats}
           - exp_labels: {severity: warning, volume: v7, pvc: nats-js-nats-2, pvc_namespace: nats}
+          - exp_labels: {severity: warning, volume: v8, pvc: sharadar-data, pvc_namespace: schwab-ddowell}
 
-  - name: kube-state-metrics gone entirely fires Unwatched for all seven claims
+  - name: kube-state-metrics gone entirely fires Unwatched for all eight claims
     interval: 30m
     input_series:
       - series: 'up{job="other"}'
@@ -195,6 +200,7 @@ tests:
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-0, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-1, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-2, namespace: nats}
+          - exp_labels: {severity: warning, persistentvolumeclaim: sharadar-data, namespace: schwab-ddowell}
       - eval_time: 2h30m
         alertname: LonghornBackupMissing
         exp_alerts: []
@@ -253,6 +259,7 @@ tests:
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-0, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-1, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-2, namespace: nats}
+          - exp_labels: {severity: warning, persistentvolumeclaim: sharadar-data, namespace: schwab-ddowell}
 
   # Review sweep: a metrics gap 28h back must not make an old backup look new.
   # b1 completed at 0 and nothing since; longhorn_backup_state has a gap
