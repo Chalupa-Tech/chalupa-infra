@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,7 +88,7 @@ func TestVectorBadSampleFailsWholeRead(t *testing.T) {
 
 func TestScalar(t *testing.T) {
 	v, f, m := ok(t, body(sample(``, "42")))
-	if got := v.Scalar(value.Count); got.State != value.Measured || got.F() != 42 {
+	if got := v.scalar(value.Count); got.State != value.Measured || got.F() != 42 {
 		t.Errorf("one: %v", got)
 	}
 	if len(f.ProblemsSince(m)) != 0 {
@@ -95,7 +96,7 @@ func TestScalar(t *testing.T) {
 	}
 
 	v, f, m = ok(t, body())
-	if got := v.Scalar(value.Count); got.State != value.NotRead || got.Why != value.NoSample || got.Num != nil {
+	if got := v.scalar(value.Count); got.State != value.NotRead || got.Why != value.NoSample || got.Num != nil {
 		t.Errorf("zero: %v", got)
 	}
 	if len(f.ProblemsSince(m)) != 0 {
@@ -103,7 +104,7 @@ func TestScalar(t *testing.T) {
 	}
 
 	v, f, m = ok(t, body(sample(`"a":"1"`, "1"), sample(`"a":"2"`, "2")))
-	if got := v.Scalar(value.Count); got.State != value.NotRead || got.Num != nil {
+	if got := v.scalar(value.Count); got.State != value.NotRead || got.Num != nil {
 		t.Errorf("two: %v", got)
 	}
 	if got := f.ProblemsSince(m); len(got) != 1 || got[0] != (Problem{Read: "q", Kind: Ambiguous}) {
@@ -111,8 +112,68 @@ func TestScalar(t *testing.T) {
 	}
 
 	var nilv *Vector
-	if got := nilv.Scalar(value.Count); got.State != value.NotRead {
+	if got := nilv.scalar(value.Count); got.State != value.NotRead {
 		t.Errorf("nil: %v", got)
+	}
+}
+
+// A scalar read names the series it asked for (Codex review 345 #3, 369
+// #1): a raw selector's sample must carry the labels asked for, and an
+// aggregate's label set must be exactly its by-labels, so another
+// exporter's series or a second instance is not read as the store's.
+func TestScalarNamesItsSeries(t *testing.T) {
+	want := map[string]string{"stream_name": "EVENTS", "account": "$G", "server_name": "nats-0"}
+	v, f, m := ok(t, body(sample(`"stream_name":"EVENTS","account":"$G","server_name":"nats-0","pod":"nats-0"`, "5")))
+	if got := v.ScalarOf(value.PerDay, want); got.State != value.Measured || got.F() != 5 || len(f.ProblemsSince(m)) != 0 {
+		t.Errorf("the series asked for: %v %v", got, f.ProblemsSince(m))
+	}
+	for name, labels := range map[string]string{
+		"another server":  `"stream_name":"EVENTS","account":"$G","server_name":"nats-1"`,
+		"another account": `"stream_name":"EVENTS","account":"OTHER","server_name":"nats-0"`,
+		"no account":      `"stream_name":"EVENTS","server_name":"nats-0"`,
+	} {
+		v, f, m := ok(t, body(sample(labels, "5")))
+		if got := v.ScalarOf(value.PerDay, want); got.Known() || got.Why != value.Conflict {
+			t.Errorf("%s: read as the leader's series: %v", name, got)
+		}
+		if ps := f.ProblemsSince(m); !slices.ContainsFunc(ps, func(p Problem) bool { return p.Kind == Mismatch }) {
+			t.Errorf("%s: no mismatch among %v", name, ps)
+		}
+	}
+	by := map[string]string{"job": "vmsingle-vmstack", "instance": ""}
+	v, f, m = ok(t, body(sample(`"job":"vmsingle-vmstack","instance":"10.0.0.1:8428"`, "7")))
+	if got := v.AggregateOf(value.Bytes, by); got.State != value.Measured || got.F() != 7 || len(f.ProblemsSince(m)) != 0 {
+		t.Errorf("the store's aggregate: %v %v", got, f.ProblemsSince(m))
+	}
+	for name, b := range map[string]string{
+		"an aggregate without its labels": body(sample(``, "7")),
+		"another job":                     body(sample(`"job":"other","instance":"10.0.0.1:8428"`, "7")),
+		"an extra label":                  body(sample(`"job":"vmsingle-vmstack","instance":"10.0.0.1:8428","type":"indexdb"`, "7")),
+		"no instance":                     body(sample(`"job":"vmsingle-vmstack"`, "7")),
+		"two instances":                   body(sample(`"job":"vmsingle-vmstack","instance":"a"`, "7"), sample(`"job":"vmsingle-vmstack","instance":"b"`, "7")),
+	} {
+		v, _, _ := ok(t, b)
+		if got := v.AggregateOf(value.Bytes, by); got.Known() {
+			t.Errorf("%s: read as the store's aggregate: %v", name, got)
+		}
+	}
+	flag := map[string]string{"name": "retentionPeriod", "job": "vmsingle-vmstack"}
+	v, _, _ = ok(t, body(sample(`"name":"retentionPeriod","job":"vmsingle-vmstack","value":"30d"`, "1")))
+	if got := v.OneLabelOf("value", "duration-flag", flag); !got.Known() {
+		t.Errorf("the flag asked for: %v", got)
+	}
+	for name, labels := range map[string]string{
+		"another flag": `"name":"retention.maxDiskSpaceUsageBytes","job":"vmsingle-vmstack","value":"5GiB"`,
+		"another job":  `"name":"retentionPeriod","job":"other","value":"30d"`,
+		"no job":       `"name":"retentionPeriod","value":"30d"`,
+	} {
+		v, f, m := ok(t, body(sample(labels, "1")))
+		if got := v.OneLabelOf("value", "duration-flag", flag); got.Known() {
+			t.Errorf("%s: read as the store's flag: %v", name, got)
+		}
+		if ps := f.ProblemsSince(m); !slices.ContainsFunc(ps, func(p Problem) bool { return p.Kind == Mismatch }) {
+			t.Errorf("%s: no mismatch among %v", name, ps)
+		}
 	}
 }
 
@@ -306,7 +367,7 @@ func TestVectorSampleNeedsMetric(t *testing.T) {
 	if _, p, _, _ := vec(t, `{"status":"success","data":{"resultType":"vector","result":[{"value":[1,"7"]}]}}`); p == nil {
 		t.Error("a sample with no metric object read")
 	}
-	if v, p, _, _ := vec(t, body(sample(``, "7"))); p != nil || v.Scalar(value.Count).F() != 7 {
+	if v, p, _, _ := vec(t, body(sample(``, "7"))); p != nil || v.scalar(value.Count).F() != 7 {
 		t.Errorf("an aggregate's empty metric refused: %v", p)
 	}
 }

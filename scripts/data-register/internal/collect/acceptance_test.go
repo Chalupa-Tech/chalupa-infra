@@ -888,3 +888,72 @@ func TestRound3Edges(t *testing.T) {
 		}
 	}
 }
+
+// Phase 1m item 2 (Codex review 345 #3, e2#60, 369 #1): a stream's rate is
+// its leader's own series in the account read, a store's size and rows its
+// own job's one instance, and the retention flag the one of that name and
+// job. A series of another server, account, job or flag is not read.
+func TestStoreAndRateNameTheirSeries(t *testing.T) {
+	c := collector(&world{})
+	s, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range c.Calls() {
+		q := strings.TrimPrefix(routeOf(call.Args), "promql ")
+		switch {
+		case call.Read == "promql:stream-rate" && strings.Contains(q, `"EVENTS"`):
+			if !strings.Contains(q, `account="$G"`) || !strings.Contains(q, `server_name="nats-0"`) || strings.Contains(q, "max(") {
+				t.Errorf("the rate is not the leader's own series: %s", q)
+			}
+		case strings.HasPrefix(call.Read, "promql:vl-"), strings.HasPrefix(call.Read, "promql:vm-size"), strings.HasPrefix(call.Read, "promql:vm-rows"):
+			if !strings.Contains(q, `job="`) || !strings.Contains(q, "by (job, instance)") {
+				t.Errorf("%s: not the store's own job and instance: %s", call.Read, q)
+			}
+		}
+	}
+	// the fixture's own numbers (world_test.go promAnswers)
+	for id, want := range map[string]float64{"nats.events": 2000, "nats.market": 500000} {
+		if r := s.Datasets[id].RowsPerDay; !r.Known() || r.F() != want {
+			t.Errorf("%s rows per day: %v, want %v", id, r, want)
+		}
+	}
+	if b := s.Datasets["obs.vm"].Bytes; !b.Known() || b.F() != 4000000000 {
+		t.Errorf("obs.vm bytes: %v", b)
+	}
+	flagOf := func(s *snapshot.Snapshot, id string) value.Value {
+		fs := factsOf(s.Datasets[id], "store.retention-flag")
+		if len(fs) != 1 {
+			t.Fatalf("%s: %d retention-flag facts", id, len(fs))
+		}
+		return fs[0].Args["flag"]
+	}
+	if f := flagOf(s, "obs.vm"); !f.Known() {
+		t.Errorf("obs.vm flag: %v", f)
+	}
+	swap := func(route, old, new string) *world {
+		return &world{edit: func(r string, b []byte) ([]byte, error) {
+			if !strings.Contains(r, route) {
+				return b, nil
+			}
+			return bytes.ReplaceAll(b, []byte(old), []byte(new)), nil
+		}}
+	}
+	for name, w := range map[string]*world{
+		"another server's series": swap(`nats_stream_last_seq{stream_name="EVENTS"`, `"server_name":"nats-0"`, `"server_name":"nats-1"`),
+		"another account's":       swap(`nats_stream_last_seq{stream_name="EVENTS"`, `"account":"$G"`, `"account":"OTHER"`),
+	} {
+		if r := run(t, w).Datasets["nats.events"].RowsPerDay; r.Known() {
+			t.Errorf("%s read as the leader's rate: %v", name, r)
+		}
+	}
+	if b := run(t, swap("vm_data_size_bytes", `"job":"vmsingle-vmstack"`, `"job":"other"`)).Datasets["obs.vm"].Bytes; b.Known() {
+		t.Errorf("another job's size read as the store's: %v", b)
+	}
+	if f := flagOf(run(t, swap(`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, `"job":"vmsingle-vmstack"`, `"job":"other"`)), "obs.vm"); f.Known() {
+		t.Errorf("another job's flag read as the store's: %v", f)
+	}
+	if f := flagOf(run(t, swap(`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, `"name":"retentionPeriod"`, `"name":"retention.maxDiskSpaceUsageBytes"`)), "obs.vm"); f.Known() {
+		t.Errorf("another flag read as the retention period: %v", f)
+	}
+}

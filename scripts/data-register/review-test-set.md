@@ -27,7 +27,7 @@ Every row marked caught or partly names a defect restored in `internal/collect/r
 `DATA_REGISTER_RESTORE=1 go test -run TestRestoredDefects ./internal/collect` restores each through `go test -overlay` and requires the cited test to fail; in session 369 all 51 did.
 Rows whose credit did not hold were corrected or given a test: e2#49 (the size cap), e4#63 (the generator, not the primitive's test), e4#73, e4#19 and e4#38.
 
-Totals: caught 48, fixed 4, open 45, partly 27, primitive 12.
+Totals: caught 49, fixed 4, open 44, partly 27, primitive 12.
 
 | Finding | Pattern | Title | State | Caught by, or why not |
 |---|---|---|---|---|
@@ -71,7 +71,7 @@ Totals: caught 48, fixed 4, open 45, partly 27, primitive 12.
 | e4#38 | P5 | Longhorn counts partial or stale engine modes as current health | partly | `TestLonghornHealthNeedsActiveEngineAndKnownModes`: two active engines, and an unknown mode, each make health not read; stale modes are not detected |
 | e4#49 | P5 | Conflicting Job conditions can report success | caught | `TestDecide` |
 | e2#24 | P6 | Follower state becomes measured cap and configuration facts | partly | `TestFlagsKeepTheirInputsState`, `TestProvisionalDoc`; Codex review 345 #12: Decide, Min and Latest keep only the chosen input's provenance |
-| e2#60 | P6 | The NATS rate query can use a follower or a different account | open | the NATS rate still takes a maximum by stream name without account or leader identity (next prompt) |
+| e2#60 | P6 | The NATS rate query can use a follower or a different account | caught | `TestStoreAndRateNameTheirSeries` (session 466): the rate is the leader's own series (the server whose `/jsz` copy leads, `server_name`) in the account read, checked by `ScalarOf`; no agreed leader, no rate; restored by dropping the server or the account from the series asked for |
 | e4#24 | P6 | The database size query can switch instances between samples | caught | `TestMetricAttribution` (session 369): one evaluation time for every query, verified on each sample; the database size is the primary pod's own series, not a maximum |
 | e4#36 | P6 | Follower activity is published as a measured timestamp and pause state | caught | `TestProvisionalDoc` |
 | e4#43 | P6 | Database size can come from a different PostgreSQL cluster | caught | `TestMetricAttribution` (session 369): one evaluation time for every query, verified on each sample; the database size is the primary pod's own series, not a maximum |

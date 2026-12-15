@@ -179,9 +179,12 @@ func (v *Vector) keyedBy(key func(get func(string) (string, bool)) (string, bool
 	return out
 }
 
-// Scalar is the one sample's value as kind k: no sample is not read, more
-// than one is ambiguous (a problem, and not read).
-func (v *Vector) Scalar(k value.Kind) value.Value {
+// scalar is the one sample's value as kind k: no sample is not read, more
+// than one is ambiguous (a problem, and not read). It is not exported: a
+// singleton says nothing of what was measured until its labels are checked
+// (Codex review 345 #3, 369 #1), so every read names the series it asked
+// for (ScalarOf, AggregateOf).
+func (v *Vector) scalar(k value.Kind) value.Value {
 	if v == nil {
 		return value.Unread(k, value.ReadFailed)
 	}
@@ -195,21 +198,57 @@ func (v *Vector) Scalar(k value.Kind) value.Value {
 	return value.Unread(k, value.Missing)
 }
 
-// ScalarOf is Scalar for a series the query named by its labels: the one
-// sample must carry each of them with the value asked for. A sample for
-// another object is a mismatch, and not read (Codex review 369 #1).
+// ScalarOf is the value of the one series a selector named by its labels:
+// the one sample must carry each of them with the value asked for. A
+// sample for another object is a mismatch, and not read (Codex review 369
+// #1). want may not be empty: a selector names its series.
 func (v *Vector) ScalarOf(k value.Kind, want map[string]string) value.Value {
-	x := v.Scalar(k)
+	if len(want) == 0 {
+		panic("source: ScalarOf without the labels of the series asked for")
+	}
+	x := v.scalar(k)
 	if !x.Known() {
 		return x
 	}
-	for name, w := range want {
-		if got, ok := v.label(0, name); !ok || got != w {
-			v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
-			return value.Unread(k, value.Conflict)
-		}
+	if !v.carries(0, want) {
+		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
+		return value.Unread(k, value.Conflict)
 	}
 	return x
+}
+
+// AggregateOf is the value of an aggregate read by the labels of by: the
+// query aggregates by exactly those labels ("sum by (job, instance)"), so
+// the one sample's label set must be exactly by's keys, each with the
+// value given, or any value where by gives "". Two series (two instances
+// of one job) are ambiguous, not summed; a sample with another label set
+// is not the aggregate asked for (Codex review 369 #1: a sum without
+// identity counts every exporter of the metric).
+func (v *Vector) AggregateOf(k value.Kind, by map[string]string) value.Value {
+	if len(by) == 0 {
+		panic("source: AggregateOf without the labels it aggregates by")
+	}
+	x := v.scalar(k)
+	if !x.Known() {
+		return x
+	}
+	if len(v.samples[0].labels) != len(by) || !v.carries(0, by) {
+		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
+		return value.Unread(k, value.Conflict)
+	}
+	return x
+}
+
+// carries reports whether sample i has each label of want, with its value
+// where want gives one.
+func (v *Vector) carries(i int, want map[string]string) bool {
+	for name, w := range want {
+		got, ok := v.label(i, name)
+		if !ok || (w != "" && got != w) {
+			return false
+		}
+	}
+	return true
 }
 
 // By is each sample's value as kind k, keyed by the label (see Keyed).

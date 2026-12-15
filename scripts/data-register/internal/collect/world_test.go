@@ -330,6 +330,19 @@ func sample(v string, labels ...string) obj {
 	return obj{"m": m, "v": v}
 }
 
+// The labels a store's "sum by (job, instance)" answer carries.
+var (
+	vmStore = []string{"job", "vmsingle-vmstack", "instance", "10.42.5.93:8428"}
+	vlStore = []string{"job", "victoria-logs-victoria-logs-single-server", "instance", "10.42.7.167:9428"}
+)
+
+// natsRateLabels are the labels increase() keeps of the exporter's
+// nats_stream_last_seq series, on the server named.
+func natsRateLabels(stream, server string) []string {
+	return []string{"account", "$G", "account_id", "$G", "cluster", "nats", "job", "nats/nats", "pod", server,
+		"server_name", server, "server_id", "N" + strings.ToUpper(server), "stream_name", stream, "stream_leader", server, "is_stream_leader", "true"}
+}
+
 // promAnswers maps a query substring to its answer; the first match wins.
 var promAnswers = []struct {
 	match string
@@ -357,18 +370,19 @@ var promAnswers = []struct {
 	{`longhorn_disk_usage_bytes`, vector(sample("50000000000", "node", "tpi1"), sample("60000000000", "node", "dpi1"))},
 	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000", dbLabels...))},
 	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000", dbLabels...))},
-	{`nats_stream_last_seq{stream_name="EVENTS"}`, vector(sample("2000"))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET"}`, vector(sample("500000"))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS"}`, vector(sample("3"))},
-	{`vm_data_size_bytes`, vector(sample("4000000000"))},
-	{`vm_rows_added_to_storage_total`, vector(sample("90000000"))},
-	{`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, vector(sample("1", "name", "retentionPeriod", "value", "30d"))},
-	{`flag{name="retentionPeriod",job="victoria-logs-victoria-logs-single-server"}`, vector(sample("1", "name", "retentionPeriod", "value", "14d"))},
-	{`vl_data_size_bytes`, vector(sample("1900000000"))},
-	{`vl_rows_ingested_total`, vector(sample("2500000"))},
-	{`vl_bytes_ingested_total`, vector(sample("900000000"))},
-	{`vl_rows_dropped_total`, vector(sample("0"))},
-	{`vl_storage_log_min_timestamp_seconds`, vector(sample(fmt.Sprint(now.Add(-14 * day).Unix())))},
+	// each stream's leader's own series (jszStreams below names the leaders)
+	{`nats_stream_last_seq{stream_name="EVENTS",account="$G",server_name="nats-0"}`, vector(sample("2000", natsRateLabels("EVENTS", "nats-0")...))},
+	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET",account="$G",server_name="nats-2"}`, vector(sample("500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS",account="$G",server_name="nats-1"}`, vector(sample("3", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	{`vm_data_size_bytes`, vector(sample("4000000000", vmStore...))},
+	{`vm_rows_added_to_storage_total`, vector(sample("90000000", vmStore...))},
+	{`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, vector(sample("1", "name", "retentionPeriod", "job", "vmsingle-vmstack", "value", "30d"))},
+	{`flag{name="retentionPeriod",job="victoria-logs-victoria-logs-single-server"}`, vector(sample("1", "name", "retentionPeriod", "job", "victoria-logs-victoria-logs-single-server", "value", "14d"))},
+	{`vl_data_size_bytes`, vector(sample("1900000000", vlStore...))},
+	{`vl_rows_ingested_total`, vector(sample("2500000", vlStore...))},
+	{`vl_bytes_ingested_total`, vector(sample("900000000", vlStore...))},
+	{`vl_rows_dropped_total`, vector(sample("0", vlStore...))},
+	{`vl_storage_log_min_timestamp_seconds`, vector(sample(fmt.Sprint(now.Add(-14*day).Unix()), vlStore...))},
 }
 
 func (w *world) answer(r string) ([]byte, error) {

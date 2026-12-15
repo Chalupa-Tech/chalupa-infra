@@ -31,9 +31,15 @@ type inventory struct {
 	volProblems []source.Problem
 	nodes       bool
 	catalog     bool
+	// leaders: stream -> the configured server whose /jsz copy leads it,
+	// for streams whose copies agree on one leader
+	leaders map[string]string
 }
 
 // ---- streams
+
+// natsAccount is the account whose streams are read.
+const natsAccount = "$G"
 
 // readStreams reads every server's /jsz, each proven to be that server's
 // (source.NATS). Each server reports its own copy; a follower can lag, so
@@ -46,7 +52,7 @@ func (c *Collector) readStreams() error {
 	all := map[string]bool{}
 	var servers []string
 	for _, srv := range c.Cfg.JSZ {
-		acct, p := c.src.NATS("jsz:"+srv.Server, srv.Base, srv.Server, "$G")
+		acct, p := c.src.NATS("jsz:"+srv.Server, srv.Base, srv.Server, natsAccount)
 		if p != nil {
 			return fmt.Errorf("%s", p.Words())
 		}
@@ -170,6 +176,10 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	}
 	if l == value.Found && !conflict {
 		st.Leader = c.names.N(value.NServer, lead.Server, "")
+		if c.inv.leaders == nil {
+			c.inv.leaders = map[string]string{}
+		}
+		c.inv.leaders[name] = lead.Server
 		if reps := s.OptItems("cluster.replicas"); len(reps) > 0 {
 			// The leader's report lists the followers; the leader is current.
 			var ok []value.Value

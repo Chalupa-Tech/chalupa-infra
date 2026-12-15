@@ -256,9 +256,14 @@ func asValues(k value.Kind, m map[string]float64) map[string]value.Value {
 	return out
 }
 
-// OneLabel is the label of the answer's one sample as a word of set: no
-// sample is no sample, more than one is ambiguous.
-func (v *Vector) OneLabel(label, set string) value.Value {
+// OneLabelOf is the label of the one series a selector named by want, as
+// a word of set: no sample is no sample, more than one is ambiguous, and a
+// sample without want's labels is another series (a flag of another name
+// or job is not this store's), a mismatch.
+func (v *Vector) OneLabelOf(label, set string, want map[string]string) value.Value {
+	if len(want) == 0 {
+		panic("source: OneLabelOf without the labels of the series asked for")
+	}
 	if v == nil {
 		return value.UnreadWord(set, value.ReadFailed)
 	}
@@ -268,6 +273,10 @@ func (v *Vector) OneLabel(label, set string) value.Value {
 	case 1:
 	default:
 		v.bad(Ambiguous)
+		return value.UnreadWord(set, value.Conflict)
+	}
+	if !v.carries(0, want) {
+		v.bad(Mismatch)
 		return value.UnreadWord(set, value.Conflict)
 	}
 	s, ok := v.label(0, label)

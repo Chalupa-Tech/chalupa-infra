@@ -316,8 +316,16 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 			d.Facts = append(d.Facts, value.F("consumer.paused", "consumer", cn.Name))
 		}
 	}
-	v, _ := c.src.PromQL("promql:stream-rate", c.Cfg.VMBase, fmt.Sprintf(`max(increase(nats_stream_last_seq{stream_name=%q}[1d]))`, name))
-	d.RowsPerDay = v.Scalar(value.PerDay)
+	// The leader's own series, in the account read: every replica reports
+	// the stream, so a maximum over servers is any copy's, and a stream of
+	// one name in another account is another stream (Codex review 345 #3,
+	// e2#60). No leader, no rate.
+	if srv, ok := c.inv.leaders[name]; ok {
+		v, _ := c.src.PromQL("promql:stream-rate", c.Cfg.VMBase, fmt.Sprintf(`increase(nats_stream_last_seq{stream_name=%q,account=%q,server_name=%q}[1d])`, name, natsAccount, srv))
+		d.RowsPerDay = v.ScalarOf(value.PerDay, map[string]string{"stream_name": name, "account": natsAccount, "server_name": srv})
+	} else {
+		d.RowsPerDay = value.Unread(value.PerDay, value.Follower)
+	}
 	d.BytesPerDay = value.As(value.Mul(value.BytesDay, d.RowsPerDay, value.Div(value.Bytes, st.Bytes, st.Messages)), value.Estimate, value.PerRow)
 	if !st.MaxBytes.Known() {
 		return // no byte limit
@@ -413,21 +421,30 @@ func volumeLimit(nominal ...value.Value) value.Value {
 
 // ---- observability stores
 
-func (c *Collector) scalar(read, q string, k value.Kind) value.Value {
+// storeScalar is one store's own aggregate: q aggregates "by (job,
+// instance)" over the store's job, and the answer must be one series of
+// that job (AggregateOf): another exporter of the metric, or a second
+// instance, is not summed in.
+func (c *Collector) storeScalar(read, q, job string, k value.Kind) value.Value {
 	v, _ := c.src.PromQL(read, c.Cfg.VMBase, q)
-	return v.Scalar(k)
+	return v.AggregateOf(k, map[string]string{"job": job, "instance": ""})
 }
 
 func (c *Collector) flag(d *snapshot.Dataset, job string) {
 	v, _ := c.src.PromQL("promql:retention-flag", c.Cfg.VMBase, fmt.Sprintf(`flag{name="retentionPeriod",job=%q}`, job))
-	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", v.OneLabel("value", "duration-flag")))
+	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", v.OneLabelOf("value", "duration-flag", map[string]string{"name": "retentionPeriod", "job": job})))
 }
 
+const (
+	vmJob = "vmsingle-vmstack"
+	vlJob = "victoria-logs-victoria-logs-single-server"
+)
+
 func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
-	d.Bytes = c.scalar("promql:vm-size", `sum(vm_data_size_bytes{job="vmsingle-vmstack"})`, value.Bytes)
-	d.RowsPerDay = c.scalar("promql:vm-rows", `sum(increase(vm_rows_added_to_storage_total{job="vmsingle-vmstack"}[1d]))`, value.PerDay)
+	d.Bytes = c.storeScalar("promql:vm-size", `sum by (job, instance) (vm_data_size_bytes{job="`+vmJob+`"})`, vmJob, value.Bytes)
+	d.RowsPerDay = c.storeScalar("promql:vm-rows", `sum by (job, instance) (increase(vm_rows_added_to_storage_total{job="`+vmJob+`"}[1d]))`, vmJob, value.PerDay)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
-	c.flag(d, "vmsingle-vmstack")
+	c.flag(d, vmJob)
 	c.storeVolume(d, "observability/vmsingle-vmstack")
 	// The series count over the last whole UTC day: today's is still filling.
 	day := c.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
@@ -477,18 +494,18 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 }
 
 func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
-	d.Bytes = c.scalar("promql:vl-size", `sum(vl_data_size_bytes)`, value.Bytes)
-	d.RowsPerDay = c.scalar("promql:vl-rows", `sum(increase(vl_rows_ingested_total[1d]))`, value.PerDay)
+	d.Bytes = c.storeScalar("promql:vl-size", `sum by (job, instance) (vl_data_size_bytes{job="`+vlJob+`"})`, vlJob, value.Bytes)
+	d.RowsPerDay = c.storeScalar("promql:vl-rows", `sum by (job, instance) (increase(vl_rows_ingested_total{job="`+vlJob+`"}[1d]))`, vlJob, value.PerDay)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
 	d.Rows = value.NA(value.Count, value.NotExposed)
-	d.Facts = append(d.Facts, value.F("store.ingest", "bytes", c.scalar("promql:vl-ingest", `sum(increase(vl_bytes_ingested_total[1d]))`, value.BytesDay)),
-		value.F("store.dropped", "rows", c.scalar("promql:vl-dropped", `sum(increase(vl_rows_dropped_total[1d]))`, value.Count)))
-	if t := c.scalar("promql:vl-oldest", `min(vl_storage_log_min_timestamp_seconds)`, value.Seconds); value.Positive(t).True() {
+	d.Facts = append(d.Facts, value.F("store.ingest", "bytes", c.storeScalar("promql:vl-ingest", `sum by (job, instance) (increase(vl_bytes_ingested_total{job="`+vlJob+`"}[1d]))`, vlJob, value.BytesDay)),
+		value.F("store.dropped", "rows", c.storeScalar("promql:vl-dropped", `sum by (job, instance) (increase(vl_rows_dropped_total{job="`+vlJob+`"}[1d]))`, vlJob, value.Count)))
+	if t := c.storeScalar("promql:vl-oldest", `min by (job, instance) (vl_storage_log_min_timestamp_seconds{job="`+vlJob+`"})`, vlJob, value.Seconds); value.Positive(t).True() {
 		d.Oldest = value.At(time.Unix(int64(t.F()), 0))
 	} else {
 		d.Oldest = value.Unread(value.Time, t.Why)
 	}
-	c.flag(d, "victoria-logs-victoria-logs-single-server")
+	c.flag(d, vlJob)
 	c.storeVolume(d, "observability/server-volume-victoria-logs-victoria-logs-single-server-0")
 	// Grouped by workload, not by stream: a producer can put anything in a
 	// stream label. The query asks only for the register's namespaces, and
