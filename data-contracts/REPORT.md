@@ -1309,7 +1309,7 @@ Limitations: Only a window behind now is refreshed, so a quote that arrives or i
 
 <a id="timescaledb-market-public-corporate-actions"></a>`timescaledb.market.public.corporate_actions` · `data-contracts/timescaledb/corporate_actions.yaml` · active
 
-Corporate actions as known: for now only splits inferred when a symbol's new full fetch differs from its previous one by a constant ratio before some date (source inferred). Later, a vendor's actions.
+Corporate actions as known: for now splits and special dividends inferred when a symbol's new full fetch differs from its previous one before some date, by a ratio a split can have or by one constant amount (source inferred, vendor free). Later, a vendor's actions.
 Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). Written by go-market-store from prices.action, as price_writer; append-only.
 Limitations: Free sources give no dividends, delistings or mergers. An inferred split is known only once Schwab re-adjusts and the monthly job notices, so known_at is days to weeks after the effective date.
 
@@ -1325,7 +1325,7 @@ Limitations: Free sources give no dividends, delistings or mergers. An inferred 
 | Clock | event: effective_date, receipt: known_at (when the loader inferred it); recorded_at (the database) |
 | Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: only splits Schwab re-adjusted for and the monthly job compared, timeliness: none, uniqueness: (source, symbol, action, effective_date, row_hash), validity: action check constraint; never updated (trigger) |
+| Quality | completeness: only splits and special dividends Schwab re-adjusted for between two fetches the monthly job compared, timeliness: none, uniqueness: (source, symbol, action, effective_date, row_hash), validity: action check constraint; never updated (trigger) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |

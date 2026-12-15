@@ -6,7 +6,7 @@ version: 1.0.0
 status: active
 domain: market-data
 description:
-  purpose: "Corporate actions as known: for now only splits inferred when a symbol's new full fetch differs from its previous one by a constant ratio before some date (source inferred). Later, a vendor's actions."
+  purpose: "Corporate actions as known: for now splits and special dividends inferred when a symbol's new full fetch differs from its previous one before some date, by a ratio a split can have or by one constant amount (source inferred, vendor free). Later, a vendor's actions."
   usage: "Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). Written by go-market-store from prices.action, as price_writer; append-only."
   limitations: "Free sources give no dividends, delistings or mergers. An inferred split is known only once Schwab re-adjusts and the monthly job notices, so known_at is days to weeks after the effective date."
 servers:
@@ -24,11 +24,11 @@ schema:
       - { name: action_id, physicalType: int8, required: true, primaryKey: true, description: identity }
       - { name: source, physicalType: text, required: true, description: "inferred, later a vendor" }
       - { name: symbol, physicalType: text, required: true }
-      - { name: action, physicalType: text, required: true, description: "split, dividend, delisting, symbol_change or merger" }
+      - { name: action, physicalType: text, required: true, description: "split, dividend, delisting, symbol_change, merger, special_dividend or spinoff (the last two from migration 025)" }
       - { name: effective_date, physicalType: date, required: true }
       - { name: ratio, physicalType: numeric, description: "a split: new shares per old share" }
-      - { name: amount, physicalType: numeric, description: "a dividend: per share" }
-      - { name: details, physicalType: jsonb, description: "for an inferred split: the two fetch ids and the dates compared" }
+      - { name: amount, physicalType: numeric, description: "a dividend or special dividend: per share" }
+      - { name: details, physicalType: jsonb, description: "for an inferred split or special dividend: the two fetch ids and the dates compared" }
       - { name: known_at, physicalType: timestamptz, required: true }
       - { name: row_hash, physicalType: bytea, required: true }
       - { name: vendor, physicalType: text, required: true }
@@ -55,7 +55,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "only splits Schwab re-adjusted for and the monthly job compared", timeliness: none, uniqueness: "(source, symbol, action, effective_date, row_hash)", validity: "action check constraint; never updated (trigger)" }
+    value: { completeness: "only splits and special dividends Schwab re-adjusted for between two fetches the monthly job compared", timeliness: none, uniqueness: "(source, symbol, action, effective_date, row_hash)", validity: "action check constraint; never updated (trigger)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal
