@@ -394,6 +394,19 @@
 # Both objects are checked to be this role's before either is written. The
 # check catches a mistake, not an adversary: only a root-token holder (the
 # admins and this role's CI run) can create or nest policies and groups.
+- name: Write the default policy (every token carries it)
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/default"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: "{{ lookup('template', 'policy-default.hcl.j2') }}"
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
 - name: Check openbao_admin_read flags are booleans
   ansible.builtin.assert:
     that:
