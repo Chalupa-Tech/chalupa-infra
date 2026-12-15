@@ -1,0 +1,27 @@
+# default: every OpenBao token carries this policy, every workload login included, unless its role sets
+# token_no_default_policy. It grants only what a token needs for itself and the OIDC sign-in.
+# It once granted identity/oidc/* read and update, which let any workload read the OIDC client secrets and
+# rewrite the claims that set Grafana and ArgoCD roles (chalupa-brain
+# workstreams/data-boundaries/briefs/2026-12-restricted-data-rule.md).
+
+path "auth/token/lookup-self" {
+  capabilities = ["read"]
+}
+
+path "auth/token/renew-self" {
+  capabilities = ["update"]
+}
+
+path "sys/capabilities-self" {
+  capabilities = ["update"]
+}
+
+path "sys/internal/ui/mounts" {
+  capabilities = ["read"]
+}
+
+# The OIDC authorization endpoint of the one provider, which a signed-in user's token calls to sign in to
+# Grafana, ArgoCD, Gitea or the bao CLI. The token and userinfo endpoints take no OpenBao token.
+path "identity/oidc/provider/default/authorize" {
+  capabilities = ["read", "update"]
+}

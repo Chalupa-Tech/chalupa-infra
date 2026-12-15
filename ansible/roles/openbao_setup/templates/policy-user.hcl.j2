@@ -22,9 +22,10 @@ path "secret/metadata/{{ app.name }}/*" {
 {% endif %}
 {% endfor %}
 
-# Allow full OIDC authorization flow (required for Gitea/Grafana/ArgoCD SSO)
-# Must use * wildcard — OpenBao does not support + in policy paths
-path "identity/oidc/*" {
+# The OIDC authorization endpoint, for signing in to Gitea, Grafana, ArgoCD and the bao CLI (the default
+# policy grants it too). Not identity/oidc/*: that also reads the clients' secrets and rewrites the claims
+# template, the assignments and the provider.
+path "identity/oidc/provider/default/authorize" {
   capabilities = ["read", "update"]
 }
 
