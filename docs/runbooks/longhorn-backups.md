@@ -176,8 +176,12 @@ Restore into a **new** volume and look at it before touching the workload; the b
       Scale up and check the workload on the restored data, then resume the ArgoCD app.
    6. To go back: pause the app again, scale to 0, delete the claim, clear the original PV's `claimRef` (`kubectl patch pv "$PV" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'`), recreate the claim with `volumeName: $PV`, check it is `Bound`, scale up and resume.
 
-   `schwab-ddowell/sharadar-data` differs: the chart declares the claim with `storageClassName: longhorn-single`, which cannot change on a live claim, and every Job mounts that claim by name.
-   Give the restored PV and the recreated claim `storageClassName: longhorn-single` (not `""`), keep the name `sharadar-data`, and do it while no sharadar Job runs (`kubectl -n schwab-ddowell get jobs -l app.kubernetes.io/name=sharadar`); the app then stays in sync with no pause.
+   `schwab-ddowell/sharadar-data` differs: its app comes from `user-apps`, which puts back a paused `syncPolicy` (`docs/runbooks/argocd-pause-app.md` covers `core-apps` only), the chart declares the claim with `storageClassName: longhorn-single`, which cannot change on a live claim, and every Job mounts that claim by name.
+   So the claim's PV is chosen in git, and self-heal does the recreating:
+   1. Give the restored Longhorn volume two replicas, as the class does (`kubectl -n longhorn-system patch volumes.longhorn.io restore-<what> --type merge -p '{"spec":{"numberOfReplicas":2}}'`), and the restored PV `storageClassName: longhorn-single`.
+   2. With no sharadar Job running (`kubectl -n schwab-ddowell get jobs -l app.kubernetes.io/name=sharadar`), merge a PR setting `storage.volumeName: restore-<what>` in `k8s/apps/schwab/sharadar/values.yaml`; the app shows a sync error on the immutable claim until the next step.
+   3. Point the restored PV's `claimRef` at `schwab-ddowell/sharadar-data` (step 2 above), make the original PV `Retain` (step 3), then delete the claim: ArgoCD recreates it with `volumeName: restore-<what>`, and it binds only to that PV. Check it is `Bound` to `restore-<what>`.
+   4. To go back, the same with `storage.volumeName` set to the original PV's name (`$PV`) after clearing that PV's `claimRef`; once a claim is bound, `storage.volumeName` may stay set.
 
    Delete the original volume only once the workload has run on the restored data, and only with the operator's yes for that volume.
    The `Retain` on the restored PV (step 3 of the restore) protects the restored copy.

@@ -18,6 +18,11 @@ metadata:
 spec:
   accessModes: ["ReadWriteOnce"]
   storageClassName: {{ .Values.storage.storageClassName }}
+  {{- with .Values.storage.volumeName }}
+  # A restore or its rollback names the PV here (docs/runbooks/longhorn-backups.md):
+  # ArgoCD then recreates a deleted claim bound to that PV, never to a new empty one.
+  volumeName: {{ . }}
+  {{- end }}
   resources:
     requests:
       storage: {{ .Values.storage.size }}
