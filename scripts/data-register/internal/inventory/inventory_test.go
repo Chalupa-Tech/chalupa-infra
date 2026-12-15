@@ -180,6 +180,11 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 		"a range": {"streams: [R1, R2]\n", head + "{{- range .Values.streams }}\n        - alert: R{{ . }}\n          expr: nats_stream_total_messages{stream_name=\"{{ . }}\"} > 0\n{{- end }}\n",
 			[]string{"EVENTS", "R1", "R2"}, nil},
 		"an include": {"", "{{- define \"rule\" }}\n" + hidden + "{{- end }}\n" + head + "{{- include \"rule\" . }}\n", []string{"EVENTS", "HIDDEN"}, nil},
+		// Codex review 466 #3: what Argo CD deploys from the render
+		"a rule gated on the CRD's API": {"", head + "{{- if .Capabilities.APIVersions.Has \"operator.victoriametrics.com/v1beta1/VMRule\" }}\n" + hidden + "{{- end }}\n",
+			[]string{"EVENTS", "HIDDEN"}, nil},
+		"a List of rules": {"", head + "---\napiVersion: v1\nkind: List\nitems:\n  - apiVersion: operator.victoriametrics.com/v1beta1\n    kind: VMRule\n    metadata: {name: l}\n    spec:\n      groups:\n        - name: g\n          rules:\n            - {alert: H, expr: 'nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0'}\n",
+			[]string{"EVENTS", "HIDDEN"}, nil},
 	} {
 		ruleChart(t, root, c.values, map[string]string{"alert-rules.yaml": c.body})
 		s, err := Streams(root)

@@ -277,6 +277,14 @@ type vmrule struct {
 	} `yaml:"spec"`
 }
 
+// manifest is one rendered document: a rule, or a List of objects, which
+// Argo CD expands into its items before it applies them (Codex review 466
+// #3), so a VMRule inside one is deployed like any other.
+type manifest struct {
+	vmrule `yaml:",inline"`
+	Items  []vmrule `yaml:"items"`
+}
+
 // vmruleAPI is the API group and version of a VMRule.
 const vmruleAPI = "operator.victoriametrics.com/v1beta1"
 
@@ -334,9 +342,16 @@ func RenderChart(root string, rc RuleChart) (map[string]string, error) {
 	}
 	c.Metadata.Dependencies = nil
 	c.SetDependencies()
+	// Argo CD renders with the destination's API versions, where the rule
+	// CRDs are installed: a template gated on one of them renders there, so
+	// it renders here (Codex review 466 #3). The rule kinds' APIs are added
+	// to Helm's defaults; a rule kind rendered by them is then read or
+	// refused like any other.
+	caps := chartutil.DefaultCapabilities.Copy()
+	caps.APIVersions = append(caps.APIVersions, vmruleAPI, vmruleAPI+"/VMRule", "monitoring.coreos.com/v1", "monitoring.coreos.com/v1/PrometheusRule")
 	vals, err := chartutil.ToRenderValues(c, map[string]interface{}{}, chartutil.ReleaseOptions{
 		Name: rc.Release, Namespace: rc.Namespace, Revision: 1, IsInstall: true,
-	}, chartutil.DefaultCapabilities)
+	}, caps)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", rc.Dir, err)
 	}
@@ -361,33 +376,54 @@ func renderedStreams(f, text string) ([]string, error) {
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	var names []string
 	for i := 0; ; i++ {
-		var doc vmrule
-		err := dec.Decode(&doc)
+		var m manifest
+		err := dec.Decode(&m)
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
 		}
-		if !slices.Contains(ruleKinds, doc.Kind) {
-			continue
+		docs := []vmrule{m.vmrule}
+		if strings.HasSuffix(m.Kind, "List") {
+			docs = m.Items
 		}
-		// a kind is read with its API group: a VMRule of another group is
-		// not the one the operator evaluates
-		if doc.Kind != "VMRule" || doc.APIVersion != vmruleAPI {
-			return nil, fmt.Errorf("%s: document %d is a %s of %q, not a %s VMRule: its rules cannot be read", f, i+1, doc.Kind, doc.APIVersion, vmruleAPI)
-		}
-		for _, g := range doc.Spec.Groups {
-			for _, r := range g.Rules {
-				if strings.TrimSpace(r.Expr) == "" || (r.Alert == "") == (r.Record == "") {
-					return nil, fmt.Errorf("%s: a rule %s%s without one expression and one alert or record name", f, r.Alert, r.Record)
-				}
-				s, err := streamMatchers(r.Expr)
-				if err != nil {
-					return nil, fmt.Errorf("%s: rule %s%s: %w", f, r.Alert, r.Record, err)
-				}
-				names = append(names, s...)
+		for _, doc := range docs {
+			s, err := ruleStreams(f, i, doc)
+			if err != nil {
+				return nil, err
 			}
+			names = append(names, s...)
+		}
+	}
+	return names, nil
+}
+
+// ruleStreams is the streams one rendered object's rules name: none for an
+// object that is not a rule kind.
+func ruleStreams(f string, i int, doc vmrule) ([]string, error) {
+	var names []string
+	if strings.HasSuffix(doc.Kind, "List") {
+		return nil, fmt.Errorf("%s: document %d holds a List inside a List", f, i+1)
+	}
+	if !slices.Contains(ruleKinds, doc.Kind) {
+		return nil, nil
+	}
+	// a kind is read with its API group: a VMRule of another group is
+	// not the one the operator evaluates
+	if doc.Kind != "VMRule" || doc.APIVersion != vmruleAPI {
+		return nil, fmt.Errorf("%s: document %d is a %s of %q, not a %s VMRule: its rules cannot be read", f, i+1, doc.Kind, doc.APIVersion, vmruleAPI)
+	}
+	for _, g := range doc.Spec.Groups {
+		for _, r := range g.Rules {
+			if strings.TrimSpace(r.Expr) == "" || (r.Alert == "") == (r.Record == "") {
+				return nil, fmt.Errorf("%s: a rule %s%s without one expression and one alert or record name", f, r.Alert, r.Record)
+			}
+			s, err := streamMatchers(r.Expr)
+			if err != nil {
+				return nil, fmt.Errorf("%s: rule %s%s: %w", f, r.Alert, r.Record, err)
+			}
+			names = append(names, s...)
 		}
 	}
 	return names, nil

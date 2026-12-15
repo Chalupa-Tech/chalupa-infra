@@ -347,6 +347,10 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/recipes.go", `return v.PinnedAggregateOf(k, map[string]string{"job": job, "instance": ""}, c.storePins[job])`, `return v.AggregateOf(k, map[string]string{"job": job, "instance": ""})`)}},
 	{[]string{"466#5", "1m:roster-copies"}, "a roster that disagrees with the servers' copies read as current", restoration{pkg: pCollect, run: "^TestRosterAgreesWithTheCopies$",
 		edits: one("internal/collect/inventory.go", "if (l == value.Found || isLeader[srv.Server]) != holds[srv.Server] {", "if (l == value.Found || isLeader[srv.Server]) != holds[srv.Server] && false {")}},
+	{[]string{"466#3", "1m:render-caps"}, "rules rendered without the destination's rule APIs", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "\t}, caps)", "\t}, chartutil.DefaultCapabilities)")}},
+	{[]string{"466#3", "1m:render-list"}, "a rendered List's rules skipped", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "\t\tif strings.HasSuffix(m.Kind, \"List\") {\n\t\t\tdocs = m.Items\n\t\t}\n", "")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},
