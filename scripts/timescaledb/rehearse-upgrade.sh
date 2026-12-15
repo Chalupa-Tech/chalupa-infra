@@ -43,8 +43,6 @@ set -euo pipefail
 NS="${NS:-db-upgrade-$(date -u +%Y%m%d-%H%M%S)}"
 NODE="${NODE:-dpi2}"
 LIVE_NS=schwab-ddowell
-LIVE_POD=timescaledb-1
-DB=market
 SIZE="${SIZE:-20Gi}"
 REPORT="${REPORT:-${TMPDIR:-/tmp}/timescaledb-rehearsal-$(date -u +%Y%m%dT%H%M%SZ).md}"
 MIGRATION="${MIGRATION:-}"
@@ -107,10 +105,21 @@ wait_pod_running() { local pod="$1" limit="${2:-900}" start; start=$(now)
 # image, node, volume and bootstrap, and none of what reaches outside it
 # (backup, managed roles, services, monitoring).
 helm template t "$CHART" >"$REPORT.render.yaml"
+# The live cluster's name, database and backup Secret, from the chart.
+read -r LIVE_CLUSTER DB S3_SECRET < <(RENDER="$REPORT.render.yaml" python3 -I -c '
+import os, yaml
+cl = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"][0]
+creds = cl["spec"]["backup"]["barmanObjectStore"]["s3Credentials"]
+names = {creds["accessKeyId"]["name"], creds["secretAccessKey"]["name"]}
+assert len(names) == 1, names
+print(cl["metadata"]["name"], cl["spec"]["bootstrap"]["initdb"]["database"], names.pop())')
+[[ -n "${S3_SECRET:-}" ]] || die "could not read the live cluster's name, database and backup Secret from the chart"
+LIVE_POD="$(kubectl -n "$LIVE_NS" get pod -l "cnpg.io/cluster=$LIVE_CLUSTER,cnpg.io/instanceRole=primary" -o jsonpath='{.items[0].metadata.name}')"
+[[ -n "$LIVE_POD" ]] || die "no primary pod for $LIVE_CLUSTER in $LIVE_NS"
 cluster_json() {
-  RENDER="$REPORT.render.yaml" BACKUP_ID="$BACKUP_ID" python3 -I - "$1" "$NS" "$IMAGE" "$NODE" "$SIZE" "$DB" <<'PY'
+  RENDER="$REPORT.render.yaml" BACKUP_ID="$BACKUP_ID" python3 -I - "$1" "$NS" "$IMAGE" "$NODE" "$SIZE" "$DB" "$LIVE_CLUSTER" <<'PY'
 import json, os, sys, yaml
-name, ns, image, node, size, db = sys.argv[1:]
+name, ns, image, node, size, db, live_name = sys.argv[1:]
 cl = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"]
 if len(cl) != 1:
     sys.exit(f"{len(cl)} Clusters in the chart's render")
@@ -128,7 +137,7 @@ spec.update({
     "externalClusters": [{"name": "live", "barmanObjectStore": {
         "destinationPath": live["backup"]["barmanObjectStore"]["destinationPath"],
         "endpointURL": live["backup"]["barmanObjectStore"]["endpointURL"],
-        "serverName": "timescaledb",
+        "serverName": live_name,
         "s3Credentials": live["backup"]["barmanObjectStore"]["s3Credentials"],
         "wal": {"compression": "gzip", "maxParallel": 4}}}],
 })
@@ -188,7 +197,7 @@ rep "- Image: \`$IMAGE\`"
 rep "- Copy: namespace \`$NS\`, node \`$NODE\`, volume $SIZE"
 rep "- Live: \`$(live "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")\` on $(live "SELECT current_setting('server_version')")"
 # The newest completed backup of the live Cluster, by its id, for both restores.
-newest_backup="$(kubectl -n "$LIVE_NS" get backups.postgresql.cnpg.io --sort-by=.metadata.creationTimestamp -o jsonpath='{range .items[*]}{.metadata.name} {.spec.cluster.name} {.status.phase} {.status.backupId} {.status.stoppedAt}{"\n"}{end}' | awk '$2 == "timescaledb" && $3 == "completed" && $4 != ""' | tail -n 1)"
+newest_backup="$(kubectl -n "$LIVE_NS" get backups.postgresql.cnpg.io --sort-by=.metadata.creationTimestamp -o jsonpath='{range .items[*]}{.metadata.name} {.spec.cluster.name} {.status.phase} {.status.backupId} {.status.stoppedAt}{"\n"}{end}' | awk -v c="$LIVE_CLUSTER" '$2 == c && $3 == "completed" && $4 != ""' | tail -n 1)"
 [[ -n "$newest_backup" ]] || die "live has no completed backup to restore"
 BACKUP_ID="$(awk '{print $4}' <<<"$newest_backup")"
 rep "- Backup restored (both copies): \`$newest_backup\`"
@@ -200,15 +209,18 @@ log "namespace $NS and the backup credentials"
 kubectl create ns "$NS" >/dev/null || die "cannot create $NS (it must not exist yet)"
 # The copied credentials go whatever way the run ends (they are removed
 # earlier, as soon as the last restore has them).
-trap 'kubectl -n "$NS" delete secret timescaledb-backup-s3 --ignore-not-found >/dev/null 2>&1 || true' EXIT
-# The values go from one Secret to the other through the pipe, never printed.
-kubectl -n "$LIVE_NS" get secret timescaledb-backup-s3 -o json | python3 -I -c '
+trap 'kubectl -n "$NS" delete secret "$S3_SECRET" --ignore-not-found >/dev/null 2>&1 || true' EXIT
+# The credentials are in the namespace only while a copy restores: copied
+# before each restore, removed after it. The values go from one Secret to the
+# other through the pipe, never printed.
+creds_in() { kubectl -n "$LIVE_NS" get secret "$S3_SECRET" -o json | python3 -I -c '
 import json, sys
 s = json.load(sys.stdin)
 print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": s.get("type", "Opaque"),
                   "metadata": {"name": s["metadata"]["name"], "namespace": sys.argv[1]},
                   "data": {k: s["data"][k] for k in ("ACCESS_KEY_ID", "ACCESS_SECRET_KEY")}}))' "$NS" \
-  | kubectl apply -f - >/dev/null
+  | kubectl apply -f - >/dev/null; }
+creds_out() { kubectl -n "$NS" delete secret "$S3_SECRET" --ignore-not-found >/dev/null; }
 
 rep "## Timings"
 rep ""
@@ -217,11 +229,11 @@ rep "|---|---|"
 
 C=rehearsal
 P="$C-1"
+creds_in
 restore "$C"
-if [[ -z "${DATABASE_RESOURCE:-}" ]]; then
-  # The credentials are needed only to restore: remove them now, not at the end.
-  kubectl -n "$NS" delete secret timescaledb-backup-s3 >/dev/null
-fi
+creds_out
+check "copy's database has live's owner" "$(q "$NS" "$P" -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")" \
+  eq "$(q "$NS" "$P" -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")" "$(live "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")"
 check "copy runs a bookworm image" "$(codename "$P")" eq "$(codename "$P")" bookworm
 check "copy runs the image's digest" "$(image_digest "$P")" eq "$(image_digest "$P")" "${IMAGE##*@}"
 installed="$(ext "$P")"
@@ -374,7 +386,9 @@ db_res="not tried (DATABASE_RESOURCE unset)"
 if [[ -n "${DATABASE_RESOURCE:-}" ]]; then
   C2=rehearsal-db
   P2="$C2-1"
+  creds_in
   restore "$C2"
+  creds_out
   [[ "$(ext "$P2")" == "$installed" ]] || die "$C2 is not at $installed"
   start=$(now)
   kubectl apply -f - >/dev/null <<EOF
@@ -402,7 +416,6 @@ EOF
     sleep 3
   done
   t_db=$(( $(now) - start ))
-  kubectl -n "$NS" delete secret timescaledb-backup-s3 >/dev/null
   v2="$(ext "$P2")"
   # Works or not is the measurement; no answer at all is a failure.
   check "the Database resource gave an answer (applied, or an error)" "applied=${applied:-unset} ${msg:+message: $msg}" test -n "$applied$msg"
@@ -443,12 +456,10 @@ if [[ -z "${KEEP:-}" ]] && (( ${#failed[@]} == 0 )); then
   pvs="$(kubectl get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}")"
   kubectl -n "$NS" delete databases.postgresql.cnpg.io --all --wait=true >/dev/null
   kubectl -n "$NS" delete clusters.postgresql.cnpg.io --all --wait=true >/dev/null
-  kubectl -n "$NS" delete secret timescaledb-backup-s3 --ignore-not-found >/dev/null
   rep "## Left for the operator"
   rep ""
   rep "The copies are deleted; their volumes are Retain. Namespace \`$NS\`, PVs: \`$pvs\` (and the Longhorn volume of each)."
 else
-  kubectl -n "$NS" delete secret timescaledb-backup-s3 --ignore-not-found >/dev/null || true
   rep "The copies are still running in \`$NS\` (KEEP set, or a check failed); the backup credentials are removed."
 fi
 log "report: $REPORT"

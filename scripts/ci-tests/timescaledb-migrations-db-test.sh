@@ -179,6 +179,12 @@ out="$(migrate)" || fail "first run: $out"
 
 installed="$(sql "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")"
 target="$(sql "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
+# The image's default is the version its Dockerfile installs, read from there,
+# not from the image under test.
+built="$(sed -nE "s/^ARG TSDB_VERSION=([0-9]+\.[0-9]+\.[0-9]+)$/\1/p" "$chart/../../../../base-images/cnpg-timescaledb/Dockerfile")"
+if [ -n "${TSDB_UPDATE:-}${TSDB_BOOTSTRAP_AT_DEFAULT:-}" ]; then
+  [ "$target" = "$built" ] || fail "the server's default TimescaleDB is $target; base-images/cnpg-timescaledb/Dockerfile installs '$built'"
+fi
 # The version the committed catalog names: the chart's bootstrap version.
 chart_version="$(sed -nE "s/.*CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '([^']+)'.*/\1/p" "$work/render.yaml")"
 [ -n "$chart_version" ] || fail "no CREATE EXTENSION ... VERSION in the rendered chart"

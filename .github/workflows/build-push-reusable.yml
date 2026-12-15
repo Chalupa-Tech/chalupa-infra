@@ -142,13 +142,14 @@ jobs:
           # One Docker tag, checked against Docker's tag grammar before the tag
           # list is built (a ',' would add a tag), lowercase only: Gitea folds a
           # tag's case, so LATEST would replace latest. `latest`, the commit tag
-          # and every v tag (v<version>, whatever the version) are the build's own.
+          # and every v tag (v<version>, whatever the version) are the build's own;
+          # sha256-<hex> tags are signatures' and attestations'.
           if [ -n "$EXTRA_TAG" ]; then
             if [[ ! "$EXTRA_TAG" =~ ^[a-z0-9_][a-z0-9_.-]{0,127}$ ]]; then
               echo "::error::extra_tag '$EXTRA_TAG' is not a lowercase Docker tag."
               exit 1
             fi
-            if [[ "$EXTRA_TAG" == latest || "$EXTRA_TAG" =~ ^[0-9a-f]{7}$ || "$EXTRA_TAG" == v* ]]; then
+            if [[ "$EXTRA_TAG" == latest || "$EXTRA_TAG" =~ ^[0-9a-f]{7}$ || "$EXTRA_TAG" == v* || "$EXTRA_TAG" == sha256-* ]]; then
               echo "::error::extra_tag '$EXTRA_TAG' is a tag this build sets itself."
               exit 1
             fi

@@ -85,7 +85,9 @@ jobs:
   # matrix keep only one leg's digest.
   build-bookworm:
     name: Build and push bookworm
-    if: github.event_name != 'pull_request'
+    # main only: a manual run from another branch would push its build under
+    # the version tag.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: tag
     uses: ./.github/workflows/build-push-reusable.yml
     with:
@@ -102,7 +104,9 @@ jobs:
   # After bookworm, so latest and <sha> end on the image the database runs last.
   build-trixie:
     name: Build and push trixie
-    if: github.event_name != 'pull_request'
+    # main only: a manual run from another branch would push its build under
+    # the version tag.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [tag, build-bookworm]
     uses: ./.github/workflows/build-push-reusable.yml
     with:
