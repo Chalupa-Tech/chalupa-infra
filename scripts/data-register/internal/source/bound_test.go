@@ -3,6 +3,7 @@ package source
 import (
 	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -63,5 +64,21 @@ func TestClassify(t *testing.T) {
 	}
 	if err := classify(nil, false, false, time.Second); err != nil {
 		t.Errorf("success: %v", err)
+	}
+}
+
+// Codex review 345 #13: a command that floods stderr does not grow the
+// collector: stderr is kept to its first 64 KiB, for the log only.
+func TestKubectlStderrIsCapped(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not on PATH")
+	}
+	var log strings.Builder
+	_, err := (Kubectl{Bin: "sh", Log: &log}).Kubectl("-c", "yes 0123456789 | head -c 4000000 >&2; exit 3")
+	if err == nil {
+		t.Fatal("a failed call returned")
+	}
+	if n := log.Len(); n > 70<<10 || n < 60<<10 {
+		t.Errorf("the log of a call that wrote 4 MB to stderr holds %d bytes", n)
 	}
 }

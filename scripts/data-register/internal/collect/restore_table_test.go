@@ -287,6 +287,13 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", "value.Scale(value.BytesDay, v.Growth7d, 1.0/7)", "value.Scale(value.BytesDay, v.Growth7d, 1.0/30)")}},
 	{[]string{"369#3", "1m:per-message"}, "a stream's bytes a day from messages over bytes", restoration{pkg: pCollect, run: "^TestHealthyValuesByHand$",
 		edits: one("internal/collect/recipes.go", "value.Div(value.Bytes, st.Bytes, st.Messages)", "value.Div(value.Bytes, st.Messages, st.Bytes)")}},
+	// ---- phase 1m item 6 (session 466): the SQL bracket and read budgets
+	{[]string{"345#2", "1m:guard-false"}, "a guard that answers false read as held", restoration{pkg: pSource, run: "^TestQueryGuardHolds$",
+		edits: one("internal/source/sql.go", "\t\tif !ok || !held {\n", "\t\tif _ = held; !ok && false {\n")}},
+	{[]string{"345#2", "1m:guard-oid"}, "the catalog's oid checked only after the scan", restoration{pkg: pSource, run: "^TestQueryGuardHolds$",
+		edits: one("internal/source/sql.go", `"c.oid = " + lit + "::regclass and c.oid = " + Literal(oid) + "::oid and c.relkind`, `"c.oid = " + lit + "::regclass and c.relkind`)}},
+	{[]string{"345#13", "1m:stderr-cap"}, "stderr kept whole", restoration{pkg: pSource, run: "^TestKubectlStderrIsCapped$",
+		edits: one("internal/source/source.go", "stderr := &head{max: 64 << 10}", "stderr := &head{max: 1 << 30}")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},
