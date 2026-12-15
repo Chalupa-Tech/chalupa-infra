@@ -391,7 +391,9 @@
 # sets the whole member list, so removing the flag removes the member on the
 # next run, and the group may hold no child group.
 # Last in this file: a refusal below cannot stop the OIDC setup above.
-# Both objects are checked to be this role's before either is written.
+# Both objects are checked to be this role's before either is written. The
+# check catches a mistake, not an adversary: only a root-token holder (the
+# admins and this role's CI run) can create or nest policies and groups.
 - name: Check openbao_admin_read flags are booleans
   ansible.builtin.assert:
     that:
@@ -432,10 +434,12 @@
         openbao_setup_admins_group.status != 200
         or (openbao_setup_admins_group.json.data.type == 'internal'
             and (openbao_setup_admins_group.json.data.policies | default([], true)) | difference(['admin-read']) | length == 0
-            and (openbao_setup_admins_group.json.data.member_group_ids | default([], true)) | length == 0)
+            and (openbao_setup_admins_group.json.data.member_group_ids | default([], true)) | length == 0
+            and (openbao_setup_admins_group.json.data.parent_group_ids | default([], true)) | length == 0)
     fail_msg: >-
       sys/policies/acl/admin-read or identity group admins already exists and was not made by this role
-      (another policy text, an external group, other policies or child groups). Rename or remove it by hand first.
+      (another policy text, an external group, other policies, child groups or a parent group, whose
+      policies every member would inherit). Rename or remove it by hand first.
     quiet: true
 
 - name: Write admin-read policy
