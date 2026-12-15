@@ -78,7 +78,7 @@ func TestMeasuredProblemsListsErrorsAndWarnings(t *testing.T) {
 	}
 }
 
-const rulesFile = "kind: VMRule\nspec:\n  groups:\n    - name: g\n      rules:\n        - alert: A\n          expr: x{stream_name=\"A\"} > 0\n"
+const rulesFile = "apiVersion: operator.victoriametrics.com/v1beta1\nkind: VMRule\nmetadata:\n  name: r\nspec:\n  groups:\n    - name: g\n      rules:\n        - alert: A\n          expr: x{stream_name=\"A\"} > 0\n"
 
 func root(t *testing.T, m *snapshot.Snapshot, contracts map[string]string) string {
 	t.Helper()
@@ -98,8 +98,9 @@ func root(t *testing.T, m *snapshot.Snapshot, contracts map[string]string) strin
 		t.Fatal(err)
 	}
 	put(inventory.NamesFile, string(names))
-	for _, f := range inventory.AlertRuleSources {
-		put(f, rulesFile)
+	for _, rc := range inventory.AlertRuleCharts {
+		put(rc.Dir+"/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\n")
+		put(rc.Dir+"/templates/alert-rules.yaml", rulesFile)
 	}
 	for f, body := range contracts {
 		put("data-contracts/"+f, body)

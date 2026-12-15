@@ -65,6 +65,22 @@ func (c *capped) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
+// head keeps the first max bytes written to it and drops the rest, without
+// failing the writer: what it holds is for the log, not an answer.
+type head struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (h *head) Write(p []byte) (int, error) {
+	if room := h.max - h.buf.Len(); room > 0 {
+		h.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (h *head) String() string { return h.buf.String() }
+
 // classify names why a bounded call failed. A refused write is the cause even when
 // the deadline also passed while the command was cleaned up: Run reports the
 // command's own exit (often SIGPIPE) before the writer's error.
@@ -93,9 +109,12 @@ func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = time.Second // do not wait on a child that keeps the pipe open
-	var stderr bytes.Buffer
+	// stderr is kept to its first 64 KiB: it is only logged, and a
+	// command that floods it must not grow the collector (Codex review 345
+	// #13)
+	stderr := &head{max: 64 << 10}
 	stdout := &capped{max: max}
-	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := cmd.Run() // its own statement: Run must finish before stdout.over is read
 	err = classify(err, stdout.over, ctx.Err() != nil, timeout)
 	out := stdout.buf.Bytes()

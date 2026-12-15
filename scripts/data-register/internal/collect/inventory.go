@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
@@ -31,9 +32,15 @@ type inventory struct {
 	volProblems []source.Problem
 	nodes       bool
 	catalog     bool
+	// leaders: stream -> the configured server whose /jsz copy leads it,
+	// for streams whose copies agree on one leader
+	leaders map[string]string
 }
 
 // ---- streams
+
+// natsAccount is the account whose streams are read.
+const natsAccount = "$G"
 
 // readStreams reads every server's /jsz, each proven to be that server's
 // (source.NATS). Each server reports its own copy; a follower can lag, so
@@ -46,7 +53,7 @@ func (c *Collector) readStreams() error {
 	all := map[string]bool{}
 	var servers []string
 	for _, srv := range c.Cfg.JSZ {
-		acct, p := c.src.NATS("jsz:"+srv.Server, srv.Base, srv.Server, "$G")
+		acct, p := c.src.NATS("jsz:"+srv.Server, srv.Base, srv.Server, natsAccount)
 		if p != nil {
 			return fmt.Errorf("%s", p.Words())
 		}
@@ -99,6 +106,21 @@ func (c *Collector) readStreams() error {
 	return nil
 }
 
+// firstTime is a stream's oldest message time: none when it holds no
+// message, which NATS writes as Go's zero time; a zero time beside
+// messages, or a time beside none, contradicts itself (Codex review 345
+// #8).
+func firstTime(s *source.Doc) value.Value {
+	t, n := s.TimeOrNone("state.first_ts"), s.Num("state.messages", value.Count)
+	switch {
+	case !t.Known() && t.State != value.NotApplicable, !n.Known():
+		return t
+	case (t.State == value.NotApplicable) != (n.F() == 0):
+		return value.Unread(value.Time, value.Conflict)
+	}
+	return t
+}
+
 func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot.Stream {
 	if len(copies) == 0 {
 		// every server lists the stream twice: nothing of it is known
@@ -148,7 +170,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		Replicas:  replicas,
 		Messages:  count("state.messages", value.Count),
 		Bytes:     count("state.bytes", value.Bytes),
-		FirstTime: s.Time("state.first_ts"),
+		FirstTime: firstTime(s),
 		Leader:    value.UnreadName(value.NServer, value.Follower),
 		Subjects:  value.Agree(value.List, subjects...),
 		// 0 and -1 are no limit; max_age is in nanoseconds.
@@ -170,15 +192,65 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	}
 	if l == value.Found && !conflict {
 		st.Leader = c.names.N(value.NServer, lead.Server, "")
-		if reps := s.OptItems("cluster.replicas"); len(reps) > 0 {
+		if c.inv.leaders == nil {
+			c.inv.leaders = map[string]string{}
+		}
+		c.inv.leaders[name] = lead.Server
+		reps := s.OptItems("cluster.replicas")
+		switch {
+		case len(reps) > 0:
+		case value.Not(value.AtLeast(replicas, 2)).True():
+			// one replica: no followers to list, and only the leader
+			// holds a copy; a copy on another server is a roster that
+			// is not the copies' (a downscale between reads), not one
+			// replica (Codex review 466 entry 10 #6)
+			// (the leader is one of the copies, so that is exactly one)
+			if len(copies) != 1 {
+				st.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Conflict), value.Unread(value.Count, value.Conflict)
+			}
+		default:
+			// a replicated stream whose leader lists no follower: the
+			// roster is not known, not empty (Codex review 345 #5)
+			st.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Missing), value.Unread(value.Count, value.Missing)
+		}
+		if len(reps) > 0 {
 			// The leader's report lists the followers; the leader is current.
 			var ok []value.Value
 			for _, r := range reps {
 				ok = append(ok, value.And(r.OptFlag("current", false), value.Not(r.OptFlag("offline", false))))
 			}
-			// each follower once, by name: one listed twice is not two
+			// each follower once, by name: one listed twice is not two;
+			// and each one of the servers the register reads, other than
+			// the leader: a follower the roster does not hold is a list
+			// that is not the cluster's (Codex review 345 #5)
 			byName := source.IndexBy(reps, s.OK(), source.ByField("name"))
 			followers := value.CountOf(len(byName.Keys()), byName.Whole(), int64(len(reps)))
+			inRoster := 0
+			for _, srv := range c.Cfg.JSZ {
+				if _, l := byName.Get(srv.Server); l == value.Found {
+					inRoster++
+				}
+			}
+			if _, l := byName.Get(lead.Server); l != value.Absent || inRoster != len(byName.Keys()) {
+				followers = value.Unread(value.Count, value.Conflict)
+			}
+			// and the roster agrees with the copies every server's whole
+			// /jsz gave: a server the roster lists holds a copy of the
+			// stream, and one it does not list (nor the leader) holds none.
+			// A follower listed current whose own read lacks the stream,
+			// or a copy the roster does not know, is a reassignment between
+			// reads, not a current replica (Codex review 466 #5).
+			holds := map[string]bool{}
+			for _, cp := range copies {
+				holds[cp.Server] = true
+			}
+			isLeader := map[string]bool{lead.Server: true}
+			for _, srv := range c.Cfg.JSZ {
+				_, l := byName.Get(srv.Server)
+				if (l == value.Found || isLeader[srv.Server]) != holds[srv.Server] {
+					followers = value.Unread(value.Count, value.Conflict)
+				}
+			}
 			st.ReplicasCurrent = value.When(value.AtLeast(followers, 0), value.Sum(value.Count, value.CountTrue(ok...), value.Of(value.Count, 1)), followers)
 			// the leader's list must account for every configured replica
 			st.ReplicasTotal = value.Agree(value.Count, value.Sum(value.Count, followers, value.Of(value.Count, 1)), replicas)
@@ -385,7 +457,10 @@ from timescaledb_information.hypertables h,
 	c.inv.compr = source.IndexBy(cs.Elems(), cs.OK(), source.ByField("ht"))
 
 	// What a day of data costs once compressed: the compressed chunks'
-	// bytes over the days their ranges span.
+	// bytes over the days their ranges span, of chunks whose range ends
+	// in the last 30 days. Older history may have been backfilled, at
+	// another density than a day written now, so its span says nothing of
+	// what a day costs (Codex review 345 #8).
 	sp, p := c.src.Query("sql:chunk-span", c.Cfg.DB, nil, `
 select format('%s.%s', h.hypertable_schema, h.hypertable_name) as ht, sum(d.total_bytes) as bytes,
        sum(extract(epoch from (ch.range_end - ch.range_start))) / 86400.0 as days
@@ -393,6 +468,7 @@ from timescaledb_information.hypertables h
 cross join lateral public.chunks_detailed_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) d
 join timescaledb_information.chunks ch on ch.chunk_schema = d.chunk_schema and ch.chunk_name = d.chunk_name
 where ch.is_compressed and ch.range_start is not null and ch.range_end is not null
+  and ch.range_end > now() - interval '30 days' and ch.range_end <= now() + interval '1 day'
 group by 1`)
 	if p != nil {
 		return fmt.Errorf("%s", p.Words())
@@ -511,7 +587,7 @@ func (c *Collector) readPods() error {
 	}
 	rss := source.IndexBy(rsl.Items("items"), rsl.OK(), source.ByNamespacedName)
 	idx := source.IndexBy(pods.Items("items"), pods.OK(), source.ByNamespacedName)
-	held := map[string][]value.Value{}
+	held := map[string][]owned{}
 	running := map[string]map[string]bool{}
 	inScope := map[string]bool{}
 	for _, ns := range c.Cfg.Scope {
@@ -531,7 +607,7 @@ func (c *Collector) readPods() error {
 		if !ok {
 			return fmt.Errorf("pod %s: its volumes could not be read", key)
 		}
-		owner := c.ownerOf(key, pod, rss)
+		owner, uid := c.ownerOf(key, pod, rss)
 		phase := pod.Enum("status.phase", "pod.phase")
 		// Unknown: the node stopped reporting, and the pod may run
 		unsure := !phase.Known() || value.Is(phase, "Unknown").True()
@@ -548,7 +624,9 @@ func (c *Collector) readPods() error {
 			st := source.IndexBy(pod.OptItems("status.containerStatuses"), pod.OK(), source.ByField("name"))
 			// an owner that cannot be named counts as one of its own: it
 			// still makes the container name shared
-			who := value.Format(owner)
+			// and two incarnations of one owner (one kind and name, two
+			// uids) are two owners (Codex review 369 #8)
+			who := value.Format(owner) + " " + uid
 			if !owner.Known() {
 				who = "pod " + key
 			}
@@ -586,7 +664,7 @@ func (c *Collector) readPods() error {
 			}
 		}
 		for _, cl := range claims {
-			held[cl] = append(held[cl], owner)
+			held[cl] = append(held[cl], owned{owner, uid})
 		}
 	}
 	if ps := pods.Problems(); len(ps) > 0 {
@@ -595,40 +673,72 @@ func (c *Collector) readPods() error {
 	c.inv.running = running
 	c.inv.owners = map[string]value.Value{}
 	for cl, os := range held {
-		c.inv.owners[cl] = value.Agree(value.Name, os...)
+		c.inv.owners[cl] = agreeOwners(os)
 	}
 	return nil
 }
 
-// ownerOf is the owner of the pod at key (namespace/name).
-func (c *Collector) ownerOf(key string, pod *source.Doc, rss *source.Index) value.Value {
+// owned is an owner as rendered and the uid of the object it names.
+type owned struct {
+	name value.Value
+	uid  string
+}
+
+// agreeOwners is the one owner of every pod mounting a claim: their names
+// agree, and so do the uids behind them. Two controllers of one kind and
+// name (an owner deleted and created again) render alike and are not one
+// owner (Codex review 369 #8, 345 #7).
+func agreeOwners(os []owned) value.Value {
+	names := make([]value.Value, len(os))
+	uids := map[string]bool{}
+	for i, o := range os {
+		names[i] = o.name
+		uids[o.uid] = true
+	}
+	v := value.Agree(value.Name, names...)
+	if v.Known() && len(uids) != 1 {
+		return value.UnreadName(value.NOwner, value.Conflict)
+	}
+	return v
+}
+
+// ownerOf is the owner of the pod at key (namespace/name), and the uid of
+// the object that owner names: the pod's own, its controller's, or the
+// Deployment's behind its ReplicaSet. The uid is kept beside the rendered
+// name, which drops it, so owners are compared with it (Codex review 369
+// #8). An owner not read has no uid.
+func (c *Collector) ownerOf(key string, pod *source.Doc, rss *source.Index) (value.Value, string) {
 	ns, name, _ := strings.Cut(key, "/")
 	ref, l := pod.Controller()
 	switch l {
 	case value.Absent:
-		return c.names.N(value.NOwner, "Pod/"+name, "")
+		self, ok := source.Self(pod)
+		if !ok {
+			return value.UnreadName(value.NOwner, value.Missing), ""
+		}
+		return c.names.N(value.NOwner, "Pod/"+name, ""), self.UID
 	case value.Found:
 	default:
-		return value.UnreadName(value.NOwner, l.Why())
+		return value.UnreadName(value.NOwner, l.Why()), ""
 	}
 	if ref.Kind != "ReplicaSet" {
-		return c.names.N(value.NOwner, ref.Kind+"/"+ref.Name, "")
+		return c.names.N(value.NOwner, ref.Kind+"/"+ref.Name, ""), ref.UID
 	}
 	rs, l := rss.Get(ns + "/" + ref.Name)
 	if l != value.Found {
-		return value.UnreadName(value.NOwner, l.Why())
+		return value.UnreadName(value.NOwner, l.Why()), ""
 	}
 	if f := source.ControlledBy(pod, rs); !f.True() {
 		// the ReplicaSet of that name is not the one the pod names
-		return value.UnreadName(value.NOwner, value.Conflict)
+		return value.UnreadName(value.NOwner, value.Conflict), ""
 	}
 	switch dref, l := rs.Controller(); l {
 	case value.Found:
-		return c.names.N(value.NOwner, dref.Kind+"/"+dref.Name, "")
+		return c.names.N(value.NOwner, dref.Kind+"/"+dref.Name, ""), dref.UID
 	case value.Absent:
-		return c.names.N(value.NOwner, "ReplicaSet/"+ref.Name, "")
+		return c.names.N(value.NOwner, "ReplicaSet/"+ref.Name, ""), ref.UID
 	default:
-		return value.UnreadName(value.NOwner, l.Why())
+		return value.UnreadName(value.NOwner, l.Why()), ""
 	}
 }
 
@@ -1017,5 +1127,8 @@ func (c *Collector) ageDays(v value.Value) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	return c.Now().Sub(t).Hours() / 24, true
+	// from the one instant every metric is evaluated at, not a clock read
+	// later: a claim created between the two would otherwise reach back to
+	// its predecessor's sample (Codex review 466 R1 sweep)
+	return time.Unix(c.src.At, 0).Sub(t).Hours() / 24, true
 }

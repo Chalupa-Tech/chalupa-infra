@@ -147,16 +147,22 @@ func Decide(set string, fallback string, rules ...Rule) Value {
 		return UnreadWord(set, Conflict)
 	case unknown != "":
 		return UnreadWord(set, unknown)
-	case len(proven) == 1:
-		return keep(W(set, proven[0].Word), proven[0].When)
 	}
+	// The one outcome proven, or the fallback, rests on every rule: the
+	// others' flags being false is part of the verdict, so it keeps the
+	// least trustworthy of them all, not only the chosen rule's (Codex
+	// review 345 #12).
 	s, why := Measured, Reason("")
 	for _, r := range rules {
 		if states[r.When.State] > states[s] {
 			s, why = r.When.State, r.When.Why
 		}
 	}
-	return keep(W(set, fallback), Value{State: s, Why: why})
+	word := fallback
+	if len(proven) == 1 {
+		word = proven[0].Word
+	}
+	return keep(W(set, word), Value{State: s, Why: why})
 }
 
 // Agree is the one value several copies or sources give: not read when any

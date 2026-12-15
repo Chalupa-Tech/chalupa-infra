@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -83,7 +84,14 @@ func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Pro
 		return nil, f.failed(&Problem{Read: read, Kind: Moved})
 	}
 	if g != nil {
+		// the guard answers true or raises: anything else (false, null,
+		// absent) is not a guard that held (Codex review 345 #2)
 		rel, _ := td.str("rel")
+		held, ok := td.boolean("guard")
+		if !ok || !held {
+			f.logf("%s: the guard on %s did not hold", read, g.Target)
+			return nil, f.failed(&Problem{Read: read, Kind: Shape})
+		}
 		if g.OID == "" || rel != g.OID {
 			f.logf("%s: %s is not the relation the catalog read", read, g.Target)
 			return nil, f.failed(&Problem{Read: read, Kind: Moved})
@@ -120,7 +128,7 @@ func sqlToken(g *Guard) string {
 		lit := Literal(string(QuoteIdent(g.Target)))
 		fields += `, 'rel', ` + lit + `::regclass::oid::text, 'parts', (with recursive t(relid) as (select ` + lit +
 			`::regclass::oid union select i.inhrelid from pg_catalog.pg_inherits i join t on i.inhparent = t.relid) ` +
-			`select jsonb_agg(relid::text order by relid) from t), 'guard', ` + guardCheck(g.Target, g.TimeCol)
+			`select jsonb_agg(relid::text order by relid) from t), 'guard', ` + guardCheck(g.Target, g.TimeCol, g.OID)
 	}
 	return "select jsonb_build_object(" + fields + ")"
 }
@@ -149,11 +157,21 @@ func Literal(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 // has a built-in date or time type; otherwise it raises an error before any
 // row is read. Query takes the ACCESS SHARE lock a SELECT takes anyway
 // first, so the relation cannot be dropped or swapped during the read.
-func guardCheck(target, timeCol string) string {
+//
+// The oid the catalog read gave the target is part of the guard, so a
+// table replaced under the same name raises the error before the scan,
+// not after it (Codex review 345 #2). An oid that is not a number is no
+// oid: the guard cannot hold.
+var wholeNumber = regexp.MustCompile(`^[0-9]+$`)
+
+func guardCheck(target, timeCol, oid string) string {
 	lit := Literal(string(QuoteIdent(target)))
+	if !wholeNumber.MatchString(oid) {
+		oid = "0"
+	}
 	// Every descendant, through partitioning or plain inheritance (a
 	// hypertable's chunks are inherited): a scan of the table reads them all.
-	cond := "c.oid = " + lit + "::regclass and c.relkind in ('r', 'p') and not c.relrowsecurity and not exists " +
+	cond := "c.oid = " + lit + "::regclass and c.oid = " + Literal(oid) + "::oid and c.relkind in ('r', 'p') and not c.relrowsecurity and not exists " +
 		"(with recursive t(relid) as (select " + lit + "::regclass::oid union select i.inhrelid from pg_catalog.pg_inherits i join t on i.inhparent = t.relid) " +
 		"select 1 from t join pg_catalog.pg_class f on f.oid = t.relid where f.relkind = 'f' or f.relrowsecurity)"
 	from := "pg_class c"

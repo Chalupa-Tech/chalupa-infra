@@ -2,8 +2,11 @@ package source
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +23,23 @@ import (
 type vsample struct {
 	labels map[string]string
 	v      float64
+	// exact: the sample's text is exactly v, so a whole number read
+	// from it is the one the server wrote (Codex review 466 #6)
+	exact bool
 }
+
+// exactNumber is a number's decimal text as an exact rational, bounded
+// before it is expanded: at most 64 bytes and an exponent of at most three
+// digits, so a short text cannot make the collector build a huge integer
+// after kubectl has returned (Codex review 466 #7).
+func exactNumber(s string) (*big.Rat, bool) {
+	if len(s) > 64 || !reNumber.MatchString(s) {
+		return nil, false
+	}
+	return new(big.Rat).SetString(s)
+}
+
+var reNumber = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]{1,3})?$`)
 
 // Vector is a decoded instant-query result. Every sample decoded, or the
 // whole read is a problem: a partly readable answer is not taken as whole.
@@ -59,9 +78,13 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			continue
 		}
 		// the evaluation time: a number, and the one asked for
-		if t, isNum := number(pair[0].v); !isNum {
+		// compared exactly, from the number's text: a float rounds a
+		// time 100 ns away to the one asked (Codex review 369 #7)
+		if t, isNum := pair[0].v.(json.Number); !isNum {
 			pair[0].fail(pair[0].path, "not a number")
-		} else if f.At != 0 && t != float64(f.At) {
+		} else if r, ok := exactNumber(string(t)); !ok {
+			pair[0].fail(pair[0].path, "not a number")
+		} else if f.At != 0 && r.Cmp(big.NewRat(f.At, 1)) != 0 {
 			pair[0].fail(pair[0].path, "evaluated at another time than the one asked")
 		}
 		s, ok := pair[1].strSelf()
@@ -73,7 +96,8 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			pair[1].fail(pair[1].path, "not a number")
 			continue
 		}
-		v.samples = append(v.samples, vsample{labels: labels, v: x})
+		r, ok := exactNumber(s)
+		v.samples = append(v.samples, vsample{labels: labels, v: x, exact: ok && r.Cmp(new(big.Rat).SetFloat64(x)) == 0})
 	}
 	if ps := d.Problems(); len(ps) > 0 {
 		for _, l := range d.Detail() {
@@ -136,7 +160,12 @@ func (v *Vector) label(i int, name string) (string, bool) {
 // Keyed is each sample's value keyed by its labels joined with "/" (see
 // KeyedBy).
 func (v *Vector) keyed(labels ...string) map[string]float64 {
-	return v.keyedBy(func(get func(string) (string, bool)) (string, bool) {
+	return v.keyedBy(joined(labels), labels...)
+}
+
+// joined is the key of labels' values joined with "/".
+func joined(labels []string) func(get func(string) (string, bool)) (string, bool) {
+	return func(get func(string) (string, bool)) (string, bool) {
 		parts := make([]string, len(labels))
 		for j, l := range labels {
 			s, ok := get(l)
@@ -146,7 +175,7 @@ func (v *Vector) keyed(labels ...string) map[string]float64 {
 			parts[j] = s
 		}
 		return strings.Join(parts, "/"), true
-	}, labels...)
+	}
 }
 
 // KeyedBy is each sample's value under the key made from its labels. A
@@ -155,10 +184,24 @@ func (v *Vector) keyed(labels ...string) map[string]float64 {
 // samples with one key, including a key derived from labels that differ
 // (an IP cut from two instances, e2#32), are ambiguous and both left out.
 func (v *Vector) keyedBy(key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]float64 {
+	m := v.keyedSamples(key, labels...)
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]float64, len(m))
+	for k, s := range m {
+		out[k] = s.v
+	}
+	return out
+}
+
+// keyedSamples is keyedBy with each sample whole: its value and whether
+// its text was exactly that value.
+func (v *Vector) keyedSamples(key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]vsample {
 	if v == nil {
 		return nil
 	}
-	out := map[string]float64{}
+	out := map[string]vsample{}
 	dup := map[string]bool{}
 	for i, s := range v.samples {
 		k, ok := key(func(l string) (string, bool) { return v.label(i, l) })
@@ -174,14 +217,17 @@ func (v *Vector) keyedBy(key func(get func(string) (string, bool)) (string, bool
 			delete(out, k)
 			continue
 		}
-		out[k] = s.v
+		out[k] = s
 	}
 	return out
 }
 
-// Scalar is the one sample's value as kind k: no sample is not read, more
-// than one is ambiguous (a problem, and not read).
-func (v *Vector) Scalar(k value.Kind) value.Value {
+// scalar is the one sample's value as kind k: no sample is not read, more
+// than one is ambiguous (a problem, and not read). It is not exported: a
+// singleton says nothing of what was measured until its labels are checked
+// (Codex review 345 #3, 369 #1), so every read names the series it asked
+// for (ScalarOf, AggregateOf).
+func (v *Vector) scalar(k value.Kind) value.Value {
 	if v == nil {
 		return value.Unread(k, value.ReadFailed)
 	}
@@ -189,27 +235,121 @@ func (v *Vector) Scalar(k value.Kind) value.Value {
 	case 0:
 		return value.Unread(k, value.NoSample)
 	case 1:
+		if (k == value.Count || k == value.Bytes) && !v.samples[0].exact {
+			// a whole number is read from the server's text, not from
+			// the float its text rounded to (Codex review 466 #6)
+			v.extra = append(v.extra, Problem{Read: v.Read, Kind: Shape})
+			return value.Unread(k, value.Missing)
+		}
 		return value.Of(k, v.samples[0].v)
 	}
 	v.extra = append(v.extra, Problem{Read: v.Read, Kind: Ambiguous})
 	return value.Unread(k, value.Missing)
 }
 
-// ScalarOf is Scalar for a series the query named by its labels: the one
-// sample must carry each of them with the value asked for. A sample for
-// another object is a mismatch, and not read (Codex review 369 #1).
+// ScalarOf is the value of the one series a selector named by its labels:
+// the one sample must carry each of them with the value asked for. A
+// sample for another object is a mismatch, and not read (Codex review 369
+// #1). want may not be empty: a selector names its series.
 func (v *Vector) ScalarOf(k value.Kind, want map[string]string) value.Value {
-	x := v.Scalar(k)
+	if len(want) == 0 {
+		panic("source: ScalarOf without the labels of the series asked for")
+	}
+	x := v.scalar(k)
 	if !x.Known() {
 		return x
 	}
-	for name, w := range want {
-		if got, ok := v.label(0, name); !ok || got != w {
-			v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
-			return value.Unread(k, value.Conflict)
-		}
+	if !v.carries(0, want) {
+		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
+		return value.Unread(k, value.Conflict)
 	}
 	return x
+}
+
+// Pin binds a run of aggregate reads to one instance: the first read that
+// answers sets it, and a later read from another instance is a mismatch,
+// not read (Codex review 466 #2: each query could answer from a different
+// replica of one job).
+type Pin struct {
+	instance string
+	set      bool
+}
+
+// PinnedAggregateOf is AggregateOf whose sample must come from the
+// instance pin holds, or sets it.
+func (v *Vector) PinnedAggregateOf(k value.Kind, by map[string]string, pin *Pin) value.Value {
+	x := v.AggregateOf(k, by)
+	if !x.Known() {
+		return x
+	}
+	if why, ok := v.onPin(pin); !ok {
+		return value.Unread(k, why)
+	}
+	return x
+}
+
+// PinnedOneLabelOf is OneLabelOf whose series must come from the instance
+// pin holds, or sets it: a store's flag is the flag of the instance its
+// size and rate were read from (Codex review 466 entry 10 #5).
+func (v *Vector) PinnedOneLabelOf(label, set string, want map[string]string, pin *Pin) value.Value {
+	x := v.OneLabelOf(label, set, want)
+	if !x.Known() {
+		return x
+	}
+	if why, ok := v.onPin(pin); !ok {
+		return value.UnreadWord(set, why)
+	}
+	return x
+}
+
+// onPin checks the one sample's instance against pin, setting it if unset.
+func (v *Vector) onPin(pin *Pin) (value.Reason, bool) {
+	inst, ok := v.label(0, "instance")
+	switch {
+	case !ok || inst == "":
+		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Shape})
+		return value.Missing, false
+	case !pin.set:
+		pin.instance, pin.set = inst, true
+	case inst != pin.instance:
+		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
+		return value.Conflict, false
+	}
+	return "", true
+}
+
+// AggregateOf is the value of an aggregate read by the labels of by: the
+// query aggregates by exactly those labels ("sum by (job, instance)"), so
+// the one sample's label set must be exactly by's keys, each with the
+// value given, or any value where by gives "". Two series (two instances
+// of one job) are ambiguous, not summed; a sample with another label set
+// is not the aggregate asked for (Codex review 369 #1: a sum without
+// identity counts every exporter of the metric).
+func (v *Vector) AggregateOf(k value.Kind, by map[string]string) value.Value {
+	if len(by) == 0 {
+		panic("source: AggregateOf without the labels it aggregates by")
+	}
+	x := v.scalar(k)
+	if !x.Known() {
+		return x
+	}
+	if len(v.samples[0].labels) != len(by) || !v.carries(0, by) {
+		v.extra = append(v.extra, Problem{Read: v.Read, Kind: Mismatch})
+		return value.Unread(k, value.Conflict)
+	}
+	return x
+}
+
+// carries reports whether sample i has each label of want, with its value
+// where want gives one.
+func (v *Vector) carries(i int, want map[string]string) bool {
+	for name, w := range want {
+		got, ok := v.label(i, name)
+		if !ok || (w != "" && got != w) {
+			return false
+		}
+	}
+	return true
 }
 
 // By is each sample's value as kind k, keyed by the label (see Keyed).
