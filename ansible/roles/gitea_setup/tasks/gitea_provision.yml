@@ -300,6 +300,8 @@
             '--scopes=' ~ gitea_setup_openbao_values.scopes] }}
     stdin: "{{ gitea_setup_openbao_values.secret }}"
   register: gitea_setup_openbao_registered
+  # The CLI fetches OpenBao's discovery document; a stalled response must not hang the run.
+  timeout: 120
   when: >-
     not gitea_setup_openbao_source_id
     or gitea_setup_openbao_fingerprint != gitea_setup_openbao_applied_fingerprint
