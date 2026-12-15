@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,6 +23,9 @@ import (
 
 	"github.com/VictoriaMetrics/metricsql"
 	"gopkg.in/yaml.v3"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
 )
 
 // CatalogFile is the catalog scripts/ci-tests/timescaledb-migrations-db-test.sh
@@ -240,43 +245,28 @@ func (c *Catalog) ScheduledPolicies() []Policy {
 	return out
 }
 
-// AlertRuleSources are the VMRule templates whose expressions name streams.
-var AlertRuleSources = []string{
-	"k8s/platform/observability/templates/alert-rules.yaml",
+// RuleChart is a chart whose rendered VMRules name streams, with the
+// release ArgoCD renders it as (k8s/bootstrap/core-apps-appset.yaml: the
+// application's name and namespace, no value overrides).
+type RuleChart struct {
+	Dir, Release, Namespace string
 }
 
-// directive is one Helm template action on one line. It is replaced by
-// helmAction before the YAML is read, and an expression that then holds
-// helmAction is refused: what Helm would render there is not known, so the
-// expression checked would not be the one deployed. The rule files use
-// actions only in annotations.
-var directive = regexp.MustCompile(`\{\{.*?\}\}`)
+// AlertRuleCharts are the charts whose VMRules are read. Every file under
+// k8s/ that names a rule kind must lie in one of them, so a rule file added
+// elsewhere is an error, not a stream left out.
+var AlertRuleCharts = []RuleChart{
+	{Dir: "k8s/platform/observability", Release: "observability", Namespace: "observability"},
+}
 
-const helmAction = "HELM_ACTION_NOT_RENDERED"
-
-// rawAction is an action that prints a raw string literal on one line,
-// whose text may itself hold braces.
-var rawAction = regexp.MustCompile("\\{\\{-?[ \\t]*`[^`\\n]*`[ \\t]*-?\\}\\}")
-
-// valueAction is the one other action allowed: a plain value reference,
-// optionally quoted. Control actions (if, with, range, include, ...) can
-// add or remove rules wherever they stand, so they are refused anywhere
-// (Codex review 369 entry 4 #1).
-// It must be quoted (a value holding a newline, ": " or "#" would
-// change the structure) and may not trim the whitespace around it (a
-// trim joins the next line into the value).
-var valueAction = regexp.MustCompile(`^\{\{[ \t]*\.[A-Za-z0-9_.]+[ \t]*\|[ \t]*quote[ \t]*\}\}$`)
-
-// rawPlaceholder stands for a raw-string action: helmAction, so every
-// check for an action sees it, marked so its place can be checked too.
-const rawPlaceholder = helmAction + "_RAW"
-
-// commentLine is a line whose text from some point on is a YAML comment.
-var commentLine = regexp.MustCompile(`(^|[ \t])#`)
+// ruleKinds are the kinds whose rules VictoriaMetrics evaluates: the
+// operator converts a PrometheusRule into a VMRule.
+var ruleKinds = []string{"VMRule", "PrometheusRule"}
 
 type vmrule struct {
-	Kind string `yaml:"kind"`
-	Spec struct {
+	APIVersion string `yaml:"apiVersion"`
+	Kind       string `yaml:"kind"`
+	Spec       struct {
 		Groups []struct {
 			Rules []struct {
 				Alert  string `yaml:"alert"`
@@ -287,97 +277,153 @@ type vmrule struct {
 	} `yaml:"spec"`
 }
 
-// Streams returns stream name -> the first rule file naming it, read by
-// parsing every rule's expression with MetricsQL's own parser and taking
-// each stream_name matcher: equal and not-equal name one stream; a regular
-// expression must be literal names joined by |, and one that is not is an
-// error, since the streams it covers cannot be listed. It is a cross-check:
-// the stream list itself comes from the live snapshot. A rule file that
-// names no stream is an error, so a changed matcher form cannot empty the
-// list silently.
+// vmruleAPI is the API group and version of a VMRule.
+const vmruleAPI = "operator.victoriametrics.com/v1beta1"
+
+// Streams returns stream name -> the first rendered rule file naming it,
+// read from the VMRules Helm renders for each chart in AlertRuleCharts, as
+// ArgoCD renders them: what is deployed, not the template (Codex review 369
+// entry 10 #1: every static reading of a template missed a placement Helm
+// renders differently). Each rule's expression is parsed with MetricsQL's
+// own parser and each stream_name matcher taken: equal and not-equal name
+// one stream; a regular expression must be literal names joined by |, and
+// one that is not is an error, since the streams it covers cannot be
+// listed. It is a cross-check: the stream list itself comes from the live
+// snapshot. A chart that names no stream is an error, so a changed matcher
+// form cannot empty the list silently.
 func Streams(root string) (map[string]string, error) {
+	if err := ruleFilesInCharts(root); err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
-	for _, f := range AlertRuleSources {
-		b, err := os.ReadFile(filepath.Join(root, f))
+	for _, rc := range AlertRuleCharts {
+		files, err := RenderChart(root, rc)
 		if err != nil {
 			return nil, err
 		}
-		// The escapes that print braces come first: their own text holds
-		// "}}". Every action, escapes included, becomes helmAction, and an
-		// action left open at the end of its line is refused: what it
-		// renders spans lines the reader cannot see.
-		b = rawAction.ReplaceAll(b, []byte(rawPlaceholder))
-		b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte(`{{ "{{" }}`), []byte(helmAction)), []byte(`{{ "}}" }}`), []byte(helmAction))
-		for i, line := range bytes.Split(b, []byte("\n")) {
-			for _, a := range directive.FindAll(line, -1) {
-				if !valueAction.Match(a) {
-					return nil, fmt.Errorf("%s:%d: a Helm action that is not a plain value reference: what it renders cannot be read", f, i+1)
-				}
-			}
-			// an action in a comment is rendered all the same, and the
-			// comment hides it from the parse
-			if loc := commentLine.FindIndex(line); loc != nil && (bytes.Contains(line[loc[0]:], []byte("{{")) || bytes.Contains(line[loc[0]:], []byte(helmAction))) {
-				return nil, fmt.Errorf("%s:%d: a Helm action in a comment: what it renders cannot be read", f, i+1)
-			}
-		}
-		b = directive.ReplaceAll(b, []byte(helmAction))
-		for i, line := range bytes.Split(b, []byte("\n")) {
-			if bytes.Contains(line, []byte("{{")) || bytes.Contains(line, []byte("}}")) {
-				return nil, fmt.Errorf("%s:%d: a Helm action that does not close on its line: what it renders cannot be read", f, i+1)
-			}
-		}
-		// every document of the file, to its end: a second VMRule is as
-		// deployed as the first
-		dec := yaml.NewDecoder(bytes.NewReader(b))
 		n := 0
-		for i := 0; ; i++ {
-			var node yaml.Node
-			err := dec.Decode(&node)
-			if err == io.EOF {
-				break
-			}
+		for _, f := range slices.Sorted(maps.Keys(files)) {
+			names, err := renderedStreams(f, files[f])
 			if err != nil {
-				return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
+				return nil, err
 			}
-			// an action may stand only inside an annotation or label value:
-			// anywhere else (a key, an expression, the rules' structure) the
-			// rendered document is not the one read
-			if where := actionOutsideText(&node, ""); where != "" {
-				return nil, fmt.Errorf("%s: document %d: a Helm action at %s: the rules deployed are not the ones checked", f, i+1, where)
-			}
-			var doc vmrule
-			if err := node.Decode(&doc); err != nil {
-				return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
-			}
-			if doc.Kind != "VMRule" {
-				return nil, fmt.Errorf("%s: document %d is a %q, not a VMRule: its rules cannot be read", f, i+1, doc.Kind)
-			}
-			for _, g := range doc.Spec.Groups {
-				for _, r := range g.Rules {
-					if strings.TrimSpace(r.Expr) == "" || (r.Alert == "") == (r.Record == "") {
-						return nil, fmt.Errorf("%s: a rule %s%s without one expression and one alert or record name", f, r.Alert, r.Record)
-					}
-					if strings.Contains(r.Expr, helmAction) {
-						return nil, fmt.Errorf("%s: rule %s%s: a Helm action in the expression: the expression deployed is not the one checked", f, r.Alert, r.Record)
-					}
-					names, err := streamMatchers(r.Expr)
-					if err != nil {
-						return nil, fmt.Errorf("%s: rule %s%s: %w", f, r.Alert, r.Record, err)
-					}
-					for _, s := range names {
-						n++
-						if _, ok := out[s]; !ok {
-							out[s] = f
-						}
-					}
+			for _, s := range names {
+				n++
+				if _, ok := out[s]; !ok {
+					out[s] = f
 				}
 			}
 		}
 		if n == 0 {
-			return nil, errors.New(f + ": no stream_name matcher found")
+			return nil, errors.New(rc.Dir + ": no stream_name matcher found in the rendered rules")
 		}
 	}
 	return out, nil
+}
+
+// RenderChart renders a chart's own templates with its values.yaml as
+// release rc.Release in rc.Namespace, with Helm's own engine, and returns
+// rendered file (repository path) -> text. The chart's dependencies are not
+// vendored and are left out: their values and templates cannot reach the
+// chart's own templates, and a template that includes a subchart's helper
+// fails to render rather than render something else.
+func RenderChart(root string, rc RuleChart) (map[string]string, error) {
+	c, err := loader.LoadDir(filepath.Join(root, rc.Dir))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", rc.Dir, err)
+	}
+	c.Metadata.Dependencies = nil
+	c.SetDependencies()
+	vals, err := chartutil.ToRenderValues(c, map[string]interface{}{}, chartutil.ReleaseOptions{
+		Name: rc.Release, Namespace: rc.Namespace, Revision: 1, IsInstall: true,
+	}, chartutil.DefaultCapabilities)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", rc.Dir, err)
+	}
+	rendered, err := engine.Render(c, vals)
+	if err != nil {
+		return nil, fmt.Errorf("%s: helm cannot render it: %w", rc.Dir, err)
+	}
+	out := map[string]string{}
+	prefix := c.Name() + "/"
+	for name, text := range rendered {
+		if strings.HasSuffix(name, "NOTES.txt") || !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		out[rc.Dir+"/"+strings.TrimPrefix(name, prefix)] = text
+	}
+	return out, nil
+}
+
+// renderedStreams reads every YAML document of one rendered file, to its
+// end, and returns the stream names its rule documents match.
+func renderedStreams(f, text string) ([]string, error) {
+	dec := yaml.NewDecoder(strings.NewReader(text))
+	var names []string
+	for i := 0; ; i++ {
+		var doc vmrule
+		err := dec.Decode(&doc)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
+		}
+		if !slices.Contains(ruleKinds, doc.Kind) {
+			continue
+		}
+		// a kind is read with its API group: a VMRule of another group is
+		// not the one the operator evaluates
+		if doc.Kind != "VMRule" || doc.APIVersion != vmruleAPI {
+			return nil, fmt.Errorf("%s: document %d is a %s of %q, not a %s VMRule: its rules cannot be read", f, i+1, doc.Kind, doc.APIVersion, vmruleAPI)
+		}
+		for _, g := range doc.Spec.Groups {
+			for _, r := range g.Rules {
+				if strings.TrimSpace(r.Expr) == "" || (r.Alert == "") == (r.Record == "") {
+					return nil, fmt.Errorf("%s: a rule %s%s without one expression and one alert or record name", f, r.Alert, r.Record)
+				}
+				s, err := streamMatchers(r.Expr)
+				if err != nil {
+					return nil, fmt.Errorf("%s: rule %s%s: %w", f, r.Alert, r.Record, err)
+				}
+				names = append(names, s...)
+			}
+		}
+	}
+	return names, nil
+}
+
+// ruleFilesInCharts refuses a file under k8s/ that names a rule kind
+// outside every chart in AlertRuleCharts: its rules would not be read.
+func ruleFilesInCharts(root string) error {
+	return filepath.WalkDir(filepath.Join(root, "k8s"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		for _, rc := range AlertRuleCharts {
+			if strings.HasPrefix(rel, rc.Dir+"/") {
+				return nil
+			}
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, k := range ruleKinds {
+			if bytes.Contains(b, []byte(k)) {
+				return fmt.Errorf("%s names %s outside the charts whose rules are read (inventory.AlertRuleCharts)", rel, k)
+			}
+		}
+		return nil
+	})
 }
 
 var literalName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -416,63 +462,6 @@ func streamMatchers(expr string) ([]string, error) {
 		}
 	})
 	return names, bad
-}
-
-// ruleLevel is the path of one rule: spec.groups[i].rules[j].
-var ruleLevel = regexp.MustCompile(`^\[\d+\]/spec/groups\[\d+\]/rules\[\d+\]$`)
-
-// actionOutsideText is the path of the first helmAction that is not
-// inside the value of an annotations or labels entry, or "".
-func actionOutsideText(n *yaml.Node, path string) string {
-	// plain YAML only: an anchor, alias, explicit tag or merge key makes
-	// what the operator reads depend on resolution this walk does not
-	// repeat (entry 4 sweep)
-	if n.Kind == yaml.AliasNode || n.Anchor != "" || n.Style&yaml.TaggedStyle != 0 {
-		return path + " (an anchor, alias or tag)"
-	}
-	switch n.Kind {
-	case yaml.DocumentNode, yaml.SequenceNode:
-		for i, c := range n.Content {
-			if w := actionOutsideText(c, fmt.Sprintf("%s[%d]", path, i)); w != "" {
-				return w
-			}
-		}
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, v := n.Content[i], n.Content[i+1]
-			if strings.Contains(k.Value, helmAction) || k.Value == "<<" || k.Kind != yaml.ScalarNode {
-				return path + "/" + k.Value
-			}
-			// a rule's own annotations and labels only: metadata.labels
-			// decide which VMAlert selects the rules
-			if (k.Value == "annotations" || k.Value == "labels") && v.Kind == yaml.MappingNode && ruleLevel.MatchString(path) {
-				// keys stay plain text; values may be templated, and a
-				// raw action only inside a block scalar, where its text
-				// cannot reach the structure
-				for j := 0; j+1 < len(v.Content); j += 2 {
-					vk, vv := v.Content[j], v.Content[j+1]
-					if w := actionOutsideText(vk, path+"/"+k.Value); w != "" {
-						return w
-					}
-					if strings.Contains(vk.Value, helmAction) || vv.Kind != yaml.ScalarNode || vv.Anchor != "" || vv.Style&yaml.TaggedStyle != 0 {
-						return path + "/" + k.Value + "/" + vk.Value
-					}
-					if strings.Contains(vv.Value, rawPlaceholder) && vv.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
-						return path + "/" + k.Value + "/" + vk.Value + " (a raw action outside a block scalar)"
-					}
-				}
-				continue
-			}
-			if w := actionOutsideText(v, path+"/"+k.Value); w != "" {
-				return w
-			}
-		}
-	case yaml.ScalarNode:
-		if strings.Contains(n.Value, helmAction) {
-			return path
-		}
-	}
-	return ""
 }
 
 // maxNames bounds the names one matcher may stand for.

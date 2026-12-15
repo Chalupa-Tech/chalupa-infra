@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func write(t *testing.T, root, rel, body string) {
@@ -72,8 +74,10 @@ func TestLoadCatalog(t *testing.T) {
 	}
 }
 
+const ruleHead = "apiVersion: operator.victoriametrics.com/v1beta1\nkind: VMRule\nmetadata:\n  name: r\nspec:\n  groups:\n    - name: g\n      rules:\n"
+
 func rules(exprs ...string) string {
-	s := "apiVersion: operator.victoriametrics.com/v1beta1\nkind: VMRule\nspec:\n  groups:\n    - name: g\n      rules:\n"
+	s := ruleHead
 	for i, e := range exprs {
 		s += "        - alert: A" + string(rune('a'+i)) + "\n          expr: |\n            " + e + "\n" +
 			"          annotations:\n            summary: \"on {{ \"{{\" }} $labels.stream_name {{ \"}}\" }}\"\n"
@@ -81,16 +85,36 @@ func rules(exprs ...string) string {
 	return s
 }
 
+// ruleChart writes a chart at AlertRuleCharts[0] with the given templates
+// and values, and a dependency that is not vendored, as the real one has.
+func ruleChart(t *testing.T, root, values string, templates map[string]string) {
+	t.Helper()
+	dir := AlertRuleCharts[0].Dir
+	if err := os.RemoveAll(filepath.Join(root, dir)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, dir+"/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\ndependencies:\n  - name: victoria-metrics-k8s-stack\n    version: 0.72.5\n    repository: https://victoriametrics.github.io/helm-charts/\n")
+	write(t, root, dir+"/values.yaml", values)
+	for f, body := range templates {
+		write(t, root, dir+"/templates/"+f, body)
+	}
+}
+
+func oneRuleFile(t *testing.T, root, body string) {
+	t.Helper()
+	ruleChart(t, root, "", map[string]string{"alert-rules.yaml": body})
+}
+
 func TestStreams(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
 	s, err := Streams(root)
-	if err != nil || s["EVENTS"] == "" {
+	if err != nil || s["EVENTS"] != AlertRuleCharts[0].Dir+"/templates/alert-rules.yaml" {
 		t.Fatalf("%v %v", s, err)
 	}
-	write(t, root, AlertRuleSources[0], rules(`up == 0`))
+	oneRuleFile(t, root, rules(`up == 0`))
 	if _, err := Streams(root); err == nil {
-		t.Fatal("a rule file naming no stream must fail")
+		t.Fatal("a chart naming no stream must fail")
 	}
 }
 
@@ -99,7 +123,7 @@ func TestStreams(t *testing.T) {
 // and missed it. A matcher whose streams cannot be listed is an error.
 func TestStreamsRegexMatcher(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, AlertRuleSources[0], rules(
+	oneRuleFile(t, root, rules(
 		`nats_stream_total_messages{stream_name="EVENTS"} > 0`,
 		`max by (stream_name) (nats_consumer_num_pending{stream_name=~"SCHWAB_MARKET|HIDDEN"}) > 10`,
 		`absent(nats_stream_total_messages{stream_name!="OTHER"})`))
@@ -112,70 +136,94 @@ func TestStreamsRegexMatcher(t *testing.T) {
 			t.Errorf("stream %s not found: %v", want, s)
 		}
 	}
-	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name=~"SCHWAB_.*"} > 0`))
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name=~"SCHWAB_.*"} > 0`))
 	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "cannot be listed") {
 		t.Fatalf("an unlistable matcher must fail: %v", err)
 	}
-	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name="A"`))
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="A"`))
 	if _, err := Streams(root); err == nil {
 		t.Fatal("an expression that does not parse must fail")
 	}
 }
 
-// e2#78: every YAML document of a rule file is read. e4#46: a Helm action
-// inside an expression is refused, not replaced. e2#79: a matcher's names
-// come from the regular expression's parse tree, so a non-capturing group
-// or a factored alternation is listed, and a repeat is not.
+// e2#78: every YAML document of a rule file is read. Codex review 369 entry
+// 10 #1 and its classes before it (e4#46, 369#5, 369e4#1, the entry 4
+// sweep): the rules read are the ones Helm renders, so a rule Helm removes
+// (a false conditional, one split across values or held in a comment, a
+// trim that joins a rule into a block scalar) is not counted, and a rule
+// Helm adds (a range, an include, a value in the expression) is. e2#79: a
+// matcher's names come from the regular expression's parse tree, so a
+// non-capturing group or a factored alternation is listed, and a repeat is
+// not.
 func TestStreamsReadWhatIsDeployed(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`)+"---\n"+
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`)+"---\n"+
 		rules(`nats_stream_total_messages{stream_name="SECOND"} > 0`))
 	s, err := Streams(root)
 	if err != nil || s["SECOND"] == "" {
 		t.Fatalf("a second document's stream is not read: %v %v", s, err)
 	}
-	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`)+"---\nkind: ConfigMap\n")
-	if _, err := Streams(root); err == nil {
-		t.Error("a document that is not a VMRule is read as one with no rules")
-	}
-	write(t, root, AlertRuleSources[0], rules(`nats_stream_total_messages{stream_name="{{ .Values.stream }}"} > 0`))
-	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "Helm action") {
-		t.Errorf("a templated expression is checked as something it is not: %v", err)
-	}
-	// Codex review 369 #5: an action anywhere but an annotation or label
-	// value changes what is deployed without changing what is read
-	head := "apiVersion: operator.victoriametrics.com/v1beta1\nkind: VMRule\nspec:\n  groups:\n    - name: g\n      rules:\n" +
-		"        - alert: A\n          expr: nats_stream_total_messages{stream_name=\"EVENTS\"} > 0\n"
-	for name, body := range map[string]string{
-		"an action supplying a rule key": head + "        - alert: B\n          {{ .Values.exprLine }}\n",
-		"an action as a whole rule":      head + "        {{- include \"rule\" . }}\n",
-		"a multi-line action":            head + "          annotations:\n            summary: \"{{ if .Values.x\n            }}y{{ end }}\"\n",
-		"a rule without an expression":   head + "        - alert: B\n          for: 5m\n",
-		"an action in a label key":       head + "          labels:\n            \"{{ .Values.k }}\": v\n",
-		// entry 4 #1: a conditional split across two values, an action in
-		// a comment, a raw action that would span lines
-		"a conditional across two values": head + "          annotations:\n            a: \"{{ if .Values.x }}\"\n            b: \"{{ end }}\"\n",
-		"an action in a comment":          head + "        # {{ if .Values.x }}\n        - alert: B\n          expr: nats_stream_total_messages{stream_name=\"SECOND\"} > 0\n        # {{ end }}\n",
-		"a value action in a comment":     head + "        # {{ .Values.rules | quote }}\n",
-		"a raw action across lines":       head + "          annotations:\n            a: {{\n`x`}}\n",
-		// the sweep of entry 4's classes
-		"a value action unquoted":        head + "          annotations:\n            a: {{ .Values.a }}\n",
-		"a value action that trims":      head + "          annotations:\n            a: x {{ .Values.a | quote -}}\n",
-		"an anchor and alias":            head + "          annotations:\n            a: &x b\n            c: *x\n",
-		"an expression reused by alias":  strings.Replace(head, "expr: nats", "expr: &e nats", 1) + "        - alert: B\n          expr: *e\n",
-		"a merge key":                    head + "          annotations:\n            <<: {a: b}\n",
-		"an explicit tag":                head + "          annotations:\n            a: !!str b\n",
-		"an action in metadata labels":   strings.Replace(head, "kind: VMRule\n", "kind: VMRule\nmetadata:\n  labels:\n    sel: {{ .Values.sel | quote }}\n", 1),
-		"a raw action in a plain scalar": head + "          annotations:\n            a: x {{`y: z`}}\n",
+	head := ruleHead + "        - alert: A\n          expr: nats_stream_total_messages{stream_name=\"EVENTS\"} > 0\n"
+	hidden := "        - alert: H\n          expr: nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0\n"
+	// what Helm renders, against the template text
+	for name, c := range map[string]struct {
+		values, body string
+		in, out      []string
+	}{
+		"a false conditional": {"x: false\n", head + "{{- if .Values.x }}\n" + hidden + "{{- end }}\n", []string{"EVENTS"}, []string{"HIDDEN"}},
+		"a conditional across two values": {"x: false\n", head + "          annotations:\n            a: \"{{ if .Values.x }}\"\n" + hidden + "            b: \"{{ end }}\"\n",
+			[]string{"EVENTS"}, []string{"HIDDEN"}},
+		"a conditional in comments":                 {"x: false\n", head + "        # {{ if .Values.x }}\n" + hidden + "        # {{ end }}\n", []string{"EVENTS"}, []string{"HIDDEN"}},
+		"a trim joining a rule into a block scalar": {"", head + "          annotations:\n            d: |\n              {{`x` -}}\n        - {alert: H, expr: 'nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0'}\n", []string{"EVENTS"}, []string{"HIDDEN"}},
+		"a value in the expression": {"stream: SECOND\n", head + "        - alert: B\n          expr: nats_stream_total_messages{stream_name=\"{{ .Values.stream }}\"} > 0\n",
+			[]string{"EVENTS", "SECOND"}, nil},
+		"a range": {"streams: [R1, R2]\n", head + "{{- range .Values.streams }}\n        - alert: R{{ . }}\n          expr: nats_stream_total_messages{stream_name=\"{{ . }}\"} > 0\n{{- end }}\n",
+			[]string{"EVENTS", "R1", "R2"}, nil},
+		"an include": {"", "{{- define \"rule\" }}\n" + hidden + "{{- end }}\n" + head + "{{- include \"rule\" . }}\n", []string{"EVENTS", "HIDDEN"}, nil},
 	} {
-		write(t, root, AlertRuleSources[0], body)
+		ruleChart(t, root, c.values, map[string]string{"alert-rules.yaml": c.body})
+		s, err := Streams(root)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		for _, w := range c.in {
+			if s[w] == "" {
+				t.Errorf("%s: %s not read: %v", name, w, s)
+			}
+		}
+		for _, w := range c.out {
+			if s[w] != "" {
+				t.Errorf("%s: %s read, and Helm does not render it: %v", name, w, s)
+			}
+		}
+	}
+	// every rendered file is read, and documents of other kinds are not rules
+	ruleChart(t, root, "", map[string]string{
+		"a.yaml": "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: c\n",
+		"b.yaml": rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`),
+		"c.yaml": rules(`nats_stream_total_messages{stream_name="THIRD"} > 0`),
+	})
+	if s, err := Streams(root); err != nil || s["THIRD"] == "" {
+		t.Errorf("a second rule file is not read: %v %v", s, err)
+	}
+	for name, body := range map[string]string{
+		"a rule without an expression":   head + "        - alert: B\n          for: 5m\n",
+		"a VMRule of another API group":  strings.Replace(head, "operator.victoriametrics.com/v1beta1", "example.com/v1", 1),
+		"a PrometheusRule":               strings.Replace(head, "kind: VMRule", "kind: PrometheusRule", 1),
+		"a template Helm cannot render":  head + "{{ include \"missing\" . }}\n",
+		"rendered text that is not YAML": head + "        - alert: [\n",
+	} {
+		oneRuleFile(t, root, body)
 		if _, err := Streams(root); err == nil {
 			t.Errorf("%s: read as the rules deployed", name)
 		}
 	}
-	write(t, root, AlertRuleSources[0], head+"          labels:\n            severity: {{ .Values.severity | quote }}\n          annotations:\n            summary: >-\n              {{`{{ $labels.x }}`}}\n")
-	if _, err := Streams(root); err != nil {
-		t.Errorf("an action in a label or annotation value: %v", err)
+	// a rule file outside the charts read is refused, not left out
+	oneRuleFile(t, root, head)
+	write(t, root, "k8s/apps/x/templates/rules.yaml", head)
+	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "AlertRuleCharts") {
+		t.Errorf("a rule file outside the charts read: %v", err)
 	}
 	for re, want := range map[string][]string{
 		`(?:EVENTS|SCHWAB_MARKET)`:    {"EVENTS", "SCHWAB_MARKET"},
@@ -211,6 +259,53 @@ func TestStreamsInTheRepository(t *testing.T) {
 	for _, want := range []string{"EVENTS", "SCHWAB_MARKET", "SCHWAB_TOKENS"} {
 		if s[want] == "" {
 			t.Errorf("stream %s not found in the alert rules: %v", want, s)
+		}
+	}
+}
+
+// The release each chart is rendered as is the one ArgoCD renders: the
+// application with the chart's path has its name and namespace, and the
+// application template passes no Helm values.
+func TestRuleChartsMatchTheApplicationSet(t *testing.T) {
+	b, err := os.ReadFile("../../../../k8s/bootstrap/core-apps-appset.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set struct {
+		Spec struct {
+			Generators []struct {
+				List struct {
+					Elements []map[string]string `yaml:"elements"`
+				} `yaml:"list"`
+			} `yaml:"generators"`
+			Template struct {
+				Spec struct {
+					Source map[string]any `yaml:"source"`
+				} `yaml:"spec"`
+			} `yaml:"template"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(b, &set); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := set.Spec.Template.Spec.Source["helm"]; ok {
+		t.Error("the application template passes Helm settings the render does not")
+	}
+	for _, rc := range AlertRuleCharts {
+		n := 0
+		for _, g := range set.Spec.Generators {
+			for _, e := range g.List.Elements {
+				if e["path"] != rc.Dir {
+					continue
+				}
+				n++
+				if e["name"] != rc.Release || e["namespace"] != rc.Namespace {
+					t.Errorf("%s: ArgoCD renders it as %s in %s, the register as %s in %s", rc.Dir, e["name"], e["namespace"], rc.Release, rc.Namespace)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: %d applications deploy it, want 1", rc.Dir, n)
 		}
 	}
 }
