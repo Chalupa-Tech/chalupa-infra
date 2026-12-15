@@ -518,6 +518,13 @@ func (d *Doc) timeOf(path, s string) value.Value {
 		d.fail(join(d.path, path), "not an RFC 3339 time")
 		return value.Unread(value.Time, value.Missing)
 	}
+	// Go's zero time and the Unix epoch are what a writer prints for a
+	// time it never set: a sentinel, not a moment anything happened
+	// (Codex review 345 #8).
+	if t.IsZero() || !t.After(time.Unix(0, 0)) {
+		d.fail(join(d.path, path), "a zero-time sentinel")
+		return value.Unread(value.Time, value.Missing)
+	}
 	return value.At(t)
 }
 

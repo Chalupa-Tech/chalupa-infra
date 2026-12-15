@@ -417,7 +417,10 @@ from timescaledb_information.hypertables h,
 	c.inv.compr = source.IndexBy(cs.Elems(), cs.OK(), source.ByField("ht"))
 
 	// What a day of data costs once compressed: the compressed chunks'
-	// bytes over the days their ranges span.
+	// bytes over the days their ranges span, of chunks whose range ends
+	// in the last 30 days. Older history may have been backfilled, at
+	// another density than a day written now, so its span says nothing of
+	// what a day costs (Codex review 345 #8).
 	sp, p := c.src.Query("sql:chunk-span", c.Cfg.DB, nil, `
 select format('%s.%s', h.hypertable_schema, h.hypertable_name) as ht, sum(d.total_bytes) as bytes,
        sum(extract(epoch from (ch.range_end - ch.range_start))) / 86400.0 as days
@@ -425,6 +428,7 @@ from timescaledb_information.hypertables h
 cross join lateral public.chunks_detailed_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) d
 join timescaledb_information.chunks ch on ch.chunk_schema = d.chunk_schema and ch.chunk_name = d.chunk_name
 where ch.is_compressed and ch.range_start is not null and ch.range_end is not null
+  and ch.range_end > now() - interval '30 days' and ch.range_end <= now() + interval '1 day'
 group by 1`)
 	if p != nil {
 		return fmt.Errorf("%s", p.Words())

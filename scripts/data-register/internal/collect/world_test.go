@@ -19,6 +19,8 @@ import (
 type world struct {
 	edit  func(route string, body []byte) ([]byte, error)
 	calls []string
+	// asked is each call's arguments, joined, by route
+	asked map[string][]string
 	// restarts and pods are the database pod's successive restart counts
 	// and names (before and after the collection).
 	restarts []int64
@@ -135,6 +137,10 @@ func guardTarget(j string) string {
 func (w *world) Kubectl(args ...string) ([]byte, error) {
 	r := routeOf(args)
 	w.calls = append(w.calls, r)
+	if w.asked == nil {
+		w.asked = map[string][]string{}
+	}
+	w.asked[r] = append(w.asked[r], strings.Join(args, " "))
 	body, err := w.answer(r)
 	if err != nil {
 		return nil, err
@@ -529,7 +535,7 @@ func backup(cluster, phase string, stopped time.Duration) obj {
 	if phase == "completed" {
 		st["stoppedAt"] = ago(stopped)
 	}
-	return obj{"spec": obj{"cluster": obj{"name": cluster}}, "status": st}
+	return obj{"metadata": obj{"creationTimestamp": ago(stopped + time.Hour)}, "spec": obj{"cluster": obj{"name": cluster}}, "status": st}
 }
 
 func snap(node, loc string, size string, created time.Duration, ready bool) obj {
@@ -611,7 +617,7 @@ var fixed = map[string][]byte{
 		backup("timescaledb", "completed", 2*day), backup("timescaledb", "completed", day), backup("timescaledb", "failed", 3*day),
 		backup("other", "completed", time.Hour),
 	}}),
-	"cnpg-cluster": js(obj{"metadata": obj{"name": "timescaledb", "namespace": "schwab-ddowell", "uid": "cl-1"}, "status": obj{"firstRecoverabilityPoint": ago(14 * day), "lastSuccessfulBackup": ago(day),
+	"cnpg-cluster": js(obj{"metadata": obj{"name": "timescaledb", "namespace": "schwab-ddowell", "uid": "cl-1", "creationTimestamp": ago(30 * day)}, "status": obj{"firstRecoverabilityPoint": ago(14 * day), "lastSuccessfulBackup": ago(day),
 		"lastFailedBackup": ago(3 * day), "conditions": arr{obj{"type": "Ready", "status": "True"}, obj{"type": "ContinuousArchiving", "status": "True"}}}}),
 	"scheduled-backups": js(obj{"items": arr{obj{"spec": obj{"cluster": obj{"name": "timescaledb"}, "suspend": false}}}}),
 	"cronjob": js(obj{"metadata": obj{"name": "openbao-snapshot", "namespace": "openbao", "uid": "cj-1"}, "spec": obj{"schedule": "0 3 * * *", "suspend": false},

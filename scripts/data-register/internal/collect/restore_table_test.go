@@ -301,6 +301,17 @@ var restoredDefects = []cited{
 		edits: one("internal/value/value.go", "\treturn keep(best, weakest)\n", "\treturn best\n")}},
 	{[]string{"345#12", "e2#24", "1m:decide-prov"}, "a proven outcome keeps only its rule's provenance", restoration{pkg: pValue, run: "^TestVerdictsKeepTheWeakestInput$",
 		edits: one("internal/value/logic.go", "\t\tword = proven[0].Word\n\t}\n", "\t\treturn keep(W(set, proven[0].Word), proven[0].When)\n\t}\n")}},
+	// ---- phase 1m item 5 (session 466): recovery evidence
+	{[]string{"345#8", "e4#19", "1m:backup-incarnation"}, "a Backup of an earlier Cluster of the same name counted", restoration{pkg: pCollect, run: "^TestRecoveryEvidenceIsThisIncarnations$",
+		edits: one("internal/collect/recipes.go", "\t\tcase at.Before(born):\n\t\t\t// an earlier Cluster's\n", "\t\tcase at.Before(born) && false:\n")}},
+	{[]string{"345#8", "1m:backup-unknown-creation"}, "a Backup of no known creation taken as an earlier Cluster's", restoration{pkg: pCollect, run: "^TestRecoveryEvidenceIsThisIncarnations$",
+		edits: one("internal/collect/recipes.go", "\t\tcase !bornOK || !ok:\n", "\t\tcase !bornOK || (!ok && false):\n")}},
+	{[]string{"345#8", "e4#19", "1m:location-identity"}, "two snapshot objects at one location counted as two", restoration{pkg: pCollect, run: "^TestRecoveryEvidenceIsThisIncarnations$",
+		edits: one("internal/collect/recipes.go", "if _, lk := byLoc.Get(l); lk == value.Ambiguous {", "if _, lk := byLoc.Get(l); lk == value.Ambiguous && false {")}},
+	{[]string{"345#8", "1m:chunk-window"}, "the chunk-span rate over backfilled history", restoration{pkg: pCollect, run: "^TestRecoveryEvidenceIsThisIncarnations$",
+		edits: one("internal/collect/inventory.go", "  and ch.range_end > now() - interval '30 days' and ch.range_end <= now() + interval '1 day'\n", "")}},
+	{[]string{"345#8", "1m:zero-time"}, "a zero-time sentinel read as a time", restoration{pkg: pSource, run: "^TestTimeValues$",
+		edits: one("internal/source/doc.go", "\tif t.IsZero() || !t.After(time.Unix(0, 0)) {\n", "\tif false {\n")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},

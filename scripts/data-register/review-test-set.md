@@ -28,7 +28,7 @@ Every row marked caught or partly names a defect restored in `internal/collect/r
 `DATA_REGISTER_RESTORE=1 go test -run TestRestoredDefects ./internal/collect` restores each through `go test -overlay` and requires the cited test to fail; in session 369 all 51 did.
 Rows whose credit did not hold were corrected or given a test: e2#49 (the size cap), e4#63 (the generator, not the primitive's test), e4#73, e4#19 and e4#38.
 
-Totals: caught 57, fixed 4, open 44, partly 19, primitive 12.
+Totals: caught 59, fixed 4, open 44, partly 17, primitive 12.
 
 | Finding | Pattern | Title | State | Caught by, or why not |
 |---|---|---|---|---|
@@ -66,7 +66,7 @@ Totals: caught 57, fixed 4, open 44, partly 19, primitive 12.
 | e2#45 | P4 | Missing backup phase can hide a newer successful backup | partly | an unrecognised phase is not read and blocks the last success; an absent phase is still read as not started, as CloudNativePG writes it |
 | e2#54 | P4 | CNPG can report a definite archiving failure from an unknown condition | primitive | `TestCondition`; Codex review 345 #16: the cited test covers the primitive or another path, not the site named |
 | e2#63 | P4 | Policy settings conflate invalid intervals with inapplicable values | open | invalid intervals still read as not applicable |
-| e4#19 | P4 | Inconsistent snapshot identities and locations inflate recovery inventory | partly | `TestKubeIdentity`; `TestEtcdUnknownLocation` (a location of an unknown scheme counts as none); `TestGenerator` duplicate items; Codex review 345 #8: missing keys, zero-time sentinels and backup incarnation are not checked |
+| e4#19 | P4 | Inconsistent snapshot identities and locations inflate recovery inventory | caught | `TestKubeIdentity`; `TestEtcdUnknownLocation` (a location of an unknown scheme counts as none); `TestGenerator` duplicate items; `TestTimeValues` (a zero-time sentinel is malformed) and `TestRecoveryEvidenceIsThisIncarnations` (a location is an identity, a Backup belongs to its Cluster's incarnation; Codex review 345 #8, session 466) |
 | e2#26 | P5 | Unread backup phases leave last success looking definitive | caught | `TestGenerator`: an unrecognised Backup phase makes the last success not read |
 | e4#14 | P5 | Contradictory Job status still records a successful backup run | caught | `TestDecide` |
 | e4#38 | P5 | Longhorn counts partial or stale engine modes as current health | partly | `TestLonghornHealthNeedsActiveEngineAndKnownModes`: two active engines, and an unknown mode, each make health not read; stale modes are not detected |
@@ -86,7 +86,7 @@ Totals: caught 57, fixed 4, open 44, partly 19, primitive 12.
 | e2#51 | P7 | Missing JetStream fields become empty subjects and filters | open | an absent subjects list still reads as empty |
 | e2#52 | P7 | A missing PVC disappears from the aggregate | fixed | as e2#28 |
 | e2#55 | P7 | VictoriaMetrics series counts survive a missing success status | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored, the VictoriaMetrics status gate off fails it (`vm-tsdb` unknown words) |
-| e2#58 | P7 | An unread oldest timestamp still yields a known row rate | partly | `TestUnreadOldestGivesNoRate`; Codex review 345 #8: missing keys, zero-time sentinels, location identity and backup incarnation are not checked |
+| e2#58 | P7 | An unread oldest timestamp still yields a known row rate | caught | `TestUnreadOldestGivesNoRate`; `TestTimeValues`, `TestRecoveryEvidenceIsThisIncarnations`: zero-time sentinels are malformed, and the chunk-span rate reads only chunks of the last 30 days, not backfilled history (Codex review 345 #8, session 466) |
 | e2#59 | P7 | A short JetStream replica list masks degraded replication | caught | `TestShortReplicaListIsNotATotal`, `TestIndex`, `TestReplicaRosterIsTheClusters`: an index not whole answers no key, and the followers listed must be the servers read other than the leader (Codex review 345 #5, session 466) |
 | e4#18 | P7 | A truncated replica list can report every NATS replica current | caught | `TestCountOf`, `TestIndex`, `TestReplicaRosterIsTheClusters`: an index not whole answers no key, and the followers listed must be the servers read other than the leader (Codex review 345 #5, session 466) |
 | e4#33 | P7 | A ready etcd snapshot with a missing timestamp sentinel becomes 'never' | open | the zero-time sentinel is not yet malformed |

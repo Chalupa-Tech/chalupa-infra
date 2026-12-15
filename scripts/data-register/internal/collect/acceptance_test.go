@@ -1040,3 +1040,44 @@ func TestClaimOwnerIsOneIncarnation(t *testing.T) {
 		t.Errorf("two incarnations of Cluster/timescaledb read as one owner: %v", v)
 	}
 }
+
+// Codex review 345 #8: recovery evidence. A Backup made before its
+// Cluster was is an earlier Cluster's and is not this one's last success;
+// one whose creation cannot be read may be; two snapshot objects at one
+// location are one recovery point listed twice; the chunk-span rate reads
+// only chunks of the last 30 days, never backfilled history.
+func TestRecoveryEvidenceIsThisIncarnations(t *testing.T) {
+	healthy := run(t, &world{}).Datasets["backups.cnpg"].LastSuccess
+	withBackup := func(b obj) *world {
+		return &world{edit: rewrite("backups", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = append(m["items"].([]any), clone(b))
+			return v
+		})}
+	}
+	earlier := backup("timescaledb", "completed", time.Hour)
+	earlier["metadata"] = obj{"creationTimestamp": ago(40 * day)}
+	if got := run(t, withBackup(earlier)).Datasets["backups.cnpg"].LastSuccess; got.Text != healthy.Text || !got.Known() {
+		t.Errorf("an earlier Cluster's backup: last success %v, want %v", got, healthy)
+	}
+	unknown := backup("timescaledb", "completed", time.Hour)
+	unknown["metadata"] = obj{}
+	if got := run(t, withBackup(unknown)).Datasets["backups.cnpg"].LastSuccess; got.Known() {
+		t.Errorf("a backup of no known creation: last success %v", got)
+	}
+	dup := &world{edit: rewrite("etcd", func(v any) any {
+		m := v.(map[string]any)
+		again := clone(snap("dpi2", "file:///var/lib/rancher/k3s/server/db/snapshots/a", "12Mi", 12*time.Hour, true)).(map[string]any)
+		again["metadata"].(map[string]any)["name"] = "dpi2-renamed"
+		m["items"] = append(m["items"].([]any), again)
+		return v
+	})}
+	if d := run(t, dup).Datasets["backups.etcd"]; d.Rows.Known() || d.Bytes.Known() {
+		t.Errorf("one snapshot file listed twice: rows %v bytes %v", d.Rows, d.Bytes)
+	}
+	w := &world{}
+	run(t, w)
+	if q := w.asked["sql chunk-span"]; len(q) != 1 || !strings.Contains(q[0], "ch.range_end > now() - interval '30 days'") {
+		t.Errorf("the chunk-span read is not bounded to recent chunks: %v", q)
+	}
+}

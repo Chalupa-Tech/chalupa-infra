@@ -644,7 +644,14 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	ns, cluster, _ := strings.Cut(k.Measure().Target, "/")
 	d.RowsPerDay, d.BytesPerDay, d.Bytes = value.NA(value.PerDay, ""), value.NA(value.BytesDay, ""), value.NA(value.Bytes, value.NotExposed)
 	bs, p := c.src.Kube("kube:backups", source.CNPGBackups, ns)
+	// A Backup is this Cluster's only if it was made after the Cluster
+	// was: one of the same cluster name made before it belongs to an
+	// earlier Cluster deleted and created again, and recovers nothing of
+	// this one (Codex review 345 #8). The Cluster is read below; the
+	// Backups' creation times wait for it.
+	type done struct{ created, stopped value.Value }
 	var completed []value.Value
+	var made []done
 	if p == nil {
 		mine, whole := source.Filter(bs.Items("items"), "spec.cluster.name", cluster)
 		whole = whole && bs.OK()
@@ -661,7 +668,7 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 				completed = append(completed, value.Unread(value.Time, ph.Why))
 			}
 			if value.Is(ph, "completed").True() {
-				completed = append(completed, b.Time("status.stoppedAt"))
+				made = append(made, done{b.Time("metadata.creationTimestamp"), b.Time("status.stoppedAt")})
 			}
 		}
 		d.Rows = value.CountOf(len(mine), whole, -1)
@@ -687,6 +694,18 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	cl.At("status") // a Cluster the operator has not reconciled is no answer
+	born, bornOK := cl.Time("metadata.creationTimestamp").Time()
+	for _, m := range made {
+		switch at, ok := m.created.Time(); {
+		case !bornOK || !ok:
+			// which Cluster it was made for is not known
+			completed = append(completed, value.Unread(value.Time, value.Missing))
+		case at.Before(born):
+			// an earlier Cluster's
+		default:
+			completed = append(completed, m.stopped)
+		}
+	}
 	// The Cluster records the last success even when the Backup object is
 	// gone; the newest completed object counts too.
 	d.LastSuccess = value.Latest(append(completed, cl.OptTime("status.lastSuccessfulBackup"))...)
@@ -832,6 +851,18 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	d.Rows, d.Bytes = value.CountTrue(ready...), value.Sum(value.Bytes, all...)
 	d.LastSuccess = value.Latest(times...)
+	// A location is a snapshot's identity: two objects naming one file
+	// are one recovery point, listed twice (Codex review 345 #8), so the
+	// count and the bytes are not known.
+	byLoc := source.IndexBy(fs.Items("items"), fs.OK(), source.ByField("spec.location"))
+	for _, l := range byLoc.Keys() {
+		if _, lk := byLoc.Get(l); lk == value.Ambiguous {
+			d.Rows, d.Bytes = value.Unread(value.Count, value.Conflict), value.Unread(value.Bytes, value.Conflict)
+		}
+	}
+	if !byLoc.Whole() {
+		d.Rows = value.Unread(value.Count, value.Missing)
+	}
 	if !fs.OK() || !d.Rows.Known() {
 		// a snapshot file that could not be read may be the newest, or ready
 		d.Rows, d.Bytes, d.LastSuccess = value.Unread(value.Count, value.Partial), value.Unread(value.Bytes, value.Partial), value.Unread(value.Time, value.Partial)

@@ -125,15 +125,20 @@ func TestNumRejectsMalformed(t *testing.T) {
 }
 
 func TestTimeValues(t *testing.T) {
-	d := mustDecode(t, `{"t":"2026-01-02T03:04:05Z","bad":"yesterday","zero":"0001-01-01T00:00:00Z"}`)
+	d := mustDecode(t, `{"t":"2026-01-02T03:04:05Z","bad":"yesterday"}`)
 	if v := d.Time("t"); v.State != value.Measured || v.Text != "2026-01-02T03:04:05Z" {
 		t.Errorf("good: %v", v)
 	}
-	if v := d.Time("zero"); v.State != value.NotApplicable {
-		t.Errorf("zero time: %v", v)
-	}
 	if !d.OK() {
 		t.Error("faulted")
+	}
+	// Codex review 345 #8: a zero-time sentinel is no time and no "never":
+	// the answer is malformed
+	for _, z := range []string{"0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z"} {
+		zd := mustDecode(t, `{"z":"`+z+`"}`)
+		if v := zd.OptTime("z"); v.State != value.NotRead || zd.OK() {
+			t.Errorf("sentinel %s: %v ok=%v", z, v, zd.OK())
+		}
 	}
 	if v := d.Time("bad"); v.State != value.NotRead || d.OK() {
 		t.Errorf("bad: %v ok=%v", v, d.OK())
