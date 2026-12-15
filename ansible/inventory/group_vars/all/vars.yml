@@ -5,10 +5,14 @@ managed_users:
     email: dowell.dustin@gmail.com
     pubkey_file: "{{ playbook_dir }}/../ssh_keys/ddowell.pub"
     argocd_admin: true
+    # Member of OpenBao's `admins` group: the read-only admin-read policy
+    # (list policies, roles and identities; no secret). oidc_setup.yml.
+    openbao_admin_read: true
   - name: tbigelow
     email: gwathruoko@gmail.com
     pubkey_file: "{{ playbook_dir }}/../ssh_keys/tbigelow.pub"
     argocd_admin: true
+    openbao_admin_read: true
   - name: ci
     email: github-actions-ci@localhost
     pubkey_file: "{{ playbook_dir }}/../ssh_keys/ci.pub"
