@@ -21,7 +21,8 @@ path "sys/internal/ui/mounts" {
 }
 
 # The OIDC authorization endpoint of the one provider, which a signed-in user's token calls to sign in to
-# Grafana, ArgoCD, Gitea or the bao CLI. The token and userinfo endpoints take no OpenBao token.
+# Grafana, ArgoCD, Gitea or the bao CLI. The token endpoint takes the client's credentials, and the access
+# token it issues carries its own grant on .../userinfo, so neither needs a path here.
 path "identity/oidc/provider/default/authorize" {
   capabilities = ["read", "update"]
 }

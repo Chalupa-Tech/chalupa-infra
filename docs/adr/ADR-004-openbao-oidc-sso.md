@@ -90,6 +90,9 @@ path "sys/capabilities-self" { capabilities = ["update"] }
 path "sys/internal/ui/mounts" { capabilities = ["read"] }
 ```
 
+The access token the provider issues at the token endpoint carries its own grant on `identity/oidc/provider/default/userinfo`, which this policy does not need to give.
+A Raft snapshot restore brings back the `default` policy of the snapshot: run the full `openbao_setup` role (`bootstrap.yml`) after one, since the backup-only entry points do not write it.
+
 Amended 2026-12-14: this was `identity/oidc/*`, set by hand. Every token carries `default`, workload logins included, and `identity/oidc/*` also reads the OIDC clients' secrets and rewrites the claims template, assignments and provider that decide Grafana and ArgoCD roles.
 
 ### CLI OIDC Self-Service
