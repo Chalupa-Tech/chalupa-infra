@@ -1065,7 +1065,8 @@ breach021 relation-parent "a parent outside the set" \
   "CREATE TABLE public.rt_parent (id int); ALTER TABLE rtest.plain INHERIT public.rt_parent" \
   "ALTER TABLE rtest.plain NO INHERIT public.rt_parent; DROP TABLE public.rt_parent"
 breach021 relation-grant-option "a column grant a reader may pass on" "GRANT SELECT (id) ON rtest.plain TO rt_reader WITH GRANT OPTION" "REVOKE SELECT (id) ON rtest.plain FROM rt_reader; GRANT SELECT ON rtest.plain TO rt_reader"
-breach021 release-path "a reader that can write one column outside" "GRANT UPDATE (price) ON public.quotes TO rt_reader" "REVOKE UPDATE (price) ON public.quotes FROM rt_reader"
+breach021 release-path "a reader that can write one column outside" \
+  "CREATE TABLE public.rt_out (x int); GRANT UPDATE (x) ON public.rt_out TO rt_reader" "DROP TABLE public.rt_out"
 breach021 unreleased-function "a SECURITY DEFINER trigger nobody may execute" \
   "CREATE TABLE public.rt_trg_t (n bigint); CREATE FUNCTION public.rt_trg() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN NEW.n := (SELECT count(*) FROM rtest.ledger); RETURN NEW; END'; REVOKE ALL ON FUNCTION public.rt_trg() FROM PUBLIC; CREATE TRIGGER rt_trg BEFORE INSERT ON public.rt_trg_t FOR EACH ROW EXECUTE FUNCTION public.rt_trg()" \
   "DROP TABLE public.rt_trg_t; DROP FUNCTION public.rt_trg()"
