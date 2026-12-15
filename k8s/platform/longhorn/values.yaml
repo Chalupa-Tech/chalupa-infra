@@ -79,7 +79,8 @@ backup:
 # Group members (PVC labels, all in git; see docs/runbooks/longhorn-backups.md):
 #   backup-7d:  vmsingle (observability values), VictoriaLogs and VictoriaTraces
 #               server volumes (their values, persistentVolume.extraLabels)
-#   backup-14d: Grafana (observability values), NATS x3 (nats values, pvc.merge)
+#   backup-14d: Grafana (observability values), NATS x3 (nats values, pvc.merge),
+#               schwab-ddowell/sharadar-data (the sharadar chart's pvc.yaml)
 # A StatefulSet's claim template reaches only claims created after the
 # StatefulSet itself; LonghornBackupMissing fires for any listed PVC that
 # stops being backed up.

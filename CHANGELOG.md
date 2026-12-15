@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-estate phase 1zy, the Sharadar pulls in the cluster)
+
+- Chart `k8s/apps/schwab/sharadar` (app `schwab-ddowell-sharadar`): three suspended CronJobs, `sharadar-receive`, `sharadar-digest-baselines` and `sharadar-day4`, that run py-ranking-rig's `scripts/sharadar_checks/run.sh` from the rig's image (v0.4.0, moved by hand: the rig's release moves only the ranking-rig chart). The ExternalSecret `sharadar-api` reads the paid key from OpenBao `secret/schwab-ddowell/sharadar` through the namespace's `vault-backend`, and only `sharadar-day4` mounts it. The Jobs run as their own service account with no token, so they cannot use the default account that OpenBao's `schwab-ddowell-role` trusts.
+- The volume `sharadar-data` (20Gi, `longhorn-single`: Retain, two replicas, ArgoCD neither prunes nor deletes it) holds the pulls, which cannot be downloaded again. It is in the `backup-14d` Longhorn backups, which are copied off-site nightly, and `LonghornBackupMissing` and `LonghornBackupUnwatched` watch it; their test now counts eight claims.
+
 ### Added (platform phase-126a, a placeholder commit for the image check)
 
 - `image-check-reusable.yml` takes `placeholder_commit_arg`, a build argument name ending in `_COMMIT` that the check sets to 40 zeros.

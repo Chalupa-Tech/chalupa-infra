@@ -45,7 +45,7 @@ for ns, regex in re.findall(r'namespace="([^"]+)", persistentvolumeclaim=~"([^"]
     for alt in regex.split("|"):
         missing |= {(ns, c) for c in expand(alt)}
 unwatched = set(re.findall(r'absent_over_time\(kube_persistentvolumeclaim_info\{namespace="([^"]+)", persistentvolumeclaim="([^"]+)"\}', by["LonghornBackupUnwatched"]))
-assert len(missing) == 7, sorted(missing)
+assert len(missing) == 8, sorted(missing)
 # The NATS range must cover every replica the chart runs.
 nats = yaml.safe_load(open(os.path.join(os.environ["ROOT"], "k8s/platform/nats/values.yaml")))
 replicas = nats["nats"]["config"]["cluster"]["replicas"]
@@ -59,4 +59,4 @@ cp "$root/scripts/ci-tests/longhorn-backup-alert.test.yaml" "$work/test.yaml"
 cp "$root/scripts/ci-tests/argocd-pause-alert.test.yaml" "$work/argocd.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml" "$work/argocd.yaml"
-echo "PASS: LonghornBackupMissing, LonghornBackupUnwatched (same 7 claims, NATS range = replicas), ArgoCDAutoSyncPaused"
+echo "PASS: LonghornBackupMissing, LonghornBackupUnwatched (same 8 claims, NATS range = replicas), ArgoCDAutoSyncPaused"

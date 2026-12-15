@@ -37,6 +37,7 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | git: victoria-traces values, `persistentVolume.extraLabels` |
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
+| `schwab-ddowell/sharadar-data` | `backup-14d` | git: the sharadar chart's `templates/pvc.yaml` (data-estate phase 1zy): the Sharadar pulls, which cannot be downloaded again |
 
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
@@ -90,11 +91,11 @@ for v in json.load(sys.stdin)["items"]:
 kubectl -n longhorn-system get backupvolumes.longhorn.io
 ```
 
-Two alerts watch the seven claims.
+Two alerts watch the eight claims.
 `LonghornBackupMissing` fires when a claim has had no completed backup for 30h.
 It finds each claim's volume through kube-state-metrics' current binding (`kube_persistentvolumeclaim_info`), not Longhorn's labels, which a released volume keeps: after a claim is recreated, its old volume's backups do not count for the new one.
 It holds a binding for 6h after its series stops, so an overdue claim keeps firing through a gap; `LonghornBackupUnwatched` fires for the claim 2h after the series stops (claim deleted or renamed, kube-state-metrics not scraped), before that hold ends.
-If Longhorn's own metrics stop, every claim looks unbacked and `LonghornBackupMissing` fires for all seven.
+If Longhorn's own metrics stop, every claim looks unbacked and `LonghornBackupMissing` fires for all eight.
 Both rules list the same claims, and `scripts/ci-tests/longhorn-backup-alert-test.sh` fails if they differ: a claim added to or renamed in one goes in the other.
 
 ## Turning backups off
