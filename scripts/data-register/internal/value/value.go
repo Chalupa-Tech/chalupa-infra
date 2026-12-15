@@ -102,13 +102,14 @@ const (
 	Indeterminate  Reason = "indeterminate"    // the owner itself says it does not know (a condition with status Unknown, or none)
 	Stale          Reason = "stale"            // describes an older generation of the object than the current one
 	Unlimited      Reason = "unlimited"        // a limit the owner records as none: known, and compared as such
+	NotListed      Reason = "not-listed"       // a list read whole does not hold it
 )
 
 var reasons = map[Reason]bool{ReadFailed: true, NoSample: true, Missing: true, Partial: true, NotAnalyzed: true,
 	RowSecurity: true, PlannerStats: true, Follower: true, NotExposed: true, LocalPath: true, Unrecognised: true,
 	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, FilledVolume: true,
 	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true, Conflict: true,
-	Indeterminate: true, Stale: true, Unlimited: true}
+	Indeterminate: true, Stale: true, Unlimited: true, NotListed: true}
 
 // ValidReason reports a reason above or none.
 func ValidReason(r Reason) bool { return r == "" || reasons[r] }

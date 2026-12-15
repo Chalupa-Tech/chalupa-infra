@@ -69,24 +69,96 @@ func CheckClaims(c *contract.Contract, d *snapshot.Dataset) []Checked {
 				found = append(found, v)
 			}
 		}
+		if len(found) == 0 && absentFromWholeList(cl, d) {
+			// the consumer list was read whole and the claimed consumer is
+			// not in it: that contradicts the claim, it is not unread
+			x.Measured = value.NA(slot.Kind, value.NotListed)
+			x.Verdict = Differs
+			out = append(out, x)
+			continue
+		}
 		if len(found) != 1 {
 			out = append(out, x) // none, or several: nothing single to compare
 			continue
 		}
 		v := found[0]
 		x.Measured = v
-		if !v.Known() || v.State == value.Estimate {
+		if v.State == value.NotApplicable && v.Why == value.Unlimited && (v.Kind == value.Seconds || v.Kind == value.Bytes) {
+			// a limit the owner records as none is a known value
+			if s, ok := cl.Equals.(string); ok && strings.EqualFold(strings.TrimSpace(s), "unlimited") {
+				x.Verdict = Matches
+			} else {
+				x.Verdict = Differs
+			}
 			out = append(out, x)
+			continue
+		}
+		if !v.Known() || v.State == value.Estimate || v.State == value.Provisional {
+			out = append(out, x) // a follower's copy is not the owner's answer
 			continue
 		}
 		if equal(v, cl.Equals) {
 			x.Verdict = Matches
+		} else if consumerClaim(cl) && !wholeListIfStated(d) {
+			// a consumer row read beside a list that was not read whole (a
+			// lagging copy, copies that disagree) is not enough to contradict
+			x.Verdict = NotChecked
 		} else {
 			x.Verdict = Differs
 		}
 		out = append(out, x)
 	}
 	return out
+}
+
+// consumerClaim is a claim about one consumer of a stream.
+func consumerClaim(cl contract.Claim) bool {
+	return cl.Subject != "" && (cl.Key() == "consumer" || strings.HasPrefix(cl.Key(), "consumer."))
+}
+
+// listState is how the stream's consumer list was read: stated is whether
+// the dataset has a stream.consumers fact at all, whole whether it gave a
+// known count (the list is every consumer of every copy of the stream).
+func listState(d *snapshot.Dataset) (stated, whole bool) {
+	for _, f := range d.Facts {
+		if f.Key == "stream.consumers" {
+			n, ok := f.Args["count"]
+			return true, ok && n.State == value.Measured && n.Known()
+		}
+	}
+	return false, false
+}
+
+// wholeListIfStated is false only when the collection says the consumer
+// list was not read whole; a dataset that says nothing is as it was.
+func wholeListIfStated(d *snapshot.Dataset) bool {
+	stated, whole := listState(d)
+	return !stated || whole
+}
+
+// absentFromWholeList reports a claim about one consumer of a stream whose
+// consumer list was read whole and holds no such consumer. The list is
+// searched by the consumer's own fact, not by the property claimed: a
+// consumer.paused fact is written only for a paused consumer, so its
+// absence says nothing about whether the consumer exists.
+func absentFromWholeList(cl contract.Claim, d *snapshot.Dataset) bool {
+	if !consumerClaim(cl) {
+		return false
+	}
+	if _, whole := listState(d); !whole {
+		return false
+	}
+	for _, f := range d.Facts {
+		if f.Key == "consumer" {
+			// listed, or a consumer whose name the collection did not keep
+			// (a name no contract declared when it was collected, or one the
+			// register's name filter refuses): it may be the claimed one
+			if sv, ok := f.Subject(); !ok || sv.State != value.Measured || sv.Text == cl.Subject {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // equal compares a known value with a claim's equals of the right kind
@@ -98,8 +170,8 @@ func equal(v value.Value, eq any) bool {
 		return !unlimited && v.F() == sec
 	case value.Bytes:
 		if s, ok := eq.(string); ok {
-			b, _ := contract.ParseBytes(s)
-			return v.F() == b
+			b, ok := contract.ParseBytes(s)
+			return ok && v.F() == b // "unlimited" is not a finite size
 		}
 		return v.F() == num(eq)
 	case value.Count, value.PerDay, value.BytesDay, value.Days, value.Fraction:

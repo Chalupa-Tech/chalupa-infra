@@ -87,6 +87,8 @@ type Stream struct {
 	ReplicasCurrent value.Value `json:"replicasCurrent"`
 	ReplicasTotal   value.Value `json:"replicasTotal"`
 	Consumers       []Consumer  `json:"consumers"`
+	// ConsumersListed is how many consumers the leader's whole list held, known only when that list was read whole: the stream's own consumer_count equals the distinct consumers listed.
+	ConsumersListed value.Value `json:"consumersListed"`
 }
 
 type Consumer struct {

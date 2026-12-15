@@ -160,7 +160,7 @@ func EqualsFits(s value.Slot, eq any) string {
 			return ""
 		case string:
 			if s.Kind == value.Bytes {
-				if _, ok := ParseBytes(x); ok {
+				if _, ok := ParseBytes(x); ok || strings.EqualFold(strings.TrimSpace(x), "unlimited") {
 					return ""
 				}
 			}

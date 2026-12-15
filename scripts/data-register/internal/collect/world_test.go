@@ -462,7 +462,7 @@ func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxB
 	}
 	return obj{"name": name,
 		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "discard": "old", "num_replicas": 3},
-		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": first},
+		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": first, "consumer_count": len(consumers)},
 		"cluster":         obj{"leader": leader, "replicas": reps},
 		"consumer_detail": consumers}
 }

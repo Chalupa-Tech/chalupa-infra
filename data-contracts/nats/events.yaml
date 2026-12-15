@@ -81,6 +81,7 @@ customProperties:
       - { measure: stream.subjects.subjects, equals: ["events.>"] }
       - { measure: stream.config.retention, equals: limits }
       - { measure: stream.config.maxAge, equals: 168h }
+      - { measure: stream.config.maxBytes, equals: 512Mi }
       - { measure: stream.config.discard, equals: old }
       - { measure: stream.config.replicas, equals: 3 }
       - { measure: consumer.kind, subject: market-store-events, equals: durable }

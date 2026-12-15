@@ -94,7 +94,7 @@ func (d *Doc) EnumMap(path, set string) (vs []value.Value, ok bool) {
 }
 
 // Cap is a limit the owner writes as an integer in its own unit, where 0
-// and -1 mean none (NATS max_age, max_bytes): none is not applicable,
+// and -1 mean none (NATS max_age, max_bytes): none is the known value "unlimited",
 // another negative number is malformed. scale converts to the kind's unit.
 func (d *Doc) Cap(path string, k value.Kind, scale float64) value.Value {
 	n, ok := d.integer(path)
@@ -102,7 +102,7 @@ func (d *Doc) Cap(path string, k value.Kind, scale float64) value.Value {
 	case !ok:
 		return value.Unread(k, value.Missing)
 	case n == 0 || n == -1:
-		return d.state(value.NA(k, value.Empty))
+		return d.state(value.NA(k, value.Unlimited))
 	case n < 0:
 		d.Fail(path, "a negative limit")
 		return value.Unread(k, value.Missing)

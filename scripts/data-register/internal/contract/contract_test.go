@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
 const good = `apiVersion: v3.2.0
@@ -158,5 +160,27 @@ func TestTableNamesSkipsIndexesAndOtherObjects(t *testing.T) {
 	got := strings.Join(c.TableNames(), ",")
 	if got != "public.candles,public.candles_1d" {
 		t.Fatalf("TableNames = %s", got)
+	}
+}
+
+// A byte cap claim is a size or "unlimited"; "unlimited" is a value of no
+// other number slot.
+func TestByteCapClaimGrammar(t *testing.T) {
+	bytes := value.Slot{Name: "maxBytes", Kind: value.Bytes}
+	for _, ok := range []any{"256Mi", "unlimited", " Unlimited ", 268435456, "268435456"} {
+		if why := EqualsFits(bytes, ok); why != "" {
+			t.Errorf("%v does not fit a byte cap: %s", ok, why)
+		}
+	}
+	for _, bad := range []any{"lots", "256 megs", true, "none"} {
+		if EqualsFits(bytes, bad) == "" {
+			t.Errorf("%v fits a byte cap", bad)
+		}
+	}
+	if EqualsFits(value.Slot{Name: "replicas", Kind: value.Count}, "unlimited") == "" {
+		t.Error("unlimited fits a count")
+	}
+	if EqualsFits(value.Slot{Name: "maxAge", Kind: value.Seconds}, "unlimited") != "" {
+		t.Error("unlimited does not fit an age")
 	}
 }

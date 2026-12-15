@@ -138,14 +138,20 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	replicas := value.Agree(value.Count, each(func(d *source.Doc) value.Value { return d.Num("config.num_replicas", value.Count) })...)
 	s := copies[0].D
 	single := len(copies) == 1 && !named && value.Not(value.AtLeast(replicas, 2)).True()
+	// authoritative: s is the copy whose counts are the stream's own (the
+	// leader's, or the only copy of an unreplicated stream); any other copy
+	// can lag, and its consumer list is not the stream's
+	authoritative := false
 	switch {
 	case conflict:
 		// configuration only: the counts are not read
 	case l == value.Found:
 		s = lead.D
+		authoritative = true
 	case single:
 		// one copy of a stream with one replica, naming no other leader: it
 		// is the stream
+		authoritative = true
 	default:
 		s = copies[0].D.Provisional()
 	}
@@ -179,6 +185,11 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	}
 	if conflict {
 		st.Leader, st.FirstTime = value.UnreadName(value.NServer, value.Conflict), value.Unread(value.Time, value.Conflict)
+	}
+	// a limit is the stream's only when every server that holds a copy was
+	// read: a lone copy can be a stale one (a reassignment between reads)
+	if !value.Agree(value.Count, replicas, value.CountOf(len(copies), true, -1)).Known() {
+		st.MaxAge, st.MaxBytes = value.Unread(value.Seconds, value.Partial), value.Unread(value.Bytes, value.Partial)
 	}
 	// No leader's report, or copies that disagree: the replica list is not
 	// known, which is not the same as a stream with one replica.
@@ -265,6 +276,14 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		kidx[i] = source.IndexBy(cp.D.OptItems("consumer_detail"), cp.D.OK(), source.ByField("name"))
 	}
 	mine := source.IndexBy(s.OptItems("consumer_detail"), s.OK(), source.ByField("name"))
+	// the copies are the stream's roster: the leader's own list of followers
+	// matched the servers read (ReplicasTotal), or the stream has one
+	// replica and one copy
+	roster := st.ReplicasTotal
+	if roster.State == value.NotApplicable {
+		roster = replicas
+	}
+	st.ConsumersListed = consumersListed(authoritative, conflict, mine, s.OptNum("state.consumer_count", value.Count, value.Unread(value.Count, value.Missing)), roster, copies, kidx)
 	for _, cname := range mine.Keys() {
 		k, kl := mine.Get(cname)
 		var kc []source.Copy
@@ -327,13 +346,67 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	return st
 }
 
+// consumersListed is how many consumers the stream has, known only when the
+// leader's list is the stream's whole list. A /jsz reports the consumers its
+// own server holds, and a consumer can live on some of a stream's servers
+// only, so the leader's list is the stream's only when every copy of the
+// stream was read, each copy's own count of consumers equals the distinct
+// consumers it lists, and each copy lists the leader's consumers and no
+// other. NATS leaves consumer_detail out of a stream with none and may cut a
+// long list, so an absent or short list says nothing about whether a
+// consumer exists.
+func consumersListed(authoritative, conflict bool, lead *source.Index, have, roster value.Value, copies []source.Copy, kidx []*source.Index) value.Value {
+	switch {
+	case conflict:
+		return value.Unread(value.Count, value.Conflict)
+	case !authoritative:
+		return value.Unread(value.Count, value.Follower)
+	}
+	n := listCount(lead, have)
+	if !n.Known() {
+		return n
+	}
+	// every server that holds a copy was read: the stream's validated roster
+	// is the copies
+	if !value.Agree(value.Count, roster, value.CountOf(len(copies), true, -1)).Known() {
+		return value.Unread(value.Count, value.Partial)
+	}
+	for i, cp := range copies {
+		own := listCount(kidx[i], cp.D.OptNum("state.consumer_count", value.Count, value.Unread(value.Count, value.Missing)))
+		if !own.Known() || own.F() != n.F() {
+			return value.Unread(value.Count, value.Partial)
+		}
+		for _, k := range kidx[i].Keys() {
+			if _, l := lead.Get(k); l != value.Found {
+				return value.Unread(value.Count, value.Partial)
+			}
+		}
+	}
+	return n
+}
+
+// listCount is the consumers one copy lists, known only when the copy's
+// list was read whole with each name once and holds as many consumers as
+// the copy's own consumer_count says.
+func listCount(idx *source.Index, have value.Value) value.Value {
+	if !have.Known() {
+		return value.Unread(value.Count, value.Missing)
+	}
+	for _, k := range idx.Keys() {
+		if _, l := idx.Get(k); l != value.Found {
+			return value.Unread(value.Count, value.Conflict)
+		}
+	}
+	return value.CountOf(len(idx.Keys()), idx.Whole(), int64(have.F()))
+}
+
 func conflictStream(name value.Value) snapshot.Stream {
 	n := func(k value.Kind) value.Value { return value.Unread(k, value.Conflict) }
 	w := func(set string) value.Value { return value.UnreadWord(set, value.Conflict) }
 	return snapshot.Stream{Name: name, Retention: w("stream.retention"), Discard: w("stream.discard"),
 		Replicas: n(value.Count), Messages: n(value.Count), Bytes: n(value.Bytes), FirstTime: n(value.Time),
 		Leader: value.UnreadName(value.NServer, value.Conflict), Subjects: n(value.List),
-		MaxAge: n(value.Seconds), MaxBytes: n(value.Bytes), ReplicasCurrent: n(value.Count), ReplicasTotal: n(value.Count)}
+		MaxAge: n(value.Seconds), MaxBytes: n(value.Bytes), ReplicasCurrent: n(value.Count), ReplicasTotal: n(value.Count), ConsumersListed: n(value.Count)}
 }
 
 // ---- database

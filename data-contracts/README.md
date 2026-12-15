@@ -52,7 +52,7 @@ Account data is personal financial data: no account number, balance, position or
 | `alerts` | alert rules that watch it, with the rule file |
 | `sensitivity` | `public market data`, `personal financial`, `operational`, `secret` |
 | `measure` | what the collector reads: `kind` and `target` (below) |
-| `claims` | optional: what the contract says the cluster holds, as a list of `{ measure, subject, equals }`; `measure` is a fact key and slot the collector writes (`internal/value/facts.go`), `subject` names the consumer or other item when the fact has one; each is checked against the collection and listed in REPORT.md under "Claims the cluster contradicts" |
+| `claims` | optional: what the contract says the cluster holds, as a list of `{ measure, subject, equals }`; `measure` is a fact key and slot the collector writes (`internal/value/facts.go`), `subject` names the consumer or other item when the fact has one; each is checked against the collection and listed in REPORT.md under "Claims the cluster contradicts"; a stream limit is claimed as a size or duration, or `unlimited` for no limit (`stream.config.maxAge`, `stream.config.maxBytes`); a claim about one consumer contradicts only when the stream's consumer list was read whole (every copy of the stream was read, each copy's own `consumer_count` equals the consumers it lists, and every copy lists the same consumers) and the consumer is not in it; a consumer row beside a list not read whole is unchecked |
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 
@@ -106,6 +106,11 @@ Promote it then: write the collected contract and delete the wanted file.
 - **Facts**: what a dataset says beyond its numbers is a typed fact from a fixed phrase table, not free text. A word from the cluster is kept only when it is in its fixed set. A stream, consumer, subject or relation name is kept only when a contract or `schema-catalog.json` declares it, and a job procedure only when it is one of TimescaleDB's or the migrations'. Volume, owner, node, storage-class, server and workload names are the names of objects the API server lists: they are checked for shape and kept, and volumes outside the covered namespaces are not read. Anything else is withheld, so no free text from the cluster reaches a committed file.
 - **Recipes** (`internal/collect/recipes.go`): one per measure kind, built only from sources, values and facts.
 - **Claims** (`internal/report`): contract text reaches REPORT.md only through one function that marks it as claimed; the report keeps what contracts say apart from what was measured.
+
+Known limits of the stream reads (data-estate phase 1zr, review rounds 1 to 3; the register reads the servers one after another, not at one instant):
+- A consumer or a limit changed on one server between its read and the others' reads can look absent or differ for one collection; the next `collect` corrects it. Confirming against JetStream state bound to a stream incarnation is not built.
+- A stream whose copies are not its configured replicas (a placement move that holds both old and new peers) gives a partial `/jsz` read problem, so `collect` writes nothing until the move ends and it is run again.
+- A consumer's properties (filters, kind, paused) can come from a copy that is not the consumer's leader after a leadership conflict; only a consumer's absence is judged from a list read whole.
 
 `internal/collect` has the tests that hold this up: a fake cluster (`world_test.go`), a fault on every field of every read (`fault_test.go`), planted secrets in every string the cluster returns (`sentinel_test.go`), and a provenance test that rewrites every word of every contract (`internal/report/provenance_test.go`).
 
