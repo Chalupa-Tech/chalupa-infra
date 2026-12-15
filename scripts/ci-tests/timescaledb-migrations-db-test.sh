@@ -84,7 +84,12 @@ for role in (clusters[0]["spec"].get("managed") or {}).get("roles") or []:
     bad = {"pg_read_all_data", "pg_write_all_data"} & set(role.get("inRoles") or [])
     if bad:
         sys.exit(f"managed role {role['name']} has inRoles {sorted(bad)}")
-handled = {"database", "owner", "postInitTemplateSQL", "postInitApplicationSQL", "postInitApplicationSQLRefs"}
+# An owner of postgres must take the superuser's Secret: CloudNativePG sets the owner's password from
+# the initdb Secret after the superuser's on every start, so two Secrets for one role leave postgres
+# on the wrong one after a restart.
+if initdb.get("owner") == "postgres" and (initdb.get("secret") or {}).get("name") != "timescaledb-superuser":
+    sys.exit("initdb owner is postgres but initdb.secret is not timescaledb-superuser")
+handled = {"database", "owner", "secret", "postInitTemplateSQL", "postInitApplicationSQL", "postInitApplicationSQLRefs"}
 if set(initdb) - handled:
     sys.exit(f"initdb keys this script does not apply: {sorted(set(initdb) - handled)}")
 refs = initdb.get("postInitApplicationSQLRefs") or {}

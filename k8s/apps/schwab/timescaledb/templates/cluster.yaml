@@ -33,6 +33,13 @@ spec:
     initdb:
       database: {{ .Values.database.name }}
       owner: postgres
+      # The owner is postgres, so the owner's credentials are the superuser's.
+      # Without this CloudNativePG keeps a second Secret (timescaledb-app) for the
+      # same role and sets postgres from it after the superuser Secret on every
+      # instance-manager start, so the migrate Job's login fails after a restart
+      # (platform phase 132).
+      secret:
+        name: timescaledb-superuser
       postInitTemplateSQL:
         - CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '2.32.3'
       postInitApplicationSQLRefs:
