@@ -2,6 +2,7 @@ package collect
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,9 +10,15 @@ import (
 )
 
 // editStream edits one stream's entry in every server's /jsz.
-func editStream(name string, f func(sd map[string]any)) *world {
+func editStream(name string, f func(sd map[string]any)) *world { return editStreamOn(nil, name, f) }
+
+// editStreamOn edits it in the /jsz of the named servers (every server when none is named).
+func editStreamOn(servers []string, name string, f func(sd map[string]any)) *world {
 	return &world{edit: func(route string, b []byte) ([]byte, error) {
 		if !strings.HasPrefix(route, "jsz ") {
+			return b, nil
+		}
+		if len(servers) > 0 && !slices.Contains(servers, strings.TrimPrefix(route, "jsz ")) {
 			return b, nil
 		}
 		v, _ := decodeAny(b)
@@ -117,5 +124,35 @@ func TestStreamMaxBytesFact(t *testing.T) {
 	fs := factsOf(run(t, w).Datasets["nats.events"], "stream.config")
 	if v := fs[0].Args["maxAge"]; v.State != value.NotApplicable || v.Why != value.Unlimited || v.Known() || value.Format(v) != "unlimited" {
 		t.Errorf("no age limit: %+v (%s)", v, value.Format(v))
+	}
+}
+
+// /jsz lists the consumers a server holds, and a consumer can live on some
+// of a stream's servers only: the leader's list is the stream's whole list
+// only when every copy of the stream agrees with it (R13).
+func TestConsumerListNeedsEveryCopy(t *testing.T) {
+	extra := func(name string) func(sd map[string]any) {
+		return func(sd map[string]any) {
+			sd["consumer_detail"] = append(sd["consumer_detail"].([]any), jszConsumer(name, "nats-1", []string{"events.>"}, 0))
+			sd["state"].(map[string]any)["consumer_count"] = json.Number("2")
+		}
+	}
+	for name, w := range map[string]*world{
+		// a durable only a follower holds (EVENTS' leader is nats-0)
+		"a consumer only a follower lists": editStreamOn([]string{"nats-1"}, "EVENTS", extra("only-on-nats-1")),
+		// the same number of consumers, another one
+		"a follower lists another consumer": editStreamOn([]string{"nats-2"}, "EVENTS", func(sd map[string]any) {
+			sd["consumer_detail"] = arr{jszConsumer("someone-else", "nats-1", []string{"events.>"}, 0)}
+		}),
+		// a follower whose own count and list disagree
+		"a follower's list is short": editStreamOn([]string{"nats-2"}, "EVENTS", func(sd map[string]any) { delete(sd, "consumer_detail") }),
+	} {
+		if v := consumerCountFact(t, w, "nats.events"); v.Known() {
+			t.Errorf("%s: read as a whole list of %v", name, v)
+		}
+	}
+	// every copy agrees: the list is the stream's
+	if v := consumerCountFact(t, &world{}, "nats.events"); !v.Known() {
+		t.Errorf("copies that agree: %v", v)
 	}
 }

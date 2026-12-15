@@ -93,12 +93,16 @@ func CheckClaims(c *contract.Contract, d *snapshot.Dataset) []Checked {
 			out = append(out, x)
 			continue
 		}
-		if !v.Known() || v.State == value.Estimate {
-			out = append(out, x)
+		if !v.Known() || v.State == value.Estimate || v.State == value.Provisional {
+			out = append(out, x) // a follower's copy is not the owner's answer
 			continue
 		}
 		if equal(v, cl.Equals) {
 			x.Verdict = Matches
+		} else if consumerClaim(cl) && !wholeListIfStated(d) {
+			// a consumer row read beside a list that was not read whole (a
+			// lagging copy, copies that disagree) is not enough to contradict
+			x.Verdict = NotChecked
 		} else {
 			x.Verdict = Differs
 		}
@@ -107,20 +111,51 @@ func CheckClaims(c *contract.Contract, d *snapshot.Dataset) []Checked {
 	return out
 }
 
-// absentFromWholeList reports a claim about one consumer of a stream whose
-// consumer list was read whole (the stream.consumers fact has a known
-// count) and holds no such consumer.
-func absentFromWholeList(cl contract.Claim, d *snapshot.Dataset) bool {
-	if cl.Subject == "" || (cl.Key() != "consumer" && !strings.HasPrefix(cl.Key(), "consumer.")) {
-		return false
-	}
+// consumerClaim is a claim about one consumer of a stream.
+func consumerClaim(cl contract.Claim) bool {
+	return cl.Subject != "" && (cl.Key() == "consumer" || strings.HasPrefix(cl.Key(), "consumer."))
+}
+
+// listState is how the stream's consumer list was read: stated is whether
+// the dataset has a stream.consumers fact at all, whole whether it gave a
+// known count (the list is every consumer of every copy of the stream).
+func listState(d *snapshot.Dataset) (stated, whole bool) {
 	for _, f := range d.Facts {
 		if f.Key == "stream.consumers" {
 			n, ok := f.Args["count"]
-			return ok && n.State == value.Measured && n.Known()
+			return true, ok && n.State == value.Measured && n.Known()
 		}
 	}
-	return false
+	return false, false
+}
+
+// wholeListIfStated is false only when the collection says the consumer
+// list was not read whole; a dataset that says nothing is as it was.
+func wholeListIfStated(d *snapshot.Dataset) bool {
+	stated, whole := listState(d)
+	return !stated || whole
+}
+
+// absentFromWholeList reports a claim about one consumer of a stream whose
+// consumer list was read whole and holds no such consumer. The list is
+// searched by the consumer's own fact, not by the property claimed: a
+// consumer.paused fact is written only for a paused consumer, so its
+// absence says nothing about whether the consumer exists.
+func absentFromWholeList(cl contract.Claim, d *snapshot.Dataset) bool {
+	if !consumerClaim(cl) {
+		return false
+	}
+	if _, whole := listState(d); !whole {
+		return false
+	}
+	for _, f := range d.Facts {
+		if f.Key == "consumer" {
+			if sv, ok := f.Subject(); ok && sv.State == value.Measured && sv.Text == cl.Subject {
+				return false // listed
+			}
+		}
+	}
+	return true
 }
 
 // equal compares a known value with a claim's equals of the right kind

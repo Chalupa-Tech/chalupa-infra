@@ -322,6 +322,51 @@ func TestClaimsOfStreamLimits(t *testing.T) {
 	}
 }
 
+// A consumer row read beside a list that was not read whole cannot
+// contradict (R8), a pause fact that is not written says nothing about the
+// consumer (R14), and a follower's copy is not the owner's answer.
+func TestConsumerClaimsNeedAWholeList(t *testing.T) {
+	filters := []any{map[string]any{"measure": "consumer.kind", "subject": "store", "equals": "ephemeral"},
+		map[string]any{"measure": "consumer.paused.consumer", "subject": "store", "equals": "store"},
+		map[string]any{"measure": "consumer.paused.consumer", "subject": "gone", "equals": "gone"}}
+	age, limit := value.Of(value.Seconds, 60), value.Of(value.Bytes, 1)
+	says := func(l string) string { return "consumer.kind of store is ephemeral" }
+	cases := []struct {
+		name   string
+		listed value.Value
+		want   Verdict // the kind claim, which the one durable row contradicts
+	}{
+		{"whole", value.Of(value.Count, 1), Differs},
+		{"not whole", value.Unread(value.Count, value.Partial), NotChecked},
+		{"no fact", value.Value{}, Differs},
+	}
+	for _, tc := range cases {
+		got := claimVerdicts(t, filters, streamFacts(age, limit, tc.listed, "store"))
+		if v := got[says("")].Verdict; v != tc.want {
+			t.Errorf("%s: the row's kind is %s, want %s", tc.name, v, tc.want)
+		}
+		// the pause fact is written for a paused consumer only: a listed
+		// consumer without one is not absent
+		if v := got["consumer.paused.consumer of store is store"].Verdict; v == Differs {
+			t.Errorf("%s: a listed consumer with no pause fact is absent", tc.name)
+		}
+	}
+	// a consumer that is not listed is absent from a whole list, whatever it is claimed to be
+	got := claimVerdicts(t, filters, streamFacts(age, limit, value.Of(value.Count, 1), "store"))
+	if got["consumer.paused.consumer of gone is gone"].Verdict != Differs {
+		t.Errorf("a missing consumer's pause claim: %s", got["consumer.paused.consumer of gone is gone"].Verdict)
+	}
+	// provisional: a follower's number, matching or not, checks nothing
+	prov := value.As(value.Of(value.Bytes, 256<<20), value.Provisional, value.Follower)
+	got = claimVerdicts(t, []any{map[string]any{"measure": "stream.config.maxBytes", "equals": "256Mi"},
+		map[string]any{"measure": "stream.config.maxAge", "equals": "1h"}}, streamFacts(value.As(value.Of(value.Seconds, 60), value.Provisional, value.Follower), prov, value.Value{}))
+	for k, x := range got {
+		if x.Verdict != NotChecked {
+			t.Errorf("%s: a provisional value is %s", k, x.Verdict)
+		}
+	}
+}
+
 func claimsContract(claims []any) *contract.Contract {
 	c := ctr("n", "nats", "stream", []any{"x"}, "s", "A")
 	c.Custom = append(c.Custom, contract.Prop{Property: "claims", Value: claims})
