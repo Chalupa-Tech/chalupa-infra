@@ -52,7 +52,7 @@ Account data is personal financial data: no account number, balance, position or
 | `alerts` | alert rules that watch it, with the rule file |
 | `sensitivity` | `public market data`, `personal financial`, `operational`, `secret` |
 | `measure` | what the collector reads: `kind` and `target` (below) |
-| `claims` | optional: what the contract says the cluster holds, as a list of `{ measure, subject, equals }`; `measure` is a fact key and slot the collector writes (`internal/value/facts.go`), `subject` names the consumer or other item when the fact has one; each is checked against the collection and listed in REPORT.md under "Claims the cluster contradicts" |
+| `claims` | optional: what the contract says the cluster holds, as a list of `{ measure, subject, equals }`; `measure` is a fact key and slot the collector writes (`internal/value/facts.go`), `subject` names the consumer or other item when the fact has one; each is checked against the collection and listed in REPORT.md under "Claims the cluster contradicts"; a stream limit is claimed as a size or duration, or `unlimited` for no limit (`stream.config.maxAge`, `stream.config.maxBytes`); a claim about one consumer is a contradiction when the stream's consumer list was read whole (its own `consumer_count` equals the consumers listed) and the consumer is not in it, and is unchecked otherwise |
 
 `slaProperties` holds the retention the contract claims as `{ property: retention, value: <n>, unit: <d|y> }`, or `value: unlimited`.
 

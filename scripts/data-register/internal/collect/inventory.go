@@ -138,14 +138,20 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	replicas := value.Agree(value.Count, each(func(d *source.Doc) value.Value { return d.Num("config.num_replicas", value.Count) })...)
 	s := copies[0].D
 	single := len(copies) == 1 && !named && value.Not(value.AtLeast(replicas, 2)).True()
+	// authoritative: s is the copy whose counts are the stream's own (the
+	// leader's, or the only copy of an unreplicated stream); any other copy
+	// can lag, and its consumer list is not the stream's
+	authoritative := false
 	switch {
 	case conflict:
 		// configuration only: the counts are not read
 	case l == value.Found:
 		s = lead.D
+		authoritative = true
 	case single:
 		// one copy of a stream with one replica, naming no other leader: it
 		// is the stream
+		authoritative = true
 	default:
 		s = copies[0].D.Provisional()
 	}
@@ -265,6 +271,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		kidx[i] = source.IndexBy(cp.D.OptItems("consumer_detail"), cp.D.OK(), source.ByField("name"))
 	}
 	mine := source.IndexBy(s.OptItems("consumer_detail"), s.OK(), source.ByField("name"))
+	st.ConsumersListed = consumersListed(authoritative, conflict, mine, s.OptNum("state.consumer_count", value.Count, value.Unread(value.Count, value.Missing)))
 	for _, cname := range mine.Keys() {
 		k, kl := mine.Get(cname)
 		var kc []source.Copy
@@ -327,13 +334,36 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	return st
 }
 
+// consumersListed is how many consumers the stream's own copy listed, known
+// only when that list is the stream's whole list: the copy is the leader's,
+// the list was read whole with each name once, and it holds as many
+// consumers as the stream's own consumer_count says. NATS leaves
+// consumer_detail out of a stream with none and may cut a long list, so an
+// absent or short list says nothing about whether a consumer exists.
+func consumersListed(authoritative, conflict bool, idx *source.Index, have value.Value) value.Value {
+	switch {
+	case conflict:
+		return value.Unread(value.Count, value.Conflict)
+	case !authoritative:
+		return value.Unread(value.Count, value.Follower)
+	case !have.Known():
+		return value.Unread(value.Count, value.Missing)
+	}
+	for _, k := range idx.Keys() {
+		if _, l := idx.Get(k); l != value.Found {
+			return value.Unread(value.Count, value.Conflict)
+		}
+	}
+	return value.CountOf(len(idx.Keys()), idx.Whole(), int64(have.F()))
+}
+
 func conflictStream(name value.Value) snapshot.Stream {
 	n := func(k value.Kind) value.Value { return value.Unread(k, value.Conflict) }
 	w := func(set string) value.Value { return value.UnreadWord(set, value.Conflict) }
 	return snapshot.Stream{Name: name, Retention: w("stream.retention"), Discard: w("stream.discard"),
 		Replicas: n(value.Count), Messages: n(value.Count), Bytes: n(value.Bytes), FirstTime: n(value.Time),
 		Leader: value.UnreadName(value.NServer, value.Conflict), Subjects: n(value.List),
-		MaxAge: n(value.Seconds), MaxBytes: n(value.Bytes), ReplicasCurrent: n(value.Count), ReplicasTotal: n(value.Count)}
+		MaxAge: n(value.Seconds), MaxBytes: n(value.Bytes), ReplicasCurrent: n(value.Count), ReplicasTotal: n(value.Count), ConsumersListed: n(value.Count)}
 }
 
 // ---- database

@@ -185,7 +185,7 @@ func TestClaimsChecked(t *testing.T) {
 	}
 	d := snapshot.NewDataset("x")
 	d.Facts = []value.Fact{cons("store", subj("q.>")), cons("other", subj("y.>")),
-		value.F("stream.config", "retention", value.W("stream.retention", "limits"), "maxAge", value.Unread(value.Seconds, value.Missing),
+		value.F("stream.config", "retention", value.W("stream.retention", "limits"), "maxAge", value.Unread(value.Seconds, value.Missing), "maxBytes", value.Unread(value.Bytes, value.Missing),
 			"discard", value.W("stream.discard", "old"), "replicas", value.Of(value.Count, 3))}
 	got := map[string]Verdict{}
 	for _, x := range CheckClaims(c, d) {
@@ -204,6 +204,128 @@ func TestClaimsChecked(t *testing.T) {
 	if s := section(t, out, "Claims the cluster contradicts"); !strings.Contains(s, "consumer.filters of other is z.>, cluster y.>") || !strings.Contains(s, "maxAge is 48h, cluster not read") {
 		t.Errorf("claims section:\n%s", s)
 	}
+}
+
+// streamClaims builds a stream dataset with the given limits and consumer
+// facts, and the claims a contract could make about them.
+func streamFacts(maxAge, maxBytes value.Value, listed value.Value, consumers ...string) *snapshot.Dataset {
+	d := snapshot.NewDataset("x")
+	d.Facts = append(d.Facts, value.F("stream.config", "retention", value.W("stream.retention", "limits"), "maxAge", maxAge, "maxBytes", maxBytes,
+		"discard", value.W("stream.discard", "old"), "replicas", value.Of(value.Count, 3)))
+	if listed.Kind != "" {
+		d.Facts = append(d.Facts, value.F("stream.consumers", "count", listed))
+	}
+	for _, n := range consumers {
+		d.Facts = append(d.Facts, value.F("consumer", "consumer", value.Value{State: value.Measured, Kind: value.Name, Set: "consumer", Text: n},
+			"kind", value.W("consumer.kind", "durable"), "filters", value.ListOf(), "pending", value.Of(value.Count, 0),
+			"ackPending", value.Of(value.Count, 0), "lastActive", value.NA(value.Time, "")))
+	}
+	return d
+}
+
+func claimVerdicts(t *testing.T, claims []any, d *snapshot.Dataset) map[string]Checked {
+	t.Helper()
+	c := ctr("n", "nats", "stream", []any{"x"}, "s", "A")
+	c.Custom = append(c.Custom, contract.Prop{Property: "claims", Value: claims})
+	got := map[string]Checked{}
+	for _, x := range CheckClaims(c, d) {
+		got[x.Says()] = x
+	}
+	return got
+}
+
+func TestClaimedDurableMissingFromWholeList(t *testing.T) {
+	claims := []any{
+		map[string]any{"measure": "consumer.kind", "subject": "store", "equals": "durable"},
+		map[string]any{"measure": "consumer.kind", "subject": "gone", "equals": "durable"},
+	}
+	limit := value.Of(value.Bytes, 1)
+	age := value.Of(value.Seconds, 60)
+	whole := value.Of(value.Count, 1)
+	cases := []struct {
+		name   string
+		listed value.Value // zero Kind: no stream.consumers fact
+		want   map[string]Verdict
+	}{
+		// the list was read whole: the one present durable matches, the missing one contradicts
+		{"read whole", whole, map[string]Verdict{"consumer.kind of store is durable": Matches, "consumer.kind of gone is durable": Differs}},
+		// not read whole: an absent durable is unread, never a contradiction
+		{"not read whole", value.Unread(value.Count, value.Partial), map[string]Verdict{"consumer.kind of store is durable": Matches, "consumer.kind of gone is durable": NotChecked}},
+		{"follower copy", value.Unread(value.Count, value.Follower), map[string]Verdict{"consumer.kind of store is durable": Matches, "consumer.kind of gone is durable": NotChecked}},
+		// a dataset with no stream.consumers fact (an older collection) stays unread
+		{"no fact", value.Value{}, map[string]Verdict{"consumer.kind of store is durable": Matches, "consumer.kind of gone is durable": NotChecked}},
+	}
+	for _, tc := range cases {
+		got := claimVerdicts(t, claims, streamFacts(age, limit, tc.listed, "store"))
+		for k, v := range tc.want {
+			if got[k].Verdict != v {
+				t.Errorf("%s: %s is %s, want %s", tc.name, k, got[k].Verdict, v)
+			}
+		}
+	}
+	// the contradiction names what was found
+	got := claimVerdicts(t, claims, streamFacts(age, limit, whole, "store"))
+	if m := value.Format(got["consumer.kind of gone is durable"].Measured); m != "not among those listed" {
+		t.Errorf("measured = %q", m)
+	}
+	// an empty whole list contradicts every claimed durable
+	got = claimVerdicts(t, claims, streamFacts(age, limit, value.Of(value.Count, 0)))
+	if got["consumer.kind of store is durable"].Verdict != Differs {
+		t.Errorf("empty whole list: %s", got["consumer.kind of store is durable"].Verdict)
+	}
+}
+
+func TestClaimsOfStreamLimits(t *testing.T) {
+	unlimited := func(k value.Kind) value.Value { return value.NA(k, value.Unlimited) }
+	claims := []any{
+		map[string]any{"measure": "stream.config.maxAge", "equals": "unlimited"},
+		map[string]any{"measure": "stream.config.maxBytes", "equals": "unlimited"},
+		map[string]any{"measure": "stream.config.maxBytes", "equals": "256Mi"},
+	}
+	byte256 := value.Of(value.Bytes, 256<<20)
+	cases := []struct {
+		name               string
+		age, bytes         value.Value
+		wantAge, wantBytes Verdict // the "unlimited" claims
+		wantCap            Verdict // the 256Mi claim
+	}{
+		{"both unlimited", unlimited(value.Seconds), unlimited(value.Bytes), Matches, Matches, Differs},
+		{"a cap and an age were set", value.Of(value.Seconds, 3600), byte256, Differs, Differs, Matches},
+		{"another cap", value.Of(value.Seconds, 3600), value.Of(value.Bytes, 512<<20), Differs, Differs, Differs},
+		{"unread", value.Unread(value.Seconds, value.Missing), value.Unread(value.Bytes, value.Conflict), NotChecked, NotChecked, NotChecked},
+	}
+	for _, tc := range cases {
+		got := claimVerdicts(t, claims, streamFacts(tc.age, tc.bytes, value.Value{}))
+		for says, want := range map[string]Verdict{
+			"stream.config.maxAge is unlimited": tc.wantAge, "stream.config.maxBytes is 256Mi": tc.wantCap} {
+			if got[says].Verdict != want {
+				t.Errorf("%s: %s is %s, want %s", tc.name, says, got[says].Verdict, want)
+			}
+		}
+		// two claims share the maxBytes slot; the unlimited one reads "is unlimited"
+		var nBytes int
+		for _, x := range CheckClaims(claimsContract(claims), streamFacts(tc.age, tc.bytes, value.Value{})) {
+			if x.Claim.Measure == "stream.config.maxBytes" && x.Claim.Equals == "unlimited" {
+				nBytes++
+				if x.Verdict != tc.wantBytes {
+					t.Errorf("%s: maxBytes unlimited is %s, want %s", tc.name, x.Verdict, tc.wantBytes)
+				}
+			}
+		}
+		if nBytes != 1 {
+			t.Errorf("%s: %d unlimited byte claims", tc.name, nBytes)
+		}
+	}
+	// the shown form of a finite age and of no limit
+	if f := value.Format(unlimited(value.Seconds)) + "/" + value.Format(unlimited(value.Bytes)) + "/" + value.Format(value.Of(value.Seconds, 48*3600)); f != "unlimited/unlimited/2 days" {
+		t.Errorf("shown as %q", f)
+	}
+}
+
+func claimsContract(claims []any) *contract.Contract {
+	c := ctr("n", "nats", "stream", []any{"x"}, "s", "A")
+	c.Custom = append(c.Custom, contract.Prop{Property: "claims", Value: claims})
+	return c
 }
 
 func TestCellEscapesPipes(t *testing.T) {

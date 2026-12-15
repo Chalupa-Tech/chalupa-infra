@@ -63,6 +63,8 @@ customProperties:
     value:
       - { measure: stream.subjects.subjects, equals: ["listings.>"] }
       - { measure: stream.config.retention, equals: workqueue }
+      - { measure: stream.config.maxAge, equals: unlimited }
+      - { measure: stream.config.maxBytes, equals: 128Mi }
       - { measure: stream.config.discard, equals: new }
       - { measure: stream.config.replicas, equals: 3 }
       - { measure: consumer.kind, subject: market-store-listings, equals: durable }

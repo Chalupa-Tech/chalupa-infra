@@ -69,12 +69,30 @@ func CheckClaims(c *contract.Contract, d *snapshot.Dataset) []Checked {
 				found = append(found, v)
 			}
 		}
+		if len(found) == 0 && absentFromWholeList(cl, d) {
+			// the consumer list was read whole and the claimed consumer is
+			// not in it: that contradicts the claim, it is not unread
+			x.Measured = value.NA(slot.Kind, value.NotListed)
+			x.Verdict = Differs
+			out = append(out, x)
+			continue
+		}
 		if len(found) != 1 {
 			out = append(out, x) // none, or several: nothing single to compare
 			continue
 		}
 		v := found[0]
 		x.Measured = v
+		if v.State == value.NotApplicable && v.Why == value.Unlimited && (v.Kind == value.Seconds || v.Kind == value.Bytes) {
+			// a limit the owner records as none is a known value
+			if s, ok := cl.Equals.(string); ok && strings.EqualFold(strings.TrimSpace(s), "unlimited") {
+				x.Verdict = Matches
+			} else {
+				x.Verdict = Differs
+			}
+			out = append(out, x)
+			continue
+		}
 		if !v.Known() || v.State == value.Estimate {
 			out = append(out, x)
 			continue
@@ -89,6 +107,22 @@ func CheckClaims(c *contract.Contract, d *snapshot.Dataset) []Checked {
 	return out
 }
 
+// absentFromWholeList reports a claim about one consumer of a stream whose
+// consumer list was read whole (the stream.consumers fact has a known
+// count) and holds no such consumer.
+func absentFromWholeList(cl contract.Claim, d *snapshot.Dataset) bool {
+	if cl.Subject == "" || (cl.Key() != "consumer" && !strings.HasPrefix(cl.Key(), "consumer.")) {
+		return false
+	}
+	for _, f := range d.Facts {
+		if f.Key == "stream.consumers" {
+			n, ok := f.Args["count"]
+			return ok && n.State == value.Measured && n.Known()
+		}
+	}
+	return false
+}
+
 // equal compares a known value with a claim's equals of the right kind
 // (EqualsFits has passed).
 func equal(v value.Value, eq any) bool {
@@ -98,8 +132,8 @@ func equal(v value.Value, eq any) bool {
 		return !unlimited && v.F() == sec
 	case value.Bytes:
 		if s, ok := eq.(string); ok {
-			b, _ := contract.ParseBytes(s)
-			return v.F() == b
+			b, ok := contract.ParseBytes(s)
+			return ok && v.F() == b // "unlimited" is not a finite size
 		}
 		return v.F() == num(eq)
 	case value.Count, value.PerDay, value.BytesDay, value.Days, value.Fraction:

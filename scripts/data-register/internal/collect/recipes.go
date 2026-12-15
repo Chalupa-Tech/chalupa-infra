@@ -299,8 +299,8 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	d.Rows, d.Bytes = st.Messages, st.Bytes
 	d.Oldest = value.When(value.Positive(st.Messages), st.FirstTime, value.NA(value.Time, value.Empty))
-	d.Facts = append(d.Facts, value.F("stream.config", "retention", st.Retention, "maxAge", st.MaxAge, "discard", st.Discard, "replicas", st.Replicas),
-		value.F("stream.subjects", "subjects", st.Subjects))
+	d.Facts = append(d.Facts, value.F("stream.config", "retention", st.Retention, "maxAge", st.MaxAge, "maxBytes", st.MaxBytes, "discard", st.Discard, "replicas", st.Replicas),
+		value.F("stream.subjects", "subjects", st.Subjects), value.F("stream.consumers", "count", st.ConsumersListed))
 	if st.Leader.Known() {
 		d.Facts = append(d.Facts, value.F("stream.leader", "server", st.Leader))
 	} else if st.Messages.State == value.Provisional {

@@ -71,6 +71,7 @@ customProperties:
       - { measure: stream.subjects.subjects, equals: ["schwab.token.>"] }
       - { measure: stream.config.retention, equals: workqueue }
       - { measure: stream.config.maxAge, equals: 6h }
+      - { measure: stream.config.maxBytes, equals: unlimited }
       - { measure: stream.config.replicas, equals: 3 }
       - { measure: consumer.kind, subject: go-notify, equals: durable }
       - { measure: consumer.filters, subject: go-notify, equals: ["schwab.token.>"] }

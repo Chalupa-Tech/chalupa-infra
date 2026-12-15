@@ -56,5 +56,7 @@ customProperties:
     value:
       - { measure: stream.subjects.subjects, equals: ["$KV.FINRA_STATE.>"] }
       - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.maxAge, equals: unlimited }
+      - { measure: stream.config.maxBytes, equals: unlimited }
       - { measure: stream.config.discard, equals: new }
       - { measure: stream.config.replicas, equals: 3 }

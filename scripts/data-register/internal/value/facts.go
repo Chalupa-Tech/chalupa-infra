@@ -46,15 +46,16 @@ func p(text, subject string, sl ...Slot) Phrase {
 // Phrases is the phrase table.
 var Phrases = map[Key]Phrase{
 	// streams
-	"stream.config":   p("{retention} retention, max age {maxAge}, discard {discard}, {replicas} replicas", "", word("retention", "stream.retention"), s("maxAge", Seconds), word("discard", "stream.discard"), s("replicas", Count)),
-	"stream.subjects": p("subjects {subjects}", "", listOf("subjects", NSubject)),
-	"stream.leader":   p("counts read from {server}, the stream's leader", "", name("server", NServer)),
-	"stream.follower": p("no server reported itself the stream's leader: counts are from a follower and provisional", ""),
-	"stream.replicas": p("{current} of {total} replicas current", "", s("current", Count), s("total", Count)),
-	"stream.at-cap":   p("at its byte cap: holds {held} of max age {maxAge}; the oldest messages are discarded", "", s("held", Seconds), s("maxAge", Seconds)),
-	"stream.settles":  p("at the current rate it settles near {bytes}, {fraction} of its cap, when max age binds", "", s("bytes", Bytes), s("fraction", Fraction)),
-	"consumer":        p("{kind} consumer {consumer} ({filters}): {pending} pending, {ackPending} awaiting ack, last active {lastActive}", "consumer", word("kind", "consumer.kind"), name("consumer", NConsumer), listOf("filters", NSubject), s("pending", Count), s("ackPending", Count), s("lastActive", Time)),
-	"consumer.paused": p("consumer {consumer} is paused", "consumer", name("consumer", NConsumer)),
+	"stream.config":    p("{retention} retention, max age {maxAge}, max bytes {maxBytes}, discard {discard}, {replicas} replicas", "", word("retention", "stream.retention"), s("maxAge", Seconds), s("maxBytes", Bytes), word("discard", "stream.discard"), s("replicas", Count)),
+	"stream.consumers": p("{count} consumers listed", "", s("count", Count)),
+	"stream.subjects":  p("subjects {subjects}", "", listOf("subjects", NSubject)),
+	"stream.leader":    p("counts read from {server}, the stream's leader", "", name("server", NServer)),
+	"stream.follower":  p("no server reported itself the stream's leader: counts are from a follower and provisional", ""),
+	"stream.replicas":  p("{current} of {total} replicas current", "", s("current", Count), s("total", Count)),
+	"stream.at-cap":    p("at its byte cap: holds {held} of max age {maxAge}; the oldest messages are discarded", "", s("held", Seconds), s("maxAge", Seconds)),
+	"stream.settles":   p("at the current rate it settles near {bytes}, {fraction} of its cap, when max age binds", "", s("bytes", Bytes), s("fraction", Fraction)),
+	"consumer":         p("{kind} consumer {consumer} ({filters}): {pending} pending, {ackPending} awaiting ack, last active {lastActive}", "consumer", word("kind", "consumer.kind"), name("consumer", NConsumer), listOf("filters", NSubject), s("pending", Count), s("ackPending", Count), s("lastActive", Time)),
+	"consumer.paused":  p("consumer {consumer} is paused", "consumer", name("consumer", NConsumer)),
 
 	// database tables
 	"view.stores-nothing":  p("a plain view stores nothing", ""),

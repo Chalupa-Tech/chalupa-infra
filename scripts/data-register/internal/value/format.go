@@ -14,13 +14,20 @@ func Format(v Value) string {
 	case NotRead:
 		return "not read" + why(v.Why)
 	case NotApplicable:
+		if v.Why == NotListed {
+			return "not among those listed"
+		}
 		switch v.Kind {
 		case Time:
 			if v.Why == Empty {
 				return "never"
 			}
 		case Seconds:
-			if v.Why == Empty {
+			if v.Why == Empty || v.Why == Unlimited {
+				return "unlimited"
+			}
+		case Bytes:
+			if v.Why == Unlimited {
 				return "unlimited"
 			}
 		}

@@ -57,5 +57,7 @@ customProperties:
     value:
       - { measure: stream.subjects.subjects, equals: ["$KV.EVENTFEED_PUBLISHED.>"] }
       - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.maxAge, equals: 30d }
+      - { measure: stream.config.maxBytes, equals: 128Mi }
       - { measure: stream.config.discard, equals: new }
       - { measure: stream.config.replicas, equals: 3 }
