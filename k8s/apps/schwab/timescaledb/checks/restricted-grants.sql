@@ -48,7 +48,9 @@ marked AS (  -- schemas create_restricted_schema made: its comment names the own
   WHERE c.description LIKE 'restricted data set, owner %'
 ),
 ordinary AS (  -- non-superuser roles, PUBLIC's grants reach each of them
-  SELECT oid, rolname FROM pg_roles WHERE NOT rolsuper
+  -- The two predefined roles that hold every table by definition are left out: a member of either is
+  -- a privileged-role row. Every other predefined role stays in, so a grant to pg_monitor is caught.
+  SELECT oid, rolname FROM pg_roles WHERE NOT rolsuper AND rolname NOT IN ('pg_read_all_data', 'pg_write_all_data')
 ),
 allowed AS (
   SELECT d.schema, x.role FROM decl d, unnest(d.readers || d.writers || ARRAY[d.owner]) AS x(role)
