@@ -6,8 +6,8 @@
 -- grants would still be read by both logins. This file adds, in public only, what those two roles give
 -- them today; a later migration and cluster.yaml remove the memberships. Until then this changes nothing
 -- either login can do. scripts/ci-tests/timescaledb-migrations-db-test.sh checks that, with the
--- memberships gone, both keep exactly the privileges they hold now on every relation in public, less
--- the private rows below.
+-- memberships gone, each holds exactly what a role with only read-all (grafana) or read-all and
+-- write-all (marketstore) holds on every relation and sequence in public, less the private rows below.
 --
 -- Left out, from both: the forward log's private rows (migration 018). Row-level security with no
 -- policy for either login already gives them no rows; revoking the grant states it twice.
@@ -18,8 +18,10 @@
 -- A table created in a restricted schema gets none of them.
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO marketstore;
-GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO marketstore;
+-- pg_write_all_data gives UPDATE on sequences (enough for nextval) and pg_read_all_data SELECT; not USAGE.
+GRANT SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO marketstore;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO grafana;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO grafana;
 
 REVOKE ALL ON public.kalshi_trade_log, public.kalshi_trade_results, public.operator_pick_entries,
   public.operator_pick_lines FROM marketstore, grafana;
@@ -27,7 +29,8 @@ REVOKE ALL ON public.kalshi_trade_log, public.kalshi_trade_results, public.opera
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO marketstore;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-  GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO marketstore;
+  GRANT SELECT, UPDATE ON SEQUENCES TO marketstore;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO grafana;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON SEQUENCES TO grafana;
 ALTER DEFAULT PRIVILEGES FOR ROLE papertrader IN SCHEMA public GRANT SELECT ON TABLES TO grafana;
 ALTER DEFAULT PRIVILEGES FOR ROLE marketstore IN SCHEMA public GRANT SELECT ON TABLES TO grafana;

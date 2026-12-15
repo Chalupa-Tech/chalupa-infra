@@ -10,6 +10,7 @@
 #   PSQL="kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market" \
 #     k8s/apps/schwab/timescaledb/checks/restricted-grants.sh
 # Read-only: the SQL runs in a READ ONLY transaction that is rolled back.
+# Exit: 0 no problems; 1 problems listed; 2 the check could not run or did not finish.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 decl_file="${1:-$here/../restricted-schemas.yaml}"
@@ -49,9 +50,17 @@ print(json.dumps(sets))
 PY
 )"
 
+# Read the SQL here, so a missing or unreadable file stops the run instead of sending psql nothing.
+check_sql="$(cat "$here/restricted-grants.sql")" || { echo "restricted grants: cannot read $here/restricted-grants.sql" >&2; exit 2; }
+[ -n "$check_sql" ] || { echo "restricted grants: $here/restricted-grants.sql is empty" >&2; exit 2; }
 read -r -a psql_cmd <<<"${PSQL:-psql}"
-out="$( { echo "BEGIN READ ONLY;"; cat "$here/restricted-grants.sql"; echo "ROLLBACK;"; } \
-  | "${psql_cmd[@]}" --no-psqlrc -X -q -At -F ' | ' -v ON_ERROR_STOP=1 -v decl="$decl" -f - )"
+out="$(printf 'BEGIN READ ONLY;\n%s\nROLLBACK;\n' "$check_sql" \
+  | "${psql_cmd[@]}" --no-psqlrc -X -q -At -F ' | ' -v ON_ERROR_STOP=1 -v decl="$decl" -f - )" \
+  || { echo "restricted grants: the check did not run (psql failed)" >&2; exit 2; }
+# The SQL's last line says it ran to the end; anything less is not a pass.
+last="$(tail -n 1 <<<"$out")"
+[ "$last" = "restricted-grants-complete |  | " ] || { echo "restricted grants: the check did not finish: ${out:-no output}" >&2; exit 2; }
+out="$(sed '$d' <<<"$out")"
 n_sets="$(python3 -I -c 'import json, sys; print(len(json.loads(sys.argv[1])))' "$decl")"
 if [ -n "$out" ]; then
   echo "restricted grants: $(wc -l <<<"$out" | tr -d ' ') problem(s) across $n_sets declared set(s):" >&2

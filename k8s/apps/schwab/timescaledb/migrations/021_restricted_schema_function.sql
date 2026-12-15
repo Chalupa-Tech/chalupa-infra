@@ -14,9 +14,10 @@
 -- and declares the set in restricted-schemas.yaml, which checks/restricted-grants.sql reads.
 --
 -- What the function does, each step idempotent:
---   - creates the owner role NOLOGIN if it is missing, and refuses one that can log in or is privileged;
+--   - creates the owner role NOLOGIN for a new set, and refuses an owner that already exists for a new
+--     set, or that can log in, holds an attribute or has members;
 --   - refuses readers and writers that do not exist yet (CloudNativePG's managed roles or an earlier
---     migration create them) or that are the owner or superusers;
+--     migration create them), that are the owner or superusers, or that have members;
 --   - creates the schema owned by the owner, revokes everything on it from PUBLIC, and grants USAGE
 --     to the readers and writers;
 --   - sets the owner's default privileges: SELECT on tables for readers; SELECT, INSERT, UPDATE and
@@ -26,6 +27,8 @@
 --     compares with the declaration file, so a set created and never declared fails the check (only
 --     the NOLOGIN owner or a superuser can change a schema's comment).
 -- Readers and writers are added later by calling it again with the longer lists; it never revokes.
+-- What it does not inspect on a repeated call (grants added to the schema or its objects since) is
+-- what checks/restricted-grants.sh reports.
 --
 -- Only the migration Job runs it: the function lives in schema migrations, which no other role can
 -- use, and EXECUTE is revoked from PUBLIC.
@@ -54,6 +57,10 @@ BEGIN
 
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = p_owner) THEN
     EXECUTE format('CREATE ROLE %I NOLOGIN NOINHERIT', p_owner);
+  ELSIF NOT EXISTS (SELECT FROM pg_namespace WHERE nspname = p_schema) THEN
+    -- A new set gets a new owner: an existing role may own other objects or carry default privileges
+    -- that would reach into this schema.
+    RAISE EXCEPTION 'restricted schema %: owner % already exists; a new set needs a new owner', p_schema, p_owner;
   END IF;
   SELECT * INTO o FROM pg_roles WHERE rolname = p_owner;
   IF o.rolcanlogin OR o.rolsuper OR o.rolbypassrls OR o.rolcreaterole OR o.rolcreatedb OR o.rolreplication THEN
@@ -69,6 +76,10 @@ BEGIN
     END IF;
     IF r = p_owner OR (SELECT rolsuper FROM pg_roles WHERE rolname = r) THEN
       RAISE EXCEPTION 'restricted schema %: % cannot be a reader or writer', p_schema, r;
+    END IF;
+    -- A member of a reader or writer would get the set too, without being named.
+    IF EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE g.rolname = r) THEN
+      RAISE EXCEPTION 'restricted schema %: % has members, who would read the set unnamed', p_schema, r;
     END IF;
   END LOOP;
 

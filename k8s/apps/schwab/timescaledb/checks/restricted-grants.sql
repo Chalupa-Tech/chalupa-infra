@@ -14,18 +14,22 @@
 --   undeclared-set     a schema migrations.create_restricted_schema marked (its comment) that the file does
 --                      not declare, or the reverse
 --   schema-*, owner-*  the schema's owner, PUBLIC on the schema, USAGE or CREATE for undeclared roles
+--   relation-parent    a relation outside the set that a set relation inherits from: reading the parent
+--                      reads the child's rows under the parent's grants
 --   relation-*         on every relation in the schema, every inheritance child (TimescaleDB chunks are
 --                      children, wherever they live), the compressed hypertable and its chunks, and the
 --                      materialization and internal views of every continuous aggregate over them: any privilege, column
 --                      privileges included, for an undeclared role or PUBLIC; writes for a reader; grant
 --                      options; an owner other than the set's owner
 --   can-become         an undeclared role that is a member of a declared reader or writer
---   unreleased-*       a view, materialized view or continuous aggregate outside the schema that reads
---                      it, or a SECURITY DEFINER function whose owner can read it that an undeclared role
---                      can execute, not listed in released
+--   unreleased-*       a view, materialized view or continuous aggregate outside the set (another set's
+--                      schema included) that reads it; a SECURITY DEFINER function whose owner can read
+--                      it that an undeclared role can execute, or that a trigger outside the set fires
+--                      (a trigger needs no EXECUTE from the role whose write fires it); not in released
 --   release-path       a reader or writer that can write, or create, outside restricted schemas and is
 --                      not listed in release_paths
---   publication        a publication that includes the schema's relations
+--   publication        a publication that includes any of the set's relations, however it names them
+--                      (pg_publication_tables expands schemas and partitions)
 -- Superusers are skipped in the per-role checks: postgres reads everything by design, and any other
 -- superuser is already a privileged-role row.
 SET search_path = pg_catalog, pg_temp;
@@ -135,6 +139,12 @@ v AS (
     AND (r.rolname NOT IN (SELECT role FROM allowed a WHERE a.schema = n.schema)
          OR (p.p = 'CREATE' AND r.rolname <> n.owner))
 
+  -- relation-parent
+  UNION ALL
+  SELECT 'relation-parent', x.oid::regclass::text, 'inherits from ' || i.inhparent::regclass::text
+  FROM rels x JOIN pg_inherits i ON i.inhrelid = x.oid
+  WHERE i.inhparent NOT IN (SELECT oid FROM rels r WHERE r.schema = x.schema)
+
   -- relation-*
   UNION ALL
   SELECT 'relation-access', x.oid::regclass::text, r.rolname || ' holds ' || pr.p
@@ -159,6 +169,7 @@ v AS (
   SELECT 'relation-grant-option', x.oid::regclass::text, r || ' may grant ' || pr.p
   FROM rels x JOIN decl d ON d.schema = x.schema CROSS JOIN unnest(d.readers || d.writers) r CROSS JOIN priv pr
   WHERE has_table_privilege(r, x.oid, pr.p || ' WITH GRANT OPTION')
+     OR (pr.p IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') AND has_any_column_privilege(r, x.oid, pr.p || ' WITH GRANT OPTION'))
   UNION ALL
   SELECT 'relation-owner', x.oid::regclass::text, 'owned by ' || pg_get_userbyid(c.relowner) || ', not ' || d.owner
   FROM rels x JOIN decl d ON d.schema = x.schema JOIN pg_class c ON c.oid = x.oid
@@ -177,7 +188,8 @@ v AS (
   FROM rels x JOIN decl d ON d.schema = x.schema
   JOIN pg_depend dep ON dep.refclassid = 'pg_class'::regclass AND dep.refobjid = x.oid AND dep.classid = 'pg_rewrite'::regclass
   JOIN pg_rewrite rw ON rw.oid = dep.objid JOIN pg_class vw ON vw.oid = rw.ev_class
-  WHERE vw.oid NOT IN (SELECT oid FROM rels) AND vw.relnamespace NOT IN (SELECT nspoid FROM nsp)
+  WHERE vw.oid NOT IN (SELECT oid FROM rels r WHERE r.schema = x.schema)
+    AND vw.relnamespace NOT IN (SELECT nspoid FROM nsp n WHERE n.schema = x.schema)
     AND vw.oid::regclass::text <> ALL (d.released)
   UNION ALL
   SELECT 'unreleased-aggregate', format('%I.%I', ca.user_view_schema, ca.user_view_name), 'aggregates ' || d.schema
@@ -197,6 +209,15 @@ v AS (
     AND has_function_privilege(r.oid, p.oid, 'EXECUTE') AND has_schema_privilege(r.oid, p.pronamespace, 'USAGE')
     AND p.oid::regprocedure::text <> ALL (d.released)
   UNION ALL
+  SELECT DISTINCT 'unreleased-function', p.oid::regprocedure::text, 'SECURITY DEFINER as ' || pg_get_userbyid(p.proowner)
+         || ', fired by trigger ' || t.tgname || ' on ' || t.tgrelid::regclass::text
+  FROM decl d JOIN pg_proc p ON pg_get_userbyid(p.proowner) = ANY (d.readers || d.writers || ARRAY[d.owner, 'postgres'])
+  JOIN pg_trigger t ON t.tgfoid = p.oid AND NOT t.tgisinternal
+  WHERE p.prosecdef
+    AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
+    AND t.tgrelid NOT IN (SELECT oid FROM rels r WHERE r.schema = d.schema)
+    AND p.oid::regprocedure::text <> ALL (d.released)
+  UNION ALL
   SELECT 'released-missing', d.schema, 'released ' || rl || ' does not exist'
   FROM decl d CROSS JOIN unnest(d.released) rl
   WHERE to_regclass(rl) IS NULL AND (rl NOT LIKE '%(%' OR to_regprocedure(rl) IS NULL)
@@ -213,7 +234,8 @@ v AS (
     -- outside the set is counted on the hypertable.
     AND cn.nspname NOT LIKE '\_timescaledb%' AND cn.nspname NOT LIKE 'timescaledb\_%'
     AND c.oid NOT IN (SELECT oid FROM rels) AND cn.oid NOT IN (SELECT nspoid FROM nsp)
-    AND (has_table_privilege(r, c.oid, 'INSERT') OR has_table_privilege(r, c.oid, 'UPDATE'))
+    AND (has_table_privilege(r, c.oid, 'INSERT') OR has_table_privilege(r, c.oid, 'UPDATE')
+         OR has_any_column_privilege(r, c.oid, 'INSERT') OR has_any_column_privilege(r, c.oid, 'UPDATE'))
   UNION ALL
   SELECT 'release-path', d.schema, r || ' can create in schema ' || n.nspname
   FROM decl d CROSS JOIN unnest(d.readers || d.writers) r CROSS JOIN pg_namespace n
@@ -223,13 +245,19 @@ v AS (
 
   -- publication
   UNION ALL
+  SELECT DISTINCT 'publication', pt.pubname::text, 'publishes ' || format('%I.%I', pt.schemaname, pt.tablename)
+  FROM pg_publication_tables pt
+  WHERE format('%I.%I', pt.schemaname, pt.tablename)::regclass::oid IN (SELECT oid FROM rels)
+  UNION ALL  -- publish_via_partition_root: a set relation published through its parent
+  SELECT DISTINCT 'publication', pb.pubname::text, 'publishes ' || x.oid::regclass::text || ' through a parent'
+  FROM pg_publication pb CROSS JOIN rels x
+  WHERE pb.pubviaroot AND EXISTS (SELECT FROM pg_partition_ancestors(x.oid) a
+                                  JOIN pg_publication_tables pt ON pt.pubname = pb.pubname
+                                   AND format('%I.%I', pt.schemaname, pt.tablename)::regclass = a.relid)
+  UNION ALL
   SELECT 'publication', pb.pubname::text, 'publishes all tables' FROM pg_publication pb
   WHERE pb.puballtables AND EXISTS (SELECT FROM decl)
-  UNION ALL
-  SELECT 'publication', pb.pubname::text, 'publishes ' || pr.prrelid::regclass::text
-  FROM pg_publication pb JOIN pg_publication_rel pr ON pr.prpubid = pb.oid WHERE pr.prrelid IN (SELECT oid FROM rels)
-  UNION ALL
-  SELECT 'publication', pb.pubname::text, 'publishes schema ' || n.schema
-  FROM pg_publication pb JOIN pg_publication_namespace pn ON pn.pnpubid = pb.oid JOIN nsp n ON n.nspoid = pn.pnnspid
 )
 SELECT kind, object, detail FROM v ORDER BY kind, object, detail;
+-- The runner requires this last line: without it the audit did not run to the end.
+SELECT 'restricted-grants-complete', '', '';

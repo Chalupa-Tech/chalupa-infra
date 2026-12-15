@@ -18,7 +18,7 @@ migrate() { MIGRATIONS_DIR="${1:-$chart/migrations}" PGDATABASE="$db" CONNECT_WA
 psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d postgres -c "CREATE DATABASE $db TEMPLATE template0"   # template1 may already carry the extension
 roles_made=0
 # The restricted-schema section's own roles (migration 021's fixture).
-rt_roles="rt_reader, rt_writer, rt_outsider, rtest_owner, rtest2_owner"
+rt_roles="rt_reader, rt_writer, rt_outsider, rtest_owner, rtest2_owner, rt_ref_ra, rt_ref_rw, rt_grp, rtest3_owner"
 cleanup() {
   psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
   if [ "$roles_made" = 1 ]; then
@@ -931,7 +931,12 @@ privs020() {  # role
 seqs020() { sql "SELECT coalesce(string_agg(c.relname || ':' || p, ' ' ORDER BY c.relname, p), '') FROM pg_class c
                  JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN (VALUES ('USAGE'), ('SELECT'), ('UPDATE')) v(p)
                  WHERE n.nspname = 'public' AND c.relkind = 'S' AND has_sequence_privilege('$1', c.oid, p)"; }
-g_before="$(privs020 grafana)" m_before="$(privs020 marketstore)" ms_before="$(seqs020 marketstore)"
+# The reference is what the predefined roles alone give, not the logins' state after 020 ran: two
+# roles that hold only read-all, or read-all and write-all. Each login must match its reference exactly,
+# so 020 neither keeps less nor adds more than read-all gave (sequences included).
+sql "CREATE ROLE rt_ref_ra NOLOGIN IN ROLE pg_read_all_data; CREATE ROLE rt_ref_rw NOLOGIN IN ROLE pg_read_all_data, pg_write_all_data"
+g_before="$(privs020 rt_ref_ra)" m_before="$(privs020 rt_ref_rw)" gs_before="$(seqs020 rt_ref_ra)" ms_before="$(seqs020 rt_ref_rw)"
+sql "DROP ROLE rt_ref_ra; DROP ROLE rt_ref_rw"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)"; }
 c_before="$(counts020)"
 # The grants check fails on the database as it is today: both logins read everything.
@@ -941,7 +946,9 @@ grep -q "privileged-role | marketstore | member of pg_read_all_data, member of p
 sql "REVOKE pg_read_all_data FROM grafana; REVOKE pg_read_all_data, pg_write_all_data FROM marketstore"
 [ "$(privs020 grafana)" = "$g_before" ] || fail "020: grafana without read-all differs: $(diff <(tr ' ' '\n' <<<"$g_before") <(tr ' ' '\n' <<<"$(privs020 grafana)"))"
 [ "$(privs020 marketstore)" = "$m_before" ] || fail "020: marketstore without read-all/write-all differs: $(diff <(tr ' ' '\n' <<<"$m_before") <(tr ' ' '\n' <<<"$(privs020 marketstore)"))"
-[ "$(seqs020 marketstore)" = "$ms_before" ] || fail "020: marketstore's sequence rights differ: $(seqs020 marketstore)"
+[ "$(seqs020 marketstore)" = "$ms_before" ] || fail "020: marketstore's sequence rights differ: $(seqs020 marketstore) (read-all and write-all gave: $ms_before)"
+[ "$(seqs020 grafana)" = "$gs_before" ] || fail "020: grafana's sequence rights differ: $(seqs020 grafana) (read-all gave: $gs_before)"
+[ -n "$ms_before" ] || fail "020: no sequence in public to compare"
 [ -n "$g_before" ] && [ -n "$m_before" ] || fail "020: no privileges were compared"
 # Compressed chunks (019 compressed price_daily's) and chunks created after 020 read and write the same.
 [ "$(sql "SET ROLE grafana; SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)")" = "$c_before" ] \
@@ -965,6 +972,12 @@ for bad in "'public', 'rtest_owner', ARRAY['rt_reader']::name[]" "'_timescaledb_
            "'rtest', 'rtest_owner', ARRAY['postgres']::name[]" "'rtest', 'rtest_owner', '{}'::name[]" "'Rtest', 'rtest_owner', ARRAY['rt_reader']::name[]"; do
   if out="$(sql "SELECT migrations.create_restricted_schema($bad)" 2>&1)"; then fail "021 accepted ($bad)"; fi
 done
+# A reader with members would hand the set to them; an owner that exists already may carry defaults.
+sql "CREATE ROLE rt_grp NOLOGIN; GRANT rt_grp TO rt_outsider"
+if out="$(sql "SELECT migrations.create_restricted_schema('rtest', 'rtest_owner', ARRAY['rt_grp']::name[])" 2>&1)"; then fail "021 accepted a reader with members"; fi
+grep -q "has members" <<<"$out" || fail "021: wrong refusal for a reader with members: $out"
+if out="$(sql "SELECT migrations.create_restricted_schema('rtest', 'rt_writer', ARRAY['rt_reader']::name[])" 2>&1)"; then fail "021 accepted an existing role as a new set's owner"; fi
+grep -q "a new set needs a new owner" <<<"$out" || fail "021: wrong refusal for an existing owner: $out"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE nspname = 'rtest'")" = 0 ] || fail "021: a refused call left a schema"
 for role in grafana marketstore notify rt_reader; do
   [ "$(sql "SELECT has_function_privilege('$role', 'migrations.create_restricted_schema(name, name, name[], name[])', 'EXECUTE')")" = f ] \
@@ -978,8 +991,11 @@ sql "SET ROLE rtest_owner;
      SELECT create_hypertable('rtest.ledger', 'time', chunk_time_interval => INTERVAL '1 day');
      CREATE TABLE rtest.plain (id int PRIMARY KEY);
      CREATE VIEW rtest.ledger_v AS SELECT time, v FROM rtest.ledger;
-     INSERT INTO rtest.ledger VALUES ('2099-01-01', 1), ('2099-01-02', 2), ('2099-01-03', 3);
-     ALTER TABLE rtest.ledger SET (timescaledb.compress)" >/dev/null
+     INSERT INTO rtest.ledger VALUES ('2099-01-01', 1), ('2099-01-02', 2), ('2099-01-03', 3)" >/dev/null
+# Compression in a command of its own: psql -c runs one string as one transaction, and the compressed
+# table is not built correctly in the transaction that created and filled the hypertable.
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "SET ROLE rtest_owner" \
+  -c "ALTER TABLE rtest.ledger SET (timescaledb.compress, timescaledb.compress_orderby = 'time DESC')" >/dev/null
 sql "SELECT compress_chunk(c) FROM show_chunks('rtest.ledger') c ORDER BY c LIMIT 1" >/dev/null
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "SET ROLE rtest_owner" \
   -c "CREATE MATERIALIZED VIEW rtest.ledger_daily WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', time) AS day, sum(v) AS v FROM rtest.ledger GROUP BY 1 WITH NO DATA" >/dev/null
@@ -1034,6 +1050,28 @@ breach021 unreleased-function "a SECURITY DEFINER function anyone can run" \
 breach021 release-path "a reader that can write outside" "GRANT INSERT ON public.quotes TO rt_reader" "REVOKE INSERT ON public.quotes FROM rt_reader"
 breach021 release-path "a writer that can create outside" "GRANT CREATE ON SCHEMA public TO rt_writer" "REVOKE CREATE ON SCHEMA public FROM rt_writer"
 breach021 publication "a publication of the set" "CREATE PUBLICATION rt_pub FOR TABLE rtest.plain" "DROP PUBLICATION rt_pub"
+breach021 publication "a publication of the schema" "CREATE PUBLICATION rt_pub FOR TABLES IN SCHEMA rtest" "DROP PUBLICATION rt_pub"
+breach021 publication "a publication of the chunks' schema" "CREATE PUBLICATION rt_pub FOR TABLES IN SCHEMA _timescaledb_internal" "DROP PUBLICATION rt_pub"
+breach021 relation-parent "a parent outside the set" \
+  "CREATE TABLE public.rt_parent (id int); ALTER TABLE rtest.plain INHERIT public.rt_parent" \
+  "ALTER TABLE rtest.plain NO INHERIT public.rt_parent; DROP TABLE public.rt_parent"
+breach021 relation-grant-option "a column grant a reader may pass on" "GRANT SELECT (id) ON rtest.plain TO rt_reader WITH GRANT OPTION" "REVOKE SELECT (id) ON rtest.plain FROM rt_reader; GRANT SELECT ON rtest.plain TO rt_reader"
+breach021 release-path "a reader that can write one column outside" "GRANT UPDATE (price) ON public.quotes TO rt_reader" "REVOKE UPDATE (price) ON public.quotes FROM rt_reader"
+breach021 unreleased-function "a SECURITY DEFINER trigger nobody may execute" \
+  "CREATE TABLE public.rt_trg_t (n bigint); CREATE FUNCTION public.rt_trg() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN NEW.n := (SELECT count(*) FROM rtest.ledger); RETURN NEW; END'; REVOKE ALL ON FUNCTION public.rt_trg() FROM PUBLIC; CREATE TRIGGER rt_trg BEFORE INSERT ON public.rt_trg_t FOR EACH ROW EXECUTE FUNCTION public.rt_trg()" \
+  "DROP TABLE public.rt_trg_t; DROP FUNCTION public.rt_trg()"
+# A view in another restricted set is not a way out either.
+sql "SELECT migrations.create_restricted_schema('rtest3', 'rtest3_owner', ARRAY['rt_outsider']::name[]); CREATE VIEW rtest3.leak AS SELECT * FROM rtest.ledger" >/dev/null
+decl021
+echo "  - {schema: rtest3, owner: rtest3_owner, readers: [rt_outsider], why: CI fixture}" >>"$work/decl021.yaml"
+if out="$(check021)"; then fail "the grants check missed a view in another set: $out"; fi
+grep -q "^unreleased-view | rtest3.leak" <<<"$out" || fail "the grants check reported a view in another set as something else: $out"
+sql "DROP SCHEMA rtest3 CASCADE" >/dev/null
+decl021
+out="$(check021)" || fail "after dropping rtest3 the check still fails: $out"
+# A check that cannot run, or stops early, is never a pass.
+if out="$(PSQL=false "$chart/checks/restricted-grants.sh" "$work/decl021.yaml" 2>&1)"; then fail "the grants check passed without a database"; else rc=$?; fi
+[ "$rc" = 2 ] || fail "the grants check without a database exited $rc, not 2: $out"
 breach021 undeclared-set "a set created and not declared" \
   "SELECT migrations.create_restricted_schema('rtest2', 'rtest2_owner', ARRAY['rt_reader']::name[])" \
   "DROP SCHEMA rtest2"
