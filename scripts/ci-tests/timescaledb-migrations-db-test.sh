@@ -364,14 +364,15 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '012'"
 if out="$(migrate 2>&1)"; then fail "012 accepted a planted add_compression_policy: $out"; fi
 grep -q "did not resolve to the timescaledb function" <<<"$out" || fail "012: wrong failure for the planted function: $out"
 if grep -q "the planted function ran" <<<"$out"; then fail "012: the planted function ran: $out"; fi
-[ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations'")" = 0 ] || fail "012: a wrapper was left behind"
+# The wrappers are temporary; migration 021's create_restricted_schema is the one function kept there.
+[ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations' AND p.proname <> 'create_restricted_schema'")" = 0 ] || fail "012: a wrapper was left behind"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '012'")" = 0 ] || fail "012 was recorded after failing"
 # Only the files that guard the call are made pending: 004 and 005 are applied files without it.
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('007', '008')"
 if out="$(migrate 2>&1)"; then fail "007 accepted a planted add_compression_policy: $out"; fi
 grep -q "did not resolve to the timescaledb function" <<<"$out" || fail "wrong failure for the planted function: $out"
 if grep -q "the planted function ran" <<<"$out"; then fail "the planted function ran: $out"; fi
-[ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations'")" = 0 ] || fail "a wrapper was left behind"
+[ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations' AND p.proname <> 'create_restricted_schema'")" = 0 ] || fail "a wrapper was left behind"
 sql "DROP FUNCTION public.add_compression_policy(regclass, interval, boolean)"
 out="$(migrate)" || fail "run after dropping the overload: $out"
 
@@ -605,7 +606,7 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '017'"
 sql "SET ROLE papertrader; CREATE FUNCTION public.remove_retention_policy(regclass, if_exists boolean, extra integer DEFAULT 0) RETURNS void LANGUAGE plpgsql AS \$f\$ BEGIN RAISE EXCEPTION 'the planted function ran as %', current_user; END \$f\$"
 if out="$(migrate 2>&1)"; then fail "017 accepted a planted remove_retention_policy: $out"; fi
 if grep -q "the planted function ran" <<<"$out"; then fail "017: the planted function ran: $out"; fi
-[ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations'")" = 0 ] || fail "017: a wrapper was left behind"
+[ "$(sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'migrations' AND p.proname <> 'create_restricted_schema'")" = 0 ] || fail "017: a wrapper was left behind"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '017'")" = 0 ] || fail "017 was recorded after failing"
 [ "$(retention)" = "movers=90 days,orders=1 year,quotes=30 days,transactions=2 years" ] || fail "017 changed retention while failing: $(retention)"
 sql "DROP FUNCTION public.remove_retention_policy(regclass, boolean, integer)"
