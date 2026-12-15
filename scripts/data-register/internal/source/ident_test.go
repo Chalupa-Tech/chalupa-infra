@@ -105,6 +105,13 @@ func TestIndex(t *testing.T) {
 	if _, l := x2.Get("c"); l != value.Incomplete {
 		t.Errorf("c beside an unreadable key: %v", l)
 	}
+	// Codex review 345 #5: and so may a second copy of a key found once
+	if _, l := x2.Get("a"); l != value.Incomplete {
+		t.Errorf("a beside an unreadable key: %v", l)
+	}
+	if _, l := IndexBy(d.Elems(), false, ByField("k")).Get("a"); l != value.Incomplete {
+		t.Errorf("a in a list read in part: %v", l)
+	}
 }
 
 // Conditions are three-valued, a repeated type is a conflict, a stale one

@@ -345,14 +345,18 @@ func ByJoined(paths ...string) func(*Doc) (string, bool) {
 }
 
 // Get is the one item with key k.
+//
+// An index that is not whole answers no key: the item whose key could not
+// be read, or the list read in part, may hold a second copy of any key, so
+// one copy found is not one copy (Codex review 345 #5).
 func (x *Index) Get(k string) (*Doc, value.Lookup) {
 	switch ds := x.by[k]; {
-	case len(ds) == 1:
-		return ds[0], value.Found
 	case len(ds) > 1:
 		return nil, value.Ambiguous
 	case !x.whole:
 		return nil, value.Incomplete
+	case len(ds) == 1:
+		return ds[0], value.Found
 	}
 	return nil, value.Absent
 }

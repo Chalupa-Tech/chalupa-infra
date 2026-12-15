@@ -180,15 +180,37 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			c.inv.leaders = map[string]string{}
 		}
 		c.inv.leaders[name] = lead.Server
-		if reps := s.OptItems("cluster.replicas"); len(reps) > 0 {
+		reps := s.OptItems("cluster.replicas")
+		switch {
+		case len(reps) > 0:
+		case value.Not(value.AtLeast(replicas, 2)).True():
+			// one replica: no followers to list
+		default:
+			// a replicated stream whose leader lists no follower: the
+			// roster is not known, not empty (Codex review 345 #5)
+			st.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Missing), value.Unread(value.Count, value.Missing)
+		}
+		if len(reps) > 0 {
 			// The leader's report lists the followers; the leader is current.
 			var ok []value.Value
 			for _, r := range reps {
 				ok = append(ok, value.And(r.OptFlag("current", false), value.Not(r.OptFlag("offline", false))))
 			}
-			// each follower once, by name: one listed twice is not two
+			// each follower once, by name: one listed twice is not two;
+			// and each one of the servers the register reads, other than
+			// the leader: a follower the roster does not hold is a list
+			// that is not the cluster's (Codex review 345 #5)
 			byName := source.IndexBy(reps, s.OK(), source.ByField("name"))
 			followers := value.CountOf(len(byName.Keys()), byName.Whole(), int64(len(reps)))
+			inRoster := 0
+			for _, srv := range c.Cfg.JSZ {
+				if _, l := byName.Get(srv.Server); l == value.Found {
+					inRoster++
+				}
+			}
+			if _, l := byName.Get(lead.Server); l != value.Absent || inRoster != len(byName.Keys()) {
+				followers = value.Unread(value.Count, value.Conflict)
+			}
 			st.ReplicasCurrent = value.When(value.AtLeast(followers, 0), value.Sum(value.Count, value.CountTrue(ok...), value.Of(value.Count, 1)), followers)
 			// the leader's list must account for every configured replica
 			st.ReplicasTotal = value.Agree(value.Count, value.Sum(value.Count, followers, value.Of(value.Count, 1)), replicas)

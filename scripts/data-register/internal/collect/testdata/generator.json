@@ -412,7 +412,12 @@
    "/streams[EVENTS]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"follower\"}"
   }
  },
- "jsz nats-0 | renamed account_details[].stream_detail[].cluster.replicas": {},
+ "jsz nats-0 | renamed account_details[].stream_detail[].cluster.replicas": {
+  "changes": {
+   "/streams[EVENTS]/replicasCurrent": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/streams[EVENTS]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
  "jsz nats-0 | renamed account_details[].stream_detail[].consumer_detail": {
   "changes": {
    "/datasets/nats.events/facts[consumer(market-store-events)]/args/ackPending": "",
@@ -663,7 +668,12 @@
    "/streams[1]/subjects": "{\"kind\":\"list\",\"state\":\"not-read\",\"why\":\"partial\"}"
   }
  },
- "jsz nats-1 | renamed account_details[].stream_detail[].cluster.replicas": {},
+ "jsz nats-1 | renamed account_details[].stream_detail[].cluster.replicas": {
+  "changes": {
+   "/streams[SCHWAB_TOKENS]/replicasCurrent": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/streams[SCHWAB_TOKENS]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
  "jsz nats-1 | renamed account_details[].stream_detail[].consumer_detail": {
   "changes": {
    "/datasets/nats.tokens/facts[consumer(go-notify)]/args/ackPending": "",
@@ -914,7 +924,12 @@
    "/streams[1]/subjects": "{\"kind\":\"list\",\"state\":\"not-read\",\"why\":\"partial\"}"
   }
  },
- "jsz nats-2 | renamed account_details[].stream_detail[].cluster.replicas": {},
+ "jsz nats-2 | renamed account_details[].stream_detail[].cluster.replicas": {
+  "changes": {
+   "/streams[SCHWAB_MARKET]/replicasCurrent": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/streams[SCHWAB_MARKET]/replicasTotal": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
  "jsz nats-2 | renamed account_details[].stream_detail[].consumer_detail": {
   "changes": {
    "/datasets/nats.market/facts[consumer(market-store)]/args/ackPending": "",
@@ -1410,12 +1425,18 @@
    "/nodes[dpi1]/imageBytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/nodes[dpi1]/imageCount": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/nodes[dpi1]/ready": "{\"kind\":\"word\",\"set\":\"node.ready\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/nodes[dpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/nodes[dpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/nodes[fw1]/imageBytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/nodes[fw1]/imageCount": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/nodes[fw1]/ready": "{\"kind\":\"word\",\"set\":\"node.ready\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/nodes[fw1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/nodes[fw1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/nodes[tpi1]/imageBytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/nodes[tpi1]/imageCount": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/nodes[tpi1]/ready": "{\"kind\":\"word\",\"set\":\"node.ready\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/nodes[tpi1]/rootAvail": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/nodes[tpi1]/rootSize": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/warnings[kube:nodes shape]": "{\"kind\":\"shape\",\"read\":\"kube:nodes\"}"
   }
  },

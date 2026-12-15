@@ -980,3 +980,39 @@ func TestStreamLimitInDoubtIsNotNone(t *testing.T) {
 		t.Errorf("a disputed limit measured: %v %v", d.Limit.Bytes, d.Limit.Used)
 	}
 }
+
+// Codex review 345 #5: the leader's replica list is the roster only when it
+// is the cluster's: a replicated stream whose leader lists no follower, a
+// follower the register reads no /jsz of, or the leader listed as its own
+// follower, leave the replica counts not known.
+func TestReplicaRosterIsTheClusters(t *testing.T) {
+	healthy, _ := run(t, &world{}).Stream("EVENTS")
+	if !healthy.ReplicasTotal.Known() || healthy.ReplicasTotal.F() != 3 || healthy.ReplicasCurrent.F() != 3 {
+		t.Fatalf("healthy: total %v current %v", healthy.ReplicasTotal, healthy.ReplicasCurrent)
+	}
+	edit := func(f func(cl map[string]any)) *world {
+		return &world{edit: rewrite("jsz nats-0", func(v any) any {
+			for _, s := range v.(map[string]any)["account_details"].([]any)[0].(map[string]any)["stream_detail"].([]any) {
+				if m := s.(map[string]any); m["name"] == "EVENTS" { // nats-0 leads EVENTS
+					f(m["cluster"].(map[string]any))
+				}
+			}
+			return v
+		})}
+	}
+	for name, w := range map[string]*world{
+		"no follower listed": edit(func(cl map[string]any) { delete(cl, "replicas") }),
+		"a follower the register does not read": edit(func(cl map[string]any) {
+			cl["replicas"].([]any)[0].(map[string]any)["name"] = "nats-9"
+		}),
+		"the leader as its own follower": edit(func(cl map[string]any) {
+			cl["replicas"].([]any)[0].(map[string]any)["name"] = "nats-0"
+		}),
+	} {
+		// not read: a roster in doubt is not one with nothing to count
+		st, _ := run(t, w).Stream("EVENTS")
+		if st.ReplicasTotal.State != value.NotRead || st.ReplicasCurrent.State != value.NotRead {
+			t.Errorf("%s: total %v current %v", name, st.ReplicasTotal, st.ReplicasCurrent)
+		}
+	}
+}

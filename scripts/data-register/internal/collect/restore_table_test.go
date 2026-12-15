@@ -263,6 +263,15 @@ var restoredDefects = []cited{
 		edits: one("internal/source/decoders.go", "f.At != 0 && r.Cmp(big.NewRat(f.At, 1)) != 0 {", "f.At != 0 && func() bool { x, _ := r.Float64(); return x != float64(f.At) }() {")}},
 	{[]string{"1m:limit-in-doubt"}, "a disputed stream limit read as none", restoration{pkg: pCollect, run: "^TestStreamLimitInDoubtIsNotNone$",
 		edits: one("internal/collect/recipes.go", "\tif st.MaxBytes.State == value.NotApplicable {\n", "\tif !st.MaxBytes.Known() {\n")}},
+	// ---- phase 1m item 3 (session 466): an index not whole answers no key
+	{[]string{"345#5", "1m:index-whole"}, "a key found once in an index that is not whole", restoration{pkg: pSource, run: "^TestIndex$",
+		edits: one("internal/source/ident.go", "\tcase !x.whole:\n\t\treturn nil, value.Incomplete\n\tcase len(ds) == 1:\n\t\treturn ds[0], value.Found\n", "\tcase len(ds) == 1:\n\t\treturn ds[0], value.Found\n\tcase !x.whole:\n\t\treturn nil, value.Incomplete\n")}},
+	{[]string{"345#5", "1m:roster-absent"}, "a replicated stream with no follower listed read as complete", restoration{pkg: pCollect, run: "^TestReplicaRosterIsTheClusters$",
+		edits: one("internal/collect/inventory.go", "\t\t\tst.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Missing), value.Unread(value.Count, value.Missing)\n\t\t}\n", "\t\t}\n")}},
+	{[]string{"345#5", "1m:roster-members"}, "followers not reconciled to the servers read", restoration{pkg: pCollect, run: "^TestReplicaRosterIsTheClusters$",
+		edits: one("internal/collect/inventory.go", "l != value.Absent || inRoster != len(byName.Keys()) {", "l != value.Absent || (inRoster != len(byName.Keys()) && false) {")}},
+	{[]string{"345#5", "1m:roster-leader"}, "the leader listed as its own follower", restoration{pkg: pCollect, run: "^TestReplicaRosterIsTheClusters$",
+		edits: one("internal/collect/inventory.go", "if _, l := byName.Get(lead.Server); l != value.Absent || inRoster", "if _, l := byName.Get(lead.Server); (l != value.Absent && false) || inRoster")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},
