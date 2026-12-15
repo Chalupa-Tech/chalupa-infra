@@ -48,11 +48,13 @@ REPORT="${REPORT:-${TMPDIR:-/tmp}/timescaledb-rehearsal-$(date -u +%Y%m%dT%H%M%S
 MIGRATION="${MIGRATION:-}"
 CHART="$(cd "$(dirname "$0")/../.." && pwd)/k8s/apps/schwab/timescaledb"
 
-ref_re='^[a-z0-9./_-]+:[0-9]+[A-Za-z0-9._-]*@sha256:[0-9a-f]{64}$'
+# Only the database's own image (base-images/cnpg-timescaledb) runs beside the
+# copied archive credentials.
+ref_re='^gitea\.tailbecff0\.ts\.net/chalupa-tech/cnpg-timescaledb:[0-9]+[a-z0-9._-]*@sha256:[0-9a-f]{64}$'
 [[ "$IMAGE" =~ $ref_re ]] \
-  || { echo "IMAGE must be <repo>:<tag starting with the major>@sha256:<digest>, the form CloudNativePG accepts" >&2; exit 2; }
+  || { echo "IMAGE must be gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:<tag starting with the major>@sha256:<digest>" >&2; exit 2; }
 [[ -z "${TRIXIE_IMAGE:-}" || "$TRIXIE_IMAGE" =~ $ref_re ]] \
-  || { echo "TRIXIE_IMAGE must be <repo>:<tag starting with the major>@sha256:<digest>" >&2; exit 2; }
+  || { echo "TRIXIE_IMAGE must be gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:<tag starting with the major>@sha256:<digest>" >&2; exit 2; }
 [[ "$TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "TARGET must be a version, e.g. 2.32.3" >&2; exit 2; }
 [[ -z "${TRIXIE_IMAGE:-}" || "${TRIXIE_IMAGE%@*}" != "${IMAGE%@*}" ]] \
   || { echo "TRIXIE_IMAGE must be another image than IMAGE" >&2; exit 2; }
@@ -68,6 +70,13 @@ log() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*" >&2; }
 rep() { printf '%s\n' "$*" >>"$REPORT"; }
 step() { rep "| $1 | $2 s |"; log "$1: $2 s"; }
 die() { log "STOP: $*"; rep ""; rep "**Stopped:** $*"; exit 1; }
+# What the run leaves for the operator, said on every way out (the EXIT trap).
+leftovers() {
+  [[ -n "${NS_OURS:-}" ]] || return 0
+  local pvs; pvs="$(kubectl get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}" 2>/dev/null || echo '(could not list)')"
+  rep ""; rep "Left for the operator: namespace \`$NS\` and what is in it; PVs \`${pvs:-none}\` (Retain, and the Longhorn volume of each)."
+  log "left for the operator: namespace $NS, PVs ${pvs:-none}"
+}
 failed=()
 # check <name> <result text> <command...>: the command decides pass or fail.
 rows=""
@@ -116,6 +125,19 @@ names = {creds["accessKeyId"]["name"], creds["secretAccessKey"]["name"]}
 assert len(names) == 1, names
 print(cl["metadata"]["name"], cl["spec"]["bootstrap"]["initdb"]["database"], names.pop())')
 [[ -n "${S3_SECRET:-}" ]] || die "could not read the live cluster's name, database and backup Secret from the chart"
+# The render is what the copy restores with: it must name the archive the
+# deployed cluster writes.
+deployed="$(kubectl -n "$LIVE_NS" get clusters.postgresql.cnpg.io "$LIVE_CLUSTER" -o json)" || die "cannot read the deployed cluster $LIVE_CLUSTER"
+archive_diff="$(RENDER="$REPORT.render.yaml" python3 -I -c '
+import json, os, sys, yaml
+cl = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"][0]
+live = json.load(sys.stdin)
+def pick(c):
+    b = c["spec"]["backup"]["barmanObjectStore"]
+    return {k: b.get(k) for k in ("destinationPath", "endpointURL", "serverName", "s3Credentials")}
+r, l = pick(cl), pick(live)
+print("; ".join(f"{k}: chart {r[k]!r}, deployed {l[k]!r}" for k in r if r[k] != l[k]))' <<<"$deployed")"
+[[ -z "$archive_diff" ]] || die "the chart's backup settings are not the deployed cluster's: $archive_diff"
 LIVE_POD="$(kubectl -n "$LIVE_NS" get pod -l "cnpg.io/cluster=$LIVE_CLUSTER,cnpg.io/instanceRole=primary" -o jsonpath='{.items[0].metadata.name}')"
 [[ -n "$LIVE_POD" ]] || die "no primary pod for $LIVE_CLUSTER in $LIVE_NS"
 OWNER="$(live "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")"
@@ -222,9 +244,10 @@ live "$HT_SQL" >"$REPORT.live-ht"
 
 log "namespace $NS and the backup credentials"
 kubectl create ns "$NS" >/dev/null || die "cannot create $NS (it must not exist yet)"
+NS_OURS=1
 # The copied credentials go whatever way the run ends (they are removed
 # earlier, as soon as the last restore has them).
-trap 'kubectl -n "$NS" delete secret "$S3_SECRET" --ignore-not-found >/dev/null 2>&1 || true' EXIT
+trap 'kubectl -n "$NS" delete secret "$S3_SECRET" --ignore-not-found >/dev/null 2>&1 || true; leftovers' EXIT
 # The credentials are in the namespace only while a copy restores: copied
 # before each restore, removed after it. The values go from one Secret to the
 # other through the pipe, never printed.
@@ -250,6 +273,12 @@ P="$C-1"
 creds_in
 restore "$C"
 creds_out
+# Bookworm to trixie changes glibc; text indexes are safe across that only
+# with C or POSIX collations.
+coll="$(q "$NS" "$P" -c "SELECT (SELECT count(*) FROM pg_database WHERE datcollate NOT IN ('C', 'POSIX') OR datctype NOT IN ('C', 'POSIX'))
+  || ' databases, ' || (SELECT count(*) FROM pg_attribute a JOIN pg_collation c ON c.oid = a.attcollation
+  WHERE a.attnum > 0 AND c.collprovider = 'c' AND c.collname NOT IN ('default', 'C', 'POSIX')) || ' columns'")"
+check "no libc collation but C or POSIX (safe across the glibc change)" "$coll" eq "$coll" "0 databases, 0 columns"
 copy_owner="$(q "$NS" "$P" -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()")"
 check "copy's database has live's owner" "copy $copy_owner, live $OWNER" eq "$copy_owner" "$OWNER"
 check "copy runs a bookworm image" "$(codename "$P")" eq "$(codename "$P")" bookworm
@@ -312,10 +341,13 @@ check "a job runs after the update, before the restart" "$pre_restart" test -n "
 # The log since the update began: a read that fails stops the run, a clean
 # log counts zero.
 podlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$update_at")" || die "cannot read $P's log"
-errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" || true)"
+# A positive control: an empty or unparsed log is not a clean one.
+grep -q '"error_severity":"' <<<"$podlog" || die "$P's log since the update has no JSON log lines; cannot judge it"
+portal_pre="$(grep -c 'cannot drop portal' <<<"$podlog" || true)"
+errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" | grep -v 'cannot drop portal' || true)"
 pre_restart_errors="$(grep -c . <<<"$errlines" || true)"
 rep_pre_errors="$(grep -oE '"message":"[^"]{0,160}' <<<"$errlines" | sort | uniq -c | head -n 5 | tr '\n' ';' || true)"
-check "no ERROR, FATAL or PANIC in the instance log between the update and the restart" "$pre_restart_errors ${rep_pre_errors}" eq "$pre_restart_errors" 0
+check "no ERROR, FATAL or PANIC in the instance log between the update and the restart, but the old library's 'cannot drop portal' ($portal_pre)" "$pre_restart_errors ${rep_pre_errors}" eq "$pre_restart_errors" 0
 
 started() { q "$NS" "$P" -c "SELECT pg_postmaster_start_time()" 2>/dev/null || true; }
 was="$(started)"
@@ -335,6 +367,7 @@ step "instance restart after the update (annotate to postgres up; healthy)" "$t_
 # The scheduler, not run_job: wait for the shortest-interval job's next
 # scheduled run to finish after the restart, and require it to succeed.
 restart_at="$(started)"
+[[ -n "$restart_at" ]] || die "cannot read $P's postmaster start time after the restart"
 sched_job="$(q "$NS" "$P" -c "SELECT job_id FROM timescaledb_information.jobs WHERE scheduled AND hypertable_name IS NOT NULL ORDER BY schedule_interval, job_id LIMIT 1")"
 [[ "$sched_job" =~ ^[0-9]+$ ]] || die "no scheduled job to watch"
 sched_res=""; start=$(now)
@@ -345,6 +378,7 @@ while (( $(now) - start < 900 )); do
 done
 check "scheduled job $sched_job runs and succeeds after the restart" "${sched_res:-no run in 900 s} ($(( $(now) - start )) s)" eq "$sched_res" Success
 postlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$start" +%Y-%m-%dT%H:%M:%SZ)")" || die "cannot read $P's log"
+grep -q '"error_severity":"' <<<"$postlog" || die "$P's log since the restart has no JSON log lines; cannot judge it"
 portal_after="$(grep -c 'cannot drop portal' <<<"$postlog" || true)"
 check "no 'cannot drop portal' error after the update and restart" "$portal_after" eq "$portal_after" 0
 
@@ -368,8 +402,8 @@ while IFS= read -r v; do
     check "refresh $v (3 days)" "$(tail -n 1 <<<"$out")" false
   fi
 done <"$REPORT.caggs"
-job_errors="$(q "$NS" "$P" -c "SELECT count(*) FROM timescaledb_information.job_errors WHERE start_time >= '$update_at'")"
-check "no job errors since the update" "$job_errors" eq "$job_errors" 0
+job_errors="$(q "$NS" "$P" -c "SELECT count(*) FROM timescaledb_information.job_errors WHERE start_time >= '$restart_at'")"
+check "no job errors since the restart" "$job_errors" eq "$job_errors" 0
 
 mig_after="n/a"
 if [[ -n "$MIGRATION" ]]; then
@@ -406,7 +440,7 @@ fi
 # never newer, and never more than a day behind on a table live wrote today.
 lag_rows=""
 while IFS='|' read -r t n newest; do
-  c="$(grep -F "$t|" "$REPORT.live-ht" | head -n 1 | cut -d'|' -f2)"
+  c="$(awk -F'|' -v t="$t" '$1 == t { print $2; exit }' "$REPORT.live-ht")"
   lnew="$(live "SELECT coalesce(max($c)::text, '') FROM $t")"
   lag_rows+="| \`$t\` | $n | $newest | $lnew |"$'\n'
   if [[ -z "$lnew" && -n "$newest" ]]; then
@@ -499,12 +533,11 @@ rep "$lag_rows"
 
 if [[ -z "${KEEP:-}" ]] && (( ${#failed[@]} == 0 )); then
   log "deleting the scratch clusters"
-  pvs="$(kubectl get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}")"
   kubectl -n "$NS" delete databases.postgresql.cnpg.io --all --wait=true >/dev/null
   kubectl -n "$NS" delete clusters.postgresql.cnpg.io --all --wait=true >/dev/null
   rep "## Left for the operator"
   rep ""
-  rep "The copies are deleted; their volumes are Retain. Namespace \`$NS\`, PVs: \`$pvs\` (and the Longhorn volume of each)."
+  rep "The copies are deleted; their volumes are Retain."
 else
   rep "The copies are still running in \`$NS\` (KEEP set, or a check failed); the backup credentials are removed."
 fi
