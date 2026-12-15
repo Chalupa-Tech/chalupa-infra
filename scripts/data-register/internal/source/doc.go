@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"math"
-	"math/big"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -613,81 +612,20 @@ func (d *Doc) quantity0(path string) value.Value {
 	return value.Of(value.Bytes, float64(n))
 }
 
-// parseQuantity parses a Kubernetes quantity in the full grammar of
-// k8s.io/apimachinery's resource.Quantity (brief source K8):
-//
-//	<quantity>        ::= <signedNumber><suffix>
-//	<number>          ::= <digits> | <digits>.<digits> | <digits>. | .<digits>
-//	<suffix>          ::= <binarySI> | <decimalExponent> | <decimalSI>
-//	<binarySI>        ::= Ki | Mi | Gi | Ti | Pi | Ei
-//	<decimalSI>       ::= n | u | m | "" | k | M | G | T | P | E
-//	<decimalExponent> ::= "e" <signedNumber> | "E" <signedNumber>
-//
-// in exact arithmetic, and returns it as whole bytes rounded up, as
-// Quantity.Value does. A negative quantity or one beyond int64 is not a size.
+// parseQuantity parses a Kubernetes quantity with the owner's own parser,
+// k8s.io/apimachinery's resource.ParseQuantity (brief source K8), not a
+// port of its grammar: a port covered a subset and differed at the edges
+// (Codex review 345 #11). It returns whole bytes rounded up, as
+// Quantity.Value does. A negative quantity, one the owner clamped to the
+// int64 maximum (it does so for any larger), or text over
+// 64 bytes is not a size.
 func parseQuantity(s string) (int64, bool) {
-	r, ok := quantity(s)
-	if !ok || r.Sign() < 0 {
+	if len(s) > 64 {
 		return 0, false
 	}
-	// round up to a whole number
-	q, m := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
-	if m.Sign() != 0 {
-		q.Add(q, big.NewInt(1))
-	}
-	if !q.IsInt64() {
+	q, err := resource.ParseQuantity(s)
+	if err != nil || q.Sign() < 0 || q.CmpInt64(math.MaxInt64) >= 0 {
 		return 0, false
 	}
-	return q.Int64(), true
-}
-
-var (
-	reQuantity = regexp.MustCompile(`^([+-]?)([0-9]*)(?:\.([0-9]*))?(Ki|Mi|Gi|Ti|Pi|Ei|[eE][+-]?[0-9]+|[numkMGTPE]?)$`)
-	binarySI   = map[string]int64{"Ki": 10, "Mi": 20, "Gi": 30, "Ti": 40, "Pi": 50, "Ei": 60}
-	decimalSI  = map[string]int64{"n": -9, "u": -6, "m": -3, "": 0, "k": 3, "M": 6, "G": 9, "T": 12, "P": 15, "E": 18}
-)
-
-func quantity(s string) (*big.Rat, bool) {
-	m := reQuantity.FindStringSubmatch(s)
-	if m == nil || (m[2] == "" && m[3] == "") || len(s) > 64 {
-		return nil, false
-	}
-	r, ok := new(big.Rat).SetString(m[2] + "." + m[3] + "0")
-	if m[2] == "" {
-		r, ok = new(big.Rat).SetString("0." + m[3])
-	}
-	if !ok {
-		return nil, false
-	}
-	if m[1] == "-" {
-		r.Neg(r)
-	}
-	pow := func(base, exp int64) *big.Rat {
-		x := new(big.Int).Exp(big.NewInt(base), big.NewInt(abs(exp)), nil)
-		if exp < 0 {
-			return new(big.Rat).SetFrac(big.NewInt(1), x)
-		}
-		return new(big.Rat).SetInt(x)
-	}
-	suf := m[4]
-	switch {
-	case binarySI[suf] != 0:
-		r.Mul(r, pow(2, binarySI[suf]))
-	case len(suf) > 1 && (suf[0] == 'e' || suf[0] == 'E'):
-		e, err := strconv.ParseInt(suf[1:], 10, 64)
-		if err != nil || abs(e) > 64 {
-			return nil, false
-		}
-		r.Mul(r, pow(10, e))
-	default:
-		r.Mul(r, pow(10, decimalSI[suf]))
-	}
-	return r, true
-}
-
-func abs(x int64) int64 {
-	if x < 0 {
-		return -x
-	}
-	return x
+	return q.Value(), true
 }

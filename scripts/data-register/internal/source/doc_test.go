@@ -308,9 +308,19 @@ func TestParseQuantity(t *testing.T) {
 			t.Errorf("%q: got %d %v want %d", s, got, good, want)
 		}
 	}
-	for _, s := range []string{"", "garbage", "Gi", "1e", "e3", ".", "-1Gi", "1XB", "1.2.3", "10Zi", "9999Ei", "NaN", "Inf", "1 Gi"} {
+	// 9999Ei the owner clamps to the int64 maximum: a clamped value is no
+	// size (Codex review 345 #11)
+	for _, s := range []string{"", "garbage", "1e", "-1Gi", "1XB", "1.2.3", "10Zi", "9999Ei", "9223372036854775807", "NaN", "Inf", "1 Gi", strings.Repeat("1", 65)} {
 		if got, good := parseQuantity(s); good {
 			t.Errorf("%q accepted as %d", s, got)
+		}
+	}
+	// The owner's grammar at its edges, as resource.ParseQuantity reads
+	// it (k8s.io/apimachinery v0.34.0): a bare suffix, a bare exponent and
+	// a bare point are zero there, so they are zero here.
+	for _, s := range []string{"Gi", "e3", "."} {
+		if got, good := parseQuantity(s); !good || got != 0 {
+			t.Errorf("%q: got %d %v, the owner reads 0", s, got, good)
 		}
 	}
 }

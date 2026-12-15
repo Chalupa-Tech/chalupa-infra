@@ -138,10 +138,22 @@ func TestReadingsAreWellFormed(t *testing.T) {
 // value out of range is not a word (P10): e2#83, e4#20, e4#32, e4#54, e4#70.
 func TestCanonicalWords(t *testing.T) {
 	for set, cases := range map[string]map[string]string{
+		// Kubernetes validates a CronJob's schedule with robfig/cron/v3's
+		// ParseStandard and refuses TZ in it: names, steps over ranges and
+		// descriptors are schedules there, so they are here (Codex review
+		// 345 #11).
 		"cron": {"0 3 * * *": "0 3 * * *", "*/15  1-5 * * 1,3": "*/15 1-5 * * 1,3", "@daily": "@daily",
-			"99 99 99 99 99": "", "999999999999 1 1 1 1": "", "0 3 * *": "", "0 3 * * 8": "", "5-2 * * * *": ""},
-		"duration-flag": {"14d": "14d", "014d": "14d", "1.5y": "1.5y", "3": "3",
-			"937461289374612893746128d": "", "200y": "", "14x": "", "": ""},
+			"0 9 * * MON-FRI": "0 9 * * MON-FRI", "0 0 1 JAN *": "0 0 1 JAN *", "1-30/5 * * * *": "1-30/5 * * * *", "@every 1h": "@every 1h",
+			"99 99 99 99 99": "", "999999999999 1 1 1 1": "", "0 3 * *": "", "0 3 * * 8": "", "5-2 * * * *": "",
+			"TZ=UTC 0 3 * * *": "", "CRON_TZ=UTC 0 3 * * *": "", "0 0 3 * * *": ""},
+		// The owner's own cases: TestDurationSetFailure and
+		// TestDurationSetSuccess of VictoriaMetrics v1.138.0
+		// lib/flagutil/duration_test.go; the member is the valueString
+		// Set keeps.
+		"duration-flag": {"0": "0", "1": "1", "123.456": "123.456", "1h": "1h", "1.5d": "1.5d", "2.3W": "2.3w", "1w": "1w",
+			"0.25y": "0.25y", "3M": "3M", "100y": "100y", "014d": "014d", "1y30d": "1y30d",
+			"foobar": "", "5foobar": "", "ah": "", "134xd": "", "2.43sdfw": "", "12345": "", "999y": "", "100000000000y": "",
+			"-1": "", "-34h": "", "1mM": "", "1m": "", "": ""},
 	} {
 		for in, want := range cases {
 			v := W(set, in)

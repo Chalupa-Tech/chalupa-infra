@@ -1,6 +1,8 @@
 package value
 
 import (
+	"github.com/VictoriaMetrics/metricsql"
+	"github.com/robfig/cron/v3"
 	"regexp"
 	"sort"
 	"strconv"
@@ -54,71 +56,57 @@ var canonical = map[string]func(string) (string, bool){
 	"cron":          canonCron,
 }
 
-// canonDuration is a VictoriaMetrics duration flag: a number and an
-// optional unit (h, d, w, y; none is months), at most 100 years.
-func canonDuration(s string) (string, bool) {
-	m := reDuration.FindStringSubmatch(s)
-	if m == nil {
+// canonDuration is a VictoriaMetrics retentionPeriod flag, read as the
+// owner reads it: RetentionDuration.Set of lib/flagutil/duration.go at
+// VictoriaMetrics v1.138.0 (the version deployed), with its suffix
+// grammar from metricsql.PositiveDurationValue, the owner's own code. A
+// port of the grammar covered a subset (Codex review 345 #11). The member
+// is the text Set keeps (valueString): months as given, a duration lower
+// cased. Empty, which Set reads as the default, is no member: the flag's
+// text is what is published.
+func canonDuration(value string) (string, bool) {
+	const maxMonths = 12 * 100
+	const msecsPer31Days = 31 * 24 * 3600 * 1000
+	if value == "" || len(value) > 100 {
 		return "", false
 	}
-	f, err := strconv.ParseFloat(m[1], 64)
-	if err != nil {
-		return "", false
-	}
-	hours := map[string]float64{"h": 1, "d": 24, "w": 24 * 7, "y": 24 * 365, "": 24 * 31}[m[2]]
-	if f*hours > 100*24*365 {
-		return "", false
-	}
-	return strconv.FormatFloat(f, 'f', -1, 64) + m[2], true
-}
-
-var reDuration = regexp.MustCompile(`^([0-9]{1,6}(?:\.[0-9]{1,3})?)([hdwy]?)$`)
-
-// canonCron is a five-field cron schedule whose every field is in range,
-// or a named schedule.
-func canonCron(s string) (string, bool) {
-	if named[s] {
-		return s, true
-	}
-	fields := strings.Fields(s)
-	if len(fields) != 5 || len(s) > 100 {
-		return "", false
-	}
-	limits := [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
-	for i, f := range fields {
-		if !cronField(f, limits[i][0], limits[i][1]) {
+	if cut, found := strings.CutSuffix(value, "M"); found {
+		months, err := strconv.ParseFloat(cut, 64)
+		if err != nil || months > maxMonths || months < 0 {
 			return "", false
 		}
+		return value, true
 	}
-	return strings.Join(fields, " "), true
+	if months, err := strconv.ParseFloat(value, 64); err == nil {
+		if months > maxMonths || months < 0 {
+			return "", false
+		}
+		return value, true
+	}
+	value = strings.ToLower(value)
+	if strings.HasSuffix(value, "m") {
+		return "", false // lower case m is minutes, refused for retention
+	}
+	msecs, err := metricsql.PositiveDurationValue(value, 0)
+	if err != nil || msecs/msecsPer31Days > maxMonths {
+		return "", false
+	}
+	return value, true
 }
 
-var named = map[string]bool{"@yearly": true, "@annually": true, "@monthly": true, "@weekly": true, "@daily": true, "@midnight": true, "@hourly": true}
-
-func cronField(f string, lo, hi int) bool {
-	for _, part := range strings.Split(f, ",") {
-		rng, step, hasStep := strings.Cut(part, "/")
-		if hasStep {
-			n, err := strconv.Atoi(step)
-			if err != nil || n < 1 || n > hi {
-				return false
-			}
-		}
-		if rng == "*" || rng == "?" {
-			continue
-		}
-		a, b, isRange := strings.Cut(rng, "-")
-		x, err1 := strconv.Atoi(a)
-		y := x
-		var err2 error
-		if isRange {
-			y, err2 = strconv.Atoi(b)
-		}
-		if err1 != nil || err2 != nil || x < lo || y > hi || x > y {
-			return false
-		}
+// canonCron is a CronJob schedule as Kubernetes validates it: the
+// standard parser of github.com/robfig/cron/v3 (five fields, or a
+// descriptor), and no TZ or CRON_TZ in the schedule, which Kubernetes
+// refuses (spec.timeZone carries it). The owner's parser, not a port
+// (Codex review 345 #11). The member is its fields joined by one space.
+func canonCron(s string) (string, bool) {
+	if len(s) > 100 || strings.Contains(s, "TZ") {
+		return "", false
 	}
-	return true
+	if _, err := cron.ParseStandard(s); err != nil {
+		return "", false
+	}
+	return strings.Join(strings.Fields(s), " "), true
 }
 
 // InSet reports s as a member of the word set.

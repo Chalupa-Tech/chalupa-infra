@@ -312,6 +312,17 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", "  and ch.range_end > now() - interval '30 days' and ch.range_end <= now() + interval '1 day'\n", "")}},
 	{[]string{"345#8", "1m:zero-time"}, "a zero-time sentinel read as a time", restoration{pkg: pSource, run: "^TestTimeValues$",
 		edits: one("internal/source/doc.go", "\tif t.IsZero() || !t.After(time.Unix(0, 0)) {\n", "\tif false {\n")}},
+	// ---- phase 1m item 7 (session 466): the owners' parsers, at their edges
+	{[]string{"345#11", "e2#83", "1m:cron-tz"}, "a schedule with TZ, which Kubernetes refuses, read as one", restoration{pkg: pValue, run: "^TestCanonicalWords$",
+		edits: one("internal/value/names.go", `if len(s) > 100 || strings.Contains(s, "TZ") {`, `if len(s) > 100 {`)}},
+	{[]string{"345#11", "e2#83", "1m:cron-five"}, "a schedule read by the five-field subset", restoration{pkg: pValue, run: "^TestCanonicalWords$",
+		edits: one("internal/value/names.go", "\tif _, err := cron.ParseStandard(s); err != nil {\n", "\tif _, err := cron.ParseStandard(s); err != nil || len(strings.Fields(s)) != 5 {\n")}},
+	{[]string{"345#11", "e4#70", "1m:duration-minutes"}, "a retention in minutes read as months", restoration{pkg: pValue, run: "^TestCanonicalWords$",
+		edits: one("internal/value/names.go", "\tif strings.HasSuffix(value, \"m\") {\n", "\tif strings.HasSuffix(value, \"m\") && false {\n")}},
+	{[]string{"345#11", "e4#70", "1m:duration-max"}, "a retention over the owner's 100 years read", restoration{pkg: pValue, run: "^TestCanonicalWords$",
+		edits: one("internal/value/names.go", "\tif err != nil || msecs/msecsPer31Days > maxMonths {\n", "\tif _ = msecs; err != nil {\n")}},
+	{[]string{"345#11", "e2#88", "1m:quantity-clamp"}, "a quantity the owner clamped read as a size", restoration{pkg: pSource, run: "^TestParseQuantity$",
+		edits: one("internal/source/doc.go", "q.CmpInt64(math.MaxInt64) >= 0 {", "q.CmpInt64(math.MaxInt64) > 0 {")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},
