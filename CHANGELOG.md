@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase-131, Grafana's database password out of git)
+
+- The TimescaleDB datasource no longer holds the `grafana` role's password: `secureJsonData.password` is `${GRAFANA_TIMESCALEDB_PASSWORD}`, an environment variable of the Grafana pod (`grafana.envValueFrom`) from the Secret `grafana-timescaledb-secret`, which the ExternalSecret of that name fills from OpenBao.
+  The literal added in #296 is still in git history, so it is rotated: the old value stops working once the OpenBao value changes (`docs/runbooks/grafana-database-password.md`).
+- The password moves to its own OpenBao path, `secret/data/schwab-ddowell/timescaledb/grafana` (property `password`), read by both the timescaledb chart (`vault.grafanaSecretPath`: the managed role and the init SQL) and a new SecretStore on Grafana's service account.
+  The policy `grafana-timescaledb-reader-policy` and role `grafana-timescaledb-reader-role` (`openbao_setup`) read that path only: a policy grants a path, and the old one also holds `app_password`.
+- `lint/check_datasource_secrets.py`, run by `shared-rules.yml` (Datasource Secrets, with `k8s/platform/**` added to its path filter): a literal under any datasource's `secureJsonData` fails the build, with failing and passing fixtures under `lint/fixtures/datasource-secrets`.
+
 ### Added (data-estate phase 1zy, the Sharadar pulls in the cluster)
 
 - Chart `k8s/apps/schwab/sharadar` (app `schwab-ddowell-sharadar`): three suspended CronJobs, `sharadar-receive`, `sharadar-digest-baselines` and `sharadar-day4`, that run py-ranking-rig's `scripts/sharadar_checks/run.sh` from the rig's image (v0.4.0, moved by hand: the rig's release moves only the ranking-rig chart). The ExternalSecret `sharadar-api` reads the paid key from OpenBao `secret/schwab-ddowell/sharadar` through the namespace's `vault-backend`, and only `sharadar-day4` mounts it. The Jobs run as their own service account with no token, so they cannot use the default account that OpenBao's `schwab-ddowell-role` trusts.

@@ -230,3 +230,45 @@
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
   changed_when: true
   no_log: true
+
+# ----- Grafana: the grafana role's database password (platform phase-131) -----
+#
+# Grafana's TimescaleDB datasource reads the `grafana` role's password from a
+# Secret, not from git. The Grafana pod's own service account logs in through
+# this role and may read one path: the password the timescaledb chart also gives
+# CloudNativePG's managed role. It has its own path, not a property of
+# secret/data/schwab-ddowell/timescaledb, because a policy grants a path and
+# that one also holds app_password, the market database's read-write password.
+# The value is seeded and rotated by hand (docs/runbooks/grafana-database-password.md),
+# not here.
+
+- name: Write grafana-timescaledb-reader policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/grafana-timescaledb-reader-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # The grafana database role's password, and nothing else.
+        path "secret/data/schwab-ddowell/timescaledb/grafana" {
+          capabilities = ["read"]
+        }
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
+- name: Write grafana-timescaledb-reader K8s auth role
+  ansible.builtin.shell: |
+    kubectl exec -n openbao openbao-0 -- sh -c "
+      BAO_TOKEN={{ openbao_setup_root_token }} bao write auth/kubernetes/role/grafana-timescaledb-reader-role \
+        bound_service_account_names=observability-grafana \
+        bound_service_account_namespaces=observability \
+        policies=grafana-timescaledb-reader-policy \
+        ttl=1h
+    "
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  changed_when: true
+  no_log: true

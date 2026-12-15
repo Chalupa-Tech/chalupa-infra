@@ -43,6 +43,11 @@ monitoring:
 vault:
   secretPath: "secret/data/schwab-ddowell/timescaledb"
   papertraderSecretPath: "secret/data/schwab-ddowell/timescaledb/papertrader"
+  # The grafana role's password. Read by this chart (the managed role and the
+  # init SQL) and by Grafana's own SecretStore in the observability namespace,
+  # whose OpenBao policy reads this one path and nothing else; app_password
+  # stays on secretPath, out of that policy's reach.
+  grafanaSecretPath: "secret/data/schwab-ddowell/timescaledb/grafana"
   notifySecretPath: "secret/data/schwab-ddowell/timescaledb/notify"
   pricereaderSecretPath: "secret/data/schwab-ddowell/timescaledb/pricereader"
   # Read by this chart (the managed role) and by the ranking-rig chart's own
