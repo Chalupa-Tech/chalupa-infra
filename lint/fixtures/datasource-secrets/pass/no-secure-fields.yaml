@@ -1,0 +1,6 @@
+datasources:
+  - name: Example
+    type: prometheus
+    url: http://example:8428
+    jsonData:
+      timeInterval: 30s

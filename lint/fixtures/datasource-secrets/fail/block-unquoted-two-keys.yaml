@@ -1,0 +1,6 @@
+datasources:
+  - name: Example
+    type: infinity
+    secureJsonData:
+      apiKey: ${EXAMPLE_API_KEY}
+      basicAuthPassword: plain-text-value  # a trailing comment does not make it a reference
