@@ -1,0 +1,1 @@
+{"datasources": [{"name": "Example", "secureJsonData": {"password": "${EXAMPLE_PASSWORD}"}}]}

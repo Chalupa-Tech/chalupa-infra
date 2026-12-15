@@ -11,6 +11,8 @@ name: Shared Rules
 # - lint/squawk.toml: squawk over the TimescaleDB migrations.
 # - lint/kyverno: our Kyverno policies, tested, then applied to every app
 #   chart as `helm template` renders it.
+# - lint/check_datasource_secrets.py: no Grafana datasource under k8s/ holds a
+#   secret as a literal (platform phase-131).
 
 on:
   push:
@@ -18,6 +20,7 @@ on:
     paths:
       - 'lint/**'
       - 'k8s/apps/**'
+      - 'k8s/platform/**'
       - '.github/workflows/shared-rules.yml'
       - '.github/workflows/go-ci-reusable.yml'
   pull_request:
@@ -25,6 +28,7 @@ on:
     paths:
       - 'lint/**'
       - 'k8s/apps/**'
+      - 'k8s/platform/**'
       - '.github/workflows/shared-rules.yml'
       - '.github/workflows/go-ci-reusable.yml'
 
@@ -116,6 +120,22 @@ jobs:
           fi
       - name: squawk
         run: squawk --config lint/squawk.toml k8s/apps/schwab/timescaledb/migrations/*.sql
+
+  datasource-secrets:
+    name: Datasource Secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The rule's own failing and passing fixtures, then every file under k8s/.
+      # A literal under secureJsonData is a secret readable by whoever can read
+      # the repository; the report names the file, line and key, never the value.
+      - name: Rule tests
+        run: python3 -m unittest lint/test_check_datasource_secrets.py
+      - name: No literal under secureJsonData
+        run: python3 lint/check_datasource_secrets.py
 
   charts:
     name: Chart Policies

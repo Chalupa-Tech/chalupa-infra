@@ -185,6 +185,14 @@ victoria-metrics-k8s-stack:
     envFromSecret: "grafana-oidc-secret"
     env:
       GF_DEFAULT_APP_TITLE: "Chalupa Infra"
+    # The TimescaleDB datasource's password (templates/timescaledb-datasource.yaml
+    # names this variable). Read when the pod starts: a rotated value reaches
+    # Grafana at its next restart (docs/runbooks/grafana-database-password.md).
+    envValueFrom:
+      GRAFANA_TIMESCALEDB_PASSWORD:
+        secretKeyRef:
+          name: grafana-timescaledb-secret
+          key: password
     grafana.ini:
       # NOTE: plugins.preinstall_sync is handled by the Helm chart's `plugins:`
       # list above — it sets GF_PLUGINS_PREINSTALL_SYNC env var automatically.

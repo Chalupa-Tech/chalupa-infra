@@ -25,4 +25,6 @@ data:
           postgresVersion: 1600
           maxOpenConns: 5
         secureJsonData:
-          password: "97ee0745384f2bbf0afcce7e7ae40d0d68ad0f3dae4edb2c"
+          # Grafana expands ${VAR} in a provisioned datasource from its own environment;
+          # the value is the grafana role's password from OpenBao (grafana-timescaledb-secret.yaml).
+          password: ${GRAFANA_TIMESCALEDB_PASSWORD}
