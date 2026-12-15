@@ -407,3 +407,37 @@ func TestExpositionDuplicates(t *testing.T) {
 		t.Errorf("ambiguous flag answered %q", s)
 	}
 }
+
+// Codex review 466 #6 and #7: a whole number is read from the server's
+// text, not from the float it rounds to, and a number's text is bounded
+// before it is expanded.
+func TestWholeNumbersFromTheWireText(t *testing.T) {
+	by := map[string]string{"job": "j", "instance": ""}
+	for text, want := range map[string]bool{"5": true, "1.2345e+09": true, "4536597527": true, "5.0000000000000001": false, "5.5": false} {
+		v, _, _ := ok(t, body(sample(`"job":"j","instance":"i"`, text)))
+		if got := v.AggregateOf(value.Bytes, by); got.Known() != want {
+			t.Errorf("bytes %q: %v, want known %v", text, got, want)
+		}
+	}
+	// a rate need not be whole
+	v, _, _ := ok(t, body(sample(`"job":"j","instance":"i"`, "5.5")))
+	if got := v.AggregateOf(value.PerDay, by); !got.Known() || got.F() != 5.5 {
+		t.Errorf("a rate of 5.5: %v", got)
+	}
+	// an evaluation time whose exponent would expand without bound
+	huge := `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1e99999999,"1"]}]}}`
+	if _, p, _, _ := vec(t, huge); p == nil {
+		t.Error("an evaluation time of 1e99999999 decoded")
+	}
+	// 1e-65 first: without the exponent bound the owner's parser takes
+	// minutes over the next ones (seen in session 466's restoration run),
+	// so a missing bound must fail here before it reaches them
+	for _, q := range []string{"1e-65", "1e65", "1e2147483648"} {
+		if n, ok := parseQuantity(q); ok {
+			t.Fatalf("quantity %q read as %d", q, n)
+		}
+	}
+	if n, ok := parseQuantity("1e9"); !ok || n != 1_000_000_000 {
+		t.Errorf("quantity 1e9: %d %v", n, ok)
+	}
+}

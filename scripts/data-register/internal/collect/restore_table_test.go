@@ -336,6 +336,10 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/recipes.go", "\t\t\t\tcontinue // an earlier Cluster's\n", "\t\t\t\t// an earlier Cluster's\n")}},
 	{[]string{"466#4", "1m:backup-same-second"}, "a Backup of the Cluster's own second taken as this Cluster's", restoration{pkg: pCollect, run: "^TestRecoveryIdentityAndAttempts$",
 		edits: one("internal/collect/recipes.go", "\t\t\tcase !bornOK || !ok || at.Equal(born):\n", "\t\t\tcase !bornOK || !ok:\n")}},
+	{[]string{"466#6", "1m:wire-whole"}, "a whole number read from the float its text rounded to", restoration{pkg: pSource, run: "^TestWholeNumbersFromTheWireText$",
+		edits: one("internal/source/decoders.go", "if (k == value.Count || k == value.Bytes) && !v.samples[0].exact {", "if (k == value.Count || k == value.Bytes) && !v.samples[0].exact && false {")}},
+	{[]string{"466#6", "466#7", "1m:quantity-exponent"}, "a quantity's exponent left to the owner's narrowing parser", restoration{pkg: pSource, run: "^TestWholeNumbersFromTheWireText$",
+		edits: one("internal/source/doc.go", "err != nil || e > 64 || e < -64 {", "err != nil || e > 1<<62 {")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,7 +23,23 @@ import (
 type vsample struct {
 	labels map[string]string
 	v      float64
+	// exact: the sample's text is exactly v, so a whole number read
+	// from it is the one the server wrote (Codex review 466 #6)
+	exact bool
 }
+
+// exactNumber is a number's decimal text as an exact rational, bounded
+// before it is expanded: at most 64 bytes and an exponent of at most three
+// digits, so a short text cannot make the collector build a huge integer
+// after kubectl has returned (Codex review 466 #7).
+func exactNumber(s string) (*big.Rat, bool) {
+	if len(s) > 64 || !reNumber.MatchString(s) {
+		return nil, false
+	}
+	return new(big.Rat).SetString(s)
+}
+
+var reNumber = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]{1,3})?$`)
 
 // Vector is a decoded instant-query result. Every sample decoded, or the
 // whole read is a problem: a partly readable answer is not taken as whole.
@@ -65,7 +82,7 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 		// time 100 ns away to the one asked (Codex review 369 #7)
 		if t, isNum := pair[0].v.(json.Number); !isNum {
 			pair[0].fail(pair[0].path, "not a number")
-		} else if r, ok := new(big.Rat).SetString(string(t)); !ok {
+		} else if r, ok := exactNumber(string(t)); !ok {
 			pair[0].fail(pair[0].path, "not a number")
 		} else if f.At != 0 && r.Cmp(big.NewRat(f.At, 1)) != 0 {
 			pair[0].fail(pair[0].path, "evaluated at another time than the one asked")
@@ -79,7 +96,8 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			pair[1].fail(pair[1].path, "not a number")
 			continue
 		}
-		v.samples = append(v.samples, vsample{labels: labels, v: x})
+		r, ok := exactNumber(s)
+		v.samples = append(v.samples, vsample{labels: labels, v: x, exact: ok && r.Cmp(new(big.Rat).SetFloat64(x)) == 0})
 	}
 	if ps := d.Problems(); len(ps) > 0 {
 		for _, l := range d.Detail() {
@@ -198,6 +216,12 @@ func (v *Vector) scalar(k value.Kind) value.Value {
 	case 0:
 		return value.Unread(k, value.NoSample)
 	case 1:
+		if (k == value.Count || k == value.Bytes) && !v.samples[0].exact {
+			// a whole number is read from the server's text, not from
+			// the float its text rounded to (Codex review 466 #6)
+			v.extra = append(v.extra, Problem{Read: v.Read, Kind: Shape})
+			return value.Unread(k, value.Missing)
+		}
 		return value.Of(k, v.samples[0].v)
 	}
 	v.extra = append(v.extra, Problem{Read: v.Read, Kind: Ambiguous})

@@ -6,6 +6,7 @@ import (
 	"io"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -634,9 +635,19 @@ func (d *Doc) quantity0(path string) value.Value {
 // Quantity.Value does. A negative quantity, one the owner clamped to the
 // int64 maximum (it does so for any larger), or text over
 // 64 bytes is not a size.
+var reExponent = regexp.MustCompile(`[eE]([+-]?[0-9]+)$`)
+
 func parseQuantity(s string) (int64, bool) {
 	if len(s) > 64 {
 		return 0, false
+	}
+	// the owner's parser narrows an exponent to int32 and expands it while
+	// rounding: an exponent beyond 64 is refused before it runs (Codex
+	// review 466 #6, #7)
+	if m := reExponent.FindStringSubmatch(s); m != nil {
+		if e, err := strconv.Atoi(m[1]); err != nil || e > 64 || e < -64 {
+			return 0, false
+		}
 	}
 	q, err := resource.ParseQuantity(s)
 	if err != nil || q.Sign() < 0 || q.CmpInt64(math.MaxInt64) >= 0 {
