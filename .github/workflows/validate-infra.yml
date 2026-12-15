@@ -463,6 +463,8 @@ jobs:
           psql --no-psqlrc -Atc "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'"
 
       - name: Run the migrations against a real TimescaleDB
+        env:
+          DISTRO: ${{ matrix.distro }}
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-db-test.sh

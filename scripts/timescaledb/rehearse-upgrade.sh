@@ -7,7 +7,10 @@
 #      pinned to a Longhorn node, with the chart's own postgresql settings and
 #      resources and no backup section (so nothing is archived over the live
 #      cluster's backups);
-#   2. pre-flight: the checks a newer TimescaleDB refuses to update past;
+#   2. pre-flight: the checks a newer TimescaleDB refuses to update past, and
+#      catalog-checks.sql on live and on the copy; the version record set
+#      back to the installed version when live's names another (a timed hand
+#      step, as on live);
 #   3. ALTER EXTENSION timescaledb UPDATE as a session's first command, timed;
 #      a job run before the instance restart that follows it, and the restart;
 #   4. after it: row counts per hypertable unchanged, one compression and one
@@ -89,9 +92,58 @@ nonempty_file() { [[ -s "$1" ]]; }
 # psql in a pod. -X and one -c per call: each call is its own session.
 q() { local ns="$1" pod="$2"; shift 2
   kubectl -n "$ns" exec "$pod" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" "$@"; }
+# mark <pod>: writes a line to the instance log and sets m to its text, the
+# positive control for a log read (a quiet log is a clean one, an unread one
+# is not).
+mark() { m="rehearse-upgrade marker $(date +%s)-$RANDOM"
+  q "$NS" "$1" -c "DO \$\$BEGIN RAISE WARNING '$m'; END\$\$" >/dev/null 2>&1 || die "cannot write a marker to $1's log"; }
 # Live reads run in read-only transactions: a statement that would write fails.
 live() { kubectl -n "$LIVE_NS" exec "$LIVE_POD" -c postgres -- env PGOPTIONS='-c default_transaction_read_only=on' \
   psql -X -v ON_ERROR_STOP=1 -At -d "$DB" -c "$1"; }
+
+# catalog_checks <label> live|<pod>: each statement of catalog-checks.sql is a
+# check that must count 0; the number of answers is the positive control.
+CATALOG_SQL="$(cd "$(dirname "$0")" && pwd)/catalog-checks.sql"
+[[ -f "$CATALOG_SQL" ]] || { echo "missing $CATALOG_SQL" >&2; exit 2; }
+n_catalog="$(grep -c '^SELECT' "$CATALOG_SQL")"
+catalog_checks() { local label="$1" where="$2" out rc=0 got what n
+  if [[ "$where" == live ]]; then
+    out="$(kubectl -n "$LIVE_NS" exec -i "$LIVE_POD" -c postgres -- env PGOPTIONS='-c default_transaction_read_only=on' \
+      psql -X -v ON_ERROR_STOP=1 -At -d "$DB" <"$CATALOG_SQL" 2>&1)" || rc=$?
+  else
+    out="$(kubectl -n "$NS" exec -i "$where" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" <"$CATALOG_SQL" 2>&1)" || rc=$?
+  fi
+  got="$(grep -c '|' <<<"$out" || true)"
+  if (( rc != 0 )) || [[ "$got" != "$n_catalog" ]]; then
+    check "catalog consistent ($label)" "answered $got of $n_catalog (exit $rc): $(tail -n 1 <<<"$out")" false
+    return 0
+  fi
+  while IFS='|' read -r what n; do
+    check "catalog ($label): no $what" "$n" eq "$n" 0
+  done <<<"$out"
+}
+
+# The version record (_timescaledb_catalog.metadata, timescaledb_version)
+# must name the installed version: every update script refuses otherwise.
+# Live's names 2.26.1 over an installed 2.19.3, left by the 2026-04-05
+# data-only restore from a 2.26.1 server (chalupa-infra #347). fix_record
+# <pod> sets it back as the live procedure will, only when the copy's record
+# is live's, in its own session (the update must be the first command of the
+# next one). Sets record_fix.
+record_fix="not needed"
+fix_record() { local pod="$1" rec cur out start
+  rec="$(q "$NS" "$pod" -c "SELECT value FROM _timescaledb_catalog.metadata WHERE key = 'timescaledb_version'")"
+  cur="$(ext "$pod")"
+  [[ "$rec" != "$cur" ]] || { record_fix="not needed (record $rec)"; return 0; }
+  [[ "$rec" == "$live_rec" && "$cur" == "$live_v" ]] \
+    || die "$pod's version record is '$rec' over $cur; live's is '$live_rec' over $live_v"
+  [[ "$cur" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$rec" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected versions '$rec', '$cur'"
+  start=$(now)
+  out="$(q "$NS" "$pod" -c "UPDATE _timescaledb_catalog.metadata SET value = '$cur' WHERE key = 'timescaledb_version' AND value = '$rec'")"
+  [[ "$out" == "UPDATE 1" ]] || die "the version record update on $pod said '$out'"
+  step "hand step on $pod: version record $rec set back to $cur" "$(( $(now) - start ))"
+  record_fix="$rec set back to $cur, one row"
+}
 
 # Waits until the Cluster reports healthy; prints the seconds taken.
 wait_healthy() { local name="$1" limit="${2:-1800}" start; start=$(now)
@@ -289,6 +341,11 @@ live_v="$(live "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb
 log "copy at $installed; the image's default is $target"
 check "copy is at live's version" "copy $installed, live $live_v" eq "$installed" "$live_v"
 check "the image's default version is TARGET" "$target" eq "$target" "$TARGET"
+live_rec="$(live "SELECT value FROM _timescaledb_catalog.metadata WHERE key = 'timescaledb_version'")"
+copy_rec="$(q "$NS" "$P" -c "SELECT value FROM _timescaledb_catalog.metadata WHERE key = 'timescaledb_version'")"
+check "the copy's version record is live's" "copy $copy_rec, live $live_rec (installed $live_v)" eq "$copy_rec" "$live_rec"
+catalog_checks "live" live
+catalog_checks "copy at $installed" "$P"
 [[ "$installed" != "$TARGET" ]] || die "the copy is already at $TARGET: nothing to rehearse"
 
 # Pre-flight: hypercore tables (2.22 refuses the update while any exist),
@@ -322,8 +379,9 @@ counts "$P" "$REPORT.before"
 # Before the update: what the scheduler did on the old library under the new
 # PostgreSQL minor (TimescaleDB before 2.32.1 fails every background job on
 # PostgreSQL 16.16 with "cannot drop portal", upstream PR 11015). Measured.
-prelog="$(kubectl -n "$NS" logs "$P" -c postgres)" || die "cannot read $P's log"
-portal_before="$(grep -c 'cannot drop portal' <<<"$prelog" || true)"
+portal_before="$(q "$NS" "$P" -c "SELECT count(*) FROM timescaledb_information.job_errors WHERE err_message LIKE 'cannot drop portal%'")"
+fix_record "$P"
+record_fix_main="$record_fix"
 update_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 start=$(now)
 if out="$(q "$NS" "$P" -c "ALTER EXTENSION timescaledb UPDATE TO '$TARGET'" 2>&1)"; then upd=ok; else upd="failed: $out"; fi
@@ -340,14 +398,18 @@ pre_restart="$(run_job "$P" "$light_job")" && pre_ok=1 || pre_ok=""
 check "a job runs after the update, before the restart" "$pre_restart" test -n "$pre_ok"
 # The log since the update began: a read that fails stops the run, a clean
 # log counts zero.
+mark "$P"
 podlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$update_at")" || die "cannot read $P's log"
 # A positive control: an empty or unparsed log is not a clean one.
-grep -q '"error_severity":"' <<<"$podlog" || die "$P's log since the update has no JSON log lines; cannot judge it"
+grep -qF "$m" <<<"$podlog" || die "$P's log since the update lacks this run's marker; cannot judge it"
 portal_pre="$(grep -c 'cannot drop portal' <<<"$podlog" || true)"
-errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" | grep -v 'cannot drop portal' || true)"
+# The update stops the old library's background workers: those FATAL lines
+# are expected.
+errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" | grep -v 'cannot drop portal' \
+  | grep -vE '"message":"terminating background worker [^"]*(\\"[^"]*)*due to administrator command' || true)"
 pre_restart_errors="$(grep -c . <<<"$errlines" || true)"
 rep_pre_errors="$(grep -oE '"message":"[^"]{0,160}' <<<"$errlines" | sort | uniq -c | head -n 5 | tr '\n' ';' || true)"
-check "no ERROR, FATAL or PANIC in the instance log between the update and the restart, but the old library's 'cannot drop portal' ($portal_pre)" "$pre_restart_errors ${rep_pre_errors}" eq "$pre_restart_errors" 0
+check "no ERROR, FATAL or PANIC in the instance log between the update and the restart, but the old library's 'cannot drop portal' ($portal_pre) and its workers' termination" "$pre_restart_errors ${rep_pre_errors}" eq "$pre_restart_errors" 0
 
 started() { q "$NS" "$P" -c "SELECT pg_postmaster_start_time()" 2>/dev/null || true; }
 was="$(started)"
@@ -377,10 +439,12 @@ while (( $(now) - start < 900 )); do
   sleep 10
 done
 check "scheduled job $sched_job runs and succeeds after the restart" "${sched_res:-no run in 900 s} ($(( $(now) - start )) s)" eq "$sched_res" Success
+mark "$P"
 postlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$start" +%Y-%m-%dT%H:%M:%SZ)")" || die "cannot read $P's log"
-grep -q '"error_severity":"' <<<"$postlog" || die "$P's log since the restart has no JSON log lines; cannot judge it"
+grep -qF "$m" <<<"$postlog" || die "$P's log since the restart lacks this run's marker; cannot judge it"
 portal_after="$(grep -c 'cannot drop portal' <<<"$postlog" || true)"
 check "no 'cannot drop portal' error after the update and restart" "$portal_after" eq "$portal_after" 0
+catalog_checks "copy at $TARGET" "$P"
 
 log "post-update checks"
 counts "$P" "$REPORT.after"
@@ -433,6 +497,7 @@ if [[ -n "${TRIXIE_IMAGE:-}" ]]; then
   check "row count per hypertable unchanged by the image change" "$(wc -l <"$REPORT.trixie") hypertables" \
     cmp -s <(cut -d'|' -f1,2 "$REPORT.after") <(cut -d'|' -f1,2 "$REPORT.trixie")
   res="$(run_job "$P" "$comp_job")" && ok=1 || ok=""; check "a compression job runs on the next release" "$res" test -n "$ok"
+  catalog_checks "copy on the next release" "$P"
 fi
 
 # Newest time per hypertable, the copy against live. The copy is a restore of
@@ -469,6 +534,7 @@ if [[ -n "${DATABASE_RESOURCE:-}" ]]; then
   restore "$C2"
   creds_out
   [[ "$(ext "$P2")" == "$installed" ]] || die "$C2 is not at $installed"
+  fix_record "$P2"
   start=$(now)
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: postgresql.cnpg.io/v1
@@ -520,8 +586,9 @@ rep "|---|---|"
 rep "| Versions | copy at $installed; the image's default $target |"
 rep "| Shape | $shape |"
 rep "| Migration $(basename "${MIGRATION:-none}") at $installed | $mig_before |"
+rep "| Version record | $record_fix_main |"
 rep "| Update | $upd, ${t_update} s |"
-rep "| 'cannot drop portal' errors on the old library, restore to update | $portal_before |"
+rep "| Jobs failed with 'cannot drop portal' on the old library (job_errors, restore to update) | $portal_before |"
 rep "| ERROR/FATAL lines in the instance log, update to restart | $pre_restart_errors ${rep_pre_errors:-} |"
 rep "| Database resource \`extensions:\` (second copy) | $db_res |"
 rep ""

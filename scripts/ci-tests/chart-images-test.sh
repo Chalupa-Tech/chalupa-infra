@@ -90,6 +90,15 @@ chart operator-image "$VALUES" "$RELEASE" "postgres:16-alpine"
 printf 'apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nmetadata:\n  name: db\nspec:\n  imageName: gitea.example/chalupa-tech/db:v1\n' \
   > "$WORK/operator-image/templates/cluster.yaml"
 expect operator-image 1 "still runs gitea.example/chalupa-tech/db:v1"
+DIGEST=sha256:3158c227ab91654bdb9470473ca79901090cb5cd01036993cd88f01dbf34cac5
+chart base-image-pinned "other: 1" "gitea.example/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-bookworm@$DIGEST" "postgres:16-alpine"
+expect base-image-pinned 0 "ok "
+chart base-image-beside-release "$VALUES" "$RELEASE" "gitea.example/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-bookworm@$DIGEST"
+expect base-image-beside-release 0 "ok "
+chart base-image-unpinned "other: 1" "gitea.example/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-bookworm" "postgres:16-alpine"
+expect base-image-unpinned 1 "must be pinned by digest"
+chart not-base-pinned "$VALUES" "$RELEASE" "gitea.example/chalupa-tech/svc-watcher:v2.0.0@$DIGEST"
+expect not-base-pinned 1 "still runs gitea.example/chalupa-tech/svc-watcher:v2.0.0@$DIGEST"
 chart broken "$VALUES" '{{ required "boom" .Values.absent }}' "$RELEASE"
 expect broken 1 "helm template failed"
 

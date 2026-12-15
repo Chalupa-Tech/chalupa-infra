@@ -1,6 +1,10 @@
 ---
 image:
-  name: ghcr.io/clevyr/cloudnativepg-timescale:16
+  # Built by .github/workflows/build-cnpg-timescaledb.yml from
+  # base-images/cnpg-timescaledb (bookworm: it can still start 2.19.3, the
+  # installed version, and update it to 2.32.3). Pinned by digest; the CI
+  # migration DB test checks the tag against the Dockerfile.
+  name: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-bookworm@sha256:3158c227ab91654bdb9470473ca79901090cb5cd01036993cd88f01dbf34cac5
 
 database:
   name: market
