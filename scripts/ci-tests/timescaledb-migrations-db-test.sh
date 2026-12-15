@@ -2,7 +2,12 @@
 # Runs the migration Job's script against a real TimescaleDB, the way a fresh
 # cluster sees it: the chart's bootstrap SQL first, then the migrations.
 # Needs psql, helm, python3 with PyYAML, and a superuser connection to an empty
-# server in PGHOST/PGUSER/PGPASSWORD (CI supplies a service container).
+# server in PGHOST/PGUSER/PGPASSWORD (CI runs base-images/cnpg-timescaledb).
+# TSDB_UPDATE=1: after the first run of every migration, update the extension
+# to the server's default version (the order the live database takes), and run
+# the rest of the script on it. TSDB_BOOTSTRAP_AT_DEFAULT=1: bootstrap at the
+# server's default version instead of the chart's (an image that cannot start
+# the chart's version), then run the whole script.
 set -euo pipefail
 
 chart="$(cd "$(dirname "$0")/../.." && pwd)/k8s/apps/schwab/timescaledb"
@@ -93,7 +98,27 @@ for r in refs.get("configMapRefs") or []:
 os.makedirs(os.environ["OUT"])
 for i, sql in enumerate(steps):
     open(os.path.join(os.environ["OUT"], f"{i:02d}.sql"), "w").write(sql + "\n")
+# The server must preload what the Cluster preloads (checked below).
+preload = (clusters[0]["spec"].get("postgresql") or {}).get("shared_preload_libraries") or []
+open(os.path.join(os.environ["OUT"], "preload"), "w").write(",".join(preload))
 PY
+# The server runs what the live cluster runs: the Cluster's preload list, and
+# the C collation and character classification every live database has.
+[ "$(sql "SELECT replace(current_setting('shared_preload_libraries'), ' ', '')")" = "$(cat "$work/boot/preload")" ] \
+  || fail "the server preloads '$(sql "SHOW shared_preload_libraries")', the Cluster '$(cat "$work/boot/preload")'"
+[ "$(sql "SELECT datcollate || '/' || datctype FROM pg_database WHERE datname = current_database()")" = "C/C" ] \
+  || fail "the test database is not C/C, as every live database is"
+# TSDB_BOOTSTRAP_AT_DEFAULT=1: a fresh cluster on an image that no longer has
+# the chart's version (trixie starts at 2.21.4) bootstraps at the image's own
+# default version; the bootstrap's one CREATE EXTENSION names that instead.
+if [ -n "${TSDB_BOOTSTRAP_AT_DEFAULT:-}" ]; then
+  [ -z "${TSDB_UPDATE:-}" ] || fail "TSDB_BOOTSTRAP_AT_DEFAULT and TSDB_UPDATE are two different legs"
+  default="$(sql "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
+  [ "$(grep -l "CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '" "$work"/boot/*.sql | wc -l | tr -d ' ')" = 1 ] \
+    || fail "the bootstrap does not create timescaledb at a named version in exactly one step"
+  sed -i.bak -E "s/(CREATE EXTENSION IF NOT EXISTS timescaledb VERSION ')[^']+'/\1$default'/" "$work"/boot/*.sql
+  rm -f "$work"/boot/*.bak
+fi
 # The test runs files/migrate.sh over migrations/*.sql from the checkout; that is
 # only the deployed path if the rendered PostSync Job runs exactly that: one hook
 # Job, one container, command bash /scripts/migrate.sh, no args or init containers,
@@ -152,6 +177,34 @@ out="$(migrate)" || fail "first run: $out"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name LIKE 'merge\_quote\_candles%' AND scheduled")" = 3 ] || fail "three scheduled jobs"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE NOT baseline")" = "$all" ] || fail "ledger rows"
 
+installed="$(sql "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")"
+target="$(sql "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
+# The image's default is the version its Dockerfile installs, read from there,
+# not from the image under test.
+built="$(sed -nE "s/^ARG TSDB_VERSION=([0-9]+\.[0-9]+\.[0-9]+)$/\1/p" "$chart/../../../../base-images/cnpg-timescaledb/Dockerfile")"
+if [ -n "${TSDB_UPDATE:-}${TSDB_BOOTSTRAP_AT_DEFAULT:-}" ]; then
+  [ "$target" = "$built" ] || fail "the server's default TimescaleDB is $target; base-images/cnpg-timescaledb/Dockerfile installs '$built'"
+fi
+# The version the committed catalog names: the chart's bootstrap version.
+chart_version="$(sed -nE "s/.*CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '([^']+)'.*/\1/p" "$work/render.yaml")"
+[ -n "$chart_version" ] || fail "no CREATE EXTENSION ... VERSION in the rendered chart"
+if [ -n "${TSDB_BOOTSTRAP_AT_DEFAULT:-}" ]; then
+  [ "$installed" = "$target" ] || fail "bootstrapped at $installed, not the image default $target"
+  [ "$chart_version" != "$target" ] || fail "the chart already bootstraps at $target; this leg tests nothing the installed-version leg does not"
+elif [ "$installed" != "$chart_version" ]; then
+  fail "bootstrapped at $installed, not the chart's $chart_version"
+fi
+if [ -n "${TSDB_UPDATE:-}" ]; then
+  [ -z "${OUT:-}" ] || fail "OUT writes the catalog at the installed version; run it without TSDB_UPDATE"
+  # Nothing to update would pass every check below and test no update.
+  [ "$installed" != "$target" ] || fail "the server's default version is the installed $installed: nothing to update"
+  echo "== the extension updates from $installed to $target, after every migration ran at $installed"
+  # The update's own session, the statement its first (the loader refuses an
+  # update in a session that has already loaded the old library).
+  psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -c "ALTER EXTENSION timescaledb UPDATE TO '$target'" || fail "ALTER EXTENSION UPDATE TO $target"
+  [ "$(sql "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")" = "$target" ] || fail "the extension is not at $target after the update"
+fi
+
 # The catalog the chart produces, compared with the committed copy that the
 # dataset register's check reads (data-contracts/schema-catalog.json). Same
 # relation filter as the register's collector. Taken here, before this script
@@ -205,6 +258,16 @@ SELECT jsonb_pretty(jsonb_build_object(
 SQL
 norm() { python3 -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1])), sys.stdout, indent=2, sort_keys=True); print()' "$1"; }
 norm "$work/catalog.json" >"$work/catalog.norm.json"
+if [ -n "${TSDB_UPDATE:-}${TSDB_BOOTSTRAP_AT_DEFAULT:-}" ]; then
+  [ -z "${OUT:-}" ] || fail "OUT writes the catalog at the chart's version; run it without TSDB_UPDATE or TSDB_BOOTSTRAP_AT_DEFAULT"
+  # The committed catalog is the chart version's: on the other version every
+  # relation and policy must be the same, and only the version differs.
+  python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])); assert c["timescaledb"] == sys.argv[2], "the committed catalog names " + c["timescaledb"] + ", the chart bootstraps " + sys.argv[2]; c["timescaledb"] = sys.argv[3]; json.dump(c, open(sys.argv[4], "w"))' \
+    "$catalog" "$chart_version" "$target" "$work/catalog.committed.json" || fail "the committed catalog is not the chart version's"
+  catalog="$work/catalog.committed.json"
+  norm "$catalog" >"$work/catalog.committed.norm.json"
+  catalog="$work/catalog.committed.norm.json"
+fi
 if [ -n "${OUT:-}" ]; then
   cp "$work/catalog.norm.json" "$OUT"
   echo "wrote $OUT"

@@ -38,6 +38,37 @@ interact with OpenBao (secrets) and NATS (messaging).
 - No shell — `bao`, `nats`, and `jq` must be invoked directly as the container entrypoint or via
   `exec` form; not usable in shell scripts without a shell layer
 
+### `cnpg-timescaledb`
+
+**Registry:** `gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb`
+
+The market database's image (`k8s/apps/schwab/timescaledb`): CloudNativePG's `system` PostgreSQL 16
+base, pinned by digest, plus Timescale's `timescaledb-2-postgresql-16` and
+`timescaledb-2-loader-postgresql-16` packages, each pinned by SHA-256. One Dockerfile builds it for
+the Debian release named by the build argument `DISTRO`:
+
+| `DISTRO` | Starts a database at | Why |
+|---|---|---|
+| `bookworm` | 2.19.3 or later, and updates it | Timescale's bookworm package ships every library from 2.13.0 |
+| `trixie` | 2.21.4 or later | Timescale's first trixie build is 2.21.4; its package ships nothing older |
+
+`check.sh` fails the build unless the image holds what its release must serve: the target's library,
+control file and install script and, on bookworm, 2.19.3's libraries, its install script and the
+update script to the target. It also fails unless PostgreSQL is the minor the base tag names.
+
+Built by its own workflow, `build-cnpg-timescaledb.yml`, only when its files change, never on the
+weekly schedule: the chart pins the digest, and a rebuild would move the version tag.
+
+**Tags:** `<sha_short>`, `latest`, and `<pg minor>-ts<timescaledb>-<distro>` (e.g.
+`16.16-ts2.32.3-trixie`), the form CloudNativePG reads the PostgreSQL major from. Pin it as
+`<image>:<that tag>@sha256:<digest>`: CloudNativePG refuses a bare digest, `latest` and a tag
+starting with `v`. `<sha_short>` and `latest` name whichever release pushed last.
+
+The migration DB test in `validate-infra.yml` builds both and runs every migration on them. On
+bookworm it runs at the chart's version and again with the update after the first run. On trixie
+it runs at the image's own version. Procedure: chalupa-brain
+`workstreams/platform/briefs/2026-12-database-upgrades.md`.
+
 ## Tagging Strategy
 
 Tags are driven by git tags on this repo (`chalupa-infra`):

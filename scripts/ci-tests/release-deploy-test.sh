@@ -66,10 +66,11 @@ EOF
 # $FAKE_MANIFEST, and logs the URL.
 cat > "$WORK/bin/curl" <<'EOF'
 #!/usr/bin/env bash
-out="" fmt="" url=""
+out="" fmt="" url="" hdr=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -o) out="$2"; shift ;;
+    -D) hdr="$2"; shift ;;
     -w) fmt="$2"; shift ;;
     -u|-H) shift ;;
     http*) url="$1" ;;
@@ -80,6 +81,8 @@ echo "curl $url" >> "$CURL_LOG"
 # CURL_HOOK: a command run during the registry check (main moving meanwhile).
 [[ -n "${CURL_HOOK:-}" ]] && bash -c "$CURL_HOOK"
 [[ -n "$out" ]] && cat "$FAKE_MANIFEST" > "$out"
+# -D: the registry's Docker-Content-Digest header, $FAKE_HEADER_DIGEST.
+[[ -n "$hdr" ]] && printf 'HTTP/2 200\r\ndocker-content-digest: %s\r\n\r\n' "${FAKE_HEADER_DIGEST:-}" > "$hdr"
 [[ -n "$fmt" ]] && printf '%s' "${FAKE_STATUS:-200}"
 exit 0
 EOF
@@ -144,7 +147,7 @@ ctx() {
 {
   "inputs": {"image_name": $(json "$1"), "values_path": $(json "$2"), "version": $(json "$3"),
              "platforms": $(json "${CTX_PLATFORMS:-linux/arm64}"), "build_args": $(json "${CTX_BUILD_ARGS:-}"),
-             "context": $(json "${CTX_CONTEXT:-.}")},
+             "context": $(json "${CTX_CONTEXT:-.}"), "extra_tag": $(json "${CTX_EXTRA_TAG:-}")},
   "secrets": {"TS_OAUTH_CLIENT_ID": "id", "TS_OAUTH_CLIENT_SECRET": "s", "GH_PAT": "pat",
               "GITEA_REGISTRY_USER": "u", "GITEA_REGISTRY_PASSWORD": "p"},
   "needs": {"release": {"outputs": {"version": $(json "$3"), "new_release": "true"}},
@@ -511,6 +514,24 @@ for platforms in "linux/amd64 --push" "--load" "linux/amd64,"; do
   check "exit 1" rc_is 1
   check "refused: not os/arch" has log "is not a comma-separated list of os/arch"
 done
+
+# extra_tag: one lowercase Docker tag (Gitea folds case), never one the build sets itself.
+n=0
+for tag in "a,b" "-x" "latest" "0123456" "1.0 2.0" "LATEST" "Latest" "16.16-TS2.32.3" "v0.7.0" "v1" "vbeta" "sha256-abc.sig"; do
+  n=$((n + 1))   # in the case name: LATEST and latest are one directory on a case-insensitive disk
+  new_service "build-push-refused-extra-tag-$n-$(printf '%s' "$tag" | tr -c 'A-Za-z0-9' '-')"
+  CTX_EXTRA_TAG="$tag" ctx go-notify "$VALUES" 0.7.0
+  run_job "$WF_BUILD" build-push
+  check "exit 1" rc_is 1
+  check "refused: extra_tag $tag" has log "::error::extra_tag"
+done
+
+new_service build-push-extra-tag
+CTX_EXTRA_TAG="16.16-ts2.32.3-trixie" ctx go-notify "$VALUES" ""
+FAKE_HEADER_DIGEST="$OTHER_DIGEST" run_job "$WF_BUILD" build-push
+check "extra_tag accepted" lacks log "::error::extra_tag"
+check "the extra tag's digest is compared with the build's" has log "names $OTHER_DIGEST, not this build's"
+check "extra_tag in the tag list" has log "Tags: gitea.tailbecff0.ts.net/chalupa-tech/go-notify:0123456,gitea.tailbecff0.ts.net/chalupa-tech/go-notify:latest,gitea.tailbecff0.ts.net/chalupa-tech/go-notify:16.16-ts2.32.3-trixie"
 
 # On disk, after checkout, before the network: a context linked out of the
 # repository, and a Dockerfile linked to a file inside it.
