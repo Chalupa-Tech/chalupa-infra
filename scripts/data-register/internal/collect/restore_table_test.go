@@ -69,7 +69,7 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", "\t\t\tcase value.Ambiguous:\n\t\t\t\tkdup = true\n", "")}},
 	{[]string{"e4#67"}, "two conditions of one type: the first taken", restoration{pkg: pSource, run: "^TestCondition$",
 		edits: one("internal/source/ident.go", "\tcase len(hits) > 1:\n\t\treturn value.Unread(value.Flag, value.Conflict)\n", "")}},
-	{[]string{"e4#55", "e4#19"}, "etcd snapshots listed twice", restoration{pkg: pSource, run: "^TestKubeIdentity$",
+	{[]string{"e4#55"}, "two etcd snapshot objects with one name accepted", restoration{pkg: pSource, run: "^TestKubeIdentity$",
 		edits: one("internal/source/ident.go", "\t\tcase keys[o.ns+\"/\"+o.name]:\n\t\t\treturn \"two objects with one name\"\n", "")}},
 	// ---- P4, P5 closed words and verdicts
 	{[]string{"e2#26", "e2#45"}, "an unrecognised Backup phase does not block the last success", restoration{pkg: pCollect, run: "^TestGenerator$",
@@ -136,7 +136,7 @@ var restoredDefects = []cited{
 	{[]string{"1h:bound-pv"}, "a claim naming a PV the list lacks read as unbound", restoration{pkg: pCollect, run: "^TestGenerator$",
 		edits: one("internal/source/ident.go", "\tcase value.Absent:\n\t\t// the claim names a volume the list does not hold: the claim and\n\t\t// the list disagree, which is not a claim with no volume\n\t\treturn nil, value.Incomplete\n", "")}},
 	{[]string{"1h:replicas"}, "replica counts not applicable under a conflict", restoration{pkg: pCollect, run: "^TestGenerator$",
-		edits: one("internal/collect/inventory.go", "\t\tst.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Conflict), value.Unread(value.Count, value.Conflict)\n", "\t\tst.ReplicasCurrent, st.ReplicasTotal = value.NA(value.Count, \"\"), value.NA(value.Count, \"\")\n")}},
+		edits: one("internal/collect/inventory.go", "\tcase conflict:\n\t\tst.ReplicasCurrent, st.ReplicasTotal = value.Unread(value.Count, value.Conflict), value.Unread(value.Count, value.Conflict)\n", "\tcase conflict:\n\t\tst.ReplicasCurrent, st.ReplicasTotal = value.NA(value.Count, \"\"), value.NA(value.Count, \"\")\n")}},
 	{[]string{"1h:longhorn-node"}, "Longhorn disk metrics for a node Longhorn's list lacks", restoration{pkg: pCollect, run: "^TestGenerator$",
 		edits: one("internal/collect/inventory.go", "\t\t\t\tcase hasCap || hasUse:\n", "\t\t\t\tcase false && (hasCap || hasUse):\n")}},
 	{[]string{"1h:absent-na"}, "catalog rows absent read as no estimate", restoration{pkg: pCollect, run: "^TestFaultInjection$",
@@ -144,7 +144,7 @@ var restoredDefects = []cited{
 	{[]string{"1h:absent-na"}, "an empty exposition read as nothing exposed", restoration{pkg: pCollect, run: "^TestFaultInjection$",
 		edits: one("internal/source/decoders.go", "\tif len(fam) == 0 {\n", "\tif false {\n")}},
 	{[]string{"1h:absent-na"}, "an unkeyable vector read as no series", restoration{pkg: pCollect, run: "^TestFaultInjection$",
-		edits: one("internal/source/decoders.go", "\t\t\tv.bad(Shape)\n\t\t\treturn nil\n", "\t\t\tv.bad(Shape)\n\t\t\treturn map[string]float64{}\n")}},
+		edits: one("internal/source/decoders.go", "\t\t\tv.bad(Shape)\n\t\t\treturn nil\n", "\t\t\tv.bad(Shape)\n\t\t\treturn map[string]vsample{}\n")}},
 	// ---- P10 inventory side (session 369)
 	{[]string{"e2#78"}, "only a rule file's first YAML document read", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
 		edits: one("internal/inventory/inventory.go", "\tfor i := 0; ; i++ {\n", "\tfor i := 0; i < 1; i++ {\n")}},
