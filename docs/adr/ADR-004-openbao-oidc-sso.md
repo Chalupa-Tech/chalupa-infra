@@ -81,13 +81,19 @@ OPENID_CONNECT_SCOPES = openid profile email user  # 'user' = our custom scope
 
 ### OpenBao Default Policy
 
-The built-in `default` policy is extended to allow all authenticated tokens to use the OIDC authorize endpoint:
+The built-in `default` policy is extended to allow all authenticated tokens to use the OIDC authorize endpoint.
+Ansible writes it from `ansible/roles/openbao_setup/templates/policy-default.hcl.j2`; the OIDC path is the provider's authorize endpoint alone:
 
 ```hcl
-path "identity/oidc/*" { capabilities = ["read", "update"] }
+path "identity/oidc/provider/default/authorize" { capabilities = ["read", "update"] }
 path "sys/capabilities-self" { capabilities = ["update"] }
 path "sys/internal/ui/mounts" { capabilities = ["read"] }
 ```
+
+The access token the provider issues at the token endpoint carries its own grant on `identity/oidc/provider/default/userinfo`, which this policy does not need to give.
+A Raft snapshot restore brings back the `default` policy of the snapshot: run the full `openbao_setup` role (`bootstrap.yml`) after one, since the backup-only entry points do not write it.
+
+Amended 2026-12-14: this was `identity/oidc/*`, set by hand. Every token carries `default`, workload logins included, and `identity/oidc/*` also reads the OIDC clients' secrets and rewrites the claims template, assignments and provider that decide Grafana and ArgoCD roles.
 
 ### CLI OIDC Self-Service
 

@@ -80,6 +80,56 @@ A call resolved by name can therefore land on a function one of them made, and f
 Checking `pg_proc` first leaves a race.
 `007_compress_quotes.sql` shows the pattern that holds: drop `public` from the search path, bind the call in a temporary function in `migrations` with a `BEGIN ATOMIC` body, check through `pg_depend` that it bound to the extension's function, run it and drop it.
 
+## Restricted schemas
+
+A restricted data set is one tenant's or one licensee's rows (a brokerage account's history, a licensed vendor's tables).
+It lives in a schema of its own that only the roles it names can read; derived data leaves it only through objects declared as released.
+The rule, what it does and does not protect against, and who gates released data: chalupa-brain `workstreams/data-boundaries/briefs/2026-12-restricted-data-rule.md`.
+
+### Add one
+
+1. The roles that will read or write it exist first: a CloudNativePG managed role in `cluster.yaml` for a login, or a `NOLOGIN` role created in an earlier migration.
+2. A migration creates the schema, then its objects as the owner:
+
+   ```sql
+   SELECT migrations.create_restricted_schema('ledger', 'ledger_owner', ARRAY['monthly_report'], ARRAY['marketstore']);
+   SET LOCAL ROLE ledger_owner;
+   CREATE TABLE ledger.account_transactions (...);
+   SELECT create_hypertable('ledger.account_transactions', 'time');
+   RESET ROLE;
+   -- compression (ALTER TABLE ... SET (timescaledb.compress)) and its policies as postgres, after RESET ROLE
+   ```
+
+   `create_restricted_schema` (migration 021) makes the `NOLOGIN` owner, the schema with nothing for PUBLIC, USAGE for the named roles, and the owner's default privileges: SELECT for readers, SELECT, INSERT, UPDATE and DELETE for writers, no EXECUTE for PUBLIC on functions.
+   A new set needs a new owner, an existing schema is taken again only if this function made it, and a reader or writer with members is refused, since its members would read the set unnamed.
+   Calling it again with longer lists adds roles; it never revokes, and it does not inspect grants added since: the check does.
+3. Declare the set in `k8s/apps/schwab/timescaledb/restricted-schemas.yaml`: schema, owner, readers, writers, `why`, and any `released` objects and `release_paths` roles.
+4. A data contract for each table, as for any other relation (`data-contracts/`).
+
+### The check
+
+`k8s/apps/schwab/timescaledb/checks/restricted-grants.sh` fails when a set can be reached by anything the declaration does not name; `checks/restricted-grants.sql` lists each check.
+It also fails, whether or not a set is declared, on any login other than `postgres` that is superuser, has BYPASSRLS, CREATEROLE or REPLICATION, or is a member of `pg_read_all_data`, `pg_write_all_data` or the server-file roles: those read every schema whatever its grants.
+CI runs it in `scripts/ci-tests/timescaledb-migrations-db-test.sh`, with one deliberate breach for each check.
+Against the live database (read-only, rolled back):
+
+```bash
+PSQL="kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market" \
+  k8s/apps/schwab/timescaledb/checks/restricted-grants.sh
+```
+
+What a set must not have:
+- a grant on any of its relations, chunks, compressed chunks or continuous-aggregate materializations to a role it does not name, or to PUBLIC, column grants, sequence USAGE and grant options included;
+- a parent table outside the set that one of its tables inherits from: reading the parent reads the child's rows;
+- a view, materialized view or continuous aggregate outside the schema that reads it, in another restricted set too, unless declared in `released`;
+- a `SECURITY DEFINER` function whose owner can read it and that another role can execute, or that a trigger outside the set fires or a view outside it calls (neither needs the caller's EXECUTE), unless declared in `released`;
+- a reader or writer that, as itself or as any role it can `SET ROLE` to, can also write (a single column too) or create outside restricted schemas, create schemas, or owns or can update a large object, unless declared in `release_paths`;
+- a publication that includes any of its relations, by table, by schema (the chunks' schema too) or through a parent.
+
+A grant on single columns of a compressed hypertable fails in TimescaleDB 2.19.3 (`column "<name>" of relation "_compressed_hypertable_N" does not exist`, measured in the DB test), so give a role a whole table or a released view, not columns.
+
+The script exits 0 when nothing is found, 1 with the list of problems, and 2 when the check could not run or did not finish: an exit of 2 is never a pass.
+
 ## What stays in the bootstrap SQL
 
 Tables, hypertables, continuous aggregates, retention and refresh policies, and grants stay in `configmap-init-sql.yaml` and run only at cluster creation.

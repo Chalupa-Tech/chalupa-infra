@@ -19,6 +19,8 @@ import (
 type world struct {
 	edit  func(route string, body []byte) ([]byte, error)
 	calls []string
+	// asked is each call's arguments, joined, by route
+	asked map[string][]string
 	// restarts and pods are the database pod's successive restart counts
 	// and names (before and after the collection).
 	restarts []int64
@@ -135,6 +137,10 @@ func guardTarget(j string) string {
 func (w *world) Kubectl(args ...string) ([]byte, error) {
 	r := routeOf(args)
 	w.calls = append(w.calls, r)
+	if w.asked == nil {
+		w.asked = map[string][]string{}
+	}
+	w.asked[r] = append(w.asked[r], strings.Join(args, " "))
 	body, err := w.answer(r)
 	if err != nil {
 		return nil, err
@@ -195,6 +201,13 @@ func complete(r string, args []string, body []byte) []byte {
 	if !ok {
 		return body
 	}
+	apiVersions := map[string]string{"replicasets": "apps/v1", "longhorn-volumes": "longhorn.io/v1beta2", "longhorn-engines": "longhorn.io/v1beta2",
+		"longhorn-nodes": "longhorn.io/v1beta2", "backups": "postgresql.cnpg.io/v1", "scheduled-backups": "postgresql.cnpg.io/v1",
+		"cnpg-cluster": "postgresql.cnpg.io/v1", "cronjob": "batch/v1", "jobs": "batch/v1", "etcd": "k3s.cattle.io/v1"}
+	apiVersion := apiVersions[r]
+	if apiVersion == "" {
+		apiVersion = "v1"
+	}
 	cluster := r == "pvs" || r == "nodes" || r == "etcd"
 	ns := ""
 	for i, a := range args {
@@ -209,6 +222,9 @@ func complete(r string, args []string, body []byte) []byte {
 	fill := func(i int, o obj) {
 		if _, ok := o["kind"]; !ok {
 			o["kind"] = kind
+		}
+		if _, ok := o["apiVersion"]; !ok {
+			o["apiVersion"] = apiVersion
 		}
 		md, _ := o["metadata"].(obj)
 		if md == nil {
@@ -239,6 +255,13 @@ func complete(r string, args []string, body []byte) []byte {
 		}
 	}
 	if items, ok := v["items"].([]any); ok {
+		// kubectl's envelope: one whole list
+		if _, ok := v["kind"]; !ok {
+			v["kind"], v["apiVersion"] = "List", "v1"
+		}
+		if _, ok := v["metadata"]; !ok {
+			v["metadata"] = obj{"resourceVersion": ""}
+		}
 		for i, x := range items {
 			if o, ok := x.(obj); ok {
 				fill(i, o)
@@ -330,6 +353,19 @@ func sample(v string, labels ...string) obj {
 	return obj{"m": m, "v": v}
 }
 
+// The labels a store's "sum by (job, instance)" answer carries.
+var (
+	vmStore = []string{"job", "vmsingle-vmstack", "instance", "10.42.5.93:8428"}
+	vlStore = []string{"job", "victoria-logs-victoria-logs-single-server", "instance", "10.42.7.167:9428"}
+)
+
+// natsRateLabels are the labels increase() keeps of the exporter's
+// nats_stream_last_seq series, on the server named.
+func natsRateLabels(stream, server string) []string {
+	return []string{"account", "$G", "account_id", "$G", "cluster", "nats", "job", "nats/nats", "pod", server,
+		"server_name", server, "server_id", "SRV" + server, "stream_name", stream, "stream_leader", server, "is_stream_leader", "true"}
+}
+
 // promAnswers maps a query substring to its answer; the first match wins.
 var promAnswers = []struct {
 	match string
@@ -357,18 +393,19 @@ var promAnswers = []struct {
 	{`longhorn_disk_usage_bytes`, vector(sample("50000000000", "node", "tpi1"), sample("60000000000", "node", "dpi1"))},
 	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000", dbLabels...))},
 	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000", dbLabels...))},
-	{`nats_stream_last_seq{stream_name="EVENTS"}`, vector(sample("2000"))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET"}`, vector(sample("500000"))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS"}`, vector(sample("3"))},
-	{`vm_data_size_bytes`, vector(sample("4000000000"))},
-	{`vm_rows_added_to_storage_total`, vector(sample("90000000"))},
-	{`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, vector(sample("1", "name", "retentionPeriod", "value", "30d"))},
-	{`flag{name="retentionPeriod",job="victoria-logs-victoria-logs-single-server"}`, vector(sample("1", "name", "retentionPeriod", "value", "14d"))},
-	{`vl_data_size_bytes`, vector(sample("1900000000"))},
-	{`vl_rows_ingested_total`, vector(sample("2500000"))},
-	{`vl_bytes_ingested_total`, vector(sample("900000000"))},
-	{`vl_rows_dropped_total`, vector(sample("0"))},
-	{`vl_storage_log_min_timestamp_seconds`, vector(sample(fmt.Sprint(now.Add(-14 * day).Unix())))},
+	// each stream's leader's own series (jszStreams below names the leaders)
+	{`nats_stream_last_seq{stream_name="EVENTS",account="$G",server_name="nats-0",server_id="SRVnats-0",is_stream_leader="true"}`, vector(sample("2000", natsRateLabels("EVENTS", "nats-0")...))},
+	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET",account="$G",server_name="nats-2",server_id="SRVnats-2",is_stream_leader="true"}`, vector(sample("500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS",account="$G",server_name="nats-1",server_id="SRVnats-1",is_stream_leader="true"}`, vector(sample("3", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	{`vm_data_size_bytes`, vector(sample("4000000000", vmStore...))},
+	{`vm_rows_added_to_storage_total`, vector(sample("90000000", vmStore...))},
+	{`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, vector(sample("1", "name", "retentionPeriod", "job", "vmsingle-vmstack", "instance", "10.42.5.93:8428", "value", "30d"))},
+	{`flag{name="retentionPeriod",job="victoria-logs-victoria-logs-single-server"}`, vector(sample("1", "name", "retentionPeriod", "job", "victoria-logs-victoria-logs-single-server", "instance", "10.42.7.167:9428", "value", "14d"))},
+	{`vl_data_size_bytes`, vector(sample("1900000000", vlStore...))},
+	{`vl_rows_ingested_total`, vector(sample("2500000", vlStore...))},
+	{`vl_bytes_ingested_total`, vector(sample("900000000", vlStore...))},
+	{`vl_rows_dropped_total`, vector(sample("0", vlStore...))},
+	{`vl_storage_log_min_timestamp_seconds`, vector(sample(fmt.Sprint(now.Add(-14*day).Unix()), vlStore...))},
 }
 
 func (w *world) answer(r string) ([]byte, error) {
@@ -417,9 +454,15 @@ func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxB
 			reps = append(reps, obj{"name": s, "current": true, "offline": false, "lag": 0})
 		}
 	}
+	// NATS writes Go's zero time as an empty stream's first_ts (seen live,
+	// session 466)
+	first := ago(3 * day)
+	if msgs == 0 {
+		first = "0001-01-01T00:00:00Z"
+	}
 	return obj{"name": name,
 		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "discard": "old", "num_replicas": 3},
-		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": ago(3 * day)},
+		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": first},
 		"cluster":         obj{"leader": leader, "replicas": reps},
 		"consumer_detail": consumers}
 }
@@ -498,7 +541,7 @@ func backup(cluster, phase string, stopped time.Duration) obj {
 	if phase == "completed" {
 		st["stoppedAt"] = ago(stopped)
 	}
-	return obj{"spec": obj{"cluster": obj{"name": cluster}}, "status": st}
+	return obj{"metadata": obj{"creationTimestamp": ago(stopped + time.Hour)}, "spec": obj{"cluster": obj{"name": cluster}}, "status": st}
 }
 
 func snap(node, loc string, size string, created time.Duration, ready bool) obj {
@@ -580,7 +623,7 @@ var fixed = map[string][]byte{
 		backup("timescaledb", "completed", 2*day), backup("timescaledb", "completed", day), backup("timescaledb", "failed", 3*day),
 		backup("other", "completed", time.Hour),
 	}}),
-	"cnpg-cluster": js(obj{"metadata": obj{"name": "timescaledb", "namespace": "schwab-ddowell", "uid": "cl-1"}, "status": obj{"firstRecoverabilityPoint": ago(14 * day), "lastSuccessfulBackup": ago(day),
+	"cnpg-cluster": js(obj{"metadata": obj{"name": "timescaledb", "namespace": "schwab-ddowell", "uid": "cl-1", "creationTimestamp": ago(30 * day)}, "status": obj{"firstRecoverabilityPoint": ago(14 * day), "lastSuccessfulBackup": ago(day),
 		"lastFailedBackup": ago(3 * day), "conditions": arr{obj{"type": "Ready", "status": "True"}, obj{"type": "ContinuousArchiving", "status": "True"}}}}),
 	"scheduled-backups": js(obj{"items": arr{obj{"spec": obj{"cluster": obj{"name": "timescaledb"}, "suspend": false}}}}),
 	"cronjob": js(obj{"metadata": obj{"name": "openbao-snapshot", "namespace": "openbao", "uid": "cj-1"}, "spec": obj{"schedule": "0 3 * * *", "suspend": false},

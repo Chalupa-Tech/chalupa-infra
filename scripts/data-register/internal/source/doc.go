@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"math"
-	"math/big"
 	"regexp"
 	"sort"
 	"strconv"
@@ -430,21 +430,44 @@ func (d *Doc) optInt(path string, def int64) (int64, bool) {
 func (d *Doc) Num(path string, k value.Kind) value.Value { return d.state(d.num0(path, k)) }
 
 func (d *Doc) num0(path string, k value.Kind) value.Value {
+	if k == value.Count || k == value.Bytes {
+		return d.whole0(path, k)
+	}
 	f, ok := d.float(path)
 	if !ok {
 		return value.Unread(k, value.Missing)
 	}
-	if f < 0 && (k == value.Count || k == value.Bytes) {
-		d.fail(join(d.path, path), "negative")
+	return value.Of(k, f)
+}
+
+// whole0 is a count or size read from the number's own text, never through
+// a float (Codex review 345 #10): "5.0000000000000001" is not 5, and a
+// number past float64's exact integers is malformed, not rounded to one.
+// A whole number written with a fraction or an exponent ("5.0", "5e0") is
+// refused too: the sources write counts as integers.
+func (d *Doc) whole0(path string, k value.Kind) value.Value {
+	v, full, ok := d.req(path)
+	if !ok {
 		return value.Unread(k, value.Missing)
 	}
-	if k == value.Count || k == value.Bytes {
-		if f != math.Trunc(f) {
-			d.fail(join(d.path, path), "not a whole number")
-			return value.Unread(k, value.Missing)
-		}
+	n, isNum := v.(json.Number)
+	if !isNum {
+		d.fail(full, "not a number")
+		return value.Unread(k, value.Missing)
 	}
-	return value.Of(k, f)
+	i, err := strconv.ParseInt(string(n), 10, 64)
+	switch {
+	case err != nil:
+		d.fail(full, "not a whole number in range")
+		return value.Unread(k, value.Missing)
+	case i < 0:
+		d.fail(full, "negative")
+		return value.Unread(k, value.Missing)
+	case i >= value.MaxExact:
+		d.fail(full, "past the exact integers")
+		return value.Unread(k, value.Missing)
+	}
+	return value.Of(k, float64(i))
 }
 
 // OptNum is Num with absence meaning the value given.
@@ -475,6 +498,21 @@ func (d *Doc) time0(path string) value.Value {
 	return d.timeOf(path, s)
 }
 
+// TimeOrNone is the time at path (required) from an owner that writes
+// Go's zero time for "none": NATS's state.first_ts of a stream holding no
+// message. That zero time is not applicable, not a sentinel; the Unix
+// epoch and any other malformed time still fail. Use it only where the
+// owner documents the zero time so (the live run of session 466 showed
+// NATS does).
+func (d *Doc) TimeOrNone(path string) value.Value {
+	if s, ok := d.str(path); ok && s == goZeroTime {
+		return d.state(value.NA(value.Time, value.Empty))
+	}
+	return d.Time(path)
+}
+
+const goZeroTime = "0001-01-01T00:00:00Z"
+
 // OptTime is the time at path; absent or empty is "never" (not applicable).
 func (d *Doc) OptTime(path string) value.Value { return d.state(d.optTime0(path)) }
 
@@ -493,6 +531,13 @@ func (d *Doc) timeOf(path, s string) value.Value {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
 		d.fail(join(d.path, path), "not an RFC 3339 time")
+		return value.Unread(value.Time, value.Missing)
+	}
+	// Go's zero time and the Unix epoch are what a writer prints for a
+	// time it never set: a sentinel, not a moment anything happened
+	// (Codex review 345 #8).
+	if t.IsZero() || !t.After(time.Unix(0, 0)) {
+		d.fail(join(d.path, path), "a zero-time sentinel")
 		return value.Unread(value.Time, value.Missing)
 	}
 	return value.At(t)
@@ -583,81 +628,30 @@ func (d *Doc) quantity0(path string) value.Value {
 	return value.Of(value.Bytes, float64(n))
 }
 
-// parseQuantity parses a Kubernetes quantity in the full grammar of
-// k8s.io/apimachinery's resource.Quantity (brief source K8):
-//
-//	<quantity>        ::= <signedNumber><suffix>
-//	<number>          ::= <digits> | <digits>.<digits> | <digits>. | .<digits>
-//	<suffix>          ::= <binarySI> | <decimalExponent> | <decimalSI>
-//	<binarySI>        ::= Ki | Mi | Gi | Ti | Pi | Ei
-//	<decimalSI>       ::= n | u | m | "" | k | M | G | T | P | E
-//	<decimalExponent> ::= "e" <signedNumber> | "E" <signedNumber>
-//
-// in exact arithmetic, and returns it as whole bytes rounded up, as
-// Quantity.Value does. A negative quantity or one beyond int64 is not a size.
+// parseQuantity parses a Kubernetes quantity with the owner's own parser,
+// k8s.io/apimachinery's resource.ParseQuantity (brief source K8), not a
+// port of its grammar: a port covered a subset and differed at the edges
+// (Codex review 345 #11). It returns whole bytes rounded up, as
+// Quantity.Value does. A negative quantity, one the owner clamped to the
+// int64 maximum (it does so for any larger), or text over
+// 64 bytes is not a size.
+var reExponent = regexp.MustCompile(`[eE]([+-]?[0-9]+)$`)
+
 func parseQuantity(s string) (int64, bool) {
-	r, ok := quantity(s)
-	if !ok || r.Sign() < 0 {
+	if len(s) > 64 {
 		return 0, false
 	}
-	// round up to a whole number
-	q, m := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
-	if m.Sign() != 0 {
-		q.Add(q, big.NewInt(1))
+	// the owner's parser narrows an exponent to int32 and expands it while
+	// rounding: an exponent beyond 64 is refused before it runs (Codex
+	// review 466 #6, #7)
+	if m := reExponent.FindStringSubmatch(s); m != nil {
+		if e, err := strconv.Atoi(m[1]); err != nil || e > 64 || e < -64 {
+			return 0, false
+		}
 	}
-	if !q.IsInt64() {
+	q, err := resource.ParseQuantity(s)
+	if err != nil || q.Sign() < 0 || q.CmpInt64(math.MaxInt64) >= 0 {
 		return 0, false
 	}
-	return q.Int64(), true
-}
-
-var (
-	reQuantity = regexp.MustCompile(`^([+-]?)([0-9]*)(?:\.([0-9]*))?(Ki|Mi|Gi|Ti|Pi|Ei|[eE][+-]?[0-9]+|[numkMGTPE]?)$`)
-	binarySI   = map[string]int64{"Ki": 10, "Mi": 20, "Gi": 30, "Ti": 40, "Pi": 50, "Ei": 60}
-	decimalSI  = map[string]int64{"n": -9, "u": -6, "m": -3, "": 0, "k": 3, "M": 6, "G": 9, "T": 12, "P": 15, "E": 18}
-)
-
-func quantity(s string) (*big.Rat, bool) {
-	m := reQuantity.FindStringSubmatch(s)
-	if m == nil || (m[2] == "" && m[3] == "") || len(s) > 64 {
-		return nil, false
-	}
-	r, ok := new(big.Rat).SetString(m[2] + "." + m[3] + "0")
-	if m[2] == "" {
-		r, ok = new(big.Rat).SetString("0." + m[3])
-	}
-	if !ok {
-		return nil, false
-	}
-	if m[1] == "-" {
-		r.Neg(r)
-	}
-	pow := func(base, exp int64) *big.Rat {
-		x := new(big.Int).Exp(big.NewInt(base), big.NewInt(abs(exp)), nil)
-		if exp < 0 {
-			return new(big.Rat).SetFrac(big.NewInt(1), x)
-		}
-		return new(big.Rat).SetInt(x)
-	}
-	suf := m[4]
-	switch {
-	case binarySI[suf] != 0:
-		r.Mul(r, pow(2, binarySI[suf]))
-	case len(suf) > 1 && (suf[0] == 'e' || suf[0] == 'E'):
-		e, err := strconv.ParseInt(suf[1:], 10, 64)
-		if err != nil || abs(e) > 64 {
-			return nil, false
-		}
-		r.Mul(r, pow(10, e))
-	default:
-		r.Mul(r, pow(10, decimalSI[suf]))
-	}
-	return r, true
-}
-
-func abs(x int64) int64 {
-	if x < 0 {
-		return -x
-	}
-	return x
+	return q.Value(), true
 }

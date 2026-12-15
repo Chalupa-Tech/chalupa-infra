@@ -93,7 +93,7 @@ var Phrases = map[Key]Phrase{
 	"backup.other-phase":  p("{count} Backup objects in a phase not recognised", "", s("count", Count)),
 	"backup.last-failed":  p("last failed backup {time}", "", s("time", Time)),
 	"backup.archiving":    p("continuous archiving (point-in-time recovery) working: {working}", "", s("working", Flag)),
-	"backup.suspended":    p("a scheduled backup is suspended", ""),
+	"backup.suspended":    p("a scheduled backup suspended: {suspended}", "", s("suspended", Flag)),
 	"backup.recovery":     p("recoverable from {time}", "", s("time", Time)),
 	"cron.schedule":       p("schedule {schedule}, last scheduled {last}", "", word("schedule", "cron"), s("last", Time)),
 	"cron.suspended":      p("the CronJob is suspended", ""),

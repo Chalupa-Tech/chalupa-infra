@@ -125,15 +125,20 @@ func TestNumRejectsMalformed(t *testing.T) {
 }
 
 func TestTimeValues(t *testing.T) {
-	d := mustDecode(t, `{"t":"2026-01-02T03:04:05Z","bad":"yesterday","zero":"0001-01-01T00:00:00Z"}`)
+	d := mustDecode(t, `{"t":"2026-01-02T03:04:05Z","bad":"yesterday"}`)
 	if v := d.Time("t"); v.State != value.Measured || v.Text != "2026-01-02T03:04:05Z" {
 		t.Errorf("good: %v", v)
 	}
-	if v := d.Time("zero"); v.State != value.NotApplicable {
-		t.Errorf("zero time: %v", v)
-	}
 	if !d.OK() {
 		t.Error("faulted")
+	}
+	// Codex review 345 #8: a zero-time sentinel is no time and no "never":
+	// the answer is malformed
+	for _, z := range []string{"0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z"} {
+		zd := mustDecode(t, `{"z":"`+z+`"}`)
+		if v := zd.OptTime("z"); v.State != value.NotRead || zd.OK() {
+			t.Errorf("sentinel %s: %v ok=%v", z, v, zd.OK())
+		}
 	}
 	if v := d.Time("bad"); v.State != value.NotRead || d.OK() {
 		t.Errorf("bad: %v ok=%v", v, d.OK())
@@ -303,9 +308,19 @@ func TestParseQuantity(t *testing.T) {
 			t.Errorf("%q: got %d %v want %d", s, got, good, want)
 		}
 	}
-	for _, s := range []string{"", "garbage", "Gi", "1e", "e3", ".", "-1Gi", "1XB", "1.2.3", "10Zi", "9999Ei", "NaN", "Inf", "1 Gi"} {
+	// 9999Ei the owner clamps to the int64 maximum: a clamped value is no
+	// size (Codex review 345 #11)
+	for _, s := range []string{"", "garbage", "1e", "-1Gi", "1XB", "1.2.3", "10Zi", "9999Ei", "9223372036854775807", "NaN", "Inf", "1 Gi", strings.Repeat("1", 65)} {
 		if got, good := parseQuantity(s); good {
 			t.Errorf("%q accepted as %d", s, got)
+		}
+	}
+	// The owner's grammar at its edges, as resource.ParseQuantity reads
+	// it (k8s.io/apimachinery v0.34.0): a bare suffix, a bare exponent and
+	// a bare point are zero there, so they are zero here.
+	for _, s := range []string{"Gi", "e3", "."} {
+		if got, good := parseQuantity(s); !good || got != 0 {
+			t.Errorf("%q: got %d %v, the owner reads 0", s, got, good)
 		}
 	}
 }
@@ -390,8 +405,8 @@ func TestFetcherNotJSONBodyIsProblem(t *testing.T) {
 // A named get whose answer is another object, in name or namespace, or has
 // no identity, is no answer: no recipe reads it.
 func TestKubeNamedGetMismatch(t *testing.T) {
-	for _, body := range []string{`{"kind":"Pod","metadata":{"name":"other","namespace":"ns","uid":"u"}}`, `{"kind":"Pod","metadata":{"name":"mine","namespace":"other","uid":"u"}}`,
-		`{"kind":"Pod","metadata":{"namespace":"ns","uid":"u"}}`, `{"spec":{}}`} {
+	for _, body := range []string{`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"other","namespace":"ns","uid":"u"}}`, `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"mine","namespace":"other","uid":"u"}}`,
+		`{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"ns","uid":"u"}}`, `{"spec":{}}`} {
 		f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
 		m := f.Mark()
 		if d, p := f.KubeGet("one", Pods, "ns", "mine"); p == nil || d != nil {
@@ -401,14 +416,14 @@ func TestKubeNamedGetMismatch(t *testing.T) {
 			t.Errorf("%s: got %v", body, got)
 		}
 	}
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"kind":"Pod","metadata":{"name":"mine","namespace":"ns","uid":"u"}}`)}}
+	f := &Fetcher{R: &fakeRunner{body: []byte(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"mine","namespace":"ns","uid":"u"}}`)}}
 	if d, p := f.KubeGet("one", Pods, "ns", "mine"); p != nil || !d.OK() {
 		t.Fatalf("the object asked for refused: %v", p)
 	}
 }
 
 func TestCallAccess(t *testing.T) {
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"items":[{"kind":"Pod","metadata":{"namespace":"ns","name":"p","uid":"u"},"a":"1"}]}`)}}
+	f := &Fetcher{R: &fakeRunner{body: []byte(`{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"ns","name":"p","uid":"u"},"a":"1"}]}`)}}
 	d, _ := f.Kube("r", Pods, "ns")
 	for _, it := range d.Items("items") {
 		it.str("a")

@@ -9,11 +9,11 @@ import (
 )
 
 func job(ns, name, uid string, extra string) string {
-	return fmt.Sprintf(`{"kind":"Job","metadata":{"namespace":%q,"name":%q,"uid":%q%s}}`, ns, name, uid, extra)
+	return fmt.Sprintf(`{"apiVersion":"batch/v1","kind":"Job","metadata":{"namespace":%q,"name":%q,"uid":%q%s}}`, ns, name, uid, extra)
 }
 
 func list(items ...string) string {
-	return `{"kind":"List","items":[` + strings.Join(items, ",") + `]}`
+	return `{"apiVersion":"v1","kind":"List","metadata":{"resourceVersion":""},"items":[` + strings.Join(items, ",") + `]}`
 }
 
 // A read whose objects are not the ones asked for is no answer (P1):
@@ -28,10 +28,23 @@ func TestKubeIdentity(t *testing.T) {
 		{"whole", list(ok, job("ns1", "b", "u2", "")), ""},
 		{"another kind", list(strings.Replace(ok, `"Job"`, `"CronJob"`, 1)), Shape},
 		{"empty uid", list(job("ns1", "a", "", "")), Shape},
-		{"no uid", list(`{"kind":"Job","metadata":{"namespace":"ns1","name":"a"}}`), Shape},
+		{"no uid", list(`{"apiVersion":"batch/v1","kind":"Job","metadata":{"namespace":"ns1","name":"a"}}`), Shape},
 		{"another namespace", list(job("ns2", "a", "u1", "")), Shape},
 		{"one uid twice", list(ok, job("ns1", "b", "u1", "")), Ambiguous},
 		{"one name twice", list(ok, job("ns1", "a", "u2", "")), Ambiguous},
+		// Codex review 345 #6: a list is one whole list of the kind and
+		// API group asked for
+		{"a JobList", `{"apiVersion":"batch/v1","kind":"JobList","metadata":{},"items":[` + ok + `]}`, ""},
+		{"another group's kind", list(strings.Replace(ok, `"batch/v1"`, `"example.com/v1"`, 1)), Shape},
+		{"the core group's kind", list(strings.Replace(ok, `"batch/v1"`, `"v1"`, 1)), Shape},
+		{"no apiVersion", list(strings.Replace(ok, `"apiVersion":"batch/v1",`, ``, 1)), Shape},
+		{"no envelope", `{"items":[` + ok + `]}`, Partial},
+		{"another list kind", `{"apiVersion":"batch/v1","kind":"CronJobList","metadata":{},"items":[` + ok + `]}`, Partial},
+		{"a List of another version", `{"apiVersion":"v2","kind":"List","metadata":{},"items":[` + ok + `]}`, Partial},
+		{"a JobList of another group", `{"apiVersion":"apps/v1","kind":"JobList","metadata":{},"items":[` + ok + `]}`, Partial},
+		{"a continue token", `{"apiVersion":"v1","kind":"List","metadata":{"continue":"abc"},"items":[` + ok + `]}`, Partial},
+		{"a remaining count", `{"apiVersion":"v1","kind":"List","metadata":{"remainingItemCount":3},"items":[` + ok + `]}`, Partial},
+		{"an empty continue token", `{"apiVersion":"v1","kind":"List","metadata":{"continue":""},"items":[` + ok + `]}`, ""},
 	}
 	for _, c := range cases {
 		f := &Fetcher{R: &fakeRunner{body: []byte(c.body)}}
@@ -92,6 +105,13 @@ func TestIndex(t *testing.T) {
 	if _, l := x2.Get("c"); l != value.Incomplete {
 		t.Errorf("c beside an unreadable key: %v", l)
 	}
+	// Codex review 345 #5: and so may a second copy of a key found once
+	if _, l := x2.Get("a"); l != value.Incomplete {
+		t.Errorf("a beside an unreadable key: %v", l)
+	}
+	if _, l := IndexBy(d.Elems(), false, ByField("k")).Get("a"); l != value.Incomplete {
+		t.Errorf("a in a list read in part: %v", l)
+	}
 }
 
 // Conditions are three-valued, a repeated type is a conflict, a stale one
@@ -142,9 +162,9 @@ func TestEnum(t *testing.T) {
 // Ownership needs the controller reference's kind, name and uid to be the
 // owner's own, in one namespace (P2): e4#15, e4#50, e4#73.
 func TestControlledBy(t *testing.T) {
-	owner := mustDecode(t, `{"kind":"CronJob","metadata":{"namespace":"ns1","name":"backup","uid":"cj1"}}`)
+	owner := mustDecode(t, `{"apiVersion":"batch/v1","kind":"CronJob","metadata":{"namespace":"ns1","name":"backup","uid":"cj1"}}`)
 	child := func(ns, refs string) *Doc {
-		return mustDecode(t, `{"kind":"Job","metadata":{"namespace":"`+ns+`","name":"j","uid":"j1","ownerReferences":[`+refs+`]}}`)
+		return mustDecode(t, `{"apiVersion":"batch/v1","kind":"Job","metadata":{"namespace":"`+ns+`","name":"j","uid":"j1","ownerReferences":[`+refs+`]}}`)
 	}
 	ref := func(kind, name, uid string, ctl bool) string {
 		return fmt.Sprintf(`{"kind":%q,"name":%q,"uid":%q,"controller":%v}`, kind, name, uid, ctl)
@@ -177,7 +197,7 @@ func TestControlledBy(t *testing.T) {
 // A claim's volume is the one its volumeName names and whose claimRef
 // points back at it (P2): e4#3, e4#8.
 func TestBoundPV(t *testing.T) {
-	pvc := mustDecode(t, `{"kind":"PersistentVolumeClaim","metadata":{"namespace":"ns1","name":"data","uid":"c2"},"spec":{"volumeName":"pv-new"}}`)
+	pvc := mustDecode(t, `{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"namespace":"ns1","name":"data","uid":"c2"},"spec":{"volumeName":"pv-new"}}`)
 	pvs := func(ref string) *Index {
 		d := mustDecode(t, `[{"metadata":{"name":"pv-new"},"spec":{"claimRef":`+ref+`}},{"metadata":{"name":"pv-old"},"spec":{"claimRef":{"namespace":"ns1","name":"data","uid":"c1"}}}]`)
 		return IndexBy(d.Elems(), true, ByName)
@@ -191,7 +211,7 @@ func TestBoundPV(t *testing.T) {
 	if _, l := BoundPV(pvc, pvs(`{"namespace":"ns1","name":"data","uid":"c1"}`)); l != value.Ambiguous {
 		t.Errorf("predecessor's volume: %v", l)
 	}
-	unbound := mustDecode(t, `{"kind":"PersistentVolumeClaim","metadata":{"namespace":"ns1","name":"data","uid":"c2"},"spec":{}}`)
+	unbound := mustDecode(t, `{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"namespace":"ns1","name":"data","uid":"c2"},"spec":{}}`)
 	if _, l := BoundPV(unbound, pvs(`{}`)); l != value.Absent {
 		t.Errorf("unbound: %v", l)
 	}
@@ -295,6 +315,56 @@ func TestProvisionalDoc(t *testing.T) {
 	} {
 		if v.State != value.Provisional {
 			t.Errorf("%s from a follower is %s", name, v.State)
+		}
+	}
+}
+
+// Codex review 345 #10: a count or size is read from the number's own
+// text, so a fraction below float64's precision, an exponent, or an
+// integer past the exact ones is malformed, not rounded into a count.
+func TestCountsReadExactly(t *testing.T) {
+	d := mustDecode(t, `{"ok":42,"max":9007199254740991,"tiny":5.0000000000000001,"frac":5.0,"exp":5e0,"big":9007199254740993,"two53":9007199254740992,"neg":-1,"s":"5"}`)
+	if v := d.num0("ok", value.Count); v.State != value.Measured || v.F() != 42 {
+		t.Errorf("42: %v", v)
+	}
+	if v := d.num0("max", value.Bytes); v.State != value.Measured || v.F() != 9007199254740991 {
+		t.Errorf("2^53-1: %v", v)
+	}
+	for _, path := range []string{"tiny", "frac", "exp", "big", "two53", "neg", "s"} {
+		for _, k := range []value.Kind{value.Count, value.Bytes} {
+			if v := d.num0(path, k); v.Known() {
+				t.Errorf("%s as %s: read as %v", path, k, v)
+			}
+		}
+	}
+	if d.OK() {
+		t.Error("malformed counts left the document whole")
+	}
+	// a duration is not a count: its fraction is its own
+	if v := mustDecode(t, `{"x":1.5}`).num0("x", value.Seconds); v.F() != 1.5 {
+		t.Errorf("1.5 s: %v", v)
+	}
+	if v := value.Of(value.Count, 1<<53); v.Known() {
+		t.Errorf("2^53, which 2^53+1 rounds to, measured: %v", v)
+	}
+}
+
+// Codex review 369 #7: the evaluation time is compared with the one asked
+// from the number's text, so an answer 100 ns away is not the instant.
+func TestEvaluationTimeExact(t *testing.T) {
+	at := func(ts string) *Problem {
+		f := &Fetcher{R: &fakeRunner{body: []byte(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[` + ts + `,"1"]}]}}`)}, At: 1764000000}
+		_, p := f.PromQL("q", "/base", "up")
+		return p
+	}
+	for _, ts := range []string{"1764000000", "1764000000.000"} {
+		if p := at(ts); p != nil {
+			t.Errorf("%s: the instant asked refused: %v", ts, p)
+		}
+	}
+	for _, ts := range []string{"1764000000.0000001", "1763999999.9999999", "1764000001"} {
+		if p := at(ts); p == nil {
+			t.Errorf("%s: read as the instant asked", ts)
 		}
 	}
 }

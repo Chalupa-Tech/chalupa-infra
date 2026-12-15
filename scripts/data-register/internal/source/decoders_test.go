@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,7 +88,7 @@ func TestVectorBadSampleFailsWholeRead(t *testing.T) {
 
 func TestScalar(t *testing.T) {
 	v, f, m := ok(t, body(sample(``, "42")))
-	if got := v.Scalar(value.Count); got.State != value.Measured || got.F() != 42 {
+	if got := v.scalar(value.Count); got.State != value.Measured || got.F() != 42 {
 		t.Errorf("one: %v", got)
 	}
 	if len(f.ProblemsSince(m)) != 0 {
@@ -95,7 +96,7 @@ func TestScalar(t *testing.T) {
 	}
 
 	v, f, m = ok(t, body())
-	if got := v.Scalar(value.Count); got.State != value.NotRead || got.Why != value.NoSample || got.Num != nil {
+	if got := v.scalar(value.Count); got.State != value.NotRead || got.Why != value.NoSample || got.Num != nil {
 		t.Errorf("zero: %v", got)
 	}
 	if len(f.ProblemsSince(m)) != 0 {
@@ -103,7 +104,7 @@ func TestScalar(t *testing.T) {
 	}
 
 	v, f, m = ok(t, body(sample(`"a":"1"`, "1"), sample(`"a":"2"`, "2")))
-	if got := v.Scalar(value.Count); got.State != value.NotRead || got.Num != nil {
+	if got := v.scalar(value.Count); got.State != value.NotRead || got.Num != nil {
 		t.Errorf("two: %v", got)
 	}
 	if got := f.ProblemsSince(m); len(got) != 1 || got[0] != (Problem{Read: "q", Kind: Ambiguous}) {
@@ -111,8 +112,68 @@ func TestScalar(t *testing.T) {
 	}
 
 	var nilv *Vector
-	if got := nilv.Scalar(value.Count); got.State != value.NotRead {
+	if got := nilv.scalar(value.Count); got.State != value.NotRead {
 		t.Errorf("nil: %v", got)
+	}
+}
+
+// A scalar read names the series it asked for (Codex review 345 #3, 369
+// #1): a raw selector's sample must carry the labels asked for, and an
+// aggregate's label set must be exactly its by-labels, so another
+// exporter's series or a second instance is not read as the store's.
+func TestScalarNamesItsSeries(t *testing.T) {
+	want := map[string]string{"stream_name": "EVENTS", "account": "$G", "server_name": "nats-0"}
+	v, f, m := ok(t, body(sample(`"stream_name":"EVENTS","account":"$G","server_name":"nats-0","pod":"nats-0"`, "5")))
+	if got := v.ScalarOf(value.PerDay, want); got.State != value.Measured || got.F() != 5 || len(f.ProblemsSince(m)) != 0 {
+		t.Errorf("the series asked for: %v %v", got, f.ProblemsSince(m))
+	}
+	for name, labels := range map[string]string{
+		"another server":  `"stream_name":"EVENTS","account":"$G","server_name":"nats-1"`,
+		"another account": `"stream_name":"EVENTS","account":"OTHER","server_name":"nats-0"`,
+		"no account":      `"stream_name":"EVENTS","server_name":"nats-0"`,
+	} {
+		v, f, m := ok(t, body(sample(labels, "5")))
+		if got := v.ScalarOf(value.PerDay, want); got.Known() || got.Why != value.Conflict {
+			t.Errorf("%s: read as the leader's series: %v", name, got)
+		}
+		if ps := f.ProblemsSince(m); !slices.ContainsFunc(ps, func(p Problem) bool { return p.Kind == Mismatch }) {
+			t.Errorf("%s: no mismatch among %v", name, ps)
+		}
+	}
+	by := map[string]string{"job": "vmsingle-vmstack", "instance": ""}
+	v, f, m = ok(t, body(sample(`"job":"vmsingle-vmstack","instance":"10.0.0.1:8428"`, "7")))
+	if got := v.AggregateOf(value.Bytes, by); got.State != value.Measured || got.F() != 7 || len(f.ProblemsSince(m)) != 0 {
+		t.Errorf("the store's aggregate: %v %v", got, f.ProblemsSince(m))
+	}
+	for name, b := range map[string]string{
+		"an aggregate without its labels": body(sample(``, "7")),
+		"another job":                     body(sample(`"job":"other","instance":"10.0.0.1:8428"`, "7")),
+		"an extra label":                  body(sample(`"job":"vmsingle-vmstack","instance":"10.0.0.1:8428","type":"indexdb"`, "7")),
+		"no instance":                     body(sample(`"job":"vmsingle-vmstack"`, "7")),
+		"two instances":                   body(sample(`"job":"vmsingle-vmstack","instance":"a"`, "7"), sample(`"job":"vmsingle-vmstack","instance":"b"`, "7")),
+	} {
+		v, _, _ := ok(t, b)
+		if got := v.AggregateOf(value.Bytes, by); got.Known() {
+			t.Errorf("%s: read as the store's aggregate: %v", name, got)
+		}
+	}
+	flag := map[string]string{"name": "retentionPeriod", "job": "vmsingle-vmstack"}
+	v, _, _ = ok(t, body(sample(`"name":"retentionPeriod","job":"vmsingle-vmstack","value":"30d"`, "1")))
+	if got := v.OneLabelOf("value", "duration-flag", flag); !got.Known() {
+		t.Errorf("the flag asked for: %v", got)
+	}
+	for name, labels := range map[string]string{
+		"another flag": `"name":"retention.maxDiskSpaceUsageBytes","job":"vmsingle-vmstack","value":"5GiB"`,
+		"another job":  `"name":"retentionPeriod","job":"other","value":"30d"`,
+		"no job":       `"name":"retentionPeriod","value":"30d"`,
+	} {
+		v, f, m := ok(t, body(sample(labels, "1")))
+		if got := v.OneLabelOf("value", "duration-flag", flag); got.Known() {
+			t.Errorf("%s: read as the store's flag: %v", name, got)
+		}
+		if ps := f.ProblemsSince(m); !slices.ContainsFunc(ps, func(p Problem) bool { return p.Kind == Mismatch }) {
+			t.Errorf("%s: no mismatch among %v", name, ps)
+		}
 	}
 }
 
@@ -306,7 +367,7 @@ func TestVectorSampleNeedsMetric(t *testing.T) {
 	if _, p, _, _ := vec(t, `{"status":"success","data":{"resultType":"vector","result":[{"value":[1,"7"]}]}}`); p == nil {
 		t.Error("a sample with no metric object read")
 	}
-	if v, p, _, _ := vec(t, body(sample(``, "7"))); p != nil || v.Scalar(value.Count).F() != 7 {
+	if v, p, _, _ := vec(t, body(sample(``, "7"))); p != nil || v.scalar(value.Count).F() != 7 {
 		t.Errorf("an aggregate's empty metric refused: %v", p)
 	}
 }
@@ -344,5 +405,46 @@ func TestExpositionDuplicates(t *testing.T) {
 	}
 	if s, ok := fs.label("flag", map[string]string{"name": "cap"}, "value"); ok {
 		t.Errorf("ambiguous flag answered %q", s)
+	}
+}
+
+// Codex review 466 #6 and #7: a whole number is read from the server's
+// text, not from the float it rounds to, and a number's text is bounded
+// before it is expanded.
+func TestWholeNumbersFromTheWireText(t *testing.T) {
+	by := map[string]string{"job": "j", "instance": ""}
+	for text, want := range map[string]bool{"5": true, "1.2345e+09": true, "4536597527": true, "5.0000000000000001": false, "5.5": false} {
+		v, _, _ := ok(t, body(sample(`"job":"j","instance":"i"`, text)))
+		if got := v.AggregateOf(value.Bytes, by); got.Known() != want {
+			t.Errorf("bytes %q: %v, want known %v", text, got, want)
+		}
+	}
+	// and through a keyed read (Codex review 466 entry 10 #7)
+	for text, want := range map[string]bool{"5": true, "5.0000000000000001": false} {
+		v, _, _ := ok(t, body(sample(`"job":"j","instance":"i"`, text)))
+		if got := v.Values(value.Bytes, "instance")["i"]; got.Known() != want {
+			t.Errorf("keyed bytes %q: %v, want known %v", text, got, want)
+		}
+	}
+	// a rate need not be whole
+	v, _, _ := ok(t, body(sample(`"job":"j","instance":"i"`, "5.5")))
+	if got := v.AggregateOf(value.PerDay, by); !got.Known() || got.F() != 5.5 {
+		t.Errorf("a rate of 5.5: %v", got)
+	}
+	// an evaluation time whose exponent would expand without bound
+	huge := `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1e99999999,"1"]}]}}`
+	if _, p, _, _ := vec(t, huge); p == nil {
+		t.Error("an evaluation time of 1e99999999 decoded")
+	}
+	// 1e-65 first: without the exponent bound the owner's parser takes
+	// minutes over the next ones (seen in session 466's restoration run),
+	// so a missing bound must fail here before it reaches them
+	for _, q := range []string{"1e-65", "1e65", "1e2147483648"} {
+		if n, ok := parseQuantity(q); ok {
+			t.Fatalf("quantity %q read as %d", q, n)
+		}
+	}
+	if n, ok := parseQuantity("1e9"); !ok || n != 1_000_000_000 {
+		t.Errorf("quantity 1e9: %d %v", n, ok)
 	}
 }

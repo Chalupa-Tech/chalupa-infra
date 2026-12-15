@@ -316,11 +316,29 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 			d.Facts = append(d.Facts, value.F("consumer.paused", "consumer", cn.Name))
 		}
 	}
-	v, _ := c.src.PromQL("promql:stream-rate", c.Cfg.VMBase, fmt.Sprintf(`max(increase(nats_stream_last_seq{stream_name=%q}[1d]))`, name))
-	d.RowsPerDay = v.Scalar(value.PerDay)
+	// The leader's own series, in the account read: every replica reports
+	// the stream, so a maximum over servers is any copy's, and a stream of
+	// one name in another account is another stream (Codex review 345 #3,
+	// e2#60). No leader, no rate.
+	// The series must also say it is the leader's at the evaluation time
+	// and carry the server_id /varz and /jsz proved: leadership moved since,
+	// or a server name reused, is not the leader's series (Codex review
+	// 466 #2).
+	srv, ok := c.inv.leaders[name]
+	sid, idOK := c.src.NATSServerID(srv)
+	if ok && idOK {
+		v, _ := c.src.PromQL("promql:stream-rate", c.Cfg.VMBase, fmt.Sprintf(`increase(nats_stream_last_seq{stream_name=%q,account=%q,server_name=%q,server_id=%q,is_stream_leader="true"}[1d])`, name, natsAccount, srv, sid))
+		d.RowsPerDay = v.ScalarOf(value.PerDay, map[string]string{"stream_name": name, "account": natsAccount, "server_name": srv, "server_id": sid, "is_stream_leader": "true"})
+	} else {
+		d.RowsPerDay = value.Unread(value.PerDay, value.Follower)
+	}
 	d.BytesPerDay = value.As(value.Mul(value.BytesDay, d.RowsPerDay, value.Div(value.Bytes, st.Bytes, st.Messages)), value.Estimate, value.PerRow)
-	if !st.MaxBytes.Known() {
-		return // no byte limit
+	// No byte limit only when the copies say so (0 or -1): a limit the
+	// copies disagree on, or that cannot be read, is a limit not known,
+	// not one that is not there (found by the generator once its
+	// mutations wrote integers as integers).
+	if st.MaxBytes.State == value.NotApplicable {
+		return
 	}
 	d.Limit = limit(value.W("limit", "stream-max-bytes"), st.Bytes, st.MaxBytes, value.NA(value.Days, value.NoGrowth))
 	switch {
@@ -413,21 +431,43 @@ func volumeLimit(nominal ...value.Value) value.Value {
 
 // ---- observability stores
 
-func (c *Collector) scalar(read, q string, k value.Kind) value.Value {
+// storeScalar is one store's own aggregate: q aggregates "by (job,
+// instance)" over the store's job, and the answer must be one series of
+// that job (AggregateOf): another exporter of the metric, or a second
+// instance, is not summed in.
+// storeScalar reads one aggregate of a store's job, bound to the one
+// instance the store's first read came from (Codex review 466 #2).
+func (c *Collector) storeScalar(read, q, job string, k value.Kind) value.Value {
 	v, _ := c.src.PromQL(read, c.Cfg.VMBase, q)
-	return v.Scalar(k)
+	return v.PinnedAggregateOf(k, map[string]string{"job": job, "instance": ""}, c.pin(job))
+}
+
+// pin is the instance a store job's reads are bound to in this run.
+func (c *Collector) pin(job string) *source.Pin {
+	if c.storePins == nil {
+		c.storePins = map[string]*source.Pin{}
+	}
+	if c.storePins[job] == nil {
+		c.storePins[job] = &source.Pin{}
+	}
+	return c.storePins[job]
 }
 
 func (c *Collector) flag(d *snapshot.Dataset, job string) {
 	v, _ := c.src.PromQL("promql:retention-flag", c.Cfg.VMBase, fmt.Sprintf(`flag{name="retentionPeriod",job=%q}`, job))
-	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", v.OneLabel("value", "duration-flag")))
+	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", v.PinnedOneLabelOf("value", "duration-flag", map[string]string{"name": "retentionPeriod", "job": job}, c.pin(job))))
 }
 
+const (
+	vmJob = "vmsingle-vmstack"
+	vlJob = "victoria-logs-victoria-logs-single-server"
+)
+
 func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
-	d.Bytes = c.scalar("promql:vm-size", `sum(vm_data_size_bytes{job="vmsingle-vmstack"})`, value.Bytes)
-	d.RowsPerDay = c.scalar("promql:vm-rows", `sum(increase(vm_rows_added_to_storage_total{job="vmsingle-vmstack"}[1d]))`, value.PerDay)
+	d.Bytes = c.storeScalar("promql:vm-size", `sum by (job, instance) (vm_data_size_bytes{job="`+vmJob+`"})`, vmJob, value.Bytes)
+	d.RowsPerDay = c.storeScalar("promql:vm-rows", `sum by (job, instance) (increase(vm_rows_added_to_storage_total{job="`+vmJob+`"}[1d]))`, vmJob, value.PerDay)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
-	c.flag(d, "vmsingle-vmstack")
+	c.flag(d, vmJob)
 	c.storeVolume(d, "observability/vmsingle-vmstack")
 	// The series count over the last whole UTC day: today's is still filling.
 	day := c.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
@@ -477,18 +517,18 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 }
 
 func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
-	d.Bytes = c.scalar("promql:vl-size", `sum(vl_data_size_bytes)`, value.Bytes)
-	d.RowsPerDay = c.scalar("promql:vl-rows", `sum(increase(vl_rows_ingested_total[1d]))`, value.PerDay)
+	d.Bytes = c.storeScalar("promql:vl-size", `sum by (job, instance) (vl_data_size_bytes{job="`+vlJob+`"})`, vlJob, value.Bytes)
+	d.RowsPerDay = c.storeScalar("promql:vl-rows", `sum by (job, instance) (increase(vl_rows_ingested_total{job="`+vlJob+`"}[1d]))`, vlJob, value.PerDay)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
 	d.Rows = value.NA(value.Count, value.NotExposed)
-	d.Facts = append(d.Facts, value.F("store.ingest", "bytes", c.scalar("promql:vl-ingest", `sum(increase(vl_bytes_ingested_total[1d]))`, value.BytesDay)),
-		value.F("store.dropped", "rows", c.scalar("promql:vl-dropped", `sum(increase(vl_rows_dropped_total[1d]))`, value.Count)))
-	if t := c.scalar("promql:vl-oldest", `min(vl_storage_log_min_timestamp_seconds)`, value.Seconds); value.Positive(t).True() {
+	d.Facts = append(d.Facts, value.F("store.ingest", "bytes", c.storeScalar("promql:vl-ingest", `sum by (job, instance) (increase(vl_bytes_ingested_total{job="`+vlJob+`"}[1d]))`, vlJob, value.BytesDay)),
+		value.F("store.dropped", "rows", c.storeScalar("promql:vl-dropped", `sum by (job, instance) (increase(vl_rows_dropped_total{job="`+vlJob+`"}[1d]))`, vlJob, value.Count)))
+	if t := c.storeScalar("promql:vl-oldest", `min by (job, instance) (vl_storage_log_min_timestamp_seconds{job="`+vlJob+`"})`, vlJob, value.Seconds); value.Positive(t).True() {
 		d.Oldest = value.At(time.Unix(int64(t.F()), 0))
 	} else {
 		d.Oldest = value.Unread(value.Time, t.Why)
 	}
-	c.flag(d, "victoria-logs-victoria-logs-single-server")
+	c.flag(d, vlJob)
 	c.storeVolume(d, "observability/server-volume-victoria-logs-victoria-logs-single-server-0")
 	// Grouped by workload, not by stream: a producer can put anything in a
 	// stream label. The query asks only for the register's namespaces, and
@@ -622,11 +662,36 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	ns, cluster, _ := strings.Cut(k.Measure().Target, "/")
 	d.RowsPerDay, d.BytesPerDay, d.Bytes = value.NA(value.PerDay, ""), value.NA(value.BytesDay, ""), value.NA(value.Bytes, value.NotExposed)
+	// A Backup is this Cluster's only if it was made after the Cluster
+	// was: one of the same cluster name made before it belongs to an
+	// earlier Cluster deleted and created again, and recovers nothing of
+	// this one (Codex review 345 #8). Creation times have second
+	// precision, so one made in the Cluster's own second, or one whose
+	// creation or Cluster cannot be read, is of no known incarnation, and
+	// the counts and the last success are not known (Codex review 466 #4).
+	cl, clp := c.src.KubeGet("kube:cnpg-cluster", source.CNPGClusters, ns, cluster)
+	var born time.Time
+	bornOK := false
+	if clp == nil {
+		cl.At("status") // a Cluster the operator has not reconciled is no answer
+		born, bornOK = cl.Time("metadata.creationTimestamp").Time()
+	}
 	bs, p := c.src.Kube("kube:backups", source.CNPGBackups, ns)
 	var completed []value.Value
 	if p == nil {
-		mine, whole := source.Filter(bs.Items("items"), "spec.cluster.name", cluster)
+		named, whole := source.Filter(bs.Items("items"), "spec.cluster.name", cluster)
 		whole = whole && bs.OK()
+		var mine []*source.Doc
+		for _, b := range named {
+			at, ok := b.Time("metadata.creationTimestamp").Time()
+			switch {
+			case !bornOK || !ok || at.Equal(born):
+				whole = false
+			case at.Before(born):
+				continue // an earlier Cluster's
+			}
+			mine = append(mine, b)
+		}
 		counts, other := map[string]int{}, 0
 		for _, b := range mine {
 			ph := b.OptEnum("status.phase", "backup.phase")
@@ -660,12 +725,10 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	} else {
 		completed = append(completed, value.Unread(value.Time, value.ReadFailed))
 	}
-	cl, p := c.src.KubeGet("kube:cnpg-cluster", source.CNPGClusters, ns, cluster)
-	if p != nil {
+	if clp != nil {
 		d.LastSuccess, d.Oldest = value.Unread(value.Time, value.ReadFailed), value.Unread(value.Time, value.ReadFailed)
 		return
 	}
-	cl.At("status") // a Cluster the operator has not reconciled is no answer
 	// The Cluster records the last success even when the Backup object is
 	// gone; the newest completed object counts too.
 	d.LastSuccess = value.Latest(append(completed, cl.OptTime("status.lastSuccessfulBackup"))...)
@@ -687,13 +750,20 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	if p != nil {
 		return
 	}
-	mine, _ := source.Filter(sbs.Items("items"), "spec.cluster.name", cluster)
+	// A schedule that cannot be read, or a list not read whole, is a
+	// suspension not known, not a schedule running: the fact is published
+	// unless every schedule of the cluster is known not suspended (Codex
+	// review 466 R13 sweep).
+	mine, whole := source.Filter(sbs.Items("items"), "spec.cluster.name", cluster)
 	var suspended []value.Value
+	if !whole || !sbs.OK() {
+		suspended = append(suspended, value.Unread(value.Flag, value.Partial))
+	}
 	for _, sb := range mine {
 		suspended = append(suspended, sb.OptFlag("spec.suspend", false))
 	}
-	if value.Or(suspended...).True() {
-		d.Facts = append(d.Facts, value.F("backup.suspended"))
+	if any := value.Or(suspended...); !any.Known() || any.True() {
+		d.Facts = append(d.Facts, value.F("backup.suspended", "suspended", any))
 	}
 }
 
@@ -796,12 +866,14 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 	// the count not known.
 	var snaps []etcdSnap
 	var ready, notReady []value.Value
+	var readyFiles []*source.Doc
 	for _, f := range fs.Items("items") {
 		r := f.Flag("status.readyToUse")
 		ready, notReady = append(ready, r), append(notReady, value.Not(r))
 		if !r.True() {
 			continue
 		}
+		readyFiles = append(readyFiles, f)
 		snaps = append(snaps, etcdSnap{node: f.Name(c.names, value.NNode, "spec.nodeName", ""), loc: f.Scheme("spec.location"),
 			bytes: f.Quantity("status.size"), at: f.Time("status.creationTime")})
 	}
@@ -811,6 +883,20 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	d.Rows, d.Bytes = value.CountTrue(ready...), value.Sum(value.Bytes, all...)
 	d.LastSuccess = value.Latest(times...)
+	// A ready file's identity (source.SnapshotFile): two objects naming
+	// one file are one recovery point, listed twice (Codex review 345 #8),
+	// so the count and the bytes are not known. A failed attempt is no
+	// recovery point and K3s may record it with no location: it is
+	// counted under not ready, not keyed (Codex review 466 #1).
+	byLoc := source.IndexBy(readyFiles, fs.OK(), source.SnapshotFile)
+	for _, l := range byLoc.Keys() {
+		if _, lk := byLoc.Get(l); lk == value.Ambiguous {
+			d.Rows, d.Bytes = value.Unread(value.Count, value.Conflict), value.Unread(value.Bytes, value.Conflict)
+		}
+	}
+	if !byLoc.Whole() {
+		d.Rows = value.Unread(value.Count, value.Missing)
+	}
 	if !fs.OK() || !d.Rows.Known() {
 		// a snapshot file that could not be read may be the newest, or ready
 		d.Rows, d.Bytes, d.LastSuccess = value.Unread(value.Count, value.Partial), value.Unread(value.Bytes, value.Partial), value.Unread(value.Time, value.Partial)

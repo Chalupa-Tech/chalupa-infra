@@ -21,9 +21,10 @@ go build -o "$work/data-register" ./cmd/data-register
 "$work/data-register" -root "$root" check
 
 copy="$work/repo"
-mkdir -p "$copy/k8s/platform/observability/templates"
+mkdir -p "$copy/k8s/platform"
 cp -R "$root/data-contracts" "$copy/"
-cp "$root/k8s/platform/observability/templates/alert-rules.yaml" "$copy/k8s/platform/observability/templates/"
+# the chart whose rendered VMRules name streams (inventory.AlertRuleCharts)
+cp -R "$root/k8s/platform/observability" "$copy/k8s/platform/"
 reg() { "$work/data-register" -root "$copy" check; }
 reg >/dev/null || fail "the unchanged copy does not pass"
 

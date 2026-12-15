@@ -383,3 +383,108 @@
     label: "{{ item.item.name }}"
   no_log: true
   failed_when: false  # Alias may already exist
+
+# ── admin-read: list policies, roles and identities without the root token ──
+# Granted through an identity group, so every login of the entity (OIDC or
+# userpass) carries it. Members are the managed users with
+# openbao_admin_read: true (a boolean; anything else fails the run). The POST
+# sets the whole member list, so removing the flag removes the member on the
+# next run, and the group may hold no child group.
+# Last in this file: a refusal below cannot stop the OIDC setup above.
+# Both objects are checked to be this role's before either is written. The
+# check catches a mistake, not an adversary: only a root-token holder (the
+# admins and this role's CI run) can create or nest policies and groups.
+- name: Write the default policy (every token carries it)
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/default"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: "{{ lookup('template', 'policy-default.hcl.j2') }}"
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
+- name: Check openbao_admin_read flags are booleans
+  ansible.builtin.assert:
+    that:
+      - managed_users | selectattr('openbao_admin_read', 'defined') | rejectattr('openbao_admin_read', 'boolean') | list | length == 0
+    fail_msg: "openbao_admin_read must be true or false (unquoted) on every managed user that sets it"
+    quiet: true
+
+- name: Read existing admin-read policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/admin-read"
+    method: GET
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    status_code: [200, 404]
+    validate_certs: false
+  register: openbao_setup_admin_read_policy
+  no_log: true
+
+- name: Read existing admins group
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/identity/group/name/admins"
+    method: GET
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    status_code: [200, 204, 404]
+    validate_certs: false
+  register: openbao_setup_admins_group
+  no_log: true
+
+- name: Refuse an admin-read policy or admins group this role did not make
+  ansible.builtin.assert:
+    that:
+      - >-
+        openbao_setup_admin_read_policy.status == 404
+        or (openbao_setup_admin_read_policy.json.data.policy | default(''))
+        is search('^# admin-read: see how OpenBao is configured, read no secret\.')
+      - >-
+        openbao_setup_admins_group.status != 200
+        or (openbao_setup_admins_group.json.data.type == 'internal'
+            and (openbao_setup_admins_group.json.data.policies | default([], true)) | difference(['admin-read']) | length == 0
+            and (openbao_setup_admins_group.json.data.member_group_ids | default([], true)) | length == 0
+            and (openbao_setup_admins_group.json.data.parent_group_ids | default([], true)) | length == 0)
+    fail_msg: >-
+      sys/policies/acl/admin-read or identity group admins already exists and was not made by this role
+      (another policy text, an external group, other policies, child groups or a parent group, whose
+      policies every member would inherit). Rename or remove it by hand first.
+    quiet: true
+
+- name: Write admin-read policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/admin-read"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: "{{ lookup('template', 'policy-admin-read.hcl.j2') }}"
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
+- name: Upsert identity group admins (admin-read)
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/identity/group/name/admins"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      type: internal
+      policies: ["admin-read"]
+      member_entity_ids: "{{ openbao_setup_admin_reads | map(attribute='json.data.id') | list }}"
+      member_group_ids: []
+    status_code: [200, 204]
+    validate_certs: false
+  vars:
+    openbao_setup_admin_reads: >-
+      {{ openbao_setup_entity_reads.results
+         | selectattr('item.openbao_admin_read', 'defined')
+         | selectattr('item.openbao_admin_read', 'sameas', true) }}
+  no_log: true

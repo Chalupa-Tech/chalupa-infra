@@ -146,8 +146,12 @@ func Est(k Kind, v float64, why Reason) Value { return reading(k, Estimate, v, w
 // Prov is a provisional number of kind k (read from a follower).
 func Prov(k Kind, v float64) Value { return reading(k, Provisional, v, Follower) }
 
+// MaxExact bounds a count or size: below it every integer is a float64 of
+// its own; 2^53 itself may be 2^53+1 rounded.
+const MaxExact = 1 << 53
+
 func reading(k Kind, s State, v float64, why Reason) Value {
-	if (k == Count || k == Bytes) && (v < 0 || v != math.Trunc(v) || v > 1<<53) {
+	if (k == Count || k == Bytes) && (v < 0 || v != math.Trunc(v) || v >= MaxExact) {
 		return Unread(k, Missing)
 	}
 	return num(k, s, v, why)
@@ -327,9 +331,12 @@ func As(v Value, s State, why Reason) Value {
 	return v
 }
 
-// Min is the smallest known value; not read if any is not read.
+// Min is the smallest known value; not read if any is not read. It is as
+// trustworthy as the least trustworthy value compared: a provisional one
+// not chosen may be the smallest (Codex review 345 #12).
 func Min(k Kind, vs ...Value) Value {
 	var best *Value
+	weakest := Of(k, 0)
 	for i := range vs {
 		v := vs[i]
 		if v.State == NotApplicable {
@@ -338,6 +345,7 @@ func Min(k Kind, vs ...Value) Value {
 		if !v.Known() {
 			return Unread(k, Partial)
 		}
+		weakest = keep(weakest, v)
 		if best == nil || *v.Num < *best.Num {
 			best = &vs[i]
 		}
@@ -345,13 +353,16 @@ func Min(k Kind, vs ...Value) Value {
 	if best == nil {
 		return NA(k, Empty)
 	}
-	return *best
+	return keep(*best, weakest)
 }
 
 // Latest is the latest known time among vs, skipping not applicable ones;
 // not read if any is not read.
+//
+// Like Min, it keeps the least trustworthy state of the times compared.
 func Latest(vs ...Value) Value {
 	var best Value
+	weakest := Value{State: Measured}
 	found := false
 	for _, v := range vs {
 		if v.State == NotApplicable {
@@ -361,6 +372,7 @@ func Latest(vs ...Value) Value {
 		if !ok {
 			return Unread(Time, Partial)
 		}
+		weakest = keep(weakest, v)
 		if bt, _ := best.Time(); !found || t.After(bt) {
 			best, found = v, true
 		}
@@ -368,7 +380,7 @@ func Latest(vs ...Value) Value {
 	if !found {
 		return NA(Time, Empty)
 	}
-	return best
+	return keep(best, weakest)
 }
 
 // Check returns the problems with one value: an unknown state, kind or

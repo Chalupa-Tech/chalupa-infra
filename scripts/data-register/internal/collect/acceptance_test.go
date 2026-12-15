@@ -888,3 +888,460 @@ func TestRound3Edges(t *testing.T) {
 		}
 	}
 }
+
+// Phase 1m item 2 (Codex review 345 #3, e2#60, 369 #1): a stream's rate is
+// its leader's own series in the account read, a store's size and rows its
+// own job's one instance, and the retention flag the one of that name and
+// job. A series of another server, account, job or flag is not read.
+func TestStoreAndRateNameTheirSeries(t *testing.T) {
+	c := collector(&world{})
+	s, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range c.Calls() {
+		q := strings.TrimPrefix(routeOf(call.Args), "promql ")
+		switch {
+		case call.Read == "promql:stream-rate" && strings.Contains(q, `"EVENTS"`):
+			if !strings.Contains(q, `account="$G"`) || !strings.Contains(q, `server_name="nats-0"`) || strings.Contains(q, "max(") {
+				t.Errorf("the rate is not the leader's own series: %s", q)
+			}
+		case strings.HasPrefix(call.Read, "promql:vl-"), strings.HasPrefix(call.Read, "promql:vm-size"), strings.HasPrefix(call.Read, "promql:vm-rows"):
+			if !strings.Contains(q, `job="`) || !strings.Contains(q, "by (job, instance)") {
+				t.Errorf("%s: not the store's own job and instance: %s", call.Read, q)
+			}
+		}
+	}
+	// the fixture's own numbers (world_test.go promAnswers)
+	for id, want := range map[string]float64{"nats.events": 2000, "nats.market": 500000} {
+		if r := s.Datasets[id].RowsPerDay; !r.Known() || r.F() != want {
+			t.Errorf("%s rows per day: %v, want %v", id, r, want)
+		}
+	}
+	if b := s.Datasets["obs.vm"].Bytes; !b.Known() || b.F() != 4000000000 {
+		t.Errorf("obs.vm bytes: %v", b)
+	}
+	flagOf := func(s *snapshot.Snapshot, id string) value.Value {
+		fs := factsOf(s.Datasets[id], "store.retention-flag")
+		if len(fs) != 1 {
+			t.Fatalf("%s: %d retention-flag facts", id, len(fs))
+		}
+		return fs[0].Args["flag"]
+	}
+	if f := flagOf(s, "obs.vm"); !f.Known() {
+		t.Errorf("obs.vm flag: %v", f)
+	}
+	swap := func(route, old, new string) *world {
+		return &world{edit: func(r string, b []byte) ([]byte, error) {
+			if !strings.Contains(r, route) {
+				return b, nil
+			}
+			return bytes.ReplaceAll(b, []byte(old), []byte(new)), nil
+		}}
+	}
+	for name, w := range map[string]*world{
+		"another server's series": swap(`nats_stream_last_seq{stream_name="EVENTS"`, `"server_name":"nats-0"`, `"server_name":"nats-1"`),
+		"another account's":       swap(`nats_stream_last_seq{stream_name="EVENTS"`, `"account":"$G"`, `"account":"OTHER"`),
+	} {
+		if r := run(t, w).Datasets["nats.events"].RowsPerDay; r.Known() {
+			t.Errorf("%s read as the leader's rate: %v", name, r)
+		}
+	}
+	if b := run(t, swap("vm_data_size_bytes", `"job":"vmsingle-vmstack"`, `"job":"other"`)).Datasets["obs.vm"].Bytes; b.Known() {
+		t.Errorf("another job's size read as the store's: %v", b)
+	}
+	if f := flagOf(run(t, swap(`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, `"job":"vmsingle-vmstack"`, `"job":"other"`)), "obs.vm"); f.Known() {
+		t.Errorf("another job's flag read as the store's: %v", f)
+	}
+	if f := flagOf(run(t, swap(`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, `"name":"retentionPeriod"`, `"name":"retention.maxDiskSpaceUsageBytes"`)), "obs.vm"); f.Known() {
+		t.Errorf("another flag read as the retention period: %v", f)
+	}
+}
+
+// Copies that disagree on a stream's byte limit leave the limit not known,
+// not absent: only 0 or -1 says a stream has none (found by the generator,
+// session 466, once its mutations wrote integers as integers).
+func TestStreamLimitInDoubtIsNotNone(t *testing.T) {
+	w := &world{edit: rewrite("jsz nats-1", func(v any) any {
+		for _, a := range v.(map[string]any)["account_details"].([]any) {
+			for _, sd := range a.(map[string]any)["stream_detail"].([]any) {
+				if m := sd.(map[string]any); m["name"] == "EVENTS" {
+					m["config"].(map[string]any)["max_bytes"] = json.Number("268435456")
+				}
+			}
+		}
+		return v
+	})}
+	d := run(t, w).Datasets["nats.events"]
+	if d.Limit == nil {
+		t.Fatal("a byte limit the copies disagree on read as no limit")
+	}
+	if d.Limit.Bytes.Known() || d.Limit.Used.Known() {
+		t.Errorf("a disputed limit measured: %v %v", d.Limit.Bytes, d.Limit.Used)
+	}
+}
+
+// Codex review 345 #5: the leader's replica list is the roster only when it
+// is the cluster's: a replicated stream whose leader lists no follower, a
+// follower the register reads no /jsz of, or the leader listed as its own
+// follower, leave the replica counts not known.
+func TestReplicaRosterIsTheClusters(t *testing.T) {
+	healthy, _ := run(t, &world{}).Stream("EVENTS")
+	if !healthy.ReplicasTotal.Known() || healthy.ReplicasTotal.F() != 3 || healthy.ReplicasCurrent.F() != 3 {
+		t.Fatalf("healthy: total %v current %v", healthy.ReplicasTotal, healthy.ReplicasCurrent)
+	}
+	edit := func(f func(cl map[string]any)) *world {
+		return &world{edit: rewrite("jsz nats-0", func(v any) any {
+			for _, s := range v.(map[string]any)["account_details"].([]any)[0].(map[string]any)["stream_detail"].([]any) {
+				if m := s.(map[string]any); m["name"] == "EVENTS" { // nats-0 leads EVENTS
+					f(m["cluster"].(map[string]any))
+				}
+			}
+			return v
+		})}
+	}
+	for name, w := range map[string]*world{
+		"no follower listed": edit(func(cl map[string]any) { delete(cl, "replicas") }),
+		"a follower the register does not read": edit(func(cl map[string]any) {
+			cl["replicas"].([]any)[0].(map[string]any)["name"] = "nats-9"
+		}),
+		"the leader as its own follower": edit(func(cl map[string]any) {
+			cl["replicas"].([]any)[0].(map[string]any)["name"] = "nats-0"
+		}),
+	} {
+		// not read: a roster in doubt is not one with nothing to count
+		st, _ := run(t, w).Stream("EVENTS")
+		if st.ReplicasTotal.State != value.NotRead || st.ReplicasCurrent.State != value.NotRead {
+			t.Errorf("%s: total %v current %v", name, st.ReplicasTotal, st.ReplicasCurrent)
+		}
+	}
+}
+
+// Codex review 369 #8 (345 #7): two pods mounting one claim whose
+// controllers have one kind and name but two uids (an owner deleted and
+// created again) have two owners, not one: the claim's owner is not read.
+// A second pod of the same incarnation agrees.
+func TestClaimOwnerIsOneIncarnation(t *testing.T) {
+	second := func(uid string) *world {
+		return &world{edit: rewrite("pods", func(v any) any {
+			items := v.(map[string]any)["items"].([]any)
+			p := clone(pod("schwab-ddowell", "timescaledb-9", "Running", "Cluster/timescaledb", []string{"x"}, "timescaledb-1")).(map[string]any)
+			if uid != "" {
+				p["metadata"].(map[string]any)["ownerReferences"].([]any)[0].(map[string]any)["uid"] = uid
+			}
+			v.(map[string]any)["items"] = append(items, p)
+			return v
+		})}
+	}
+	if v, _ := run(t, second("")).Volume("schwab-ddowell/timescaledb-1"); v == nil || !v.Owner.Known() {
+		t.Fatalf("two pods of one owner: %v", v)
+	}
+	if v, _ := run(t, second("uid-another-incarnation")).Volume("schwab-ddowell/timescaledb-1"); v == nil || v.Owner.Known() {
+		t.Errorf("two incarnations of Cluster/timescaledb read as one owner: %v", v)
+	}
+}
+
+// Codex review 345 #8: recovery evidence. A Backup made before its
+// Cluster was is an earlier Cluster's and is not this one's last success;
+// one whose creation cannot be read may be; two snapshot objects at one
+// location are one recovery point listed twice; the chunk-span rate reads
+// only chunks of the last 30 days, never backfilled history.
+func TestRecoveryEvidenceIsThisIncarnations(t *testing.T) {
+	healthy := run(t, &world{}).Datasets["backups.cnpg"].LastSuccess
+	withBackup := func(b obj) *world {
+		return &world{edit: rewrite("backups", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = append(m["items"].([]any), clone(b))
+			return v
+		})}
+	}
+	earlier := backup("timescaledb", "completed", time.Hour)
+	earlier["metadata"] = obj{"creationTimestamp": ago(40 * day)}
+	if got := run(t, withBackup(earlier)).Datasets["backups.cnpg"].LastSuccess; got.Text != healthy.Text || !got.Known() {
+		t.Errorf("an earlier Cluster's backup: last success %v, want %v", got, healthy)
+	}
+	unknown := backup("timescaledb", "completed", time.Hour)
+	unknown["metadata"] = obj{}
+	if got := run(t, withBackup(unknown)).Datasets["backups.cnpg"].LastSuccess; got.Known() {
+		t.Errorf("a backup of no known creation: last success %v", got)
+	}
+	dup := &world{edit: rewrite("etcd", func(v any) any {
+		m := v.(map[string]any)
+		again := clone(snap("dpi2", "file:///var/lib/rancher/k3s/server/db/snapshots/a", "12Mi", 12*time.Hour, true)).(map[string]any)
+		again["metadata"].(map[string]any)["name"] = "dpi2-renamed"
+		m["items"] = append(m["items"].([]any), again)
+		return v
+	})}
+	if d := run(t, dup).Datasets["backups.etcd"]; d.Rows.Known() || d.Bytes.Known() {
+		t.Errorf("one snapshot file listed twice: rows %v bytes %v", d.Rows, d.Bytes)
+	}
+	w := &world{}
+	run(t, w)
+	if q := w.asked["sql chunk-span"]; len(q) != 1 || !strings.Contains(q[0], "ch.range_end > now() - interval '30 days'") {
+		t.Errorf("the chunk-span read is not bounded to recent chunks: %v", q)
+	}
+}
+
+// An empty stream's first_ts is Go's zero time, NATS's "none" (live,
+// session 466): its oldest message is not applicable, not malformed. A
+// zero time beside messages is not read; the Unix epoch is a malformed
+// answer, which stops the run (Codex review 345 #8).
+func TestStreamFirstTime(t *testing.T) {
+	s := run(t, &world{})
+	tok, _ := s.Stream("SCHWAB_TOKENS")
+	if tok == nil || tok.FirstTime.State != value.NotApplicable {
+		t.Fatalf("an empty stream's first time: %v", tok)
+	}
+	if ev, _ := s.Stream("EVENTS"); ev == nil || !ev.FirstTime.Known() {
+		t.Fatalf("a stream's first time: %v", ev)
+	}
+	firstTS := func(ts string) *world {
+		return &world{edit: rewrite("jsz nats-0", func(v any) any {
+			for _, x := range v.(map[string]any)["account_details"].([]any)[0].(map[string]any)["stream_detail"].([]any) {
+				if m := x.(map[string]any); m["name"] == "EVENTS" {
+					m["state"].(map[string]any)["first_ts"] = ts
+				}
+			}
+			return v
+		})}
+	}
+	if ev, _ := run(t, firstTS("0001-01-01T00:00:00Z")).Stream("EVENTS"); ev == nil || ev.FirstTime.State != value.NotRead {
+		t.Errorf("zero beside messages: %v", ev)
+	}
+	if _, err := collector(firstTS("1970-01-01T00:00:00Z")).Collect(); err == nil {
+		t.Error("the epoch as a first time: the run went on")
+	}
+}
+
+// Codex review 466 #1 and #4: a failed etcd attempt recorded with no
+// location is a not-ready snapshot, not a hole in the ready ones; one path
+// on two nodes is two files; an earlier Cluster's Backups count in none of
+// the Cluster's figures; a Backup made in the Cluster's own second is of
+// no known incarnation.
+func TestRecoveryIdentityAndAttempts(t *testing.T) {
+	healthy := run(t, &world{})
+	etcd := func(f func(items []any) []any) *world {
+		return &world{edit: rewrite("etcd", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = f(m["items"].([]any))
+			return v
+		})}
+	}
+	failed := etcd(func(items []any) []any {
+		return append(items, obj{"metadata": obj{"name": "failed-save"}, "spec": obj{"nodeName": "dpi2"}, "status": obj{"readyToUse": false}})
+	})
+	if d := run(t, failed).Datasets["backups.etcd"]; !d.Rows.Known() || d.Rows.F() != healthy.Datasets["backups.etcd"].Rows.F() || !d.LastSuccess.Known() {
+		t.Errorf("a failed attempt with no location: rows %v last %v", d.Rows, d.LastSuccess)
+	}
+	twoNodes := etcd(func(items []any) []any {
+		return append(items, clone(snap("dpi3", "file:///var/lib/rancher/k3s/server/db/snapshots/a", "12Mi", 12*time.Hour, true)))
+	})
+	if d := run(t, twoNodes).Datasets["backups.etcd"]; !d.Rows.Known() || d.Rows.F() != healthy.Datasets["backups.etcd"].Rows.F()+1 {
+		t.Errorf("one path on two nodes: rows %v", d.Rows)
+	}
+	withBackup := func(b obj) *world {
+		return &world{edit: rewrite("backups", func(v any) any {
+			m := v.(map[string]any)
+			m["items"] = append(m["items"].([]any), clone(b))
+			return v
+		})}
+	}
+	earlier := backup("timescaledb", "failed", time.Hour)
+	earlier["metadata"] = obj{"creationTimestamp": ago(40 * day)}
+	if d := run(t, withBackup(earlier)).Datasets["backups.cnpg"]; d.Rows.F() != healthy.Datasets["backups.cnpg"].Rows.F() || len(d.Facts) != len(healthy.Datasets["backups.cnpg"].Facts) {
+		t.Errorf("an earlier Cluster's failed backup counted: rows %v facts %v", d.Rows, d.Facts)
+	}
+	same := backup("timescaledb", "completed", time.Hour)
+	same["metadata"] = obj{"creationTimestamp": ago(30 * day)} // the Cluster's own second
+	if d := run(t, withBackup(same)).Datasets["backups.cnpg"]; d.Rows.Known() || d.LastSuccess.Known() {
+		t.Errorf("a backup of the Cluster's own second: rows %v last %v", d.Rows, d.LastSuccess)
+	}
+}
+
+// Codex review 369 #1, 466 #8: the database's size is read only from the
+// series it asked for; one for another pod (a replica, a pod of the old
+// cluster) in the answer is not the database's size.
+func TestDatabaseSeriesIsTheOneAsked(t *testing.T) {
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !strings.HasPrefix(r, "promql ") || !strings.Contains(r, "cnpg_pg_database_size_bytes") || strings.Contains(r, "offset") {
+			return b, nil
+		}
+		return []byte(strings.ReplaceAll(string(b), `"timescaledb-1"`, `"timescaledb-2"`)), nil
+	}}
+	if s := run(t, w); s.Database.Bytes.Known() {
+		t.Errorf("another pod's series read as the database's size: %v", s.Database.Bytes)
+	}
+}
+
+// Codex review 466 #2: the rate is the leader's series at the evaluation
+// time, with the server_id /varz and /jsz proved; a store's reads all come
+// from one instance.
+func TestSeriesBoundToTheVerifiedSource(t *testing.T) {
+	for name, edit := range map[string][2]string{
+		"no longer the leader": {`"is_stream_leader":"true"`, `"is_stream_leader":"false"`},
+		"another server's id":  {`"server_id":"SRVnats-0"`, `"server_id":"SRVother"`},
+	} {
+		w := &world{edit: func(r string, b []byte) ([]byte, error) {
+			if !strings.Contains(r, "nats_stream_last_seq") || !strings.Contains(r, `"EVENTS"`) {
+				return b, nil
+			}
+			return bytes.ReplaceAll(b, []byte(edit[0]), []byte(edit[1])), nil
+		}}
+		if r := run(t, w).Datasets["nats.events"].RowsPerDay; r.Known() {
+			t.Errorf("%s: rows per day %v", name, r)
+		}
+	}
+	// the store's size from one instance, its other reads from another
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !strings.HasPrefix(r, "promql ") || !strings.Contains(r, `job="vmsingle-vmstack"`) || strings.Contains(r, "vm_data_size_bytes") {
+			return b, nil
+		}
+		return bytes.ReplaceAll(b, []byte(`"10.42.5.93:8428"`), []byte(`"10.42.5.94:8428"`)), nil
+	}}
+	d := run(t, w).Datasets["obs.vm"]
+	if !d.Bytes.Known() {
+		t.Fatalf("obs.vm bytes: %v", d.Bytes)
+	}
+	if d.RowsPerDay.Known() {
+		t.Errorf("rows per day from another instance than the size: %v", d.RowsPerDay)
+	}
+	// the flag from another instance than the size (entry 10 #5)
+	w = &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !strings.Contains(r, "retentionPeriod") || !strings.Contains(r, "vmsingle-vmstack") {
+			return b, nil
+		}
+		return bytes.ReplaceAll(b, []byte(`"10.42.5.93:8428"`), []byte(`"10.42.5.94:8428"`)), nil
+	}}
+	fs := factsOf(run(t, w).Datasets["obs.vm"], "store.retention-flag")
+	if len(fs) != 1 || fs[0].Args["flag"].Known() {
+		t.Errorf("a flag from another instance: %v", fs)
+	}
+}
+
+// Codex review 466 #5: the leader lists nats-1 as a current follower of
+// EVENTS, but nats-1's own whole /jsz holds no copy of it: the roster and
+// the copies disagree, so the replica counts are not known.
+func TestRosterAgreesWithTheCopies(t *testing.T) {
+	w := &world{edit: rewrite("jsz nats-1", func(v any) any {
+		ad := v.(map[string]any)["account_details"].([]any)[0].(map[string]any)
+		var keep []any
+		for _, x := range ad["stream_detail"].([]any) {
+			if x.(map[string]any)["name"] != "EVENTS" {
+				keep = append(keep, x)
+			}
+		}
+		ad["stream_detail"] = keep
+		return v
+	})}
+	st, _ := run(t, w).Stream("EVENTS")
+	if st == nil || st.ReplicasTotal.State != value.NotRead || st.ReplicasCurrent.State != value.NotRead {
+		t.Errorf("a follower whose read lacks the stream: %v", st)
+	}
+}
+
+// The sweeps after Codex review 466: an absolute path is a local file
+// (R2), a schedule not read is a suspension not known (R13), and a claim's
+// age is from the evaluation time (R1).
+func TestSweepSites466(t *testing.T) {
+	healthy := run(t, &world{})
+	bare := &world{edit: rewrite("etcd", func(v any) any {
+		m := v.(map[string]any)
+		m["items"] = append(m["items"].([]any),
+			clone(snap("dpi2", "/var/lib/rancher/k3s/server/db/snapshots/z", "12Mi", 12*time.Hour, true)),
+			clone(snap("dpi3", "/var/lib/rancher/k3s/server/db/snapshots/z", "12Mi", 12*time.Hour, true)))
+		return v
+	})}
+	if d := run(t, bare).Datasets["backups.etcd"]; !d.Rows.Known() || d.Rows.F() != healthy.Datasets["backups.etcd"].Rows.F()+2 {
+		t.Errorf("one absolute path on two nodes: rows %v", d.Rows)
+	}
+	// one file written two ways on one node is one file (entry 10 #2)
+	alias := &world{edit: rewrite("etcd", func(v any) any {
+		m := v.(map[string]any)
+		a := clone(snap("dpi2", "/var/lib/rancher/k3s/server/db/snapshots/a", "12Mi", 12*time.Hour, true))
+		a.(map[string]any)["metadata"].(map[string]any)["name"] = "dpi2-alias-of-a"
+		m["items"] = append(m["items"].([]any), a)
+		return v
+	})}
+	if d := run(t, alias).Datasets["backups.etcd"]; d.Rows.Known() {
+		t.Errorf("file:///a and /a on one node counted as two: rows %v", d.Rows)
+	}
+	for name, sb := range map[string]any{
+		"suspend unreadable": obj{"spec": obj{"cluster": obj{"name": "timescaledb"}, "suspend": "maybe"}},
+		"cluster unreadable": obj{"spec": obj{"suspend": false}},
+	} {
+		w := &world{edit: rewrite("scheduled-backups", func(v any) any {
+			v.(map[string]any)["items"] = []any{sb}
+			return v
+		})}
+		fs := factsOf(run(t, w).Datasets["backups.cnpg"], "backup.suspended")
+		if len(fs) != 1 || fs[0].Args["suspended"].Known() {
+			t.Errorf("%s: suspension facts %v", name, fs)
+		}
+	}
+	if fs := factsOf(healthy.Datasets["backups.cnpg"], "backup.suspended"); len(fs) != 0 {
+		t.Errorf("a schedule known running: %v", fs)
+	}
+	// the clock moves on after the evaluation instant: the traces claim, 20
+	// days old then, is still too young for a 30-day growth
+	calls := 0
+	c := collector(&world{})
+	c.Now = func() time.Time {
+		calls++
+		if calls == 1 {
+			return now
+		}
+		return now.Add(11 * 24 * time.Hour)
+	}
+	s, err := c.Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.Volume("observability/server-volume-victoria-traces-vt-single-server-0"); v == nil || v.Growth30d.State != value.NotApplicable {
+		t.Errorf("a claim aged by a later clock: %v", v)
+	}
+}
+
+// Codex review 466 entry 10 #6: every copy of EVENTS says one replica and
+// its leader lists no follower, but two servers still hold a copy (a
+// downscale between reads): not one healthy replica.
+func TestOneReplicaHeldByOneServer(t *testing.T) {
+	one := func(server string, keep bool) func(string, []byte) ([]byte, error) {
+		return rewrite("jsz "+server, func(v any) any {
+			ad := v.(map[string]any)["account_details"].([]any)[0].(map[string]any)
+			var out []any
+			for _, x := range ad["stream_detail"].([]any) {
+				m := x.(map[string]any)
+				if m["name"] == "EVENTS" {
+					if !keep {
+						continue
+					}
+					m["config"].(map[string]any)["num_replicas"] = 1
+					delete(m["cluster"].(map[string]any), "replicas")
+				}
+				out = append(out, x)
+			}
+			ad["stream_detail"] = out
+			return v
+		})
+	}
+	edits := []func(string, []byte) ([]byte, error){one("nats-0", true), one("nats-1", true), one("nats-2", false)}
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		for _, e := range edits {
+			var err error
+			if b, err = e(r, b); err != nil {
+				return nil, err
+			}
+		}
+		return b, nil
+	}}
+	// not applicable is what one healthy replica reads as: here it must
+	// be a conflict
+	st, _ := run(t, w).Stream("EVENTS")
+	if st == nil || st.ReplicasTotal.State != value.NotRead || st.ReplicasTotal.Why != value.Conflict || st.ReplicasCurrent.Why != value.Conflict {
+		t.Errorf("one replica held by two servers: %v", st)
+	}
+	edits[1] = one("nats-1", false)
+	if st, _ := run(t, w).Stream("EVENTS"); st == nil || st.ReplicasTotal.State != value.NotApplicable {
+		t.Errorf("one replica held by its leader alone: %v", st)
+	}
+}

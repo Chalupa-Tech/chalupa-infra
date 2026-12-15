@@ -52,6 +52,12 @@ func TestQueryBracket(t *testing.T) {
 	if _, p := query(t, f, g); p == nil || p.Kind != Moved {
 		t.Errorf("a partition attached during the scan: %v", p)
 	}
+	// a detach (CONCURRENTLY takes no lock the scan's waits on) likewise
+	detached := strings.Replace(tokA, `, "1002"]`, `]`, 1)
+	f = &Fetcher{R: &fakeRunner{body: sqlAnswer(tokA, `[]`, detached)}}
+	if _, p := query(t, f, g); p == nil || p.Kind != Moved {
+		t.Errorf("a partition detached during the scan: %v", p)
+	}
 	f = &Fetcher{R: &fakeRunner{body: sqlAnswer(tokA, `[]`, tokA)}}
 	if _, p := query(t, f, &Guard{Target: "public.t", OID: "999"}); p == nil || p.Kind != Moved {
 		t.Errorf("a table replaced since the catalog read: %v", p)
@@ -65,5 +71,39 @@ func TestQueryBracket(t *testing.T) {
 	r.body = sqlAnswer(restarted, `[]`, restarted)
 	if _, p := query(t, f, g); p == nil || p.Kind != Moved || !f.Moved {
 		t.Errorf("a server restarted in place between reads: %v moved=%v", p, f.Moved)
+	}
+}
+
+// Codex review 345 #2: a guarded scan reads only behind a guard that held.
+// The guard is true or it raises; a guard that answers false, null or
+// nothing is no guard (the read is refused), and the oid the catalog read
+// is checked inside the guard, before the rows, not only after them. Each
+// statement runs read-only under a statement_timeout (345 #13).
+func TestQueryGuardHolds(t *testing.T) {
+	g := &Guard{Target: "public.t", OID: "1001"}
+	for name, tok := range map[string]string{
+		"false":  strings.Replace(tokA, `"guard": true`, `"guard": false`, 1),
+		"null":   strings.Replace(tokA, `"guard": true`, `"guard": null`, 1),
+		"absent": strings.Replace(tokA, `, "guard": true`, ``, 1),
+		"text":   strings.Replace(tokA, `"guard": true`, `"guard": "true"`, 1),
+	} {
+		f := &Fetcher{R: &fakeRunner{body: sqlAnswer(tok, `[{"n": 1}]`, tok)}}
+		if d, p := query(t, f, g); p == nil {
+			t.Errorf("guard %s: read %v", name, d)
+		}
+	}
+	r := &fakeRunner{body: sqlAnswer(tokA, `[]`, tokA)}
+	if _, p := query(t, &Fetcher{R: r}, g); p != nil {
+		t.Fatal(p)
+	}
+	args := strings.Join(r.calls[0], " ")
+	for _, want := range []string{"default_transaction_read_only=on", "statement_timeout=30000", "c.oid = '1001'::oid"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the statement lacks %q: %s", want, args)
+		}
+	}
+	// an oid that is not a number is no oid: the guard cannot hold
+	if s := guardCheck("public.t", "", "1001 or true"); strings.Contains(s, "or true") || !strings.Contains(s, "c.oid = '0'::oid") {
+		t.Errorf("a malformed oid in the guard: %s", s)
 	}
 }
