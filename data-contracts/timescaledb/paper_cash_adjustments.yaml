@@ -52,7 +52,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "none", timeliness: "none", uniqueness: "primary key (book_id, adjustment_id) and unique seq, schema.sql:356,362", validity: "NOT NULL columns only" }
+    value: { completeness: "empty on 2026-12-15 (data-estate phase 2, session 483), and the cash implied by fills alone is constant per book, consistent with no adjustment ever made", timeliness: "none", uniqueness: "primary key (book_id, adjustment_id) and unique seq, schema.sql:356,362", validity: "NOT NULL columns only" }
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal

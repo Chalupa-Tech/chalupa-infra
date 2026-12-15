@@ -68,6 +68,8 @@ var Phrases = map[Key]Phrase{
 	"job.paused":           p("{policy} job will not run: {why}", "policy", word("policy", "job.policy"), word("why", "job.paused")),
 	"rows.window":          p("rows a day are the rows of the last {days} days divided by {days}", "", s("days", Days)),
 	"time.future":          p("the newest row's time is in the future", ""),
+	"hop.day":              p("its producer counted {published} messages to {stream} over the day to 10 minutes before the collection, and the table holds {held} rows of that day; they agree within {slack}, what was published in the two minutes around each end, every producer series of the day scraped in the minute before and the minute after both ends ({covered}): {agrees}; rows written twice under one identity: {doubled}", "", name("stream", NStream), s("published", Count), s("held", Count), s("slack", Count), s("covered", Flag), s("agrees", Flag), s("doubled", Count)),
+	"hop.day.snapshots":    p("its producer counted {published} messages to {stream} over the day to 10 minutes before the collection, and the table holds {held} distinct messages' rows of that day (a message counts if any of its rows is there); they agree within {slack}, what was published in the two minutes around each end, every producer series of the day scraped in the minute before and the minute after both ends ({covered}): {agrees}; rows written twice under one identity: {doubled}", "", name("stream", NStream), s("published", Count), s("held", Count), s("slack", Count), s("covered", Flag), s("agrees", Flag), s("doubled", Count)),
 	"bytes-day.chunks":     p("bytes a day are the compressed chunks' {bytes} over the {days} days they span", "", s("bytes", Bytes), s("days", Days)),
 
 	// volumes

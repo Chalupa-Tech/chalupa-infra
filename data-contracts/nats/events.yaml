@@ -40,6 +40,14 @@ schema:
     physicalName: events.kalshi.market_price
     physicalType: subject
     description: Kalshi prediction-market prices; published by go-event-feed (internal/pollers/kalshi.go:158).
+  - name: events.sec.filing
+    physicalName: events.sec.filing
+    physicalType: subject
+    description: SEC filing envelopes for listed companies, source sec; published by go-event-feed's filings poller (internal/pollers/filings.go:183) from news-signals phase 1j (go-event-feed #26, 2026-12-13). Found in the stream and missing from this list by data-estate phase 2 (session 483).
+  - name: events.sec_history.filing
+    physicalName: events.sec_history.filing
+    physicalType: subject
+    description: "The first part of the one-time SEC filing history load, source sec_history: 286,000 messages published by cmd/filings-history v0.8.0 on 2026-12-13 07:42 to 19:34 UTC, before market-data phase 41b moved the load to stream EVENTS_HISTORY (go-event-feed #30); nothing publishes here since, and the messages leave the stream with its 7-day age limit."
 slaProperties:
   - { property: retention, value: 7, unit: d, description: "max_age 168h with a 536870912-byte cap (go-event-feed v0.6.0, 2026-12-11), discard old; at about 25 MB a day before news_wide the age limit binds first, and news_wide's added volume is measured in market-data phase 35" }
 customProperties:
@@ -62,7 +70,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "7d or 512 MiB, whichever comes first" }, { tier: deleted, after: "7d or 512 MiB" }]
   - property: quality
-    value: { completeness: none, timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes, one id per publish (internal/publisher/dedup.go sendID); a change filter kept across a graceful restart in the bucket EVENTFEED_PUBLISHED when the start can trust it (market-data phase 22); otherwise, after a crash or any failure, the start republishes every current item once. After restoring EVENTS from a backup, delete that bucket's key clean first (data-contracts/nats/kv_eventfeed_published.yaml)", validity: "none on the stream; the consumer rejects bad messages by reason" }
+    value: { completeness: "every message held reaches the table but 24 whose content was not stored: data-estate phase 2, session 483 read all 558,161 messages held on 2026-12-15 and matched each on its key, content hash and receive time (received 2026-12-08 18:40 to 2026-12-15 18:39 UTC) against events: 353,260 stored as a new row or revision, 204,877 unchanged, 24 same_received_at (all earnings:MSGK:2027Q2, a second version under one key and receive time, skipped, so its content is not in the table; market-data phase 23), none missing, stale or rejected; the store's skip counter read 12 same_received_at over 7 days, an undercount across its restarts", timeliness: EventFeedPollerStale per poller, uniqueness: "Nats-Msg-Id dedup over 2 minutes, one id per publish (internal/publisher/dedup.go sendID); a change filter kept across a graceful restart in the bucket EVENTFEED_PUBLISHED when the start can trust it (market-data phase 22); otherwise, after a crash or any failure, the start republishes every current item once. After restoring EVENTS from a backup, delete that bucket's key clean first (data-contracts/nats/kv_eventfeed_published.yaml)", validity: "none on the stream; the consumer rejects bad messages by reason" }
   - property: backup
     value: none # the NATS volume is a 1Gi Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal

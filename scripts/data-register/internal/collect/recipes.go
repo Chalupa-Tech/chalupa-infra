@@ -143,6 +143,7 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 		problem(d, "sql:time-range", source.Missing)
 		return
 	}
+	c.hop(d, k, g)
 	// Both ends of the window are bounded: a row stamped in the future is
 	// not a row of the last 7 days.
 	res, _ := c.src.Query("sql:time-range", c.Cfg.DB, g,
