@@ -992,8 +992,12 @@ sql "SET ROLE rtest_owner;
      CREATE TABLE rtest.plain (id int PRIMARY KEY);
      CREATE VIEW rtest.ledger_v AS SELECT time, v FROM rtest.ledger;
      INSERT INTO rtest.ledger VALUES ('2099-01-01', 1), ('2099-01-02', 2), ('2099-01-03', 3)" >/dev/null
-# Compression is set as postgres, as a migration does after RESET ROLE (docs/timescaledb-migrations.md):
-# set as the NOLOGIN owner, TimescaleDB 2.19 fails building the compressed table (column does not exist).
+# The aggregate before compression, as the owner. Made after compress_chunk, CI failed with column "v" of
+# the compressed hypertable not existing (TimescaleDB 2.19.3; cause not traced).
+out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -Atq -d "$db" -c "SET ROLE rtest_owner" \
+  -c "CREATE MATERIALIZED VIEW rtest.ledger_daily WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', time) AS day, sum(v) AS v FROM rtest.ledger GROUP BY 1 WITH NO DATA" 2>&1)" \
+  || fail "021 fixture: the continuous aggregate: $out"
+# Compression is set as postgres, as a migration does after RESET ROLE (docs/timescaledb-migrations.md).
 psql --no-psqlrc -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -Atq -d "$db" \
   -c "ALTER TABLE rtest.ledger SET (timescaledb.compress, timescaledb.compress_orderby = 'time DESC')" >/dev/null
 if ! out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -Atq -d "$db" \
@@ -1003,8 +1007,6 @@ if ! out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -Atq -d "$d
                WHERE h.id = (SELECT id FROM _timescaledb_catalog.hypertable WHERE table_name = 'ledger') OR h.id = (SELECT compressed_hypertable_id FROM _timescaledb_catalog.hypertable WHERE table_name = 'ledger')" 2>&1)"
   fail "021 fixture: compress_chunk on rtest.ledger: $out; hypertables: $diag"
 fi
-psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "SET ROLE rtest_owner" \
-  -c "CREATE MATERIALIZED VIEW rtest.ledger_daily WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', time) AS day, sum(v) AS v FROM rtest.ledger GROUP BY 1 WITH NO DATA" >/dev/null
 decl021() {  # extra YAML lines for the rtest set
   { echo "restricted_sets:"
     echo "  - {schema: rtest, owner: rtest_owner, readers: [rt_reader], writers: [rt_writer], why: CI fixture${1:+, $1}}"
