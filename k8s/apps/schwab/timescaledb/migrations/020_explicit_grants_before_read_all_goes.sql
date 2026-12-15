@@ -14,7 +14,8 @@
 --   kalshi_trade_log, kalshi_trade_results, operator_pick_entries, operator_pick_lines
 --
 -- Objects created later: the default privileges below cover tables and sequences created in public by
--- postgres (every migration) and, for grafana's reads, by papertrader (EnsureSchema) and marketstore.
+-- postgres (every migration), papertrader (EnsureSchema) and marketstore. A migration that creates an
+-- object in public under another role's SET ROLE grants it explicitly.
 -- A table created in a restricted schema gets none of them.
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO marketstore;
@@ -32,5 +33,12 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   GRANT SELECT, UPDATE ON SEQUENCES TO marketstore;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO grafana;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON SEQUENCES TO grafana;
+-- The two roles that create objects in public at run time (papertrader's EnsureSchema, marketstore):
+-- the same as postgres's, so a table either makes later is reached as read-all reached it.
+ALTER DEFAULT PRIVILEGES FOR ROLE papertrader IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO marketstore;
+ALTER DEFAULT PRIVILEGES FOR ROLE papertrader IN SCHEMA public GRANT SELECT, UPDATE ON SEQUENCES TO marketstore;
 ALTER DEFAULT PRIVILEGES FOR ROLE papertrader IN SCHEMA public GRANT SELECT ON TABLES TO grafana;
+ALTER DEFAULT PRIVILEGES FOR ROLE papertrader IN SCHEMA public GRANT SELECT ON SEQUENCES TO grafana;
 ALTER DEFAULT PRIVILEGES FOR ROLE marketstore IN SCHEMA public GRANT SELECT ON TABLES TO grafana;
+ALTER DEFAULT PRIVILEGES FOR ROLE marketstore IN SCHEMA public GRANT SELECT ON SEQUENCES TO grafana;

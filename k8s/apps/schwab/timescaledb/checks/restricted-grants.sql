@@ -37,7 +37,8 @@
 --   publication        a publication that includes any of the set's relations, however it names them
 --                      (pg_publication_tables expands schemas and partitions)
 -- Not checked, and so not protected against: a reader or writer passing values out through setval on a
--- sequence outside the set, NOTIFY, or timing; a foreign key from outside into the set, which lets the
+-- sequence outside the set, NOTIFY, timing, or a large object it has yet to make (any role can make one;
+-- one already made or writable is a release-path row); a foreign key from outside into the set, which lets the
 -- outside table's writers test whether a key exists; SECURITY DEFINER functions that belong to an
 -- extension. A postgres-owned SECURITY DEFINER function that another role can execute is reported for
 -- every set, since the check cannot tell what it reads: release it in each set, or give it a narrower owner.
@@ -100,6 +101,12 @@ rels AS (
   SELECT schema, oid FROM seed
   UNION
   SELECT r.schema, i.inhrelid FROM rels r JOIN pg_inherits i ON i.inhparent = r.oid
+),
+princ AS (  -- release-path principals: a declared reader or writer not in release_paths, and each role it can become
+  SELECT d.schema, x.r, m.oid AS m,
+         x.r || CASE WHEN m.rolname <> x.r THEN ' (as ' || m.rolname || ')' ELSE '' END AS who
+  FROM decl d CROSS JOIN unnest(d.readers || d.writers) x(r) JOIN pg_roles m ON pg_has_role(x.r, m.oid, 'MEMBER')
+  WHERE x.r <> ALL (d.release_paths)
 ),
 priv(p) AS (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')),
 v AS (
@@ -260,39 +267,47 @@ v AS (
     AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
     AND t.tgrelid NOT IN (SELECT oid FROM rels r WHERE r.schema = d.schema)
     AND p.oid::regprocedure::text <> ALL (d.released)
+  UNION ALL  -- a view calls its functions as the view's owner, so the viewer needs no EXECUTE
+  SELECT DISTINCT 'unreleased-function', p.oid::regprocedure::text, 'SECURITY DEFINER as ' || pg_get_userbyid(p.proowner)
+         || ', called by view ' || vw.oid::regclass::text
+  FROM decl d JOIN pg_proc p ON pg_get_userbyid(p.proowner) = ANY (d.readers || d.writers || ARRAY[d.owner, 'postgres'])
+  JOIN pg_depend dep ON dep.refclassid = 'pg_proc'::regclass AND dep.refobjid = p.oid AND dep.classid = 'pg_rewrite'::regclass
+  JOIN pg_rewrite rw ON rw.oid = dep.objid JOIN pg_class vw ON vw.oid = rw.ev_class
+  WHERE p.prosecdef
+    AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
+    AND vw.relnamespace NOT IN (SELECT nspoid FROM nsp n WHERE n.schema = d.schema)
+    AND p.oid::regprocedure::text <> ALL (d.released) AND vw.oid::regclass::text <> ALL (d.released)
   UNION ALL
   SELECT 'released-missing', d.schema, 'released ' || rl || ' does not exist'
   FROM decl d CROSS JOIN unnest(d.released) rl
   WHERE to_regclass(rl) IS NULL AND (rl NOT LIKE '%(%' OR to_regprocedure(rl) IS NULL)
 
-  -- release-path
+  -- release-path: each declared reader or writer, as itself and as every role it can SET ROLE to
   UNION ALL
-  SELECT DISTINCT 'release-path', d.schema, r || ' can write ' || c.oid::regclass::text
-  FROM decl d CROSS JOIN unnest(d.readers || d.writers) r
+  SELECT DISTINCT 'release-path', p.schema, p.who || ' can write ' || c.oid::regclass::text
+  FROM princ p
   JOIN pg_class c ON c.relkind IN ('r', 'p', 'v', 'f')
   JOIN pg_namespace cn ON cn.oid = c.relnamespace
-  WHERE r <> ALL (d.release_paths)
-    AND cn.nspname NOT IN ('pg_catalog', 'information_schema') AND cn.nspname NOT LIKE 'pg\_%'
+  WHERE cn.nspname NOT IN ('pg_catalog', 'information_schema') AND cn.nspname NOT LIKE 'pg\_%'
     -- TimescaleDB's catalog and cache tables are its own bookkeeping; a write through a hypertable
     -- outside the set is counted on the hypertable.
     AND cn.nspname NOT LIKE '\_timescaledb%' AND cn.nspname NOT LIKE 'timescaledb\_%'
     AND c.oid NOT IN (SELECT oid FROM rels) AND cn.oid NOT IN (SELECT nspoid FROM nsp)
-    AND (has_table_privilege(r, c.oid, 'INSERT') OR has_table_privilege(r, c.oid, 'UPDATE')
-         OR has_any_column_privilege(r, c.oid, 'INSERT') OR has_any_column_privilege(r, c.oid, 'UPDATE'))
+    AND (has_table_privilege(p.m, c.oid, 'INSERT') OR has_table_privilege(p.m, c.oid, 'UPDATE')
+         OR has_any_column_privilege(p.m, c.oid, 'INSERT') OR has_any_column_privilege(p.m, c.oid, 'UPDATE'))
   UNION ALL
-  SELECT 'release-path', d.schema, r || ' can create in schema ' || n.nspname
-  FROM decl d CROSS JOIN unnest(d.readers || d.writers) r CROSS JOIN pg_namespace n
-  WHERE r <> ALL (d.release_paths) AND n.oid NOT IN (SELECT nspoid FROM nsp)
+  SELECT 'release-path', p.schema, p.who || ' can create in schema ' || n.nspname
+  FROM princ p CROSS JOIN pg_namespace n
+  WHERE n.oid NOT IN (SELECT nspoid FROM nsp)
     AND n.nspname NOT LIKE 'pg\_temp\_%' AND n.nspname NOT LIKE 'pg\_toast\_temp\_%'
-    AND has_schema_privilege(r, n.oid, 'CREATE')
+    AND has_schema_privilege(p.m, n.oid, 'CREATE')
   UNION ALL
-  SELECT 'release-path', d.schema, r || ' can create schemas in the database'
-  FROM decl d CROSS JOIN unnest(d.readers || d.writers) r
-  WHERE r <> ALL (d.release_paths) AND has_database_privilege(r, current_database(), 'CREATE')
-  UNION ALL
-  SELECT 'release-path', d.schema, r || ' owns large object ' || lo.oid
-  FROM decl d CROSS JOIN unnest(d.readers || d.writers) r JOIN pg_largeobject_metadata lo ON pg_get_userbyid(lo.lomowner) = r
-  WHERE r <> ALL (d.release_paths)
+  SELECT 'release-path', p.schema, p.who || ' can create schemas in the database'
+  FROM princ p WHERE has_database_privilege(p.m, current_database(), 'CREATE')
+  UNION ALL  -- any role can make a large object, so this finds one made, not one that could be
+  SELECT DISTINCT 'release-path', p.schema, p.who || ' owns or can update large object ' || lo.oid
+  FROM princ p JOIN pg_largeobject_metadata lo
+    ON lo.lomowner = p.m OR EXISTS (SELECT FROM aclexplode(lo.lomacl) a WHERE a.grantee IN (p.m, 0) AND a.privilege_type = 'UPDATE')
 
   -- foreign-server
   UNION ALL

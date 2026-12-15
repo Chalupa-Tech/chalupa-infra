@@ -18,7 +18,7 @@ migrate() { MIGRATIONS_DIR="${1:-$chart/migrations}" PGDATABASE="$db" CONNECT_WA
 psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d postgres -c "CREATE DATABASE $db TEMPLATE template0"   # template1 may already carry the extension
 roles_made=0
 # The restricted-schema section's own roles (migration 021's fixture).
-rt_roles="rt_reader, rt_writer, rt_outsider, rtest_owner, rtest2_owner, rt_ref_ra, rt_ref_rw, rt_grp, rtest3_owner"
+rt_roles="rt_reader, rt_writer, rt_outsider, rtest_owner, rtest2_owner, rt_ref_ra, rt_ref_rw, rt_grp, rtest3_owner, rtest4_owner, rt_outw"
 cleanup() {
   psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
   if [ "$roles_made" = 1 ]; then
@@ -30,7 +30,8 @@ cleanup() {
 trap cleanup EXIT
 
 # Roles are cluster-wide: refuse a server that already has them, and drop only the ones this run made.
-[ "$(psql --no-psqlrc -Atq -d postgres -c "SELECT count(*) FROM pg_roles WHERE rolname IN ('marketstore', 'grafana', 'papertrader', 'rt_reader', 'rt_writer', 'rt_outsider', 'rtest_owner', 'rtest2_owner')")" = 0 ] \
+# The list is the one cleanup drops, so a role checked here is the only kind cleanup can remove.
+[ "$(psql --no-psqlrc -Atq -d postgres -c "SELECT count(*) FROM pg_roles WHERE rolname = ANY (string_to_array('marketstore, grafana, papertrader, $rt_roles', ', '))")" = 0 ] \
   || fail "this server already has marketstore/grafana/papertrader or restricted-test roles; use a disposable instance"
 roles_made=1
 
@@ -962,6 +963,13 @@ for t in kalshi_trade_log operator_pick_entries operator_pick_lines; do
   done
 done
 if out="$(sql "SET ROLE grafana; SELECT count(*) FROM migrations.schema_migrations" 2>&1)"; then fail "020: grafana can read the ledger"; fi
+# A table and sequence papertrader makes after 020, as EnsureSchema does, reach both logins as read-all did.
+sql "SET ROLE papertrader; CREATE TABLE public.rt_pt020 (id bigserial PRIMARY KEY, v int)"
+[ "$(privs020 marketstore | tr ' ' '\n' | grep -c '^rt_pt020:')" = 4 ] || fail "020: marketstore lacks rights on a table papertrader made later: $(privs020 marketstore | tr ' ' '\n' | grep '^rt_pt020:')"
+[ "$(privs020 grafana | tr ' ' '\n' | grep '^rt_pt020:')" = "rt_pt020:SELECT" ] || fail "020: grafana's rights on a table papertrader made later differ"
+[ "$(seqs020 marketstore | tr ' ' '\n' | grep '^rt_pt020_id_seq:' | paste -sd ' ' -)" = "rt_pt020_id_seq:SELECT rt_pt020_id_seq:UPDATE" ] || fail "020: marketstore's rights on papertrader's later sequence: $(seqs020 marketstore)"
+[ "$(seqs020 grafana | tr ' ' '\n' | grep '^rt_pt020_id_seq:')" = "rt_pt020_id_seq:SELECT" ] || fail "020: grafana's rights on papertrader's later sequence: $(seqs020 grafana)"
+sql "DROP TABLE public.rt_pt020"
 # No login reads everything now, and nothing is declared: the check passes on the migrated database.
 out="$("$chart/checks/restricted-grants.sh" "$chart/restricted-schemas.yaml" 2>&1)" || fail "the grants check on the migrated database: $out"
 
@@ -978,6 +986,11 @@ if out="$(sql "SELECT migrations.create_restricted_schema('rtest', 'rtest_owner'
 grep -q "has members" <<<"$out" || fail "021: wrong refusal for a reader with members: $out"
 if out="$(sql "SELECT migrations.create_restricted_schema('rtest', 'rt_writer', ARRAY['rt_reader']::name[])" 2>&1)"; then fail "021 accepted an existing role as a new set's owner"; fi
 grep -q "a new set needs a new owner" <<<"$out" || fail "021: wrong refusal for an existing owner: $out"
+# A schema made some other way may already carry grants: it is not taken over.
+sql "CREATE ROLE rtest4_owner NOLOGIN NOINHERIT; CREATE SCHEMA rtest4 AUTHORIZATION rtest4_owner; GRANT USAGE ON SCHEMA rtest4 TO rt_outsider"
+if out="$(sql "SELECT migrations.create_restricted_schema('rtest4', 'rtest4_owner', ARRAY['rt_reader']::name[])" 2>&1)"; then fail "021 took over a schema it did not make"; fi
+grep -q "was not made by create_restricted_schema" <<<"$out" || fail "021: wrong refusal for a schema it did not make: $out"
+sql "DROP SCHEMA rtest4"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE nspname = 'rtest'")" = 0 ] || fail "021: a refused call left a schema"
 for role in grafana marketstore notify rt_reader; do
   [ "$(sql "SELECT has_function_privilege('$role', 'migrations.create_restricted_schema(name, name, name[], name[])', 'EXECUTE')")" = f ] \
@@ -1060,6 +1073,14 @@ breach021 release-path "a reader that can write outside" "GRANT INSERT ON public
 breach021 release-path "a writer that can create outside" "GRANT CREATE ON SCHEMA public TO rt_writer" "REVOKE CREATE ON SCHEMA public FROM rt_writer"
 breach021 release-path "a writer that can create schemas" "GRANT CREATE ON DATABASE $db TO rt_writer" "REVOKE CREATE ON DATABASE $db FROM rt_writer"
 breach021 release-path "a reader that owns a large object" "SELECT lo_create(424242); ALTER LARGE OBJECT 424242 OWNER TO rt_reader" "SELECT lo_unlink(424242)"
+breach021 release-path "a reader that can SET ROLE to an outside writer" \
+  "CREATE ROLE rt_outw NOLOGIN; CREATE TABLE public.rt_out2 (x int); GRANT INSERT ON public.rt_out2 TO rt_outw; GRANT rt_outw TO rt_reader WITH INHERIT FALSE" \
+  "DROP TABLE public.rt_out2; DROP ROLE rt_outw"
+breach021 release-path "a reader that can update another role's large object" \
+  "SELECT lo_create(424243); ALTER LARGE OBJECT 424243 OWNER TO rt_outsider; GRANT UPDATE ON LARGE OBJECT 424243 TO rt_reader" "SELECT lo_unlink(424243)"
+breach021 unreleased-function "a SECURITY DEFINER function a view calls" \
+  "CREATE FUNCTION public.rt_vf() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM rtest.ledger'; REVOKE ALL ON FUNCTION public.rt_vf() FROM PUBLIC; CREATE VIEW public.rt_fv AS SELECT public.rt_vf() AS n" \
+  "DROP VIEW public.rt_fv; DROP FUNCTION public.rt_vf()"
 breach021 foreign-server "a foreign server" "CREATE FOREIGN DATA WRAPPER rt_fdw; CREATE SERVER rt_srv FOREIGN DATA WRAPPER rt_fdw" "DROP SERVER rt_srv; DROP FOREIGN DATA WRAPPER rt_fdw"
 breach021 can-become "a reader that can SET ROLE to the writer" "GRANT rt_writer TO rt_reader WITH INHERIT FALSE" "REVOKE rt_writer FROM rt_reader"
 breach021 default-privilege "a default privilege for an outsider" \

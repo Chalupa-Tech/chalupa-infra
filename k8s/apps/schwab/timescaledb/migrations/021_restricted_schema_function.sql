@@ -88,6 +88,12 @@ BEGIN
     IF (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = p_schema) <> p_owner THEN
       RAISE EXCEPTION 'restricted schema %: exists and is not owned by %', p_schema, p_owner;
     END IF;
+    -- Only a schema this function made is taken again: a schema made some other way may already carry
+    -- grants, objects or default privileges that this function would not undo.
+    IF obj_description((SELECT oid FROM pg_namespace WHERE nspname = p_schema), 'pg_namespace')
+       IS DISTINCT FROM 'restricted data set, owner ' || p_owner THEN
+      RAISE EXCEPTION 'restricted schema %: exists and was not made by create_restricted_schema', p_schema;
+    END IF;
   ELSE
     EXECUTE format('CREATE SCHEMA %I AUTHORIZATION %I', p_schema, p_owner);
   END IF;

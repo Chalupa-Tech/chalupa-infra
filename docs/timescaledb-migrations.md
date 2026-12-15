@@ -101,7 +101,7 @@ The rule, what it does and does not protect against, and who gates released data
    ```
 
    `create_restricted_schema` (migration 021) makes the `NOLOGIN` owner, the schema with nothing for PUBLIC, USAGE for the named roles, and the owner's default privileges: SELECT for readers, SELECT, INSERT, UPDATE and DELETE for writers, no EXECUTE for PUBLIC on functions.
-   A new set needs a new owner, and a reader or writer with members is refused, since its members would read the set unnamed.
+   A new set needs a new owner, an existing schema is taken again only if this function made it, and a reader or writer with members is refused, since its members would read the set unnamed.
    Calling it again with longer lists adds roles; it never revokes, and it does not inspect grants added since: the check does.
 3. Declare the set in `k8s/apps/schwab/timescaledb/restricted-schemas.yaml`: schema, owner, readers, writers, `why`, and any `released` objects and `release_paths` roles.
 4. A data contract for each table, as for any other relation (`data-contracts/`).
@@ -122,8 +122,8 @@ What a set must not have:
 - a grant on any of its relations, chunks, compressed chunks or continuous-aggregate materializations to a role it does not name, or to PUBLIC, column grants and grant options included;
 - a parent table outside the set that one of its tables inherits from: reading the parent reads the child's rows;
 - a view, materialized view or continuous aggregate outside the schema that reads it, in another restricted set too, unless declared in `released`;
-- a `SECURITY DEFINER` function whose owner can read it and that another role can execute, or that a trigger outside the set fires (a trigger runs its function without the writer's EXECUTE), unless declared in `released`;
-- a reader or writer that can also write (a single column too) or create outside restricted schemas, unless declared in `release_paths`;
+- a `SECURITY DEFINER` function whose owner can read it and that another role can execute, or that a trigger outside the set fires or a view outside it calls (neither needs the caller's EXECUTE), unless declared in `released`;
+- a reader or writer that, as itself or as any role it can `SET ROLE` to, can also write (a single column too) or create outside restricted schemas, create schemas, or owns or can update a large object, unless declared in `release_paths`;
 - a publication that includes any of its relations, by table, by schema (the chunks' schema too) or through a parent.
 
 A grant on single columns of a compressed hypertable fails in TimescaleDB 2.19.3 (`column "<name>" of relation "_compressed_hypertable_N" does not exist`, measured in the DB test), so give a role a whole table or a released view, not columns.
