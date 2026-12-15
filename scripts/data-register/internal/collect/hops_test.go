@@ -188,18 +188,19 @@ func TestHopsNameEveryColumn(t *testing.T) {
 }
 
 // A scrape gap at an end leaves a batch published there in neither the day
-// nor the edge count, so with no sample in the minute after the end (three
-// before it are not enough) the verdict is not read, never true (entries 16
-// #1, 23 #1); the same for each of the four minutes.
+// nor the edge count, so when any series of the day is missing from any of
+// the four minutes around the ends, the verdict is not read, never true
+// (entries 16 #1, 23 #1, 25 #1): here two series over the day and only one in
+// that minute, the other still healthy.
 func TestHopScrapeGapAtAnEndIsNotAVerdict(t *testing.T) {
 	for _, off := range []int64{-600, -600 + 60, -600 - 86400, -600 - 86400 + 60} {
 		at := fmt.Sprintf("[1m] @ %d)", now.Unix()+off)
 		w := &world{edit: func(r string, b []byte) ([]byte, error) {
 			if strings.HasPrefix(r, "promql ") && strings.Contains(r, "count_over_time(") {
 				if strings.Contains(r, at) {
-					return vector(sample("0", "type", "quote")), nil
+					return vector(sample("1", "type", "quote")), nil
 				}
-				return vector(sample("3", "type", "quote")), nil
+				return vector(sample("2", "type", "quote")), nil
 			}
 			return b, nil
 		}}
