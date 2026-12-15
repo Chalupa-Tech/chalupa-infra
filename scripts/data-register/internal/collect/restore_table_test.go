@@ -277,6 +277,16 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/inventory.go", "\tif v.Known() && len(uids) != 1 {\n", "\tif false {\n")}},
 	{[]string{"369#8", "1m:owner-uid-dropped"}, "a controller's uid dropped before agreement", restoration{pkg: pCollect, run: "^TestClaimOwnerIsOneIncarnation$",
 		edits: one("internal/collect/inventory.go", `return c.names.N(value.NOwner, ref.Kind+"/"+ref.Name, ""), ref.UID`, `return c.names.N(value.NOwner, ref.Kind+"/"+ref.Name, ""), ""`)}},
+	// ---- phase 1m item 1, class generator-blesses-unchanged-wrong-answers (session 466):
+	// wrong healthy answers the generator alone does not see
+	{[]string{"369#3", "1m:growth-added"}, "a volume's growth computed by addition", restoration{pkg: pCollect, run: "^TestHealthyValuesByHand$",
+		edits: one("internal/collect/inventory.go", "value.Minus(value.Bytes, v.Used, past(d7, 7))", "value.Sum(value.Bytes, v.Used, past(d7, 7))")}},
+	{[]string{"369#3", "1m:db-growth-added"}, "the database's growth computed by addition", restoration{pkg: pCollect, run: "^TestHealthyValuesByHand$",
+		edits: one("internal/collect/inventory.go", "db.Growth7d = value.Minus(value.Bytes, db.Bytes, old.ScalarOf(value.Bytes, asked))", "db.Growth7d = value.Sum(value.Bytes, db.Bytes, old.ScalarOf(value.Bytes, asked))")}},
+	{[]string{"369#3", "1m:days-divisor"}, "days to full over a 30-day rate from a 7-day growth", restoration{pkg: pCollect, run: "^TestHealthyValuesByHand$",
+		edits: one("internal/collect/inventory.go", "value.Scale(value.BytesDay, v.Growth7d, 1.0/7)", "value.Scale(value.BytesDay, v.Growth7d, 1.0/30)")}},
+	{[]string{"369#3", "1m:per-message"}, "a stream's bytes a day from messages over bytes", restoration{pkg: pCollect, run: "^TestHealthyValuesByHand$",
+		edits: one("internal/collect/recipes.go", "value.Div(value.Bytes, st.Bytes, st.Messages)", "value.Div(value.Bytes, st.Messages, st.Bytes)")}},
 	// ---- Codex review 369 entry 10 (session 369)
 	{[]string{"369e10#3"}, "phase Unknown skipped", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "unsure := !phase.Known() || value.Is(phase, \"Unknown\").True()", "unsure := !phase.Known()")}},
