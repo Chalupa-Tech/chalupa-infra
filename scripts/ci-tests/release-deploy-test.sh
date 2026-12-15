@@ -517,7 +517,7 @@ done
 
 # extra_tag: one lowercase Docker tag (Gitea folds case), never one the build sets itself.
 n=0
-for tag in "a,b" "-x" "latest" "0123456" "1.0 2.0" "LATEST" "Latest" "16.16-TS2.32.3" "v0.7.0" "v1"; do
+for tag in "a,b" "-x" "latest" "0123456" "1.0 2.0" "LATEST" "Latest" "16.16-TS2.32.3" "v0.7.0" "v1" "vbeta"; do
   n=$((n + 1))   # in the case name: LATEST and latest are one directory on a case-insensitive disk
   new_service "build-push-refused-extra-tag-$n-$(printf '%s' "$tag" | tr -c 'A-Za-z0-9' '-')"
   CTX_EXTRA_TAG="$tag" ctx go-notify "$VALUES" 0.7.0

@@ -27,15 +27,20 @@
 # longhorn-database are Retain: the PVs and Longhorn volumes the copies leave
 # are listed at the end, for the operator to delete.
 #
-# Usage: IMAGE=<repo>:<tag>@sha256:<digest> [TRIXIE_IMAGE=<same form>] [MIGRATION=<file.sql>] \
-#          [NODE=dpi2] [NS=db-upgrade-scratch] [DATABASE_RESOURCE=1] \
+# Usage: IMAGE=<repo>:<tag>@sha256:<digest> TARGET=<version> [TRIXIE_IMAGE=<same form>] \
+#          [MIGRATION=<file.sql>] [NODE=dpi2] [NS=db-upgrade-<run>] [DATABASE_RESOURCE=1] \
 #          [KEEP=1] [REPORT=<file>] scripts/timescaledb/rehearse-upgrade.sh
+# TARGET is the version the update must reach, given here rather than read
+# from the image, so an image whose default is another version fails. IMAGE
+# must be a bookworm image and TRIXIE_IMAGE a trixie one (read from the
+# running pod's /etc/os-release).
 # Needs kubectl on the cluster, helm, python3 with PyYAML, and rights to
 # create a namespace, Clusters, Databases and a Secret in it.
 set -euo pipefail
 
 : "${IMAGE:?IMAGE=<repo>:<tag>@sha256:<digest> of the new image}"
-NS="${NS:-db-upgrade-scratch}"
+: "${TARGET:?TARGET=<the TimescaleDB version the update must reach>}"
+NS="${NS:-db-upgrade-$(date -u +%Y%m%d-%H%M%S)}"
 NODE="${NODE:-dpi2}"
 LIVE_NS=schwab-ddowell
 LIVE_POD=timescaledb-1
@@ -50,10 +55,11 @@ ref_re='^[a-z0-9./_-]+:[0-9]+[A-Za-z0-9._-]*@sha256:[0-9a-f]{64}$'
   || { echo "IMAGE must be <repo>:<tag starting with the major>@sha256:<digest>, the form CloudNativePG accepts" >&2; exit 2; }
 [[ -z "${TRIXIE_IMAGE:-}" || "$TRIXIE_IMAGE" =~ $ref_re ]] \
   || { echo "TRIXIE_IMAGE must be <repo>:<tag starting with the major>@sha256:<digest>" >&2; exit 2; }
-[[ -z "${TRIXIE_IMAGE:-}" || "${TRIXIE_IMAGE%@*}" == *-trixie ]] \
-  || { echo "TRIXIE_IMAGE's tag must end in -trixie" >&2; exit 2; }
-# A namespace of its own: the script writes a Secret into it and deletes every
-# Cluster and Database in it.
+[[ "$TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "TARGET must be a version, e.g. 2.32.3" >&2; exit 2; }
+[[ -z "${TRIXIE_IMAGE:-}" || "${TRIXIE_IMAGE%@*}" != "${IMAGE%@*}" ]] \
+  || { echo "TRIXIE_IMAGE must be another image than IMAGE" >&2; exit 2; }
+# A namespace the run creates and owns: it must not exist yet, so everything
+# the cleanup deletes in it is this run's.
 [[ "$NS" =~ ^db-upgrade-[a-z0-9-]+$ ]] || { echo "NS must start with db-upgrade-" >&2; exit 2; }
 case "$NODE" in dpi1|dpi2|dpi3) ;; *) echo "NODE must be dpi1, dpi2 or dpi3 (Longhorn does not place strict-local replicas on tpi1)" >&2; exit 2 ;; esac
 [[ -z "$MIGRATION" || -f "$MIGRATION" ]] || { echo "MIGRATION $MIGRATION is not a file" >&2; exit 2; }
@@ -102,7 +108,7 @@ wait_pod_running() { local pod="$1" limit="${2:-900}" start; start=$(now)
 # (backup, managed roles, services, monitoring).
 helm template t "$CHART" >"$REPORT.render.yaml"
 cluster_json() {
-  RENDER="$REPORT.render.yaml" python3 -I - "$1" "$NS" "$IMAGE" "$NODE" "$SIZE" "$DB" <<'PY'
+  RENDER="$REPORT.render.yaml" BACKUP_ID="$BACKUP_ID" python3 -I - "$1" "$NS" "$IMAGE" "$NODE" "$SIZE" "$DB" <<'PY'
 import json, os, sys, yaml
 name, ns, image, node, size, db = sys.argv[1:]
 cl = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"]
@@ -117,7 +123,8 @@ spec.update({
     "imageName": image,
     "affinity": {"nodeSelector": {"kubernetes.io/hostname": node}},
     "storage": {"size": size, "storageClass": live["storage"]["storageClass"]},
-    "bootstrap": {"recovery": {"source": "live", "database": db, "owner": "marketstore"}},
+    "bootstrap": {"recovery": {"source": "live", "database": db, "owner": "marketstore",
+                               "recoveryTarget": {"backupID": os.environ["BACKUP_ID"]}}},
     "externalClusters": [{"name": "live", "barmanObjectStore": {
         "destinationPath": live["backup"]["barmanObjectStore"]["destinationPath"],
         "endpointURL": live["backup"]["barmanObjectStore"]["endpointURL"],
@@ -149,6 +156,7 @@ restore() { local name="$1" start json; start=$(now)
 }
 
 ext() { q "$NS" "$1" -c "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'"; }
+codename() { kubectl -n "$NS" exec "$1" -c postgres -- sh -c '. /etc/os-release && echo "$VERSION_CODENAME"'; }
 image_digest() { kubectl -n "$NS" get pod "$1" -o jsonpath='{.status.containerStatuses[?(@.name=="postgres")].imageID}' | sed -n 's/.*@\(sha256:[0-9a-f]*\)$/\1/p'; }
 
 # Hypertables and their time column, user schemas only, from a file (so a
@@ -179,20 +187,20 @@ rep "- Image: \`$IMAGE\`"
 [[ -z "${TRIXIE_IMAGE:-}" ]] || rep "- Then: \`$TRIXIE_IMAGE\`"
 rep "- Copy: namespace \`$NS\`, node \`$NODE\`, volume $SIZE"
 rep "- Live: \`$(live "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")\` on $(live "SELECT current_setting('server_version')")"
-newest_backup="$(kubectl -n "$LIVE_NS" get backups.postgresql.cnpg.io --sort-by=.metadata.creationTimestamp -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase} {.status.stoppedAt}{"\n"}{end}' | awk '$2 == "completed"' | tail -n 1)"
+# The newest completed backup of the live Cluster, by its id, for both restores.
+newest_backup="$(kubectl -n "$LIVE_NS" get backups.postgresql.cnpg.io --sort-by=.metadata.creationTimestamp -o jsonpath='{range .items[*]}{.metadata.name} {.spec.cluster.name} {.status.phase} {.status.backupId} {.status.stoppedAt}{"\n"}{end}' | awk '$2 == "timescaledb" && $3 == "completed" && $4 != ""' | tail -n 1)"
 [[ -n "$newest_backup" ]] || die "live has no completed backup to restore"
-rep "- Newest completed backup: \`$newest_backup\`"
+BACKUP_ID="$(awk '{print $4}' <<<"$newest_backup")"
+rep "- Backup restored (both copies): \`$newest_backup\`"
 rep ""
 live "$HT_SQL" >"$REPORT.live-ht"
 [[ -s "$REPORT.live-ht" ]] || die "live lists no hypertables"
 
 log "namespace $NS and the backup credentials"
-if kubectl get ns "$NS" >/dev/null 2>&1; then
-  existing="$(kubectl -n "$NS" get clusters.postgresql.cnpg.io -o name)" || die "cannot list Clusters in $NS"
-  [[ -z "$existing" ]] || die "$NS already holds a Cluster; delete it first"
-else
-  kubectl create ns "$NS" >/dev/null
-fi
+kubectl create ns "$NS" >/dev/null || die "cannot create $NS (it must not exist yet)"
+# The copied credentials go whatever way the run ends (they are removed
+# earlier, as soon as the last restore has them).
+trap 'kubectl -n "$NS" delete secret timescaledb-backup-s3 --ignore-not-found >/dev/null 2>&1 || true' EXIT
 # The values go from one Secret to the other through the pipe, never printed.
 kubectl -n "$LIVE_NS" get secret timescaledb-backup-s3 -o json | python3 -I -c '
 import json, sys
@@ -210,13 +218,19 @@ rep "|---|---|"
 C=rehearsal
 P="$C-1"
 restore "$C"
+if [[ -z "${DATABASE_RESOURCE:-}" ]]; then
+  # The credentials are needed only to restore: remove them now, not at the end.
+  kubectl -n "$NS" delete secret timescaledb-backup-s3 >/dev/null
+fi
+check "copy runs a bookworm image" "$(codename "$P")" eq "$(codename "$P")" bookworm
 check "copy runs the image's digest" "$(image_digest "$P")" eq "$(image_digest "$P")" "${IMAGE##*@}"
 installed="$(ext "$P")"
 target="$(q "$NS" "$P" -c "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
 live_v="$(live "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")"
 log "copy at $installed; the image's default is $target"
 check "copy is at live's version" "copy $installed, live $live_v" eq "$installed" "$live_v"
-[[ "$installed" != "$target" ]] || die "the copy is already at $target: nothing to rehearse"
+check "the image's default version is TARGET" "$target" eq "$target" "$TARGET"
+[[ "$installed" != "$TARGET" ]] || die "the copy is already at $TARGET: nothing to rehearse"
 
 # Pre-flight: hypercore tables (2.22 refuses the update while any exist),
 # unfinalized continuous aggregates (2.25 removed the old format), bloom
@@ -233,8 +247,9 @@ shape="$(q "$NS" "$P" -c "SELECT (SELECT count(*) FROM timescaledb_information.h
 # update. Reported, not judged.
 mig_before="n/a"
 if [[ -n "$MIGRATION" ]]; then
-  if out="$(migration "$P")"; then mig_before="applies (rolled back)"
-  else mig_before="refused: $(grep -m1 -E 'ERROR' <<<"$out" || tail -n 1 <<<"$out")"; fi
+  if out="$(migration "$P")"; then mig_before="applies (rolled back)"; ok=""
+  else mig_before="refused: $(grep -m1 -E 'ERROR' <<<"$out" || tail -n 1 <<<"$out")"; ok=1; fi
+  check "migration $(basename "$MIGRATION") is refused at $installed (the reason for the update)" "$mig_before" test -n "$ok"
 fi
 
 log "row counts before the update"
@@ -242,22 +257,27 @@ counts "$P" "$REPORT.before"
 
 # A blocked or failing update leaves the version in place: ALTER EXTENSION is
 # one transaction (brief, "Phase 132 must measure", item 4).
+update_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 start=$(now)
-if out="$(q "$NS" "$P" -c "ALTER EXTENSION timescaledb UPDATE TO '$target'" 2>&1)"; then upd=ok; else upd="failed: $out"; fi
+if out="$(q "$NS" "$P" -c "ALTER EXTENSION timescaledb UPDATE TO '$TARGET'" 2>&1)"; then upd=ok; else upd="failed: $out"; fi
 t_update=$(( $(now) - start ))
-step "ALTER EXTENSION timescaledb UPDATE TO '$target'" "$t_update"
+step "ALTER EXTENSION timescaledb UPDATE TO '$TARGET'" "$t_update"
 after_update="$(ext "$P")"
 [[ "$upd" == ok ]] || die "the update failed ($upd); the copy is at $after_update"
-[[ "$after_update" == "$target" ]] || die "the update returned but the copy is at $after_update"
+[[ "$after_update" == "$TARGET" ]] || die "the update returned but the copy is at $after_update"
 
 # Before the restart: a new session, and the background workers still running
 # the old library. Run the cheapest real job, and count error lines in the log.
 light_job="$(q "$NS" "$P" -c "SELECT job_id FROM timescaledb_information.jobs WHERE proc_name = 'policy_refresh_continuous_aggregate' ORDER BY schedule_interval LIMIT 1")"
 pre_restart="$(run_job "$P" "$light_job")" && pre_ok=1 || pre_ok=""
 check "a job runs after the update, before the restart" "$pre_restart" test -n "$pre_ok"
-podlog="$(kubectl -n "$NS" logs "$P" -c postgres --since=15m)" || die "cannot read $P's log"
-pre_restart_errors="$(grep -cE '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" || true)"
-rep_pre_errors="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" | grep -oE '"message":"[^"]{0,160}' | sort | uniq -c | head -n 5 | tr '\n' ';')"
+# The log since the update began: a read that fails stops the run, a clean
+# log counts zero.
+podlog="$(kubectl -n "$NS" logs "$P" -c postgres --since-time="$update_at")" || die "cannot read $P's log"
+errlines="$(grep -E '"error_severity":"(ERROR|FATAL|PANIC)"' <<<"$podlog" || true)"
+pre_restart_errors="$(grep -c . <<<"$errlines" || true)"
+rep_pre_errors="$(grep -oE '"message":"[^"]{0,160}' <<<"$errlines" | sort | uniq -c | head -n 5 | tr '\n' ';' || true)"
+check "no ERROR, FATAL or PANIC in the instance log between the update and the restart" "$pre_restart_errors ${rep_pre_errors}" eq "$pre_restart_errors" 0
 
 started() { q "$NS" "$P" -c "SELECT pg_postmaster_start_time()" 2>/dev/null || true; }
 was="$(started)"
@@ -294,14 +314,14 @@ while IFS= read -r v; do
     check "refresh $v (3 days)" "$(tail -n 1 <<<"$out")" false
   fi
 done <"$REPORT.caggs"
-job_errors="$(q "$NS" "$P" -c "SELECT count(*) FROM timescaledb_information.job_errors WHERE start_time > now() - INTERVAL '30 minutes'")"
+job_errors="$(q "$NS" "$P" -c "SELECT count(*) FROM timescaledb_information.job_errors WHERE start_time >= '$update_at'")"
 check "no job errors since the update" "$job_errors" eq "$job_errors" 0
 
 mig_after="n/a"
 if [[ -n "$MIGRATION" ]]; then
   out="$(migration "$P")" && ok=1 || ok=""
   mig_after="$([[ -n "$ok" ]] && echo "applies (rolled back)" || echo "refused: $(grep -m1 -E 'ERROR' <<<"$out" || tail -n 1 <<<"$out")")"
-  check "migration $(basename "$MIGRATION") applies at $target (rolled back)" "$mig_after" test -n "$ok"
+  check "migration $(basename "$MIGRATION") applies at $TARGET (rolled back)" "$mig_after" test -n "$ok"
 fi
 
 # The second image change: once the copy is at the target, onto the image for
@@ -317,8 +337,9 @@ if [[ -n "${TRIXIE_IMAGE:-}" ]]; then
   t_switch=$(( $(now) - start ))
   wait_healthy "$C" >/dev/null
   step "image change to the next release (patch to postgres up; healthy)" "$t_switch; $(( $(now) - start ))"
+  check "copy runs a trixie image" "$(codename "$P")" eq "$(codename "$P")" trixie
   check "copy runs the next release's digest" "$(image_digest "$P")" eq "$(image_digest "$P")" "${TRIXIE_IMAGE##*@}"
-  check "extension still at $target on the next release" "$(ext "$P")" eq "$(ext "$P")" "$target"
+  check "extension still at $TARGET on the next release" "$(ext "$P")" eq "$(ext "$P")" "$TARGET"
   counts "$P" "$REPORT.trixie"
   check "row count per hypertable unchanged by the image change" "$(wc -l <"$REPORT.trixie") hypertables" \
     cmp -s <(cut -d'|' -f1,2 "$REPORT.after") <(cut -d'|' -f1,2 "$REPORT.trixie")
@@ -333,9 +354,13 @@ while IFS='|' read -r t n newest; do
   c="$(grep -F "$t|" "$REPORT.live-ht" | head -n 1 | cut -d'|' -f2)"
   lnew="$(live "SELECT coalesce(max($c)::text, '') FROM $t")"
   lag_rows+="| \`$t\` | $n | $newest | $lnew |"$'\n'
-  if [[ -n "$lnew" && -z "$newest" ]]; then
+  if [[ -z "$lnew" && -n "$newest" ]]; then
+    check "$t: the copy's newest is live's or a little older" "copy's newest $newest, live has no rows" false
+  elif [[ -z "$lnew" ]]; then
+    check "$t: the copy's newest is live's or a little older" "no rows on either" true
+  elif [[ -z "$newest" ]]; then
     check "$t: the copy's newest is live's or a little older" "copy has no rows, live's newest $lnew" false
-  elif [[ -n "$lnew" ]]; then
+  else
     # The literal takes the column's type (timestamptz, or date for price_daily).
     behind="$(live "SELECT CASE WHEN max($c) < '$newest' THEN 'newer than live'
                                 WHEN max($c) > now() - INTERVAL '1 day' AND '$newest' < now() - INTERVAL '1 day' THEN 'a day behind'
@@ -365,7 +390,7 @@ spec:
   extensions:
     - name: timescaledb
       ensure: present
-      version: '$target'
+      version: '$TARGET'
 EOF
   # Until the operator reports it applied, or reports an error: a Database
   # that fails shows applied=false with a message.
@@ -377,10 +402,13 @@ EOF
     sleep 3
   done
   t_db=$(( $(now) - start ))
+  kubectl -n "$NS" delete secret timescaledb-backup-s3 >/dev/null
   v2="$(ext "$P2")"
+  # Works or not is the measurement; no answer at all is a failure.
+  check "the Database resource gave an answer (applied, or an error)" "applied=${applied:-unset} ${msg:+message: $msg}" test -n "$applied$msg"
   step "Database resource: apply to applied=${applied:-unset}" "$t_db"
   ext_status="$(kubectl -n "$NS" get database "$C2-market" -o jsonpath='{.status.extensions}' 2>/dev/null || true)"
-  if [[ "$applied" == true && "$v2" == "$target" ]]; then db_res="works: extension at $v2 after ${t_db} s"
+  if [[ "$applied" == true && "$v2" == "$TARGET" ]]; then db_res="works: extension at $v2 after ${t_db} s"
   else db_res="does not work as is: applied=${applied:-unset}, extension at $v2 after ${t_db} s; message: ${msg:-none}; extensions: ${ext_status:-none}"; fi
 fi
 
@@ -415,11 +443,13 @@ if [[ -z "${KEEP:-}" ]] && (( ${#failed[@]} == 0 )); then
   pvs="$(kubectl get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}")"
   kubectl -n "$NS" delete databases.postgresql.cnpg.io --all --wait=true >/dev/null
   kubectl -n "$NS" delete clusters.postgresql.cnpg.io --all --wait=true >/dev/null
+  kubectl -n "$NS" delete secret timescaledb-backup-s3 --ignore-not-found >/dev/null
   rep "## Left for the operator"
   rep ""
   rep "The copies are deleted; their volumes are Retain. Namespace \`$NS\`, PVs: \`$pvs\` (and the Longhorn volume of each)."
 else
-  rep "The copies are still running in \`$NS\` (KEEP set, or a check failed)."
+  kubectl -n "$NS" delete secret timescaledb-backup-s3 --ignore-not-found >/dev/null || true
+  rep "The copies are still running in \`$NS\` (KEEP set, or a check failed); the backup credentials are removed."
 fi
 log "report: $REPORT"
 log "verdict: $verdict"
