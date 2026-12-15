@@ -9,6 +9,7 @@ on:
       - '**.sh'
       - 'scripts/raspberrypi-k3s/ansible/**'
       - 'k8s/apps/schwab/timescaledb/**'
+      - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
@@ -27,6 +28,7 @@ on:
       - '**.sh'
       - 'scripts/raspberrypi-k3s/ansible/**'
       - 'k8s/apps/schwab/timescaledb/**'
+      - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
@@ -109,6 +111,7 @@ jobs:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
+              - 'base-images/cnpg-timescaledb/**'
               - 'data-contracts/schema-catalog.json'
               - 'k8s/bootstrap/user-apps-appset.yaml'
               - '.github/workflows/validate-infra.yml'
@@ -394,37 +397,79 @@ jobs:
       - name: Every stream and table has a contract, and REPORT.md is current
         run: scripts/ci-tests/data-register-test.sh
 
+  # On the database's own images, built here from base-images/cnpg-timescaledb
+  # for the runner's platform (build-cnpg-timescaledb.yml builds and pushes
+  # both platforms). Three legs:
+  # - bookworm, every migration at the version the chart's bootstrap installs;
+  # - bookworm, the same with `ALTER EXTENSION timescaledb UPDATE` to the
+  #   image's default version after the first run, the order the live database
+  #   takes, so CI tests the update and the migrations that follow it;
+  # - trixie, which cannot start the chart's version, bootstrapped at its own.
   timescaledb-migrations-db-test:
-    name: TimescaleDB Migrations DB Test
+    name: TimescaleDB Migrations DB Test (${{ matrix.leg }})
     needs: changes
     if: needs.changes.outputs.timescaledb == 'true'
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        # Keep in step with the extension version in the chart's postInitTemplateSQL;
-        # the test asserts the installed version matches it.
-        image: timescale/timescaledb:2.19.3-pg16
-        env:
-          POSTGRES_PASSWORD: ci
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: bookworm, chart version
+            distro: bookworm
+            update: ''
+            at_default: ''
+          - leg: bookworm, after the update
+            distro: bookworm
+            update: '1'
+            at_default: ''
+          - leg: trixie, image version
+            distro: trixie
+            update: ''
+            at_default: '1'
     env:
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: ci
+      TSDB_UPDATE: ${{ matrix.update }}
+      TSDB_BOOTSTRAP_AT_DEFAULT: ${{ matrix.at_default }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Build the database image
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: docker build --build-arg "DISTRO=$DISTRO" -t cnpg-timescaledb:ci base-images/cnpg-timescaledb
+
+      # The image has no entrypoint that makes a database (CloudNativePG's
+      # instance manager does that), so the server is made here: initdb, then
+      # postgres with timescaledb preloaded, as the Cluster's
+      # shared_preload_libraries sets it.
+      - name: Start PostgreSQL in it
+        run: |
+          set -euo pipefail
+          docker run -d --name pg -p 5432:5432 --entrypoint bash cnpg-timescaledb:ci -c '
+            set -euo pipefail
+            echo ci > /tmp/pw
+            initdb -D /tmp/pgdata -U postgres --encoding=UTF8 --locale=C --auth-local=trust --auth-host=scram-sha-256 --pwfile=/tmp/pw >/dev/null
+            echo "host all all all scram-sha-256" >> /tmp/pgdata/pg_hba.conf
+            exec postgres -D /tmp/pgdata -c listen_addresses="*" -c unix_socket_directories=/tmp -c shared_preload_libraries=timescaledb'
+          for _ in $(seq 60); do
+            if pg_isready -q; then break; fi
+            sleep 1
+          done
+          pg_isready || { docker logs pg; exit 1; }
+          psql --no-psqlrc -Atc "SELECT version()"
+          psql --no-psqlrc -Atc "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'"
 
       - name: Run the migrations against a real TimescaleDB
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-db-test.sh
+
+      - name: Server log
+        if: failure()
+        run: docker logs pg 2>&1 | tail -n 200
 
   yaml-lint:
     name: YAML Lint
