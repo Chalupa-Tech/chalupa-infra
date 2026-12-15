@@ -188,21 +188,27 @@ func TestHopsNameEveryColumn(t *testing.T) {
 }
 
 // A scrape gap at an end leaves a batch published there in neither the day
-// nor the edge count, so with fewer than 3 samples around either end the
-// verdict is not read, never true (entry 16 #1).
+// nor the edge count, so with no sample in the minute after the end (three
+// before it are not enough) the verdict is not read, never true (entries 16
+// #1, 23 #1); the same for each of the four minutes.
 func TestHopScrapeGapAtAnEndIsNotAVerdict(t *testing.T) {
-	w := &world{edit: func(r string, b []byte) ([]byte, error) {
-		if strings.HasPrefix(r, "promql ") && strings.Contains(r, "count_over_time(") &&
-			strings.Contains(r, fmt.Sprintf("@ %d)", now.Unix()-600+60)) {
-			return vector(sample("1", "type", "quote")), nil
+	for _, off := range []int64{-600, -600 + 60, -600 - 86400, -600 - 86400 + 60} {
+		at := fmt.Sprintf("[1m] @ %d)", now.Unix()+off)
+		w := &world{edit: func(r string, b []byte) ([]byte, error) {
+			if strings.HasPrefix(r, "promql ") && strings.Contains(r, "count_over_time(") {
+				if strings.Contains(r, at) {
+					return vector(sample("0", "type", "quote")), nil
+				}
+				return vector(sample("3", "type", "quote")), nil
+			}
+			return b, nil
+		}}
+		f := hopFact(t, w)
+		if c := f.Args["covered"]; !c.Known() || c.True() {
+			t.Errorf("%s: covered %s, want a known false", at, value.Format(c))
 		}
-		return b, nil
-	}}
-	f := hopFact(t, w)
-	if c := f.Args["covered"]; !c.Known() || c.True() {
-		t.Errorf("covered %s, want a known false", value.Format(c))
-	}
-	if a := f.Args["agrees"]; a.Known() {
-		t.Errorf("agrees %s, want not read", value.Format(a))
+		if a := f.Args["agrees"]; a.Known() {
+			t.Errorf("%s: agrees %s, want not read", at, value.Format(a))
+		}
 	}
 }
