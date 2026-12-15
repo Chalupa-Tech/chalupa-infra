@@ -399,12 +399,12 @@ jobs:
 
   # On the database's own images, built here from base-images/cnpg-timescaledb
   # for the runner's platform (build-cnpg-timescaledb.yml builds and pushes
-  # both platforms). Three legs:
-  # - bookworm, every migration at the version the chart's bootstrap installs;
-  # - bookworm, the same with `ALTER EXTENSION timescaledb UPDATE` to the
-  #   image's default version after the first run, the order the live database
-  #   takes, so CI tests the update and the migrations that follow it;
-  # - trixie, which cannot start the chart's version, bootstrapped at its own.
+  # both platforms). One leg while the chart's version is the image's: every
+  # migration at the version the chart's bootstrap installs, on the chart's
+  # distro. For the next update, add the legs the script offers:
+  # `update: '1'` (ALTER EXTENSION timescaledb UPDATE to the image's default
+  # after the first run, the order the live database takes) and
+  # `at_default: '1'` (bootstrap at the image's default).
   timescaledb-migrations-db-test:
     name: TimescaleDB Migrations DB Test (${{ matrix.leg }})
     needs: changes
@@ -414,18 +414,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - leg: bookworm, chart version
-            distro: bookworm
-            update: ''
-            at_default: ''
-          - leg: bookworm, after the update
-            distro: bookworm
-            update: '1'
-            at_default: ''
-          - leg: trixie, image version
+          - leg: trixie, chart version
             distro: trixie
             update: ''
-            at_default: '1'
+            at_default: ''
     env:
       PGHOST: localhost
       PGUSER: postgres
