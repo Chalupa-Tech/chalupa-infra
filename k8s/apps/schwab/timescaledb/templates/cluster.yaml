@@ -34,7 +34,7 @@ spec:
       database: {{ .Values.database.name }}
       owner: postgres
       postInitTemplateSQL:
-        - CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '2.19.3'
+        - CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '2.32.3'
       postInitApplicationSQLRefs:
         secretRefs:
           - name: timescaledb-init-roles

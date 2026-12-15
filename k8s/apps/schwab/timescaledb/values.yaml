@@ -1,10 +1,10 @@
 ---
 image:
   # Built by .github/workflows/build-cnpg-timescaledb.yml from
-  # base-images/cnpg-timescaledb (bookworm: it can still start 2.19.3, the
-  # installed version, and update it to 2.32.3). Pinned by digest; the CI
-  # migration DB test checks the tag against the Dockerfile.
-  name: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-bookworm@sha256:3158c227ab91654bdb9470473ca79901090cb5cd01036993cd88f01dbf34cac5
+  # base-images/cnpg-timescaledb: trixie, TimescaleDB 2.32.3 (the database
+  # was updated to it on the bookworm build, platform phase 132). Pinned by
+  # digest; the CI migration DB test checks the tag against the Dockerfile.
+  name: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-trixie@sha256:5f679ebe3d20c90ddd5a8b2b4f3076954a9e85d32b618a90bb0033b2d905b087
 
 database:
   name: market
