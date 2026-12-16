@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.headline_tagger_names
 name: headline_tagger_names
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The company names the headline tagger matches on."

@@ -472,6 +472,21 @@ spec:
             summary: "go-event-feed feature {{ "{{" }} $labels.feature {{ "}}" }} is unavailable"
             description: "The feature's JetStream stream or bucket has been unavailable for 10 minutes (it could not be declared, or it was lost and could not be declared again). For finra_short_interest or listing_snapshots its poller is failing every run while the others keep working; for publish_cache every poller works and the next restart republishes every unchanged item. Look for 'optional feature unavailable', 'publish cache unavailable' or 'publish cache bucket lost' in the pod's logs; err_code 10047 means JetStream has no storage left to reserve (docs/runbooks/nats-jetstream-storage-expand.md)."
 
+        # headline-tagger (news-signals phase 1p). The gauge is the age of the
+        # oldest headline its consumer has not resolved, so it needs no test
+        # for headlines arriving, and it grows while the consumer cannot be
+        # read, which also covers a tagger still waiting for company names.
+        # A pod that is not running or not scraped exports nothing, and may
+        # never have made its durable, so the absent series fires too.
+        - alert: HeadlineTaggerLagging
+          expr: last_over_time(headline_tagger_lag_seconds[10m]) > 3600 or absent_over_time(headline_tagger_lag_seconds[10m])
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "headline-tagger has had a headline waiting for over an hour, or reports nothing"
+            description: "Headlines are not being tagged, one keeps failing, or the pod is not running or not scraped (check the pod first). Look at headline_tagger_write_errors_total, headline_tagger_names_loaded (0 = the company names were never read) and headline_tagger_newer_version_total, then the headline-tagger pod's log. Untagged headlines age out of stream EVENTS after 7 days; the feed and the events table are not affected."
+
         # market-data phase 21: insider-trade lines of one filing shared an
         # id, and 3,481 versions were skipped as stale with no alert. The
         # store now counts that case apart (skipped{reason="same_received_at"})
