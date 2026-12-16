@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The operator moves from 1.29.0 to 1.30.2 (chart `cloudnative-pg` 0.28.0 to 0.29.2), for `GHSA-423p-g724-fr39` and `GHSA-x8c2-3p4r-v9r6` (both critical) and `GHSA-w3gf-xc94-wvmj` (high).
   It leaves the 1.29 line because that line is out of support and no 1.29 chart carries a release with the second fix.
-  The chart adds one CRD, `databaseroles.postgresql.cnpg.io`; the upgrade restarts the database instance once.
+  The chart adds one CRD, `databaseroles.postgresql.cnpg.io`.
+- Operator upgrades now replace the instance manager in place (`ENABLE_INSTANCE_MANAGER_INPLACE_UPDATES`), so the single database instance is not restarted.
 
 ### Changed (platform phase-131, Grafana's database password out of git)
 

@@ -2,3 +2,10 @@
 cloudnative-pg:
   crds:
     create: true
+  config:
+    data:
+      # An operator upgrade swaps the instance manager inside the running pod
+      # instead of restarting it. The database has one instance, so the default
+      # (a rolling update) takes it down. The pod spec keeps naming the old
+      # operator image until the pod is next recreated.
+      ENABLE_INSTANCE_MANAGER_INPLACE_UPDATES: "true"
