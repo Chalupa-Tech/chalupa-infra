@@ -77,16 +77,32 @@ addr_for() {
   esac
 }
 
-# One line per member: name, image, then version, initialized and sealed
-# from bao status (or "unreachable"), and active from the openbao-active
-# label that service registration keeps on each pod.
+# kget <kubectl get args...>: the output, empty when the object does not
+# exist. Any other failure (Forbidden, a timeout) stops the script: an
+# unread object is never taken as an absent one. Call it only as a plain
+# assignment, x=$(kget ...), so set -e sees the failure.
+kget() {
+  kubectl get "$@" --ignore-not-found || die "could not read: kubectl get $*"
+}
+
+# The running image's digest, from the container named openbao.
+running_digest() {
+  local id
+  id=$(kubectl -n "$NS" get pod "$1" -o jsonpath='{.status.containerStatuses[?(@.name=="openbao")].imageID}' 2>/dev/null || true)
+  [[ "$id" == *@sha256:* ]] && echo "${id##*@}" || echo none
+}
+
+# One line per member: name, the image asked for, the digest running, then
+# version, initialized and sealed from bao status (or "unreachable"), and
+# active from the openbao-active label that service registration keeps on
+# each pod. Anything unread prints as none or unknown, never as a value.
 member_states() {
   local m img st act
   for m in "${MEMBERS[@]}"; do
-    img=$(kubectl -n "$NS" get pod "$m" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null || echo none)
+    img=$(kubectl -n "$NS" get pod "$m" -o jsonpath='{.spec.containers[?(@.name=="openbao")].image}' 2>/dev/null || true)
     act=$(kubectl -n "$NS" get pod "$m" -o jsonpath='{.metadata.labels.openbao-active}' 2>/dev/null || true)
     st=$(kubectl -n "$NS" exec "$m" -c openbao -- bao status -format=json 2>/dev/null || true)
-    printf '%s %s ' "$m" "$img"
+    printf '%s %s digest=%s ' "$m" "${img:-none}" "$(running_digest "$m")"
     python3 -c '
 import json, sys
 active = {"true": "True", "false": "False"}.get(sys.argv[2], "unknown")
@@ -105,25 +121,19 @@ print("version=%s initialized=%s sealed=%s active=%s" % (
 # Every address the phases use is a name inside $NS, so the namespace must be
 # the one up made: it carries this script's label.
 require_own_ns() {
-  [[ "$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null)" == openbao-rehearsal ]] \
-    || die "namespace $NS is missing or was not made by this script"
-}
-
-# absent_or_ours <kubectl get args...>: refuse to apply over an object of a
-# fixed name that exists without this script's label.
-absent_or_ours() {
-  local got
-  got=$(kubectl get "$@" -o jsonpath='present:{.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null) || got=""
-  [[ -z "$got" || "$got" == present:openbao-rehearsal ]] \
-    || die "$* exists and was not made by this script: not applying over it"
+  local lab
+  lab=$(kget namespace "$NS" -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}')
+  [[ "$lab" == openbao-rehearsal ]] || die "namespace $NS is missing or was not made by this script"
 }
 
 phase_up() {
-  kubectl get namespace "$NS" >/dev/null 2>&1 && die "namespace $NS exists: run down first"
+  local found
+  found=$(kget namespace "$NS" -o name)
+  [[ -z "$found" ]] || die "namespace $NS exists: run down first"
   # The chart's one cluster-scoped object; the chart does not label it, so
   # any existing one is someone else's.
-  kubectl get clusterrolebinding "$RELEASE-server-binding" >/dev/null 2>&1 \
-    && die "clusterrolebinding $RELEASE-server-binding exists: run down first, or remove it by hand"
+  found=$(kget clusterrolebinding "$RELEASE-server-binding" -o name)
+  [[ -z "$found" ]] || die "clusterrolebinding $RELEASE-server-binding exists: run down first, or remove it by hand"
   local out
   out=$(mktemp "${TMPDIR:-/tmp}/openbao-rh.XXXXXX")
   helm template "$RELEASE" openbao --repo "$CHART_REPO" --version "$CHART_VERSION" \
@@ -131,7 +141,7 @@ phase_up() {
     --set-string "server.image.tag=$FROM_TAG" > "$out"
   kubectl create namespace "$NS"
   kubectl label namespace "$NS" "$LABEL"
-  kubectl apply -n "$NS" -f "$out"
+  kubectl create -n "$NS" -f "$out"
   rm -f "$out"
   # Sealed members are never Ready, so wait for Running, not for the rollout.
   local i running=0
@@ -143,7 +153,7 @@ phase_up() {
   done
   member_states
   [[ $running -eq 3 ]] || { echo "up: FAILED: $running of 3 members Running after 5 minutes"; exit 1; }
-  echo "up: three members on $FROM_TAG, uninitialized and sealed (not Ready, by design)."
+  echo "up: three members Running on $FROM_TAG; restore checks openbao-rh-0 is uninitialized."
   echo "Next: restore."
 }
 
@@ -154,7 +164,7 @@ phase_restore() {
   job="$RELEASE-restore-$(date -u +%Y%m%d%H%M%S)"
   st=$(kubectl -n "$NS" exec "$RELEASE-0" -c openbao -- bao status -format=json 2>/dev/null || true)
   [[ "$st" == *'"initialized": false'* ]] || die "$RELEASE-0 is not an uninitialized member: run down, then up"
-  kubectl apply -f - <<YAML
+  kubectl create -f - <<YAML
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -172,6 +182,8 @@ spec:
         app.kubernetes.io/part-of: openbao-rehearsal
     spec:
       serviceAccountName: $account
+      # No container gets the token by default; login mounts it below.
+      automountServiceAccountToken: false
       restartPolicy: Never
       securityContext:
         runAsNonRoot: true
@@ -192,7 +204,7 @@ spec:
               if [ "$SOURCE" = live ]; then
                 BAO_TOKEN=\$(bao write -field=token auth/kubernetes/login \
                   role=openbao-snapshot-role \
-                  jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)
+                  jwt=@/var/run/secrets/openbao-login/token)
                 export BAO_TOKEN
                 bao operator raft snapshot save /work/openbao.snap
                 echo "fresh snapshot from the live cluster"
@@ -202,7 +214,7 @@ spec:
                 # only upload. Only its two MinIO fields are read.
                 BAO_TOKEN=\$(bao write -field=token auth/kubernetes/login \
                   role=offsite-copy-role \
-                  jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)
+                  jwt=@/var/run/secrets/openbao-login/token)
                 export BAO_TOKEN
                 ak=\$(bao kv get -mount=secret -field=minio_access_key platform/offsite-copy)
                 sk=\$(bao kv get -mount=secret -field=minio_secret_key platform/offsite-copy)
@@ -223,13 +235,17 @@ spec:
             limits:
               cpu: 200m
               memory: 128Mi
-          volumeMounts: &mounts
+          volumeMounts:
             - name: work
               mountPath: /work
             - name: creds
               mountPath: /creds
             - name: tmp
               mountPath: /tmp
+            # The only container that holds the account's token.
+            - name: sa-token
+              mountPath: /var/run/secrets/openbao-login
+              readOnly: true
         - name: fetch
           image: "$CURL_IMAGE"
           command: ["/bin/sh", "-c"]
@@ -242,8 +258,12 @@ spec:
                        -K /creds/curlrc -H "x-amz-content-sha256: UNSIGNED-PAYLOAD" "\$@"; }
               name="$SNAPSHOT"
               if [ -z "\$name" ]; then
-                name=\$(s3 "\$base?list-type=2&prefix=openbao-" \
-                  | grep -o '<Key>openbao-[0-9TZ]*\.snap</Key>' \
+                # The whole listing first: a failed request stops here, and
+                # a listing cut at one page is refused, not read as complete.
+                s3 "\$base?list-type=2&prefix=openbao-" > /work/listing.xml
+                grep -q '<IsTruncated>false</IsTruncated>' /work/listing.xml \
+                  || { echo "fetch: the listing is incomplete; set SNAPSHOT to an object name" >&2; exit 1; }
+                name=\$(grep -o '<Key>openbao-[0-9TZ]*\.snap</Key>' /work/listing.xml \
                   | sed 's/<[^>]*>//g' | sort | tail -n 1)
               fi
               [ -n "\$name" ] || { echo "fetch: no snapshot found; set SNAPSHOT or SOURCE=live" >&2; exit 1; }
@@ -251,7 +271,12 @@ spec:
               echo "fetched \$name: \$(wc -c < /work/openbao.snap) bytes"
           securityContext: *restricted
           resources: *small
-          volumeMounts: *mounts
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: creds
+              mountPath: /creds
+              readOnly: true
       containers:
         - name: restore
           image: "$IMAGE_REPO:$FROM_TAG"
@@ -300,6 +325,12 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: sa-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 600
         - name: work
           emptyDir:
             sizeLimit: 256Mi
@@ -330,12 +361,12 @@ phase_checks() {
   local target="${1:-service}" addr run marker rc=0
   addr=$(addr_for "$target")
   require_own_ns
-  absent_or_ours -n "$CHECK_NS" secretstore openbao-rehearsal
-  absent_or_ours -n "$CHECK_NS" externalsecret openbao-rehearsal-check
-  absent_or_ours -n "$CHECK_NS" secret openbao-rehearsal-check
-  run=$(date -u +%H%M%S)
+  # Every object this run makes has a name of its own and is created, never
+  # applied: a name already taken fails the run instead of being reused, and
+  # an earlier run's SecretStore cannot deliver this run's marker.
+  run=$(date -u +%m%d%H%M%S)
   marker="rehearsal-$target-$(date -u +%Y%m%dT%H%M%SZ)"
-  kubectl apply -f - <<YAML
+  kubectl create -f - <<YAML
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -403,7 +434,7 @@ YAML
   echo "--- write ($target)"
   kubectl -n "$CHECK_NS" logs "job/openbao-rh-write-$run" 2>&1 || true
 
-  kubectl apply -f - <<YAML
+  kubectl create -f - <<YAML
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -468,7 +499,7 @@ spec:
 apiVersion: external-secrets.io/v1beta1
 kind: SecretStore
 metadata:
-  name: openbao-rehearsal
+  name: openbao-rh-check-$run
   namespace: $CHECK_NS
   labels:
     app.kubernetes.io/part-of: openbao-rehearsal
@@ -488,7 +519,7 @@ spec:
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
-  name: openbao-rehearsal-check
+  name: openbao-rh-check-$run
   namespace: $CHECK_NS
   labels:
     app.kubernetes.io/part-of: openbao-rehearsal
@@ -498,9 +529,9 @@ spec:
   refreshInterval: 15s
   secretStoreRef:
     kind: SecretStore
-    name: openbao-rehearsal
+    name: openbao-rh-check-$run
   target:
-    name: openbao-rehearsal-check
+    name: openbao-rh-check-$run
     creationPolicy: Owner
     template:
       metadata:
@@ -539,8 +570,12 @@ spec:
             - |
               set -eu
               p=$addr/v1/identity/oidc/provider/default
-              curl --fail-with-body -sS "\$p/.well-known/openid-configuration" | grep -q '"issuer":"[^"]*/v1/identity/oidc/provider/default"'
-              curl --fail-with-body -sS "\$p/.well-known/keys" | grep -q '"keys":\[{'
+              # Each response whole, and only from a successful request.
+              d=\$(curl --fail-with-body -sS "\$p/.well-known/openid-configuration")
+              k=\$(curl --fail-with-body -sS "\$p/.well-known/keys")
+              printf '%s' "\$d" | grep -q '"issuer":"[^"]*/v1/identity/oidc/provider/default"'
+              printf '%s' "\$d" | grep -q '"jwks_uri":"[^"]*/v1/identity/oidc/provider/default/.well-known/keys"'
+              printf '%s' "\$k" | grep -q '"keys":\[{'
               echo "oidc ok: discovery and keys"
           securityContext:
             allowPrivilegeEscalation: false
@@ -565,7 +600,7 @@ YAML
   # The ExternalSecret: the synced Secret holds this run's marker.
   local got="" i
   for i in $(seq 1 30); do
-    got=$(kubectl -n "$CHECK_NS" get secret openbao-rehearsal-check -o jsonpath='{.data.marker}' 2>/dev/null | base64 -d 2>/dev/null || true)
+    got=$(kubectl -n "$CHECK_NS" get secret "openbao-rh-check-$run" -o jsonpath='{.data.marker}' 2>/dev/null | base64 -d 2>/dev/null || true)
     [[ "$got" == "$marker" ]] && break
     sleep 4
   done
@@ -574,7 +609,7 @@ YAML
     echo "external-secrets ok: $marker"
   else
     echo "external-secrets FAILED: synced value '$got', wanted '$marker'"
-    kubectl -n "$CHECK_NS" get secretstore openbao-rehearsal externalsecret openbao-rehearsal-check 2>&1 || true
+    kubectl -n "$CHECK_NS" get secretstore,externalsecret "openbao-rh-check-$run" 2>&1 || true
     rc=1
   fi
   echo "--- members"
@@ -588,60 +623,80 @@ phase_roll() {
   [[ "$tag" == *@sha256:* ]] && tag_ok "$tag" \
     || die "the tag must be a version pinned by digest, like 2.7.3@sha256:<64 hex>"
   require_own_ns
-  local want="$IMAGE_REPO:$tag" version="${tag%%@*}" digest="${tag#*@}" states actives running
+  local want="$IMAGE_REPO:$tag" version="${tag%%@*}" digest="${tag#*@}" states actives
   states=$(member_states)
   echo "$states"
-  # Every member must be read in full, initialized and unsealed, with exactly
-  # one active: a member that cannot be read is a reason to stop, never a
-  # standby.
+  # Every member must be read in full: an image, a running digest, a version,
+  # initialized and unsealed, active or standby. Anything unread is a reason
+  # to stop, never a standby.
+  local full='^quay\.io/openbao/openbao:[^ ]+ digest=sha256:[0-9a-f]{64} version=[0-9]+\.[0-9]+\.[0-9]+[^ ]* initialized=True sealed=False active=(True|False)$'
   while read -r m line; do
-    [[ "$line" =~ \ version=[^\ ]+\ initialized=True\ sealed=False\ active=(True|False)$ ]] \
-      || die "$m is not read as initialized, unsealed, and active or standby: fix it before rolling"
+    [[ "$line" =~ $full ]] \
+      || die "$m is not read in full as initialized, unsealed, and active or standby: fix it before rolling"
   done <<<"$states"
   actives=$(grep -c 'active=True$' <<<"$states" || true)
   [[ $actives -eq 1 ]] || die "$actives members are active, not one: wait for the election"
   if grep -q "^$member .*active=True$" <<<"$states"; then
+    # Each standby must run the digest and report the version, not merely
+    # have been asked for the image.
     while read -r m line; do
       [[ "$m" == "$member" ]] && continue
-      [[ "$line" == "$want version=$version "* ]] \
-        || die "$member is active and $m does not report $version on $want yet: roll the standbys first"
+      [[ "$line" == "$want digest=$digest version=$version "* ]] \
+        || die "$member is active and $m does not run $digest reporting $version yet: roll the standbys first"
     done <<<"$states"
   fi
-  local prev
-  prev=$(kubectl -n "$NS" get "statefulset/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')
+  local prev uid now i
+  prev=$(kubectl -n "$NS" get "statefulset/$RELEASE" -o jsonpath='{.spec.template.spec.containers[?(@.name=="openbao")].image}')
   [[ -n "$prev" ]] || die "could not read the StatefulSet's image"
+  uid=$(kubectl -n "$NS" get pod "$member" -o jsonpath='{.metadata.uid}')
+  [[ -n "$uid" ]] || die "could not read $member's uid"
   kubectl -n "$NS" set image "statefulset/$RELEASE" "openbao=$want"
-  # If the member was not deleted, nothing runs the new image yet: put the
-  # template back so no other restart picks it up.
-  if ! kubectl -n "$NS" delete pod "$member" --wait=true; then
-    kubectl -n "$NS" set image "statefulset/$RELEASE" "openbao=$prev"
-    echo "roll: FAILED: $member was not deleted; the StatefulSet is back on $prev"; exit 1
+  # The delete is sent without waiting, so a failure here is about the
+  # request. The template goes back only when the same pod is still there and
+  # not being deleted: then nothing runs the new image yet.
+  if ! kubectl -n "$NS" delete pod "$member" --wait=false; then
+    now=$(kget pod "$member" -n "$NS" -o jsonpath='{.metadata.uid}/{.metadata.deletionTimestamp}')
+    if [[ "$now" == "$uid/" ]]; then
+      kubectl -n "$NS" set image "statefulset/$RELEASE" "openbao=$prev"
+      echo "roll: FAILED: $member was not deleted; the StatefulSet is back on $prev"; exit 1
+    fi
+    echo "roll: FAILED: the delete of $member may have been accepted ($now, was $uid/)."
+    echo "The StatefulSet stays on $want: run status before anything else."; exit 1
   fi
-  kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running "pod/$member" --timeout=300s
-  running=$(kubectl -n "$NS" get pod "$member" -o jsonpath='{.status.containerStatuses[0].imageID}')
-  [[ "$running" == *"$digest" ]] || { echo "roll: FAILED: $member runs '$running', not $digest"; exit 1; }
+  # A new pod under the same name, Running.
+  for i in $(seq 1 60); do
+    now=$(kget pod "$member" -n "$NS" -o jsonpath='{.metadata.uid}/{.status.phase}')
+    [[ -n "$now" && "$now" != "$uid/"* && "$now" == */Running ]] && break
+    sleep 5
+  done
+  [[ -n "$now" && "$now" != "$uid/"* && "$now" == */Running ]] \
+    || { echo "roll: FAILED: no new $member Running after 5 minutes ($now)"; exit 1; }
+  now=$(running_digest "$member")
+  [[ "$now" == "$digest" ]] || { echo "roll: FAILED: $member runs '$now', not $digest"; exit 1; }
   echo "roll: $member restarted on $want and is sealed. Next: the operator unseals it (README.md)."
 }
 
 phase_down() {
-  # Ownership first: nothing is deleted if the namespace is someone else's.
-  local owned=0 subject
-  if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  # Every read before any delete, and a failed read stops it: nothing is
+  # deleted if the namespace is someone else's or cannot be read.
+  local owned=0 found subjects
+  found=$(kget namespace "$NS" -o name)
+  if [[ -n "$found" ]]; then
     require_own_ns
     owned=1
   fi
-  # Only objects carrying this script's label; the synced Secret goes with
+  subjects=$(kget clusterrolebinding "$RELEASE-server-binding" \
+    -o jsonpath='{range .subjects[*]}{.kind}/{.namespace}/{.name};{end}')
+  # Only objects carrying this script's label; each synced Secret goes with
   # the ExternalSecret that owns it.
   kubectl -n "$CHECK_NS" delete externalsecret,secretstore,job -l "$LABEL" --ignore-not-found
   kubectl -n "$LIVE_NS" delete job -l "$LABEL" --ignore-not-found
-  # The chart's one cluster-scoped object, deleted only if it binds this
-  # release's account in this namespace.
-  subject=$(kubectl get clusterrolebinding "$RELEASE-server-binding" \
-    -o jsonpath='{.subjects[0].namespace}/{.subjects[0].name}' 2>/dev/null || true)
-  if [[ "$subject" == "$NS/$RELEASE" ]]; then
+  # The chart's one cluster-scoped object, deleted only if its one subject is
+  # this release's account in this namespace.
+  if [[ "$subjects" == "ServiceAccount/$NS/$RELEASE;" ]]; then
     kubectl delete clusterrolebinding "$RELEASE-server-binding"
-  elif [[ -n "$subject" ]]; then
-    echo "down: left clusterrolebinding $RELEASE-server-binding alone: it binds $subject"
+  elif [[ -n "$subjects" ]]; then
+    echo "down: left clusterrolebinding $RELEASE-server-binding alone: it binds $subjects"
   fi
   if [[ $owned -eq 1 ]]; then kubectl delete namespace "$NS" --wait=true; fi
   echo "down: done."

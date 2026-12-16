@@ -27,6 +27,8 @@ Each command runs from the chalupa-infra checkout that holds this directory.
    It reads MinIO with the off-site copy's key, which lists and reads the backup buckets and writes nothing (the snapshot CronJob's own key can only upload).
    If MinIO cannot be read, run it again with `SOURCE=live`, which takes a fresh snapshot of production as the snapshot CronJob's account instead.
    The Job fails unless the restore took: the throwaway root token it initialised with must be gone afterwards.
+   It reads the whole bucket listing first and refuses one cut at a page; then name a snapshot with `SNAPSHOT=`.
+   Only its login container holds the account's token, for ten minutes.
 3. **Unseal (operator).** From `ansible/`:
    `ansible-playbook playbooks/openbao-unseal.yml -e openbao_namespace=openbao-rehearsal -e openbao_release=openbao-rh --ask-vault-pass`
    It unseals `openbao-rh-0` and joins and unseals the other two.
@@ -39,7 +41,8 @@ Each command runs from the chalupa-infra checkout that holds this directory.
    - unseal (operator), as in step 3;
    - `scripts/openbao-rehearsal/rehearse.sh checks openbao-rh-1`: login, write and read through a 2.7.3 standby while the active member is 2.3.1, the mixed-version forwarding the brief grades low.
    Do not run `checks service` while a member is sealed: the chart publishes not-ready addresses, so the Service still sends requests to a sealed member.
-   `roll` takes only a version pinned by digest, refuses unless all three members read as initialized and unsealed with exactly one active, and fails if the new pod does not run that digest.
+   `roll` takes only a version pinned by digest, refuses unless all three members read in full (image, running digest, version) as initialized and unsealed with exactly one active, and fails unless a new pod of that name runs that digest.
+   If the delete is refused, it puts the old image back; if the delete may have gone through, it leaves the new image and says to run `status`.
 6. **Roll the active member last.** The same `roll`, unseal and `checks service`; `roll` refuses the active member until both standbys report the new version on the new image.
    `status` must then show `version=2.7.3` on all three, one of them active.
 7. **Rollback drill.** Going back is a restore onto the old version, not an image change (brief, C2):
@@ -47,8 +50,8 @@ Each command runs from the chalupa-infra checkout that holds this directory.
    If step 2 used `SOURCE=live`, there is no name to reuse: run the restore with `SOURCE=live` again, which takes a newer snapshot; the drill still times the way back.
    Time it from `down` to PASS: it is the production plan's way back.
 8. **Down.** `scripts/openbao-rehearsal/rehearse.sh down`
-   It refuses, deleting nothing, if `openbao-rehearsal` exists without this script's label.
-   Otherwise it deletes the objects carrying that label in `schwab-ddowell` (the check Secret goes with its ExternalSecret) and in `openbao` (the restore Jobs), the ClusterRoleBinding only if it binds `openbao-rehearsal/openbao-rh`, and the namespace with its volumes.
+   It reads first and refuses, deleting nothing, if `openbao-rehearsal` exists without this script's label or if either read fails.
+   Otherwise it deletes the objects carrying that label in `schwab-ddowell` (each check Secret goes with its ExternalSecret) and in `openbao` (the restore Jobs), the ClusterRoleBinding only if its one subject is `openbao-rehearsal/openbao-rh`, and the namespace with its volumes.
 
 ## What passes
 
@@ -59,7 +62,8 @@ Any FAIL stops the rehearsal, and production is not upgraded (phase-135's stop c
 
 - go-schwab-auth's path: a Kubernetes login as `go-schwab-auth` with `schwab-ddowell-auth-role`, the refresh-token record's version, and a write and read back of `secret/schwab-ddowell/rehearsal-check` (on the copy only).
 - An app's read path: a login as `schwab-ddowell`'s `default` account with `schwab-ddowell-role`, reading the marker and the app's own secret path.
-- External Secrets: a SecretStore and ExternalSecret in `schwab-ddowell` against the target, synced to a Secret that must hold the marker.
+- External Secrets: a SecretStore and ExternalSecret in `schwab-ddowell`, named for this run alone, against the target, synced to a Secret that must hold the marker; an earlier run's store cannot deliver it.
+  Every object a phase makes is created, never applied, so a name already taken fails the phase.
 - The OIDC provider: its discovery document and keys.
   A full browser login is not covered: the copy's OIDC config names production's hostname.
 
@@ -85,5 +89,12 @@ These were raised in review and left as they are, each for the reason given.
   It is encrypted by OpenBao's barrier, the same as the copy in MinIO; a memory-backed volume would count against the restore container's 128Mi limit.
 - **What the test can show.** `scripts/ci-tests/openbao-rehearsal-test.sh` runs the script against a fake `kubectl`: it proves what the script applies, refuses and deletes, not that the Jobs' shell bodies work against a real OpenBao.
   The rehearsal itself is that evidence.
+- **Names and labels stand for ownership.** The kit takes the `openbao-rehearsal` namespace with its label as its own, and the unseal playbook finds members by namespace, release and labels.
+  A look-alike would need someone with rights to create namespaces and StatefulSets, who already holds more than the kit could protect; on this cluster that is the operator or a co-admin.
+- **`down` deletes the whole namespace.** Anything someone else put in `openbao-rehearsal` goes with it; the namespace exists only for the rehearsal.
+- **The unseal playbook's own checks.** It ignores join and unseal errors and reports status without asserting it, as it always has for production.
+  After every unseal, `rehearse.sh status` must show all three members unsealed; `roll` and `checks` refuse otherwise.
+- **The restore's proof.** The restore Job's check (its own root token gone) shows the store was replaced, not by what.
+  That the snapshot is production's is shown after unseal: production's key opens it, and `checks` reads the refresh-token record that only production holds.
 - **Endpoint names.** The script trusts the Services and DNS inside `openbao-rehearsal`; it checks the namespace carries its label, not each Service's selector.
   Anyone able to change Services there can already change the pods.

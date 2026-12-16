@@ -22,44 +22,74 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
 mkdir -p "$WORK/bin" "$WORK/state"
 cat > "$WORK/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
-# Fake kubectl: answers from $FAKE/state, appends applied manifests to
+# Fake kubectl: answers from $FAKE/state, appends created manifests to
 # $FAKE/applied.yaml and every call to $FAKE/calls.
 echo "$*" >> "$FAKE/calls"
 args=" $* "
-pod_after() { # the word after "$1" in the arguments
+S="$FAKE/state"
+pod_after() { # the word after "$WANT" in the arguments
   local prev="" a
   for a in "$@"; do [[ "$prev" == "$WANT" ]] && { echo "$a"; return; }; prev="$a"; done
 }
+# A get that cannot read: state/forbidden-<kind> fails every get of that kind.
+if [[ "$args" == *" get "* ]]; then
+  for f in "$S"/forbidden-*; do
+    [[ -e "$f" && "$args" == *" get ${f##*/forbidden-}"* ]] && { echo "Error from server (Forbidden)" >&2; exit 1; }
+  done
+fi
+# Absent objects: empty and 0 with --ignore-not-found, NotFound otherwise.
+absent() { [[ "$args" == *" --ignore-not-found "* ]] && exit 0; echo "Error from server (NotFound)" >&2; exit 1; }
+# The running digest of pod $1: after a delete, the last image set (or
+# state/imageid-after); before, state/<pod>.digest, else the digest in
+# its image, else an old one.
+digest_of() {
+  if [[ -f "$S/deleted-$1" ]]; then
+    [[ -f "$S/imageid-after" ]] && { cat "$S/imageid-after"; return; }
+    sed -n 's/^.*set image .*@\(sha256:[0-9a-f]*\)$/\1/p' "$FAKE/calls" | tail -n 1; return
+  fi
+  [[ -f "$S/$1.digest" ]] && { cat "$S/$1.digest"; return; }
+  local img; img=$(cat "$S/$1.image" 2>/dev/null || true)
+  [[ "$img" == *@sha256:* ]] && { echo "${img##*@}"; return; }
+  printf 'sha256:%064d\n' 0
+}
 case "$args" in
-  *" apply "*)
+  *" create namespace "*) : ;;
+  *" create "*)
     if [[ "$args" == *" -f - "* ]]; then { echo "---"; cat; } >> "$FAKE/applied.yaml"
     else f=$(WANT=-f pod_after "$@"); { echo "---"; cat "$f"; } >> "$FAKE/applied.yaml"; fi ;;
-  *" get "*"present:"*)
-    # An object of a fixed name: state/obj-<name> holds its part-of label.
-    for a in "$@"; do [[ -f "$FAKE/state/obj-$a" ]] && { printf 'present:%s' "$(cat "$FAKE/state/obj-$a")"; exit 0; }; done
-    exit 1 ;;
-  *" get statefulset/"*) cat "$FAKE/state/sts-image" 2>/dev/null || echo quay.io/openbao/openbao:2.3.1 ;;
-  *" delete pod "*) [[ ! -f "$FAKE/state/fail-delete" ]] ;;
-  *" get namespace "*"part-of"*) cat "$FAKE/state/ns-label" 2>/dev/null ;;
-  *" get namespace "*) [[ -f "$FAKE/state/ns-exists" ]] ;;
-  *" exec "*" bao status "*)
-    p=$(WANT=exec pod_after "$@"); cat "$FAKE/state/$p.json" 2>/dev/null || exit 1 ;;
-  *" get pod "*"containers[0].image"*)
-    p=$(WANT=pod pod_after "$@"); cat "$FAKE/state/$p.image" 2>/dev/null || exit 1 ;;
-  *" get pod "*"openbao-active"*)
-    p=$(WANT=pod pod_after "$@"); cat "$FAKE/state/$p.active" 2>/dev/null || true ;;
-  *" get pod "*"imageID"*)
-    # The digest of the last image set, unless the state says otherwise.
-    [[ -f "$FAKE/state/imageid" ]] && { cat "$FAKE/state/imageid"; exit 0; }
-    d=$(sed -n 's/^.*set image .*@\(sha256:[0-9a-f]*\)$/\1/p' "$FAKE/calls" | tail -n 1)
-    echo "quay.io/openbao/openbao@$d" ;;
-  *" get pods "*) head -n "$(cat "$FAKE/state/running" 2>/dev/null || echo 3)" <<<$'pod/a\npod/b\npod/c' ;;
-  *" get clusterrolebinding "*) cat "$FAKE/state/crb-subject" 2>/dev/null || exit 1 ;;
-  *" wait "*"job/"*)
-    for j in $(cat "$FAKE/state/fail-jobs" 2>/dev/null); do [[ "$args" == *"job/$j"* ]] && exit 1; done
+  *" get statefulset/"*) cat "$S/sts-image" 2>/dev/null || echo quay.io/openbao/openbao:2.3.1 ;;
+  *" delete pod "*)
+    p=$(WANT=pod pod_after "$@")
+    [[ -f "$S/fail-delete" ]] && exit 1
+    touch "$S/deleted-$p"
+    [[ -f "$S/delete-ambiguous" ]] && exit 1
     exit 0 ;;
-  *" get secret openbao-rehearsal-check "*)
-    [[ -f "$FAKE/state/eso-bad" ]] && { printf 'stale' | base64; exit 0; }
+  *" get namespace "*)
+    [[ -f "$S/ns-exists" ]] || absent
+    if [[ "$args" == *"part-of"* ]]; then cat "$S/ns-label" 2>/dev/null || true; else echo "namespace/openbao-rehearsal"; fi ;;
+  *" exec "*" bao status "*)
+    p=$(WANT=exec pod_after "$@"); cat "$S/$p.json" 2>/dev/null || exit 1 ;;
+  *" get pod "*"imageID"*)
+    p=$(WANT=pod pod_after "$@"); echo "quay.io/openbao/openbao@$(digest_of "$p")" ;;
+  *" get pod "*".image}"*)
+    p=$(WANT=pod pod_after "$@"); cat "$S/$p.image" 2>/dev/null || exit 1 ;;
+  *" get pod "*"openbao-active"*)
+    p=$(WANT=pod pod_after "$@"); cat "$S/$p.active" 2>/dev/null || true ;;
+  *" get pod "*"metadata.uid"*)
+    p=$(WANT=pod pod_after "$@")
+    u=uid-1; [[ -f "$S/deleted-$p" ]] && u=uid-2
+    if [[ "$args" == *"phase"* ]]; then echo "$u/$(cat "$S/phase" 2>/dev/null || echo Running)"
+    elif [[ "$args" == *"deletionTimestamp"* ]]; then echo "$u/"
+    else echo "$u"; fi ;;
+  *" get pods "*) head -n "$(cat "$S/running" 2>/dev/null || echo 3)" <<<$'pod/a\npod/b\npod/c' ;;
+  *" get clusterrolebinding "*)
+    [[ -f "$S/crb-subjects" ]] || absent
+    if [[ "$args" == *"subjects"* ]]; then cat "$S/crb-subjects"; else echo "clusterrolebinding/openbao-rh-server-binding"; fi ;;
+  *" wait "*"job/"*)
+    for j in $(cat "$S/fail-jobs" 2>/dev/null); do [[ "$args" == *"job/$j"* ]] && exit 1; done
+    exit 0 ;;
+  *" get secret openbao-rh-check-"*)
+    [[ -f "$S/eso-bad" ]] && { printf 'stale' | base64; exit 0; }
     sed -n 's/^    openbao-rehearsal\/marker: //p' "$FAKE/applied.yaml" | tail -n 1 | tr -d '\n' | base64 ;;
   *) : ;;
 esac
@@ -149,11 +179,18 @@ reset
 run 2 "up refuses a malformed FROM_TAG" env FROM_TAG=latest "$SCRIPT" up
 run 2 "status refuses a malformed CLIENT_TAG" env CLIENT_TAG='2.3.1"; x: "' "$SCRIPT" status
 if [[ -s "$WORK/calls" ]]; then bad "a malformed input reached kubectl"; else ok "a malformed input stops before any kubectl call"; fi
-echo "default/someone" > "$WORK/state/crb-subject"
+echo "ServiceAccount/default/someone;" > "$WORK/state/crb-subjects"
 run 2 "up refuses an existing ClusterRoleBinding of its name" "$SCRIPT" up
-if called "apply"; then bad "up applied over an existing binding"; else ok "up applied nothing over an existing binding"; fi
+if called " create "; then bad "up created over an existing binding"; else ok "up created nothing over an existing binding"; fi
+reset
+touch "$WORK/state/forbidden-clusterrolebinding"
+run 2 "up stops when it cannot read whether the binding exists" "$SCRIPT" up
+if called " create "; then bad "up created after a failed read"; else ok "up created nothing after a failed read"; fi
 reset
 run 2 "status refuses a namespace it did not make" "$SCRIPT" status
+reset
+run 0 "up creates, never applies" "$SCRIPT" up
+if called " apply "; then bad "up applied"; else ok "up used create only"; fi
 
 # --- restore
 reset
@@ -174,6 +211,14 @@ if "role=offsite-copy-role" not in login or "platform/offsite-copy" not in login
 restore = spec["containers"][0]
 script = restore["args"][0]
 if "token lookup" not in script: errors.append("restore not verified")
+# The account's token reaches the login container only.
+if spec.get("automountServiceAccountToken") is not False: errors.append("token automounted")
+holders = [c["name"] for c in spec["initContainers"] + spec["containers"]
+           if any(m["name"] == "sa-token" for m in c.get("volumeMounts", []))]
+if holders != ["login"]: errors.append("token mounted in %s" % holders)
+if "jwt=@/var/run/secrets/openbao-login/token" not in login: errors.append("login token path")
+fetch = spec["initContainers"][1]["args"][0]
+if "IsTruncated>false" not in fetch or "> /work/listing.xml" not in fetch: errors.append("listing not whole")
 if "openbao-rh-0.openbao-rh-internal.openbao-rehearsal.svc" not in script: errors.append("target")
 if restore["image"] != "quay.io/openbao/openbao:2.3.1": errors.append("image")
 for line in script.splitlines():
@@ -184,7 +229,7 @@ for c in spec["initContainers"] + spec["containers"]:
     if c["securityContext"].get("allowPrivilegeEscalation") is not False: errors.append("escalation on " + c["name"])
 print("\n".join(errors)); sys.exit(1 if errors else 0)
 PY
-then ok "restore: namespace, account, target, image, verified, no key printed, limits"; else bad "restore: Job"; fi
+then ok "restore: namespace, account, token in login only, whole listing, target, image, verified, no key printed, limits"; else bad "restore: Job"; fi
 : > "$WORK/applied.yaml"
 run 0 "restore from the live cluster applies its Job" env SOURCE=live "$SCRIPT" restore
 if python3 - "$WORK/applied.yaml" <<'PY'
@@ -214,16 +259,23 @@ import sys, yaml
 errors = []
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 addr = "http://openbao-rh-1.openbao-rh-internal.openbao-rehearsal.svc.cluster.local:8200"
-by = {(d["kind"], d["metadata"]["name"].rsplit("-", 1)[0] if d["kind"] == "Job" else d["metadata"]["name"]): d for d in docs}
-store = by[("SecretStore", "openbao-rehearsal")]
+by = {(d["kind"], d["metadata"]["name"].rsplit("-", 1)[0]): d for d in docs}
+store = by[("SecretStore", "openbao-rh-check")]
 if store["spec"]["provider"]["vault"]["server"] != addr: errors.append("store server")
 write = by[("Job", "openbao-rh-write")]["spec"]["template"]["spec"]
 if write["serviceAccountName"] != "go-schwab-auth": errors.append("write account")
 if "role=schwab-ddowell-auth-role" not in write["containers"][0]["args"][0]: errors.append("write role")
 read = by[("Job", "openbao-rh-read")]["spec"]["template"]["spec"]
 if read["serviceAccountName"] != "default": errors.append("read account")
-es = by[("ExternalSecret", "openbao-rehearsal-check")]
+es = by[("ExternalSecret", "openbao-rh-check")]
 marker = es["metadata"]["annotations"]["openbao-rehearsal/marker"]
+# This run's ExternalSecret reads through this run's SecretStore only.
+run = es["metadata"]["name"].rsplit("-", 1)[1]
+if not (store["metadata"]["name"].endswith("-" + run) and es["spec"]["secretStoreRef"]["name"] == store["metadata"]["name"]
+        and es["spec"]["target"]["name"] == es["metadata"]["name"]):
+    errors.append("check objects not this run's own")
+if "jwks_uri" not in by[("Job", "openbao-rh-oidc")]["spec"]["template"]["spec"]["containers"][0]["args"][0]:
+    errors.append("oidc discovery not checked whole")
 # The synced Secret carries the label, so the next run and down know it.
 if es["spec"]["target"]["template"]["metadata"]["labels"].get("app.kubernetes.io/part-of") != "openbao-rehearsal":
     errors.append("synced Secret unlabelled")
@@ -240,16 +292,9 @@ then ok "checks: address, accounts, roles, marker, limits"; else bad "checks: ma
 touch "$WORK/state/eso-bad"
 run 1 "checks fails when the synced Secret holds another value" "$SCRIPT" checks service
 run 2 "checks refuses an unknown target" "$SCRIPT" checks openbao-0
-rm -f "$WORK/state/eso-bad"
-echo openbao-rehearsal > "$WORK/state/obj-openbao-rehearsal-check"
-run 0 "checks runs again over its own check objects" "$SCRIPT" checks service
-: > "$WORK/applied.yaml"
-echo someone-else > "$WORK/state/obj-openbao-rehearsal-check"
-run 2 "checks refuses a check object it did not make" "$SCRIPT" checks service
-if [[ -s "$WORK/applied.yaml" ]]; then bad "checks applied over another's object"; else ok "checks applied nothing over another's object"; fi
-rm "$WORK/state/obj-openbao-rehearsal-check"
-echo -n > "$WORK/state/obj-openbao-rehearsal"
-run 2 "checks refuses an unlabelled SecretStore of its name" "$SCRIPT" checks service
+if called " apply "; then bad "checks applied"; else ok "checks used create only"; fi
+touch "$WORK/state/forbidden-namespace"
+run 2 "checks stops when it cannot read the namespace" "$SCRIPT" checks service
 
 # --- roll
 healthy() { # three unsealed members on 2.3.1, openbao-rh-0 active
@@ -275,12 +320,22 @@ run 1 "roll fails when the member cannot be deleted" "$SCRIPT" roll openbao-rh-1
 if [[ $(grep -c "set image" "$WORK/calls") -eq 2 ]] && tail -n 1 "$WORK/calls" | grep -q -x -F -- "-n openbao-rehearsal set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:2.3.1"; then
   ok "roll put the old image back when the delete failed"; else bad "roll: no revert"; sed 's/^/     /' "$WORK/calls"; fi
 healthy
+touch "$WORK/state/delete-ambiguous"
+run 1 "roll fails when the delete may have been accepted" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
+if [[ $(grep -c "set image" "$WORK/calls") -eq 1 ]]; then ok "roll left the new image when the pod was going"; else bad "roll reverted under a replaced pod"; fi
+healthy
+echo Pending > "$WORK/state/phase"
+run 1 "roll fails when the new member never runs" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
+healthy
+rm "$WORK/state/openbao-rh-2.image"
+refused "roll refuses a member whose image cannot be read" openbao-rh-1 "$DIGEST"
+healthy
 member openbao-rh-1 "$DIGEST" true false false
 member openbao-rh-2 "$DIGEST" true false false
 echo '{"initialized": true, "sealed": false, "version": "2.7.3 (dev)"}' > "$WORK/state/openbao-rh-2.json"
 refused "roll does not read a version with spaces as the wanted one" openbao-rh-0 "$DIGEST"
 healthy
-echo quay.io/openbao/openbao@sha256:0000 > "$WORK/state/imageid"
+printf 'sha256:%064d\n' 1 > "$WORK/state/imageid-after"
 run 1 "roll fails when the new pod runs another digest" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
 healthy
 member openbao-rh-1 "$DIGEST" true true false
@@ -308,6 +363,11 @@ refused "roll refuses the active member while a standby reports the old version"
 healthy
 member openbao-rh-1 "$DIGEST" true false false
 member openbao-rh-2 "$DIGEST" true false false
+printf 'sha256:%064d\n' 0 > "$WORK/state/openbao-rh-2.digest"
+refused "roll refuses the active member while a standby still runs the old digest" openbao-rh-0 "$DIGEST"
+healthy
+member openbao-rh-1 "$DIGEST" true false false
+member openbao-rh-2 "$DIGEST" true false false
 run 0 "roll takes the active member once both standbys report the tag" "$SCRIPT" roll openbao-rh-0 "$DIGEST"
 
 # --- down
@@ -318,7 +378,7 @@ run 2 "down refuses a namespace it did not make" "$SCRIPT" down
 if called "delete"; then bad "down deleted something before refusing"; else ok "down deleted nothing when it refused"; fi
 reset
 own_ns
-echo "openbao-rehearsal/openbao-rh" > "$WORK/state/crb-subject"
+echo "ServiceAccount/openbao-rehearsal/openbao-rh;" > "$WORK/state/crb-subjects"
 run 0 "down deletes its own namespace" "$SCRIPT" down
 for want in "-n schwab-ddowell delete externalsecret,secretstore,job -l app.kubernetes.io/part-of=openbao-rehearsal" \
             "-n openbao delete job -l app.kubernetes.io/part-of=openbao-rehearsal" \
@@ -329,9 +389,21 @@ done
 if [[ $(grep -c delete "$WORK/calls") -eq 4 ]]; then ok "down: those four deletions and no other"; else bad "down: deletions"; grep delete "$WORK/calls" | sed 's/^/     /'; fi
 reset
 own_ns
-echo "kube-system/someone" > "$WORK/state/crb-subject"
+echo "ServiceAccount/kube-system/someone;" > "$WORK/state/crb-subjects"
 run 0 "down with a binding that is not the rehearsal's" "$SCRIPT" down
 if called "delete clusterrolebinding"; then bad "down deleted a binding for another subject"; else ok "down left a binding for another subject alone"; fi
+reset
+echo "ServiceAccount/openbao-rehearsal/openbao-rh;ServiceAccount/kube-system/someone;" > "$WORK/state/crb-subjects"
+run 0 "down with a binding that has an extra subject" "$SCRIPT" down
+if called "delete clusterrolebinding"; then bad "down deleted a binding with another subject too"; else ok "down left a binding with another subject too alone"; fi
+for kind in namespace clusterrolebinding; do
+  reset
+  own_ns
+  echo "ServiceAccount/openbao-rehearsal/openbao-rh;" > "$WORK/state/crb-subjects"
+  touch "$WORK/state/forbidden-$kind"
+  run 2 "down stops when it cannot read the $kind" "$SCRIPT" down
+  if called "delete"; then bad "down deleted after a failed $kind read"; else ok "down deleted nothing after a failed $kind read"; fi
+done
 
 # --- the unseal playbook still names production by default
 if python3 - "$ROOT/ansible/playbooks/openbao-unseal.yml" <<'PY'
