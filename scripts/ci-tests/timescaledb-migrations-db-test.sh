@@ -791,8 +791,8 @@ run() {  # run_digit: completes it with the counts its rows have, as the guard r
         GROUP BY 1, 2"
 }
 listing 40 1 nasdaqlisted OLD023 "'Long Gone Inc'"; run 1
-listing 2 2 nasdaqlisted REN023 "'Before Corp'"; listing 2 2 nasdaqlisted GONE023 "'Delisted Corp'"; run 2
-listing 1 3 nasdaqlisted REN023 "'After Corp - Common Stock'"; listing 1 3 sec_company_tickers REN023 "'AFTER CORP'"; listing 1 3 otherlisted REN023 NULL; run 3
+listing 2 2 nasdaqlisted REN023 "'Before Corp'"; listing 2 2 nasdaqlisted GONE023 "'Delisted Corp'"; listing 2 2 nasdaqlisted NONE023 "'Former Holder Inc'"; run 2
+listing 1 3 nasdaqlisted REN023 "'After Corp - Common Stock'"; listing 1 3 sec_company_tickers REN023 "'AFTER CORP'"; listing 1 3 otherlisted REN023 NULL; listing 1 3 nasdaqlisted NONE023 NULL; run 3
 names="$(sql "SET ROLE headline_tagger; SELECT string_agg(symbol || '=' || name, ';' ORDER BY symbol, name COLLATE \"C\") FROM headline_tagger_names WHERE symbol LIKE '%023'")"
 [ "$names" = "GONE023=Delisted Corp;REN023=AFTER CORP;REN023=After Corp - Common Stock" ] || fail "headline_tagger_names: $names"
 sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE run_id::text LIKE '%-000000000023'; DELETE FROM listing_snapshots WHERE symbol LIKE '%023'"

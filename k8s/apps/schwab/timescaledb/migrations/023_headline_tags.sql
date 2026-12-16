@@ -70,9 +70,9 @@ SELECT DISTINCT s.symbol, s.name
   FROM (
     SELECT symbol, name, snapshot_date, max(snapshot_date) OVER (PARTITION BY symbol) AS last_listed
       FROM public.listing_snapshots_latest
-     WHERE name IS NOT NULL AND snapshot_date > current_date - 30
+     WHERE snapshot_date > current_date - 30
   ) s
- WHERE s.snapshot_date = s.last_listed;
+ WHERE s.snapshot_date = s.last_listed AND s.name IS NOT NULL;   -- a nameless listing revives no older name
 
 -- CloudNativePG's managed role `headline_tagger` (cluster.yaml) sets LOGIN, the connection limit and the
 -- password; as in 015, this file creates the role without LOGIN if the reconcile has not yet.
