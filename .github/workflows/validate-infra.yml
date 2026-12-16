@@ -172,7 +172,7 @@ jobs:
 
       - name: Test the rehearsal script, its rendered copy and the unseal playbook's defaults
         run: |
-          python3 -c 'import yaml' || pip install pyyaml
+          python3 -c 'import yaml, jinja2' || pip install pyyaml jinja2
           scripts/ci-tests/openbao-rehearsal-test.sh
 
   release-workflow-test:

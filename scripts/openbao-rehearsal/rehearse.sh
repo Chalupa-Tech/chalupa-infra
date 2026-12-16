@@ -94,8 +94,10 @@ try:
     s = json.loads(sys.argv[1])
 except ValueError:
     print("unreachable active=%s" % active); sys.exit()
+# roll parses this line by its spaces, so a field can hold none.
+field = lambda v: "".join(c if c.isalnum() or c in ".-+" else "_" for c in str(v))
 print("version=%s initialized=%s sealed=%s active=%s" % (
-    s.get("version"), s.get("initialized"), s.get("sealed"), active))
+    field(s.get("version")), field(s.get("initialized")), field(s.get("sealed")), active))
 ' "$st" "$act"
   done
 }
@@ -107,8 +109,21 @@ require_own_ns() {
     || die "namespace $NS is missing or was not made by this script"
 }
 
+# absent_or_ours <kubectl get args...>: refuse to apply over an object of a
+# fixed name that exists without this script's label.
+absent_or_ours() {
+  local got
+  got=$(kubectl get "$@" -o jsonpath='present:{.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null) || got=""
+  [[ -z "$got" || "$got" == present:openbao-rehearsal ]] \
+    || die "$* exists and was not made by this script: not applying over it"
+}
+
 phase_up() {
   kubectl get namespace "$NS" >/dev/null 2>&1 && die "namespace $NS exists: run down first"
+  # The chart's one cluster-scoped object; the chart does not label it, so
+  # any existing one is someone else's.
+  kubectl get clusterrolebinding "$RELEASE-server-binding" >/dev/null 2>&1 \
+    && die "clusterrolebinding $RELEASE-server-binding exists: run down first, or remove it by hand"
   local out
   out=$(mktemp "${TMPDIR:-/tmp}/openbao-rh.XXXXXX")
   helm template "$RELEASE" openbao --repo "$CHART_REPO" --version "$CHART_VERSION" \
@@ -315,6 +330,9 @@ phase_checks() {
   local target="${1:-service}" addr run marker rc=0
   addr=$(addr_for "$target")
   require_own_ns
+  absent_or_ours -n "$CHECK_NS" secretstore openbao-rehearsal
+  absent_or_ours -n "$CHECK_NS" externalsecret openbao-rehearsal-check
+  absent_or_ours -n "$CHECK_NS" secret openbao-rehearsal-check
   run=$(date -u +%H%M%S)
   marker="rehearsal-$target-$(date -u +%Y%m%dT%H%M%SZ)"
   kubectl apply -f - <<YAML
@@ -484,6 +502,10 @@ spec:
   target:
     name: openbao-rehearsal-check
     creationPolicy: Owner
+    template:
+      metadata:
+        labels:
+          app.kubernetes.io/part-of: openbao-rehearsal
   data:
     - secretKey: marker
       remoteRef:
@@ -585,8 +607,16 @@ phase_roll() {
         || die "$member is active and $m does not report $version on $want yet: roll the standbys first"
     done <<<"$states"
   fi
+  local prev
+  prev=$(kubectl -n "$NS" get "statefulset/$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')
+  [[ -n "$prev" ]] || die "could not read the StatefulSet's image"
   kubectl -n "$NS" set image "statefulset/$RELEASE" "openbao=$want"
-  kubectl -n "$NS" delete pod "$member" --wait=true
+  # If the member was not deleted, nothing runs the new image yet: put the
+  # template back so no other restart picks it up.
+  if ! kubectl -n "$NS" delete pod "$member" --wait=true; then
+    kubectl -n "$NS" set image "statefulset/$RELEASE" "openbao=$prev"
+    echo "roll: FAILED: $member was not deleted; the StatefulSet is back on $prev"; exit 1
+  fi
   kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running "pod/$member" --timeout=300s
   running=$(kubectl -n "$NS" get pod "$member" -o jsonpath='{.status.containerStatuses[0].imageID}')
   [[ "$running" == *"$digest" ]] || { echo "roll: FAILED: $member runs '$running', not $digest"; exit 1; }
@@ -629,7 +659,7 @@ case "${1:-}" in
   restore) phase_restore ;;
   checks) phase_checks "${2:-service}" ;;
   roll) phase_roll "${2:-}" "${3:-}" ;;
-  status) member_states ;;
+  status) require_own_ns; member_states ;;
   down) phase_down ;;
   *) die "usage: rehearse.sh up|restore|checks [service|member]|roll <member> <tag>|status|down" ;;
 esac

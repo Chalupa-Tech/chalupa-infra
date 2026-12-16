@@ -5,7 +5,7 @@
 # playbook's defaults still name production.
 #
 # Usage: scripts/ci-tests/openbao-rehearsal-test.sh
-# Needs: bash, helm, python3 with PyYAML. Set TMPDIR to a writable dir.
+# Needs: bash, helm, python3 with PyYAML and Jinja2. Set TMPDIR to a writable dir.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -34,6 +34,12 @@ case "$args" in
   *" apply "*)
     if [[ "$args" == *" -f - "* ]]; then { echo "---"; cat; } >> "$FAKE/applied.yaml"
     else f=$(WANT=-f pod_after "$@"); { echo "---"; cat "$f"; } >> "$FAKE/applied.yaml"; fi ;;
+  *" get "*"present:"*)
+    # An object of a fixed name: state/obj-<name> holds its part-of label.
+    for a in "$@"; do [[ -f "$FAKE/state/obj-$a" ]] && { printf 'present:%s' "$(cat "$FAKE/state/obj-$a")"; exit 0; }; done
+    exit 1 ;;
+  *" get statefulset/"*) cat "$FAKE/state/sts-image" 2>/dev/null || echo quay.io/openbao/openbao:2.3.1 ;;
+  *" delete pod "*) [[ ! -f "$FAKE/state/fail-delete" ]] ;;
   *" get namespace "*"part-of"*) cat "$FAKE/state/ns-label" 2>/dev/null ;;
   *" get namespace "*) [[ -f "$FAKE/state/ns-exists" ]] ;;
   *" exec "*" bao status "*)
@@ -143,6 +149,11 @@ reset
 run 2 "up refuses a malformed FROM_TAG" env FROM_TAG=latest "$SCRIPT" up
 run 2 "status refuses a malformed CLIENT_TAG" env CLIENT_TAG='2.3.1"; x: "' "$SCRIPT" status
 if [[ -s "$WORK/calls" ]]; then bad "a malformed input reached kubectl"; else ok "a malformed input stops before any kubectl call"; fi
+echo "default/someone" > "$WORK/state/crb-subject"
+run 2 "up refuses an existing ClusterRoleBinding of its name" "$SCRIPT" up
+if called "apply"; then bad "up applied over an existing binding"; else ok "up applied nothing over an existing binding"; fi
+reset
+run 2 "status refuses a namespace it did not make" "$SCRIPT" status
 
 # --- restore
 reset
@@ -211,7 +222,11 @@ if write["serviceAccountName"] != "go-schwab-auth": errors.append("write account
 if "role=schwab-ddowell-auth-role" not in write["containers"][0]["args"][0]: errors.append("write role")
 read = by[("Job", "openbao-rh-read")]["spec"]["template"]["spec"]
 if read["serviceAccountName"] != "default": errors.append("read account")
-marker = by[("ExternalSecret", "openbao-rehearsal-check")]["metadata"]["annotations"]["openbao-rehearsal/marker"]
+es = by[("ExternalSecret", "openbao-rehearsal-check")]
+marker = es["metadata"]["annotations"]["openbao-rehearsal/marker"]
+# The synced Secret carries the label, so the next run and down know it.
+if es["spec"]["target"]["template"]["metadata"]["labels"].get("app.kubernetes.io/part-of") != "openbao-rehearsal":
+    errors.append("synced Secret unlabelled")
 if "marker=" + marker not in write["containers"][0]["args"][0]: errors.append("marker")
 for d in docs:
     if d["kind"] == "Job":
@@ -225,6 +240,16 @@ then ok "checks: address, accounts, roles, marker, limits"; else bad "checks: ma
 touch "$WORK/state/eso-bad"
 run 1 "checks fails when the synced Secret holds another value" "$SCRIPT" checks service
 run 2 "checks refuses an unknown target" "$SCRIPT" checks openbao-0
+rm -f "$WORK/state/eso-bad"
+echo openbao-rehearsal > "$WORK/state/obj-openbao-rehearsal-check"
+run 0 "checks runs again over its own check objects" "$SCRIPT" checks service
+: > "$WORK/applied.yaml"
+echo someone-else > "$WORK/state/obj-openbao-rehearsal-check"
+run 2 "checks refuses a check object it did not make" "$SCRIPT" checks service
+if [[ -s "$WORK/applied.yaml" ]]; then bad "checks applied over another's object"; else ok "checks applied nothing over another's object"; fi
+rm "$WORK/state/obj-openbao-rehearsal-check"
+echo -n > "$WORK/state/obj-openbao-rehearsal"
+run 2 "checks refuses an unlabelled SecretStore of its name" "$SCRIPT" checks service
 
 # --- roll
 healthy() { # three unsealed members on 2.3.1, openbao-rh-0 active
@@ -244,6 +269,16 @@ refused "roll refuses an unknown member" openbao-1 "$DIGEST"
 run 0 "roll takes a standby" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
 if called "set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:$DIGEST" && called "delete pod openbao-rh-1"; then
   ok "roll set the image and deleted that member"; else bad "roll: calls"; fi
+healthy
+touch "$WORK/state/fail-delete"
+run 1 "roll fails when the member cannot be deleted" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
+if [[ $(grep -c "set image" "$WORK/calls") -eq 2 ]] && tail -n 1 "$WORK/calls" | grep -q -x -F -- "-n openbao-rehearsal set image statefulset/openbao-rh openbao=quay.io/openbao/openbao:2.3.1"; then
+  ok "roll put the old image back when the delete failed"; else bad "roll: no revert"; sed 's/^/     /' "$WORK/calls"; fi
+healthy
+member openbao-rh-1 "$DIGEST" true false false
+member openbao-rh-2 "$DIGEST" true false false
+echo '{"initialized": true, "sealed": false, "version": "2.7.3 (dev)"}' > "$WORK/state/openbao-rh-2.json"
+refused "roll does not read a version with spaces as the wanted one" openbao-rh-0 "$DIGEST"
 healthy
 echo quay.io/openbao/openbao@sha256:0000 > "$WORK/state/imageid"
 run 1 "roll fails when the new pod runs another digest" "$SCRIPT" roll openbao-rh-1 "$DIGEST"
@@ -310,8 +345,13 @@ if re.search(r"-n openbao\b", text): errors.append("a namespace still written li
 if "openbao-internal" in text: errors.append("the internal Service still written literally")
 tasks = play["tasks"]
 first = tasks[0].get("ansible.builtin.assert", {})
-if "[openbao_namespace, openbao_release]" not in str(first.get("that", "")):
-    errors.append("the first task does not check the namespace and release are a pair")
+# Evaluate the assertion as Ansible would: a bare Jinja expression.
+import jinja2
+that = jinja2.Environment().compile_expression(str(first.get("that", "False")))
+for ns, rel, want in [("openbao", "openbao", True), ("openbao-rehearsal", "openbao-rh", True),
+                      ("openbao", "openbao-rh", False), ("openbao-rehearsal", "openbao", False)]:
+    if bool(that(openbao_namespace=ns, openbao_release=rel)) != want:
+        errors.append("the first task's assertion gives %s for %s/%s" % (not want, ns, rel))
 pods = [t for t in tasks if t.get("register") == "openbao_pods_raw"][0]["ansible.builtin.command"]
 if "app.kubernetes.io/instance={{ openbao_release }}" not in pods:
     errors.append("the pod selector does not name the release")
