@@ -27,6 +27,9 @@ database:
   # go-notify's monthly message: SELECT on monthly_report_v only, granted in migration 018.
   monthlyReportUser: monthly_report
   monthlyReportConnectionLimit: 2
+  # go-event-feed's headline tagger: writes headline_tags and reads company names, granted in migration 023.
+  headlineTaggerUser: headline_tagger
+  headlineTaggerConnectionLimit: 3
 
 # The volume can be grown here (CloudNativePG expands it online) but never shrunk.
 # Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
@@ -61,6 +64,8 @@ vault:
   forwardLogWriterSecretPath: "secret/data/schwab-ddowell/timescaledb/forward_log_writer"
   # Read by this chart and by go-notify's monthly CronJob (both through this namespace's vault-backend).
   monthlyReportSecretPath: "secret/data/schwab-ddowell/timescaledb/monthly_report"
+  # Read by this chart (the managed role) and by go-event-feed's chart for the headline tagger's Deployment.
+  headlineTaggerSecretPath: "secret/data/schwab-ddowell/timescaledb/headline_tagger"
 
 # PostSync Job that applies migrations/*.sql (docs/timescaledb-migrations.md).
 migrations:

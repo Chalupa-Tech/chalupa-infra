@@ -695,6 +695,40 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '015'"
 out="$(migrate)" || fail "015 re-run over compressed chunks: $out"
 [ "$(series)" = "0.5,1,5" ] || fail "the series changed after the re-run: $(series)"
 
+echo "== headline tags (023): the tagger adds and never changes, the view takes the newest version"
+ev() {  # id type symbol(quoted or NULL) received_at
+  sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
+       VALUES ('$4', $3, '$2', 'finnhub', '$1', '$4', '{}', decode(repeat('00', 32), 'hex'))"
+}
+tag() {  # id version class type
+  sql "SET ROLE headline_tagger; INSERT INTO headline_tags
+         (source, source_event_id, symbol, received_at, method, method_version, subject_class, event_type, event_type_validated)
+       VALUES ('finnhub', '$1', 'TST', '2026-12-01 10:00Z', 'namematch', '$2', '$3', '$4', false)
+       ON CONFLICT (source, source_event_id, symbol, received_at, method_version) DO NOTHING"
+}
+tagged() { sql "SELECT coalesce(method_version, '-') || ' ' || coalesce(subject_class, '-') || ' ' || coalesce(headline_type, '-') FROM headlines_tagged WHERE source_event_id = '$1'"; }
+ev news:t1:TST headline "'TST'" '2026-12-01 10:00Z'
+ev news:t2:TST headline "'TST'" '2026-12-01 10:00Z'
+ev general:t3 headline NULL '2026-12-01 10:00Z'
+tag news:t1:TST namematch-2 not other
+tag news:t1:TST namematch-10 about deal
+tag news:t1:TST namematch-10 not other
+[ "$(sql "SELECT count(*) FROM headline_tags")" = 2 ] || fail "a redelivered tag was written again"
+[ "$(tagged news:t1:TST)" = "namematch-10 about deal" ] || fail "headlines_tagged: $(tagged news:t1:TST)"
+[ "$(tagged news:t2:TST)" = "- - -" ] || fail "an untagged headline is missing from headlines_tagged"
+[ -z "$(tagged general:t3)" ] || fail "a headline with no symbol is in headlines_tagged"
+if out="$(tag news:t2:TST namematch-1 not deal 2>&1)"; then fail "an event type was stored for a headline not about the company"; fi
+[ "$(sql "SET ROLE headline_tagger; SELECT count(*) FROM listing_snapshots_latest WHERE false")" = 0 ] || fail "headline_tagger cannot read the names"
+if out="$(sql "SET ROLE headline_tagger; UPDATE headline_tags SET subject_class = 'about'" 2>&1)"; then fail "headline_tagger updated a tag"; fi
+if out="$(sql "SET ROLE headline_tagger; DELETE FROM headline_tags" 2>&1)"; then fail "headline_tagger deleted a tag"; fi
+tagger_reads="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
+    AND has_table_privilege('headline_tagger', c.oid, 'SELECT')")"
+[ "$tagger_reads" = "public.headline_tags public.listing_snapshots_latest" ] || fail "headline_tagger reads: $tagger_reads"
+sql "DELETE FROM headline_tags; DELETE FROM events WHERE source_event_id IN ('news:t1:TST', 'news:t2:TST', 'general:t3')"
+
 echo "== keep market history (017): the live retention jobs are removed, and no row is deleted"
 # The live shape before 017 (read 2026-12-10), plus the 30-day quotes policy older bootstraps made.
 # First run a day out, so the background scheduler cannot drop the fixture rows before 017 runs.

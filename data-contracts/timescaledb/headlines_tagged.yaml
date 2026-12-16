@@ -1,0 +1,53 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.headlines_tagged
+name: headlines_tagged
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "Current Finnhub headlines with their newest subject tag."
+  usage: "The view readers filter on; the feed and the events table are never filtered."
+  limitations: "A headline not yet tagged has null tag columns. Headlines with no symbol (general news) are left out."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: headlines_tagged
+    physicalName: public.headlines_tagged
+    physicalType: view
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from events_current and headline_tags
+  - property: producer
+    value: none # a view, defined in migrations/023_headline_tags.sql
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value: none # nothing reads it yet
+  - property: clock
+    value: { event: "known_at, inherited from events", receipt: "received_at, inherited from events" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "every current headline with a symbol", timeliness: none, uniqueness: "one tag per headline, the newest method version", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention (the definition travels with the database)"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.headlines_tagged }

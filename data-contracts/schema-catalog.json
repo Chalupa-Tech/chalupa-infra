@@ -144,6 +144,14 @@
     },
     {
       "kind": "table",
+      "name": "public.headline_tags"
+    },
+    {
+      "kind": "view",
+      "name": "public.headlines_tagged"
+    },
+    {
+      "kind": "table",
       "name": "public.kalshi_trade_log"
     },
     {
