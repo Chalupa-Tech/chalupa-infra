@@ -122,3 +122,13 @@ resources:
   limits:
     cpu: 200m
     memory: 192Mi
+
+# The one-time Finnhub earnings load (templates/earnings-history.yaml, market-data phase 43).
+# Setting run creates Job go-event-feed-earnings-history-<run> on merge; a new value is a new
+# run (a retry, with symbols set to the list to load); an empty run removes the Job. Clear it
+# once the run's rows are counted: while the Job is in the chart, a release or a watchlist
+# edit fails this app's sync (a Job cannot change after creation).
+earningsHistory:
+  run: "1"
+  # Empty loads the universe and the account's holdings; a comma-separated list loads only those.
+  symbols: ""

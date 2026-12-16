@@ -1,14 +1,20 @@
+{{- if .Values.earningsHistory.run }}
 # One-time load of Finnhub's reported quarters (/stock/earnings: actual, estimate,
 # surprise, the last four quarters on the free key) for the universe and the
 # account's holdings (market-data phase 43, chalupa-brain
 # workstreams/market-data/prompts/phase-43-instrument-snapshots-earnings-surprises-short-volume.md).
-# Not part of the chart (Helm renders templates/ only, so ArgoCD never applies it):
-# apply it by hand once go-event-feed v0.12.0 and go-market-store v0.22.0 are
-# deployed (v0.22.0 lists finnhub_history in EVENTS_HISTORY_SOURCES; an older store
-# holds these messages, unstored, until it does), and delete it after.
+# Rendered only while earningsHistory.run is set (values.yaml): the merge that sets it is the
+# run, and ArgoCD creates go-event-feed-earnings-history-<run>. It needs go-event-feed v0.12.0
+# and go-market-store v0.22.0 or later (v0.22.0 lists finnhub_history in
+# EVENTS_HISTORY_SOURCES; an older store holds these messages, unstored, until it does).
+# It runs the chart's release image (one image per chart, the Chart Images Check). A Job's pod
+# template cannot change after creation, so while it is in the chart a release's deploy PR or an
+# edit of the watchlist or NATS values makes ArgoCD's sync of this app fail on the Job: once the
+# load's rows are counted, clear earningsHistory.run in a PR (ArgoCD prunes the Job), which is
+# the end of the run. It has no ttlSecondsAfterFinished, because selfHeal would create a deleted
+# Job again and so run the load again.
 #
-#   kubectl -n schwab-ddowell apply -f k8s/apps/schwab/go-event-feed/jobs/earnings-history.yaml
-#   kubectl -n schwab-ddowell logs -f job/go-event-feed-earnings-history
+#   kubectl -n schwab-ddowell logs -f job/go-event-feed-earnings-history-<run>
 #
 # About 530 symbols, one call each at 5 a minute (beside the feed's 50 of the key's 60),
 # so about 110 minutes; about 2,100 events as source finnhub_history, event type
@@ -29,7 +35,7 @@
 # A message the store held (marketstore_event_messages_held_total, a store whose
 # EVENTS_HISTORY_SOURCES lacks finnhub_history) is not lost: it stays queued until a store that
 # lists the source takes it.
-# A retry is this Job with args adding "-symbols" and a list: the one from "symbols not loaded" or
+# A retry is a new earningsHistory.run with earningsHistory.symbols set to a list: the one from "symbols not loaded" or
 # "earnings load stopped" for what the load did not publish; for rows the store refused, the
 # affected symbols, or the "list" of "earnings load starting" when they cannot be told apart (the
 # store drops rows it already holds unchanged, but only within its EVENTS_LOOKBACK of 180 days: a
@@ -37,18 +43,16 @@
 # A retry fetches each symbol's four latest quarters as Finnhub serves them that day: a quarter that has
 # rolled out since the first run (the company reported again) cannot be fetched again, so check a retry's
 # rows against the symbols and quarters it was meant to recover.
-# Delete the finished Job first (its name is reused).
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: go-event-feed-earnings-history
+  name: go-event-feed-earnings-history-{{ .Values.earningsHistory.run }}
   labels:
     app: go-event-feed
     component: earnings-history
 spec:
   backoffLimit: 0 # a failed run is looked at and re-run by hand
   activeDeadlineSeconds: 21600 # 6 hours
-  ttlSecondsAfterFinished: 604800 # logs kept a week
   template:
     metadata:
       labels:
@@ -58,18 +62,23 @@ spec:
       restartPolicy: Never
       containers:
         - name: earnings-history
-          image: gitea.tailbecff0.ts.net/chalupa-tech/go-event-feed:v0.12.0
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           command: ["./earnings-history"]
-          args: ["-per-min", "5"]
+          args:
+            - "-per-min"
+            - "5"
+            {{- with .Values.earningsHistory.symbols }}
+            - "-symbols"
+            - {{ . | quote }}
+            {{- end }}
           env:
             - name: NATS_URL
-              value: "nats://nats.nats.svc.cluster.local:4222"
-            # Required: replicas of EVENTS_HISTORY, as nats.replicas in ../values.yaml.
+              value: {{ .Values.nats.url | quote }}
+            # Required: replicas of EVENTS_HISTORY.
             - name: NATS_REPLICAS
-              value: "3"
-            # Must equal feed.watchlist in ../values.yaml.
+              value: {{ .Values.nats.replicas | quote }}
             - name: WATCHLIST
-              value: "AIED,AIEQ,AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,MTUM,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
+              value: {{ .Values.feed.watchlist | quote }}
             - name: FINNHUB_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -84,3 +93,4 @@ spec:
             limits:
               cpu: 100m
               memory: 64Mi
+{{- end }}
