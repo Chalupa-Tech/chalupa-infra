@@ -8,9 +8,11 @@ It holds a copy of every production secret while it runs, so it comes down at th
 
 `rehearse.sh` runs one phase at a time; every phase that writes to the cluster is the operator's to run, or the session's with the operator's yes.
 Unsealing needs production's unseal key, so `unseal` is always the operator's: it reads the key once from the terminal without echo and sends it on stdin to each member's own unseal endpoint through a port-forward.
-The key is on no command line, in no file and never printed; nothing else in the script reads a production key or token.
+The key is on no command line, in no file and never printed.
+The other production credentials the kit uses are the restore Job's (it logs in to production as the off-site copy, or the snapshot account, and reads a MinIO key) and the service-account tokens `checks` sends to the copy (Known limits).
 
 `rehearse.sh` is one file and needs no checkout: copy it anywhere and run it with `kubectl` (pointed at the cluster), `helm`, `curl` and `python3`.
+It uses `kubectl`'s current context and pins none: check it names the cluster before `up`.
 
 ## Before
 
@@ -34,7 +36,9 @@ The commands below call it `rehearse.sh`; use its path wherever you put it.
 3. **Unseal (operator).** `rehearse.sh unseal`, and paste production's unseal key at the prompt.
    It unseals `openbao-rh-0`, joins the other two to it, unseals them, and fails unless all three end unsealed.
    Then confirm the copy issues no leases to anything outside it.
-   In one terminal, `kubectl -n openbao-rehearsal port-forward svc/openbao-rh 18200:8200`; in another, the login and listing below.
+   Check that nothing already answers on 127.0.0.1:18200 (`curl -s 127.0.0.1:18200 || echo free` prints `free`), then in one terminal `kubectl -n openbao-rehearsal port-forward svc/openbao-rh 18200:8200`; in another, the login and listing below.
+   The copy holds production's userpass accounts, so the password typed here is production's, sent to the copy only.
+   The same listing of production's mounts (`bao secrets list` against production) answers the question as well, since the copy's mounts are the snapshot's.
    They clear every token and address the shell may hold, so a production token is never sent to the copy, and `-no-store` leaves `~/.vault-token` as it was:
 
    ```bash

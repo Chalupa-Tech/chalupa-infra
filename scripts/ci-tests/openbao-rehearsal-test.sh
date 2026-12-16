@@ -87,6 +87,8 @@ case "$args" in
       case "$a" in pod/*) p="${a#pod/}" ;; *:8200) port="${a%:8200}" ;; esac
     done
     echo "$p" > "$S/port-$port"
+    # state/pf-dies: the forward maps the port, then exits.
+    [[ -f "$S/pf-dies" ]] && exit 1
     while :; do /bin/sleep 0.2; done ;;
   *" get pod "*"imageID"*)
     p=$(WANT=pod pod_after "$@")
@@ -258,6 +260,8 @@ if "token lookup" not in script or '*"Code: 403"*|*"Code: 503"*' not in script: 
 tail = script[script.index('*"Code: 403"*|*"Code: 503"*'):]
 if 'if u=$(bao operator unseal "$key" 2>&1); then' not in tail or '*"Code: 400"*' not in tail:
     errors.append("a sealed answer is not tested against the throwaway key")
+if "[ \"$rc\" -eq 2 ] && grep -q '^Initialized *true' /tmp/status" not in tail:
+    errors.append("a 400 is taken as proof without the node reading initialized and sealed")
 if "bao status > /tmp/status 2>&1 && grep -q 'HA Mode *active' /tmp/status" not in script:
     errors.append("active check reads a failed status")
 # The account's token reaches the login container only.
@@ -517,6 +521,8 @@ if called "raft join http://openbao-rh-0.openbao-rh-internal:8200" && [[ $(grep 
   ok "unseal joined the two others to openbao-rh-0"; else bad "unseal: joins"; fi
 n=0; for m in 0 1 2; do grep -q -x -F "{\"key\":\"$KEY\"}" "$WORK/state/body-openbao-rh-$m" 2>/dev/null && n=$((n + 1)); done
 if [[ $n -eq 3 ]]; then ok "unseal sent the key to each member on stdin"; else bad "unseal: bodies ($n of 3)"; fi
+if [[ $(grep -c . "$WORK/curl-calls") -gt 0 && $(grep -v -c -- "^-q -s.* --noproxy \* " "$WORK/curl-calls") -eq 0 ]]; then
+  ok "every curl reads no curlrc and uses no proxy"; else bad "a curl may read a curlrc or use a proxy"; fi
 if grep -q -F "$KEY" "$WORK/calls" "$WORK/curl-calls" "$WORK/out"; then bad "unseal put the key on a command line or in its output"
 else ok "unseal kept the key off every command line and out of its output"; fi
 restored
@@ -534,6 +540,10 @@ run 2 "unseal refuses a member it cannot read" with_key "$KEY"
 restored
 echo openbao-rh-0 > "$WORK/state/port-18210"
 run 2 "unseal refuses a local port something else answers on" with_key "$KEY"
+restored
+touch "$WORK/state/pf-dies"
+run 2 "unseal stops when its port-forward has died" with_key "$KEY"
+if ls "$WORK/state"/body-* > /dev/null 2>&1; then bad "unseal sent the key after its port-forward died"; else ok "unseal sent no key once its port-forward died"; fi
 
 echo "passed $PASS, failed $FAIL"
 [[ $FAIL -eq 0 ]]

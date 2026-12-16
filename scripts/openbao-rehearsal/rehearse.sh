@@ -455,7 +455,12 @@ spec:
                 if u=\$(bao operator unseal "\$key" 2>&1); then
                   echo "restore: the throwaway key still unseals $RELEASE-0: the restore failed" >&2; exit 1
                 fi
-                case "\$u" in *"Code: 400"*) ;; *) echo "restore: could not test the keyring: \$u" >&2; exit 1 ;; esac ;;
+                case "\$u" in *"Code: 400"*) ;; *) echo "restore: could not test the keyring: \$u" >&2; exit 1 ;; esac
+                # An uninitialized node also answers 400: this one must
+                # still read initialized and sealed (bao status exits 2).
+                rc=0; bao status > /tmp/status 2>&1 || rc=\$?
+                [ "\$rc" -eq 2 ] && grep -q '^Initialized *true' /tmp/status \
+                  || { echo "restore: $RELEASE-0 is not initialized and sealed after the restore" >&2; exit 1; } ;;
               esac
               echo "restored into $RELEASE-0: the throwaway root token is gone"
               bao status || true
@@ -827,7 +832,7 @@ phase_roll() {
     || { echo "roll: FAILED: no new $member Running after 5 minutes ($now)"; exit 1; }
   now=$(running_digest "$member")
   [[ "$now" == "$digest" ]] || { echo "roll: FAILED: $member runs '$now', not $digest"; exit 1; }
-  echo "roll: $member restarted on $want and is sealed. Next: unseal."
+  echo "roll: $member restarted on $want; a restarted member starts sealed. Next: unseal."
 }
 
 # seal_state <member>: "initialized=<True|False> sealed=<True|False>" from
@@ -848,17 +853,23 @@ print("initialized=%s sealed=%s" % (s["initialized"], s["sealed"]))
 # (printf is a builtin, curl reads --data @-): on no command line.
 unseal_member() {
   local m="$1" port="$2" pf i ok=0
-  curl -s -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" \
+  # curl -q reads no ~/.curlrc, and --noproxy '*' keeps every request on
+  # loopback whatever proxy the shell sets.
+  curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" \
     && die "local port $port already answers: stop whatever holds it"
   kubectl -n "$NS" port-forward "pod/$m" "$port:8200" > /dev/null 2>&1 &
   pf=$!
   for i in $(seq 1 40); do
-    curl -s -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" && { ok=1; break; }
+    kill -0 "$pf" 2> /dev/null || break
+    curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" && { ok=1; break; }
     sleep 0.25
   done
-  if [[ $ok -eq 1 ]]; then
+  # The key goes only while this run's own port-forward is still alive.
+  if [[ $ok -eq 1 ]] && kill -0 "$pf" 2> /dev/null; then
     printf '{"key":"%s"}' "$UNSEAL_KEY" \
-      | curl -sS -o /dev/null --fail-with-body --data @- "http://127.0.0.1:$port/v1/sys/unseal" || ok=0
+      | curl -q -sS --noproxy '*' -o /dev/null --fail-with-body --data @- "http://127.0.0.1:$port/v1/sys/unseal" || ok=0
+  else
+    ok=0
   fi
   kill "$pf" 2> /dev/null || true
   wait "$pf" 2> /dev/null || true
