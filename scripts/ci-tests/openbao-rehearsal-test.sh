@@ -22,8 +22,9 @@ mkdir -p "$WORK/bin" "$WORK/state"
 cat > "$WORK/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 # Fake kubectl: answers from $FAKE/state, appends created manifests to
-# $FAKE/applied.yaml and every call to $FAKE/calls.
+# $FAKE/applied.yaml, every call to $FAKE/calls and its environment to $FAKE/child-env.
 echo "$*" >> "$FAKE/calls"
+env >> "$FAKE/child-env"
 args=" $* "
 S="$FAKE/state"
 pod_after() { # the word after "$WANT" in the arguments
@@ -130,6 +131,7 @@ printf '#!/bin/sh\nexec /bin/sleep 0.02\n' > "$WORK/bin/sleep"
 cat > "$WORK/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/curl-calls"
+env >> "$FAKE/child-env"
 url=""; for a in "$@"; do [[ "$a" == http://* ]] && url="$a"; done
 port=${url#http://127.0.0.1:}; port=${port%%/*}
 [[ -f "$FAKE/state/port-$port" ]] || exit 7
@@ -145,7 +147,7 @@ chmod +x "$WORK/bin/sleep"
 export PATH="$WORK/bin:$PATH" FAKE="$WORK"
 
 reset() {
-  rm -rf "$WORK/state" "$WORK/applied.yaml" "$WORK/calls" "$WORK/curl-calls"
+  rm -rf "$WORK/state" "$WORK/applied.yaml" "$WORK/calls" "$WORK/curl-calls" "$WORK/child-env"
   mkdir -p "$WORK/state"
   : > "$WORK/calls"
 }
@@ -526,6 +528,11 @@ if [[ $(grep -c "port-forward" "$WORK/calls") -gt 0 && $(grep "port-forward" "$W
 restored
 printf '%s\n' "$KEY" | bash -x "$SCRIPT" unseal > "$WORK/out" 2>&1 || true
 if grep -q -F "$KEY" "$WORK/out"; then bad "unseal printed the key under bash -x"; else ok "unseal kept the key out of a trace"; fi
+restored
+printf '%s\n' "$KEY" | UNSEAL_KEY=inherited bash -a "$SCRIPT" unseal > "$WORK/out" 2>&1 || true
+n=0; for m in 0 1 2; do [[ -f "$WORK/state/unsealed-openbao-rh-$m" ]] && n=$((n + 1)); done
+if [[ $n -eq 3 ]] && ! grep -q -E "$KEY|^UNSEAL_KEY=" "$WORK/child-env"; then ok "unseal under allexport kept the key out of every child's environment"
+else bad "unseal under allexport: $n of 3 unsealed, or a child inherited the key"; fi
 if [[ $(grep -c . "$WORK/curl-calls") -gt 0 && $(grep -v -c -- "^-q -s.* --noproxy \* " "$WORK/curl-calls") -eq 0 ]]; then
   ok "every curl reads no curlrc and uses no proxy"; else bad "a curl may read a curlrc or use a proxy"; fi
 if grep -q -F "$KEY" "$WORK/calls" "$WORK/curl-calls" "$WORK/out"; then bad "unseal put the key on a command line or in its output"

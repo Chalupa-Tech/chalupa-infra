@@ -884,13 +884,15 @@ unseal_member() {
 # member) first; then each uninitialized member joins an unsealed one and is
 # unsealed. Every member must then read initialized and unsealed.
 phase_unseal() {
+  # Tracing would print the key: it stays off from here to the end.
+  { set +x; } 2> /dev/null
+  # Never exported, so no child (kubectl, curl, python3) sees it: cleared
+  # before the first kubectl call, and allexport would export it on read.
+  set +a
+  unset UNSEAL_KEY; declare +x UNSEAL_KEY
   require_own_ns
   local m st port=18210 leader="" i all
   [[ -t 0 ]] && printf 'OpenBao unseal key (hidden): ' >&2
-  # Tracing would print the key: it stays off from here to the end.
-  { set +x; } 2> /dev/null
-  # Never exported, so no child (kubectl, curl, python3) sees it.
-  unset UNSEAL_KEY; declare +x UNSEAL_KEY
   IFS= read -r -s UNSEAL_KEY || true
   [[ -t 0 ]] && echo >&2
   [[ "$UNSEAL_KEY" =~ ^[A-Za-z0-9+/]+=*$ ]] || die "that is not an unseal key (base64)"
