@@ -889,6 +889,8 @@ phase_unseal() {
   [[ -t 0 ]] && printf 'OpenBao unseal key (hidden): ' >&2
   # Tracing would print the key: it stays off from here to the end.
   { set +x; } 2> /dev/null
+  # Never exported, so no child (kubectl, curl, python3) sees it.
+  unset UNSEAL_KEY; declare +x UNSEAL_KEY
   IFS= read -r -s UNSEAL_KEY || true
   [[ -t 0 ]] && echo >&2
   [[ "$UNSEAL_KEY" =~ ^[A-Za-z0-9+/]+=*$ ]] || die "that is not an unseal key (base64)"

@@ -36,9 +36,9 @@ The commands below call it `rehearse.sh`; use its path wherever you put it.
 3. **Unseal (operator).** `rehearse.sh unseal`, and paste production's unseal key at the prompt.
    It unseals `openbao-rh-0`, joins the other two to it, unseals them, and fails unless all three end unsealed.
    Then confirm the copy issues no leases to anything outside it.
-   Check that nothing already answers on 127.0.0.1:18200 (`curl -s 127.0.0.1:18200 || echo free` prints `free`), then in one terminal `kubectl -n openbao-rehearsal port-forward --address 127.0.0.1 svc/openbao-rh 18200:8200`; in another, the login and listing below.
+   Check that nothing already answers on 127.0.0.1:18200 (`curl -q -s --noproxy '*' 127.0.0.1:18200 || echo free` prints `free`), then in one terminal `kubectl -n openbao-rehearsal port-forward --address 127.0.0.1 svc/openbao-rh 18200:8200`; in another, the login and listing below.
    The copy holds production's userpass accounts, so the password typed here is production's, sent to the copy only.
-   Better, list production's mounts (`bao secrets list` against production) before the restore: a recent snapshot's mounts are production's, and the copy cannot act on a credential engine it never had.
+   Better, list production's mounts, auth methods and audit devices (`bao secrets list`, `bao auth list`, `bao audit list` against production) before the restore: a recent snapshot's mounts are production's, and the copy cannot act on a credential engine it never had.
    Once unsealed, the copy starts its lease timers at once, and NetworkPolicy is not enforced on this cluster, so nothing would stop it revoking through a restored database or cloud engine before a listing after unseal.
    They clear every token and address the shell may hold, so a production token is never sent to the copy, and `-no-store` leaves `~/.vault-token` as it was:
 
