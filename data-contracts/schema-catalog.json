@@ -124,6 +124,14 @@
     },
     {
       "kind": "table",
+      "name": "public.finra_short_volume"
+    },
+    {
+      "kind": "view",
+      "name": "public.finra_short_volume_latest"
+    },
+    {
+      "kind": "table",
       "name": "public.forward_log_entries"
     },
     {

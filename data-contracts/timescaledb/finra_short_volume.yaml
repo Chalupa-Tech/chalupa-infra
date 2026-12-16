@@ -1,0 +1,66 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.finra_short_volume
+name: finra_short_volume
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: FINRA's Reg SHO daily short-sale volume per symbol and reporting facility (otcMarket group, dataset regShoDaily), every version of every row kept so a backtest can ask what was known at a time.
+  usage: Written by go-market-store from the FINRA stream. No reader yet; meant as point-in-time research input (a short-volume ratio feature), taking rows with received_at <= t and the newest per (trade_report_date, symbol, reporting_facility, market_code), which the view finra_short_volume_latest gives for the present.
+  limitations: FINRA's API serves a rolling year of trade dates (2025-12-16 to 2026-12-15 when read on 2026-12-16), so a day not pulled within a year is gone from the API; the monthly files on finra.org reach further and are not loaded. received_at is when go-event-feed first got that version, not FINRA's publication time, so the first run stamps a year of history with one run's times. Volumes are regular-hours volume reported to FINRA's trade reporting facilities only, not consolidated volume. FINRA's terms (Specific Terms for Equity Data, non-commercial use) apply as for finra_short_interest. After a restore of this database from backup, delete the regsho keys of the FINRA_STATE bucket and restart go-event-feed (it remembers recent row versions in memory) so it pulls every date again; that recovers the values FINRA serves now, not superseded versions or their first received_at. A version is its content, so a row that returns to values it held before inserts nothing and the newest-version reading keeps the values it left. go-event-feed sends this dataset only with FINRA_SHORT_VOLUME=true (feed.finraShortVolume); to stop it, set that false, check its pod is gone and let market-store-finra drain the FINRA stream (a queued row would be inserted after the delete) before deleting rows or state. The table holds no value copied from elsewhere and none of it is copied to another table, so a purge under general terms clause 10.5 is DELETE FROM finra_short_volume on the live table; CNPG backups, archived WAL and the B2 copy keep earlier rows until they expire, so a restore to a time before the purge needs the DELETE again before the database serves.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: finra_short_volume
+    physicalName: public.finra_short_volume
+    physicalType: table # plain table: about 28,000 rows a trade date, about 7 million a year
+    properties:
+      - { name: trade_report_date, physicalType: date, required: true, primaryKey: true, description: "tradeReportDate, a New York trading day" }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, description: FINRA's securitiesInformationProcessorSymbolIdentifier }
+      - { name: short_volume, physicalType: numeric, description: "shortParQuantity, shares, regular hours; includes short-exempt volume" }
+      - { name: short_exempt_volume, physicalType: numeric, description: "shortExemptParQuantity, shares, regular hours" }
+      - { name: total_volume, physicalType: numeric, description: "totalParQuantity, shares, regular hours, this facility" }
+      - { name: market_code, physicalType: text, description: null when FINRA sent none }
+      - { name: reporting_facility, physicalType: text, description: "reportingFacilityCode (NQTRF, NCTRF, NYTRF, ADF); null when FINRA sent none" }
+      - { name: row_hash, physicalType: bytea, required: true, primaryKey: true, description: "sha256 of the seven values as sent; a revised row has another hash" }
+      - { name: received_at, physicalType: timestamptz, required: true, description: first time this version reached go-event-feed }
+      - { name: source, physicalType: text, required: true, description: finra.otcMarket.regShoDaily }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; FINRA's API window is a rolling year }
+customProperties:
+  - property: replaceability
+    value: refetchable-until FINRA's rolling one-year API window ends # partitions 2025-12-16 to 2026-12-15 when read (session 501); received_at itself cannot be re-fetched
+  - property: producer
+    value: go-market-store, Store.InsertFinraBatch (internal/store/finra.go) from FinraConsumer (internal/consumer/finra.go); originates in go-event-feed, poller finra_short_volume (internal/pollers/finra.go)
+  - property: transport
+    value: NATS stream FINRA, subject finra.short_volume, durable market-store-finra; published by go-event-feed
+  - property: readers
+    value: none # no service or dashboard reads it yet
+  - property: clock
+    value: { event: "trade_report_date, the trading day the volume was executed", receipt: "received_at, the time go-event-feed received the page that held this version of the row; FINRA's publication time is not recorded" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/024_finra_short_volume.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "go-event-feed records a trade date only when the rows read equal FINRA's record-total header, and counts dates that differ (eventfeed_finra_dates_incomplete_total{dataset})", timeliness: "EventFeedPollerStale for poller finra_short_volume, a daily run", uniqueness: "primary key (trade_report_date, symbol, row_hash)", validity: "the consumer skips and counts messages of another version, undecodable, missing a field, with a bad hash, date or number (marketstore_finra_messages_skipped_total{reason})" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_dates_incomplete_total{dataset}", alert: "none" }
+  - property: alerts
+    value:
+      - "EventFeedPollerStale, producer side"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-finra (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # licensed by FINRA's terms, non-commercial use
+  - property: measure
+    value: { kind: table, target: public.finra_short_volume }
