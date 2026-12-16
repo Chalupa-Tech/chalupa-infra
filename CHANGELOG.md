@@ -7,11 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Security (platform phase-133, NATS 2.12.15)
-
-- NATS moves from 2.12.5 to 2.12.15 (chart `nats` 2.12.5 to 2.12.11 with the server image pinned), for `GHSA-q59r-vq66-pxc2` (remote crash through connection listing) and `GHSA-g9p6-654w-mr9v` (does not apply as configured).
-  `GHSA-4fpp-8grw-j976` (route pool panic) stays open: no 2.12 release fixes it.
-
 ### Fixed (platform phase-133, ArgoCD never updated CloudNativePG's CRD schemas)
 
 - The core-apps ApplicationSet ignored `.spec.versions` on every CRD while `RespectIgnoreDifferences` was on, so a sync kept the live schema and still reported the app Synced.
