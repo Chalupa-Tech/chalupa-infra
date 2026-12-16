@@ -79,5 +79,11 @@ These were raised in review and left as they are, each for the reason given.
   Run `roll` from one terminal and wait for its unseal before the next.
 - **The image is shared by every member.** `roll` changes the StatefulSet's image, so any member that restarts for another reason (eviction, node drain) comes back on the new image, out of order.
   That is how an `OnDelete` StatefulSet works, production's included; `status` shows which member runs what, and the production plan names the same risk.
+- **Service-account tokens go to the copy.** `checks` logs in to the copy as `go-schwab-auth` and as `schwab-ddowell`'s `default` account, and External Secrets does the same through its SecretStore.
+  That is the path being rehearsed; the copy is production's own data and auth config, run inside the cluster.
+- **The snapshot on a node's disk.** The restore Job keeps the snapshot in a disk-backed `emptyDir` until the Job's pod is removed.
+  It is encrypted by OpenBao's barrier, the same as the copy in MinIO; a memory-backed volume would count against the restore container's 128Mi limit.
+- **What the test can show.** `scripts/ci-tests/openbao-rehearsal-test.sh` runs the script against a fake `kubectl`: it proves what the script applies, refuses and deletes, not that the Jobs' shell bodies work against a real OpenBao.
+  The rehearsal itself is that evidence.
 - **Endpoint names.** The script trusts the Services and DNS inside `openbao-rehearsal`; it checks the namespace carries its label, not each Service's selector.
   Anyone able to change Services there can already change the pods.
