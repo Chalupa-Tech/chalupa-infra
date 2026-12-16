@@ -20,6 +20,8 @@ spec:
       labels:
         app: headline-tagger
     spec:
+      # No token: the namespace's default one logs in to OpenBao and reads every secret of the tenant.
+      automountServiceAccountToken: false
       containers:
         - name: headline-tagger
           image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
