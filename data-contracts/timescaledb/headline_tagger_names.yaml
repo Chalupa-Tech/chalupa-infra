@@ -1,0 +1,53 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.headline_tagger_names
+name: headline_tagger_names
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: "The company names the headline tagger matches on."
+  usage: "Read by headline-tagger at start and every 6 hours."
+  limitations: "A symbol not listed in the last 30 days has no row."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: headline_tagger_names
+    physicalName: public.headline_tagger_names
+    physicalType: view
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from listing_snapshots_latest
+  - property: producer
+    value: none # a view, defined in migrations/023_headline_tags.sql
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value: go-event-feed cmd/headline-tagger
+  - property: clock
+    value: { event: "none", receipt: "none" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "every symbol listed in the last 30 days", timeliness: none, uniqueness: "one row per symbol and spelling", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention (the definition travels with the database)"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.headline_tagger_names }

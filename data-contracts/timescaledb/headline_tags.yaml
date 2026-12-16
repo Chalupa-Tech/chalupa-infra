@@ -1,0 +1,66 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.headline_tags
+name: headline_tags
+version: 1.0.0
+status: active
+domain: market-data
+description:
+  purpose: "Whether each Finnhub headline names its tagged company, and a keyword event type, one row per headline and method version."
+  usage: "Written by go-event-feed's headline-tagger beside the events rows; read through headlines_tagged. No reader yet."
+  limitations: "The match is by name or ticker only (chalupa-brain news-signals brief 2026-12-subject-filter-design.md), untested on symbols beyond the S&P 500 and the held ones; the event type is unvalidated. A message go-market-store skipped can have a tag row with no events row."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: headline_tags
+    physicalName: public.headline_tags
+    physicalType: table
+    properties:
+      - { name: source, physicalType: text, required: true, primaryKey: true }
+      - { name: source_event_id, physicalType: text, required: true, primaryKey: true }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true }
+      - { name: received_at, physicalType: timestamptz, required: true, primaryKey: true }
+      - { name: content_hash, physicalType: bytea, required: true, primaryKey: true }
+      - { name: method, physicalType: text, required: true }
+      - { name: method_version, physicalType: text, required: true, primaryKey: true }
+      - { name: subject_class, physicalType: text, required: true }
+      - { name: event_type, physicalType: text, required: true }
+      - { name: event_type_validated, physicalType: bool, required: true }
+      - { name: company_name, physicalType: text }
+      - { name: tagged_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: derived # from the events table's headlines and view headline_tagger_names at tagging time; the name used is kept in company_name
+  - property: producer
+    value: go-event-feed cmd/headline-tagger
+  - property: transport
+    value: NATS stream EVENTS, subject events.finnhub.headline, durable headline-tagger; written by SQL insert as role headline_tagger
+  - property: readers
+    value: "headlines_tagged (migrations/023_headline_tags.sql); no service reads it yet"
+  - property: clock
+    value: { event: "received_at, as in events", receipt: "tagged_at, the database time of the insert" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/023_headline_tags.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "never aged" }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "one row per headline message the tagger read", timeliness: HeadlineTaggerLagging, uniqueness: "primary key (source, source_event_id, symbol, received_at, content_hash, method_version); ON CONFLICT DO NOTHING", validity: "check constraints on subject_class, event_type and method_version" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "headline_tagger_write_errors_total and headline_tagger_skipped_total{reason}", alert: "HeadlineTaggerLagging for a stall; none for a skipped message" }
+  - property: alerts
+    value: "HeadlineTaggerLagging; NatsConsumerNotPulling and NatsConsumerBacklog on durable headline-tagger (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.headline_tags, timeColumn: received_at }

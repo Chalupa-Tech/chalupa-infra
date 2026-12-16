@@ -56,10 +56,11 @@ customProperties:
   - property: producer
     value: go-event-feed, publisher.Dedup.Publish (internal/publisher/publisher.go:73); it also declares the stream with CreateOrUpdateStream (publisher.go:129)
   - property: transport
-    value: stream EVENTS, subjects events.>, durable market-store-events (filter events.>, DeliverAll, MaxAckPending 1; go-market-store internal/consumer/events.go:78); message ID dedup window 2 minutes (go-platform streams/streams.go EventsDuplicates)
+    value: stream EVENTS, subjects events.>, durable market-store-events (filter events.>, DeliverAll, MaxAckPending 1; go-market-store internal/consumer/events.go:78); message ID dedup window 2 minutes (go-platform streams/streams.go EventsDuplicates); durable headline-tagger (filter events.finnhub.headline, DeliverAll, explicit ack, no pending-ack limit; go-event-feed internal/headline/tagger.go)
   - property: readers
     value:
       - go-market-store events consumer, market-store-events (go-market-store internal/consumer/events.go)
+      - go-event-feed headline-tagger, headline-tagger (go-event-feed internal/headline/tagger.go), Finnhub headlines only
       - go-event-feed at start and shutdown, the stream's creation time and last sequence only (internal/publisher/publisher.go EventsTail; market-data phase 22)
   - property: clock
     value: { event: "envelope event_time (when it happens) and published_at (the source's time), both optional", receipt: "received_at, go-event-feed's time when the HTTP response arrived (internal/finnhub/client.go:268), not JetStream's" }
@@ -79,6 +80,7 @@ customProperties:
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing on durable market-store-events (alert-rules.yaml)"
+      - "HeadlineTaggerLagging on durable headline-tagger, and the generic consumer rules (alert-rules.yaml)"
       - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; a first message younger than max_age is a clue that the cap truncates it, to be checked against the stream's history (alert-rules.yaml)"
   - property: sensitivity
     value: public market data

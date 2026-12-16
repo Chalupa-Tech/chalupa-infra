@@ -1,0 +1,129 @@
+# headline-tagger (news-signals phase 1p): a second process from go-event-feed's image. It reads each
+# Finnhub headline from stream EVENTS through its own consumer and writes a row into headline_tags
+# beside the events row (timescaledb migration 023). The feed and the store do not depend on it.
+# Design: chalupa-brain workstreams/news-signals/briefs/2026-12-subject-filter-design.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headline-tagger
+  labels:
+    app: headline-tagger
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: headline-tagger
+  template:
+    metadata:
+      labels:
+        app: headline-tagger
+    spec:
+      # No token: the namespace's default one logs in to OpenBao and reads every secret of the tenant.
+      automountServiceAccountToken: false
+      containers:
+        - name: headline-tagger
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["./headline-tagger"]
+          env:
+            - name: APP_VERSION
+              value: {{ .Values.image.tag | quote }}
+            # The node's OTel collector; HOST_IP must come before its use below.
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://$(HOST_IP):4317"
+            - name: NATS_URL
+              value: {{ .Values.nats.url | quote }}
+            - name: METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
+            - name: GOMEMLIMIT
+              value: {{ .Values.headlineTagger.goMemLimit | quote }}
+            - name: PGHOST
+              value: {{ .Values.headlineTagger.database.host | quote }}
+            - name: PGPORT
+              value: {{ .Values.headlineTagger.database.port | quote }}
+            - name: PGDATABASE
+              value: {{ .Values.headlineTagger.database.name | quote }}
+            - name: PGUSER
+              value: {{ .Values.headlineTagger.database.user | quote }}
+            - name: PGSSLMODE
+              value: {{ .Values.headlineTagger.database.sslMode | quote }}
+            # Not optional: the tagger can do nothing without it, so the pod waits for the Secret.
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: go-event-feed-tagger-db
+                  key: password
+          ports:
+            - containerPort: {{ .Values.metrics.port }}
+              name: metrics
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.headlineTagger.resources | nindent 12 }}
+---
+# The headline_tagger role's password. The timescaledb chart reads the same OpenBao value for
+# CloudNativePG's managed role (timescaledb-headline-tagger-secret).
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: go-event-feed-tagger-db
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: go-event-feed-tagger-db
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef:
+        key: {{ .Values.headlineTagger.database.secretPath | quote }}
+        property: password
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headline-tagger
+  labels:
+    app: headline-tagger
+spec:
+  type: ClusterIP
+  selector:
+    app: headline-tagger
+  ports:
+    - name: metrics
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: headline-tagger
+  labels:
+    app: headline-tagger
+spec:
+  selector:
+    matchLabels:
+      app: headline-tagger
+  endpoints:
+    - port: metrics
+      interval: 30s
+      path: /metrics
