@@ -55,7 +55,9 @@ case "$args" in
   *" create namespace "*) : ;;
   *" create "*)
     if [[ "$args" == *" -f - "* ]]; then { echo "---"; cat; } >> "$FAKE/applied.yaml"
-    else f=$(WANT=-f pod_after "$@"); { echo "---"; cat "$f"; } >> "$FAKE/applied.yaml"; fi ;;
+    else f=$(WANT=-f pod_after "$@"); { echo "---"; cat "$f"; } >> "$FAKE/applied.yaml"; fi
+    [[ -f "$S/seal-on-create" ]] && rm -f "$S/unsealed-$(cat "$S/seal-on-create")" "$S/$(cat "$S/seal-on-create").json"
+    exit 0 ;;
   *" get "*" -l app.kubernetes.io/part-of=openbao-rehearsal "*)
     # Labelled objects by namespace: state/labelled-<namespace>, one per line.
     ns=$(WANT=-n pod_after "$@"); cat "$S/labelled-$ns" 2>/dev/null || true ;;
@@ -75,7 +77,9 @@ case "$args" in
     # Unsealed through the fake curl: initialized and unsealed from then on.
     if [[ -f "$S/unsealed-$p" ]]; then
       sed -e 's/"sealed": true/"sealed": false/' -e 's/"initialized": false/"initialized": true/' "$S/$p.json"
-    else cat "$S/$p.json"; fi ;;
+    else cat "$S/$p.json"; fi
+    [[ -f "$S/status-rc-$p" ]] && exit "$(cat "$S/status-rc-$p")"
+    exit 0 ;;
   *" exec "*" raft join "*) p=$(WANT=exec pod_after "$@"); touch "$S/joined-$p" ;;
   *" port-forward "*)
     # Maps the local port to the pod until killed.
@@ -107,7 +111,9 @@ case "$args" in
     echo "1/" ;;
   *" get secret openbao-rh-check-"*)
     [[ -f "$S/eso-bad" ]] && { printf 'stale' | base64; exit 0; }
-    sed -n 's/^    openbao-rehearsal\/marker: //p' "$FAKE/applied.yaml" | tail -n 1 | tr -d '\n' | base64 ;;
+    sed -n 's/^    openbao-rehearsal\/marker: //p' "$FAKE/applied.yaml" | tail -n 1 | tr -d '\n' | base64
+    [[ -f "$S/secret-read-fails" ]] && exit 1
+    exit 0 ;;
   *) : ;;
 esac
 FAKE
@@ -245,6 +251,13 @@ if "role=offsite-copy-role" not in login or "platform/offsite-copy" not in login
 restore = spec["containers"][0]
 script = restore["args"][0]
 if "token lookup" not in script or '*"Code: 403"*|*"Code: 503"*' not in script: errors.append("restore not verified by the server's answer")
+# A 503 alone is also what a failed restore leaves: the throwaway key must
+# then be refused (HTTP 400), or the restore failed.
+tail = script[script.index('*"Code: 403"*|*"Code: 503"*'):]
+if 'if u=$(bao operator unseal "$key" 2>&1); then' not in tail or '*"Code: 400"*' not in tail:
+    errors.append("a sealed answer is not tested against the throwaway key")
+if "bao status > /tmp/status 2>&1 && grep -q 'HA Mode *active' /tmp/status" not in script:
+    errors.append("active check reads a failed status")
 # The account's token reaches the login container only.
 if spec.get("automountServiceAccountToken") is not False: errors.append("token automounted")
 holders = [c["name"] for c in spec["initContainers"] + spec["containers"]
@@ -279,6 +292,14 @@ run 2 "restore refuses a namespace it did not make" "$SCRIPT" restore
 own_ns
 member openbao-rh-0 2.3.1 true true false
 run 2 "restore refuses an initialized member" "$SCRIPT" restore
+member openbao-rh-0 2.3.1 false true false
+echo 1 > "$WORK/state/status-rc-openbao-rh-0"
+run 2 "restore refuses an uninitialized-looking status from a failed command" "$SCRIPT" restore
+if called " create "; then bad "restore created after a failed status"; else ok "restore created nothing after a failed status"; fi
+rm "$WORK/state/status-rc-openbao-rh-0"
+echo '{"initialized": "false", "sealed": true}' > "$WORK/state/openbao-rh-0.json"
+run 2 "restore refuses a status whose fields are not booleans" "$SCRIPT" restore
+if called " create "; then bad "restore created on a malformed status"; else ok "restore created nothing on a malformed status"; fi
 member openbao-rh-0 2.3.1 false true false
 run 2 "restore refuses a malformed SNAPSHOT" env SNAPSHOT='x; rm -rf /' "$SCRIPT" restore
 run 2 "restore refuses an unknown SOURCE" env SOURCE=elsewhere "$SCRIPT" restore
@@ -335,6 +356,26 @@ rm "$WORK/state/fail-jobs"
 touch "$WORK/state/eso-bad"
 run 1 "checks fails when the synced Secret holds another value" "$SCRIPT" checks service
 run 2 "checks refuses an unknown target" "$SCRIPT" checks openbao-0
+rm "$WORK/state/eso-bad"
+touch "$WORK/state/secret-read-fails"
+run 1 "checks fails when the Secret read fails, whatever it printed" "$SCRIPT" checks service
+rm "$WORK/state/secret-read-fails"
+echo openbao-rh-2 > "$WORK/state/seal-on-create"
+run 1 "checks fails when a member is lost during the run" "$SCRIPT" checks service
+if grep -q "members FAILED: openbao-rh-2 is not read in full" "$WORK/out"; then ok "checks named the lost member"; else bad "checks: lost member not named"; fi
+rm "$WORK/state/seal-on-create"
+: > "$WORK/calls"
+run 2 "checks refuses a copy with a member it cannot read" "$SCRIPT" checks service
+if called " create "; then bad "checks created probes on an incomplete copy"; else ok "checks created nothing on an incomplete copy"; fi
+member openbao-rh-2 2.3.1 true true false
+run 2 "checks refuses a copy with a sealed member" "$SCRIPT" checks service
+member openbao-rh-2 2.3.1 true false true
+run 2 "checks refuses a copy with two active members" "$SCRIPT" checks service
+member openbao-rh-2 2.3.1 true false false
+run 0 "status exits 0 on a whole copy" "$SCRIPT" status
+echo 1 > "$WORK/state/status-rc-openbao-rh-1"
+run 1 "status exits 1 when a member's status read fails" "$SCRIPT" status
+rm "$WORK/state/status-rc-openbao-rh-1"
 if called " apply "; then bad "checks applied"; else ok "checks used create only"; fi
 touch "$WORK/state/forbidden-namespace"
 run 2 "checks stops when it cannot read the namespace" "$SCRIPT" checks service

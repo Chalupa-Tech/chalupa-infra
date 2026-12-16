@@ -111,7 +111,45 @@ wait_job() {
 running_digest() {
   local id
   id=$(kubectl -n "$NS" get pod "$1" -o jsonpath='{.status.containerStatuses[?(@.name=="openbao")].imageID}' 2>/dev/null || true)
-  [[ "$id" == *@sha256:* ]] && echo "${id##*@}" || echo none
+  [[ "$id" =~ @(sha256:[0-9a-f]{64})$ ]] && echo "${BASH_REMATCH[1]}" || echo none
+}
+
+# status_json <member>: bao status as JSON, printed only when the command
+# exited 0 (unsealed) or 2 (sealed) and the JSON holds initialized and sealed
+# as booleans; otherwise nothing is printed and it returns 1. Every member
+# read goes through it, so a failed read is never interpreted.
+status_json() {
+  local st rc=0
+  st=$(kubectl -n "$NS" exec "$1" -c openbao -- bao status -format=json 2>/dev/null) || rc=$?
+  [[ $rc -eq 0 || $rc -eq 2 ]] || return 1
+  python3 -c '
+import json, sys
+try:
+    s = json.loads(sys.argv[1])
+except ValueError:
+    sys.exit(1)
+ok = isinstance(s, dict) and isinstance(s.get("initialized"), bool) and isinstance(s.get("sealed"), bool)
+sys.exit(0 if ok else 1)
+' "$st" || return 1
+  printf '%s\n' "$st"
+}
+
+# One member line read in full: an image, a running digest, a version,
+# initialized and unsealed, active or standby.
+FULL_LINE='^quay\.io/openbao/openbao:[^ ]+ digest=sha256:[0-9a-f]{64} version=[0-9]+\.[0-9]+\.[0-9]+[^ ]* initialized=True sealed=False active=(True|False)$'
+
+# members_healthy <member_states output>: 0 when every member is read in
+# full and exactly one is active; otherwise prints why and returns 1.
+members_healthy() {
+  local states="$1" m line actives n=0
+  while read -r m line; do
+    n=$((n + 1))
+    [[ "$line" =~ $FULL_LINE ]] \
+      || { echo "$m is not read in full as initialized, unsealed, and active or standby"; return 1; }
+  done <<<"$states"
+  [[ $n -eq ${#MEMBERS[@]} ]] || { echo "$n members read, not ${#MEMBERS[@]}"; return 1; }
+  actives=$(grep -c 'active=True$' <<<"$states" || true)
+  [[ $actives -eq 1 ]] || { echo "$actives members are active, not one"; return 1; }
 }
 
 # One line per member: name, the image asked for, the digest running, then
@@ -123,7 +161,7 @@ member_states() {
   for m in "${MEMBERS[@]}"; do
     img=$(kubectl -n "$NS" get pod "$m" -o jsonpath='{.spec.containers[?(@.name=="openbao")].image}' 2>/dev/null || true)
     act=$(kubectl -n "$NS" get pod "$m" -o jsonpath='{.metadata.labels.openbao-active}' 2>/dev/null || true)
-    st=$(kubectl -n "$NS" exec "$m" -c openbao -- bao status -format=json 2>/dev/null || true)
+    st=$(status_json "$m" || true)
     printf '%s %s digest=%s ' "$m" "${img:-none}" "$(running_digest "$m")"
     python3 -c '
 import json, sys
@@ -259,8 +297,8 @@ phase_restore() {
   local job st account=offsite-copy
   [[ "$SOURCE" == live ]] && account=openbao-snapshot
   job="$RELEASE-restore-$(date -u +%Y%m%d%H%M%S)"
-  st=$(kubectl -n "$NS" exec "$RELEASE-0" -c openbao -- bao status -format=json 2>/dev/null || true)
-  [[ "$st" == *'"initialized": false'* ]] || die "$RELEASE-0 is not an uninitialized member: run down, then up"
+  st=$(seal_state "$RELEASE-0")
+  [[ "$st" == "initialized=False sealed=True" ]] || die "$RELEASE-0 is not an uninitialized member ($st): run down, then up"
   kubectl create -f - <<YAML
 apiVersion: batch/v1
 kind: Job
@@ -393,7 +431,7 @@ spec:
               [ -n "\$key" ] && [ -n "\$root" ] || { echo "restore: could not read the init output" >&2; exit 1; }
               bao operator unseal "\$key" > /dev/null
               i=0
-              until bao status 2>/dev/null | grep -q 'HA Mode *active'; do
+              until bao status > /tmp/status 2>&1 && grep -q 'HA Mode *active' /tmp/status; do
                 i=\$((i + 1)); [ "\$i" -le 60 ] || { echo "restore: $RELEASE-0 never became active" >&2; exit 1; }
                 sleep 2
               done
@@ -410,6 +448,15 @@ spec:
                 i=\$((i + 1)); [ "\$i" -le 60 ] || { echo "restore: no sign the snapshot replaced the store" >&2; exit 1; }
                 sleep 2
               done
+              # Sealed (503): by the snapshot's keyring, or by a restore that
+              # failed, which seals the node on its own keyring. Only the
+              # first refuses the throwaway key, with HTTP 400.
+              case "\$out" in *"Code: 503"*)
+                if u=\$(bao operator unseal "\$key" 2>&1); then
+                  echo "restore: the throwaway key still unseals $RELEASE-0: the restore failed" >&2; exit 1
+                fi
+                case "\$u" in *"Code: 400"*) ;; *) echo "restore: could not test the keyring: \$u" >&2; exit 1 ;; esac ;;
+              esac
               echo "restored into $RELEASE-0: the throwaway root token is gone"
               bao status || true
           env:
@@ -460,6 +507,11 @@ phase_checks() {
   local target="${1:-service}" addr run marker rc=0
   addr=$(addr_for "$target")
   require_own_ns
+  # The probes say nothing about a member they do not reach, so the copy must
+  # be whole before any object is made, and still whole before PASS.
+  local states why
+  states=$(member_states)
+  why=$(members_healthy "$states") || { echo "$states"; die "checks: $why: run unseal, or wait for the election, first"; }
   # Every object this run makes has a name of its own and is created, never
   # applied: a name already taken fails the run instead of being reused, and
   # an earlier run's SecretStore cannot deliver this run's marker.
@@ -699,9 +751,14 @@ YAML
   kubectl -n "$NS" logs "job/openbao-rh-oidc-$run" 2>&1 || true
 
   # The ExternalSecret: the synced Secret holds this run's marker.
-  local got="" i
+  local got="" i enc dec
   for i in $(seq 1 30); do
-    got=$(kubectl -n "$CHECK_NS" get secret "openbao-rh-check-$run" -o jsonpath='{.data.marker}' 2>/dev/null | base64 -d 2>/dev/null || true)
+    # Only a read and a decode that both succeed count.
+    got=""
+    if enc=$(kubectl -n "$CHECK_NS" get secret "openbao-rh-check-$run" -o jsonpath='{.data.marker}' 2>/dev/null) \
+      && [[ -n "$enc" ]] && dec=$(printf '%s' "$enc" | base64 -d 2>/dev/null); then
+      got="$dec"
+    fi
     [[ "$got" == "$marker" ]] && break
     sleep 4
   done
@@ -714,7 +771,9 @@ YAML
     rc=1
   fi
   echo "--- members"
-  member_states
+  states=$(member_states)
+  echo "$states"
+  why=$(members_healthy "$states") || { echo "members FAILED: $why"; rc=1; }
   if [[ $rc -eq 0 ]]; then echo "checks ($target): PASS"; else echo "checks ($target): FAIL"; exit 1; fi
 }
 
@@ -727,16 +786,10 @@ phase_roll() {
   local want="$IMAGE_REPO:$tag" version="${tag%%@*}" digest="${tag#*@}" states actives
   states=$(member_states)
   echo "$states"
-  # Every member must be read in full: an image, a running digest, a version,
-  # initialized and unsealed, active or standby. Anything unread is a reason
-  # to stop, never a standby.
-  local full='^quay\.io/openbao/openbao:[^ ]+ digest=sha256:[0-9a-f]{64} version=[0-9]+\.[0-9]+\.[0-9]+[^ ]* initialized=True sealed=False active=(True|False)$'
-  while read -r m line; do
-    [[ "$line" =~ $full ]] \
-      || die "$m is not read in full as initialized, unsealed, and active or standby: fix it before rolling"
-  done <<<"$states"
-  actives=$(grep -c 'active=True$' <<<"$states" || true)
-  [[ $actives -eq 1 ]] || die "$actives members are active, not one: wait for the election"
+  # Every member must be read in full, with one active. Anything unread is a
+  # reason to stop, never a standby.
+  local why
+  why=$(members_healthy "$states") || die "$why: fix it, or wait for the election, before rolling"
   if grep -q "^$member .*active=True$" <<<"$states"; then
     # Each standby must run the digest and report the version, not merely
     # have been asked for the image.
@@ -781,17 +834,12 @@ phase_roll() {
 # bao status, whose exit is 0 unsealed or 2 sealed; anything else, or a
 # status without both fields, prints "unread".
 seal_state() {
-  local st rc=0
-  st=$(kubectl -n "$NS" exec "$1" -c openbao -- bao status -format=json 2>/dev/null) || rc=$?
-  [[ $rc -eq 0 || $rc -eq 2 ]] || { echo unread; return; }
+  local st
+  st=$(status_json "$1") || { echo unread; return; }
   python3 -c '
 import json, sys
-try:
-    s = json.loads(sys.argv[1])
-except ValueError:
-    print("unread"); sys.exit()
-i, k = s.get("initialized"), s.get("sealed")
-print("initialized=%s sealed=%s" % (i, k) if isinstance(i, bool) and isinstance(k, bool) else "unread")
+s = json.loads(sys.argv[1])
+print("initialized=%s sealed=%s" % (s["initialized"], s["sealed"]))
 ' "$st"
 }
 
@@ -927,7 +975,10 @@ case "${1:-}" in
   checks) phase_checks "${2:-service}" ;;
   roll) phase_roll "${2:-}" "${3:-}" ;;
   unseal) phase_unseal ;;
-  status) require_own_ns; member_states ;;
+  status)
+    # Exits 0 only when every member is read in full and one is active.
+    require_own_ns; s=$(member_states); echo "$s"
+    members_healthy "$s" || exit 1 ;;
   down) phase_down ;;
   *) die "usage: rehearse.sh up|restore|unseal|checks [service|member]|roll <member> <tag>|status|down" ;;
 esac
