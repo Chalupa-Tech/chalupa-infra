@@ -59,7 +59,10 @@ openbao:
     ui:
       enabled: true
     image:
-      tag: "2.3.1"
+      # Pinned by digest (platform phase-135). The StatefulSet is OnDelete: a
+      # member takes a new tag only when its pod is deleted, standbys first
+      # and the active member last, each unsealed before the next.
+      tag: "2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
 
 # Daily Raft snapshot to MinIO on fw1 (platform phase-94). The policy,
 # Kubernetes auth role and MinIO key are set by the openbao_setup Ansible
