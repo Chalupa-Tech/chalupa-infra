@@ -57,6 +57,9 @@ case "$args" in
   *" create "*)
     if [[ "$args" == *" -f - "* ]]; then { echo "---"; cat; } >> "$FAKE/applied.yaml"
     else f=$(WANT=-f pod_after "$@"); { echo "---"; cat "$f"; } >> "$FAKE/applied.yaml"; fi ;;
+  *" get "*" -l app.kubernetes.io/part-of=openbao-rehearsal "*)
+    # Labelled objects by namespace: state/labelled-<namespace>, one per line.
+    ns=$(WANT=-n pod_after "$@"); cat "$S/labelled-$ns" 2>/dev/null || true ;;
   *" get statefulset/"*) cat "$S/sts-image" 2>/dev/null || echo quay.io/openbao/openbao:2.3.1 ;;
   *" delete pod "*)
     p=$(WANT=pod pod_after "$@")
@@ -210,7 +213,7 @@ login = spec["initContainers"][0]["args"][0]
 if "role=offsite-copy-role" not in login or "platform/offsite-copy" not in login: errors.append("minio login")
 restore = spec["containers"][0]
 script = restore["args"][0]
-if "token lookup" not in script: errors.append("restore not verified")
+if "token lookup" not in script or '*"Code: 403"*|*"Code: 503"*' not in script: errors.append("restore not verified by the server's answer")
 # The account's token reaches the login container only.
 if spec.get("automountServiceAccountToken") is not False: errors.append("token automounted")
 holders = [c["name"] for c in spec["initContainers"] + spec["containers"]
@@ -274,8 +277,9 @@ run = es["metadata"]["name"].rsplit("-", 1)[1]
 if not (store["metadata"]["name"].endswith("-" + run) and es["spec"]["secretStoreRef"]["name"] == store["metadata"]["name"]
         and es["spec"]["target"]["name"] == es["metadata"]["name"]):
     errors.append("check objects not this run's own")
-if "jwks_uri" not in by[("Job", "openbao-rh-oidc")]["spec"]["template"]["spec"]["containers"][0]["args"][0]:
-    errors.append("oidc discovery not checked whole")
+oidc = by[("Job", "openbao-rh-oidc")]["spec"]["template"]["spec"]
+if "jwks_uri" not in oidc["containers"][0]["args"][0]: errors.append("oidc discovery not checked whole")
+if oidc.get("automountServiceAccountToken") is not False: errors.append("oidc probe holds a token")
 # The synced Secret carries the label, so the next run and down know it.
 if es["spec"]["target"]["template"]["metadata"]["labels"].get("app.kubernetes.io/part-of") != "openbao-rehearsal":
     errors.append("synced Secret unlabelled")
@@ -379,14 +383,19 @@ if called "delete"; then bad "down deleted something before refusing"; else ok "
 reset
 own_ns
 echo "ServiceAccount/openbao-rehearsal/openbao-rh;" > "$WORK/state/crb-subjects"
+printf '%s\n' externalsecret.external-secrets.io/openbao-rh-check-1216073000 job.batch/openbao-rh-write-1216073000 \
+  secretstore.external-secrets.io/someone-elses > "$WORK/state/labelled-schwab-ddowell"
+echo job.batch/openbao-rh-restore-20261216073000 > "$WORK/state/labelled-openbao"
 run 0 "down deletes its own namespace" "$SCRIPT" down
-for want in "-n schwab-ddowell delete externalsecret,secretstore,job -l app.kubernetes.io/part-of=openbao-rehearsal" \
-            "-n openbao delete job -l app.kubernetes.io/part-of=openbao-rehearsal" \
+for want in "-n schwab-ddowell delete externalsecret.external-secrets.io/openbao-rh-check-1216073000" \
+            "-n schwab-ddowell delete job.batch/openbao-rh-write-1216073000" \
+            "-n openbao delete job.batch/openbao-rh-restore-20261216073000" \
             "delete clusterrolebinding openbao-rh-server-binding" \
             "delete namespace openbao-rehearsal"; do
   if grep -q -x -F -e "$want --ignore-not-found" -e "$want" -e "$want --wait=true" "$WORK/calls"; then ok "down: $want"; else bad "down: missing $want"; fi
 done
-if [[ $(grep -c delete "$WORK/calls") -eq 4 ]]; then ok "down: those four deletions and no other"; else bad "down: deletions"; grep delete "$WORK/calls" | sed 's/^/     /'; fi
+if [[ $(grep -c -E "(^| )delete " "$WORK/calls") -eq 5 ]]; then ok "down: those five deletions and no other"; else bad "down: deletions"; grep delete "$WORK/calls" | sed 's/^/     /'; fi
+if grep -q "left schwab-ddowell/secretstore.external-secrets.io/someone-elses alone" "$WORK/out"; then ok "down named the labelled object it left"; else bad "down: no word on the foreign object"; fi
 reset
 own_ns
 echo "ServiceAccount/kube-system/someone;" > "$WORK/state/crb-subjects"

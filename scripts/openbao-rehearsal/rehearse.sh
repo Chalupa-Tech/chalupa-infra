@@ -136,6 +136,9 @@ phase_up() {
   [[ -z "$found" ]] || die "clusterrolebinding $RELEASE-server-binding exists: run down first, or remove it by hand"
   local out
   out=$(mktemp "${TMPDIR:-/tmp}/openbao-rh.XXXXXX")
+  # The path is fixed now: the trap runs after this function's locals are gone.
+  # shellcheck disable=SC2064
+  trap "rm -f '$out'" EXIT
   helm template "$RELEASE" openbao --repo "$CHART_REPO" --version "$CHART_VERSION" \
     -n "$NS" --skip-tests -f "$HERE/values.yaml" \
     --set-string "server.image.tag=$FROM_TAG" > "$out"
@@ -302,12 +305,14 @@ spec:
               done
               BAO_TOKEN="\$root" bao operator raft snapshot restore -force /work/openbao.snap
               # The restore is applied after the request returns. It has
-              # happened when $RELEASE-0 answers and the throwaway root token
-              # is gone with the store it lived in.
+              # happened when $RELEASE-0 itself refuses the throwaway root
+              # token, gone with the store it lived in: an answer from the
+              # server (403, or 503 once sealed with the snapshot's keys),
+              # never a failure to reach it.
               i=0
               while :; do
-                rc=0; bao status > /dev/null 2>&1 || rc=\$?
-                if [ "\$rc" -ne 1 ] && ! BAO_TOKEN="\$root" bao token lookup > /dev/null 2>&1; then break; fi
+                out=\$(BAO_TOKEN="\$root" bao token lookup 2>&1) && out=valid || true
+                case "\$out" in *"Code: 403"*|*"Code: 503"*) break ;; esac
                 i=\$((i + 1)); [ "\$i" -le 60 ] || { echo "restore: no sign the snapshot replaced the store" >&2; exit 1; }
                 sleep 2
               done
@@ -556,6 +561,8 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      # The probe reads public documents and needs no token.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534
@@ -687,10 +694,22 @@ phase_down() {
   fi
   subjects=$(kget clusterrolebinding "$RELEASE-server-binding" \
     -o jsonpath='{range .subjects[*]}{.kind}/{.namespace}/{.name};{end}')
-  # Only objects carrying this script's label; each synced Secret goes with
-  # the ExternalSecret that owns it.
-  kubectl -n "$CHECK_NS" delete externalsecret,secretstore,job -l "$LABEL" --ignore-not-found
-  kubectl -n "$LIVE_NS" delete job -l "$LABEL" --ignore-not-found
+  # Only objects carrying this script's label and named as it names them
+  # (openbao-rh-...); each synced Secret goes with the ExternalSecret that
+  # owns it. A labelled object of another name is reported, not deleted.
+  local in_check in_live obj ns
+  in_check=$(kget -n "$CHECK_NS" externalsecret,secretstore,job -l "$LABEL" -o name)
+  in_live=$(kget -n "$LIVE_NS" job -l "$LABEL" -o name)
+  for ns in "$CHECK_NS" "$LIVE_NS"; do
+    while read -r obj; do
+      [[ -n "$obj" ]] || continue
+      if [[ "${obj#*/}" == "$RELEASE"-* ]]; then
+        kubectl -n "$ns" delete "$obj" --ignore-not-found
+      else
+        echo "down: left $ns/$obj alone: it carries the label but not a name this script gives"
+      fi
+    done <<<"$([[ "$ns" == "$CHECK_NS" ]] && echo "$in_check" || echo "$in_live")"
+  done
   # The chart's one cluster-scoped object, deleted only if its one subject is
   # this release's account in this namespace.
   if [[ "$subjects" == "ServiceAccount/$NS/$RELEASE;" ]]; then
