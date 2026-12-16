@@ -857,7 +857,9 @@ unseal_member() {
   # loopback whatever proxy the shell sets.
   curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" \
     && die "local port $port already answers: stop whatever holds it"
-  kubectl -n "$NS" port-forward "pod/$m" "$port:8200" > /dev/null 2>&1 &
+  # IPv4 only: a forward that cannot bind 127.0.0.1 exits, instead of living
+  # on ::1 while another process answers on the IPv4 port.
+  kubectl -n "$NS" port-forward --address 127.0.0.1 "pod/$m" "$port:8200" > /dev/null 2>&1 &
   pf=$!
   for i in $(seq 1 40); do
     kill -0 "$pf" 2> /dev/null || break
@@ -885,6 +887,8 @@ phase_unseal() {
   require_own_ns
   local m st port=18210 leader="" i all
   [[ -t 0 ]] && printf 'OpenBao unseal key (hidden): ' >&2
+  # Tracing would print the key: it stays off from here to the end.
+  { set +x; } 2> /dev/null
   IFS= read -r -s UNSEAL_KEY || true
   [[ -t 0 ]] && echo >&2
   [[ "$UNSEAL_KEY" =~ ^[A-Za-z0-9+/]+=*$ ]] || die "that is not an unseal key (base64)"

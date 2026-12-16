@@ -521,6 +521,11 @@ if called "raft join http://openbao-rh-0.openbao-rh-internal:8200" && [[ $(grep 
   ok "unseal joined the two others to openbao-rh-0"; else bad "unseal: joins"; fi
 n=0; for m in 0 1 2; do grep -q -x -F "{\"key\":\"$KEY\"}" "$WORK/state/body-openbao-rh-$m" 2>/dev/null && n=$((n + 1)); done
 if [[ $n -eq 3 ]]; then ok "unseal sent the key to each member on stdin"; else bad "unseal: bodies ($n of 3)"; fi
+if [[ $(grep -c "port-forward" "$WORK/calls") -gt 0 && $(grep "port-forward" "$WORK/calls" | grep -v -c -- "--address 127.0.0.1 ") -eq 0 ]]; then
+  ok "every port-forward binds 127.0.0.1 only"; else bad "a port-forward may bind elsewhere"; fi
+restored
+printf '%s\n' "$KEY" | bash -x "$SCRIPT" unseal > "$WORK/out" 2>&1 || true
+if grep -q -F "$KEY" "$WORK/out"; then bad "unseal printed the key under bash -x"; else ok "unseal kept the key out of a trace"; fi
 if [[ $(grep -c . "$WORK/curl-calls") -gt 0 && $(grep -v -c -- "^-q -s.* --noproxy \* " "$WORK/curl-calls") -eq 0 ]]; then
   ok "every curl reads no curlrc and uses no proxy"; else bad "a curl may read a curlrc or use a proxy"; fi
 if grep -q -F "$KEY" "$WORK/calls" "$WORK/curl-calls" "$WORK/out"; then bad "unseal put the key on a command line or in its output"
