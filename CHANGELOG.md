@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (platform phase-133, ArgoCD never updated CloudNativePG's CRD schemas)
+
+- The core-apps ApplicationSet ignored `.spec.versions` on every CRD while `RespectIgnoreDifferences` was on, so a sync kept the live schema and still reported the app Synced.
+  The rule now excludes CRDs of group `postgresql.cnpg.io`; other operators' CRDs are unchanged.
+
 ### Changed (platform phase-131, Grafana's database password out of git)
 
 - The TimescaleDB datasource no longer holds the `grafana` role's password: `secureJsonData.password` is `${GRAFANA_TIMESCALEDB_PASSWORD}`, an environment variable of the Grafana pod (`grafana.envValueFrom`) from the Secret `grafana-timescaledb-secret`, which the ExternalSecret of that name fills from OpenBao.

@@ -142,11 +142,15 @@ spec:
         # Longhorn (and other operators) inject runtime fields into CRDs:
         # caBundle, conversion webhook namespace, version schemas.
         # Use jqPathExpressions for flexible matching across nested fields.
+        # With RespectIgnoreDifferences (below) an ignored field is also never
+        # written on sync, so ignoring .spec.versions freezes a CRD's schema at
+        # its first install: an operator upgrade then runs against the old one.
+        # CloudNativePG's CRDs are excluded; the other groups are still frozen.
         - group: apiextensions.k8s.io
           kind: CustomResourceDefinition
           jqPathExpressions:
             - .spec.conversion
-            - .spec.versions
+            - 'select(.spec.group != "postgresql.cnpg.io") | .spec.versions'
             - .spec.preserveUnknownFields
         # PVC specs are immutable after creation. ArgoCD cannot reconcile
         # changes to storageClassName, accessModes, or volumeName.
