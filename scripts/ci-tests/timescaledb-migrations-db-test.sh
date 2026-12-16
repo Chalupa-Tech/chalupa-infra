@@ -1204,6 +1204,8 @@ g_before="$(privs020 rt_ref_ra)" m_before="$(privs020 rt_ref_rw)" gs_before="$(s
 sql "DROP ROLE rt_ref_ra; DROP ROLE rt_ref_rw"
 # 023 takes the store's writes on the headline tag objects away (checked in its own section).
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(headline_tags|headlines_tagged|headline_tagger_names):(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 024 takes UPDATE and DELETE on finra_short_volume and every write on its view away from the store.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(finra_short_volume:(UPDATE|DELETE)|finra_short_volume_latest:(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)"; }
 c_before="$(counts020)"
 # 022 takes read-all away. Given back as the bootstrap gave it before 022, the check names both logins,

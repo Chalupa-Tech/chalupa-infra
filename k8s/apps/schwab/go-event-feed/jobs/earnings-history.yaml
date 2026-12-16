@@ -32,7 +32,9 @@
 # A retry is this Job with args adding "-symbols" and a list: the one from "symbols not loaded" or
 # "earnings load stopped" for what the load did not publish; for rows the store refused, the
 # affected symbols, or the "list" of "earnings load starting" when they cannot be told apart (the
-# store drops rows it already holds unchanged). Delete the finished Job first (its name is reused).
+# store drops rows it already holds unchanged, but only within its EVENTS_LOOKBACK of 180 days: a
+# retry later than that stores every row again as a new chain, so run retries within the lookback).
+# Delete the finished Job first (its name is reused).
 apiVersion: batch/v1
 kind: Job
 metadata:

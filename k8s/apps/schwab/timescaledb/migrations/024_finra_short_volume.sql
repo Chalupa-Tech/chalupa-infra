@@ -22,9 +22,11 @@
 -- stamps a year of history with one run's times. A backtest asks for rows with received_at <= t.
 -- A version is its content: a row that returns to values it held before is the earlier version again,
 -- so it inserts nothing and keeps its first received_at; the view then still shows the newer values.
--- Plain CREATE, not IF NOT EXISTS or OR REPLACE: the file runs once, in one transaction, so a relation
--- of either name made by anyone else aborts it and records nothing, rather than being adopted.
-CREATE TABLE public.finra_short_volume (
+-- IF NOT EXISTS and OR REPLACE, so the file can run again on a database that has its relations (the
+-- migration suite replays migrations after clearing the ledger). Ownership is checked after the DDL, in
+-- the same transaction, so a relation of either name that another role made, before or while this runs,
+-- aborts the file and records nothing rather than being adopted.
+CREATE TABLE IF NOT EXISTS public.finra_short_volume (
   trade_report_date   date        NOT NULL,
   symbol              text        NOT NULL,
   short_volume        numeric,
@@ -53,13 +55,27 @@ COMMENT ON COLUMN public.finra_short_volume.source IS 'finra.otcMarket.regShoDai
 
 -- The newest version first seen of each symbol, facility and market code of a trade date. Two
 -- rows of one key in one pull share received_at; the view then takes the smaller hash (stable, arbitrary).
-CREATE VIEW public.finra_short_volume_latest AS
+CREATE OR REPLACE VIEW public.finra_short_volume_latest AS
   SELECT DISTINCT ON (trade_report_date, symbol, reporting_facility, market_code) *
   FROM public.finra_short_volume
   ORDER BY trade_report_date, symbol, reporting_facility, market_code, received_at DESC, row_hash;
 
 COMMENT ON VIEW public.finra_short_volume_latest IS
   'Newest version, by when it was first received, of each (trade_report_date, symbol, reporting_facility, market_code) in finra_short_volume; a return to earlier values is not seen';
+
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(c.relname || ' owned by ' || r.rolname, ', ') INTO bad
+    FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+   WHERE c.relnamespace = 'public'::regnamespace
+     AND r.rolname <> current_user
+     AND c.relname IN ('finra_short_volume', 'finra_short_volume_latest');
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
+  END IF;
+END $$;
 
 -- 020's default privileges give the store every write and grafana SELECT; the store only appends.
 REVOKE UPDATE, DELETE ON public.finra_short_volume FROM marketstore;
