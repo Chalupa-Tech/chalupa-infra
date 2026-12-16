@@ -8,11 +8,12 @@
 #   up                  namespace openbao-rehearsal and a three-member
 #                       OpenBao on FROM_TAG (default 2.3.1), uninitialized,
 #                       from the same chart and version as production.
-#   restore             a Job in namespace openbao, as the snapshot
-#                       CronJob's service account, fetches the newest
-#                       snapshot from MinIO (SOURCE=minio, the default; or
+#   restore             a Job in namespace openbao fetches the newest
+#                       snapshot from MinIO as the off-site copy's read-only
+#                       account (SOURCE=minio, the default; or
 #                       SNAPSHOT=<object name>), or takes a fresh one from the
-#                       live cluster (SOURCE=live); initialises openbao-rh-0
+#                       live cluster as the snapshot CronJob's account
+#                       (SOURCE=live); initialises openbao-rh-0
 #                       with throwaway keys that never leave the Job's pod,
 #                       and force-restores the snapshot into it. The copy is
 #                       then sealed with production's keys: the operator
@@ -23,11 +24,13 @@
 #                       a login and read as the namespace's default account,
 #                       an ExternalSecret synced through a SecretStore, and
 #                       the OIDC provider's discovery and keys.
-#   roll MEMBER TAG     sets the StatefulSet's image to TAG and deletes
-#                       MEMBER (OnDelete), standbys first: it refuses the
-#                       active member while a standby is on another image,
-#                       and any member while one is sealed. The operator
-#                       unseals the new pod.
+#   roll MEMBER TAG     sets the StatefulSet's image to TAG (a version pinned
+#                       by digest) and deletes MEMBER (OnDelete), standbys
+#                       first: it refuses unless every member is read as
+#                       initialized and unsealed with exactly one active, and
+#                       refuses the active member until every standby reports
+#                       TAG's version on TAG's image. The operator unseals
+#                       the new pod.
 #   status              image, version, sealed and active for each member.
 #   down                deletes everything the other phases made.
 #
@@ -86,18 +89,25 @@ member_states() {
     printf '%s %s ' "$m" "$img"
     python3 -c '
 import json, sys
+active = {"true": "True", "false": "False"}.get(sys.argv[2], "unknown")
 try:
     s = json.loads(sys.argv[1])
 except ValueError:
-    print("unreachable active=%s" % (sys.argv[2] == "true")); sys.exit()
+    print("unreachable active=%s" % active); sys.exit()
 print("version=%s initialized=%s sealed=%s active=%s" % (
-    s.get("version"), s.get("initialized"), s.get("sealed"), sys.argv[2] == "true"))
+    s.get("version"), s.get("initialized"), s.get("sealed"), active))
 ' "$st" "$act"
   done
 }
 
+# Every address the phases use is a name inside $NS, so the namespace must be
+# the one up made: it carries this script's label.
+require_own_ns() {
+  [[ "$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null)" == openbao-rehearsal ]] \
+    || die "namespace $NS is missing or was not made by this script"
+}
+
 phase_up() {
-  tag_ok "$FROM_TAG" || die "FROM_TAG must look like 2.3.1 or 2.3.1@sha256:<digest>"
   kubectl get namespace "$NS" >/dev/null 2>&1 && die "namespace $NS exists: run down first"
   local out
   out=$(mktemp "${TMPDIR:-/tmp}/openbao-rh.XXXXXX")
@@ -109,22 +119,23 @@ phase_up() {
   kubectl apply -n "$NS" -f "$out"
   rm -f "$out"
   # Sealed members are never Ready, so wait for Running, not for the rollout.
-  local i
+  local i running=0
   for i in $(seq 1 60); do
-    [[ $(kubectl -n "$NS" get pods -l "app.kubernetes.io/instance=$RELEASE,component=server" \
-          --field-selector=status.phase=Running -o name | wc -l) -eq 3 ]] && break
+    running=$(kubectl -n "$NS" get pods -l "app.kubernetes.io/instance=$RELEASE,component=server" \
+          --field-selector=status.phase=Running -o name | wc -l)
+    [[ $running -eq 3 ]] && break
     sleep 5
   done
   member_states
+  [[ $running -eq 3 ]] || { echo "up: FAILED: $running of 3 members Running after 5 minutes"; exit 1; }
   echo "up: three members on $FROM_TAG, uninitialized and sealed (not Ready, by design)."
   echo "Next: restore."
 }
 
 phase_restore() {
-  [[ "$SOURCE" == minio || "$SOURCE" == live ]] || die "SOURCE must be minio or live"
-  [[ -z "$SNAPSHOT" || "$SNAPSHOT" =~ ^openbao-[0-9]{8}T[0-9]{6}Z\.snap$ ]] \
-    || die "SNAPSHOT must be an object name like openbao-20261216T033000Z.snap"
-  local job st
+  require_own_ns
+  local job st account=offsite-copy
+  [[ "$SOURCE" == live ]] && account=openbao-snapshot
   job="$RELEASE-restore-$(date -u +%Y%m%d%H%M%S)"
   st=$(kubectl -n "$NS" exec "$RELEASE-0" -c openbao -- bao status -format=json 2>/dev/null || true)
   [[ "$st" == *'"initialized": false'* ]] || die "$RELEASE-0 is not an uninitialized member: run down, then up"
@@ -145,7 +156,7 @@ spec:
       labels:
         app.kubernetes.io/part-of: openbao-rehearsal
     spec:
-      serviceAccountName: openbao-snapshot
+      serviceAccountName: $account
       restartPolicy: Never
       securityContext:
         runAsNonRoot: true
@@ -162,17 +173,24 @@ spec:
             - |
               set -eu
               export BAO_ADDR=http://openbao-active.$LIVE_NS.svc:8200
-              BAO_TOKEN=\$(bao write -field=token auth/kubernetes/login \
-                role=openbao-snapshot-role \
-                jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)
-              export BAO_TOKEN
               umask 077
               if [ "$SOURCE" = live ]; then
+                BAO_TOKEN=\$(bao write -field=token auth/kubernetes/login \
+                  role=openbao-snapshot-role \
+                  jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)
+                export BAO_TOKEN
                 bao operator raft snapshot save /work/openbao.snap
                 echo "fresh snapshot from the live cluster"
               else
-                ak=\$(bao kv get -mount=secret -field=access_key platform/openbao-snapshot/minio)
-                sk=\$(bao kv get -mount=secret -field=secret_key platform/openbao-snapshot/minio)
+                # The off-site copy's MinIO key lists and reads the backup
+                # buckets and writes nothing; the snapshot CronJob's key can
+                # only upload. Only its two MinIO fields are read.
+                BAO_TOKEN=\$(bao write -field=token auth/kubernetes/login \
+                  role=offsite-copy-role \
+                  jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)
+                export BAO_TOKEN
+                ak=\$(bao kv get -mount=secret -field=minio_access_key platform/offsite-copy)
+                sk=\$(bao kv get -mount=secret -field=minio_secret_key platform/offsite-copy)
                 printf 'user = "%s:%s"\n' "\$ak" "\$sk" > /creds/curlrc
               fi
           env:
@@ -243,7 +261,17 @@ spec:
                 sleep 2
               done
               BAO_TOKEN="\$root" bao operator raft snapshot restore -force /work/openbao.snap
-              echo "restored into $RELEASE-0"
+              # The restore is applied after the request returns. It has
+              # happened when $RELEASE-0 answers and the throwaway root token
+              # is gone with the store it lived in.
+              i=0
+              while :; do
+                rc=0; bao status > /dev/null 2>&1 || rc=\$?
+                if [ "\$rc" -ne 1 ] && ! BAO_TOKEN="\$root" bao token lookup > /dev/null 2>&1; then break; fi
+                i=\$((i + 1)); [ "\$i" -le 60 ] || { echo "restore: no sign the snapshot replaced the store" >&2; exit 1; }
+                sleep 2
+              done
+              echo "restored into $RELEASE-0: the throwaway root token is gone"
               bao status || true
           env:
             - name: HOME
@@ -277,7 +305,8 @@ YAML
     kubectl -n "$LIVE_NS" logs "job/$job" -c "$c" 2>&1 || true
   done
   [[ $rc -eq 0 ]] || { echo "restore: FAILED (job $LIVE_NS/$job)"; exit 1; }
-  echo "restore: done. Next: the operator unseals the copy with production's key (README.md, step 3)."
+  echo "restore: done. Next: the operator unseals the copy with production's key (README.md, step 3);"
+  echo "that the production key unseals it, and checks pass, confirms the snapshot is production's."
 }
 
 # checks: the client paths against one address. Job names carry a run id so
@@ -285,6 +314,7 @@ YAML
 phase_checks() {
   local target="${1:-service}" addr run marker rc=0
   addr=$(addr_for "$target")
+  require_own_ns
   run=$(date -u +%H%M%S)
   marker="rehearsal-$target-$(date -u +%Y%m%dT%H%M%SZ)"
   kubectl apply -f - <<YAML
@@ -532,38 +562,67 @@ YAML
 
 phase_roll() {
   local member="${1:-}" tag="${2:-}" m line
-  member_ok "$member" || die "usage: roll <${MEMBERS[*]// /|}> <tag>"
-  tag_ok "$tag" || die "the tag must look like 2.7.3 or 2.7.3@sha256:<digest>"
-  local want="$IMAGE_REPO:$tag" states
+  member_ok "$member" || die "usage: roll <${MEMBERS[*]// /|}> <version@sha256:digest>"
+  [[ "$tag" == *@sha256:* ]] && tag_ok "$tag" \
+    || die "the tag must be a version pinned by digest, like 2.7.3@sha256:<64 hex>"
+  require_own_ns
+  local want="$IMAGE_REPO:$tag" version="${tag%%@*}" digest="${tag#*@}" states actives running
   states=$(member_states)
   echo "$states"
-  if grep -q -E 'sealed=True|unreachable' <<<"$states"; then
-    die "a member is sealed or unreachable: unseal it before rolling another"
-  fi
-  if grep -q "^$member .*active=True" <<<"$states"; then
+  # Every member must be read in full, initialized and unsealed, with exactly
+  # one active: a member that cannot be read is a reason to stop, never a
+  # standby.
+  while read -r m line; do
+    [[ "$line" =~ \ version=[^\ ]+\ initialized=True\ sealed=False\ active=(True|False)$ ]] \
+      || die "$m is not read as initialized, unsealed, and active or standby: fix it before rolling"
+  done <<<"$states"
+  actives=$(grep -c 'active=True$' <<<"$states" || true)
+  [[ $actives -eq 1 ]] || die "$actives members are active, not one: wait for the election"
+  if grep -q "^$member .*active=True$" <<<"$states"; then
     while read -r m line; do
       [[ "$m" == "$member" ]] && continue
-      [[ "$line" == "$want "* ]] || die "$member is active and $m is not on $want yet: roll the standbys first"
+      [[ "$line" == "$want version=$version "* ]] \
+        || die "$member is active and $m does not report $version on $want yet: roll the standbys first"
     done <<<"$states"
   fi
   kubectl -n "$NS" set image "statefulset/$RELEASE" "openbao=$want"
   kubectl -n "$NS" delete pod "$member" --wait=true
   kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running "pod/$member" --timeout=300s
+  running=$(kubectl -n "$NS" get pod "$member" -o jsonpath='{.status.containerStatuses[0].imageID}')
+  [[ "$running" == *"$digest" ]] || { echo "roll: FAILED: $member runs '$running', not $digest"; exit 1; }
   echo "roll: $member restarted on $want and is sealed. Next: the operator unseals it (README.md)."
 }
 
 phase_down() {
-  kubectl -n "$CHECK_NS" delete externalsecret,secretstore,job -l "$LABEL" --ignore-not-found
-  kubectl -n "$CHECK_NS" delete secret openbao-rehearsal-check --ignore-not-found
-  kubectl -n "$LIVE_NS" delete job -l "$LABEL" --ignore-not-found
-  kubectl delete clusterrolebinding "$RELEASE-server-binding" --ignore-not-found
+  # Ownership first: nothing is deleted if the namespace is someone else's.
+  local owned=0 subject
   if kubectl get namespace "$NS" >/dev/null 2>&1; then
-    [[ "$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}')" == openbao-rehearsal ]] \
-      || die "namespace $NS was not made by this script: not deleting it"
-    kubectl delete namespace "$NS" --wait=true
+    require_own_ns
+    owned=1
   fi
+  # Only objects carrying this script's label; the synced Secret goes with
+  # the ExternalSecret that owns it.
+  kubectl -n "$CHECK_NS" delete externalsecret,secretstore,job -l "$LABEL" --ignore-not-found
+  kubectl -n "$LIVE_NS" delete job -l "$LABEL" --ignore-not-found
+  # The chart's one cluster-scoped object, deleted only if it binds this
+  # release's account in this namespace.
+  subject=$(kubectl get clusterrolebinding "$RELEASE-server-binding" \
+    -o jsonpath='{.subjects[0].namespace}/{.subjects[0].name}' 2>/dev/null || true)
+  if [[ "$subject" == "$NS/$RELEASE" ]]; then
+    kubectl delete clusterrolebinding "$RELEASE-server-binding"
+  elif [[ -n "$subject" ]]; then
+    echo "down: left clusterrolebinding $RELEASE-server-binding alone: it binds $subject"
+  fi
+  if [[ $owned -eq 1 ]]; then kubectl delete namespace "$NS" --wait=true; fi
   echo "down: done."
 }
+
+# Every input that reaches a manifest is checked before any phase runs.
+tag_ok "$FROM_TAG" || die "FROM_TAG must look like 2.3.1 or 2.3.1@sha256:<digest>"
+tag_ok "$CLIENT_TAG" || die "CLIENT_TAG must look like 2.3.1 or 2.3.1@sha256:<digest>"
+[[ "$SOURCE" == minio || "$SOURCE" == live ]] || die "SOURCE must be minio or live"
+[[ -z "$SNAPSHOT" || "$SNAPSHOT" =~ ^openbao-[0-9]{8}T[0-9]{6}Z\.snap$ ]] \
+  || die "SNAPSHOT must be an object name like openbao-20261216T033000Z.snap"
 
 case "${1:-}" in
   up) phase_up ;;

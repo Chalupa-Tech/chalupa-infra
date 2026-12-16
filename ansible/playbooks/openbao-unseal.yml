@@ -24,10 +24,20 @@
     openbao_namespace: openbao
     openbao_release: openbao
   tasks:
+    - name: Check the namespace and release name the same OpenBao
+      ansible.builtin.assert:
+        that: >-
+          [openbao_namespace, openbao_release] in
+          [['openbao', 'openbao'], ['openbao-rehearsal', 'openbao-rh']]
+        fail_msg: >-
+          openbao_namespace and openbao_release must both be production's
+          (openbao, openbao) or both the rehearsal's (openbao-rehearsal, openbao-rh)
+        quiet: true
+
     - name: Get OpenBao pod names
       ansible.builtin.command: >
         k3s kubectl get pods -n {{ openbao_namespace }}
-        -l app.kubernetes.io/name=openbao,component=server
+        -l app.kubernetes.io/name=openbao,app.kubernetes.io/instance={{ openbao_release }},component=server
         --field-selector=status.phase=Running
         --no-headers
         -o custom-columns=NAME:.metadata.name
