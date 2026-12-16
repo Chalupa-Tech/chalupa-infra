@@ -122,3 +122,13 @@ resources:
   limits:
     cpu: 200m
     memory: 192Mi
+
+# The one-time Finnhub earnings load (templates/earnings-history.yaml, market-data phase 43).
+# Setting run creates Job go-event-feed-earnings-history-<run> on merge; a new value is a new
+# run (a retry, with symbols set to the list to load); an empty run removes the Job.
+earningsHistory:
+  run: "1"
+  # Its own tag: the deploy PR rewrites image.tag, and a Job cannot change after creation.
+  imageTag: v0.12.1
+  # Empty loads the universe and the account's holdings; a comma-separated list loads only those.
+  symbols: ""
