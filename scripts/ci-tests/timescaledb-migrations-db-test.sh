@@ -695,39 +695,111 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '015'"
 out="$(migrate)" || fail "015 re-run over compressed chunks: $out"
 [ "$(series)" = "0.5,1,5" ] || fail "the series changed after the re-run: $(series)"
 
-echo "== headline tags (023): the tagger adds and never changes, the view takes the newest version"
-ev() {  # id type symbol(quoted or NULL) received_at
-  sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
-       VALUES ('$4', $3, '$2', 'finnhub', '$1', '$4', '{}', decode(repeat('00', 32), 'hex'))"
+echo "== headline tags (023): the tagger adds and never changes, each tag stays with its content, the view takes the newest version"
+hx() { printf '%064d' "$1"; }   # a 32-byte content hash, as hex
+ev() {  # id symbol(quoted or NULL) received_at hash [type] [supersedes]
+  sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash, supersedes)
+       VALUES ('$3', $2, '${5:-headline}', 'finnhub', '$1', '$3', '{}', decode('$(hx "$4")', 'hex'), ${6:-NULL}) RETURNING event_id"
 }
-tag() {  # id version class type
+tag() {  # id version class type [hash] [received_at]
   sql "SET ROLE headline_tagger; INSERT INTO headline_tags
-         (source, source_event_id, symbol, received_at, method, method_version, subject_class, event_type, event_type_validated)
-       VALUES ('finnhub', '$1', 'TST', '2026-12-01 10:00Z', 'namematch', '$2', '$3', '$4', false)
-       ON CONFLICT (source, source_event_id, symbol, received_at, method_version) DO NOTHING"
+         (source, source_event_id, symbol, received_at, content_hash, method, method_version, subject_class, event_type, event_type_validated)
+       VALUES ('finnhub', '$1', 'TST', '${6:-2026-12-01 10:00Z}', decode('$(hx "${5:-1}")', 'hex'), split_part('$2', '-', 1), '$2', '$3', '$4', false)
+       ON CONFLICT (source, source_event_id, symbol, received_at, content_hash, method_version) DO NOTHING"
 }
 tagged() { sql "SELECT coalesce(method_version, '-') || ' ' || coalesce(subject_class, '-') || ' ' || coalesce(headline_type, '-') FROM headlines_tagged WHERE source_event_id = '$1'"; }
-ev news:t1:TST headline "'TST'" '2026-12-01 10:00Z'
-ev news:t2:TST headline "'TST'" '2026-12-01 10:00Z'
-ev general:t3 headline NULL '2026-12-01 10:00Z'
-tag news:t1:TST namematch-2 not other
+refused() {  # what: the tag call before it must have failed
+  fail "headline_tags accepted $1"
+}
+old="$(ev news:t1:TST "'TST'" '2026-12-01 09:00Z' 9)"
+ev news:t1:TST "'TST'" '2026-12-01 10:00Z' 1 headline "$old" >/dev/null
+ev news:t2:TST "'TST'" '2026-12-01 10:00Z' 1 >/dev/null
+ev general:t3 NULL '2026-12-01 10:00Z' 1 >/dev/null
+ev news:t4:TST "'TST'" '2026-12-01 10:00Z' 1 rating_change >/dev/null
+# the superseded revision's tag, and a tag of other content under the current row's key, are not the current row's
+tag news:t1:TST namematch-99 about deal 9 '2026-12-01 09:00Z'
+tag news:t1:TST namematch-98 about legal 2
+[ "$(tagged news:t1:TST)" = "- - -" ] || fail "headlines_tagged joins another row's tag: $(tagged news:t1:TST)"
 tag news:t1:TST namematch-10 about deal
+tag news:t1:TST namematch-2 not other
 tag news:t1:TST namematch-10 not other
-[ "$(sql "SELECT count(*) FROM headline_tags")" = 2 ] || fail "a redelivered tag was written again"
+[ "$(sql "SELECT count(*) FROM headline_tags")" = 4 ] || fail "a redelivered tag was written again"
 [ "$(tagged news:t1:TST)" = "namematch-10 about deal" ] || fail "headlines_tagged: $(tagged news:t1:TST)"
+tag news:t1:TST zmatch-10 about product
+[ "$(tagged news:t1:TST)" = "zmatch-10 about product" ] || fail "two methods at one number: $(tagged news:t1:TST)"
+# A tag of another source or symbol under the same id is not this headline's.
+sql "INSERT INTO headline_tags SELECT 'other', source_event_id, symbol, received_at, content_hash, method, 'zmatch-20', subject_class, event_type, event_type_validated, company_name, tagged_at FROM headline_tags WHERE method_version = 'zmatch-10'"
+sql "INSERT INTO headline_tags SELECT source, source_event_id, 'ZZZ', received_at, content_hash, method, 'zmatch-30', subject_class, event_type, event_type_validated, company_name, tagged_at FROM headline_tags WHERE source = 'finnhub' AND method_version = 'zmatch-10'"
+[ "$(tagged news:t1:TST)" = "zmatch-10 about product" ] || fail "headlines_tagged joins another source's or symbol's tag: $(tagged news:t1:TST)"
+[ "$(sql "SELECT method || ' ' || event_type_validated || ' ' || coalesce(company_name, '-') || ' ' || (tagged_at > now() - interval '1 hour') FROM headlines_tagged WHERE source_event_id = 'news:t1:TST'")" = "zmatch false - true" ] \
+  || fail "headlines_tagged does not show the tag's own columns"
+sql "UPDATE headline_tags SET company_name = 'Test Co', event_type_validated = true WHERE method_version = 'zmatch-10' AND source = 'finnhub' AND symbol = 'TST'"
+[ "$(sql "SELECT company_name || ' ' || event_type_validated FROM headlines_tagged WHERE source_event_id = 'news:t1:TST'")" = "Test Co true" ] \
+  || fail "headlines_tagged does not show the tag's name and validation"
+# Only finnhub's headlines, and only the current revision of each.
+sql "INSERT INTO events (received_at, symbol, event_type, source, source_event_id, known_at, payload, content_hash)
+     VALUES ('2026-12-01 10:00Z', 'TST', 'headline', 'other', 'news:t5:TST', '2026-12-01 10:00Z', '{}', decode('$(hx 1)', 'hex'))"
+[ -z "$(tagged news:t5:TST)" ] || fail "another source's headline is in headlines_tagged"
+[ "$(sql "SELECT count(*) FROM headlines_tagged WHERE source_event_id = 'news:t1:TST'")" = 1 ] || fail "a superseded revision is in headlines_tagged"
 [ "$(tagged news:t2:TST)" = "- - -" ] || fail "an untagged headline is missing from headlines_tagged"
-[ -z "$(tagged general:t3)" ] || fail "a headline with no symbol is in headlines_tagged"
-if out="$(tag news:t2:TST namematch-1 not deal 2>&1)"; then fail "an event type was stored for a headline not about the company"; fi
-[ "$(sql "SET ROLE headline_tagger; SELECT count(*) FROM listing_snapshots_latest WHERE false")" = 0 ] || fail "headline_tagger cannot read the names"
+[ "$(tagged general:t3)" = "- - -" ] || fail "a headline with no symbol is missing from headlines_tagged"
+[ -z "$(tagged news:t4:TST)" ] || fail "an event that is no headline is in headlines_tagged"
+if out="$(tag news:t2:TST namematch-1 not deal 2>&1)"; then refused "an event type on a headline not about the company"; fi
+if out="$(tag news:t2:TST namematch-01 about deal 2>&1)"; then refused "a version with a leading zero"; fi
+if out="$(tag news:t2:TST namematch about deal 2>&1)"; then refused "a version with no number"; fi
+if out="$(tag news:t2:TST namematch-1 maybe other 2>&1)"; then refused "an unknown subject class"; fi
+if out="$(tag news:t2:TST namematch-1 about rumour 2>&1)"; then refused "an unknown event type"; fi
+if out="$(sql "INSERT INTO headline_tags SELECT source, source_event_id, symbol, received_at, content_hash, 'other', 'namematch-500', subject_class, event_type, event_type_validated, company_name, tagged_at FROM headline_tags LIMIT 1" 2>&1)"; then refused "a version of another method"; fi
+# Every event type the tagger writes is taken, and none of them without the subject.
+n=100
+for type in results guidance deal legal management product analyst regulatory other; do
+  n=$((n + 1))
+  tag news:types:TST "namematch-$n" about "$type"
+  [ "$type" = other ] && continue
+  if out="$(tag news:types:TST "namematch-$((n + 100))" not "$type" 2>&1)"; then refused "$type on a headline not about the company"; fi
+done
+# The columns, their nullability and defaults, and the key.
+cols="$(sql "SELECT string_agg(column_name || ':' || data_type || ':' || is_nullable || ':' || coalesce(column_default, '-'), ' ' ORDER BY ordinal_position)
+  FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'headline_tags'")"
+[ "$cols" = "source:text:NO:- source_event_id:text:NO:- symbol:text:NO:- received_at:timestamp with time zone:NO:- content_hash:bytea:NO:- method:text:NO:- method_version:text:NO:- subject_class:text:NO:- event_type:text:NO:- event_type_validated:boolean:NO:- company_name:text:YES:- tagged_at:timestamp with time zone:NO:now()" ] \
+  || fail "headline_tags columns: $cols"
+[ "$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.headline_tags'::regclass AND contype = 'p'")" = "PRIMARY KEY (source, source_event_id, symbol, received_at, content_hash, method_version)" ] \
+  || fail "headline_tags key"
+if out="$(sql "INSERT INTO headline_tags VALUES ('finnhub', 'x', 'TST', now(), '\\x00', 'namematch', 'namematch-1', 'not', 'other', false)" 2>&1)"; then fail "a short content hash was taken"; fi
+[ "$(sql "SET ROLE headline_tagger; SELECT count(*) FROM (SELECT symbol, name FROM listing_snapshots_latest WHERE false) n")" = 0 ] \
+  || fail "headline_tagger cannot read the names"
+if out="$(sql "SET ROLE headline_tagger; SELECT count(cik) FROM listing_snapshots_latest" 2>&1)"; then fail "headline_tagger reads more of a listing than its symbol and name"; fi
 if out="$(sql "SET ROLE headline_tagger; UPDATE headline_tags SET subject_class = 'about'" 2>&1)"; then fail "headline_tagger updated a tag"; fi
 if out="$(sql "SET ROLE headline_tagger; DELETE FROM headline_tags" 2>&1)"; then fail "headline_tagger deleted a tag"; fi
-tagger_reads="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c
+# Every privilege it holds on any relation, whole table or any column: exactly these three.
+holds="$(sql "SELECT string_agg(n.nspname || '.' || c.relname || ':' || p.priv, ' ' ORDER BY n.nspname, c.relname, p.priv) FROM pg_class c
   JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) p(priv)
   WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
-    AND has_table_privilege('headline_tagger', c.oid, 'SELECT')")"
-[ "$tagger_reads" = "public.headline_tags public.listing_snapshots_latest" ] || fail "headline_tagger reads: $tagger_reads"
-sql "DELETE FROM headline_tags; DELETE FROM events WHERE source_event_id IN ('news:t1:TST', 'news:t2:TST', 'general:t3')"
+    AND CASE WHEN p.priv IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') THEN has_any_column_privilege('headline_tagger', c.oid, p.priv)
+             ELSE has_table_privilege('headline_tagger', c.oid, p.priv) END")"
+[ "$holds" = "public.headline_tags:INSERT public.headline_tags:SELECT public.listing_snapshots_latest:SELECT" ] || fail "headline_tagger holds: $holds"
+[ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolcanlogin, array_to_string(rolconfig, ','),
+     (SELECT count(*) FROM pg_auth_members m WHERE m.member = r.oid)) FROM pg_roles r WHERE rolname = 'headline_tagger'")" = "f f f f f f statement_timeout=30s 0" ] \
+  || fail "headline_tagger's attributes"
+# 023 refuses a table an application role made first.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '023'"
+sql "ALTER TABLE public.headline_tags OWNER TO papertrader"
+if out="$(migrate 2>&1)"; then fail "023 adopted a table another role owns"; fi
+grep -q "refusing to adopt" <<<"$out" || fail "023 failed for another reason: $out"
+sql "ALTER TABLE public.headline_tags OWNER TO CURRENT_USER"
+sql "ALTER VIEW public.headlines_tagged OWNER TO papertrader"
+if out="$(migrate 2>&1)"; then fail "023 adopted a view another role owns"; fi
+sql "ALTER VIEW public.headlines_tagged OWNER TO CURRENT_USER"
+out="$(migrate)" || fail "023 after the owners are back: $out"
+# A lost ledger row runs 023 again over its own objects and rows.
+before="$(sql "SELECT count(*) FROM headline_tags") $(tagged news:t1:TST)"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '023'"
+out="$(migrate)" || fail "023 re-run: $out"
+[ "$(sql "SELECT count(*) FROM headline_tags") $(tagged news:t1:TST)" = "$before" ] || fail "023 re-run changed rows or the view"
+if out="$(sql "SET ROLE headline_tagger; SELECT count(cik) FROM listing_snapshots_latest" 2>&1)"; then fail "023 re-run widened the grant"; fi
+sql "DELETE FROM headline_tags; DELETE FROM events WHERE source_event_id IN ('news:t1:TST', 'news:t2:TST', 'general:t3', 'news:t4:TST', 'news:t5:TST')"
 
 echo "== keep market history (017): the live retention jobs are removed, and no row is deleted"
 # The live shape before 017 (read 2026-12-10), plus the 30-day quotes policy older bootstraps made.

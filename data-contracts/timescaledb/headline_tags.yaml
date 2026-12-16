@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: "Whether each Finnhub headline names its tagged company, and a keyword event type, one row per headline and method version."
   usage: "Written by go-event-feed's headline-tagger beside the events rows; read through headlines_tagged. No reader yet."
-  limitations: "The match is by name or ticker only (chalupa-brain news-signals brief 2026-12-subject-filter-design.md), untested on symbols beyond the S&P 500 and the held ones; the event type is unvalidated. A message go-market-store skipped as unchanged can have a tag row with no events row."
+  limitations: "The match is by name or ticker only (chalupa-brain news-signals brief 2026-12-subject-filter-design.md), untested on symbols beyond the S&P 500 and the held ones; the event type is unvalidated. A message go-market-store skipped can have a tag row with no events row."
 servers:
   - server: timescaledb
     type: postgresql
@@ -25,6 +25,7 @@ schema:
       - { name: source_event_id, physicalType: text, required: true, primaryKey: true }
       - { name: symbol, physicalType: text, required: true, primaryKey: true }
       - { name: received_at, physicalType: timestamptz, required: true, primaryKey: true }
+      - { name: content_hash, physicalType: bytea, required: true, primaryKey: true }
       - { name: method, physicalType: text, required: true }
       - { name: method_version, physicalType: text, required: true, primaryKey: true }
       - { name: subject_class, physicalType: text, required: true }
@@ -52,7 +53,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "never aged" }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "one row per headline message the tagger read", timeliness: HeadlineTaggerLagging, uniqueness: "primary key (source, source_event_id, symbol, received_at, method_version); ON CONFLICT DO NOTHING", validity: "check constraints on subject_class, event_type and method_version" }
+    value: { completeness: "one row per headline message the tagger read", timeliness: HeadlineTaggerLagging, uniqueness: "primary key (source, source_event_id, symbol, received_at, content_hash, method_version); ON CONFLICT DO NOTHING", validity: "check constraints on subject_class, event_type and method_version" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

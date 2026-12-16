@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: "Current Finnhub headlines with their newest subject tag."
   usage: "The view readers filter on; the feed and the events table are never filtered."
-  limitations: "A headline not yet tagged has null tag columns. Headlines with no symbol (general news) are left out."
+  limitations: "A headline not yet tagged has null tag columns, and so does general news (no symbol), which is never tagged."
 servers:
   - server: timescaledb
     type: postgresql
@@ -40,7 +40,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "follows its tables" }]
   - property: quality
-    value: { completeness: "every current headline with a symbol", timeliness: none, uniqueness: "one tag per headline, the newest method version", validity: "none" }
+    value: { completeness: "every current headline", timeliness: none, uniqueness: "one tag per headline, the newest method version", validity: "none" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention (the definition travels with the database)"
   - property: lossSignal

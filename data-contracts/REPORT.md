@@ -1689,7 +1689,7 @@ Limitations: Written only with their entry; a row for an existing entry is refus
 
 Whether each Finnhub headline names its tagged company, and a keyword event type, one row per headline and method version.
 Written by go-event-feed's headline-tagger beside the events rows; read through headlines_tagged. No reader yet.
-Limitations: The match is by name or ticker only (chalupa-brain news-signals brief 2026-12-subject-filter-design.md), untested on symbols beyond the S&P 500 and the held ones; the event type is unvalidated. A message go-market-store skipped as unchanged can have a tag row with no events row.
+Limitations: The match is by name or ticker only (chalupa-brain news-signals brief 2026-12-subject-filter-design.md), untested on symbols beyond the S&P 500 and the held ones; the event type is unvalidated. A message go-market-store skipped can have a tag row with no events row.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1703,7 +1703,7 @@ Limitations: The match is by name or ticker only (chalupa-brain news-signals bri
 | Clock | event: received_at, as in events, receipt: tagged_at, the database time of the insert |
 | Policy | retention: (declared: none (migrations/023_headline_tags.sql), live: none), compression: none |
 | Aging | tier: hot, until: never aged; tier: deleted, after: never |
-| Quality | completeness: one row per headline message the tagger read, timeliness: HeadlineTaggerLagging, uniqueness: primary key (source, source_event_id, symbol, received_at, method_version); ON CONFLICT DO NOTHING, validity: check constraints on subject_class, event_type and method_version |
+| Quality | completeness: one row per headline message the tagger read, timeliness: HeadlineTaggerLagging, uniqueness: primary key (source, source_event_id, symbol, received_at, content_hash, method_version); ON CONFLICT DO NOTHING, validity: check constraints on subject_class, event_type and method_version |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: headline_tagger_write_errors_total and headline_tagger_skipped_total{reason}, alert: HeadlineTaggerLagging for a stall; none for a skipped message |
 | Alerts | HeadlineTaggerLagging; NatsConsumerNotPulling and NatsConsumerBacklog on durable headline-tagger (alert-rules.yaml) |
@@ -1725,7 +1725,7 @@ Limitations: The match is by name or ticker only (chalupa-brain news-signals bri
 
 Current Finnhub headlines with their newest subject tag.
 The view readers filter on; the feed and the events table are never filtered.
-Limitations: A headline not yet tagged has null tag columns. Headlines with no symbol (general news) are left out.
+Limitations: A headline not yet tagged has null tag columns, and so does general news (no symbol), which is never tagged.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1739,7 +1739,7 @@ Limitations: A headline not yet tagged has null tag columns. Headlines with no s
 | Clock | event: known_at, inherited from events, receipt: received_at, inherited from events |
 | Policy | retention: (declared: none, live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |
-| Quality | completeness: every current headline with a symbol, timeliness: none, uniqueness: one tag per headline, the newest method version, validity: none |
+| Quality | completeness: every current headline, timeliness: none, uniqueness: one tag per headline, the newest method version, validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention (the definition travels with the database) |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |
