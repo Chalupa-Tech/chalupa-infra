@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.headlines_tagged
 name: headlines_tagged
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "Current Finnhub headlines with their newest subject tag."
