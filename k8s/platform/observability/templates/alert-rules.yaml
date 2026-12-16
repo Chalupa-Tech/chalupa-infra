@@ -479,7 +479,7 @@ spec:
         # A pod that is not running or not scraped exports nothing, and may
         # never have made its durable, so the absent series fires too.
         - alert: HeadlineTaggerLagging
-          expr: headline_tagger_lag_seconds > 3600 or absent_over_time(headline_tagger_lag_seconds[10m])
+          expr: last_over_time(headline_tagger_lag_seconds[10m]) > 3600 or absent_over_time(headline_tagger_lag_seconds[10m])
           for: 15m
           labels:
             severity: warning
