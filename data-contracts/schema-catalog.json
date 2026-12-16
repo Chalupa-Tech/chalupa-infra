@@ -143,6 +143,10 @@
       "name": "public.forward_log_rankings"
     },
     {
+      "kind": "view",
+      "name": "public.headline_tagger_names"
+    },
+    {
       "kind": "table",
       "name": "public.headline_tags"
     },

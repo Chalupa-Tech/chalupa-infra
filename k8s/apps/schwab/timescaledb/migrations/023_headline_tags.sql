@@ -19,7 +19,7 @@ BEGIN
     FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
    WHERE c.relnamespace = 'public'::regnamespace
      AND r.rolname <> current_user
-     AND c.relname IN ('headline_tags', 'headlines_tagged');
+     AND c.relname IN ('headline_tags', 'headlines_tagged', 'headline_tagger_names');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
   END IF;
@@ -61,6 +61,19 @@ SELECT e.event_id, e.received_at, e.known_at, e.published_at, e.source, e.source
   ) t ON true
  WHERE e.source = 'finnhub' AND e.event_type = 'headline';
 
+-- The company names the tagger matches on: each symbol's names, one a source spelling, from the newest
+-- snapshot that lists it. listing_snapshots_latest holds a run of every date, so a renamed company or a
+-- reused symbol would otherwise keep its old name. Thirty days back, so a delisted symbol still has a name
+-- for a backlog and the read stays bounded.
+CREATE OR REPLACE VIEW public.headline_tagger_names AS
+SELECT DISTINCT s.symbol, s.name
+  FROM (
+    SELECT symbol, name, snapshot_date, max(snapshot_date) OVER (PARTITION BY symbol) AS last_listed
+      FROM public.listing_snapshots_latest
+     WHERE name IS NOT NULL AND snapshot_date > current_date - 30
+  ) s
+ WHERE s.snapshot_date = s.last_listed;
+
 -- CloudNativePG's managed role `headline_tagger` (cluster.yaml) sets LOGIN, the connection limit and the
 -- password; as in 015, this file creates the role without LOGIN if the reconcile has not yet.
 DO $$ BEGIN
@@ -71,8 +84,11 @@ EXCEPTION WHEN duplicate_object OR unique_violation THEN
   NULL;
 END $$;
 
--- It adds tags and reads the company names (two columns of the listing view); nothing else. SELECT on its
--- own table is what ON CONFLICT with a named key needs.
+-- It adds tags and reads the company names; nothing else. SELECT on its own table is what ON CONFLICT with
+-- a named key needs.
 GRANT SELECT, INSERT ON public.headline_tags TO headline_tagger;
-GRANT SELECT (symbol, name) ON public.listing_snapshots_latest TO headline_tagger;
+GRANT SELECT ON public.headline_tagger_names TO headline_tagger;
+-- 020's default privileges give the store every write on a new table; it never writes these.
+REVOKE INSERT, UPDATE, DELETE ON public.headline_tags, public.headlines_tagged, public.headline_tagger_names
+  FROM marketstore;
 ALTER ROLE headline_tagger SET statement_timeout = '30s';

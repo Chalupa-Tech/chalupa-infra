@@ -37,7 +37,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention job }
 customProperties:
   - property: replaceability
-    value: derived # from the events table's headlines and the listing names of the day; the name used is kept in company_name
+    value: derived # from the events table's headlines and view headline_tagger_names at tagging time; the name used is kept in company_name
   - property: producer
     value: go-event-feed cmd/headline-tagger
   - property: transport
