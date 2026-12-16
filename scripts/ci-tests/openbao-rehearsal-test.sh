@@ -100,9 +100,11 @@ case "$args" in
   *" get clusterrolebinding "*)
     [[ -f "$S/crb-subjects" ]] || absent
     if [[ "$args" == *"subjects"* ]]; then cat "$S/crb-subjects"; else echo "clusterrolebinding/openbao-rh-server-binding"; fi ;;
-  *" wait "*"job/"*)
-    for j in $(cat "$S/fail-jobs" 2>/dev/null); do [[ "$args" == *"job/$j"* ]] && exit 1; done
-    exit 0 ;;
+  *" get job "*)
+    # Succeeded, unless its name starts with a prefix in state/fail-jobs.
+    j=$(WANT=job pod_after "$@")
+    for f in $(cat "$S/fail-jobs" 2>/dev/null); do [[ "$j" == "$f"* ]] && { echo "/1"; exit 0; }; done
+    echo "1/" ;;
   *" get secret openbao-rh-check-"*)
     [[ -f "$S/eso-bad" ]] && { printf 'stale' | base64; exit 0; }
     sed -n 's/^    openbao-rehearsal\/marker: //p' "$FAKE/applied.yaml" | tail -n 1 | tr -d '\n' | base64 ;;
@@ -313,6 +315,10 @@ if oidc.get("automountServiceAccountToken") is not False: errors.append("oidc pr
 if es["spec"]["target"]["template"]["metadata"]["labels"].get("app.kubernetes.io/part-of") != "openbao-rehearsal":
     errors.append("synced Secret unlabelled")
 if "marker=" + marker not in write["containers"][0]["args"][0]: errors.append("marker")
+# kv metadata get takes no -field in 2.3.1; the version is read with bao read.
+if "bao read -field=current_version secret/metadata/schwab-ddowell/tokens/individual" not in write["containers"][0]["args"][0]:
+    errors.append("token record read")
+if "kv metadata get" in write["containers"][0]["args"][0]: errors.append("kv metadata get -field")
 for d in docs:
     if d["kind"] == "Job":
         if d["metadata"]["namespace"] not in ("schwab-ddowell", "openbao-rehearsal"): errors.append("job namespace")
@@ -322,6 +328,10 @@ for d in docs:
 print("\n".join(errors)); sys.exit(1 if errors else 0)
 PY
 then ok "checks: address, accounts, roles, marker, limits"; else bad "checks: manifests"; fi
+echo openbao-rh-write- > "$WORK/state/fail-jobs"
+run 1 "checks fails when a check Job fails" "$SCRIPT" checks service
+if grep -q "job schwab-ddowell/openbao-rh-write-[0-9]* failed" "$WORK/out"; then ok "checks named the failed Job"; else bad "checks: failed Job not named"; fi
+rm "$WORK/state/fail-jobs"
 touch "$WORK/state/eso-bad"
 run 1 "checks fails when the synced Secret holds another value" "$SCRIPT" checks service
 run 2 "checks refuses an unknown target" "$SCRIPT" checks openbao-0

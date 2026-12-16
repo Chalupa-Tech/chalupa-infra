@@ -91,6 +91,22 @@ kget() {
   kubectl get "$@" --ignore-not-found || die "could not read: kubectl get $*"
 }
 
+# wait_job <namespace> <job> <seconds>: 0 once the Job has succeeded, 1 as
+# soon as it has failed or the time is up. It polls instead of watching, and
+# a status it cannot read counts as not done yet, never as success.
+wait_job() {
+  local ns="$1" job="$2" limit="$3" st i
+  for i in $(seq 1 $(( (limit + 4) / 5 ))); do
+    st=$(kubectl -n "$ns" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null || true)
+    case "$st" in
+      [1-9]*/*) return 0 ;;
+      */[1-9]*) echo "job $ns/$job failed"; return 1 ;;
+    esac
+    sleep 5
+  done
+  echo "job $ns/$job not done after ${limit}s"; return 1
+}
+
 # The running image's digest, from the container named openbao.
 running_digest() {
   local id
@@ -427,7 +443,7 @@ spec:
             sizeLimit: 1Mi
 YAML
   local rc=0
-  kubectl -n "$LIVE_NS" wait --for=condition=complete "job/$job" --timeout=900s || rc=$?
+  wait_job "$LIVE_NS" "$job" 900 || rc=$?
   local c
   for c in login fetch restore; do
     echo "--- $c"
@@ -484,7 +500,7 @@ spec:
               BAO_TOKEN=\$(bao write -field=token auth/kubernetes/login \
                 role=$CHECK_NS-auth-role jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)
               export BAO_TOKEN
-              v=\$(bao kv metadata get -mount=secret -field=current_version $CHECK_NS/tokens/individual)
+              v=\$(bao read -field=current_version secret/metadata/$CHECK_NS/tokens/individual)
               echo "refresh-token record: version \$v"
               bao kv put -mount=secret $CHECK_NS/rehearsal-check marker=$marker > /dev/null
               got=\$(bao kv get -mount=secret -field=marker $CHECK_NS/rehearsal-check)
@@ -513,7 +529,7 @@ spec:
           emptyDir:
             sizeLimit: 1Mi
 YAML
-  kubectl -n "$CHECK_NS" wait --for=condition=complete "job/openbao-rh-write-$run" --timeout=300s || rc=1
+  wait_job "$CHECK_NS" "openbao-rh-write-$run" 300 || rc=1
   echo "--- write ($target)"
   kubectl -n "$CHECK_NS" logs "job/openbao-rh-write-$run" 2>&1 || true
 
@@ -675,10 +691,10 @@ spec:
               cpu: 100m
               memory: 64Mi
 YAML
-  kubectl -n "$CHECK_NS" wait --for=condition=complete "job/openbao-rh-read-$run" --timeout=300s || rc=1
+  wait_job "$CHECK_NS" "openbao-rh-read-$run" 300 || rc=1
   echo "--- read ($target)"
   kubectl -n "$CHECK_NS" logs "job/openbao-rh-read-$run" 2>&1 || true
-  kubectl -n "$NS" wait --for=condition=complete "job/openbao-rh-oidc-$run" --timeout=120s || rc=1
+  wait_job "$NS" "openbao-rh-oidc-$run" 120 || rc=1
   echo "--- oidc ($target)"
   kubectl -n "$NS" logs "job/openbao-rh-oidc-$run" 2>&1 || true
 
