@@ -1,0 +1,63 @@
+# Values for the throwaway OpenBao that rehearses an upgrade (rehearse.sh).
+# Rendered from the same upstream chart and version as k8s/platform/openbao,
+# under the release name openbao-rh in namespace openbao-rehearsal, so no
+# object, cluster-scoped ones included, shares a name with production.
+# The server config mirrors production's (k8s/platform/openbao/values.yaml)
+# with the addresses renamed; keep the two in step.
+# No ingress, no UI, no agent injector: nothing outside the cluster reaches
+# it, and it registers no webhook.
+injector:
+  enabled: false
+server:
+  ha:
+    enabled: true
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = false
+        api_addr = "http://HOSTNAME.openbao-rh-internal:8200"
+        cluster_addr = "http://HOSTNAME.openbao-rh-internal:8201"
+        listener "tcp" {
+          tls_disable = 1
+          address = "[::]:8200"
+          cluster_address = "[::]:8201"
+        }
+        storage "raft" {
+          path = "/openbao/data"
+          retry_join {
+            leader_api_addr = "http://openbao-rh-0.openbao-rh-internal:8200"
+          }
+          retry_join {
+            leader_api_addr = "http://openbao-rh-1.openbao-rh-internal:8200"
+          }
+          retry_join {
+            leader_api_addr = "http://openbao-rh-2.openbao-rh-internal:8200"
+          }
+        }
+        service_registration "kubernetes" {}
+    replicas: 3
+  affinity: |
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/instance: openbao-rh
+                component: server
+            topologyKey: kubernetes.io/hostname
+  dataStorage:
+    enabled: true
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  image:
+    tag: "2.3.1"
+ui:
+  enabled: false

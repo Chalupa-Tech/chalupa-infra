@@ -11,15 +11,22 @@
 #
 # Usage:
 #   ansible-playbook playbooks/openbao-unseal.yml
+#
+# The upgrade rehearsal's copy (scripts/openbao-rehearsal) is unsealed with
+#   ansible-playbook playbooks/openbao-unseal.yml \
+#     -e openbao_namespace=openbao-rehearsal -e openbao_release=openbao-rh
 
 - name: Unseal OpenBao cluster
   hosts: k3s_servers
   become: true
   gather_facts: false
+  vars:
+    openbao_namespace: openbao
+    openbao_release: openbao
   tasks:
     - name: Get OpenBao pod names
       ansible.builtin.command: >
-        k3s kubectl get pods -n openbao
+        k3s kubectl get pods -n {{ openbao_namespace }}
         -l app.kubernetes.io/name=openbao,component=server
         --field-selector=status.phase=Running
         --no-headers
@@ -29,7 +36,7 @@
 
     - name: Check seal status of each pod
       ansible.builtin.command: >
-        k3s kubectl exec {{ item }} -n openbao -- bao status -format=json
+        k3s kubectl exec {{ item }} -n {{ openbao_namespace }} -- bao status -format=json
       loop: "{{ openbao_pods_raw.stdout_lines }}"
       register: seal_status
       changed_when: false
@@ -69,7 +76,7 @@
 
     - name: Unseal initialized pods first (establishes Raft leader)
       ansible.builtin.command: >
-        k3s kubectl exec {{ item }} -n openbao --
+        k3s kubectl exec {{ item }} -n {{ openbao_namespace }} --
         bao operator unseal {{ openbao_unseal_key }}
       loop: "{{ initialized_sealed_pods }}"
       register: leader_unseal
@@ -85,19 +92,19 @@
     - name: Determine Raft leader address
       ansible.builtin.set_fact:
         raft_leader_pod: >-
-          {{ (initialized_sealed_pods + already_unsealed_pods) | first | default('openbao-0') }}
+          {{ (initialized_sealed_pods + already_unsealed_pods) | first | default(openbao_release ~ '-0') }}
 
     - name: Raft join for uninitialized pods
       ansible.builtin.command: >
-        k3s kubectl exec {{ item }} -n openbao --
-        bao operator raft join http://{{ raft_leader_pod }}.openbao-internal:8200
+        k3s kubectl exec {{ item }} -n {{ openbao_namespace }} --
+        bao operator raft join http://{{ raft_leader_pod }}.{{ openbao_release }}-internal:8200
       loop: "{{ uninitialized_pods }}"
       failed_when: false
       changed_when: true
 
     - name: Unseal newly joined pods
       ansible.builtin.command: >
-        k3s kubectl exec {{ item }} -n openbao --
+        k3s kubectl exec {{ item }} -n {{ openbao_namespace }} --
         bao operator unseal {{ openbao_unseal_key }}
       loop: "{{ uninitialized_pods }}"
       register: unseal_results
@@ -107,7 +114,7 @@
 
     - name: Verify final status
       ansible.builtin.command: >
-        k3s kubectl exec {{ item }} -n openbao -- bao status -format=json
+        k3s kubectl exec {{ item }} -n {{ openbao_namespace }} -- bao status -format=json
       loop: "{{ openbao_pods_raw.stdout_lines }}"
       register: final_status
       changed_when: false
