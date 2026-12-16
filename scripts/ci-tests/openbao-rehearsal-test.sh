@@ -89,7 +89,9 @@ case "$args" in
     echo "$p" > "$S/port-$port"
     while :; do /bin/sleep 0.2; done ;;
   *" get pod "*"imageID"*)
-    p=$(WANT=pod pod_after "$@"); echo "quay.io/openbao/openbao@$(digest_of "$p")" ;;
+    p=$(WANT=pod pod_after "$@")
+    if [[ -f "$S/short-digest-$p" ]]; then echo "quay.io/openbao/openbao@sha256:41dc3e47"
+    else echo "quay.io/openbao/openbao@$(digest_of "$p")"; fi ;;
   *" get pod "*".image}"*)
     p=$(WANT=pod pod_after "$@"); cat "$S/$p.image" 2>/dev/null || exit 1 ;;
   *" get pod "*"openbao-active"*)
@@ -375,6 +377,10 @@ member openbao-rh-2 2.3.1 true false false
 run 0 "status exits 0 on a whole copy" "$SCRIPT" status
 echo 1 > "$WORK/state/status-rc-openbao-rh-1"
 run 1 "status exits 1 when a member's status read fails" "$SCRIPT" status
+touch "$WORK/state/short-digest-openbao-rh-1"
+run 1 "status exits 1 on a digest that is not a whole sha256" "$SCRIPT" status
+if grep -q "^openbao-rh-1 .* digest=none " "$WORK/out"; then ok "a partial digest reads as none"; else bad "a partial digest was read as a digest"; fi
+rm "$WORK/state/short-digest-openbao-rh-1"
 rm "$WORK/state/status-rc-openbao-rh-1"
 if called " apply "; then bad "checks applied"; else ok "checks used create only"; fi
 touch "$WORK/state/forbidden-namespace"
