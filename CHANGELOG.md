@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (platform phase-133, NATS 2.12.5 could lose consumers on restart)
+
+- `meta_compact_sync: true`: the running server's background metadata snapshot drops the consumers of an updated stream, so a later restart loses them (nats-server#7939).
+  Applied by config reload, with no pod restart.
+
 ### Fixed (platform phase-133, ArgoCD never updated CloudNativePG's CRD schemas)
 
 - The core-apps ApplicationSet ignored `.spec.versions` on every CRD while `RespectIgnoreDifferences` was on, so a sync kept the live schema and still reported the app Synced.
