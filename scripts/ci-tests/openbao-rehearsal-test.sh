@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Tests scripts/openbao-rehearsal/rehearse.sh with a fake kubectl that records
-# its calls and the manifests applied, and the real helm (it renders the
-# upstream chart, so it needs openbao.github.io); and checks that the unseal
-# playbook's defaults still name production.
+# Tests scripts/openbao-rehearsal/rehearse.sh with a fake kubectl and curl that
+# record their calls and the manifests created, and the real helm (it renders
+# the upstream chart, so it needs openbao.github.io).
 #
 # Usage: scripts/ci-tests/openbao-rehearsal-test.sh
-# Needs: bash, helm, python3 with PyYAML and Jinja2. Set TMPDIR to a writable dir.
+# Needs: bash, helm, python3 with PyYAML. Set TMPDIR to a writable dir.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -71,7 +70,20 @@ case "$args" in
     [[ -f "$S/ns-exists" ]] || absent
     if [[ "$args" == *"part-of"* ]]; then cat "$S/ns-label" 2>/dev/null || true; else echo "namespace/openbao-rehearsal"; fi ;;
   *" exec "*" bao status "*)
-    p=$(WANT=exec pod_after "$@"); cat "$S/$p.json" 2>/dev/null || exit 1 ;;
+    p=$(WANT=exec pod_after "$@")
+    [[ -f "$S/$p.json" ]] || exit 1
+    # Unsealed through the fake curl: initialized and unsealed from then on.
+    if [[ -f "$S/unsealed-$p" ]]; then
+      sed -e 's/"sealed": true/"sealed": false/' -e 's/"initialized": false/"initialized": true/' "$S/$p.json"
+    else cat "$S/$p.json"; fi ;;
+  *" exec "*" raft join "*) p=$(WANT=exec pod_after "$@"); touch "$S/joined-$p" ;;
+  *" port-forward "*)
+    # Maps the local port to the pod until killed.
+    for a in "$@"; do
+      case "$a" in pod/*) p="${a#pod/}" ;; *:8200) port="${a%:8200}" ;; esac
+    done
+    echo "$p" > "$S/port-$port"
+    while :; do /bin/sleep 0.2; done ;;
   *" get pod "*"imageID"*)
     p=$(WANT=pod pod_after "$@"); echo "quay.io/openbao/openbao@$(digest_of "$p")" ;;
   *" get pod "*".image}"*)
@@ -99,12 +111,29 @@ esac
 FAKE
 chmod +x "$WORK/bin/kubectl"
 # The script's polls wait in sleep; the test does not.
-printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/sleep"
+printf '#!/bin/sh\nexec /bin/sleep 0.02\n' > "$WORK/bin/sleep"
+# Fake curl for the unseal phase: a local port answers once port-forward has
+# mapped it; an unseal records the request body (stdin) for the pod and,
+# unless state/stuck-<pod>, unseals it.
+cat > "$WORK/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE/curl-calls"
+url=""; for a in "$@"; do [[ "$a" == http://* ]] && url="$a"; done
+port=${url#http://127.0.0.1:}; port=${port%%/*}
+[[ -f "$FAKE/state/port-$port" ]] || exit 7
+p=$(cat "$FAKE/state/port-$port")
+if [[ "$url" == */v1/sys/unseal ]]; then
+  cat > "$FAKE/state/body-$p"
+  [[ -f "$FAKE/state/stuck-$p" ]] || touch "$FAKE/state/unsealed-$p"
+fi
+echo '{}'
+CURL
+chmod +x "$WORK/bin/curl"
 chmod +x "$WORK/bin/sleep"
 export PATH="$WORK/bin:$PATH" FAKE="$WORK"
 
 reset() {
-  rm -rf "$WORK/state" "$WORK/applied.yaml" "$WORK/calls"
+  rm -rf "$WORK/state" "$WORK/applied.yaml" "$WORK/calls" "$WORK/curl-calls"
   mkdir -p "$WORK/state"
   : > "$WORK/calls"
 }
@@ -414,31 +443,40 @@ for kind in namespace clusterrolebinding; do
   if called "delete"; then bad "down deleted after a failed $kind read"; else ok "down deleted nothing after a failed $kind read"; fi
 done
 
-# --- the unseal playbook still names production by default
-if python3 - "$ROOT/ansible/playbooks/openbao-unseal.yml" <<'PY'
-import re, sys, yaml
-text = open(sys.argv[1]).read()
-play = yaml.safe_load(text)[0]
-errors = []
-if play.get("vars", {}) != {"openbao_namespace": "openbao", "openbao_release": "openbao"}:
-    errors.append("defaults %s" % play.get("vars"))
-if re.search(r"-n openbao\b", text): errors.append("a namespace still written literally")
-if "openbao-internal" in text: errors.append("the internal Service still written literally")
-tasks = play["tasks"]
-first = tasks[0].get("ansible.builtin.assert", {})
-# Evaluate the assertion as Ansible would: a bare Jinja expression.
-import jinja2
-that = jinja2.Environment().compile_expression(str(first.get("that", "False")))
-for ns, rel, want in [("openbao", "openbao", True), ("openbao-rehearsal", "openbao-rh", True),
-                      ("openbao", "openbao-rh", False), ("openbao-rehearsal", "openbao", False)]:
-    if bool(that(openbao_namespace=ns, openbao_release=rel)) != want:
-        errors.append("the first task's assertion gives %s for %s/%s" % (not want, ns, rel))
-pods = [t for t in tasks if t.get("register") == "openbao_pods_raw"][0]["ansible.builtin.command"]
-if "app.kubernetes.io/instance={{ openbao_release }}" not in pods:
-    errors.append("the pod selector does not name the release")
-print("\n".join(errors)); sys.exit(1 if errors else 0)
-PY
-then ok "unseal playbook: defaults name production, nothing literal"; else bad "unseal playbook"; fi
+# --- unseal
+KEY='c2VjcmV0LXVuc2VhbC1rZXktZm9yLXRoZS10ZXN0Cg=='
+with_key() { printf '%s\n' "$1" | "$SCRIPT" unseal; }
+restored() { # openbao-rh-0 restored and sealed, the other two not yet joined
+  reset; own_ns
+  member openbao-rh-0 2.3.1 true true false
+  member openbao-rh-1 2.3.1 false true false
+  member openbao-rh-2 2.3.1 false true false
+  for m in 0 1 2; do printf 'sha256:%064d\n' 0 > "$WORK/state/openbao-rh-$m.digest"; done
+}
+restored
+run 0 "unseal unseals a restored copy" with_key "$KEY"
+if called "raft join http://openbao-rh-0.openbao-rh-internal:8200" && [[ $(grep -c "raft join" "$WORK/calls") -eq 2 ]] \
+   && ! called "openbao-rh-0 -c openbao -- bao operator raft join"; then
+  ok "unseal joined the two others to openbao-rh-0"; else bad "unseal: joins"; fi
+n=0; for m in 0 1 2; do grep -q -x -F "{\"key\":\"$KEY\"}" "$WORK/state/body-openbao-rh-$m" 2>/dev/null && n=$((n + 1)); done
+if [[ $n -eq 3 ]]; then ok "unseal sent the key to each member on stdin"; else bad "unseal: bodies ($n of 3)"; fi
+if grep -q -F "$KEY" "$WORK/calls" "$WORK/curl-calls" "$WORK/out"; then bad "unseal put the key on a command line or in its output"
+else ok "unseal kept the key off every command line and out of its output"; fi
+restored
+touch "$WORK/state/stuck-openbao-rh-2"
+run 1 "unseal fails when a member stays sealed" with_key "$KEY"
+restored
+run 2 "unseal refuses what is not a key" with_key 'not a key; rm -rf /'
+if [[ -s "$WORK/curl-calls" ]]; then bad "unseal sent a bad key"; else ok "unseal sent nothing for a bad key"; fi
+restored
+rm "$WORK/state/ns-label"
+run 2 "unseal refuses a namespace it did not make" with_key "$KEY"
+restored
+echo '{"initialized": true}' > "$WORK/state/openbao-rh-1.json"
+run 2 "unseal refuses a member it cannot read" with_key "$KEY"
+restored
+echo openbao-rh-0 > "$WORK/state/port-18210"
+run 2 "unseal refuses a local port something else answers on" with_key "$KEY"
 
 echo "passed $PASS, failed $FAIL"
 [[ $FAIL -eq 0 ]]

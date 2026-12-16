@@ -17,7 +17,7 @@
 #                       with throwaway keys that never leave the Job's pod,
 #                       and force-restores the snapshot into it. The copy is
 #                       then sealed with production's keys: the operator
-#                       unseals it with the unseal playbook (README.md).
+#                       unseals it with the unseal phase.
 #   checks [TARGET]     the client paths, against TARGET: "service" (the
 #                       load-balanced Service, the default) or a member name
 #                       (openbao-rh-1): a login and write as go-schwab-auth,
@@ -29,13 +29,20 @@
 #                       first: it refuses unless every member is read as
 #                       initialized and unsealed with exactly one active, and
 #                       refuses the active member until every standby reports
-#                       TAG's version on TAG's image. The operator unseals
-#                       the new pod.
+#                       TAG's version on TAG's image. The operator then
+#                       runs unseal.
+#   unseal              reads production's unseal key once, hidden, and
+#                       unseals each sealed member through its own API over
+#                       a port-forward; members not yet in the Raft cluster
+#                       join first. Fails unless all three end unsealed.
 #   status              image, version, sealed and active for each member.
 #   down                deletes everything the other phases made.
 #
-# Nothing here reads or prints a production unseal key or token. Each phase
-# that writes to the cluster is the operator's to run.
+# The script stands alone: it needs kubectl on the cluster, helm, curl and
+# python3, and no checkout. Only unseal handles a production secret, the
+# unseal key: from the terminal, hidden, to each member's /v1/sys/unseal
+# on stdin; it is on no command line, in no file and never printed. Each
+# phase that writes to the cluster is the operator's to run.
 #
 # Usage: [FROM_TAG=2.3.1] [SOURCE=minio|live] [SNAPSHOT=<name>] \
 #          scripts/openbao-rehearsal/rehearse.sh <phase> [args]
@@ -54,7 +61,6 @@ CLIENT_TAG="${CLIENT_TAG:-2.3.1}"
 CURL_IMAGE=curlimages/curl:8.11.1
 SOURCE="${SOURCE:-minio}"
 SNAPSHOT="${SNAPSHOT:-}"
-HERE=$(cd "$(dirname "$0")" && pwd)
 LABEL=app.kubernetes.io/part-of=openbao-rehearsal
 MEMBERS=("$RELEASE-0" "$RELEASE-1" "$RELEASE-2")
 
@@ -126,6 +132,75 @@ require_own_ns() {
   [[ "$lab" == openbao-rehearsal ]] || die "namespace $NS is missing or was not made by this script"
 }
 
+# The chart values, kept in this file so it needs no checkout.
+values_yaml() {
+  cat <<'VALUES'
+# Values for the throwaway OpenBao that rehearses an upgrade (rehearse.sh).
+# Rendered from the same upstream chart and version as k8s/platform/openbao,
+# under the release name openbao-rh in namespace openbao-rehearsal, so no
+# object, cluster-scoped ones included, shares a name with production.
+# The server config mirrors production's (k8s/platform/openbao/values.yaml)
+# with the addresses renamed; keep the two in step.
+# No ingress, no UI, no agent injector: nothing outside the cluster reaches
+# it, and it registers no webhook.
+injector:
+  enabled: false
+server:
+  ha:
+    enabled: true
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = false
+        api_addr = "http://HOSTNAME.openbao-rh-internal:8200"
+        cluster_addr = "http://HOSTNAME.openbao-rh-internal:8201"
+        listener "tcp" {
+          tls_disable = 1
+          address = "[::]:8200"
+          cluster_address = "[::]:8201"
+        }
+        storage "raft" {
+          path = "/openbao/data"
+          retry_join {
+            leader_api_addr = "http://openbao-rh-0.openbao-rh-internal:8200"
+          }
+          retry_join {
+            leader_api_addr = "http://openbao-rh-1.openbao-rh-internal:8200"
+          }
+          retry_join {
+            leader_api_addr = "http://openbao-rh-2.openbao-rh-internal:8200"
+          }
+        }
+        service_registration "kubernetes" {}
+    replicas: 3
+  affinity: |
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/instance: openbao-rh
+                component: server
+            topologyKey: kubernetes.io/hostname
+  dataStorage:
+    enabled: true
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  image:
+    tag: "2.3.1"
+ui:
+  enabled: false
+VALUES
+}
+
 phase_up() {
   local found
   found=$(kget namespace "$NS" -o name)
@@ -135,12 +210,15 @@ phase_up() {
   found=$(kget clusterrolebinding "$RELEASE-server-binding" -o name)
   [[ -z "$found" ]] || die "clusterrolebinding $RELEASE-server-binding exists: run down first, or remove it by hand"
   local out
+  local vals
   out=$(mktemp "${TMPDIR:-/tmp}/openbao-rh.XXXXXX")
-  # The path is fixed now: the trap runs after this function's locals are gone.
+  vals=$(mktemp "${TMPDIR:-/tmp}/openbao-rh-values.XXXXXX")
+  # The paths are fixed now: the trap runs after this function's locals are gone.
   # shellcheck disable=SC2064
-  trap "rm -f '$out'" EXIT
+  trap "rm -f '$out' '$vals'" EXIT
+  values_yaml > "$vals"
   helm template "$RELEASE" openbao --repo "$CHART_REPO" --version "$CHART_VERSION" \
-    -n "$NS" --skip-tests -f "$HERE/values.yaml" \
+    -n "$NS" --skip-tests -f "$vals" \
     --set-string "server.image.tag=$FROM_TAG" > "$out"
   kubectl create namespace "$NS"
   kubectl label namespace "$NS" "$LABEL"
@@ -356,7 +434,7 @@ YAML
     kubectl -n "$LIVE_NS" logs "job/$job" -c "$c" 2>&1 || true
   done
   [[ $rc -eq 0 ]] || { echo "restore: FAILED (job $LIVE_NS/$job)"; exit 1; }
-  echo "restore: done. Next: the operator unseals the copy with production's key (README.md, step 3);"
+  echo "restore: done. Next: the operator runs unseal with production's key;"
   echo "that the production key unseals it, and checks pass, confirms the snapshot is production's."
 }
 
@@ -680,7 +758,106 @@ phase_roll() {
     || { echo "roll: FAILED: no new $member Running after 5 minutes ($now)"; exit 1; }
   now=$(running_digest "$member")
   [[ "$now" == "$digest" ]] || { echo "roll: FAILED: $member runs '$now', not $digest"; exit 1; }
-  echo "roll: $member restarted on $want and is sealed. Next: the operator unseals it (README.md)."
+  echo "roll: $member restarted on $want and is sealed. Next: unseal."
+}
+
+# seal_state <member>: "initialized=<True|False> sealed=<True|False>" from
+# bao status, whose exit is 0 unsealed or 2 sealed; anything else, or a
+# status without both fields, prints "unread".
+seal_state() {
+  local st rc=0
+  st=$(kubectl -n "$NS" exec "$1" -c openbao -- bao status -format=json 2>/dev/null) || rc=$?
+  [[ $rc -eq 0 || $rc -eq 2 ]] || { echo unread; return; }
+  python3 -c '
+import json, sys
+try:
+    s = json.loads(sys.argv[1])
+except ValueError:
+    print("unread"); sys.exit()
+i, k = s.get("initialized"), s.get("sealed")
+print("initialized=%s sealed=%s" % (i, k) if isinstance(i, bool) and isinstance(k, bool) else "unread")
+' "$st"
+}
+
+# unseal_member <member> <local port>: sends $UNSEAL_KEY to the member's own
+# /v1/sys/unseal through a port-forward to that pod. The key goes on stdin
+# (printf is a builtin, curl reads --data @-): on no command line.
+unseal_member() {
+  local m="$1" port="$2" pf i ok=0
+  curl -s -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" \
+    && die "local port $port already answers: stop whatever holds it"
+  kubectl -n "$NS" port-forward "pod/$m" "$port:8200" > /dev/null 2>&1 &
+  pf=$!
+  for i in $(seq 1 40); do
+    curl -s -o /dev/null "http://127.0.0.1:$port/v1/sys/seal-status" && { ok=1; break; }
+    sleep 0.25
+  done
+  if [[ $ok -eq 1 ]]; then
+    printf '{"key":"%s"}' "$UNSEAL_KEY" \
+      | curl -sS -o /dev/null --fail-with-body --data @- "http://127.0.0.1:$port/v1/sys/unseal" || ok=0
+  fi
+  kill "$pf" 2> /dev/null || true
+  wait "$pf" 2> /dev/null || true
+  [[ $ok -eq 1 ]] || die "could not unseal $m through 127.0.0.1:$port"
+  echo "unseal: key sent to $m"
+}
+
+# unseal: as the unseal playbook does for production, without it. Sealed
+# members that are initialized (openbao-rh-0 after restore, or a rolled
+# member) first; then each uninitialized member joins an unsealed one and is
+# unsealed. Every member must then read initialized and unsealed.
+phase_unseal() {
+  require_own_ns
+  local m st port=18210 leader="" i all
+  [[ -t 0 ]] && printf 'OpenBao unseal key (hidden): ' >&2
+  IFS= read -r -s UNSEAL_KEY || true
+  [[ -t 0 ]] && echo >&2
+  [[ "$UNSEAL_KEY" =~ ^[A-Za-z0-9+/]+=*$ ]] || die "that is not an unseal key (base64)"
+  for m in "${MEMBERS[@]}"; do
+    st=$(seal_state "$m")
+    case "$st" in
+      "initialized=True sealed=True") unseal_member "$m" "$port"; port=$((port + 1)) ;;
+      "initialized=True sealed=False") echo "unseal: $m is already unsealed" ;;
+      "initialized=False sealed=True") ;;
+      *) die "$m: status $st; fix it before unsealing" ;;
+    esac
+  done
+  # A member to join: the first one that reads unsealed.
+  for i in $(seq 1 24); do
+    for m in "${MEMBERS[@]}"; do
+      [[ "$(seal_state "$m")" == "initialized=True sealed=False" ]] && { leader="$m"; break 2; }
+    done
+    sleep 5
+  done
+  [[ -n "$leader" ]] || die "no member reads unsealed: was the key right?"
+  # retry_join may already have joined a member, which then reads
+  # initialized and sealed; one that has not joins the leader explicitly. A
+  # refused join (already joining) is reported and the unseal goes ahead.
+  for m in "${MEMBERS[@]}"; do
+    st=$(seal_state "$m")
+    case "$st" in
+      "initialized=True sealed=False") continue ;;
+      "initialized=False sealed=True")
+        kubectl -n "$NS" exec "$m" -c openbao -- bao operator raft join "http://$leader.$RELEASE-internal:8200" \
+          || echo "unseal: $m did not take the join to $leader; unsealing it anyway" ;;
+      "initialized=True sealed=True") ;;
+      *) die "$m: status $st; fix it before unsealing" ;;
+    esac
+    unseal_member "$m" "$port"; port=$((port + 1))
+  done
+  UNSEAL_KEY=""
+  # Joined members finish unsealing once their Raft state has caught up.
+  for i in $(seq 1 24); do
+    all=1
+    for m in "${MEMBERS[@]}"; do
+      [[ "$(seal_state "$m")" == "initialized=True sealed=False" ]] || all=0
+    done
+    [[ $all -eq 1 ]] && break
+    sleep 5
+  done
+  member_states
+  [[ $all -eq 1 ]] || { echo "unseal: FAILED: not every member reads initialized and unsealed"; exit 1; }
+  echo "unseal: all three members unsealed."
 }
 
 phase_down() {
@@ -733,7 +910,8 @@ case "${1:-}" in
   restore) phase_restore ;;
   checks) phase_checks "${2:-service}" ;;
   roll) phase_roll "${2:-}" "${3:-}" ;;
+  unseal) phase_unseal ;;
   status) require_own_ns; member_states ;;
   down) phase_down ;;
-  *) die "usage: rehearse.sh up|restore|checks [service|member]|roll <member> <tag>|status|down" ;;
+  *) die "usage: rehearse.sh up|restore|unseal|checks [service|member]|roll <member> <tag>|status|down" ;;
 esac

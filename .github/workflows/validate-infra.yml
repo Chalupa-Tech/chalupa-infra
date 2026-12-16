@@ -158,7 +158,6 @@ jobs:
               - 'scripts/ci-tests/openbao-rehearsal-test.sh'
               # The test compares the rehearsal's server config with production's.
               - 'k8s/platform/openbao/values.yaml'
-              - 'ansible/playbooks/openbao-unseal.yml'
               - '.github/workflows/validate-infra.yml'
 
   openbao-rehearsal-test:
@@ -170,9 +169,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Test the rehearsal script, its rendered copy and the unseal playbook's defaults
+      - name: Test the rehearsal script and its rendered copy
         run: |
-          python3 -c 'import yaml, jinja2' || pip install pyyaml jinja2
+          python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/openbao-rehearsal-test.sh
 
   release-workflow-test:
