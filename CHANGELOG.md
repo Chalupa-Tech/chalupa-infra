@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `meta_compact_sync: true`: the running server's background metadata snapshot drops the consumers of an updated stream, so a later restart loses them (nats-server#7939).
   Applied by config reload, with no pod restart.
+  It protects a server only once that server has written a new snapshot after the reload: check `/jsz?raft=true` on all three before any restart.
 
 ### Fixed (platform phase-133, ArgoCD never updated CloudNativePG's CRD schemas)
 
