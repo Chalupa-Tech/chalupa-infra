@@ -16,13 +16,23 @@
 # never to EVENTS. The estimates are Finnhub's on the load day, not the estimate before
 # the release: the live calendar (source finnhub) is the point-in-time record.
 #
-# The last log line, "earnings load summary", gives "published". Once
-# market-store-events-history has drained (num_pending and num_ack_pending both 0 on
-# the consumer's leader, read from jsz as filings-history.yaml says), the stored rows are
-#   SELECT count(*) FROM events WHERE source = 'finnhub_history';
-# which on a first load equals "published". A retry is this Job with args adding
-# "-symbols" and the list from "symbols not loaded" or "earnings load stopped"; delete the
-# finished Job first (its name is reused).
+# "earnings load summary" gives "published": publishes JetStream acknowledged, not rows
+# stored. Once market-store-events-history has drained (num_pending and num_ack_pending both 0
+# on the consumer's leader, read from jsz as filings-history.yaml says), the rows this run
+# stored are
+#   SELECT count(*) FROM events WHERE source = 'finnhub_history' AND received_at >= '<the Job's start time>';
+# which on a first load equals "published". On a repeat, rows the store found unchanged are not
+# stored again: account for the difference with
+# marketstore_event_messages_unchanged_total{source="finnhub_history"}, and for messages the store
+# refused with natsconn_messages_settled_total{consumer="market-store-events-history",outcome="terminated"}
+# and marketstore_event_messages_skipped_total over the run (the reason is in go-market-store's log).
+# A message the store held (marketstore_event_messages_held_total, a store whose
+# EVENTS_HISTORY_SOURCES lacks finnhub_history) is not lost: it stays queued until a store that
+# lists the source takes it.
+# A retry is this Job with args adding "-symbols" and a list: the one from "symbols not loaded" or
+# "earnings load stopped" for what the load did not publish; for rows the store refused, the
+# affected symbols, or the "list" of "earnings load starting" when they cannot be told apart (the
+# store drops rows it already holds unchanged). Delete the finished Job first (its name is reused).
 apiVersion: batch/v1
 kind: Job
 metadata:

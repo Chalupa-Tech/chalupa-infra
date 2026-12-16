@@ -17,6 +17,14 @@ feed:
   # go-event-feed polls these symbols every 5 minutes; the rest of its
   # universe (the SPY list) is polled every 30 minutes.
   watchlist: "AIED,AIEQ,AMD,AMZN,BNTX,BRK.B,DDOG,GE,GEHC,GEV,GMED,GOOG,GRMN,GTBIF,MDB,MTUM,NU,NVDA,PANW,QQQ,RNMBY,SPY,TEVA,TEX,U,UNH,UPS,V,WING"
+  # FINRA's daily short-sale volume (poller finra_short_volume, go-event-feed v0.12.0 and later;
+  # market-data phase 43): true sets FINRA_SHORT_VOLUME=true. A go-market-store older than v0.22.0
+  # terminates finra.short_volume messages while the feed records their dates as stored, so this is
+  # true only while every go-market-store replica is v0.22.0 or later and migration 024 is applied
+  # (without the table the store retries, so the migration may follow the store). Before rolling the
+  # store back below v0.22.0, set it false, check the old feed pod is gone and let market-store-finra
+  # drain the FINRA stream. The first run pulls about 7 million rows (a year), one page at a time.
+  finraShortVolume: true
 
 vault:
   secretPath: "secret/data/schwab-ddowell/finnhub"

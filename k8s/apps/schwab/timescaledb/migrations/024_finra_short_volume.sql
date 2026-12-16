@@ -9,30 +9,22 @@
 -- second index, to keep it smaller.
 --
 -- A separate table, with no value copied into any other table, so that a purge under FINRA's general
--- terms (clause 10.5) is one statement: DELETE FROM finra_short_volume. Stop the dataset first (drop
--- regShoDaily from go-event-feed's FINRA_DATASETS), let market-store-finra drain the FINRA stream, and
--- delete the regsho keys of the FINRA_STATE bucket so nothing is treated as already stored.
+-- terms (clause 10.5) is one statement: DELETE FROM finra_short_volume. Stop the dataset first (set
+-- feed.finraShortVolume false in go-event-feed's values, which sets FINRA_SHORT_VOLUME=false, and check
+-- the pod that ran it is gone) and let market-store-finra drain the FINRA stream. To pull it all again
+-- later, delete the regsho.* keys of the FINRA_STATE bucket and restart go-event-feed (it remembers recent
+-- row versions in memory) before turning the dataset on.
 --
 -- Every version of a row is kept. row_hash is the sha256 of the row's seven values as FINRA sent them
 -- (trade report date, symbol, short, short-exempt and total quantity, market code, reporting facility), so a
 -- revised row has another hash and is a new row; a repeat pull of an unchanged row inserts nothing.
 -- received_at is when go-event-feed first got that version, not FINRA's publication time: the first run
 -- stamps a year of history with one run's times. A backtest asks for rows with received_at <= t.
-DO $$
-DECLARE
-  bad text;
-BEGIN
-  SELECT string_agg(c.relname || ' owned by ' || r.rolname, ', ') INTO bad
-    FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
-   WHERE c.relnamespace = 'public'::regnamespace
-     AND r.rolname <> current_user
-     AND c.relname IN ('finra_short_volume', 'finra_short_volume_latest');
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
-  END IF;
-END $$;
-
-CREATE TABLE IF NOT EXISTS public.finra_short_volume (
+-- A version is its content: a row that returns to values it held before is the earlier version again,
+-- so it inserts nothing and keeps its first received_at; the view then still shows the newer values.
+-- Plain CREATE, not IF NOT EXISTS or OR REPLACE: the file runs once, in one transaction, so a relation
+-- of either name made by anyone else aborts it and records nothing, rather than being adopted.
+CREATE TABLE public.finra_short_volume (
   trade_report_date   date        NOT NULL,
   symbol              text        NOT NULL,
   short_volume        numeric,
@@ -59,15 +51,15 @@ COMMENT ON COLUMN public.finra_short_volume.row_hash IS 'sha256 of the seven val
 COMMENT ON COLUMN public.finra_short_volume.received_at IS 'first time go-event-feed received this version of the row; the value is known no earlier';
 COMMENT ON COLUMN public.finra_short_volume.source IS 'finra.otcMarket.regShoDaily';
 
--- The current picture: the newest version of each symbol, facility and market code of a trade date. Two
+-- The newest version first seen of each symbol, facility and market code of a trade date. Two
 -- rows of one key in one pull share received_at; the view then takes the smaller hash (stable, arbitrary).
-CREATE OR REPLACE VIEW public.finra_short_volume_latest AS
+CREATE VIEW public.finra_short_volume_latest AS
   SELECT DISTINCT ON (trade_report_date, symbol, reporting_facility, market_code) *
   FROM public.finra_short_volume
   ORDER BY trade_report_date, symbol, reporting_facility, market_code, received_at DESC, row_hash;
 
 COMMENT ON VIEW public.finra_short_volume_latest IS
-  'Newest version of each (trade_report_date, symbol, reporting_facility, market_code) in finra_short_volume';
+  'Newest version, by when it was first received, of each (trade_report_date, symbol, reporting_facility, market_code) in finra_short_volume; a return to earlier values is not seen';
 
 -- 020's default privileges give the store every write and grafana SELECT; the store only appends.
 REVOKE UPDATE, DELETE ON public.finra_short_volume FROM marketstore;

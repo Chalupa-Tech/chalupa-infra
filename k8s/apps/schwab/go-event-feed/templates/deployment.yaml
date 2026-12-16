@@ -59,6 +59,9 @@ spec:
                   name: go-event-feed-finra
                   key: FINRA_CLIENT_SECRET
                   optional: true
+            # With the credential set, true also runs finra_short_volume under POLLERS=all (values.yaml says when).
+            - name: FINRA_SHORT_VOLUME
+              value: {{ .Values.feed.finraShortVolume | default false | quote }}
             {{- if .Values.listings.enabled }}
             # With SEC_USER_AGENT set, POLLERS=all also runs listing_snapshots (the daily listing snapshot)
             # and, from v0.8.0, filings_watchlist and filings_universe (SEC's filing index, news-signals
