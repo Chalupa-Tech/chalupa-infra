@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.headline_tags
 name: headline_tags
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "Whether each Finnhub headline names its tagged company, and a keyword event type, one row per headline and method version."
