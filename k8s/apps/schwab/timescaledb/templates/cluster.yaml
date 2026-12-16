@@ -131,6 +131,16 @@ spec:
         connectionLimit: {{ .Values.database.monthlyReportConnectionLimit }}
         passwordSecret:
           name: timescaledb-monthly-report-secret
+      # go-event-feed's headline tagger (news-signals phase 1p): INSERT and SELECT
+      # on headline_tags and SELECT on listing_snapshots_latest, granted in
+      # migration 023, which also creates the role if this reconcile has not yet;
+      # no inRoles.
+      - name: {{ .Values.database.headlineTaggerUser }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .Values.database.headlineTaggerConnectionLimit }}
+        passwordSecret:
+          name: timescaledb-headline-tagger-secret
     services:
       additional:
         - selectorType: rw
