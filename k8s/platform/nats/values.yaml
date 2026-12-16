@@ -35,6 +35,10 @@ nats:
         maxSize: 4Gi
 
   container:
+    # The newest 2.12 chart is 2.12.11; the server is pinned past it to the last
+    # 2.12 patch. Drop this when a chart that carries it (or a newer one) is used.
+    image:
+      tag: 2.12.15-alpine
     resources:
       requests:
         cpu: 10m
