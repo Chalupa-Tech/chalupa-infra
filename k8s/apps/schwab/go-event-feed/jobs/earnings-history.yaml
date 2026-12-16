@@ -34,6 +34,9 @@
 # affected symbols, or the "list" of "earnings load starting" when they cannot be told apart (the
 # store drops rows it already holds unchanged, but only within its EVENTS_LOOKBACK of 180 days: a
 # retry later than that stores every row again as a new chain, so run retries within the lookback).
+# A retry fetches each symbol's four latest quarters as Finnhub serves them that day: a quarter that has
+# rolled out since the first run (the company reported again) cannot be fetched again, so check a retry's
+# rows against the symbols and quarters it was meant to recover.
 # Delete the finished Job first (its name is reused).
 apiVersion: batch/v1
 kind: Job

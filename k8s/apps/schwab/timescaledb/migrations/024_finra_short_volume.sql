@@ -9,7 +9,9 @@
 -- second index, to keep it smaller.
 --
 -- A separate table, with no value copied into any other table, so that a purge under FINRA's general
--- terms (clause 10.5) is one statement: DELETE FROM finra_short_volume. Stop the dataset first (set
+-- terms (clause 10.5) is one statement on the live table: DELETE FROM finra_short_volume (CNPG backups,
+-- archived WAL and the B2 copy keep earlier rows until they expire, so a restore to a time before the purge
+-- needs the DELETE again before the database serves). Stop the dataset first (set
 -- feed.finraShortVolume false in go-event-feed's values, which sets FINRA_SHORT_VOLUME=false, and check
 -- the pod that ran it is gone) and let market-store-finra drain the FINRA stream. To pull it all again
 -- later, delete the regsho.* keys of the FINRA_STATE bucket and restart go-event-feed (it remembers recent
@@ -26,6 +28,10 @@
 -- migration suite replays migrations after clearing the ledger). Ownership is checked after the DDL, in
 -- the same transaction, so a relation of either name that another role made, before or while this runs,
 -- aborts the file and records nothing rather than being adopted.
+-- Names and operators resolve in pg_catalog only (as 007 and 008), so nothing a role that may create in
+-- public has made can run with this migration's rights; every relation below is named with its schema.
+SET LOCAL search_path = pg_catalog, pg_temp;
+
 CREATE TABLE IF NOT EXISTS public.finra_short_volume (
   trade_report_date   date        NOT NULL,
   symbol              text        NOT NULL,
