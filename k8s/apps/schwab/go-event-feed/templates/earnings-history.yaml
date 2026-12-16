@@ -7,10 +7,12 @@
 # run, and ArgoCD creates go-event-feed-earnings-history-<run>. It needs go-event-feed v0.12.0
 # and go-market-store v0.22.0 or later (v0.22.0 lists finnhub_history in
 # EVENTS_HISTORY_SOURCES; an older store holds these messages, unstored, until it does).
-# The Job keeps its own image tag (earningsHistory.imageTag), because a Job's pod template
-# cannot change after creation and the release's deploy PR rewrites image.tag; and it has no
-# ttlSecondsAfterFinished, because selfHeal would create a deleted Job again and so run the
-# load again. Clearing earningsHistory.run removes the finished Job (prune).
+# It runs the chart's release image (one image per chart, the Chart Images Check). A Job's pod
+# template cannot change after creation, so while it is in the chart a release's deploy PR or an
+# edit of the watchlist or NATS values makes ArgoCD's sync of this app fail on the Job: once the
+# load's rows are counted, clear earningsHistory.run in a PR (ArgoCD prunes the Job), which is
+# the end of the run. It has no ttlSecondsAfterFinished, because selfHeal would create a deleted
+# Job again and so run the load again.
 #
 #   kubectl -n schwab-ddowell logs -f job/go-event-feed-earnings-history-<run>
 #
@@ -60,7 +62,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: earnings-history
-          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ required "earningsHistory.imageTag" .Values.earningsHistory.imageTag }}"
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           command: ["./earnings-history"]
           args:
             - "-per-min"
