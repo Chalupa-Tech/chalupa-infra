@@ -32,7 +32,18 @@ Each command runs from the chalupa-infra checkout that holds this directory.
 3. **Unseal (operator).** From `ansible/`:
    `ansible-playbook playbooks/openbao-unseal.yml -e openbao_namespace=openbao-rehearsal -e openbao_release=openbao-rh --ask-vault-pass`
    It unseals `openbao-rh-0` and joins and unseals the other two.
-   Then confirm the copy issues no leases to anything outside it: through `kubectl -n openbao-rehearsal port-forward svc/openbao-rh 18200:8200`, `BAO_ADDR=http://127.0.0.1:18200 bao login -method=userpass username=ddowell` and `BAO_ADDR=http://127.0.0.1:18200 bao secrets list`.
+   Then confirm the copy issues no leases to anything outside it.
+   In one terminal, `kubectl -n openbao-rehearsal port-forward svc/openbao-rh 18200:8200`; in another, the login and listing below.
+   They clear every token and address the shell may hold, so a production token is never sent to the copy, and `-no-store` leaves `~/.vault-token` as it was:
+
+   ```bash
+   bash -c 'set -euo pipefail
+   unset BAO_TOKEN VAULT_TOKEN BAO_AGENT_ADDR VAULT_AGENT_ADDR VAULT_ADDR
+   export BAO_ADDR=http://127.0.0.1:18200
+   t=$(bao login -no-store -token-only -method=userpass username=ddowell)
+   BAO_TOKEN="$t" bao secrets list'
+   ```
+
    Only `kv` mounts (and the built-in `cubbyhole`, `identity`, `sys`) are expected; any engine that issues credentials elsewhere (database, cloud, PKI) means stop and run `down`.
 4. **Baseline on 2.3.1.** `scripts/openbao-rehearsal/rehearse.sh checks service`
    Must print `checks (service): PASS`.
