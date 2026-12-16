@@ -77,10 +77,9 @@ migrations:
 # Database backups: CloudNativePG base backups + continuous WAL archiving to
 # MinIO on fw1, in its own bucket.
 #
-# In-tree barmanObjectStore, not the Barman Cloud plugin: the plugin's current
-# release needs operator >= 1.30 and we run 1.29.0. In-tree is deprecated and
-# is due to be removed in operator 1.31 — migrate to the plugin as part of
-# that operator upgrade, not before.
+# In-tree barmanObjectStore, not the Barman Cloud plugin. In-tree is deprecated
+# and operator 1.30.2 announces its removal in 1.32: migrate to the plugin
+# (which needs operator >= 1.30) before moving to that release.
 #
 # AVAILABILITY COUPLING: while fw1 is unreachable, WAL cannot be archived and
 # accumulates in pg_wal on the data volume until the disk fills and

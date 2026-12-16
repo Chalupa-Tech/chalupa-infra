@@ -6,6 +6,12 @@ nats:
 
     jetstream:
       enabled: true
+      # 2.12.5 writes its cluster metadata snapshot in the background, and one
+      # taken after a stream update leaves out that stream's consumers, which are
+      # then lost on restart (nats-server#7939, fixed in 2.12.6). A blocking
+      # snapshot keeps them. Keep this while a revert to 2.12.5 is possible.
+      merge:
+        meta_compact_sync: true
       fileStore:
         enabled: true
         dir: /data
