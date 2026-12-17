@@ -96,6 +96,12 @@ offsiteCopy:
   # from destroying a version early.
   b2Bucket: chalupa-offsite-27c70e32
   rcloneImage: rclone/rclone:1.76.0
+  # Upload limit in bytes a second: 1M is 1 MiB/s, about 8.4 Mbit/s.
+  # Unlimited, the copy filled the site's uplink: cross-site pings failed
+  # from 05:30 UTC until it ended, every night. The largest night of
+  # 2026-12-12 to 2026-12-16 (7.4 GiB) takes about 2h10m at this rate, inside
+  # each maxDuration below; raise those with the data, not this.
+  bwLimit: 1M
   # Small, most important first. A copy cut short by --max-duration fails
   # the job and resumes where it stopped on the next run.
   buckets:
