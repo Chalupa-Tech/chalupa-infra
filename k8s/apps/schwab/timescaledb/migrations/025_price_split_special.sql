@@ -11,8 +11,11 @@
 -- later, a vendor's events.
 --
 -- Order: none needed. go-schwab-feed's `feed prices` reads this check (pg_get_constraintdef) and
--- refuses to start until it accepts `split_special`, and go-market-store retries, never terminates,
--- a row either check refuses, so the three can deploy in any order.
+-- refuses to start until it accepts `split_special`, and go-market-store from its phase-28g release
+-- retries, never terminates, a row either check refuses, so the three can deploy in any order. Two
+-- rollbacks are not free: a go-market-store older than 28g terminates `split_special` rows (suspend
+-- go-schwab-feed-prices first), and a go-schwab-feed older than 28g appends `split` rows, which
+-- 015's guard refuses on a relabelled base ("not on its base's adjustment basis").
 --
 -- Only the two CHECK constraints change. Each is dropped and added again with the old values and the
 -- new ones, NOT VALID: every stored row passed the old list, which the new one contains, so there is
@@ -40,6 +43,17 @@ SET LOCAL lock_timeout = '10s';
 -- The ALTERs below take these locks anyway; taken first, nothing can change the checks between the
 -- verification and the change.
 LOCK TABLE public.price_daily, public.corporate_actions IN ACCESS EXCLUSIVE MODE;
+
+-- TimescaleDB before 2.20.0 refuses the ADD CONSTRAINT below on compressed chunks; say so first.
+DO $$
+DECLARE
+  v text := (SELECT extversion FROM pg_extension WHERE extname = 'timescaledb');
+BEGIN
+  IF v IS NULL OR string_to_array(split_part(v, '-', 1), '.')::int[] < ARRAY[2, 20] THEN
+    RAISE EXCEPTION '025 needs TimescaleDB 2.20.0 or later to add a check over compressed chunks; this database has %', coalesce(v, 'none');
+  END IF;
+END
+$$;
 
 DO $$
 DECLARE

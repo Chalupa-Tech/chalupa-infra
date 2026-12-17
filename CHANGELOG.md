@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `price_daily.adjustment` accepts `split_special` (Schwab's daily bars as served: splits divided out, spin-offs by one ratio, special dividends subtracted, regular dividends not adjusted), and `corporate_actions.action` accepts `special_dividend` and `spinoff`.
   Both checks are replaced `NOT VALID`, so no compressed chunk is scanned; this needs TimescaleDB 2.20 or later (the cluster runs 2.32.3).
 - Before it changes anything the file requires the old (015) or the new check, exactly, on the hypertable, every chunk and `corporate_actions`, and fails otherwise.
-- No deploy order: go-schwab-feed's `feed prices` refuses to start until the check accepts `split_special`, and go-market-store retries a row either check refuses.
+- No deploy order: go-schwab-feed's `feed prices` refuses to start until the check accepts `split_special`, and go-market-store (from its phase-28g release) retries a row either check refuses.
+  Two rollbacks are not free: before rolling go-market-store back below 28g, suspend `go-schwab-feed-prices`; and once a series is relabelled, a go-schwab-feed older than 28g has its `split` appends refused by 015's guard.
+- 025 fails first, with its own message, on TimescaleDB before 2.20.0.
 
 ### Fixed (the nightly off-site copy filled the site's uplink)
 

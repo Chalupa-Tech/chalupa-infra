@@ -1551,6 +1551,10 @@ pw "$(spc_st "$SC" full complete 3 "$o1" "$d3")"
 [ "$(spc_series)" = "4.9:split_special,10:split_special,11:split_special" ] || fail "025: the relabelled series: $(spc_series)"
 # As of the split fetch's completion the answer is the one read before the relabel.
 [ "$(spc_series "TIMESTAMPTZ '$sa_done'")" = "$before025" ] || fail "025: the as-of read changed: $(spc_series "TIMESTAMPTZ '$sa_done'")"
+# One way: a loader older than 28g appending split rows onto the relabelled base is refused too.
+SE=00000000-0000-0000-0000-000000000205
+pw "$(spc_st "$SE" append loading NULL NULL NULL "$SC"); $(spc_row "$SE" "$d4" 12 split)"
+spc_refused "$(spc_st "$SE" append complete 1 "$d4" "$d4" "$SC")" "a split append on a split_special base" "adjustment basis"
 # Labels and actions not in the lists are still refused, in a compressed chunk and a recent one.
 spc_refused "$(spc_st "$SD" full loading NULL NULL NULL); $(spc_row "$SD" "$o1" 1 special)" "an unknown adjustment in a compressed chunk" "price_daily_adjustment_check"
 spc_refused "$(spc_st "$SD" full loading NULL NULL NULL); $(spc_row "$SD" "$d1" 1 special)" "an unknown adjustment in a recent chunk" "price_daily_adjustment_check"

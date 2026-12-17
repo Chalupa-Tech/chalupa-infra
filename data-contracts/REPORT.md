@@ -1311,7 +1311,7 @@ Limitations: Only a window behind now is refreshed, so a quote that arrives or i
 
 Corporate actions as known: for now splits and special dividends inferred when a symbol's new full fetch differs from its previous one before some date, by a ratio a split can have or by one constant amount (source inferred, vendor free). Later, a vendor's actions.
 Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). Written by go-market-store from prices.action, as price_writer; append-only.
-Limitations: Free sources give no dividends, delistings or mergers. An inferred split is known only once Schwab re-adjusts and the monthly job notices, so known_at is days to weeks after the effective date.
+Limitations: Free sources give no regular dividends, delistings or mergers, and no spin-offs yet (spinoff is in the list for a vendor; the loader infers none). An inferred split or special dividend is known only once Schwab re-adjusts and the monthly job notices, so known_at is days to weeks after the effective date.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
