@@ -164,7 +164,7 @@ data:
             if may("create", "pods", ns) or may("create", "jobs", ns, group="batch"):
                 bad.append(f"claude-session may run workloads in {ns}")
             # Job success is recorded in Job and Pod status: neither may be written.
-            for res, grp in (("jobs", "batch"), ("pods", "")):
+            for res, grp in (("jobs", "batch"), ("pods", ""), ("cronjobs", "batch")):
                 if any(may(v, res, ns, "status", grp) for v in ("patch", "update")):
                     bad.append(f"claude-session may write {res} status in {ns}")
 
