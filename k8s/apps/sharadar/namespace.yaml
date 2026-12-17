@@ -1,0 +1,17 @@
+# Namespace sharadar holds the licensed Sharadar data and nothing else
+# (data-estate phase 3e; storage design section 8). Pod Security restricted;
+# no session identity has a binding here; Vector does not read its pods'
+# logs (k8s/platform/vector/values.yaml). Never pruned or deleted by Argo
+# CD: deleting it is a deliberate act (design section 11).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sharadar
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    data-class: licensed-restricted

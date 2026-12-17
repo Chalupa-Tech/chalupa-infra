@@ -1,0 +1,116 @@
+# The lockout canary (data-estate phase 3e, L6): one random token, made
+# inside the namespace so no session or repository ever holds it, written
+# to a Secret, a ConfigMap and a file on a small volume. The probe in
+# chalupa-brain (scripts/sharadar_lockout_probe.py) tries every route in
+# the storage design's section 8 table against these and fails if any
+# reaches them, or if a token of this form shows up in logs, metric labels
+# or session transcripts. The Job keeps an existing token, so a re-sync
+# never rotates it; it prints nothing but "created" or "kept".
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: canary-writer
+  namespace: sharadar
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: canary-writer
+  namespace: sharadar
+rules:
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    resourceNames: [canary]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: canary-writer
+  namespace: sharadar
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: canary-writer
+subjects:
+  - kind: ServiceAccount
+    name: canary-writer
+    namespace: sharadar
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: canary
+  namespace: sharadar
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn-single
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: canary-seed
+  namespace: sharadar
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: canary-writer
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          image: curlimages/curl:8.11.1
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              sa=/var/run/secrets/kubernetes.io/serviceaccount
+              api="https://kubernetes.default.svc/api/v1/namespaces/sharadar"
+              k() { curl -sS -o /dev/null -w '%{http_code}' --cacert "$sa/ca.crt" \
+                      -H "Authorization: Bearer $(cat "$sa/token")" "$@"; }
+              if [ "$(k "$api/secrets/canary")" = 200 ]; then
+                if [ ! -s /canary/token ] || [ "$(k "$api/configmaps/canary")" != 200 ]; then
+                  echo "secret exists but the file or the configmap is missing" >&2; exit 1
+                fi
+                echo kept; exit 0
+              fi
+              t="SHARADAR-CANARY-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+              umask 077
+              printf '%s\n' "$t" > /canary/token
+              b=$(printf '%s' "$t" | base64 | tr -d '\n')
+              for kind in secrets configmaps; do
+                if [ "$kind" = secrets ]; then body="{\"metadata\":{\"name\":\"canary\"},\"data\":{\"token\":\"$b\"}}"
+                else body="{\"metadata\":{\"name\":\"canary\"},\"data\":{\"token\":\"$t\"}}"; fi
+                code=$(k -X POST -H 'Content-Type: application/json' -d "$body" "$api/$kind")
+                case "$code" in 201|409) ;; *) echo "create $kind: HTTP $code" >&2; exit 1;; esac
+              done
+              echo created
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          volumeMounts:
+            - name: canary
+              mountPath: /canary
+      volumes:
+        - name: canary
+          persistentVolumeClaim:
+            claimName: canary

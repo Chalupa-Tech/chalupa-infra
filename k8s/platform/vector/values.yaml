@@ -31,6 +31,11 @@ vector:
     sources:
       kubernetes_logs:
         type: kubernetes_logs
+        # Data-estate phase 3e (L6): namespace sharadar holds licensed data,
+        # so its pods' logs are never read, counted or shipped. Pod log
+        # directories are named <namespace>_<pod>_<uid>.
+        exclude_paths_glob_patterns:
+          - /var/log/pods/sharadar_*/**
 
       # Vector's own metrics (events in/out, errors, buffers), exposed by
       # the prom_exporter sink below (platform phase-95).

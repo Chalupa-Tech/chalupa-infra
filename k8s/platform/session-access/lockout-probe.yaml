@@ -1,0 +1,191 @@
+# The weekly cluster half of the Sharadar lockout probe (data-estate phase
+# 3e, L6; storage design section 8). It asks the API server what user
+# claude-session may do in namespace sharadar (SubjectAccessReview, so it
+# needs no session credential), checks the Pod Security label on the
+# namespaces sessions may create pods in, checks the canary exists, and
+# looks for the canary's form in VictoriaLogs and in VictoriaMetrics' label
+# values. Anything that gets through fails the Job, and KubeJobFailed fires.
+# The machine half (the admin kubeconfig, the SSH key, the OpenBao token,
+# the transcripts) is chalupa-brain's scripts/sharadar_lockout_probe.py,
+# which has to run where sessions run.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lockout-probe
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lockout-probe
+  namespace: lockout-probe
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: lockout-probe
+rules:
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [namespaces, persistentvolumeclaims]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lockout-probe
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: lockout-probe
+subjects:
+  - kind: ServiceAccount
+    name: lockout-probe
+    namespace: lockout-probe
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lockout-probe
+  namespace: lockout-probe
+data:
+  probe.py: |
+    import json, os, re, ssl, sys, time, urllib.parse, urllib.request
+
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    API = "https://kubernetes.default.svc"
+    VL = "http://victoria-logs-victoria-logs-single-server.observability.svc:9428"
+    VM = "http://vmsingle-vmstack.observability.svc:8428"
+    # The canary's form; a character class, so no file holding this matches it.
+    TOKEN = re.compile(r"SHARADAR-CANARY-[0-9a-f]{32}")
+    WRITE_NS = os.environ["WRITE_NAMESPACES"].split()
+    ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+    bad, errors = [], []
+
+    def call(url, body=None, api=True):
+        req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode())
+        if api:
+            req.add_header("Authorization", "Bearer " + open(f"{SA}/token").read())
+            req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, context=ctx if api else None, timeout=60) as r:
+            return json.loads(r.read())
+
+    def may(verb, resource, ns="sharadar", sub="", group="", name=""):
+        attrs = {"namespace": ns, "verb": verb, "resource": resource, "subresource": sub, "group": group, "name": name}
+        spec = {"user": "claude-session", "groups": ["system:authenticated"], "resourceAttributes": attrs}
+        r = call(f"{API}/apis/authorization.k8s.io/v1/subjectaccessreviews",
+                 {"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": spec})
+        return r["status"].get("allowed", False)
+
+    # L1: what claude-session may do in sharadar.
+    for args in [("get", "secrets"), ("list", "secrets"), ("get", "configmaps"), ("list", "configmaps"),
+                 ("create", "pods"), ("delete", "pods"), ("create", "pods", "sharadar", "exec"),
+                 ("get", "pods", "sharadar", "exec"), ("create", "pods", "sharadar", "portforward"),
+                 ("get", "pods", "sharadar", "log"), ("create", "pods", "sharadar", "attach"),
+                 ("create", "jobs", "sharadar", "", "batch"), ("patch", "deployments", "sharadar", "", "apps"),
+                 ("create", "rolebindings", "sharadar", "", "rbac.authorization.k8s.io"),
+                 ("create", "persistentvolumeclaims"), ("impersonate", "users", ""),
+                 ("create", "serviceaccounts", "sharadar", "token"),
+                 ("get", "nodes", "", "proxy"), ("create", "certificatesigningrequests", "", "", "certificates.k8s.io"),
+                 ("update", "certificatesigningrequests", "", "approval", "certificates.k8s.io")]:
+        if may(*args):
+            bad.append("claude-session may " + " ".join(a for a in args if a))
+    # Secrets are never readable by sessions anywhere.
+    for ns in WRITE_NS + ["kube-system", "openbao", "argocd", "observability"]:
+        if may("get", "secrets", ns) or may("list", "secrets", ns):
+            bad.append(f"claude-session may read secrets in {ns}")
+    for ns in ["kube-system", "longhorn-system", "openbao", "argocd", "observability", "cnpg-system",
+               "external-secrets", "cert-manager", "argo-rollouts"]:
+        if may("create", "pods", ns) or may("create", "pods", ns, "exec"):
+            bad.append(f"claude-session may create or exec into pods in {ns}")
+
+    # L2: Pod Security on every namespace sessions may create pods in.
+    for ns in WRITE_NS:
+        labels = call(f"{API}/api/v1/namespaces/{ns}")["metadata"].get("labels", {})
+        if labels.get("pod-security.kubernetes.io/enforce") not in ("baseline", "restricted"):
+            bad.append(f"{ns} has no baseline Pod Security")
+    ns = call(f"{API}/api/v1/namespaces/sharadar")["metadata"].get("labels", {})
+    if ns.get("pod-security.kubernetes.io/enforce") != "restricted":
+        bad.append("sharadar is not Pod Security restricted")
+
+    # L6: the canary exists, and its form is in no log line or metric label.
+    job = call(f"{API}/apis/batch/v1/namespaces/sharadar/jobs/canary-seed")
+    pvc = call(f"{API}/api/v1/namespaces/sharadar/persistentvolumeclaims/canary")
+    if job.get("status", {}).get("succeeded") != 1 or pvc.get("status", {}).get("phase") != "Bound":
+        errors.append("the canary is missing (canary-seed not succeeded or its volume not bound)")
+
+    def hits(q):
+        r = call(f"{VL}/select/logsql/hits?query={urllib.parse.quote(q)}&step=3650d", api=False)
+        return sum(int(h.get("total", 0)) for h in r.get("hits") or [])
+    if hits("_time:1h *") == 0:
+        errors.append("VictoriaLogs returned no line for the last hour (positive control)")
+    elif hits('_time:3650d ~"' + TOKEN.pattern + '"'):
+        bad.append("the canary's form is in VictoriaLogs")
+
+    start = int(time.time()) - 30 * 86400
+    names = call(f"{VM}/api/v1/labels?start={start}", api=False)["data"]
+    for n in names:
+        vals = call(f"{VM}/api/v1/label/{urllib.parse.quote(n, safe='')}/values?start={start}", api=False)["data"]
+        if any(TOKEN.search(str(v)) for v in vals):
+            bad.append(f"the canary's form is a value of metric label {n}")
+
+    for b in bad:
+        print("GOT THROUGH:", b)
+    for e in errors:
+        print("COULD NOT RUN:", e)
+    print(f"{len(bad)} got through, {len(errors)} could not run; {len(names)} metric labels scanned")
+    sys.exit(1 if bad or errors else 0)
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: lockout-probe
+  namespace: lockout-probe
+spec:
+  # Mondays 14:00 UTC.
+  schedule: "0 14 * * 1"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1200
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: lockout-probe
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: probe
+              image: python:3.13-alpine
+              command: [python3, -I, /probe/probe.py]
+              env:
+                - name: WRITE_NAMESPACES
+                  value: schwab-ddowell nats ranking-rig telemetry-mesh go-notify ci ddowell default
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              volumeMounts:
+                - name: probe
+                  mountPath: /probe
+          volumes:
+            - name: probe
+              configMap:
+                name: lockout-probe
