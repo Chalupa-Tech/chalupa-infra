@@ -53,7 +53,13 @@ kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.
   | base64 -d > "$work/ca.pem"
 # A server URL carrying user:password@ would copy that credential into
 # the sessions' file.
-case "$server" in https://*@*|*://*@*) echo "refusing: the server URL holds credentials" >&2; exit 1 ;; esac
+# Only https://host[:port][/path], with no user:password@ anywhere (a
+# server without a scheme gets one from client-go and keeps its userinfo).
+case "$server" in
+  *@*) echo "refusing: the server URL holds credentials" >&2; exit 1 ;;
+  https://?*) ;;
+  *) echo "refusing: the server URL is not https://" >&2; exit 1 ;;
+esac
 # Only the CA certificates, parsed and written anew: anything else in the
 # admin file's bundle (a private key above all) never reaches the output.
 openssl crl2pkcs7 -nocrl -certfile "$work/ca.pem" 2>/dev/null | openssl pkcs7 -print_certs 2>/dev/null \

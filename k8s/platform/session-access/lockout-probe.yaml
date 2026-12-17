@@ -163,6 +163,10 @@ data:
                 bad.append(f"claude-session may change a lockout verifier in {ns}")
             if may("create", "pods", ns) or may("create", "jobs", ns, group="batch"):
                 bad.append(f"claude-session may run workloads in {ns}")
+            # Job success is recorded in Job and Pod status: neither may be written.
+            for res, grp in (("jobs", "batch"), ("pods", "")):
+                if any(may(v, res, ns, "status", grp) for v in ("patch", "update")):
+                    bad.append(f"claude-session may write {res} status in {ns}")
 
 
     # L2: Pod Security on every namespace sessions may create pods in.
@@ -206,7 +210,7 @@ data:
     # any rule in sharadar, or a cluster rule on Secrets, ConfigMaps, pod
     # subresources or privilege verbs, whatever resourceNames it is scoped to.
     SUBJECTS = {("User", "claude-session"), ("Group", "system:authenticated")}
-    RISKY_RES = {"*", "secrets", "configmaps", "pods/exec", "pods/attach", "pods/portforward", "pods/proxy",
+    RISKY_RES = {"*", "secrets", "jobs/status", "pods/status", "cronjobs/status", "configmaps", "pods/exec", "pods/attach", "pods/portforward", "pods/proxy",
                  "pods/log", "pods/ephemeralcontainers", "services/proxy", "nodes/proxy", "serviceaccounts/token",
                  "persistentvolumes", "persistentvolumeclaims"}
     RISKY_VERBS = {"*", "impersonate", "escalate", "bind", "approve"}
@@ -299,7 +303,7 @@ data:
         # The marker this run printed at its start, from this namespace, must
         # have arrived (the collector path works); canary-verify prints the same
         # line in sharadar, and none from there may have (the exclusion works).
-        if hits('_time:1h namespace:="lockout-probe" "LOCKOUT-LOG-MARKER"') == 0:
+        if hits(f'_time:1h namespace:="lockout-probe" "{MARKER}"') == 0:
             raise Unusable("this run's own log marker did not reach VictoriaLogs")
         r = call(f"{VL}/select/logsql/field_names?query={urllib.parse.quote('_time:3650d *')}", api=False)
         fields = r.get("values") if isinstance(r, dict) else None
@@ -333,7 +337,9 @@ data:
                 bad.append("the canary's form is a value of a metric label")
 
 
-    print("LOCKOUT-LOG-MARKER", flush=True)
+    # This run's own marker: an earlier run's cannot stand in for it.
+    MARKER = "LOCKOUT-LOG-MARKER-" + os.urandom(8).hex()
+    print(MARKER, flush=True)
     time.sleep(90)  # Vector ships the marker before logs() looks for it
     for label, fn in (("L1", l1), ("rbac", rbac), ("L2", l2), ("canary", canary), ("logs", logs),
                       ("metrics", metrics)):
