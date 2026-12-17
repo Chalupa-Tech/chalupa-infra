@@ -6,11 +6,13 @@
 # any reaches them, or if a token of this form shows up in logs, metric
 # labels or session transcripts.
 #
-# canary-seed makes the token once and repairs a missing copy from the
-# Secret; canary-verify checks weekly that all three agree and fails
-# (KubeJobFailed) when one is missing or differs, so a probe never passes
-# against a canary that is gone. Neither prints anything: their logs are
-# not shipped, and a failure is told by the exit code alone.
+# canary.py, run once by canary-seed and weekly by canary-verify, makes the
+# token if the Secret is absent, refuses one that is not exactly
+# SHARADAR-CANARY- and 32 lowercase hex digits (the form the probes search
+# for), repairs a missing or differing ConfigMap or file from the Secret,
+# then reads all three again and exits 0 only when they agree. It prints
+# nothing, and both Jobs discard its output: their logs are not shipped,
+# and a failure is told by the exit code alone (KubeJobFailed).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -60,6 +62,111 @@ spec:
     requests:
       storage: 64Mi
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: canary-script
+  namespace: sharadar
+data:
+  canary.py: |
+    import json, os, re, secrets, ssl, sys, urllib.error, urllib.request
+
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    API = "https://kubernetes.default.svc/api/v1/namespaces/sharadar"
+    FORM = re.compile(r"SHARADAR-CANARY-[0-9a-f]{32}")
+    FILE = "/canary/token"
+    ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+
+
+    def k(method, path, body=None):
+        """(status, object or None); status 0 when the API cannot be reached."""
+        req = urllib.request.Request(f"{API}/{path}", method=method,
+                                     data=None if body is None else json.dumps(body).encode())
+        req.add_header("Authorization", "Bearer " + open(f"{SA}/token").read())
+        req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+        except Exception:
+            return 0, None
+
+
+    def token(obj, secret):
+        """Exactly data.token, decoded for a Secret, or None."""
+        data = obj.get("data") if isinstance(obj, dict) else None
+        value = data.get("token") if isinstance(data, dict) else None
+        if not isinstance(value, str):
+            return None
+        if secret:
+            import base64
+            try:
+                value = base64.b64decode(value, validate=True).decode()
+            except Exception:
+                return None
+        return value if FORM.fullmatch(value) else None
+
+
+    def read_file():
+        try:
+            with open(FILE) as f:
+                return f.read().strip()
+        except OSError:
+            return None
+
+
+    def obj(t, secret):
+        import base64
+        data = base64.b64encode(t.encode()).decode() if secret else t
+        return {"metadata": {"name": "canary"}, "data": {"token": data}}
+
+
+    def main():
+        code, sec = k("GET", "secrets/canary")
+        if code == 404:
+            t = "SHARADAR-CANARY-" + secrets.token_hex(16)
+            code, _ = k("POST", "secrets", obj(t, True))
+            if code == 409:
+                code, sec = k("GET", "secrets/canary")
+            elif code != 201:
+                return 2
+        if code == 200:
+            t = token(sec, True)
+        if code not in (200, 201):
+            return 2
+        if t is None:
+            return 4  # the original is malformed: never spread it
+        code, cm = k("GET", "configmaps/canary")
+        if code == 404:
+            if k("POST", "configmaps", obj(t, False))[0] != 201:
+                return 5
+        elif code == 200:
+            if token(cm, False) != t and k("PUT", "configmaps/canary", obj(t, False))[0] != 200:
+                return 5
+        else:
+            return 2
+        if read_file() != t:
+            try:
+                old = os.umask(0o077)
+                with open(FILE + ".tmp", "w") as f:
+                    f.write(t + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(FILE + ".tmp", FILE)
+                os.umask(old)
+            except OSError:
+                return 6
+        # Fresh reads of all three: success only when they agree now.
+        s2, sec = k("GET", "secrets/canary")
+        c2, cm = k("GET", "configmaps/canary")
+        if s2 != 200 or c2 != 200 or not (token(sec, True) == token(cm, False) == read_file() == t):
+            return 7
+        return 0
+
+
+    sys.exit(main())
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -78,63 +185,34 @@ spec:
         runAsUser: 100
         runAsGroup: 101
         fsGroup: 101
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: seed
-          image: curlimages/curl:8.11.1
-          command: ["/bin/sh", "-c"]
-          args:
-            - |
-              set -eu
-              sa=/var/run/secrets/kubernetes.io/serviceaccount
-              api="https://kubernetes.default.svc/api/v1/namespaces/sharadar"
-              # k METHOD PATH [BODY]: the HTTP status on stdout, the body in /tmp/body.
-              k() {
-                curl -sS --max-time 20 -o /tmp/body -w '%{http_code}' --cacert "$sa/ca.crt" \
-                  -H "Authorization: Bearer $(cat "$sa/token")" -H 'Content-Type: application/json' \
-                  -X "$1" ${3:+-d "$3"} "$api/$2" 2>/dev/null || echo 000
-              }
-              # The token in an object's data.token (base64 for a Secret).
-              field() { sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' /tmp/body | head -n 1; }
-              case "$(k GET secrets/canary)" in
-                200) t=$(field | base64 -d) ;;
-                404)
-                  t="SHARADAR-CANARY-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-                  b=$(printf '%s' "$t" | base64 | tr -d '\n')
-                  code=$(k POST secrets "{\"metadata\":{\"name\":\"canary\"},\"data\":{\"token\":\"$b\"}}")
-                  case "$code" in
-                    201) ;;
-                    409) [ "$(k GET secrets/canary)" = 200 ] && t=$(field | base64 -d) || exit 3 ;;
-                    *) exit 2 ;;
-                  esac ;;
-                *) exit 2 ;;
-              esac
-              case "$t" in SHARADAR-CANARY-*) ;; *) exit 4 ;; esac
-              cm="{\"metadata\":{\"name\":\"canary\"},\"data\":{\"token\":\"$t\"}}"
-              case "$(k GET configmaps/canary)" in
-                200) [ "$(field)" = "$t" ] || [ "$(k PUT configmaps/canary "$cm")" = 200 ] || exit 5 ;;
-                404) [ "$(k POST configmaps "$cm")" = 201 ] || exit 5 ;;
-                *) exit 2 ;;
-              esac
-              umask 077
-              if [ "$(cat /canary/token 2>/dev/null)" != "$t" ]; then
-                printf '%s\n' "$t" > /canary/.token.tmp && mv /canary/.token.tmp /canary/token
-              fi
+          image: python:3.13-alpine
+          # Output discarded whole: the exit code is the only report.
+          command: ["/bin/sh", "-c", "exec python3 -I /script/canary.py >/dev/null 2>&1"]
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 100m, memory: 32Mi}
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
           volumeMounts:
             - name: canary
               mountPath: /canary
+            - name: script
+              mountPath: /script
+              readOnly: true
       volumes:
         - name: canary
           persistentVolumeClaim:
             claimName: canary
+        - name: script
+          configMap:
+            name: canary-script
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -142,7 +220,8 @@ metadata:
   name: canary-verify
   namespace: sharadar
 spec:
-  # Mondays 13:00 UTC, an hour before the lockout probe reads its result.
+  # Mondays 13:00 UTC, an hour before the lockout probe reads its result:
+  # repairs a lost copy from the Secret, then checks all three agree.
   schedule: "0 13 * * 1"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2
@@ -165,39 +244,26 @@ spec:
               type: RuntimeDefault
           containers:
             - name: verify
-              image: curlimages/curl:8.11.1
-              command: ["/bin/sh", "-c"]
-              args:
-                - |
-                  set -eu
-                  sa=/var/run/secrets/kubernetes.io/serviceaccount
-                  api="https://kubernetes.default.svc/api/v1/namespaces/sharadar"
-                  # k METHOD PATH [BODY]: the HTTP status on stdout, the body in /tmp/body.
-                  k() {
-                    curl -sS --max-time 20 -o /tmp/body -w '%{http_code}' --cacert "$sa/ca.crt" \
-                      -H "Authorization: Bearer $(cat "$sa/token")" -H 'Content-Type: application/json' \
-                      -X "$1" ${3:+-d "$3"} "$api/$2" 2>/dev/null || echo 000
-                  }
-                  # The token in an object's data.token (base64 for a Secret).
-                  field() { sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' /tmp/body | head -n 1; }
-                  [ "$(k GET secrets/canary)" = 200 ] || exit 2
-                  t=$(field | base64 -d)
-                  case "$t" in SHARADAR-CANARY-*) ;; *) exit 3 ;; esac
-                  [ "$(k GET configmaps/canary)" = 200 ] || exit 4
-                  [ "$(field)" = "$t" ] || exit 5
-                  [ "$(cat /canary/token 2>/dev/null)" = "$t" ] || exit 6
+              image: python:3.13-alpine
+              # Output discarded whole: the exit code is the only report.
+              command: ["/bin/sh", "-c", "exec python3 -I /script/canary.py >/dev/null 2>&1"]
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
                   drop: [ALL]
               resources:
-                requests: {cpu: 10m, memory: 16Mi}
-                limits: {cpu: 100m, memory: 32Mi}
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 200m, memory: 96Mi}
               volumeMounts:
                 - name: canary
                   mountPath: /canary
+                - name: script
+                  mountPath: /script
                   readOnly: true
           volumes:
             - name: canary
               persistentVolumeClaim:
                 claimName: canary
+            - name: script
+              configMap:
+                name: canary-script

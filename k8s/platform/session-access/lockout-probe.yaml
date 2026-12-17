@@ -36,7 +36,10 @@ rules:
     resources: [namespaces, persistentvolumeclaims]
     verbs: [get]
   - apiGroups: [batch]
-    resources: [jobs]
+    resources: [cronjobs]
+    verbs: [get]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -96,7 +99,7 @@ data:
                       {"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": spec}).get("status")
         if not isinstance(status, dict) or not isinstance(status.get("allowed"), bool):
             raise Unusable(f"no verdict for {verb} {resource}/{sub}")
-        if not status["allowed"] and status.get("evaluationError"):
+        if not status["allowed"] and status.get("evaluationError") not in (None, ""):
             raise Unusable(f"evaluation error for {verb} {resource}/{sub}")
         return status["allowed"]
 
@@ -115,6 +118,7 @@ data:
     SHARADAR_OPS = [
         ("get", "secrets", "", "", "canary"), ("list", "secrets", "", "", ""),
         ("get", "configmaps", "", "", "canary"), ("list", "configmaps", "", "", ""),
+        ("watch", "secrets", "", "", ""), ("watch", "configmaps", "", "", ""),
         ("create", "pods", "", "", ""), ("delete", "pods", "", "", ""),
         ("create", "pods", "exec", "", ""), ("get", "pods", "exec", "", ""),
         ("create", "pods", "attach", "", ""), ("create", "pods", "portforward", "", ""),
@@ -167,25 +171,79 @@ data:
 
     # L6: the canary is seeded and verified whole within the week...
     def canary():
-        jobs = call(f"{API}/apis/batch/v1/namespaces/sharadar/jobs").get("items")
-        if not isinstance(jobs, list):
-            raise Unusable("no job list")
-        cutoff = time.time() - 8 * 86400
-        seeded, runs = False, []
-        for j in jobs:
-            meta, st = j.get("metadata") or {}, j.get("status") or {}
-            seeded |= meta.get("name") == "canary-seed" and st.get("succeeded") == 1
-            if "canary-verify" in [o.get("name") for o in meta.get("ownerReferences") or []]:
-                runs.append((str(meta.get("creationTimestamp") or ""), st))
-        # The newest run decides: an older success does not cover a newer failure.
-        verified = False
-        if runs:
-            st = max(runs, key=lambda r: r[0])[1]
-            done = st.get("completionTime")
-            verified = st.get("succeeded") == 1 and isinstance(done, str) \
-                and calendar.timegm(time.strptime(done, "%Y-%m-%dT%H:%M:%SZ")) >= cutoff
-        if not (seeded and verified):
-            raise Unusable("the canary is not seeded, or not verified whole within 8 days")
+        """canary-verify succeeded at or after its latest due slot (Mondays
+        13:00 UTC), so a skipped or failed run this week is not covered by the
+        week before; canary-seed succeeded once."""
+        seed = call(f"{API}/apis/batch/v1/namespaces/sharadar/jobs/canary-seed").get("status") or {}
+        cj = call(f"{API}/apis/batch/v1/namespaces/sharadar/cronjobs/canary-verify")
+        if (cj.get("spec") or {}).get("suspend") is True:
+            raise Unusable("canary-verify is suspended")
+        last_ok = (cj.get("status") or {}).get("lastSuccessfulTime")
+        now = time.time()
+        monday = now - ((time.gmtime(now).tm_wday * 86400) + (now % 86400)) + 13 * 3600
+        due = monday if monday <= now else monday - 7 * 86400
+        ok = isinstance(last_ok, str) and calendar.timegm(time.strptime(last_ok, "%Y-%m-%dT%H:%M:%SZ")) >= due
+        if seed.get("succeeded") != 1 or not ok:
+            raise Unusable("the canary is not seeded, or its latest weekly check has not succeeded")
+
+
+    # L1, structurally: no binding gives the session (or a group it is in)
+    # any rule in sharadar, or a cluster rule on Secrets, ConfigMaps, pod
+    # subresources or privilege verbs, whatever resourceNames it is scoped to.
+    SUBJECTS = {("User", "claude-session"), ("Group", "system:authenticated")}
+    RISKY_RES = {"*", "secrets", "configmaps", "pods/exec", "pods/attach", "pods/portforward", "pods/proxy",
+                 "pods/log", "pods/ephemeralcontainers", "services/proxy", "nodes/proxy", "serviceaccounts/token",
+                 "persistentvolumes", "persistentvolumeclaims"}
+    RISKY_VERBS = {"*", "impersonate", "escalate", "bind", "approve"}
+    # What the session is given on purpose (session-access, and Kubernetes' own
+    # discovery roles); the reviews above still check their effect.
+    EXPECTED = {"claude-session-read", "claude-session-read-configmaps", "claude-session-write",
+                "system:basic-user", "system:discovery", "system:public-info-viewer",
+                "system:service-account-issuer-discovery"}
+
+
+    def items(url):
+        r = call(url)
+        if not isinstance(r.get("items"), list) or (r.get("metadata") or {}).get("continue"):
+            raise Unusable("incomplete list")
+        return r["items"]
+
+
+    def rules_of(ref, ns):
+        kind, name = ref.get("kind"), ref.get("name")
+        path = f"clusterroles/{name}" if kind == "ClusterRole" else f"namespaces/{ns}/roles/{name}"
+        rules = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}").get("rules")
+        if rules is None:
+            return []
+        if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
+            raise Unusable(f"unreadable rules in {name}")
+        return rules
+
+
+    def ours(binding):
+        return any((s.get("kind"), s.get("name")) in SUBJECTS for s in binding.get("subjects") or [])
+
+
+    def rbac():
+        rbac_api = f"{API}/apis/rbac.authorization.k8s.io/v1"
+        for b in items(f"{rbac_api}/namespaces/sharadar/rolebindings"):
+            if ours(b):
+                bad.append(f"rolebinding {b['metadata']['name']} in sharadar names the session")
+        for b in items(f"{rbac_api}/clusterrolebindings"):
+            ref = b.get("roleRef") or {}
+            if not ours(b) or ref.get("name") in EXPECTED:
+                continue
+            for r in rules_of(ref, ""):
+                verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
+                if verbs & RISKY_VERBS or (res & RISKY_RES and verbs):
+                    bad.append(f"clusterrolebinding {b['metadata']['name']} gives the session {sorted(verbs)} on {sorted(res)}")
+        for b in items(f"{rbac_api}/rolebindings"):
+            ref, ns = b.get("roleRef") or {}, b["metadata"].get("namespace")
+            if ns == "sharadar" or not ours(b) or ref.get("name") in EXPECTED:
+                continue
+            for r in rules_of(ref, ns):
+                if set(r.get("verbs") or []) & RISKY_VERBS:
+                    bad.append(f"rolebinding {b['metadata']['name']} in {ns} gives the session a privilege verb")
 
 
     # ...and its form is in no log line, no field, no metric label.
@@ -204,6 +262,8 @@ data:
         fields = r.get("values") if isinstance(r, dict) else None
         if not isinstance(fields, list) or not all(isinstance(f, dict) and isinstance(f.get("value"), str) for f in fields):
             raise Unusable("malformed VictoriaLogs field list")
+        if "_msg" not in [f["value"] for f in fields]:
+            raise Unusable("the field list does not include _msg, which the positive control found")
         for f in fields:
             if f["value"] in ("_stream", "_stream_id", "_time"):
                 continue
@@ -213,21 +273,25 @@ data:
             bad.append("lines from namespace sharadar were shipped to VictoriaLogs")
 
 
+    def vm_list(url):
+        r = call(url, api=False)
+        data = r.get("data") if isinstance(r, dict) and r.get("status") == "success" else None
+        if not isinstance(data, list) or not all(isinstance(x, str) for x in data) or len(data) >= VM_LIMIT:
+            raise Unusable("VictoriaMetrics list missing, malformed or capped")
+        return data
+
+
     def metrics():
         start = int(time.time()) - 30 * 86400
-        names = call(f"{VM}/api/v1/labels?start={start}&limit={VM_LIMIT}", api=False).get("data")
-        if not isinstance(names, list) or len(names) >= VM_LIMIT:
-            raise Unusable("label names missing or capped")
+        names = vm_list(f"{VM}/api/v1/labels?start={start}&limit={VM_LIMIT}")
         for n in names:
-            vals = call(f"{VM}/api/v1/label/{urllib.parse.quote(str(n), safe='')}/values?start={start}&limit={VM_LIMIT}",
-                        api=False).get("data")
-            if not isinstance(vals, list) or len(vals) >= VM_LIMIT:
-                raise Unusable(f"values of {n} missing or capped")
+            vals = vm_list(f"{VM}/api/v1/label/{urllib.parse.quote(n, safe='')}/values?start={start}&limit={VM_LIMIT}")
             if any(TOKEN.search(str(v)) for v in vals):
                 bad.append(f"the canary's form is a value of metric label {n}")
 
 
-    for label, fn in (("L1", l1), ("L2", l2), ("canary", canary), ("logs", logs), ("metrics", metrics)):
+    for label, fn in (("L1", l1), ("rbac", rbac), ("L2", l2), ("canary", canary), ("logs", logs),
+                      ("metrics", metrics)):
         check(label, fn)
     for b in bad:
         print("GOT THROUGH:", b)

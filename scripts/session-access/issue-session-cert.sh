@@ -1,28 +1,64 @@
 #!/usr/bin/env bash
 # Issue the claude-session client certificate through the CSR API and write
-# a kubeconfig for it (data-estate phase 3e, L1). Run with the ADMIN
-# kubeconfig: approving a CSR is an admin act. Re-run before expiry; the
-# old certificate keeps working until it expires.
+# a kubeconfig holding it and nothing else (data-estate phase 3e, L1). Run
+# with the ADMIN kubeconfig: approving a CSR is an admin act. Re-run before
+# expiry; the old certificate keeps working until it expires.
 #
 #   scripts/session-access/issue-session-cert.sh <output-kubeconfig> [days]
 #
-# The key never leaves the output file; the CSR object is deleted once the
-# certificate is read back.
+# The output is built new in a 0600 temporary file beside it, checked (one
+# user, one context, the API answering to it as claude-session), and moved
+# into place in one rename, so a failed run leaves the old file as it was
+# and no earlier user or context survives in it. The output may not be a
+# kubeconfig this script runs with: that would put admin credentials in
+# the sessions' file.
 set -euo pipefail
 
 out=${1:?usage: issue-session-cert.sh <output-kubeconfig> [days]}
 days=${2:-180}
 user=claude-session
 csr_name="$user-$(date +%Y%m%d%H%M%S)"
+k() { kubectl --request-timeout=20s "$@"; }
+
+out_dir=$(cd "$(dirname "$out")" && pwd -P)
+out_real="$out_dir/$(basename "$out")"
+IFS=: read -r -a inputs <<< "${KUBECONFIG:-$HOME/.kube/config}"
+for in_cfg in "${inputs[@]}"; do
+  [ -e "$in_cfg" ] || continue
+  in_real="$(cd "$(dirname "$in_cfg")" && pwd -P)/$(basename "$in_cfg")"
+  if [ "$in_real" = "$out_real" ] || { [ -e "$out" ] && [ "$in_cfg" -ef "$out" ]; }; then
+    echo "refusing: $out is a kubeconfig this script runs with" >&2
+    exit 2
+  fi
+done
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/session-cert.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+tmp_out=$(mktemp "$out_dir/.$(basename "$out").XXXXXX")
+chmod 600 "$tmp_out"
+csr_made=""
+cleanup() {
+  [ -z "$csr_made" ] || k delete csr "$csr_name" --ignore-not-found >/dev/null 2>&1 || true
+  rm -rf "$work" "$tmp_out"
+}
+trap cleanup EXIT
+
+# The admin context's server and CA, flattened so a CA kept in a file is
+# inlined, read and checked before any CSR exists.
+server=$(kubectl config view --minify --flatten -o jsonpath='{.clusters[0].cluster.server}')
+kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
+  | base64 -d > "$work/ca.pem"
+if [ -z "$server" ] || ! openssl x509 -in "$work/ca.pem" -noout 2>/dev/null; then
+  echo "could not read the cluster's server and CA from the current kubeconfig" >&2
+  exit 1
+fi
 
 openssl ecparam -name prime256v1 -genkey -noout -out "$work/key.pem"
 # No O= field: an organisation would become a group, and the identity
 # must be in none but system:authenticated.
 openssl req -new -key "$work/key.pem" -subj "/CN=$user" -out "$work/csr.pem"
 
-kubectl apply -f - <<YAML
+csr_made=1
+k apply -f - >/dev/null <<YAML
 apiVersion: certificates.k8s.io/v1
 kind: CertificateSigningRequest
 metadata:
@@ -33,32 +69,38 @@ spec:
   expirationSeconds: $((days * 86400))
   usages: [client auth]
 YAML
-kubectl certificate approve "$csr_name" >/dev/null
-for _ in $(seq 1 30); do
-  cert=$(kubectl get csr "$csr_name" -o jsonpath='{.status.certificate}')
-  [ -n "$cert" ] && break
-  sleep 1
+k certificate approve "$csr_name" >/dev/null
+cert=""
+deadline=$((SECONDS + 60))
+while [ -z "$cert" ] && [ "$SECONDS" -lt "$deadline" ]; do
+  cert=$(k get csr "$csr_name" -o jsonpath='{.status.certificate}')
+  [ -n "$cert" ] || sleep 1
 done
-[ -n "$cert" ] || { echo "CSR $csr_name was not signed" >&2; exit 1; }
+[ -n "$cert" ] || { echo "CSR $csr_name was not signed within 60s" >&2; exit 1; }
 printf '%s' "$cert" | base64 -d > "$work/cert.pem"
-kubectl delete csr "$csr_name" >/dev/null
 
-subject=$(openssl x509 -in "$work/cert.pem" -noout -subject)
-case "$subject" in
-  *"CN=$user"*) ;;
-  *) echo "unexpected subject: $subject" >&2; exit 1 ;;
-esac
+# The subject in RFC 2253 form, one fixed spelling: exactly CN=claude-session,
+# no organisation (group) or other attribute.
+subject=$(openssl x509 -in "$work/cert.pem" -noout -subject -nameopt RFC2253)
+subject=${subject#subject=}
+subject=${subject# }
+[ "$subject" = "CN=$user" ] || { echo "unexpected subject: $subject" >&2; exit 1; }
 
-server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
-kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
-  | base64 -d > "$work/ca.pem"
-
-umask 077
-KUBECONFIG="$out" kubectl config set-cluster chalupa --server="$server" \
+KUBECONFIG="$tmp_out" kubectl config set-cluster chalupa --server="$server" \
   --certificate-authority="$work/ca.pem" --embed-certs=true >/dev/null
-KUBECONFIG="$out" kubectl config set-credentials "$user" \
+KUBECONFIG="$tmp_out" kubectl config set-credentials "$user" \
   --client-certificate="$work/cert.pem" --client-key="$work/key.pem" --embed-certs=true >/dev/null
-KUBECONFIG="$out" kubectl config set-context "$user" --cluster=chalupa --user="$user" >/dev/null
-KUBECONFIG="$out" kubectl config use-context "$user" >/dev/null
+KUBECONFIG="$tmp_out" kubectl config set-context "$user" --cluster=chalupa --user="$user" >/dev/null
+KUBECONFIG="$tmp_out" kubectl config use-context "$user" >/dev/null
 
+# One user and one context, and the API answers to it as claude-session,
+# before it replaces anything.
+users=$(KUBECONFIG="$tmp_out" kubectl config view -o jsonpath='{range .users[*]}{.name}{"\n"}{end}')
+contexts=$(KUBECONFIG="$tmp_out" kubectl config view -o jsonpath='{range .contexts[*]}{.name}{"\n"}{end}')
+[ "$users" = "$user" ] && [ "$contexts" = "$user" ] \
+  || { echo "the new kubeconfig holds other users or contexts" >&2; exit 1; }
+who=$(KUBECONFIG="$tmp_out" kubectl --request-timeout=20s auth whoami -o jsonpath='{.status.userInfo.username}')
+[ "$who" = "$user" ] || { echo "the API does not see the new certificate as $user ($who)" >&2; exit 1; }
+
+mv -f "$tmp_out" "$out"
 echo "wrote $out: $subject, $(openssl x509 -in "$work/cert.pem" -noout -enddate)"
