@@ -1459,13 +1459,13 @@ state025() { sql "SELECT coalesce(string_agg(k.conrelid::regclass::text || ' ' |
                   WHERE k.contype = 'c' AND (k.conrelid IN ('price_daily'::regclass, 'corporate_actions'::regclass)
                         OR k.conrelid IN (SELECT inhrelid FROM pg_inherits WHERE inhparent = 'price_daily'::regclass))"
               sql "SELECT 'ledger ' || coalesce(string_agg(name, ','), 'none') FROM migrations.schema_migrations WHERE left(name, 3) = '025'"; }
-# Each chunk's relation, compression and compressed relation, and the rows: a refusal or a run that
-# decompressed or rebuilt a chunk would change it.
-storage025() { sql "SELECT string_agg(c.schema_name || '.' || c.table_name || ':' || coalesce(cc.table_name, '-'), ' ' ORDER BY c.table_name)
+# Each chunk, whether it is compressed and its relfilenode, and the rows: a refusal or a run that
+# decompressed or rewrote a chunk would change it.
+storage025() { sql "SELECT string_agg(format('%I.%I', ch.chunk_schema, ch.chunk_name) || ':' || ch.is_compressed || ':' || c.relfilenode, ' ' ORDER BY ch.chunk_name)
                            || ' rows ' || (SELECT count(*) FROM price_daily)
-                    FROM _timescaledb_catalog.chunk c JOIN _timescaledb_catalog.hypertable h ON h.id = c.hypertable_id
-                    LEFT JOIN _timescaledb_catalog.chunk cc ON cc.id = c.compressed_chunk_id
-                    WHERE h.table_name = 'price_daily' AND NOT c.dropped"; }
+                    FROM timescaledb_information.chunks ch
+                    JOIN pg_class c ON c.oid = format('%I.%I', ch.chunk_schema, ch.chunk_name)::regclass
+                    WHERE ch.hypertable_name = 'price_daily'"; }
 rels025="$(sql "SELECT count(*) + 1 FROM pg_inherits WHERE inhparent = 'price_daily'::regclass")"
 [ "$(adjchecks "$new_adj")" = "$rels025|$rels025" ] || fail "025: adjustment checks (exactly new, validated|all) $(adjchecks "$new_adj"), want $rels025 of each"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'price_daily' AND is_compressed")" -ge 2 ] || fail "025 fixture: fewer than 2 compressed chunks"
