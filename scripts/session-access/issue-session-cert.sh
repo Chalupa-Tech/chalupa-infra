@@ -31,6 +31,10 @@ for in_cfg in "${inputs[@]}"; do
   fi
 done
 
+# A directory, or a name kubectl would read as a list of files, is refused.
+[ ! -d "$out" ] || { echo "refusing: $out is a directory" >&2; exit 2; }
+case "$(basename "$out")" in *:*) echo "refusing: a ':' in the file name" >&2; exit 2 ;; esac
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/session-cert.XXXXXX")
 tmp_out=$(mktemp "$out_dir/.$(basename "$out").XXXXXX")
 chmod 600 "$tmp_out"
@@ -47,6 +51,9 @@ trap cleanup EXIT
 server=$(kubectl config view --minify --flatten -o jsonpath='{.clusters[0].cluster.server}')
 kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
   | base64 -d > "$work/ca.pem"
+# A server URL carrying user:password@ would copy that credential into
+# the sessions' file.
+case "$server" in https://*@*|*://*@*) echo "refusing: the server URL holds credentials" >&2; exit 1 ;; esac
 if [ -z "$server" ] || ! openssl x509 -in "$work/ca.pem" -noout 2>/dev/null; then
   echo "could not read the cluster's server and CA from the current kubeconfig" >&2
   exit 1
@@ -89,21 +96,21 @@ subject=${subject#subject=}
 subject=${subject# }
 [ "$subject" = "CN=$user" ] || { echo "unexpected subject: $subject" >&2; exit 1; }
 
-KUBECONFIG="$tmp_out" kubectl config set-cluster chalupa --server="$server" \
+kubectl --kubeconfig="$tmp_out" config set-cluster chalupa --server="$server" \
   --certificate-authority="$work/ca.pem" --embed-certs=true >/dev/null
-KUBECONFIG="$tmp_out" kubectl config set-credentials "$user" \
+kubectl --kubeconfig="$tmp_out" config set-credentials "$user" \
   --client-certificate="$work/cert.pem" --client-key="$work/key.pem" --embed-certs=true >/dev/null
-KUBECONFIG="$tmp_out" kubectl config set-context "$user" --cluster=chalupa --user="$user" >/dev/null
-KUBECONFIG="$tmp_out" kubectl config use-context "$user" >/dev/null
+kubectl --kubeconfig="$tmp_out" config set-context "$user" --cluster=chalupa --user="$user" >/dev/null
+kubectl --kubeconfig="$tmp_out" config use-context "$user" >/dev/null
 
 # One user and one context, and the API answers to it as claude-session,
 # before it replaces anything.
-users=$(KUBECONFIG="$tmp_out" kubectl config view -o jsonpath='{range .users[*]}{.name}{"\n"}{end}')
-contexts=$(KUBECONFIG="$tmp_out" kubectl config view -o jsonpath='{range .contexts[*]}{.name}{"\n"}{end}')
+users=$(kubectl --kubeconfig="$tmp_out" config view -o jsonpath='{range .users[*]}{.name}{"\n"}{end}')
+contexts=$(kubectl --kubeconfig="$tmp_out" config view -o jsonpath='{range .contexts[*]}{.name}{"\n"}{end}')
 [ "$users" = "$user" ] && [ "$contexts" = "$user" ] \
   || { echo "the new kubeconfig holds other users or contexts" >&2; exit 1; }
-who=$(KUBECONFIG="$tmp_out" kubectl --request-timeout=20s auth whoami -o jsonpath='{.status.userInfo.username}')
+who=$(kubectl --kubeconfig="$tmp_out" --request-timeout=20s auth whoami -o jsonpath='{.status.userInfo.username}')
 [ "$who" = "$user" ] || { echo "the API does not see the new certificate as $user ($who)" >&2; exit 1; }
 
-mv -f "$tmp_out" "$out"
+mv -f -- "$tmp_out" "$out"
 echo "wrote $out: $subject, $(openssl x509 -in "$work/cert.pem" -noout -enddate)"

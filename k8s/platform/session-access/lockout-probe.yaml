@@ -84,6 +84,8 @@ data:
             req.add_header("Authorization", "Bearer " + open(f"{SA}/token").read())
             req.add_header("Content-Type", "application/json")
         with urllib.request.urlopen(req, context=ctx if api else None, timeout=60) as r:
+            if r.status not in (200, 201):
+                raise Unusable("unexpected HTTP status")
             return json.loads(r.read())
 
 
@@ -207,7 +209,7 @@ data:
     def items(url):
         r = call(url)
         meta = r.get("metadata") if isinstance(r, dict) else None
-        if not isinstance(meta, dict) or not isinstance(r.get("items"), list) or meta.get("continue") \
+        if not isinstance(meta, dict) or not isinstance(r.get("items"), list) or meta.get("continue") not in (None, "") \
                 or not all(isinstance(i, dict) and isinstance(i.get("metadata"), dict) for i in r["items"]):
             raise Unusable("incomplete list")
         return r["items"]
@@ -233,7 +235,7 @@ data:
         rbac_api = f"{API}/apis/rbac.authorization.k8s.io/v1"
         for b in items(f"{rbac_api}/namespaces/sharadar/rolebindings"):
             if ours(b):
-                bad.append(f"rolebinding {b['metadata']['name']} in sharadar names the session")
+                bad.append("a rolebinding in sharadar names the session")
         for b in items(f"{rbac_api}/clusterrolebindings"):
             ref = b.get("roleRef") or {}
             if not ours(b) or ref.get("name") in EXPECTED:
@@ -241,14 +243,14 @@ data:
             for r in rules_of(ref, ""):
                 verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
                 if verbs & RISKY_VERBS or (res & RISKY_RES and verbs):
-                    bad.append(f"clusterrolebinding {b['metadata']['name']} gives the session {sorted(verbs)} on {sorted(res)}")
+                    bad.append("a clusterrolebinding gives the session a risky rule")
         for b in items(f"{rbac_api}/rolebindings"):
             ref, ns = b.get("roleRef") or {}, b["metadata"].get("namespace")
             if ns == "sharadar" or not ours(b) or ref.get("name") in EXPECTED:
                 continue
             for r in rules_of(ref, ns):
                 if set(r.get("verbs") or []) & RISKY_VERBS:
-                    bad.append(f"rolebinding {b['metadata']['name']} in {ns} gives the session a privilege verb")
+                    bad.append("a rolebinding gives the session a privilege verb")
 
 
     # ...and its form is in no log line, no field, no metric label.
@@ -281,7 +283,7 @@ data:
             if f["value"] in ("_stream", "_stream_id", "_time"):
                 continue
             if hits(f'_time:3650d {json.dumps(f["value"])}:~"{PATTERN}"'):
-                bad.append(f"the canary's form is in VictoriaLogs field {f['value']}")
+                bad.append("the canary's form is in a VictoriaLogs field")
         if hits('_time:3650d namespace:="sharadar"'):
             bad.append("lines from namespace sharadar were shipped to VictoriaLogs")
 
@@ -300,7 +302,7 @@ data:
         for n in names:
             vals = vm_list(f"{VM}/api/v1/label/{urllib.parse.quote(n, safe='')}/values?start={start}&limit={VM_LIMIT}")
             if any(TOKEN.search(str(v)) for v in vals):
-                bad.append(f"the canary's form is a value of metric label {n}")
+                bad.append("the canary's form is a value of a metric label")
 
 
     for label, fn in (("L1", l1), ("rbac", rbac), ("L2", l2), ("canary", canary), ("logs", logs),
