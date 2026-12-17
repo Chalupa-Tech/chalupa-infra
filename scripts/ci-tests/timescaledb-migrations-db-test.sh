@@ -1653,6 +1653,9 @@ sql "SET ROLE marketstore; $fund026 VALUES ('s26-old', 'Q26', '2026-12-01 15:30:
 fundrows026() { sql "SELECT string_agg(observed_at || ':' || coalesce(div_amount::text, 'NULL') || ':' || div_ex_date, ',' ORDER BY observed_at)
     FROM quote_fundamentals WHERE source = 's26-old'"; }
 fundbefore026="$(fundrows026)"
+# Live, 020's default privileges give the store UPDATE and DELETE on a new table and 026 takes them away
+# in the same run; the first apply already took them, so give them back for the replay's REVOKE to remove.
+sql "GRANT UPDATE, DELETE ON quote_fundamentals TO marketstore"
 files026() { sql "SELECT string_agg(c.oid::regclass::text || ':' || c.oid || ':' || pg_relation_filenode(c.oid), ' ' ORDER BY c.oid::regclass::text)
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('public', '_timescaledb_internal')"; }
@@ -1674,6 +1677,75 @@ out="$(appendfund026 '2026-12-01 15:30:00.123457+00')"; [ "$out" = 1 ] || fail "
 [ "$(sql "SELECT total_value || ':' || (account_type IS NULL AND current_balances IS NULL) FROM account_snapshots WHERE source = 's26-old'")" = "7:true" ] \
   || fail "026: the account row from before reads otherwise"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '026'")" = 1 ] || fail "026 not recorded: $out"
+# 026's columns exactly: each table and column it adds or creates, its type, nullability and no default
+# (a default would invent values for the rows already stored). Only these 57; quote_fundamentals has no other.
+shape026="account_snapshots.account_type:text:null
+account_snapshots.aggregated_balance:jsonb:null
+account_snapshots.current_balances:jsonb:null
+account_snapshots.current_cash_balance:double precision:null
+account_snapshots.current_is_in_call:boolean:null
+account_snapshots.current_liquidation_value:double precision:null
+account_snapshots.current_maintenance_call:double precision:null
+account_snapshots.current_pending_deposits:double precision:null
+account_snapshots.current_reg_t_call:double precision:null
+account_snapshots.initial_balances:jsonb:null
+account_snapshots.initial_cash_available_for_trading:double precision:null
+account_snapshots.initial_is_in_call:boolean:null
+account_snapshots.is_closing_only_restricted:boolean:null
+account_snapshots.is_day_trader:boolean:null
+account_snapshots.is_intraday_margin:boolean:null
+account_snapshots.is_portfolio_margin:boolean:null
+account_snapshots.pfcb_flag:boolean:null
+account_snapshots.projected_balances:jsonb:null
+account_snapshots.projected_is_in_call:boolean:null
+account_snapshots.round_trips:bigint:null
+quote_fundamentals.avg_10_days_volume:double precision:null
+quote_fundamentals.avg_1_year_volume:double precision:null
+quote_fundamentals.declaration_date:timestamp with time zone:null
+quote_fundamentals.div_amount:double precision:null
+quote_fundamentals.div_ex_date:text:null
+quote_fundamentals.div_freq:bigint:null
+quote_fundamentals.div_pay_amount:double precision:null
+quote_fundamentals.div_pay_date:timestamp with time zone:null
+quote_fundamentals.div_yield:double precision:null
+quote_fundamentals.eps:double precision:null
+quote_fundamentals.fund_leverage_factor:double precision:null
+quote_fundamentals.fund_strategy:text:null
+quote_fundamentals.last_earnings_date:timestamp with time zone:null
+quote_fundamentals.next_div_ex_date:timestamp with time zone:null
+quote_fundamentals.next_div_pay_date:timestamp with time zone:null
+quote_fundamentals.observed_at:timestamp with time zone:not null
+quote_fundamentals.pe_ratio:double precision:null
+quote_fundamentals.received_at:timestamp with time zone:not null
+quote_fundamentals.shares_outstanding:double precision:null
+quote_fundamentals.source:text:not null
+quote_fundamentals.symbol:text:not null
+quotes.close_price:double precision:null
+quotes.ext_ask:double precision:null
+quotes.ext_ask_size:bigint:null
+quotes.ext_bid:double precision:null
+quotes.ext_bid_size:bigint:null
+quotes.ext_last_price:double precision:null
+quotes.ext_last_size:bigint:null
+quotes.ext_mark:double precision:null
+quotes.ext_quote_time:timestamp with time zone:null
+quotes.ext_total_volume:double precision:null
+quotes.ext_trade_time:timestamp with time zone:null
+quotes.reg_last_price:double precision:null
+quotes.reg_last_size:bigint:null
+quotes.reg_net_change:double precision:null
+quotes.reg_percent_change:double precision:null
+quotes.reg_trade_time:timestamp with time zone:null"
+added026="account_snapshots.account_type account_snapshots.aggregated_balance account_snapshots.current_balances account_snapshots.current_cash_balance account_snapshots.current_is_in_call account_snapshots.current_liquidation_value account_snapshots.current_maintenance_call account_snapshots.current_pending_deposits account_snapshots.current_reg_t_call account_snapshots.initial_balances account_snapshots.initial_cash_available_for_trading account_snapshots.initial_is_in_call account_snapshots.is_closing_only_restricted account_snapshots.is_day_trader account_snapshots.is_intraday_margin account_snapshots.is_portfolio_margin account_snapshots.pfcb_flag account_snapshots.projected_balances account_snapshots.projected_is_in_call account_snapshots.round_trips quotes.close_price quotes.ext_ask quotes.ext_ask_size quotes.ext_bid quotes.ext_bid_size quotes.ext_last_price quotes.ext_last_size quotes.ext_mark quotes.ext_quote_time quotes.ext_total_volume quotes.ext_trade_time quotes.reg_last_price quotes.reg_last_size quotes.reg_net_change quotes.reg_percent_change quotes.reg_trade_time"
+shapenow026() { sql "SELECT string_agg(c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' ||
+      CASE WHEN a.attnotnull THEN 'not null' ELSE 'null' END || CASE WHEN a.atthasdef THEN ':default' ELSE '' END, E'\\n' ORDER BY (c.relname || '.' || a.attname) COLLATE \"C\")
+    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped
+     AND (c.relname = 'quote_fundamentals' OR (c.relname || '.' || a.attname) = ANY(string_to_array('$added026', ' ')))"; }
+[ "$(shapenow026)" = "$shape026" ] || fail "026: the columns differ from 026's: $(diff <(echo "$shape026") <(shapenow026))"
+# The PRIMARY KEY of quote_fundamentals is (source, symbol, observed_at), in that order.
+[ "$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.quote_fundamentals'::regclass AND contype = 'p'")" = "PRIMARY KEY (source, symbol, observed_at)" ] \
+  || fail "026: quote_fundamentals' key"
 [ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name = 'quotes' AND column_name = ANY(string_to_array('$cols026', ' '))")" = 16 ] \
   || fail "026: quotes lacks a column"
 # The row in the compressed chunk reads NULL in every new column; the store writes all of them, into
