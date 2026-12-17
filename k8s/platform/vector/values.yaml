@@ -34,7 +34,11 @@ vector:
         # Data-estate phase 3e (L6): namespace sharadar holds licensed data,
         # so its pods' logs are never read, counted or shipped. Pod log
         # directories are named <namespace>_<pod>_<uid>.
+        # Setting the list replaces Vector's own default, so its two entries
+        # (rotated and temporary files) are kept here.
         exclude_paths_glob_patterns:
+          - "**/*.gz"
+          - "**/*.tmp"
           - /var/log/pods/sharadar_*/**
 
       # Vector's own metrics (events in/out, errors, buffers), exposed by

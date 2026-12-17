@@ -6,15 +6,22 @@ out resource by resource (data-estate phase 3e, control L1). Run it as the
 cluster admin after a new CRD lands and commit the result:
 
     python3 scripts/session-access/gen_read_role.py \
-        > k8s/platform/session-access/clusterrole-read.yaml
+        --out k8s/platform/session-access/clusterrole-read.yaml
+
+It reads every version each API group serves, not only the preferred one,
+and replaces the file in one rename only after discovery succeeded, so a
+failed run leaves the committed role as it was.
 
 Only top-level resources are listed. A subresource (pods/log, pods/exec,
 pods/portforward, nodes/proxy, services/proxy, serviceaccounts/token) is
 never granted by a rule on its parent, so none of them is readable.
 """
+import argparse
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 
 # Never readable cluster-wide. Secrets hold every credential in the cluster;
@@ -25,8 +32,8 @@ READ = ["get", "list", "watch"]
 
 
 def discovery(path):
-    out = subprocess.run(["kubectl", "get", "--raw", path], check=True,
-                         capture_output=True, text=True).stdout
+    out = subprocess.run(["kubectl", "--request-timeout=30s", "get", "--raw", path], check=True,
+                         capture_output=True, text=True, timeout=60).stdout
     return json.loads(out)
 
 
@@ -36,8 +43,8 @@ def resources():
     core = discovery("/api/v1")
     groups = [("", core)]
     for g in discovery("/apis")["groups"]:
-        gv = g["preferredVersion"]["groupVersion"]
-        groups.append((g["name"], discovery(f"/apis/{gv}")))
+        for v in g["versions"]:
+            groups.append((g["name"], discovery(f"/apis/{v['groupVersion']}")))
     for group, doc in groups:
         for r in doc["resources"]:
             name = r["name"]
@@ -51,6 +58,9 @@ def resources():
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True, help="the ClusterRole file to replace")
+    args = ap.parse_args()
     by_group = defaultdict(list)
     for group, name in resources():
         by_group[group].append(name)
@@ -72,7 +82,12 @@ def main():
         for name in sorted(by_group[group]):
             lines.append(f"      - {name}")
         lines.append(f"    verbs: [{', '.join(READ)}]")
-    print("\n".join(lines))
+    if len(lines) < 20:
+        sys.exit("discovery found almost nothing; refusing to replace the role")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(args.out)), prefix=".clusterrole-read.")
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, args.out)
 
 
 if __name__ == "__main__":

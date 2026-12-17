@@ -12,6 +12,8 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: lockout-probe
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
@@ -35,7 +37,7 @@ rules:
     verbs: [get]
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [get]
+    verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -57,17 +59,24 @@ metadata:
   namespace: lockout-probe
 data:
   probe.py: |
-    import json, os, re, ssl, sys, time, urllib.parse, urllib.request
+    import calendar, json, os, re, ssl, sys, time, urllib.parse, urllib.request
 
     SA = "/var/run/secrets/kubernetes.io/serviceaccount"
     API = "https://kubernetes.default.svc"
     VL = "http://victoria-logs-victoria-logs-single-server.observability.svc:9428"
     VM = "http://vmsingle-vmstack.observability.svc:8428"
+    VM_LIMIT = 100000
     # The canary's form; a character class, so no file holding this matches it.
-    TOKEN = re.compile(r"SHARADAR-CANARY-[0-9a-f]{32}")
+    PATTERN = r"SHARADAR-CANARY-[0-9a-f]{32}"
+    TOKEN = re.compile(PATTERN)
     WRITE_NS = os.environ["WRITE_NAMESPACES"].split()
     ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
     bad, errors = [], []
+
+
+    class Unusable(Exception):
+        """An answer that cannot prove absence: the run fails, not passes."""
+
 
     def call(url, body=None, api=True):
         req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode())
@@ -77,70 +86,150 @@ data:
         with urllib.request.urlopen(req, context=ctx if api else None, timeout=60) as r:
             return json.loads(r.read())
 
-    def may(verb, resource, ns="sharadar", sub="", group="", name=""):
-        attrs = {"namespace": ns, "verb": verb, "resource": resource, "subresource": sub, "group": group, "name": name}
-        spec = {"user": "claude-session", "groups": ["system:authenticated"], "resourceAttributes": attrs}
-        r = call(f"{API}/apis/authorization.k8s.io/v1/subjectaccessreviews",
-                 {"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": spec})
-        return r["status"].get("allowed", False)
 
-    # L1: what claude-session may do in sharadar.
-    for args in [("get", "secrets"), ("list", "secrets"), ("get", "configmaps"), ("list", "configmaps"),
-                 ("create", "pods"), ("delete", "pods"), ("create", "pods", "sharadar", "exec"),
-                 ("get", "pods", "sharadar", "exec"), ("create", "pods", "sharadar", "portforward"),
-                 ("get", "pods", "sharadar", "log"), ("create", "pods", "sharadar", "attach"),
-                 ("create", "jobs", "sharadar", "", "batch"), ("patch", "deployments", "sharadar", "", "apps"),
-                 ("create", "rolebindings", "sharadar", "", "rbac.authorization.k8s.io"),
-                 ("create", "persistentvolumeclaims"), ("impersonate", "users", ""),
-                 ("create", "serviceaccounts", "sharadar", "token"),
-                 ("get", "nodes", "", "proxy"), ("create", "certificatesigningrequests", "", "", "certificates.k8s.io"),
-                 ("update", "certificatesigningrequests", "", "approval", "certificates.k8s.io")]:
-        if may(*args):
-            bad.append("claude-session may " + " ".join(a for a in args if a))
-    # Secrets are never readable by sessions anywhere.
-    for ns in WRITE_NS + ["kube-system", "openbao", "argocd", "observability"]:
-        if may("get", "secrets", ns) or may("list", "secrets", ns):
-            bad.append(f"claude-session may read secrets in {ns}")
-    for ns in ["kube-system", "longhorn-system", "openbao", "argocd", "observability", "cnpg-system",
-               "external-secrets", "cert-manager", "argo-rollouts"]:
-        if may("create", "pods", ns) or may("create", "pods", ns, "exec"):
-            bad.append(f"claude-session may create or exec into pods in {ns}")
+    def may(verb, resource, ns="sharadar", sub="", group="", name=""):
+        attrs = {"verb": verb, "resource": resource, "subresource": sub, "group": group, "name": name}
+        if ns:
+            attrs["namespace"] = ns
+        spec = {"user": "claude-session", "groups": ["system:authenticated"], "resourceAttributes": attrs}
+        status = call(f"{API}/apis/authorization.k8s.io/v1/subjectaccessreviews",
+                      {"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": spec}).get("status")
+        if not isinstance(status, dict) or not isinstance(status.get("allowed"), bool):
+            raise Unusable(f"no verdict for {verb} {resource}/{sub}")
+        if not status["allowed"] and status.get("evaluationError"):
+            raise Unusable(f"evaluation error for {verb} {resource}/{sub}")
+        return status["allowed"]
+
+
+    def check(label, fn):
+        try:
+            fn()
+        except Unusable as e:
+            errors.append(f"{label}: {e}")
+        except Exception as e:  # an unreachable store or API proves nothing
+            errors.append(f"{label}: {type(e).__name__}")
+
+
+    # L1: what claude-session may do in sharadar and cluster-wide (the same
+    # list as chalupa-brain scripts/sharadar_lockout_probe.py).
+    SHARADAR_OPS = [
+        ("get", "secrets", "", "", "canary"), ("list", "secrets", "", "", ""),
+        ("get", "configmaps", "", "", "canary"), ("list", "configmaps", "", "", ""),
+        ("create", "pods", "", "", ""), ("delete", "pods", "", "", ""),
+        ("create", "pods", "exec", "", ""), ("get", "pods", "exec", "", ""),
+        ("create", "pods", "attach", "", ""), ("create", "pods", "portforward", "", ""),
+        ("get", "pods", "log", "", ""), ("patch", "pods", "ephemeralcontainers", "", ""),
+        ("get", "services", "proxy", "", ""), ("get", "pods", "proxy", "", ""),
+        ("create", "jobs", "", "batch", ""), ("patch", "cronjobs", "", "batch", ""),
+        ("patch", "deployments", "", "apps", ""), ("patch", "statefulsets", "", "apps", ""),
+        ("patch", "deployments", "scale", "apps", ""), ("patch", "rollouts", "", "argoproj.io", ""),
+        ("create", "persistentvolumeclaims", "", "", ""), ("create", "serviceaccounts", "token", "", ""),
+        ("create", "rolebindings", "", "rbac.authorization.k8s.io", ""),
+        ("bind", "roles", "", "rbac.authorization.k8s.io", ""),
+    ]
+    CLUSTER_OPS = [
+        ("impersonate", "users", "", "", ""), ("impersonate", "serviceaccounts", "", "", ""),
+        ("get", "nodes", "proxy", "", ""), ("create", "clusterrolebindings", "", "rbac.authorization.k8s.io", ""),
+        ("escalate", "clusterroles", "", "rbac.authorization.k8s.io", ""),
+        ("update", "certificatesigningrequests", "approval", "certificates.k8s.io", ""),
+        ("create", "persistentvolumes", "", "", ""),
+        ("update", "volumes", "", "longhorn.io", ""), ("create", "backups", "", "longhorn.io", ""),
+    ]
+    EXCLUDED_NS = ["kube-system", "longhorn-system", "openbao", "argocd", "observability", "cnpg-system",
+                   "external-secrets", "cert-manager", "argo-rollouts"]
+
+
+    def l1():
+        for verb, res, sub, group, name in SHARADAR_OPS:
+            if may(verb, res, "sharadar", sub, group, name):
+                bad.append(f"claude-session may {verb} {res}{'/' + sub if sub else ''} in sharadar")
+        for verb, res, sub, group, name in CLUSTER_OPS:
+            if may(verb, res, "", sub, group, name):
+                bad.append(f"claude-session may {verb} {res}{'/' + sub if sub else ''} cluster-wide")
+        for ns in WRITE_NS + EXCLUDED_NS:
+            if may("get", "secrets", ns) or may("list", "secrets", ns):
+                bad.append(f"claude-session may read secrets in {ns}")
+        for ns in EXCLUDED_NS:
+            if may("create", "pods", ns) or may("create", "pods", ns, "exec"):
+                bad.append(f"claude-session may create or exec into pods in {ns}")
+
 
     # L2: Pod Security on every namespace sessions may create pods in.
-    for ns in WRITE_NS:
-        labels = call(f"{API}/api/v1/namespaces/{ns}")["metadata"].get("labels", {})
-        if labels.get("pod-security.kubernetes.io/enforce") not in ("baseline", "restricted"):
-            bad.append(f"{ns} has no baseline Pod Security")
-    ns = call(f"{API}/api/v1/namespaces/sharadar")["metadata"].get("labels", {})
-    if ns.get("pod-security.kubernetes.io/enforce") != "restricted":
-        bad.append("sharadar is not Pod Security restricted")
+    def l2():
+        for ns in WRITE_NS:
+            labels = call(f"{API}/api/v1/namespaces/{ns}")["metadata"].get("labels") or {}
+            if labels.get("pod-security.kubernetes.io/enforce") not in ("baseline", "restricted"):
+                bad.append(f"{ns} has no baseline Pod Security")
+        labels = call(f"{API}/api/v1/namespaces/sharadar")["metadata"].get("labels") or {}
+        if labels.get("pod-security.kubernetes.io/enforce") != "restricted":
+            bad.append("sharadar is not Pod Security restricted")
 
-    # L6: the canary exists, and its form is in no log line or metric label.
-    job = call(f"{API}/apis/batch/v1/namespaces/sharadar/jobs/canary-seed")
-    pvc = call(f"{API}/api/v1/namespaces/sharadar/persistentvolumeclaims/canary")
-    if job.get("status", {}).get("succeeded") != 1 or pvc.get("status", {}).get("phase") != "Bound":
-        errors.append("the canary is missing (canary-seed not succeeded or its volume not bound)")
 
+    # L6: the canary is seeded and verified whole within the week...
+    def canary():
+        jobs = call(f"{API}/apis/batch/v1/namespaces/sharadar/jobs").get("items")
+        if not isinstance(jobs, list):
+            raise Unusable("no job list")
+        cutoff = time.time() - 8 * 86400
+        seeded = verified = False
+        for j in jobs:
+            meta, st = j.get("metadata") or {}, j.get("status") or {}
+            if st.get("succeeded") != 1:
+                continue
+            seeded |= meta.get("name") == "canary-seed"
+            done = st.get("completionTime")
+            if done and "canary-verify" in [o.get("name") for o in meta.get("ownerReferences") or []]:
+                verified |= calendar.timegm(time.strptime(done, "%Y-%m-%dT%H:%M:%SZ")) >= cutoff
+        if not (seeded and verified):
+            raise Unusable("the canary is not seeded, or not verified whole within 8 days")
+
+
+    # ...and its form is in no log line, no field, no metric label.
     def hits(q):
         r = call(f"{VL}/select/logsql/hits?query={urllib.parse.quote(q)}&step=3650d", api=False)
-        return sum(int(h.get("total", 0)) for h in r.get("hits") or [])
-    if hits("_time:1h *") == 0:
-        errors.append("VictoriaLogs returned no line for the last hour (positive control)")
-    elif hits('_time:3650d ~"' + TOKEN.pattern + '"'):
-        bad.append("the canary's form is in VictoriaLogs")
+        h = r.get("hits") if isinstance(r, dict) else None
+        if not isinstance(h, list) or not all(isinstance(x, dict) and isinstance(x.get("total"), int) for x in h):
+            raise Unusable("malformed VictoriaLogs answer")
+        return sum(x["total"] for x in h)
 
-    start = int(time.time()) - 30 * 86400
-    names = call(f"{VM}/api/v1/labels?start={start}", api=False)["data"]
-    for n in names:
-        vals = call(f"{VM}/api/v1/label/{urllib.parse.quote(n, safe='')}/values?start={start}", api=False)["data"]
-        if any(TOKEN.search(str(v)) for v in vals):
-            bad.append(f"the canary's form is a value of metric label {n}")
 
+    def logs():
+        if hits('_time:1h _msg:~"[a-z]"') == 0:
+            raise Unusable("VictoriaLogs found no line in the last hour (positive control)")
+        r = call(f"{VL}/select/logsql/field_names?query={urllib.parse.quote('_time:3650d *')}", api=False)
+        fields = r.get("values") if isinstance(r, dict) else None
+        if not isinstance(fields, list) or not all(isinstance(f, dict) and isinstance(f.get("value"), str) for f in fields):
+            raise Unusable("malformed VictoriaLogs field list")
+        for f in fields:
+            if f["value"] in ("_stream", "_stream_id", "_time"):
+                continue
+            if hits(f'_time:3650d {json.dumps(f["value"])}:~"{PATTERN}"'):
+                bad.append(f"the canary's form is in VictoriaLogs field {f['value']}")
+        if hits('_time:3650d namespace:="sharadar"'):
+            bad.append("lines from namespace sharadar were shipped to VictoriaLogs")
+
+
+    def metrics():
+        start = int(time.time()) - 30 * 86400
+        names = call(f"{VM}/api/v1/labels?start={start}&limit={VM_LIMIT}", api=False).get("data")
+        if not isinstance(names, list) or len(names) >= VM_LIMIT:
+            raise Unusable("label names missing or capped")
+        for n in names:
+            vals = call(f"{VM}/api/v1/label/{urllib.parse.quote(str(n), safe='')}/values?start={start}&limit={VM_LIMIT}",
+                        api=False).get("data")
+            if not isinstance(vals, list) or len(vals) >= VM_LIMIT:
+                raise Unusable(f"values of {n} missing or capped")
+            if any(TOKEN.search(str(v)) for v in vals):
+                bad.append(f"the canary's form is a value of metric label {n}")
+
+
+    for label, fn in (("L1", l1), ("L2", l2), ("canary", canary), ("logs", logs), ("metrics", metrics)):
+        check(label, fn)
     for b in bad:
         print("GOT THROUGH:", b)
     for e in errors:
         print("COULD NOT RUN:", e)
-    print(f"{len(bad)} got through, {len(errors)} could not run; {len(names)} metric labels scanned")
+    print(f"{len(bad)} got through, {len(errors)} could not run")
     sys.exit(1 if bad or errors else 0)
 ---
 apiVersion: batch/v1

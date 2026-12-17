@@ -98,6 +98,7 @@ rules:
       - clusterexternalsecrets
       - clustersecretstores
       - externalsecrets
+      - pushsecrets
       - secretstores
     verbs: [get, list, watch]
   - apiGroups: ["externaldns.k8s.io"]
@@ -116,6 +117,7 @@ rules:
       - gateways
       - grpcroutes
       - httproutes
+      - referencegrants
     verbs: [get, list, watch]
   - apiGroups: ["generators.external-secrets.io"]
     resources:
@@ -185,11 +187,14 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: ["monitoring.coreos.com"]
     resources:
+      - alertmanagerconfigs
       - alertmanagers
       - podmonitors
       - probes
+      - prometheusagents
       - prometheuses
       - prometheusrules
+      - scrapeconfigs
       - servicemonitors
       - thanosrulers
     verbs: [get, list, watch]
@@ -209,8 +214,25 @@ rules:
     resources:
       - vlagents
       - vlclusters
+      - vlogs
       - vlsingles
+      - vmagents
+      - vmalertmanagerconfigs
+      - vmalertmanagers
+      - vmalerts
       - vmanomalies
+      - vmauths
+      - vmclusters
+      - vmdistributed
+      - vmnodescrapes
+      - vmpodscrapes
+      - vmprobes
+      - vmrules
+      - vmscrapeconfigs
+      - vmservicescrapes
+      - vmsingles
+      - vmstaticscrapes
+      - vmusers
       - vtclusters
       - vtsingles
     verbs: [get, list, watch]

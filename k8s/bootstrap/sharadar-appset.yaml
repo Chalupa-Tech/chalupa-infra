@@ -8,6 +8,11 @@ metadata:
   name: sharadar
   namespace: argocd
 spec:
+  # Removing the Application (or this file) leaves what it made in place:
+  # the namespace and its volumes are deleted by hand, on purpose (storage
+  # design section 11), never by a rollback.
+  syncPolicy:
+    preserveResourcesOnDeletion: true
   generators:
     - list:
         elements:
