@@ -1630,9 +1630,29 @@ for c in $cols026; do sql "ALTER TABLE quotes DROP COLUMN $c"; done
 q026="INSERT INTO quotes (time, symbol, price, source) VALUES (date_trunc('day', now()) - INTERVAL '40 days', 'Q26', 1.5, 'old')"
 sql "SET ROLE marketstore; $q026"
 sql "SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('quotes', older_than => INTERVAL '30 days') c" >/dev/null
-[ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'quotes' AND is_compressed AND range_end <= now() - INTERVAL '30 days'")" -ge 1 ] \
-  || fail "026 fixture: no compressed quotes chunk"
+# The chunk that holds the row, compressed, and the table its rows are kept in.
+chunk026="$(sql "SELECT tableoid::regclass FROM quotes WHERE symbol = 'Q26' AND source = 'old'")"
+[ "$(sql "SELECT is_compressed FROM timescaledb_information.chunks WHERE format('%I.%I', chunk_schema, chunk_name)::regclass = '$chunk026'::regclass")" = t ] \
+  || fail "026 fixture: the chunk holding the row ($chunk026) is not compressed"
+# account_snapshots as the live table is before 026: none of its columns, and a row.
+for c in $(sql "SELECT string_agg(column_name, ' ') FROM information_schema.columns WHERE table_name = 'account_snapshots' AND column_name NOT IN
+    ('time', 'source', 'origin', 'received_at', 'account_number_last4', 'total_value', 'day_gain_loss', 'buying_power', 'available_funds', 'maintenance_req')"); do
+  sql "ALTER TABLE account_snapshots DROP COLUMN $c"
+done
+sql "SET ROLE marketstore; INSERT INTO account_snapshots (time, source, origin, received_at, total_value) VALUES (now() - INTERVAL '1 day', 's26-old', 'stream', now(), 7)"
+# 026 adds columns without rewriting: the chunk, its compressed rows' table and account_snapshots keep their files.
+files026() { sql "SELECT string_agg(c::text || ':' || pg_relation_filenode(c), ' ' ORDER BY c::text) FROM (
+    SELECT '$chunk026'::regclass AS c
+    UNION ALL SELECT format('%I.%I', cc.schema_name, cc.table_name)::regclass
+      FROM _timescaledb_catalog.chunk ch JOIN _timescaledb_catalog.chunk cc ON cc.id = ch.compressed_chunk_id
+     WHERE format('%I.%I', ch.schema_name, ch.table_name)::regclass = '$chunk026'::regclass
+    UNION ALL SELECT 'account_snapshots'::regclass) r"; }
+before026="$(files026)"
+[ "$(wc -w <<<"$before026")" -eq 3 ] || fail "026 fixture: expected the chunk, its compressed table and account_snapshots: $before026"
 out="$(migrate 2>&1)" || fail "026 over a compressed quotes chunk: $out"
+[ "$(files026)" = "$before026" ] || fail "026 rewrote a table: before $before026, after $(files026)"
+[ "$(sql "SELECT total_value || ':' || (account_type IS NULL AND current_balances IS NULL) FROM account_snapshots WHERE source = 's26-old'")" = "7:true" ] \
+  || fail "026: the account row from before reads otherwise"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '026'")" = 1 ] || fail "026 not recorded: $out"
 [ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name = 'quotes' AND column_name = ANY(string_to_array('$cols026', ' '))")" = 16 ] \
   || fail "026: quotes lacks a column"

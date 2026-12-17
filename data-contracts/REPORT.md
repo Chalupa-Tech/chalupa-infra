@@ -2851,8 +2851,8 @@ Limitations: A symbol has several complete full fetches once Schwab re-adjusts i
 
 <a id="timescaledb-market-public-quote-fundamentals"></a>`timescaledb.market.public.quote_fundamentals` · `data-contracts/timescaledb/quote_fundamentals.yaml` · proposed
 
-The fundamental block of Schwab's quote for each watched symbol (dividend amount, yield, frequency and dates, EPS, P/E, average volumes, last earnings date, shares outstanding), one row per change, so what was known at a time can be read back (market-data phase 20).
-Written by go-market-store from market.fundamental.<symbol>. No reader yet; meant for the ex-dividend and cash-event notification kinds, read as of a time t by the newest row with observed_at <= t.
+The fundamental block of Schwab's quote for each watched symbol (dividend amount, yield, frequency and dates, EPS, P/E, average volumes, last earnings date, shares outstanding), one row per observation (the feed publishes on change and once a New York day), so what was known at a time can be read back (market-data phase 20).
+Written by go-market-store from market.fundamental.<symbol>. No reader yet; meant for the ex-dividend and cash-event notification kinds, read as of a time t by the newest row with received_at <= t (what a reader of this database could have seen); observed_at <= t gives what the feed had seen, which a late message can add to after t.
 Limitations: Created by migration 026_balances_quote_blocks_fundamentals.sql. Values are stored as Schwab sends them; 0 is Schwab's "none" (a stock without a dividend has divAmount 0 and no dates) and some values are Schwab's own (SPY peRatio 7.1 on 2026-12-13). Schwab serves the current block only, so a change between two of the feed's quote polls is seen at the next poll, and a change while the feed or the store was down is seen when it returns, stamped then. Symbols are the feed's watchlist and held positions only.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -2864,10 +2864,10 @@ Limitations: Created by migration 026_balances_quote_blocks_fundamentals.sql. Va
 | Producer | go-market-store, Store.AppendFundamental (internal/store/fundamentals.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's quote poll (internal/feed/fundamentals.go) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.fundamental.<symbol>, durable market-store; published by go-schwab-feed on change and once a New York day per symbol |
 | Readers | none |
-| Clock | event: observed_at, the feed's envelope time of the message: the block was as stored from then until the next row, receipt: received_at, when go-market-store handled the message |
+| Clock | event: observed_at, the feed's envelope time of the message: when it read the block from Schwab, receipt: received_at, when go-market-store handled the message: the row is in the database no earlier |
 | Policy | retention: (declared: none (migrations/026_balances_quote_blocks_fundamentals.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: the feed publishes each symbol's block at least once a New York day, so a lost message is repaired within a day; a change between two publishes that was lost is not seen, timeliness: none; marketstore_fundamental_messages_total{outcome} shows the daily repeats, uniqueness: primary key (source, symbol, observed_at); change-only, a row only when the block differs from the newest row and is newer, validity: an undecodable message is counted in marketstore_events_failed_total{type=fundamental} |
+| Quality | completeness: the feed publishes each symbol's block at least once a New York day, so a lost message is repaired within a day; a change between two publishes that was lost is not seen, timeliness: none; marketstore_fundamental_messages_total{outcome=new} rises at least once a day per symbol, uniqueness: primary key (source, symbol, observed_at); a redelivery inserts nothing, validity: an undecodable message is counted in marketstore_events_failed_total{type=fundamental}; a value the database refuses is counted marketstore_fundamental_messages_total{outcome=rejected} and acked |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total, alert: none |
 | Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml) |

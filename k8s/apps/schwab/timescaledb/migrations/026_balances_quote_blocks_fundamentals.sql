@@ -7,7 +7,8 @@
 -- About 96 rows a day; the blocks add about 4 kB a row, so about 2.7 MB a week.
 -- quotes: the previous close and Schwab's extended and regular blocks, one column each. Nullable with no
 -- default, so compressed chunks are not rewritten; earlier rows read NULL.
--- quote_fundamentals: a quote's fundamental block, one row per change per symbol.
+-- quote_fundamentals: a quote's fundamental block, one row per market.fundamental message (the feed sends
+-- one when the block changes and one a New York day per symbol, about 31 rows a day).
 --
 -- Values are stored as Schwab sent them; nothing is derived (which of two cash figures is settled is
 -- Schwab's to say). A 0 in a fundamental is Schwab's "none".
@@ -110,8 +111,9 @@ CREATE TABLE IF NOT EXISTS public.quote_fundamentals (
 );
 
 COMMENT ON TABLE public.quote_fundamentals IS
-  'A quote''s fundamental block (market.fundamental.<symbol>), one row per change per symbol: a row is written only when it differs from the newest stored row of its source and symbol and is newer than it. Append-only. Values as Schwab sent them; 0 is Schwab''s "none". As of a time t: the newest row with observed_at <= t.';
-COMMENT ON COLUMN public.quote_fundamentals.observed_at IS 'the feed''s envelope time of the message; the block was as stored from then until the next row';
+  'A quote''s fundamental block (market.fundamental.<symbol>), one row per observation: the feed publishes when the block changes and once a New York day per symbol. Append-only. Values as Schwab sent them; 0 is Schwab''s "none". What the feed had seen by t: the newest row with observed_at <= t. What a reader of this database could have seen at t: the newest row with received_at <= t.';
+COMMENT ON COLUMN public.quote_fundamentals.observed_at IS 'the feed''s envelope time of the message: when it read the block from Schwab';
+COMMENT ON COLUMN public.quote_fundamentals.received_at IS 'when go-market-store handled the message: the row is in the database no earlier';
 COMMENT ON COLUMN public.quote_fundamentals.div_ex_date IS 'fundamental.divExDate, as the text Schwab sends';
 COMMENT ON COLUMN public.quote_fundamentals.div_freq IS 'fundamental.divFreq: payments a year (0 for none)';
 COMMENT ON COLUMN public.quote_fundamentals.last_earnings_date IS 'fundamental.lastEarningsDate: not in Schwab''s spec, sent by the live API';
