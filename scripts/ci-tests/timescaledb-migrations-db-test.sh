@@ -1665,6 +1665,14 @@ grep -q "quote_fundamentals:" <<<"$before026" || fail "026 fixture: quote_fundam
 grep -q "compress_hyper_" <<<"$before026" || fail "026 fixture: no compressed chunk's table among the relations compared: $before026"
 [ "$(sql "SELECT count(*) FROM show_chunks('quotes') c JOIN timescaledb_information.chunks i ON format('%I.%I', i.chunk_schema, i.chunk_name)::regclass = c WHERE NOT i.is_compressed")" -ge 1 ] \
   || fail "026 fixture: no uncompressed quotes chunk"
+# Every column of the three tables 026 touches, with its type, nullability, default and stored "missing"
+# value (a default added and dropped leaves one, which old rows read): 026 may only add its own columns.
+inv026() { sql "SELECT string_agg(c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' ||
+      CASE WHEN a.attnotnull THEN 'not null' ELSE 'null' END || CASE WHEN a.atthasdef THEN ':default' ELSE '' END ||
+      CASE WHEN a.atthasmissing THEN ':missing' ELSE '' END, E'\\n' ORDER BY (c.relname || '.' || a.attname) COLLATE \"C\")
+    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relname IN ('quotes', 'account_snapshots', 'quote_fundamentals') AND a.attnum > 0 AND NOT a.attisdropped"; }
+invbefore026="$(inv026)"
 out="$(migrate 2>&1)" || fail "026 over a compressed quotes chunk: $out"
 [ "$(files026)" = "$before026" ] || fail "026 rewrote a table: before $before026, after $(files026)"
 [ "$(fundrows026)" = "$fundbefore026" ] && [ "$(sql "SELECT count(*) FROM quote_fundamentals WHERE source = 's26-old'")" = 2 ] \
@@ -1742,6 +1750,12 @@ shapenow026() { sql "SELECT string_agg(c.relname || '.' || a.attname || ':' || f
     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped
      AND (c.relname = 'quote_fundamentals' OR (c.relname || '.' || a.attname) = ANY(string_to_array('$added026', ' ')))"; }
+# Nothing that was there changed, and what is new is exactly 026's additions.
+inv026 >"$work/inv026.after"; printf '%s\n' "$invbefore026" >"$work/inv026.before"
+grep -v '^quote_fundamentals\.' <<<"$shape026" >"$work/inv026.want"
+[ -z "$(LC_ALL=C comm -23 "$work/inv026.before" "$work/inv026.after")" ] || fail "026 changed or removed a column: $(LC_ALL=C comm -23 "$work/inv026.before" "$work/inv026.after")"
+LC_ALL=C comm -13 "$work/inv026.before" "$work/inv026.after" | cmp -s - "$work/inv026.want" \
+  || fail "026 added other than its columns: $(diff "$work/inv026.want" <(LC_ALL=C comm -13 "$work/inv026.before" "$work/inv026.after"))"
 [ "$(shapenow026)" = "$shape026" ] || fail "026: the columns differ from 026's: $(diff <(echo "$shape026") <(shapenow026))"
 # The PRIMARY KEY of quote_fundamentals is (source, symbol, observed_at), in that order.
 [ "$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.quote_fundamentals'::regclass AND contype = 'p'")" = "PRIMARY KEY (source, symbol, observed_at)" ] \
