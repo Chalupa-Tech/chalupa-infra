@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Before it changes anything the file requires the old (015) or the new check, exactly, on the hypertable, every chunk and `corporate_actions`, and fails otherwise.
 - No deploy order: go-schwab-feed's `feed prices` refuses to start until the check accepts `split_special`, and go-market-store retries a row either check refuses.
 
+### Fixed (the nightly off-site copy filled the site's uplink)
+
+- `offsite-copy` uploads to B2 at 1 MiB/s at most (`offsiteCopy.bwLimit`, rclone `--bwlimit`).
+  Unlimited, it sent 24 to 30 Mbit/s from 05:30 UTC for up to 48 minutes, and most cross-site pings failed while it ran.
+
 ### Security (platform phase-133, NATS 2.12.15)
 
 - NATS moves from 2.12.5 to 2.12.15 (chart `nats` 2.12.5 to 2.12.11 with the server image pinned), for `GHSA-q59r-vq66-pxc2` (remote crash through connection listing) and `GHSA-g9p6-654w-mr9v` (does not apply as configured).
