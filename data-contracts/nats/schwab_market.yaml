@@ -32,6 +32,10 @@ schema:
     physicalName: market.movers.>
     physicalType: subject
     description: Top movers for one index, during market hours only; published by go-schwab-feed, Publisher.PublishMovers (internal/feed/publisher.go:160).
+  - name: market.fundamental.<symbol>
+    physicalName: market.fundamental.>
+    physicalType: subject
+    description: A quote's fundamental block, on change and once a New York day per symbol, from the quote poll (market-data phase 20); published by go-schwab-feed, Publisher.PublishFundamental (internal/feed/publisher.go), gated by internal/feed/fundamentals.go.
   - name: market.account
     physicalName: market.account
     physicalType: subject
@@ -52,7 +56,7 @@ customProperties:
   - property: producer
     value: go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35)
   - property: transport
-    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>), market-store-options (market.options.>), market-store-account (market.account, market.orders)
+    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, and market.fundamental.> from go-market-store's phase-20 release), market-store-options (market.options.>), market-store-account (market.account, market.orders)
   - property: readers
     value:
       - "go-market-store durable market-store (internal/consumer/consumer.go:63)"

@@ -1,0 +1,76 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.quote_fundamentals
+name: quote_fundamentals
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: The fundamental block of Schwab's quote for each watched symbol (dividend amount, yield, frequency and dates, EPS, P/E, average volumes, last earnings date, shares outstanding), one row per change, so what was known at a time can be read back (market-data phase 20).
+  usage: Written by go-market-store from market.fundamental.<symbol>. No reader yet; meant for the ex-dividend and cash-event notification kinds, read as of a time t by the newest row with observed_at <= t.
+  limitations: Created by migration 026_balances_quote_blocks_fundamentals.sql. Values are stored as Schwab sends them; 0 is Schwab's "none" (a stock without a dividend has divAmount 0 and no dates) and some values are Schwab's own (SPY peRatio 7.1 on 2026-12-13). Schwab serves the current block only, so a change between two of the feed's quote polls is seen at the next poll, and a change while the feed or the store was down is seen when it returns, stamped then. Symbols are the feed's watchlist and held positions only.
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: quote_fundamentals
+    physicalName: public.quote_fundamentals
+    physicalType: table # plain table: one row per change per symbol, a few a week for 31 symbols
+    properties:
+      - { name: source, physicalType: text, required: true, primaryKey: true, description: the Schwab registration }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true }
+      - { name: observed_at, physicalType: timestamptz, required: true, primaryKey: true, description: "the feed's envelope time, when it read the block from Schwab" }
+      - { name: received_at, physicalType: timestamptz, required: true, description: when go-market-store handled the message }
+      - { name: avg_10_days_volume, physicalType: float8 }
+      - { name: avg_1_year_volume, physicalType: float8 }
+      - { name: declaration_date, physicalType: timestamptz }
+      - { name: div_amount, physicalType: float8 }
+      - { name: div_ex_date, physicalType: text, description: divExDate as the text Schwab sends }
+      - { name: div_freq, physicalType: int4, description: "payments a year, 0 for none" }
+      - { name: div_pay_amount, physicalType: float8 }
+      - { name: div_pay_date, physicalType: timestamptz }
+      - { name: div_yield, physicalType: float8 }
+      - { name: eps, physicalType: float8 }
+      - { name: fund_leverage_factor, physicalType: float8 }
+      - { name: fund_strategy, physicalType: text }
+      - { name: last_earnings_date, physicalType: timestamptz, description: "not in Schwab's spec, sent by the live API" }
+      - { name: next_div_ex_date, physicalType: timestamptz }
+      - { name: next_div_pay_date, physicalType: timestamptz }
+      - { name: pe_ratio, physicalType: float8 }
+      - { name: shares_outstanding, physicalType: float8, description: "not in Schwab's spec, sent by the live API" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 026 declares none }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # Schwab serves the current block only, no history of it
+  - property: producer
+    value: go-market-store, Store.AppendFundamental (internal/store/fundamentals.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's quote poll (internal/feed/fundamentals.go)
+  - property: transport
+    value: NATS stream SCHWAB_MARKET, subject market.fundamental.<symbol>, durable market-store; published by go-schwab-feed on change and once a New York day per symbol
+  - property: readers
+    value: none # no service or dashboard reads it yet
+  - property: clock
+    value: { event: "observed_at, the feed's envelope time of the message: the block was as stored from then until the next row", receipt: "received_at, when go-market-store handled the message" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/026_balances_quote_blocks_fundamentals.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "the feed publishes each symbol's block at least once a New York day, so a lost message is repaired within a day; a change between two publishes that was lost is not seen", timeliness: "none; marketstore_fundamental_messages_total{outcome} shows the daily repeats", uniqueness: "primary key (source, symbol, observed_at); change-only, a row only when the block differs from the newest row and is newer", validity: "an undecodable message is counted in marketstore_events_failed_total{type=fundamental}" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total", alert: "none" }
+  - property: alerts
+    value:
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.quote_fundamentals }

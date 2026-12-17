@@ -1206,6 +1206,8 @@ sql "DROP ROLE rt_ref_ra; DROP ROLE rt_ref_rw"
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(headline_tags|headlines_tagged|headline_tagger_names):(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 024 takes UPDATE and DELETE on finra_short_volume and every write on its view away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(finra_short_volume:(UPDATE|DELETE)|finra_short_volume_latest:(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
+# 026 takes UPDATE and DELETE on quote_fundamentals away from the store.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^quote_fundamentals:(UPDATE|DELETE)$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)"; }
 c_before="$(counts020)"
 # 022 takes read-all away. Given back as the bootstrap gave it before 022, the check names both logins,
@@ -1619,5 +1621,44 @@ spc_refused "$(spc_st "$SD" full loading NULL NULL NULL); $(spc_row "$SD" "$d1" 
 pw "$(ca special_dividend NULL 0.1); $(ca spinoff 0.7980845 NULL)"
 [ "$(sql "SELECT string_agg(action, ',' ORDER BY action) FROM corporate_actions WHERE symbol = 'SPC'")" = "special_dividend,spinoff" ] || fail "025: the new actions were not stored"
 spc_refused "$(ca special 1 NULL)" "an unknown action" "corporate_actions_action_check"
+
+echo "== balances, quote blocks and fundamentals (026): columns added over a compressed quotes chunk, the store only appends fundamentals"
+cols026="close_price ext_bid ext_bid_size ext_ask ext_ask_size ext_last_price ext_last_size ext_mark ext_total_volume ext_quote_time ext_trade_time reg_last_price reg_last_size reg_net_change reg_percent_change reg_trade_time"
+# The live database: quotes with a compressed chunk and none of 026's columns, 026 unapplied.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '026'"
+for c in $cols026; do sql "ALTER TABLE quotes DROP COLUMN $c"; done
+q026="INSERT INTO quotes (time, symbol, price, source) VALUES (date_trunc('day', now()) - INTERVAL '40 days', 'Q26', 1.5, 'old')"
+sql "SET ROLE marketstore; $q026"
+sql "SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('quotes', older_than => INTERVAL '30 days') c" >/dev/null
+[ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'quotes' AND is_compressed AND range_end <= now() - INTERVAL '30 days'")" -ge 1 ] \
+  || fail "026 fixture: no compressed quotes chunk"
+out="$(migrate 2>&1)" || fail "026 over a compressed quotes chunk: $out"
+[ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '026'")" = 1 ] || fail "026 not recorded: $out"
+[ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name = 'quotes' AND column_name = ANY(string_to_array('$cols026', ' '))")" = 16 ] \
+  || fail "026: quotes lacks a column"
+# The row in the compressed chunk reads NULL in every new column; the store writes all of them, into
+# the compressed chunk's range and a recent one.
+[ "$(sql "SELECT price || ':' || (close_price IS NULL AND ext_bid IS NULL AND reg_trade_time IS NULL) FROM quotes WHERE symbol = 'Q26' AND source = 'old'")" = "1.5:true" ] \
+  || fail "026: the compressed row reads otherwise"
+ins026() { sql "SET ROLE marketstore; INSERT INTO quotes (time, symbol, price, source, close_price, ext_bid, ext_bid_size, ext_ask, ext_ask_size,
+  ext_last_price, ext_last_size, ext_mark, ext_total_volume, ext_quote_time, ext_trade_time, reg_last_price, reg_last_size,
+  reg_net_change, reg_percent_change, reg_trade_time)
+  VALUES ($1, 'Q26', 2, '$2', 1.25, 2.1, 3, 2.2, 4, 2.15, 5, 2.16, 1234.5, now(), now(), 2, 6, -0.5, -1.25, now())"; }
+ins026 "date_trunc('day', now()) - INTERVAL '40 days' + INTERVAL '1 hour'" new-old
+ins026 "now()" new-recent
+[ "$(sql "SELECT string_agg(source || ':' || close_price || ':' || ext_bid_size || ':' || reg_percent_change, ',' ORDER BY source) FROM quotes WHERE symbol = 'Q26' AND source LIKE 'new-%'")" \
+  = "new-old:1.25:3:-1.25,new-recent:1.25:3:-1.25" ] || fail "026: the new quote columns do not read back"
+# account_snapshots takes the blocks as jsonb.
+sql "SET ROLE marketstore; INSERT INTO account_snapshots (time, source, origin, received_at, account_type, current_reg_t_call, initial_is_in_call, current_balances)
+  VALUES (now(), 's26', 'stream', now(), 'MARGIN', 0, false, '{\"regTCall\":0,\"cashBalance\":-1.5}')"
+[ "$(sql "SET ROLE grafana; SELECT current_balances->>'cashBalance' FROM account_snapshots WHERE source = 's26'" | tail -n 1)" = "-1.5" ] \
+  || fail "026: the balance block does not read back"
+# quote_fundamentals: the store inserts and reads, never updates or deletes; grafana reads.
+sql "SET ROLE marketstore; INSERT INTO quote_fundamentals (source, symbol, observed_at, received_at, div_amount, div_ex_date) VALUES ('s26', 'Q26', now(), now(), 0.25, '2026-12-20T00:00:00Z')"
+[ "$(sql "SET ROLE grafana; SELECT div_amount FROM quote_fundamentals WHERE source = 's26'" | tail -n 1)" = "0.25" ] || fail "026: grafana cannot read quote_fundamentals"
+for w in "UPDATE quote_fundamentals SET div_amount = 1" "DELETE FROM quote_fundamentals"; do
+  if out="$(sql "SET ROLE marketstore; $w" 2>&1)"; then fail "026: the store may $w"; fi
+  grep -q 'permission denied' <<<"$out" || fail "026: $w failed otherwise: $out"
+done
 
 echo "ok"
