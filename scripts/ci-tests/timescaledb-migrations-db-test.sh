@@ -1662,7 +1662,8 @@ files026() { sql "SELECT string_agg(c.oid::regclass::text || ':' || c.oid || ':'
 before026="$(files026)"
 grep -q "$chunk026:" <<<"$before026" || fail "026 fixture: the compressed chunk is not among the relations compared: $before026"
 grep -q "quote_fundamentals:" <<<"$before026" || fail "026 fixture: quote_fundamentals is not among the relations compared: $before026"
-grep -q "compress_hyper_" <<<"$before026" || fail "026 fixture: no compressed chunk's table among the relations compared: $before026"
+# TimescaleDB 2.32 keeps a compressed chunk's rows in <chunk>_compressed.
+grep -q "${chunk026}_compressed:" <<<"$before026" || fail "026 fixture: the compressed chunk's table is not among the relations compared: $before026"
 [ "$(sql "SELECT count(*) FROM show_chunks('quotes') c JOIN timescaledb_information.chunks i ON format('%I.%I', i.chunk_schema, i.chunk_name)::regclass = c WHERE NOT i.is_compressed")" -ge 1 ] \
   || fail "026 fixture: no uncompressed quotes chunk"
 # Every column of the three tables 026 touches, with its type, nullability, default and stored "missing"
