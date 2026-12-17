@@ -1646,17 +1646,31 @@ sql "SET ROLE marketstore; INSERT INTO quotes (time, symbol, price, source) VALU
 # chunk's table and account_snapshots keep their relations and files; so does every other table.
 # Every table of the database's own and TimescaleDB's chunk schemas, by oid and
 # file, read from pg_class only (TimescaleDB's catalog changes shape between
-# releases); quote_fundamentals is the one table 026 creates.
+# releases). quote_fundamentals is there from the first apply, holding two observations, and is kept too.
+fund026="INSERT INTO quote_fundamentals (source, symbol, observed_at, received_at, div_amount, div_ex_date)"
+sql "SET ROLE marketstore; $fund026 VALUES ('s26-old', 'Q26', '2026-12-01 15:30:00.123456+00', now(), 0.25, '2026-12-20T00:00:00Z'),
+  ('s26-old', 'Q26', '2026-12-02 15:30:00+00', now(), NULL, '2026-12-20T00:00:00Z')"
+fundrows026() { sql "SELECT string_agg(observed_at || ':' || coalesce(div_amount::text, 'NULL') || ':' || div_ex_date, ',' ORDER BY observed_at)
+    FROM quote_fundamentals WHERE source = 's26-old'"; }
+fundbefore026="$(fundrows026)"
 files026() { sql "SELECT string_agg(c.oid::regclass::text || ':' || c.oid || ':' || pg_relation_filenode(c.oid), ' ' ORDER BY c.oid::regclass::text)
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('public', '_timescaledb_internal') AND c.relname <> 'quote_fundamentals'"; }
+   WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('public', '_timescaledb_internal')"; }
 before026="$(files026)"
 grep -q "$chunk026:" <<<"$before026" || fail "026 fixture: the compressed chunk is not among the relations compared: $before026"
+grep -q "quote_fundamentals:" <<<"$before026" || fail "026 fixture: quote_fundamentals is not among the relations compared: $before026"
 grep -q "compress_hyper_" <<<"$before026" || fail "026 fixture: no compressed chunk's table among the relations compared: $before026"
 [ "$(sql "SELECT count(*) FROM show_chunks('quotes') c JOIN timescaledb_information.chunks i ON format('%I.%I', i.chunk_schema, i.chunk_name)::regclass = c WHERE NOT i.is_compressed")" -ge 1 ] \
   || fail "026 fixture: no uncompressed quotes chunk"
 out="$(migrate 2>&1)" || fail "026 over a compressed quotes chunk: $out"
 [ "$(files026)" = "$before026" ] || fail "026 rewrote a table: before $before026, after $(files026)"
+[ "$(fundrows026)" = "$fundbefore026" ] && [ "$(sql "SELECT count(*) FROM quote_fundamentals WHERE source = 's26-old'")" = 2 ] \
+  || fail "026: the stored observations changed: before $fundbefore026, after $(fundrows026)"
+# The store's conflict target exists: a redelivered observation inserts nothing, a new one is a row.
+appendfund026() { sql "SET ROLE marketstore; WITH i AS ($fund026 VALUES ('s26-old', 'Q26', '$1', now(), 9, NULL)
+    ON CONFLICT (source, symbol, observed_at) DO NOTHING RETURNING 1) SELECT count(*) FROM i" 2>&1; }
+out="$(appendfund026 '2026-12-01 15:30:00.123456+00')"; [ "$out" = 0 ] || fail "026: a redelivered observation inserted: $out"
+out="$(appendfund026 '2026-12-01 15:30:00.123457+00')"; [ "$out" = 1 ] || fail "026: a new observation was not inserted: $out"
 [ "$(sql "SELECT total_value || ':' || (account_type IS NULL AND current_balances IS NULL) FROM account_snapshots WHERE source = 's26-old'")" = "7:true" ] \
   || fail "026: the account row from before reads otherwise"
 [ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '026'")" = 1 ] || fail "026 not recorded: $out"
