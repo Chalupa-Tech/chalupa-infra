@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.finra_short_volume
 name: finra_short_volume
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: FINRA's Reg SHO daily short-sale volume per symbol and reporting facility (otcMarket group, dataset regShoDaily), every version of every row kept so a backtest can ask what was known at a time.

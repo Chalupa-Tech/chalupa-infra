@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.finra_short_volume_latest
 name: finra_short_volume_latest
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: The newest version of each (trade_report_date, symbol, reporting_facility, market_code) of finra_short_volume.
