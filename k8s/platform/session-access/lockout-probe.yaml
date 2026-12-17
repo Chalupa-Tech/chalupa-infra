@@ -171,15 +171,19 @@ data:
         if not isinstance(jobs, list):
             raise Unusable("no job list")
         cutoff = time.time() - 8 * 86400
-        seeded = verified = False
+        seeded, runs = False, []
         for j in jobs:
             meta, st = j.get("metadata") or {}, j.get("status") or {}
-            if st.get("succeeded") != 1:
-                continue
-            seeded |= meta.get("name") == "canary-seed"
+            seeded |= meta.get("name") == "canary-seed" and st.get("succeeded") == 1
+            if "canary-verify" in [o.get("name") for o in meta.get("ownerReferences") or []]:
+                runs.append((str(meta.get("creationTimestamp") or ""), st))
+        # The newest run decides: an older success does not cover a newer failure.
+        verified = False
+        if runs:
+            st = max(runs, key=lambda r: r[0])[1]
             done = st.get("completionTime")
-            if done and "canary-verify" in [o.get("name") for o in meta.get("ownerReferences") or []]:
-                verified |= calendar.timegm(time.strptime(done, "%Y-%m-%dT%H:%M:%SZ")) >= cutoff
+            verified = st.get("succeeded") == 1 and isinstance(done, str) \
+                and calendar.timegm(time.strptime(done, "%Y-%m-%dT%H:%M:%SZ")) >= cutoff
         if not (seeded and verified):
             raise Unusable("the canary is not seeded, or not verified whole within 8 days")
 
