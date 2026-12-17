@@ -96,12 +96,18 @@ $$;
 -- A wider check replaces it in the same transaction.
 -- squawk-ignore ban-drop-constraint
 ALTER TABLE public.price_daily DROP CONSTRAINT price_daily_adjustment_check;
+-- Validated on purpose: the scan proves every stored row is in the new list (2.2 s on the live
+-- store, see the header).
+-- squawk-ignore constraint-missing-not-valid
 ALTER TABLE public.price_daily ADD CONSTRAINT price_daily_adjustment_check
   CHECK (adjustment IN ('none', 'split', 'split_dividend', 'split_special'));
 
 -- A wider check replaces it in the same transaction.
 -- squawk-ignore ban-drop-constraint
 ALTER TABLE public.corporate_actions DROP CONSTRAINT corporate_actions_action_check;
+-- Validated on purpose: the scan proves every stored row is in the new list (2.2 s on the live
+-- store, see the header).
+-- squawk-ignore constraint-missing-not-valid
 ALTER TABLE public.corporate_actions ADD CONSTRAINT corporate_actions_action_check
   CHECK (action IN ('split', 'dividend', 'delisting', 'symbol_change', 'merger', 'special_dividend', 'spinoff'));
 
