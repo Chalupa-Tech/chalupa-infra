@@ -1501,17 +1501,28 @@ spc_refused "$(spc_st "$SD" full loading NULL NULL NULL); $(spc_row "$SD" "$o1" 
 spc_refused "$(spc_st "$SD" full loading NULL NULL NULL); $(spc_row "$SD" "$d1" 1 split_special)" "split_special before 025, in a recent chunk" "price_daily_adjustment_check"
 spc_refused "$(ca special_dividend NULL 0.1)" "special_dividend before 025" "corporate_actions_action_check"
 # 025 refuses to start from anything but the old or the new checks, and leaves everything as it found it.
-# An event trigger reports every ALTER TABLE as a notice: a refusal must come before any of 025's drops.
+# An event trigger reports every completed ALTER TABLE outside schema migrations (migrate.sh alters its
+# ledger on every run) as a notice: a refusal must come before any of 025's drops.
 sql "CREATE FUNCTION public.rt_ddl025() RETURNS event_trigger LANGUAGE plpgsql AS \$f\$
-       BEGIN RAISE NOTICE 'rt_ddl025: %', tg_tag; END \$f\$;
-     CREATE EVENT TRIGGER rt_ddl025 ON ddl_command_start WHEN TAG IN ('ALTER TABLE') EXECUTE FUNCTION public.rt_ddl025()"
+       DECLARE c record;
+       BEGIN
+         FOR c IN SELECT * FROM pg_event_trigger_ddl_commands() WHERE schema_name IS DISTINCT FROM 'migrations' LOOP
+           RAISE NOTICE 'rt_ddl025: % %', c.command_tag, c.object_identity;
+         END LOOP;
+       END \$f\$;
+     CREATE EVENT TRIGGER rt_ddl025 ON ddl_command_end WHEN TAG IN ('ALTER TABLE') EXECUTE FUNCTION public.rt_ddl025()"
 breach025() {  # description, setup sql, expected error text, undo sql, [rows: whether 025's ALTERs may run first]
   local out before storage
   sql "$2"
   before="$(state025)" storage="$(storage025)"
+  [ "$(wc -l <<<"$before")" -ge 2 ] && grep -q '^ledger ' <<<"$before" || fail "025 fixture over $1: no checks read: $before"
   if out="$(migrate 2>&1)"; then fail "025 ran over $1"; fi
   grep -q "$3" <<<"$out" || fail "025 over $1: wrong failure: $out"
-  if [ -z "${5:-}" ] && grep -q "rt_ddl025: ALTER TABLE" <<<"$out"; then fail "025 over $1 altered a table before refusing: $out"; fi
+  if [ -z "${5:-}" ]; then
+    if grep -q "rt_ddl025: ALTER TABLE" <<<"$out"; then fail "025 over $1 altered a table before refusing: $out"; fi
+  else  # the trap's control: here 025's ALTERs ran before the validation refused
+    grep -q "rt_ddl025: ALTER TABLE public.price_daily" <<<"$out" || fail "025 over $1: the ALTER TABLE trap saw nothing: $out"
+  fi
   [ "$(state025)" = "$before" ] || fail "025 over $1 changed the checks or the ledger: $(diff <(echo "$before") <(state025))"
   [ "$(storage025)" = "$storage" ] || fail "025 over $1 changed the chunks: $(storage025), was $storage"
   sql "$4"
@@ -1534,6 +1545,12 @@ breach025 "no action check" \
   "ALTER TABLE corporate_actions DROP CONSTRAINT corporate_actions_action_check" \
   "before the change, corporate_actions does not carry exactly the old or the new action check" \
   "ALTER TABLE corporate_actions ADD CONSTRAINT corporate_actions_action_check CHECK (action IN ('split', 'dividend', 'delisting', 'symbol_change', 'merger'))"
+breach025 "a wider action check under the same name" \
+  "ALTER TABLE corporate_actions DROP CONSTRAINT corporate_actions_action_check;
+   ALTER TABLE corporate_actions ADD CONSTRAINT corporate_actions_action_check CHECK (action IN ('split', 'dividend', 'delisting', 'symbol_change', 'merger', 'other'))" \
+  "before the change, corporate_actions does not carry exactly the old or the new action check" \
+  "ALTER TABLE corporate_actions DROP CONSTRAINT corporate_actions_action_check;
+   ALTER TABLE corporate_actions ADD CONSTRAINT corporate_actions_action_check CHECK (action IN ('split', 'dividend', 'delisting', 'symbol_change', 'merger'))"
 breach025 "a second action check" \
   "ALTER TABLE corporate_actions ADD CONSTRAINT corporate_actions_action_extra CHECK (action <> 'x')" \
   "before the change, corporate_actions does not carry exactly the old or the new action check" \
