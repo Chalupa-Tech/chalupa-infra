@@ -32,7 +32,7 @@ schema:
       - { name: available_funds, physicalType: float8 }
       - { name: maintenance_req, physicalType: float8 }
       - { name: account_type, physicalType: text } # securitiesAccount.type, MARGIN or CASH; migration 026
-      - { name: round_trips, physicalType: int4 }
+      - { name: round_trips, physicalType: int8 }
       - { name: is_day_trader, physicalType: bool }
       - { name: is_closing_only_restricted, physicalType: bool }
       - { name: pfcb_flag, physicalType: bool }

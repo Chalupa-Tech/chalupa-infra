@@ -30,7 +30,7 @@ schema:
       - { name: declaration_date, physicalType: timestamptz }
       - { name: div_amount, physicalType: float8 }
       - { name: div_ex_date, physicalType: text, description: divExDate as the text Schwab sends }
-      - { name: div_freq, physicalType: int4, description: "payments a year, 0 for none" }
+      - { name: div_freq, physicalType: int8, description: "payments a year, 0 for none" }
       - { name: div_pay_amount, physicalType: float8 }
       - { name: div_pay_date, physicalType: timestamptz }
       - { name: div_yield, physicalType: float8 }

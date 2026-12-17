@@ -22,7 +22,7 @@ SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE public.account_snapshots
   ADD COLUMN IF NOT EXISTS account_type                       text,
-  ADD COLUMN IF NOT EXISTS round_trips                        integer,
+  ADD COLUMN IF NOT EXISTS round_trips                        bigint,
   ADD COLUMN IF NOT EXISTS is_day_trader                      boolean,
   ADD COLUMN IF NOT EXISTS is_closing_only_restricted         boolean,
   ADD COLUMN IF NOT EXISTS pfcb_flag                          boolean,
@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS public.quote_fundamentals (
   declaration_date     timestamptz,
   div_amount           double precision,
   div_ex_date          text,
-  div_freq             integer,
+  div_freq             bigint,
   div_pay_amount       double precision,
   div_pay_date         timestamptz,
   div_yield            double precision,
