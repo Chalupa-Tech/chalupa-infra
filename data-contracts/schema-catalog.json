@@ -231,6 +231,10 @@
       "name": "public.price_fetches_complete"
     },
     {
+      "kind": "table",
+      "name": "public.quote_fundamentals"
+    },
+    {
       "kind": "hypertable",
       "name": "public.quotes"
     },
