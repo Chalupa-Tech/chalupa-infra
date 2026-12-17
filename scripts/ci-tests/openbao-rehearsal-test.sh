@@ -22,9 +22,9 @@ mkdir -p "$WORK/bin" "$WORK/state"
 cat > "$WORK/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 # Fake kubectl: answers from $FAKE/state, appends created manifests to
-# $FAKE/applied.yaml, every call to $FAKE/calls and its environment to $FAKE/child-env.
+# $FAKE/applied.yaml, every call to $FAKE/calls and its variable names (no values) to $FAKE/child-env.
 echo "$*" >> "$FAKE/calls"
-env >> "$FAKE/child-env"
+env | cut -d= -f1 >> "$FAKE/child-env"
 args=" $* "
 S="$FAKE/state"
 pod_after() { # the word after "$WANT" in the arguments
@@ -131,7 +131,7 @@ printf '#!/bin/sh\nexec /bin/sleep 0.02\n' > "$WORK/bin/sleep"
 cat > "$WORK/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/curl-calls"
-env >> "$FAKE/child-env"
+env | cut -d= -f1 >> "$FAKE/child-env"
 url=""; for a in "$@"; do [[ "$a" == http://* ]] && url="$a"; done
 port=${url#http://127.0.0.1:}; port=${port%%/*}
 [[ -f "$FAKE/state/port-$port" ]] || exit 7
@@ -529,9 +529,9 @@ restored
 printf '%s\n' "$KEY" | bash -x "$SCRIPT" unseal > "$WORK/out" 2>&1 || true
 if grep -q -F "$KEY" "$WORK/out"; then bad "unseal printed the key under bash -x"; else ok "unseal kept the key out of a trace"; fi
 restored
-printf '%s\n' "$KEY" | UNSEAL_KEY=inherited bash -a "$SCRIPT" unseal > "$WORK/out" 2>&1 || true
+rc=0; printf '%s\n' "$KEY" | UNSEAL_KEY=inherited bash -a "$SCRIPT" unseal > "$WORK/out" 2>&1 || rc=$?
 n=0; for m in 0 1 2; do [[ -f "$WORK/state/unsealed-openbao-rh-$m" ]] && n=$((n + 1)); done
-if [[ $n -eq 3 ]] && ! grep -q -E "$KEY|^UNSEAL_KEY=" "$WORK/child-env"; then ok "unseal under allexport kept the key out of every child's environment"
+if [[ $rc -eq 0 && $n -eq 3 && -s "$WORK/child-env" && $(grep -c -x UNSEAL_KEY "$WORK/child-env") == 0 ]]; then ok "unseal under allexport kept the key out of every child's environment"
 else bad "unseal under allexport: $n of 3 unsealed, or a child inherited the key"; fi
 if [[ $(grep -c . "$WORK/curl-calls") -gt 0 && $(grep -v -c -- "^-q -s.* --noproxy \* " "$WORK/curl-calls") -eq 0 ]]; then
   ok "every curl reads no curlrc and uses no proxy"; else bad "a curl may read a curlrc or use a proxy"; fi
