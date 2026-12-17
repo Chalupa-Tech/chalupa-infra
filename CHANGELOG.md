@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase-28h, migration 025: Schwab's adjustment named `split_special`)
+
+- `price_daily.adjustment` accepts `split_special` (Schwab's daily bars as served: splits divided out, spin-offs by one ratio, special dividends subtracted, regular dividends not adjusted), and `corporate_actions.action` accepts `special_dividend` and `spinoff`.
+  Both checks are replaced `NOT VALID`, so no compressed chunk is scanned; this needs TimescaleDB 2.20 or later (the cluster runs 2.32.3).
+- Before it changes anything the file requires the old (015) or the new check, exactly, on the hypertable, every chunk and `corporate_actions`, and fails otherwise.
+- No deploy order: go-schwab-feed's `feed prices` refuses to start until the check accepts `split_special`, and go-market-store retries a row either check refuses.
+
 ### Security (platform phase-133, NATS 2.12.15)
 
 - NATS moves from 2.12.5 to 2.12.15 (chart `nats` 2.12.5 to 2.12.11 with the server image pinned), for `GHSA-q59r-vq66-pxc2` (remote crash through connection listing) and `GHSA-g9p6-654w-mr9v` (does not apply as configured).
