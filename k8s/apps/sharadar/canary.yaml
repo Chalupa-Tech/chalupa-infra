@@ -166,10 +166,12 @@ data:
         s2, sec = k("GET", "secrets/canary")
         c2, cm = k("GET", "configmaps/canary")
         on_disk = read_file()
-        # The Secret read again after the others: unchanged, or no verdict.
+        # Both objects read again after the file: unchanged, or no verdict.
         s3, sec_after = k("GET", "secrets/canary")
+        c3, cm_after = k("GET", "configmaps/canary")
         version = lambda o: (o or {}).get("metadata", {}).get("resourceVersion")
-        if s2 != 200 or c2 != 200 or s3 != 200 or version(sec) != version(sec_after) \
+        if s2 != 200 or c2 != 200 or s3 != 200 or c3 != 200 \
+                or version(sec) != version(sec_after) or version(cm) != version(cm_after) \
                 or not (token(sec, True) == token(cm, False) == on_disk == t):
             return 7
         return 0

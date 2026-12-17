@@ -238,6 +238,15 @@ data:
         return rules
 
 
+    def risky_resource(res):
+        """A resource string RBAC would match against a protected one: an exact
+        name, '*', or a subresource of any resource ('*/log')."""
+        if res in RISKY_RES:
+            return True
+        _, _, sub = res.partition("/")
+        return bool(sub) and (sub == "*" or any(r.endswith("/" + sub) for r in RISKY_RES))
+
+
     def ours(binding):
         return any((s.get("kind"), s.get("name")) in SUBJECTS for s in binding.get("subjects") or [])
 
@@ -253,15 +262,18 @@ data:
                 continue
             for r in rules_of(ref, ""):
                 verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
-                if verbs & RISKY_VERBS or (res & RISKY_RES and verbs):
+                if verbs & RISKY_VERBS or (verbs and any(risky_resource(x) for x in res)):
                     bad.append("a clusterrolebinding gives the session a risky rule")
         for b in items(f"{rbac_api}/rolebindings"):
             ref, ns = b.get("roleRef") or {}, b["metadata"].get("namespace")
             if ns == "sharadar" or not ours(b) or ref.get("name") in EXPECTED:
                 continue
             for r in rules_of(ref, ns):
-                if set(r.get("verbs") or []) & RISKY_VERBS:
+                verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
+                if verbs & RISKY_VERBS:
                     bad.append("a rolebinding gives the session a privilege verb")
+                elif ns in EXCLUDED_NS + ["lockout-probe"] and verbs and any(risky_resource(x) for x in res):
+                    bad.append("a rolebinding gives the session a risky rule in a protected namespace")
 
 
     # ...and its form is in no log line, no field, no metric label.
