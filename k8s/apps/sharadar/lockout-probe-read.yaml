@@ -1,0 +1,30 @@
+# The in-cluster lockout probe (k8s/platform/session-access/lockout-probe.yaml)
+# reads the canary Jobs' status here, never the canary: get on the seed Job
+# and the verify CronJob, list on Jobs to find this week's verify run.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lockout-probe-read
+  namespace: sharadar
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [canary-verify]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lockout-probe-read
+  namespace: sharadar
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lockout-probe-read
+subjects:
+  - kind: ServiceAccount
+    name: lockout-probe
+    namespace: lockout-probe

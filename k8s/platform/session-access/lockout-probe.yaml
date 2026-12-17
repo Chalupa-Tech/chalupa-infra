@@ -35,9 +35,6 @@ rules:
   - apiGroups: [""]
     resources: [namespaces, persistentvolumeclaims]
     verbs: [get]
-  - apiGroups: [batch]
-    resources: [cronjobs]
-    verbs: [get]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [get, list]
@@ -171,20 +168,25 @@ data:
 
     # L6: the canary is seeded and verified whole within the week...
     def canary():
-        """canary-verify succeeded at or after its latest due slot (Mondays
-        13:00 UTC), so a skipped or failed run this week is not covered by the
-        week before; canary-seed succeeded once."""
+        """canary-seed succeeded, and the canary-verify Job the CronJob made for
+        its latest due slot (Mondays 13:00 UTC) completed: one Job owned by the
+        live CronJob, scheduled for that slot, condition Complete. A manual run
+        or a late one from an earlier week does not count."""
         seed = call(f"{API}/apis/batch/v1/namespaces/sharadar/jobs/canary-seed").get("status") or {}
         cj = call(f"{API}/apis/batch/v1/namespaces/sharadar/cronjobs/canary-verify")
-        if (cj.get("spec") or {}).get("suspend") is True:
-            raise Unusable("canary-verify is suspended")
-        last_ok = (cj.get("status") or {}).get("lastSuccessfulTime")
+        uid = (cj.get("metadata") or {}).get("uid")
+        if not uid or (cj.get("spec") or {}).get("suspend") is True:
+            raise Unusable("canary-verify is missing or suspended")
         now = time.time()
-        monday = now - ((time.gmtime(now).tm_wday * 86400) + (now % 86400)) + 13 * 3600
-        due = monday if monday <= now else monday - 7 * 86400
-        ok = isinstance(last_ok, str) and calendar.timegm(time.strptime(last_ok, "%Y-%m-%dT%H:%M:%SZ")) >= due
-        if seed.get("succeeded") != 1 or not ok:
-            raise Unusable("the canary is not seeded, or its latest weekly check has not succeeded")
+        monday = now - (time.gmtime(now).tm_wday * 86400 + now % 86400) + 13 * 3600
+        due = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(monday if monday <= now else monday - 7 * 86400))
+        runs = [j for j in items(f"{API}/apis/batch/v1/namespaces/sharadar/jobs")
+                if uid in [o.get("uid") for o in j["metadata"].get("ownerReferences") or []]
+                and (j["metadata"].get("annotations") or {}).get("batch.kubernetes.io/cronjob-scheduled-timestamp") == due]
+        complete = len(runs) == 1 and any(c.get("type") == "Complete" and c.get("status") == "True"
+                                          for c in (runs[0].get("status") or {}).get("conditions") or [])
+        if seed.get("succeeded") != 1 or not complete:
+            raise Unusable("the canary is not seeded, or this week's check has not completed")
 
 
     # L1, structurally: no binding gives the session (or a group it is in)
@@ -204,7 +206,9 @@ data:
 
     def items(url):
         r = call(url)
-        if not isinstance(r.get("items"), list) or (r.get("metadata") or {}).get("continue"):
+        meta = r.get("metadata") if isinstance(r, dict) else None
+        if not isinstance(meta, dict) or not isinstance(r.get("items"), list) or meta.get("continue") \
+                or not all(isinstance(i, dict) and isinstance(i.get("metadata"), dict) for i in r["items"]):
             raise Unusable("incomplete list")
         return r["items"]
 
@@ -212,9 +216,10 @@ data:
     def rules_of(ref, ns):
         kind, name = ref.get("kind"), ref.get("name")
         path = f"clusterroles/{name}" if kind == "ClusterRole" else f"namespaces/{ns}/roles/{name}"
-        rules = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}").get("rules")
-        if rules is None:
-            return []
+        role = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}")
+        if not isinstance(role, dict) or role.get("kind") not in ("Role", "ClusterRole"):
+            raise Unusable(f"unreadable role {name}")
+        rules = role.get("rules", [])  # a role with no rules has no field
         if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
             raise Unusable(f"unreadable rules in {name}")
         return rules
@@ -247,10 +252,18 @@ data:
 
 
     # ...and its form is in no log line, no field, no metric label.
+    def whole(x):
+        """A hits row whose buckets are all there and add up to its total."""
+        vals = x.get("values") if isinstance(x, dict) else None
+        return isinstance(vals, list) and isinstance(x.get("timestamps"), list) and len(vals) == len(x["timestamps"]) \
+            and all(isinstance(v, int) and v >= 0 for v in vals) and isinstance(x.get("total"), int) \
+            and sum(vals) == x["total"]
+
+
     def hits(q):
         r = call(f"{VL}/select/logsql/hits?query={urllib.parse.quote(q)}&step=3650d", api=False)
         h = r.get("hits") if isinstance(r, dict) else None
-        if not isinstance(h, list) or not all(isinstance(x, dict) and isinstance(x.get("total"), int) for x in h):
+        if not isinstance(h, list) or not all(whole(x) for x in h):
             raise Unusable("malformed VictoriaLogs answer")
         return sum(x["total"] for x in h)
 
@@ -308,6 +321,7 @@ metadata:
 spec:
   # Mondays 14:00 UTC.
   schedule: "0 14 * * 1"
+  timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 2

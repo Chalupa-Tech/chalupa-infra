@@ -17,7 +17,6 @@ set -euo pipefail
 out=${1:?usage: issue-session-cert.sh <output-kubeconfig> [days]}
 days=${2:-180}
 user=claude-session
-csr_name="$user-$(date +%Y%m%d%H%M%S)"
 k() { kubectl --request-timeout=20s "$@"; }
 
 out_dir=$(cd "$(dirname "$out")" && pwd -P)
@@ -35,9 +34,10 @@ done
 work=$(mktemp -d "${TMPDIR:-/tmp}/session-cert.XXXXXX")
 tmp_out=$(mktemp "$out_dir/.$(basename "$out").XXXXXX")
 chmod 600 "$tmp_out"
-csr_made=""
+csr_name=""
 cleanup() {
-  [ -z "$csr_made" ] || k delete csr "$csr_name" --ignore-not-found >/dev/null 2>&1 || true
+  # Only the request this run created, by the name the API gave it.
+  [ -z "$csr_name" ] || k delete csr "$csr_name" --ignore-not-found >/dev/null 2>&1 || true
   rm -rf "$work" "$tmp_out"
 }
 trap cleanup EXIT
@@ -57,18 +57,21 @@ openssl ecparam -name prime256v1 -genkey -noout -out "$work/key.pem"
 # must be in none but system:authenticated.
 openssl req -new -key "$work/key.pem" -subj "/CN=$user" -out "$work/csr.pem"
 
-csr_made=1
-k apply -f - >/dev/null <<YAML
+# generateName: the API picks a unique name, so a concurrent run's request
+# is never this run's to approve or delete.
+csr_name=$(k create -o jsonpath='{.metadata.name}' -f - <<YAML
 apiVersion: certificates.k8s.io/v1
 kind: CertificateSigningRequest
 metadata:
-  name: $csr_name
+  generateName: $user-
 spec:
   request: $(base64 < "$work/csr.pem" | tr -d '\n')
   signerName: kubernetes.io/kube-apiserver-client
   expirationSeconds: $((days * 86400))
   usages: [client auth]
 YAML
+)
+[ -n "$csr_name" ] || { echo "could not create the CSR" >&2; exit 1; }
 k certificate approve "$csr_name" >/dev/null
 cert=""
 deadline=$((SECONDS + 60))

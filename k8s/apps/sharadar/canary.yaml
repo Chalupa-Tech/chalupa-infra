@@ -109,11 +109,16 @@ data:
 
 
     def read_file():
+        """The token when the file is exactly what the writer writes (the
+        token and one newline), else None, so anything else is rewritten."""
         try:
-            with open(FILE) as f:
-                return f.read().strip()
+            with open(FILE, "rb") as f:
+                raw = f.read(64)
         except OSError:
             return None
+        if not raw.endswith(b"\n") or not FORM.fullmatch(raw[:-1].decode("ascii", "replace")):
+            return None
+        return raw[:-1].decode("ascii")
 
 
     def obj(t, secret):
@@ -223,6 +228,7 @@ spec:
   # Mondays 13:00 UTC, an hour before the lockout probe reads its result:
   # repairs a lost copy from the Secret, then checks all three agree.
   schedule: "0 13 * * 1"
+  timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 2
