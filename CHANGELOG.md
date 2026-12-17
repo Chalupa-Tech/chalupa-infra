@@ -10,11 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (market-data phase-28h, migration 025: Schwab's adjustment named `split_special`)
 
 - `price_daily.adjustment` accepts `split_special` (Schwab's daily bars as served: splits divided out, spin-offs by one ratio, special dividends subtracted, regular dividends not adjusted), and `corporate_actions.action` accepts `special_dividend` and `spinoff`.
-  Both checks are replaced `NOT VALID`, so no compressed chunk is scanned; this needs TimescaleDB 2.20 or later (the cluster runs 2.32.3).
-- Before it changes anything the file requires the old (015) or the new check, exactly, on the hypertable, every chunk and `corporate_actions`, and fails otherwise.
-- No deploy order: go-schwab-feed's `feed prices` refuses to start until the check accepts `split_special`, and go-market-store (from its phase-28g release) retries a row either check refuses.
-  Two rollbacks are not free: before rolling go-market-store back below 28g, suspend `go-schwab-feed-prices`; and once a series is relabelled, a go-schwab-feed older than 28g has its `split` appends refused by 015's guard.
-- 025 fails first, with its own message, on TimescaleDB before 2.20.0.
+  Both checks are replaced validated, so the migration proves every stored row is in the new lists; TimescaleDB checks each compressed chunk's rows, which needs 2.20 or later (the cluster runs 2.32.3).
+  Measured on the live store: a read of all 3,731,426 `price_daily` rows with the new predicate took 2.2 s, about how long both tables stay locked.
+- Before it changes anything the file requires the old (015) or the new check, exactly, on the hypertable, every chunk and `corporate_actions`, and TimescaleDB 2.20 or later, and fails otherwise.
+- Order: chalupa-infra and go-market-store in any order; go-schwab-feed after go-market-store's phase-28g release.
+  The loader refuses to start until this check accepts `split_special`, and go-market-store from 28g retries a row either check refuses, but the loader cannot see the store's version, and an older store terminates `split_special` rows.
+  To roll go-market-store back below 28g: suspend `go-schwab-feed-prices`, let a running Job finish and let the store drain `PRICES` first. Once a series is relabelled, a go-schwab-feed older than 28g has its `split` appends refused by 015's guard.
 
 ### Fixed (the nightly off-site copy filled the site's uplink)
 
