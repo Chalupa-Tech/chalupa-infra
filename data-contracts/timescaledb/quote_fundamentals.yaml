@@ -7,7 +7,7 @@ status: proposed
 domain: market-data
 description:
   purpose: The fundamental block of Schwab's quote for each watched symbol (dividend amount, yield, frequency and dates, EPS, P/E, average volumes, last earnings date, shares outstanding), one row per observation (the feed publishes on change and once a New York day), so what was known at a time can be read back (market-data phase 20).
-  usage: Written by go-market-store from market.fundamental.<symbol>. No reader yet; meant for the ex-dividend and cash-event notification kinds, read as of a time t by the newest row with received_at <= t (what a reader of this database could have seen); observed_at <= t gives what the feed had seen, which a late message can add to after t.
+  usage: Written by go-market-store from market.fundamental.<symbol>. No reader yet; meant for the ex-dividend and cash-event notification kinds, read as of a time t by the newest row with received_at <= t, which is when the store handled the message and is taken before its insert commits, so a row that committed shortly after t can be included; observed_at <= t gives what the feed had seen, which a late message can add to after t.
   limitations: Created by migration 026_balances_quote_blocks_fundamentals.sql. Values are stored as Schwab sends them; 0 is Schwab's "none" (a stock without a dividend has divAmount 0 and no dates) and some values are Schwab's own (SPY peRatio 7.1 on 2026-12-13). Schwab serves the current block only, so a change between two of the feed's quote polls is seen at the next poll, and a change while the feed or the store was down is seen when it returns, stamped then. Symbols are the feed's watchlist and held positions only.
 servers:
   - server: timescaledb
@@ -54,7 +54,7 @@ customProperties:
   - property: readers
     value: none # no service or dashboard reads it yet
   - property: clock
-    value: { event: "observed_at, the feed's envelope time of the message: when it read the block from Schwab", receipt: "received_at, when go-market-store handled the message: the row is in the database no earlier" }
+    value: { event: "observed_at, the feed's envelope time of the message: when it read the block from Schwab", receipt: "received_at, when go-market-store handled the message, taken before the insert commits: the row is in the database no earlier, possibly later" }
   - property: policy
     value:
       retention: { declared: none (migrations/026_balances_quote_blocks_fundamentals.sql), live: none }

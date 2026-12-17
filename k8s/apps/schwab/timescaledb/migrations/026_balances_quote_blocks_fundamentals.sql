@@ -111,9 +111,9 @@ CREATE TABLE IF NOT EXISTS public.quote_fundamentals (
 );
 
 COMMENT ON TABLE public.quote_fundamentals IS
-  'A quote''s fundamental block (market.fundamental.<symbol>), one row per observation: the feed publishes when the block changes and once a New York day per symbol. Append-only. Values as Schwab sent them; 0 is Schwab''s "none". What the feed had seen by t: the newest row with observed_at <= t. What a reader of this database could have seen at t: the newest row with received_at <= t.';
+  'A quote''s fundamental block (market.fundamental.<symbol>), one row per observation: the feed publishes when the block changes and once a New York day per symbol. Append-only. Values as Schwab sent them; 0 is Schwab''s "none". What the feed had seen by t: the newest row with observed_at <= t. received_at is taken when the store handles the message, before its insert commits: received_at <= t also admits a row that committed shortly after t, and no column records the commit.';
 COMMENT ON COLUMN public.quote_fundamentals.observed_at IS 'the feed''s envelope time of the message: when it read the block from Schwab';
-COMMENT ON COLUMN public.quote_fundamentals.received_at IS 'when go-market-store handled the message: the row is in the database no earlier';
+COMMENT ON COLUMN public.quote_fundamentals.received_at IS 'when go-market-store handled the message, taken before the insert commits: the row is in the database no earlier, and possibly some time later';
 COMMENT ON COLUMN public.quote_fundamentals.div_ex_date IS 'fundamental.divExDate, as the text Schwab sends';
 COMMENT ON COLUMN public.quote_fundamentals.div_freq IS 'fundamental.divFreq: payments a year (0 for none)';
 COMMENT ON COLUMN public.quote_fundamentals.last_earnings_date IS 'fundamental.lastEarningsDate: not in Schwab''s spec, sent by the live API';

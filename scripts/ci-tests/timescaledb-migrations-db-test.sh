@@ -1640,15 +1640,24 @@ for c in $(sql "SELECT string_agg(column_name, ' ') FROM information_schema.colu
   sql "ALTER TABLE account_snapshots DROP COLUMN $c"
 done
 sql "SET ROLE marketstore; INSERT INTO account_snapshots (time, source, origin, received_at, total_value) VALUES (now() - INTERVAL '1 day', 's26-old', 'stream', now(), 7)"
-# 026 adds columns without rewriting: the chunk, its compressed rows' table and account_snapshots keep their files.
-files026() { sql "SELECT string_agg(c::text || ':' || pg_relation_filenode(c), ' ' ORDER BY c::text) FROM (
-    SELECT '$chunk026'::regclass AS c
+# 026 adds columns without rewriting: quotes, every quotes chunk (compressed and not), every compressed
+# chunk's table and account_snapshots keep their relations and files.
+# A recent quote too, so an uncompressed chunk holds a row.
+sql "SET ROLE marketstore; INSERT INTO quotes (time, symbol, price, source) VALUES (now(), 'Q26', 1.75, 'old-recent')"
+files026() { sql "SELECT string_agg(c::text || ':' || c::oid || ':' || pg_relation_filenode(c), ' ' ORDER BY c::text) FROM (
+    SELECT 'quotes'::regclass AS c
+    UNION ALL SELECT 'account_snapshots'::regclass
+    UNION ALL SELECT format('%I.%I', ch.schema_name, ch.table_name)::regclass
+      FROM _timescaledb_catalog.chunk ch JOIN _timescaledb_catalog.hypertable h ON h.id = ch.hypertable_id
+     WHERE h.table_name = 'quotes' AND NOT ch.dropped
     UNION ALL SELECT format('%I.%I', cc.schema_name, cc.table_name)::regclass
-      FROM _timescaledb_catalog.chunk ch JOIN _timescaledb_catalog.chunk cc ON cc.id = ch.compressed_chunk_id
-     WHERE format('%I.%I', ch.schema_name, ch.table_name)::regclass = '$chunk026'::regclass
-    UNION ALL SELECT 'account_snapshots'::regclass) r"; }
+      FROM _timescaledb_catalog.chunk ch JOIN _timescaledb_catalog.hypertable h ON h.id = ch.hypertable_id
+      JOIN _timescaledb_catalog.chunk cc ON cc.id = ch.compressed_chunk_id
+     WHERE h.table_name = 'quotes' AND NOT ch.dropped) r"; }
 before026="$(files026)"
-[ "$(wc -w <<<"$before026")" -eq 3 ] || fail "026 fixture: expected the chunk, its compressed table and account_snapshots: $before026"
+grep -q "$chunk026:" <<<"$before026" || fail "026 fixture: the compressed chunk is not among the relations compared: $before026"
+[ "$(sql "SELECT count(*) FROM show_chunks('quotes') c JOIN timescaledb_information.chunks i ON format('%I.%I', i.chunk_schema, i.chunk_name)::regclass = c WHERE NOT i.is_compressed")" -ge 1 ] \
+  || fail "026 fixture: no uncompressed quotes chunk"
 out="$(migrate 2>&1)" || fail "026 over a compressed quotes chunk: $out"
 [ "$(files026)" = "$before026" ] || fail "026 rewrote a table: before $before026, after $(files026)"
 [ "$(sql "SELECT total_value || ':' || (account_type IS NULL AND current_balances IS NULL) FROM account_snapshots WHERE source = 's26-old'")" = "7:true" ] \
