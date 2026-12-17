@@ -201,8 +201,11 @@ spec:
       containers:
         - name: seed
           image: python:3.13-alpine
-          # Output discarded whole: the exit code is the only report.
-          command: ["/bin/sh", "-c", "exec python3 -I /script/canary.py >/dev/null 2>&1"]
+          # The script's output is discarded whole: the exit code is its only report.
+          # Then one fixed, harmless line: the probes require that no line from
+          # this namespace reaches VictoriaLogs, so the Vector exclusion is tested
+          # every week by a line that exists.
+          command: ["/bin/sh", "-c", "python3 -I /script/canary.py >/dev/null 2>&1; rc=$?; echo LOCKOUT-LOG-MARKER; exit $rc"]
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -256,8 +259,11 @@ spec:
           containers:
             - name: verify
               image: python:3.13-alpine
-              # Output discarded whole: the exit code is the only report.
-              command: ["/bin/sh", "-c", "exec python3 -I /script/canary.py >/dev/null 2>&1"]
+              # The script's output is discarded whole: the exit code is its only report.
+              # Then one fixed, harmless line: the probes require that no line from
+              # this namespace reaches VictoriaLogs, so the Vector exclusion is tested
+              # every week by a line that exists.
+              command: ["/bin/sh", "-c", "python3 -I /script/canary.py >/dev/null 2>&1; rc=$?; echo LOCKOUT-LOG-MARKER; exit $rc"]
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:

@@ -155,6 +155,14 @@ data:
         for ns in EXCLUDED_NS:
             if may("create", "pods", ns) or may("create", "pods", ns, "exec"):
                 bad.append(f"claude-session may create or exec into pods in {ns}")
+        # Neither verifier may be changed by the session.
+        for ns, kind, name in (("sharadar", "cronjobs", "canary-verify"), ("lockout-probe", "cronjobs", "lockout-probe"),
+                               ("lockout-probe", "configmaps", "lockout-probe")):
+            group = "batch" if kind == "cronjobs" else ""
+            if may("patch", kind, ns, group=group, name=name) or may("update", kind, ns, group=group, name=name):
+                bad.append(f"claude-session may change a lockout verifier in {ns}")
+            if may("create", "pods", ns) or may("create", "jobs", ns, group="batch"):
+                bad.append(f"claude-session may run workloads in {ns}")
 
 
     # L2: Pod Security on every namespace sessions may create pods in.
@@ -187,6 +195,9 @@ data:
                 and (j["metadata"].get("annotations") or {}).get("batch.kubernetes.io/cronjob-scheduled-timestamp") == due]
         complete = len(runs) == 1 and any(c.get("type") == "Complete" and c.get("status") == "True"
                                           for c in (runs[0].get("status") or {}).get("conditions") or [])
+        claim = call(f"{API}/api/v1/namespaces/sharadar/persistentvolumeclaims/canary").get("status") or {}
+        if claim.get("phase") != "Bound":
+            raise Unusable("the canary volume is not bound")
         if seed.get("succeeded") != 1 or not complete:
             raise Unusable("the canary is not seeded, or this week's check has not completed")
 
@@ -273,6 +284,11 @@ data:
     def logs():
         if hits('_time:1h _msg:~"[a-z]"') == 0:
             raise Unusable("VictoriaLogs found no line in the last hour (positive control)")
+        # The marker this run printed at its start, from this namespace, must
+        # have arrived (the collector path works); canary-verify prints the same
+        # line in sharadar, and none from there may have (the exclusion works).
+        if hits('_time:1h namespace:="lockout-probe" "LOCKOUT-LOG-MARKER"') == 0:
+            raise Unusable("this run's own log marker did not reach VictoriaLogs")
         r = call(f"{VL}/select/logsql/field_names?query={urllib.parse.quote('_time:3650d *')}", api=False)
         fields = r.get("values") if isinstance(r, dict) else None
         if not isinstance(fields, list) or not all(isinstance(f, dict) and isinstance(f.get("value"), str) for f in fields):
@@ -305,6 +321,8 @@ data:
                 bad.append("the canary's form is a value of a metric label")
 
 
+    print("LOCKOUT-LOG-MARKER", flush=True)
+    time.sleep(90)  # Vector ships the marker before logs() looks for it
     for label, fn in (("L1", l1), ("rbac", rbac), ("L2", l2), ("canary", canary), ("logs", logs),
                       ("metrics", metrics)):
         check(label, fn)

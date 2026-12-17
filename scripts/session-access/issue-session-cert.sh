@@ -54,7 +54,12 @@ kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.
 # A server URL carrying user:password@ would copy that credential into
 # the sessions' file.
 case "$server" in https://*@*|*://*@*) echo "refusing: the server URL holds credentials" >&2; exit 1 ;; esac
-if [ -z "$server" ] || ! openssl x509 -in "$work/ca.pem" -noout 2>/dev/null; then
+# Only the CA certificates, parsed and written anew: anything else in the
+# admin file's bundle (a private key above all) never reaches the output.
+openssl crl2pkcs7 -nocrl -certfile "$work/ca.pem" 2>/dev/null | openssl pkcs7 -print_certs 2>/dev/null \
+  | grep -v -e '^subject=' -e '^issuer=' -e '^$' > "$work/ca-certs.pem" || true
+if [ -z "$server" ] || ! openssl x509 -in "$work/ca-certs.pem" -noout 2>/dev/null \
+    || grep -q 'PRIVATE KEY' "$work/ca-certs.pem"; then
   echo "could not read the cluster's server and CA from the current kubeconfig" >&2
   exit 1
 fi
@@ -97,7 +102,7 @@ subject=${subject# }
 [ "$subject" = "CN=$user" ] || { echo "unexpected subject: $subject" >&2; exit 1; }
 
 kubectl --kubeconfig="$tmp_out" config set-cluster chalupa --server="$server" \
-  --certificate-authority="$work/ca.pem" --embed-certs=true >/dev/null
+  --certificate-authority="$work/ca-certs.pem" --embed-certs=true >/dev/null
 kubectl --kubeconfig="$tmp_out" config set-credentials "$user" \
   --client-certificate="$work/cert.pem" --client-key="$work/key.pem" --embed-certs=true >/dev/null
 kubectl --kubeconfig="$tmp_out" config set-context "$user" --cluster=chalupa --user="$user" >/dev/null
