@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.price_daily
 name: price_daily
-version: 1.1.0
+version: 1.2.0
 status: active
 domain: market-data
 description:
-  purpose: "Daily bars as delivered, one row per delivered version: every common stock of the latest complete listing snapshot plus the watchlist, back to listing or 1985, from Schwab's price history; and, once its job is built, each day's unadjusted close (raw_daily)."
-  usage: "Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2); never read the base table for prices. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only)."
-  limitations: "Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read as of an earlier date is adjusted as of its first load (a stated bias). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch."
+  purpose: "Daily bars as delivered, one row per delivered version: every common stock of the latest complete listing snapshot plus the watchlist, back to listing or 1985, from Schwab's price history; and, in raw_daily fetches, each session's unadjusted bar of every symbol, recorded the night after it (adjustment none)."
+  usage: "Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2); never read the base table for prices. The exception is raw_daily rows, which price_series never serves: read them by the session's complete raw_daily fetch (price_fetches_complete, kind raw_daily, first_date the session), visible from its completed_at. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only)."
+  limitations: "Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read as of an earlier date is adjusted as of its first load (a stated bias). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch. A raw_daily fetch lacks a symbol whose bar could not be shown unadjusted that night (an adjustment applied since its newest stored bar, or nothing stored before the session) or that Schwab did not serve; a session no run recorded is not recorded later."
 servers:
   - server: timescaledb
     type: postgresql
@@ -29,10 +29,10 @@ schema:
       - { name: low, physicalType: numeric }
       - { name: close, physicalType: numeric }
       - { name: volume, physicalType: int8 }
-      - { name: adjustment, physicalType: text, required: true, description: "none, split, split_dividend or split_special: what the source applied. Schwab's fetches from go-schwab-feed's phase-28g release are split_special (splits divided out, spin-offs by one ratio, special dividends subtracted, regular dividends not adjusted; migration 025); fetches before it are labelled split, and a series stays split until its relabel fetch completes" }
+      - { name: adjustment, physicalType: text, required: true, description: "none, split, split_dividend or split_special: what the source applied. none only in raw_daily fetches, and nothing else there (trigger, migration 027). Schwab's fetches from go-schwab-feed's phase-28g release are split_special (splits divided out, spin-offs by one ratio, special dividends subtracted, regular dividends not adjusted; migration 025); fetches before it are labelled split, and a series stays split until its relabel fetch completes" }
       - { name: fetch_id, physicalType: uuid, required: true, primaryKey: true, primaryKeyPosition: 4 }
       - { name: received_at, physicalType: timestamptz, required: true, description: "when the loader received Schwab's response" }
-      - { name: assumed_known_at, physicalType: timestamptz, required: true, description: "the trade date's close in New York for full fetches (16:00; on an early close from 1990 the exchange's close, 13:00, or 14:00 on 24 December 1990, 1991 and 1992 and 27 November 1992: go-market-store models.CloseOf, migration 019), received_at otherwise" }
+      - { name: assumed_known_at, physicalType: timestamptz, required: true, description: "the trade date's close in New York for full fetches (16:00; on an early close from 1990 the exchange's close, 13:00, or 14:00 on 24 December 1990, 1991 and 1992 and 27 November 1992: go-market-store models.CloseOf, migration 019), received_at otherwise (append and raw_daily)" }
       - { name: row_hash, physicalType: bytea, required: true, description: "sha256 of the delivered values, 32 bytes" }
       - { name: vendor, physicalType: text, required: true, description: "free" }
       - { name: subscription_id, physicalType: text, description: "NULL for free sources" }
@@ -42,13 +42,14 @@ customProperties:
   - property: replaceability
     value: irreplaceable # a later download is re-adjusted; the version as first delivered is gone from Schwab
   - property: producer
-    value: go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go) from go-schwab-feed `feed prices` (internal/feed/prices.go)
+    value: go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go) from go-schwab-feed `feed prices` (internal/feed/prices.go) and, for raw_daily, `feed raw-daily` (internal/feed/raw_daily.go)
   - property: transport
     value: NATS stream PRICES, subject prices.rows, durable market-store-prices
   - property: readers
     value:
       - price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison
-      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id
+      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id, and raw_daily rows by their fetch's completed_at (its raw datasets)
+      - go-schwab-feed `feed raw-daily`, as pricereader, the newest stored bar of each symbol received before the session opened
   - property: clock
     value: { event: "trade_date", receipt: "received_at; visibility is the fetch's completed_at (price_fetches)" }
   - property: policy
@@ -58,7 +59,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "180 days" }, { tier: compressed, until: forever }]
   - property: quality
-    value: { completeness: "a fetch is complete only when its stored rows equal its declared row_count and dates (price_fetches trigger)", timeliness: "the monthly job; marketstore_price_last_complete_fetch_timestamp_seconds", uniqueness: "primary key (source, symbol, trade_date, fetch_id)", validity: "a row joins only a loading fetch of its own source and symbol (trigger); adjustment check constraint; row_hash length" }
+    value: { completeness: "a fetch is complete only when its stored rows equal its declared row_count and dates (price_fetches trigger)", timeliness: "the monthly job; marketstore_price_last_complete_fetch_timestamp_seconds", uniqueness: "primary key (source, symbol, trade_date, fetch_id)", validity: "a row joins only a loading fetch of its own source and symbol, or for raw_daily of its session (trigger); unadjusted rows join only raw_daily fetches (trigger, migration 027); adjustment check constraint; row_hash length" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal

@@ -2,12 +2,12 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.price_fetches_complete
 name: price_fetches_complete
-version: 1.0.0
+version: 1.1.0
 status: active
 domain: market-data
 description:
   purpose: "The complete fetches of price_fetches: fetch_id, source, symbol, kind, base_fetch_id, the declared dates and row_count, started_at, completed_at and details."
-  usage: "What a reader may trust; a pin records fetch_ids from here. Reads of prices go through price_series, which applies the as-of rule."
+  usage: "What a reader may trust; a pin records fetch_ids from here. Reads of prices go through price_series, which applies the as-of rule, except raw_daily fetches (no symbol, one per source and session), whose rows are read from price_daily by the fetch and its completed_at."
   limitations: "A symbol has several complete full fetches once Schwab re-adjusts its history; the latest by completed_at is the current one."
 servers:
   - server: timescaledb

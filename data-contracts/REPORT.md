@@ -68,8 +68,8 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [paper_orders](#timescaledb-market-public-paper-orders) | timescaledb | derived | ~559,047 | 2,115 | 295 MiB | ~1.1 MiB | unlimited | - | - | 2 | **none** |
 | [paper_positions](#timescaledb-market-public-paper-positions) | timescaledb | derived | ~13,057,601 | 45,568 | 374 MiB | ~1.3 MiB | unlimited | - | - | 4 | **none** |
 | [position_snapshots](#timescaledb-market-public-position-snapshots) | timescaledb | irreplaceable | 37,544 | 2,541 | 11 MiB | ~8.5 KiB | unlimited | - | - | 2 | not alerted |
-| [price_daily](#timescaledb-market-public-price-daily) | timescaledb | irreplaceable | ~3,732,281 | 207 | 916 MiB | ~52 KiB | unlimited | - | - | 2 | not alerted |
-| [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 2,052 | - | 776 KiB | - | unlimited | - | - | 2 | not alerted |
+| [price_daily](#timescaledb-market-public-price-daily) | timescaledb | irreplaceable | ~3,732,281 | 207 | 916 MiB | ~52 KiB | unlimited | - | - | 3 | not alerted |
+| [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 2,052 | - | 776 KiB | - | unlimited | - | - | 3 | not alerted |
 | [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) | timescaledb | derived | - | - | - | - | unlimited | - | - | 2 | **none** |
 | [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | **none** | not alerted |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~3,840,386 | 58,900 | 242 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
@@ -820,7 +820,7 @@ Limitations: Declared by go-event-feed (internal/listings/message.go) from go-pl
 
 <a id="nats-nats-nats-prices"></a>`nats.nats.nats.prices` · `data-contracts/nats/prices.yaml` · active
 
-Daily price history fetched by go-schwab-feed's `feed prices` (the free universe's full histories, monthly appends and re-fetches, inferred splits), held until go-market-store writes it to price_daily, price_fetches and corporate_actions.
+Daily price history fetched by go-schwab-feed's `feed prices` (the free universe's full histories, monthly appends and re-fetches, inferred splits) and each session's unadjusted bars fetched by its `feed raw-daily`, held until go-market-store writes it to price_daily, price_fetches and corporate_actions.
 One durable consumer, market-store-prices, writes the three tables. Each fetch's prices.rows messages come first and its prices.fetch message last; order is not relied on, because the store waits for a fetch's rows before it calls the fetch complete.
 Limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not by go-platform's streams package. Work-queue retention with no age limit; the byte cap (256 MiB) with discard new makes the loader wait and retry when the stream is full, so a slow consumer slows the load instead of dropping rows.
 
@@ -830,7 +830,7 @@ Limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not
 |---|---|
 | Objects | prices.rows, prices.fetch, prices.action |
 | Replaceability | buffer |
-| Producer | go-schwab-feed `feed prices` (internal/feed/prices.go), which declares the stream with CreateOrUpdateStream |
+| Producer | go-schwab-feed `feed prices` (internal/feed/prices.go) and `feed raw-daily` (internal/feed/raw_daily.go), each of which declares the stream with CreateOrUpdateStream |
 | Transport | stream PRICES, subjects prices.>, durable market-store-prices (filter prices.>, DeliverAll, explicit ack, batch mode; go-market-store internal/consumer/prices.go) |
 | Readers | go-market-store prices consumer, market-store-prices (go-market-store internal/consumer/prices.go) |
 | Clock | event: trade dates in the rows, receipt: received_at, when the loader received Schwab's response |
@@ -1156,7 +1156,7 @@ Limitations: Plain views over candles, computed on every read, and only for bars
 <a id="timescaledb-market-public-candles"></a>`timescaledb.market.public.candles` · `data-contracts/timescaledb/candles.yaml` · active
 
 OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`).
-Read by go-paper-trader's warm-up and the backtest CLI, by the reconciliation views and the Schwab Trading dashboard.
+Not for research. Rows are overwritten in place (the nightly backfill rewrites a symbol's history after a split) and no receipt time is stored, so a read gives prices as adjusted today, never as known then; research reads price_daily through price_series(symbol, as_of). For live use, go-paper-trader's warm-up, the reconciliation views and the Schwab Trading dashboard.
 Limitations: Two series for the same instant can coexist under different `source` values and are not the same series (quote bars sit on UTC boundaries); the table has no 30m rows from quotes and no 1h rows from Schwab; the bar's receipt time is not stored.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -1167,7 +1167,7 @@ Limitations: Two series for the same instant can coexist under different `source
 | Replaceability | source-quote-5m-1h-1d: derived from quotes, and quotes are irreplaceable, so these rows cannot be refetched from Schwab; 1h exists only as source quote, source-schwab-1d: refetchable-until the listing date (Schwab serves daily bars back to listing), source-schwab-30m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol, source-schwab-5m: refetchable-until about 8.5 months back (regular hours); extended-hours series is the most recent ~40,000 bars per symbol |
 | Producer | go-market-store, Store.UpsertCandles (internal/store/store.go:28), for market.history events, which go-schwab-feed publishes from its live history polls and from the nightly backfill; merge_quote_candles, merge_quote_candles_1h, merge_quote_candles_1d, TimescaleDB user-defined jobs (migrations 002 and 006) upserting the changed rows of candles_from_quotes, candles_1h, candles_1d with source `quote`; go-schwab-feed-backfill CronJob, weeknights 21:30 America/New_York, `./main backfill`, frequencies 1d,30m,5m (k8s/apps/schwab/go-schwab-feed/templates/backfill-cronjob.yaml, values.yaml) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*); the merge jobs write inside the database |
-| Readers | go-paper-trader start-up warm-up and bars, RecentCandles (go-schwab-accounts-and-trading internal/store/candles.go:31, cmd/paper-trader/main.go:530); backtest CLI, run by hand, `--table candles` for bars (go-schwab-accounts-and-trading cmd/backtest/main.go:127); views candle_backfill_gaps*, candle_source_variance* (migration 001); Schwab Trading dashboard, symbol list and candlestick panels (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:38,324); papertrader role holds SELECT (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml GRANT) |
+| Readers | go-paper-trader start-up warm-up and bars, RecentCandles (go-schwab-accounts-and-trading internal/store/candles.go:31, cmd/paper-trader/main.go:530); backtest CLI, run by hand, `--table candles` for bars (go-schwab-accounts-and-trading cmd/backtest/main.go:127), the one research reader, which is to move off this table (chalupa-brain workstreams/market-data/backlog.md); views candle_backfill_gaps*, candle_source_variance* (migration 001); Schwab Trading dashboard, symbol list and candlestick panels (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:38,324); papertrader role holds SELECT (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml GRANT) |
 | Clock | event: time (bar start, timestamptz; Schwab bars at the exchange bar start, quote bars on UTC bucket boundaries), receipt: none |
 | Policy | retention: (declared: none (configmap-init-sql.yaml "No retention on candles"), live: none), compression: (declared: 30 days (migration 012_compress_candles.sql; segmentby symbol and frequency, orderby time DESC; go-market-store v0.11.3 sends only new or changed rows to the upsert, so the nightly backfill does not reopen chunks), live: 30 days, job 1032 policy_compression scheduled; segmentby symbol, frequency, orderby time DESC; read 2026-12-06: 78 of 81 chunks compressed, and those 78 chunks were 378,159,104 bytes before and 46,661,632 after (361 and 45 MiB, not the whole table); the first nightly backfill under v0.11.3 (2026-12-07 21:30 ET) completed in about 17 min; 0 partial chunks and job 1032 last run Success were read on 2026-12-08 and 2026-12-10, after compression runs had passed, so they do not show the state right after the nightly; the three merge jobs were not separately checked, only refresh jobs 1004, 1011 and 1012 (Success)) |
 | Aging | tier: hot, until: 30d; tier: compressed, after: 30d; tier: deleted, after: never |
@@ -2733,9 +2733,9 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 
 <a id="timescaledb-market-public-price-daily"></a>`timescaledb.market.public.price_daily` · `data-contracts/timescaledb/price_daily.yaml` · active
 
-Daily bars as delivered, one row per delivered version: every common stock of the latest complete listing snapshot plus the watchlist, back to listing or 1985, from Schwab's price history; and, once its job is built, each day's unadjusted close (raw_daily).
-Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2); never read the base table for prices. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only).
-Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read as of an earlier date is adjusted as of its first load (a stated bias). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch.
+Daily bars as delivered, one row per delivered version: every common stock of the latest complete listing snapshot plus the watchlist, back to listing or 1985, from Schwab's price history; and, in raw_daily fetches, each session's unadjusted bar of every symbol, recorded the night after it (adjustment none).
+Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2); never read the base table for prices. The exception is raw_daily rows, which price_series never serves: read them by the session's complete raw_daily fetch (price_fetches_complete, kind raw_daily, first_date the session), visible from its completed_at. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only).
+Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read as of an earlier date is adjusted as of its first load (a stated bias). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch. A raw_daily fetch lacks a symbol whose bar could not be shown unadjusted that night (an adjustment applied since its newest stored bar, or nothing stored before the session) or that Schwab did not serve; a session no run recorded is not recorded later.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2743,13 +2743,13 @@ Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adj
 |---|---|
 | Objects | price_daily (`public.price_daily`) |
 | Replaceability | irreplaceable |
-| Producer | go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go) from go-schwab-feed `feed prices` (internal/feed/prices.go) |
+| Producer | go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go) from go-schwab-feed `feed prices` (internal/feed/prices.go) and, for raw_daily, `feed raw-daily` (internal/feed/raw_daily.go) |
 | Transport | NATS stream PRICES, subject prices.rows, durable market-store-prices |
-| Readers | price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison; the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id |
+| Readers | price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison; the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id, and raw_daily rows by their fetch's completed_at (its raw datasets); go-schwab-feed `feed raw-daily`, as pricereader, the newest stored bar of each symbol received before the session opened |
 | Clock | event: trade_date, receipt: received_at; visibility is the fetch's completed_at (price_fetches) |
 | Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: (declared: 180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql), live: 180 days, job 1033 Success 2026-12-10; segmentby source, symbol, orderby trade_date, fetch_id (job from the collection; segment and order columns from timescaledb_information.compression_settings, read 2026-12-11 in session 405, which the collection does not record)) |
 | Aging | tier: hot, until: 180 days; tier: compressed, until: forever |
-| Quality | completeness: a fetch is complete only when its stored rows equal its declared row_count and dates (price_fetches trigger), timeliness: the monthly job; marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: primary key (source, symbol, trade_date, fetch_id), validity: a row joins only a loading fetch of its own source and symbol (trigger); adjustment check constraint; row_hash length |
+| Quality | completeness: a fetch is complete only when its stored rows equal its declared row_count and dates (price_fetches trigger), timeliness: the monthly job; marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: primary key (source, symbol, trade_date, fetch_id), validity: a row joins only a loading fetch of its own source and symbol, or for raw_daily of its session (trigger); unadjusted rows join only raw_daily fetches (trigger, migration 027); adjustment check constraint; row_hash length |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_price_fetches_total{outcome="failed"}; marketstore_price_messages_skipped_total, alert: none |
 | Alerts | none |
@@ -2776,9 +2776,9 @@ Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adj
 
 <a id="timescaledb-market-public-price-fetches"></a>`timescaledb.market.public.price_fetches` · `data-contracts/timescaledb/price_fetches.yaml` · active
 
-The status log of each price history fetch (fetch_id): one symbol's full history, an append of new dates on a full fetch, or one day's raw closes for the universe. Loading when its first rows land, then complete or failed; one row per status change, nothing is updated.
-Written by go-market-store. A fetch's status is complete if it has a complete row, else failed if it has a failed row, else loading. A fetch is complete only in the transaction that counts its own stored price_daily rows and finds the declared row_count, first_date and last_date; a trigger refuses a complete row that does not match, any row after a complete one, and an append that does not start after its series. completed_at is the database's clock. Readers use price_series(symbol, as_of) or the view price_fetches_complete; go-schwab-feed's loader reads it (as pricereader) to resume and to choose full or append.
-Limitations: A fetch whose closing message never arrived stays loading for ever and is invisible; the loader starts a new fetch for the symbol after PRICES_IN_FLIGHT_FOR. details is free-form.
+The status log of each price history fetch (fetch_id): one symbol's full history, an append of new dates on a full fetch, or one session's unadjusted bars for the universe (raw_daily). Loading when its first rows land, then complete or failed; one row per status change, nothing is updated.
+Written by go-market-store. A fetch's status is complete if it has a complete row, else failed if it has a failed row, else loading. A fetch is complete only in the transaction that counts its own stored price_daily rows and finds the declared row_count, first_date and last_date; a trigger refuses a complete row that does not match, any row after a complete one, and an append that does not start after its series. completed_at is the database's clock. Readers use price_series(symbol, as_of) or the view price_fetches_complete; go-schwab-feed's loader reads it (as pricereader) to resume and to choose full or append. A raw_daily fetch has no symbol, carries its session as first_date and last_date on every status row, and at most one per source and session is complete (unique index, migration 027); its rows are read by its completed_at.
+Limitations: A fetch whose closing message never arrived stays loading for ever and is invisible; the loader starts a new fetch for the symbol after PRICES_IN_FLIGHT_FOR, and a raw_daily fetch for the session once the loading one has got no row for 2 hours. details is free-form.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2786,13 +2786,13 @@ Limitations: A fetch whose closing message never arrived stays loading for ever 
 |---|---|
 | Objects | price_fetches (`public.price_fetches`) |
 | Replaceability | irreplaceable |
-| Producer | go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go); the declarations come from go-schwab-feed `feed prices` (internal/feed/prices.go) |
+| Producer | go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go); the declarations come from go-schwab-feed `feed prices` (internal/feed/prices.go) and `feed raw-daily` (internal/feed/raw_daily.go) |
 | Transport | NATS stream PRICES, subjects prices.rows (loading) and prices.fetch (complete or failed), durable market-store-prices |
-| Readers | go-schwab-feed `feed prices`, as pricereader; price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1), as rig_reader |
+| Readers | go-schwab-feed `feed prices`, as pricereader; go-schwab-feed `feed raw-daily`, as pricereader, whether the session is stored and how the store closed its fetch; price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1), as rig_reader |
 | Clock | event: first_date to last_date, trade dates, receipt: started_at (the loader), completed_at (the database, under the fetch's lock) |
 | Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a trigger refuses a complete row whose declared count or dates differ from the stored rows, and any row after a complete one, timeliness: marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: one complete row per fetch (unique partial index), validity: check constraints on kind, base_fetch_id, symbol and completed_at |
+| Quality | completeness: a trigger refuses a complete row whose declared count or dates differ from the stored rows, and any row after a complete one, timeliness: marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: one complete row per fetch, and one complete raw_daily fetch per source and session (unique partial indexes), validity: check constraints on kind, base_fetch_id, symbol and completed_at |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_price_fetches_total{outcome="failed"}, alert: none |
 | Alerts | none |
@@ -2815,7 +2815,7 @@ Limitations: A fetch whose closing message never arrived stays loading for ever 
 <a id="timescaledb-market-public-price-fetches-complete"></a>`timescaledb.market.public.price_fetches_complete` · `data-contracts/timescaledb/price_fetches_complete.yaml` · active
 
 The complete fetches of price_fetches: fetch_id, source, symbol, kind, base_fetch_id, the declared dates and row_count, started_at, completed_at and details.
-What a reader may trust; a pin records fetch_ids from here. Reads of prices go through price_series, which applies the as-of rule.
+What a reader may trust; a pin records fetch_ids from here. Reads of prices go through price_series, which applies the as-of rule, except raw_daily fetches (no symbol, one per source and session), whose rows are read from price_daily by the fetch and its completed_at.
 Limitations: A symbol has several complete full fetches once Schwab re-adjusts its history; the latest by completed_at is the current one.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
