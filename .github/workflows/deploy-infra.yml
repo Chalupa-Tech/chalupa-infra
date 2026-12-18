@@ -138,6 +138,12 @@ jobs:
           if echo "$CHANGED" | grep -qE '^ansible/roles/wireguard_tunnel/'; then
             WIREGUARD=true
           fi
+          # The users' and CI's public keys: user_setup installs them, and both
+          # bootstrap.yml and docker-node.yml apply that role.
+          if echo "$CHANGED" | grep -qE '^ansible/ssh_keys/'; then
+            SITE=true
+            DOCKER=true
+          fi
           # Always run both if shared inventory/group_vars changed
           if echo "$CHANGED" | grep -qE '^ansible/(inventory|playbooks)/'; then
             SITE=true
