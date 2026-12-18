@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.listing_snapshot_complete_runs
 name: listing_snapshot_complete_runs
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -45,7 +45,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention" # the definition travels with the database
   - property: lossSignal
-    value: { signal: "none", alert: "none" }
+    value: { signal: "derived: a view of listing_snapshot_runs, which holds the rows and whose signals show a loss", alert: "those of listing_snapshot_runs: ListingRunFailed, ListingDayMissing" }
   - property: alerts
     value: none
   - property: sensitivity

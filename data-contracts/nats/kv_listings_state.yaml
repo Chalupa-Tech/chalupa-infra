@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.kv_listings_state
 name: KV_LISTINGS_STATE
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -45,7 +45,7 @@ customProperties:
   - property: backup
     value: none
   - property: lossSignal
-    value: { signal: none, alert: none }
+    value: { signal: "none: operational state, which days were published; a lost key has the day taken again under a new run_id while it is still that day, so no data is lost with it", alert: "none" }
   - property: alerts
     value: none
   - property: sensitivity

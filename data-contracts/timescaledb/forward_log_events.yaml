@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.forward_log_events
 name: forward_log_events
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: data-estate
 description:
@@ -53,7 +53,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "none", alert: "none" }
+    value: { signal: "none: the table is outside the hash chain that rig verify-log checks; its rows are typed by the operator (rig event add) or come with migration 018, no service feeds it, and triggers refuse an update or delete", alert: "none" }
   - property: alerts
     value: none
   - property: sensitivity
