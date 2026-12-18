@@ -9,9 +9,12 @@ nothing noticed. Two rules over the tracked files:
    one whole Ansible Vault payload: header, salt, HMAC and ciphertext of the
    right sizes.
 2. In every other file under ansible/inventory/, whatever its name, a variable
-   named like a secret (vault_*, *private_key*, *password*, *token*, ...) is a
-   `{{ ... }}` reference or an inline `!vault` payload, never a literal. A file
-   that does not parse as YAML (JSON is YAML) fails: it was not checked.
+   named like a secret (vault_*, *private_key*, *password*, *token*, ...), and
+   everything nested under it, is a `{{ variable }}` reference or an inline
+   `!vault` payload, never a literal. Only `secrets:` may hold other fields
+   (managed_apps lists paths there); each of those is judged by its own name.
+   What the check cannot read in full fails: a file that is not a YAML mapping
+   or list (INI is not; JSON is), and YAML aliases.
 
 Not checked: that a payload decrypts (the deploy does, with the password CI's
 pull requests do not have); a secret under a name that does not say so; and
@@ -33,13 +36,14 @@ import tempfile
 import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-HEADER = re.compile(rb"\$ANSIBLE_VAULT;1\.[12];AES256(;[\w.-]+)?")
+HEADER = re.compile(rb"\$ANSIBLE_VAULT;1\.[12];AES256(;[^;\s]+)?")
 VAULT_NAME = re.compile(r"(^|/)(vault[^/]*|[^/]*\.vault(\.[^/]*)?)$", re.I)
 SCRIPT = re.compile(r"\.(sh|py)$", re.I)
 SECRET_NAME = re.compile(
     r"^vault_|private_?key|passw(or)?d|passphrase|secret|token|api_?key|"
     r"auth_?key|preshared_?key|credential", re.I)
-REFERENCE = re.compile(r"\s*\{\{.*\}\}\s*", re.S)
+# No quotes inside: {{ "text" }} is a literal too.
+REFERENCE = re.compile(r"\s*\{\{[^{}'\"]+\}\}\s*")
 
 
 def is_payload(data: bytes) -> bool:
@@ -56,15 +60,16 @@ def is_payload(data: bytes) -> bool:
 
 
 def literals(node: yaml.Node, name: str = "") -> list[tuple[str, int]]:
-    """The secret-named variables under node with a literal value, by line."""
+    """The literal values under node that belong to a secret, by line.
+
+    name is the secret-named variable the node is under, if any.
+    """
     if isinstance(node, yaml.MappingNode):
         found = []
         for key, value in node.value:
             own = str(key.value)
-            # A mapping under secrets: holds paths and names too, so each of its
-            # keys speaks for itself; everything under vault_* is a secret.
-            inherited = name if name.lower().startswith("vault_") else ""
-            found += literals(value, own if SECRET_NAME.search(own) else inherited)
+            secret = SECRET_NAME.search(own) and own != "secrets"
+            found += literals(value, name or (own if secret else ""))
         return found
     if isinstance(node, yaml.SequenceNode):
         return [hit for item in node.value for hit in literals(item, name)]
@@ -75,6 +80,21 @@ def literals(node: yaml.Node, name: str = "") -> list[tuple[str, int]]:
     if name and plain and node.value and not REFERENCE.fullmatch(node.value):
         return [(name, line)]
     return []
+
+
+def variables(name: str, data: bytes) -> list[str]:
+    """The problems of an inventory file that is not one whole payload."""
+    try:
+        text = data.decode()
+        if any(isinstance(t, yaml.AliasToken) for t in yaml.scan(text, yaml.SafeLoader)):
+            return [f"{name}: has a YAML alias, so not checked"]
+        docs = [d for d in yaml.compose_all(text, yaml.SafeLoader) if d]
+        if any(isinstance(d, yaml.ScalarNode) and d.value for d in docs):
+            return [f"{name}: not a YAML mapping or list, so not checked"]
+        return [f"{name}:{line}: {var} is a literal value"
+                for doc in docs for var, line in literals(doc)]
+    except (yaml.YAMLError, UnicodeDecodeError, RecursionError):
+        return [f"{name}: not readable as YAML, so not checked"]
 
 
 def check(root: pathlib.Path) -> tuple[int, list[str]]:
@@ -92,16 +112,8 @@ def check(root: pathlib.Path) -> tuple[int, list[str]]:
                 problems.append(f"{name}: not encrypted with Ansible Vault")
         elif name.startswith("ansible/inventory/"):
             checked += 1
-            if is_payload(data):
-                continue
-            try:
-                docs = list(yaml.compose_all(data.decode(), Loader=yaml.SafeLoader))
-            except (yaml.YAMLError, UnicodeDecodeError):
-                problems.append(f"{name}: not YAML, so not checked")
-                continue
-            for doc in docs:
-                problems += [f"{name}:{line}: {var} is a literal value"
-                             for var, line in (literals(doc) if doc else [])]
+            if not is_payload(data):
+                problems += variables(name, data)
     return checked, problems
 
 
@@ -123,6 +135,8 @@ def self_test() -> None:
         inv + "host_vars/ok/names.yml": (
             b"a_access_key: name\nsecrets:\n  - path: p\n    data:\n"
             b"      secret_key: \"{{ k }}\"\n", 0),
+        inv + "host_vars/ok/id.yml": (good.replace(b"1.1;AES256", b"1.2;AES256;a+b"), 0),
+        inv + "host_vars/ok/blank.yml": (b"---\n# nothing yet\n", 0),
         inv + "host_vars/plain/vault.yml": (b"---\nkey: x\n", 1),
         inv + "host_vars/case/Vault.YML": (b"---\nkey: x\n", 1),
         inv + "host_vars/noext/vault": (b"key: x\n", 1),
@@ -137,6 +151,12 @@ def self_test() -> None:
         inv + "host_vars/extensionless": (b"api_key: x\n", 1),
         inv + "host_vars/list.yml": (b"tokens:\n  - x\n  - \"{{ y }}\"\n", 1),
         inv + "host_vars/nested.yml": (b"vault_wg:\n  dpi2:\n    key: x\n", 1),
+        inv + "host_vars/under.yml": (b"credentials:\n  value: x\n", 1),
+        inv + "host_vars/deep.yml": (b"vault_a:\n  my_token:\n    value: x\n", 1),
+        inv + "host_vars/quoted.yml": (b"a_token: \"{{ 'x' }}\"\n", 1),
+        inv + "host_vars/alias.yml": (b"a: &a [1]\nb: *a\n", 1),
+        inv + "host_vars/cycle.yml": (b"a: &a [*a]\n", 1),
+        inv + "host_vars/ini_line": (b"host1 ansible_password=x\n", 1),
         inv + "host_vars/fake.yml": (b"k: !vault |\n  plain\n", 1),
         inv + "host_vars/ini": (b"[a]\nb = c\n: {\n", 1),
     }

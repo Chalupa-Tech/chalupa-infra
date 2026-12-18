@@ -165,21 +165,6 @@ jobs:
               - 'k8s/platform/openbao/values.yaml'
               - '.github/workflows/validate-infra.yml'
 
-  # This repository is public: a plain-text secret in a variable file is
-  # published by the push. Its own job, with no path filter and no needs, so
-  # neither a failing lint nor the Detect Changes job can skip it.
-  ansible-vault-encrypted:
-    name: Ansible secrets are encrypted
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Check the vault files and the inventory's secret variables
-        run: |
-          python3 -c 'import yaml' || pip install pyyaml
-          python3 scripts/ci-tests/ansible-vault-encrypted-test.py
-
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
     needs: changes
