@@ -27,7 +27,7 @@ schema:
   - name: prices.action
     physicalName: prices.action
     physicalType: subject
-    description: One inferred corporate action (a split or a special dividend) per message. Nats-Msg-Id is action: and the first 16 bytes, in hex, of a sha256 of the source, symbol, action, effective date, ratio, amount and the fetch that inferred it.
+    description: One inferred corporate action (a split or a special dividend) per message. Nats-Msg-Id is the word action, a colon and the first 16 bytes, in hex, of a sha256 of the source, symbol, action, effective date, ratio, amount and the fetch that inferred it.
 slaProperties:
   - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 268435456 with discard new" }
 customProperties:
