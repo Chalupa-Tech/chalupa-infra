@@ -16,10 +16,9 @@ unknown argument. Starting the job on an older feed tag fails the render. */}}
 # symbol is compared about once a month, and a run that stops part way is
 # finished by the next.
 #
-# Suspended until Schwab's Developer Program Agreement is read (chalupa-brain
-# data-estate licences brief, 2026-12-09 addendum): set prices.suspend to
-# false to start loading. Requires go-schwab-feed v0.14.0 or later (checked at
-# render) and go-market-store v0.15.0 or later, whose consumer drains PRICES.
+# prices.suspend: true stops the schedule. Requires go-schwab-feed v0.14.0 or
+# later (checked at render) and go-market-store v0.15.0 or later, whose
+# consumer drains PRICES.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
