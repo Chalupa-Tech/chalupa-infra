@@ -17,9 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `wireguard.yml` with `wg_gateway_apply=true` fails unless every peer answers through wg0 and every server's etcd accepts the others, and before it changes any gateway if one is unreachable or a server's etcd certificate does not list its tunnel address.
 - `test_mesh.py` fails CI on peers that disagree on a key, are listed on one side only, or answer through another tunnel.
 
+### Changed (fw-infra phase-13: one OpenBao member per node is now a rule)
+
+- OpenBao's pod anti-affinity on the node name is required; it was a preference, so a member whose volume was recreated could land beside another and make that node's loss a loss of quorum.
+  Nothing restarts: the StatefulSet is `OnDelete`, and each member takes the rule when its pod is next deleted.
+
 ### Added (fw-infra phase-13: an alert for one broken path between nodes)
 
 - `MeshPathDown`: no mesh probe from one node reached another's pod for 15 minutes while that node is Ready.
+
+### Fixed (fw-infra phase-13: docs that named the wrong nodes)
+
+- `CLAUDE.md`, `README.md` and `GEMINI.md` listed `tpi2` and `tpi3` as cluster nodes, and named a main playbook, scripts and ApplicationSet paths that no longer exist.
 
 ### Security (fw-infra phase-13: the wg0 private keys were public)
 

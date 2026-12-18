@@ -5,7 +5,8 @@
 1.  **Ansible**: Used for initial node preparation, K3s installation in HA mode, and bootstrapping ArgoCD.
 2.  **ArgoCD**: Once bootstrapped, ArgoCD manages the lifecycle of core platform services and end-user applications using the `ApplicationSet` (App-of-Apps) pattern.
 
-The cluster nodes (`tpi1`, `tpi2`, `tpi3`) are interconnected using **Tailscale** for secure and simplified networking.
+The cluster nodes are `dpi1`, `dpi2`, `dpi3` and `fw1` at one home, `tpi1` at another, and `oracle1` in Oracle Cloud.
+Pod and node traffic between the sites runs over WireGuard (`docs/adr/007-cross-site-wireguard-routing.md`); **Tailscale** is for administration and for reaching services.
 
 ## Core Technologies
 - **Ansible**: Infrastructure orchestration and cluster bootstrapping.
@@ -18,7 +19,7 @@ The cluster nodes (`tpi1`, `tpi2`, `tpi3`) are interconnected using **Tailscale*
 ## Directory Structure
 - `ansible/`: Ansible configuration, playbooks, and roles.
   - `roles/`: Modular components (`argocd_setup`, `k3s_install`, `openbao_setup`, `pi_prepare`, `tailscale_services`, `user_setup`).
-  - `playbooks/site.yml`: Main multi-stage orchestration playbook.
+  - `playbooks/bootstrap.yml`: Main multi-stage orchestration playbook.
 - `k8s/platform/`: ArgoCD `ApplicationSet` and manifests for core infrastructure services (`cert-manager`, `external-secrets`, `observability`, `openbao`).
 - `k8s/apps/`: Definitions for end-user applications.
 - `scripts/`: Utility scripts for deployment, local kubeconfig fetching, and troubleshooting.
@@ -36,14 +37,14 @@ The cluster is provisioned in four distinct stages via Ansible:
 Command to execute:
 ```bash
 cd ansible
-ansible-playbook playbooks/site.yml --ask-vault-pass
+ansible-playbook playbooks/bootstrap.yml --ask-vault-pass
 ```
 *Note: Secrets (Tailscale AuthKey, Cloudflare API Key) are managed via Ansible Vault in `inventory/group_vars/all/vault.yml`. Ensure you have the vault password.*
 
 ### 2. Managing Applications (GitOps)
 New applications are added by:
 1. Creating manifests in `k8s/apps/<app-name>`.
-2. Adding an entry to the `generators.list.elements` in `k8s/apps/user-apps-appset.yaml`.
+2. Adding an entry to the `generators.list.elements` in `k8s/bootstrap/user-apps-appset.yaml`.
 3. Committing and pushing changes to the repository's `main` branch (ArgoCD is configured to track `main`).
 
 ### 3. Local Environment Setup
@@ -64,7 +65,7 @@ New applications are added by:
     - **Other Apps**: All other applications and user workloads SHOULD utilize OpenBao for secret storage and retrieval via External-Secrets.
     - **Vault Storage**: Vaulted variables in Ansible should be prefixed with `vault_` and mapped to plaintext variable names in `vars.yml`.
 - **Kubernetes**: Prefer `ApplicationSet` for grouping related applications. Namespace creation and server-side apply are standard sync options in `ApplicationSets`.
-- **Networking**: All node communication and Kubernetes API access are routed through Tailscale.
+- **Networking**: People and CI reach the nodes and services over Tailscale. Node-to-node traffic does not use it.
 
 ## Pull Request Process
 1.  **Branching**: All changes must be developed on a feature or fix branch (e.g., `feat/my-feature` or `fix/issue-description`).
@@ -74,5 +75,5 @@ New applications are added by:
 5.  **Merging**: Once approved and checks are green, PRs are merged into `main`, which ArgoCD automatically tracks for deployment.
 
 ## Maintenance & Troubleshooting
-- **Logs**: Standard `kubectl logs` and ArgoCD UI (`https://argocd.local`).
+- **Logs**: Standard `kubectl logs` and ArgoCD UI (`https://argocd.chalupatech.com`).
 - **Linter**: `.ansible-lint` and `.yamllint` are configured for the project.
