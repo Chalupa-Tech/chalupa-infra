@@ -55,20 +55,22 @@ resources:
 # Daily price history CronJob (templates/prices-cronjob.yaml), market-data phase 28.
 prices:
   enabled: true
-  # Held until Schwab's Developer Program Agreement is read (data-estate
-  # licences brief, 2026-12-09 addendum). false starts the load.
-  suspend: true
+  # The universe was loaded on 2026-12-17 (market-data phase 28h); the weekly
+  # run keeps it current. true stops it.
+  suspend: false
   # Saturday morning: the market is closed, and the binary refuses to run
   # while it is open. Each symbol is compared about monthly (PRICES_FRESH_FOR
   # 20 days); a run that stops part way is resumed by the next.
   schedule: "0 6 * * 6"
   timeZone: "America/New_York"
-  # Requests per minute. The live poller is on its off-hours interval at the
-  # weekend, so this takes most of the registration's 120.
-  rateLimit: "90"
+  # Requests per minute. At 90 go-market-store fell behind on full fetches,
+  # PRICES filled to its 256 MiB and a NATS server was OOMKilled (2026-12-17);
+  # at 30 the stream stayed empty.
+  rateLimit: "30"
   # Most symbols with a stored series fetched in full again in one run.
   maxFullRefetch: "300"
-  # The first load is about 6,000 symbols at 90 a minute; 8 hours bounds it.
+  # A monthly check of about 5,400 symbols at 30 a minute is 3 hours, plus
+  # one more request for each full refetch; 8 hours bounds it.
   activeDeadlineSeconds: 28800
   database:
     host: "timescaledb.schwab-ddowell.svc.cluster.local"

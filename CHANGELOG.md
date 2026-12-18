@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (market-data phase-28c: the price history CronJob runs)
+
+- `go-schwab-feed-prices` is no longer suspended: it runs on Saturdays at 06:00 New York.
+  The universe was loaded on 2026-12-17 and a symbol is skipped for 20 days after its last completed fetch, so the runs before 2027-01-09 fetch only symbols without a series.
+- `startingDeadlineSeconds: 3600`: a slot missed by more than an hour is skipped, so unsuspending does not start a missed run at once.
+- Its `RATE_LIMIT` goes from 90 to 30 requests a minute: at 90 the `PRICES` stream filled and a NATS server was OOMKilled (2026-12-17 08:08 UTC); at 30 the stream stayed empty.
+
 ### Added (market-data phase-28h, migration 025: Schwab's adjustment named `split_special`)
 
 - `price_daily.adjustment` accepts `split_special` (Schwab's daily bars as served: splits divided out, spin-offs by one ratio, special dividends subtracted, regular dividends not adjusted), and `corporate_actions.action` accepts `special_dividend` and `spinoff`.

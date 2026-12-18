@@ -16,10 +16,10 @@ unknown argument. Starting the job on an older feed tag fails the render. */}}
 # symbol is compared about once a month, and a run that stops part way is
 # finished by the next.
 #
-# Suspended until Schwab's Developer Program Agreement is read (chalupa-brain
-# data-estate licences brief, 2026-12-09 addendum): set prices.suspend to
-# false to start loading. Requires go-schwab-feed v0.14.0 or later (checked at
-# render) and go-market-store v0.15.0 or later, whose consumer drains PRICES.
+# prices.suspend: true stops the schedule. Requires go-schwab-feed v0.14.0 or
+# later (checked at render) and go-market-store v0.23.0 or later: an older
+# store discards the rows of feed v0.22.0 and later, so suspend before rolling
+# it back.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -30,6 +30,9 @@ spec:
   schedule: {{ .Values.prices.schedule | quote }}
   timeZone: {{ .Values.prices.timeZone | quote }}
   suspend: {{ .Values.prices.suspend }}
+  # A slot missed by more than an hour is skipped: without this, setting
+  # suspend to false starts last Saturday's run at once, on any day.
+  startingDeadlineSeconds: 3600
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
