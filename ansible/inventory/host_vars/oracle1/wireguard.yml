@@ -1,14 +1,14 @@
 ---
 wg_tunnel_ip: "10.100.0.3/24"
 wg_listen_port: 51821
-wg_public_key: "WTmkrxYt7h/KcuLgsYSrjWAkgvX/fxlAbkEvGV8zX2I="
+wg_public_key: "hfV0nKQULZgjeYkNgvLtENHqIFEpxHBWXZcF+6VO2wo="
 wg_private_key: "{{ vault_wg_private_key }}"
 
 wg_peers:
   # dpi2 is the hub — carries tayven-site traffic until direct
   # oracle1↔tpi1 tunnel is established (needs tayven router port forwarding).
   - name: dpi2
-    public_key: "FVQoNWzYqj8Leu307nD/IDcnZcEV/3nhhFB4iWc5VHU="
+    public_key: "KSSrJprn2sO7ghWts4H0OTVlTcRXYpMVq2BoMmZPGEQ="
     endpoint: "73.95.229.48:51821"
     allowed_ips:
       - "10.100.0.1/32"
