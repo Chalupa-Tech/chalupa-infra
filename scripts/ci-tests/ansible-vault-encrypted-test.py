@@ -2,19 +2,22 @@
 """No committed Ansible variable file may hold a secret in plain text.
 
 This repository is public. The wg0 private keys of three gateways were
-committed in plain-text vault.yml files from March to December 2026, and
-nothing noticed. Two rules over the tracked files:
+committed in plain-text vault.yml files from March to December 2026, with no
+check for it. Two rules over the tracked files:
 
-1. A file under ansible/ named vault* (any case; scripts aside) or *.vault is
-   one whole Ansible Vault payload: header, salt, HMAC and ciphertext of the
+1. A file under ansible/ named vault.<ext> or *.vault, or vault* in the
+   inventory or a vars, defaults, group_vars or host_vars directory (any case),
+   is one whole Ansible Vault payload: header, salt, HMAC and ciphertext of the
    right sizes.
 2. In every other file under ansible/inventory/, whatever its name, a variable
    named like a secret (vault_*, *private_key*, *password*, *token*, ...), and
    everything nested under it, is a `{{ variable }}` reference or an inline
-   `!vault` payload, never a literal. Only `secrets:` may hold other fields
-   (managed_apps lists paths there); each of those is judged by its own name.
+   `!vault` payload, never a literal. Names ending in _file, _path, _name or
+   _ttl describe a secret and are exempt, unless vault_*. The fields of a
+   mapping under `secrets:` are judged by their own names (managed_apps lists
+   paths there).
    What the check cannot read in full fails: a file that is not a YAML mapping
-   or list (INI is not; JSON is), and YAML aliases.
+   or list (INI is not; JSON is), a symlink, and YAML aliases.
 
 Not checked: that a payload decrypts (the deploy does, with the password CI's
 pull requests do not have); a secret under a name that does not say so; and
@@ -37,13 +40,15 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 HEADER = re.compile(rb"\$ANSIBLE_VAULT;1\.[12];AES256(;[^;\s]+)?")
-VAULT_NAME = re.compile(r"(^|/)(vault[^/]*|[^/]*\.vault(\.[^/]*)?)$", re.I)
-SCRIPT = re.compile(r"\.(sh|py)$", re.I)
+VAULT_NAME = re.compile(
+    r"(^|/)vault(\.[^/]*)?$|\.vault(\.[^/]*)?$|"
+    r"(^ansible/inventory/|/(vars|defaults|group_vars|host_vars)/)(.*/)?vault[^/]*$", re.I)
 SECRET_NAME = re.compile(
     r"^vault_|private_?key|passw(or)?d|passphrase|secret|token|api_?key|"
-    r"auth_?key|preshared_?key|credential", re.I)
-# No quotes inside: {{ "text" }} is a literal too.
-REFERENCE = re.compile(r"\s*\{\{[^{}'\"]+\}\}\s*")
+    r"auth_?key|preshared_?key|credential|(^|_)(pass|psk|pwd)$|^wg_key$", re.I)
+DESCRIBES = re.compile(r"^(?!vault_).*_(file|path|name|ttl)$", re.I)
+# No quoted text inside: {{ "text" }} is a literal too; default('') is not.
+REFERENCE = re.compile(r"\s*\{\{([^{}'\"]|''|\"\")+\}\}\s*")
 
 
 def is_payload(data: bytes) -> bool:
@@ -66,10 +71,11 @@ def literals(node: yaml.Node, name: str = "") -> list[tuple[str, int]]:
     """
     if isinstance(node, yaml.MappingNode):
         found = []
+        outer = "" if name == "secrets" else name
         for key, value in node.value:
             own = str(key.value)
-            secret = SECRET_NAME.search(own) and own != "secrets"
-            found += literals(value, name or (own if secret else ""))
+            secret = SECRET_NAME.search(own) and not DESCRIBES.search(own)
+            found += literals(value, outer or (own if secret else ""))
         return found
     if isinstance(node, yaml.SequenceNode):
         return [hit for item in node.value for hit in literals(item, name)]
@@ -105,15 +111,19 @@ def check(root: pathlib.Path) -> tuple[int, list[str]]:
     ).stdout.decode()
     checked, problems = 0, []
     for name in filter(None, out.split("\0")):
-        data = (root / name).read_bytes()
-        if VAULT_NAME.search(name) and not SCRIPT.search(name):
-            checked += 1
-            if not is_payload(data):
-                problems.append(f"{name}: not encrypted with Ansible Vault")
-        elif name.startswith("ansible/inventory/"):
-            checked += 1
-            if not is_payload(data):
-                problems += variables(name, data)
+        vault = VAULT_NAME.search(name)
+        if not vault and not name.startswith("ansible/inventory/"):
+            continue
+        checked += 1
+        path = root / name
+        if path.is_symlink():
+            problems.append(f"{name}: a symlink, so not checked")
+        elif is_payload(data := path.read_bytes()):
+            continue
+        elif vault:
+            problems.append(f"{name}: not encrypted with Ansible Vault")
+        else:
+            problems += variables(name, data)
     return checked, problems
 
 
@@ -131,7 +141,9 @@ def self_test() -> None:
             b"wg_private_key: \"{{ vault_k }}\"\npublic_key: abc\npassword:\n", 0),
         inv + "host_vars/ok/inline.yml": (inline, 0),
         inv + "host_vars/ok/whole.yml": (good, 0),
-        "ansible/vault-password.sh": (b"#!/bin/bash\n", 0),
+        inv + "host_vars/ok/described.yml": (
+            b"ansible_ssh_private_key_file: ~/.ssh/id\ntoken_ttl: 1h\n"
+            b"a_token: \"{{ vault_a | default('') }}\"\n", 0),
         inv + "host_vars/ok/names.yml": (
             b"a_access_key: name\nsecrets:\n  - path: p\n    data:\n"
             b"      secret_key: \"{{ k }}\"\n", 0),
@@ -157,6 +169,9 @@ def self_test() -> None:
         inv + "host_vars/alias.yml": (b"a: &a [1]\nb: *a\n", 1),
         inv + "host_vars/cycle.yml": (b"a: &a [*a]\n", 1),
         inv + "host_vars/ini_line": (b"host1 ansible_password=x\n", 1),
+        inv + "host_vars/pass.yml": (
+            b"ansible_become_pass: x\nwg_psk: x\ndb_pwd: x\nvault_a_name: x\n", 4),
+        inv + "host_vars/secrets.yml": (b"secrets:\n  - x\n", 1),
         inv + "host_vars/fake.yml": (b"k: !vault |\n  plain\n", 1),
         inv + "host_vars/ini": (b"[a]\nb = c\n: {\n", 1),
     }
@@ -166,12 +181,17 @@ def self_test() -> None:
         for name, (data, _) in cases.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_bytes(data)
+        for name in ("ansible/vault-password.sh", "ansible/playbooks/vault-rotate.yml"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(b"not a variable file\n")
+        (root / inv / "host_vars/link").symlink_to("ok")
         subprocess.run(["git", "-C", tmp, "add", "-A", "-f"], check=True)
         checked, problems = check(root)
+    assert f"{inv}host_vars/link: a symlink, so not checked" in problems, problems
     for name, (_, want) in cases.items():
         got = [p for p in problems if p.startswith(name + ":")]
         assert len(got) == want, f"{name}: expected {want} problems, got {got}"
-    assert checked == len(cases) - 1, checked  # all but the script
+    assert checked == len(cases) + 1, checked  # and the symlink, not the two others
 
 
 def main() -> int:
