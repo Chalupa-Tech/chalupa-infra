@@ -6,5 +6,5 @@ wg_verify: true
 # is true. Restarting wg0 cuts the site's cross-site traffic for a few seconds,
 # so CI never does it as a side effect: deploy-infra passes it only on a
 # dispatch with gateways=true. Otherwise the change is reported and the run
-# fails (not in check mode), naming that dispatch.
+# fails (also in check mode), naming that dispatch.
 wg_gateway_apply: false

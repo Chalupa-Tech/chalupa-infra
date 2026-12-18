@@ -65,14 +65,18 @@ No gateway, no double encapsulation, no additional software.
 
 **Adding a gateway or moving a path to another tunnel**
 
+Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
+"The gateways" are the new one and every one whose `wg_peers` changed; for dpi3 they were dpi3, oracle1 and tpi1.
+
 1. On a new gateway that is a K3s server: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit <node> -e k3s_restart_drain=false -e k3s_restart_reboot=false`.
-2. Check from outside that each new endpoint's port reaches its gateway: the site router's forward, the OCI security list.
-3. `ansible-playbook playbooks/wireguard.yml --limit <changed gateways> -e wg_gateway_apply=true -e wg_serial=<how many>`.
+2. Check from outside that each new endpoint's port reaches its gateway (the site router's forward, the OCI security list): send UDP from another site while something on the gateway listens, or tcpdump does.
+3. `ansible-playbook playbooks/wireguard.yml --limit <the gateways> -e wg_gateway_apply=true -e wg_serial=<how many>`.
    All of them at once: while only one end has the new AllowedIPs the path is dead.
-   Nothing is written unless every one of them is reachable and ready, and the run fails unless every peer answers through its own tunnel.
-4. To go back: on a gateway that had no wg0, `systemctl disable --now wg-quick@wg0`.
+   Nothing is written unless every one of them is reachable and ready, and the run fails unless every peer answers through wg0, has shaken hands, and (between servers) serves etcd to the other.
+4. To go back: on a gateway that had no wg0, `ansible <node> -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`.
    On the others, from the commit before the change: `ansible-playbook playbooks/wireguard.yml --limit <those gateways> -e wg_gateway_apply=true`.
    Keep the limit: without it the run stops at the first node that is down, with some gateways on the old tunnels and some on the new.
+   Before this change the playbook did one host at a time, so the moved paths stay down until the last one is done.
 
 ### When to remove the workaround
 
@@ -83,7 +87,7 @@ No gateway, no double encapsulation, no additional software.
 Remove the wg0 tunnel entirely:
 
 1. Stop wg0: `ansible wg_gateways -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`
-2. Remove static routes: `ansible site_dustin,site_tayven,site_oracle -m systemd -a "name=wg-static-routes state=stopped enabled=false"`
+2. Remove the cross-site routes that `client.yml` put in NetworkManager or systemd-networkd on every node that is not its site's gateway
 3. Remove the dustin router forwards for UDP 51821 and 51822
 4. Restart K3s on servers to reset flannel-wg peer endpoints
 
