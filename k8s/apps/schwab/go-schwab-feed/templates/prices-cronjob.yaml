@@ -17,8 +17,9 @@ unknown argument. Starting the job on an older feed tag fails the render. */}}
 # finished by the next.
 #
 # prices.suspend: true stops the schedule. Requires go-schwab-feed v0.14.0 or
-# later (checked at render) and go-market-store v0.15.0 or later, whose
-# consumer drains PRICES.
+# later (checked at render) and go-market-store v0.23.0 or later: an older
+# store discards the rows of feed v0.22.0 and later, so suspend before rolling
+# it back.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -29,6 +30,9 @@ spec:
   schedule: {{ .Values.prices.schedule | quote }}
   timeZone: {{ .Values.prices.timeZone | quote }}
   suspend: {{ .Values.prices.suspend }}
+  # A slot missed by more than an hour is skipped: without this, setting
+  # suspend to false starts last Saturday's run at once, on any day.
+  startingDeadlineSeconds: 3600
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
