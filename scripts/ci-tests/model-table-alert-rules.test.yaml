@@ -1231,14 +1231,14 @@ tests:
               namespace: schwab-ddowell
               cronjob: go-schwab-feed-raw-daily
               severity: warning
-      - eval_time: 20h50m
+      - eval_time: 23h50m
         alertname: RawDailyPricesMissed
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
               cronjob: go-schwab-feed-raw-daily
               severity: warning
-      - eval_time: 21h10m
+      - eval_time: 24h10m
         alertname: RawDailyPricesMissed
         exp_alerts: []
 
