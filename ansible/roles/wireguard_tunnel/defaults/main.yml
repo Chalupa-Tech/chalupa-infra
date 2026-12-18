@@ -8,7 +8,3 @@ wg_verify: true
 # dispatch with gateways=true. Otherwise the change is reported and the run
 # fails (not in check mode), naming that dispatch.
 wg_gateway_apply: false
-wg_transit_peers:
-  - "10.100.0.1"
-  - "10.100.0.2"
-  - "10.100.0.3"

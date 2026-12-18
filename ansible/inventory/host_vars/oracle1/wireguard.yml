@@ -5,14 +5,28 @@ wg_public_key: "hfV0nKQULZgjeYkNgvLtENHqIFEpxHBWXZcF+6VO2wo="
 wg_private_key: "{{ vault_wg_private_key }}"
 
 wg_peers:
-  # dpi2 is the hub — carries tayven-site traffic until direct
-  # oracle1↔tpi1 tunnel is established (needs tayven router port forwarding).
+  # The Dustin site: dpi2 carries every node but dpi3, which has its own tunnel
+  # (its /32 is the longer match).
   - name: dpi2
     public_key: "KSSrJprn2sO7ghWts4H0OTVlTcRXYpMVq2BoMmZPGEQ="
     endpoint: "73.95.229.48:51821"
     allowed_ips:
       - "10.100.0.1/32"
       - "192.168.2.0/24"
-      - "10.100.0.2/32"       # hub-and-spoke: tpi1 wg0 via dpi2
-      - "192.168.1.0/24"      # hub-and-spoke: tayven LAN via dpi2
+    persistent_keepalive: 25
+
+  - name: dpi3
+    public_key: "iAowZlMzCBefvJkWiJGrH3huxkUGEs25kTY18Wgmtxs="
+    endpoint: "73.95.229.48:51822"
+    allowed_ips:
+      - "10.100.0.4/32"
+      - "192.168.2.250/32"
+    persistent_keepalive: 25
+
+  # tpi1 initiates outbound through tayven NAT: no endpoint here.
+  - name: tpi1
+    public_key: "s+W6JBIswstz+cFErN4DbvgtSjUhXvwjh7vcjOrfwFY="
+    allowed_ips:
+      - "10.100.0.2/32"
+      - "192.168.1.0/24"
     persistent_keepalive: 25

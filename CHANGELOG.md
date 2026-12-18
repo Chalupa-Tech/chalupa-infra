@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (fw-infra phase-13: losing dpi2 no longer takes the cluster's quorum with it)
+
+- `dpi3` has its own wg0 tunnels to `oracle1` and `tpi1` (10.100.0.4, UDP 51822 on the Dustin router), and `oracle1` and `tpi1` have a direct one.
+  Every cross-site path ran through `dpi2`, so losing it also cut `dpi3` off from the third etcd and OpenBao vote.
+  `dpi1` and `fw1` still use `dpi2` (`docs/adr/007-cross-site-wireguard-routing.md`).
+- The `wireguard_tunnel` role restarts a changed wg0 before it checks it; it used to report the old interface.
+  It pings the peers named in `wg_peers`, so `wg_transit_peers` is gone.
+- `test_mesh.py` fails CI on peers that disagree on a key, are listed on one side only, or answer through another tunnel.
+
+### Added (fw-infra phase-13: an alert for one broken path between nodes)
+
+- `MeshPathDown`: no mesh probe from one node reached another's pod for 15 minutes while that node is Ready.
+
 ### Security (fw-infra phase-13: the wg0 private keys were public)
 
 - `dpi2` and `oracle1` have new wg0 key pairs, applied to all three gateways by hand on 2026-12-18 (`wireguard.yml` with `wg_gateway_apply=true`).
