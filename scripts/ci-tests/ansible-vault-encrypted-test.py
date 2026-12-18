@@ -1,81 +1,172 @@
 #!/usr/bin/env python3
-"""Every committed Ansible vault file must be encrypted.
+"""No committed Ansible variable file may hold a secret in plain text.
 
 This repository is public. The wg0 private keys of three gateways were
 committed in plain-text vault.yml files from March to December 2026, and
-nothing noticed. Checks every tracked vault*.yml or *.vault file under
-ansible/, as whole-file Ansible Vault payloads, and prints only file names:
-never a line of their content.
+nothing noticed. Two rules over the tracked files:
 
+1. A file under ansible/ named vault* (any case; scripts aside) or *.vault is
+   one whole Ansible Vault payload: header, salt, HMAC and ciphertext of the
+   right sizes.
+2. In every other file under ansible/inventory/, whatever its name, a variable
+   named like a secret (vault_*, *private_key*, *password*, *token*, ...) is a
+   `{{ ... }}` reference or an inline `!vault` payload, never a literal. A file
+   that does not parse as YAML (JSON is YAML) fails: it was not checked.
+
+Not checked: that a payload decrypts (the deploy does, with the password CI's
+pull requests do not have); a secret under a name that does not say so; and
+literals in roles, playbooks and templates. MinIO access keys are names here
+(group_vars/all/vars.yml), so *access_key* is not on the list.
+
+Prints file names, variable names and lines, never a value.
 Run from anywhere: python3 scripts/ci-tests/ansible-vault-encrypted-test.py
-Needs git. Exits 1 and names the files when one is not encrypted.
+Needs git and PyYAML. Exits 1 and names each problem.
 """
+import binascii
+import os
 import pathlib
 import re
 import subprocess
 import sys
 import tempfile
 
+import yaml
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 HEADER = re.compile(rb"\$ANSIBLE_VAULT;1\.[12];AES256(;[\w.-]+)?")
-VAULT_NAME = re.compile(r"(^|/)(vault[^/]*\.ya?ml|[^/]*\.vault(\.ya?ml)?)$")
+VAULT_NAME = re.compile(r"(^|/)(vault[^/]*|[^/]*\.vault(\.[^/]*)?)$", re.I)
+SCRIPT = re.compile(r"\.(sh|py)$", re.I)
+SECRET_NAME = re.compile(
+    r"^vault_|private_?key|passw(or)?d|passphrase|secret|token|api_?key|"
+    r"auth_?key|preshared_?key|credential", re.I)
+REFERENCE = re.compile(r"\s*\{\{.*\}\}\s*", re.S)
 
 
-def encrypted(data: bytes) -> bool:
-    """The header, then nothing but hex: no plain text before or after."""
-    lines = data.rstrip(b"\n").split(b"\n")
-    return (
-        len(lines) > 1
-        and HEADER.fullmatch(lines[0]) is not None
-        and all(re.fullmatch(rb"[0-9a-f]+", line) for line in lines[1:])
-    )
+def is_payload(data: bytes) -> bool:
+    """Header, then hex of: salt, HMAC, AES ciphertext, each hex, by line."""
+    header, _, body = data.strip().partition(b"\n")
+    if not HEADER.fullmatch(header.strip()):
+        return False
+    try:
+        parts = binascii.unhexlify(b"".join(body.split())).split(b"\n")
+        salt, mac, cipher = (binascii.unhexlify(p) for p in parts)
+    except ValueError:  # not hex, or not three parts (binascii.Error is one)
+        return False
+    return (len(salt), len(mac)) == (32, 32) and len(cipher) > 0 and len(cipher) % 16 == 0
 
 
-def check(root: pathlib.Path) -> tuple[list[str], list[str]]:
-    """The tracked vault files under ansible/, and those not encrypted."""
+def literals(node: yaml.Node, name: str = "") -> list[tuple[str, int]]:
+    """The secret-named variables under node with a literal value, by line."""
+    if isinstance(node, yaml.MappingNode):
+        found = []
+        for key, value in node.value:
+            own = str(key.value)
+            # A mapping under secrets: holds paths and names too, so each of its
+            # keys speaks for itself; everything under vault_* is a secret.
+            inherited = name if name.lower().startswith("vault_") else ""
+            found += literals(value, own if SECRET_NAME.search(own) else inherited)
+        return found
+    if isinstance(node, yaml.SequenceNode):
+        return [hit for item in node.value for hit in literals(item, name)]
+    line = node.start_mark.line + 1
+    if node.tag == "!vault":
+        return [] if is_payload(node.value.encode()) else [(name or "!vault", line)]
+    plain = node.tag not in ("tag:yaml.org,2002:null", "tag:yaml.org,2002:bool")
+    if name and plain and node.value and not REFERENCE.fullmatch(node.value):
+        return [(name, line)]
+    return []
+
+
+def check(root: pathlib.Path) -> tuple[int, list[str]]:
+    """How many files were checked, and a line for each problem."""
     out = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z", "--", "ansible"],
         check=True, capture_output=True,
     ).stdout.decode()
-    files = [f for f in out.split("\0") if VAULT_NAME.search(f)]
-    return files, [f for f in files if not encrypted((root / f).read_bytes())]
+    checked, problems = 0, []
+    for name in filter(None, out.split("\0")):
+        data = (root / name).read_bytes()
+        if VAULT_NAME.search(name) and not SCRIPT.search(name):
+            checked += 1
+            if not is_payload(data):
+                problems.append(f"{name}: not encrypted with Ansible Vault")
+        elif name.startswith("ansible/inventory/"):
+            checked += 1
+            if is_payload(data):
+                continue
+            try:
+                docs = list(yaml.compose_all(data.decode(), Loader=yaml.SafeLoader))
+            except (yaml.YAMLError, UnicodeDecodeError):
+                problems.append(f"{name}: not YAML, so not checked")
+                continue
+            for doc in docs:
+                problems += [f"{name}:{line}: {var} is a literal value"
+                             for var, line in (literals(doc) if doc else [])]
+    return checked, problems
 
 
 def self_test() -> None:
-    """The check must fail on a plain file, or a pass means nothing."""
-    good = b"$ANSIBLE_VAULT;1.1;AES256\n6162\n6364\n"
-    cases = {
-        "ansible/inventory/host_vars/a/vault.yml": (good, True),
-        "ansible/inventory/host_vars/b/vault.yml": (b"---\nkey: x\n", False),
-        "ansible/inventory/host_vars/c/vault.yaml": (good + b"key: x\n", False),
-        "ansible/inventory/group_vars/all/vault_extra.yml": (b"", False),
-        "ansible/inventory/host_vars/d/vault.yml": (good.split(b"\n")[0], False),
+    """The check must fail on each kind of plain text, or a pass means nothing."""
+    inner = b"\n".join(binascii.hexlify(os.urandom(n)) for n in (32, 32, 48))
+    body = binascii.hexlify(inner)
+    good = b"$ANSIBLE_VAULT;1.1;AES256\n" + b"\n".join(
+        body[i:i + 80] for i in range(0, len(body), 80)) + b"\n"
+    inline = b"a_token: !vault |\n" + b"".join(b"  " + x + b"\n" for x in good.splitlines())
+    inv = "ansible/inventory/"
+    cases = {  # file: (content, problems expected)
+        inv + "host_vars/ok/vault.yml": (good, 0),
+        inv + "host_vars/ok/main.yml": (
+            b"wg_private_key: \"{{ vault_k }}\"\npublic_key: abc\npassword:\n", 0),
+        inv + "host_vars/ok/inline.yml": (inline, 0),
+        inv + "host_vars/ok/whole.yml": (good, 0),
+        "ansible/vault-password.sh": (b"#!/bin/bash\n", 0),
+        inv + "host_vars/ok/names.yml": (
+            b"a_access_key: name\nsecrets:\n  - path: p\n    data:\n"
+            b"      secret_key: \"{{ k }}\"\n", 0),
+        inv + "host_vars/plain/vault.yml": (b"---\nkey: x\n", 1),
+        inv + "host_vars/case/Vault.YML": (b"---\nkey: x\n", 1),
+        inv + "host_vars/noext/vault": (b"key: x\n", 1),
+        inv + "host_vars/json/vault.json": (b'{"key": "x"}\n', 1),
+        inv + "host_vars/tail/vault.yml": (good + b"key: x\n", 1),
+        inv + "host_vars/empty/vault.yml": (b"", 1),
+        inv + "host_vars/head/vault.yml": (good.split(b"\n")[0], 1),
+        inv + "host_vars/hex/vault.yml": (b"$ANSIBLE_VAULT;1.1;AES256\n6162\n6364\n", 1),
+        "ansible/roles/r/vars/vault_x.yml": (b"key: x\n", 1),
+        inv + "host_vars/other.yml": (b"vault_wg: abc\nnested:\n  db_password: x\n", 2),
+        inv + "host_vars/mixed.yml": (inline + b"b_token: x\n", 1),
+        inv + "host_vars/extensionless": (b"api_key: x\n", 1),
+        inv + "host_vars/list.yml": (b"tokens:\n  - x\n  - \"{{ y }}\"\n", 1),
+        inv + "host_vars/nested.yml": (b"vault_wg:\n  dpi2:\n    key: x\n", 1),
+        inv + "host_vars/fake.yml": (b"k: !vault |\n  plain\n", 1),
+        inv + "host_vars/ini": (b"[a]\nb = c\n: {\n", 1),
     }
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         subprocess.run(["git", "init", "-q", tmp], check=True)
         for name, (data, _) in cases.items():
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        (root / "ansible/vars.yml").write_bytes(b"plain: true\n")
-        subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
-        files, bad = check(root)
-    assert sorted(files) == sorted(cases), files
-    assert sorted(bad) == sorted(n for n, (_, ok) in cases.items() if not ok), bad
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(data)
+        subprocess.run(["git", "-C", tmp, "add", "-A", "-f"], check=True)
+        checked, problems = check(root)
+    for name, (_, want) in cases.items():
+        got = [p for p in problems if p.startswith(name + ":")]
+        assert len(got) == want, f"{name}: expected {want} problems, got {got}"
+    assert checked == len(cases) - 1, checked  # all but the script
 
 
 def main() -> int:
     self_test()
-    files, bad = check(REPO)
-    if not files:
-        print("no vault files found under ansible/: the check looked at nothing")
+    checked, problems = check(REPO)
+    if not checked:
+        print("no variable files found under ansible/: the check looked at nothing")
         return 1
-    for name in bad:
-        print(f"NOT ENCRYPTED: {name} (run: ansible-vault encrypt {name}; "
-              "a secret already pushed is public, so replace it)")
-    print(f"{len(files) - len(bad)} of {len(files)} vault files encrypted")
-    return 1 if bad else 0
+    for problem in problems:
+        print(f"PLAIN TEXT? {problem}")
+    if problems:
+        print("Encrypt the value (ansible-vault encrypt, or encrypt_string). "
+              "One already pushed is public: replace it.")
+    print(f"{checked} variable files checked, {len(problems)} problems")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

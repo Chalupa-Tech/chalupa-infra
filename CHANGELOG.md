@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security (fw-infra phase-13: the wg0 private keys were public)
 
-- `dpi2` and `oracle1` have new wg0 key pairs, live since 2026-12-18 14:03 UTC.
-  The old private keys, and `tpi2`'s, were committed to this public repository in plain-text `vault.yml` files on 2026-03-28; no gateway accepts them any more.
+- `dpi2` and `oracle1` have new wg0 key pairs, applied to all three gateways by hand on 2026-12-18 (`wireguard.yml` with `wg_gateway_apply=true`).
+  The old private keys, and `tpi2`'s, were committed to this public repository in plain-text `vault.yml` files on 2026-03-28, so treat them as known to anyone.
   `tpi1`'s key was always encrypted and does not change.
-- The new keys are encrypted with Ansible Vault, and `tpi2`'s key files are deleted: no gateway had it as a peer.
-- CI fails when a vault file under `ansible/` is not encrypted (`scripts/ci-tests/ansible-vault-encrypted-test.py`).
+- The new keys are encrypted with Ansible Vault, and `tpi2`'s key files are deleted: the gateways dropped it as a peer on 2026-03-29, and it needs a new key if it returns.
+- CI fails when a vault file under `ansible/` is not encrypted, or a secret-named variable in `ansible/inventory/` is a literal (`scripts/ci-tests/ansible-vault-encrypted-test.py`).
 
 ### Added (data-estate phase-3n: loss alerts for the tables the model reads)
 
