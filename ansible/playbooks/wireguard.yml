@@ -67,3 +67,28 @@
       when:
         - wg_gateway_apply | default(false) | bool
         - not ansible_check_mode
+
+    # A ping does not show that etcd takes this node's new address. Each member
+    # serves /version on its peer port only to a certificate it accepts.
+    - name: Reach each peer's etcd as a member would
+      ansible.builtin.uri:
+        url: "https://{{ hostvars[item.name].k3s_node_ip }}:2380/version"
+        ca_path: "{{ etcd_tls }}/peer-ca.crt"
+        client_cert: "{{ etcd_tls }}/peer-server-client.crt"
+        client_key: "{{ etcd_tls }}/peer-server-client.key"
+        timeout: 10
+      vars:
+        etcd_tls: /var/lib/rancher/k3s/server/tls/etcd
+        servers: "{{ groups['k3s_servers'] + groups['k3s_ha_servers'] + groups['k3s_oci_servers'] }}"
+      loop: "{{ wg_peers }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: wireguard_etcd
+      until: wireguard_etcd is succeeded
+      retries: 6
+      delay: 5
+      when:
+        - wg_gateway_apply | default(false) | bool
+        - not ansible_check_mode
+        - inventory_hostname in servers
+        - item.name in servers

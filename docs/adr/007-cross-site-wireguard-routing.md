@@ -70,7 +70,9 @@ No gateway, no double encapsulation, no additional software.
 3. `ansible-playbook playbooks/wireguard.yml --limit <changed gateways> -e wg_gateway_apply=true -e wg_serial=<how many>`.
    All of them at once: while only one end has the new AllowedIPs the path is dead.
    Nothing is written unless every one of them is reachable and ready, and the run fails unless every peer answers through its own tunnel.
-4. To go back: on a gateway that had no wg0, `systemctl disable --now wg-quick@wg0`; on the others, `wireguard.yml` from the commit before the change, with `-e wg_gateway_apply=true`.
+4. To go back: on a gateway that had no wg0, `systemctl disable --now wg-quick@wg0`.
+   On the others, from the commit before the change: `ansible-playbook playbooks/wireguard.yml --limit <those gateways> -e wg_gateway_apply=true`.
+   Keep the limit: without it the run stops at the first node that is down, with some gateways on the old tunnels and some on the new.
 
 ### When to remove the workaround
 
