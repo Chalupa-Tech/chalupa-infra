@@ -9,7 +9,7 @@ wg_peers:
   # tpi1↔oracle1 tunnel is established (needs tayven router port forwarding).
   # PersistentKeepalive keeps the tayven NAT mapping alive.
   - name: dpi2
-    public_key: "FVQoNWzYqj8Leu307nD/IDcnZcEV/3nhhFB4iWc5VHU="
+    public_key: "KSSrJprn2sO7ghWts4H0OTVlTcRXYpMVq2BoMmZPGEQ="
     endpoint: "73.95.229.48:51821"
     allowed_ips:
       - "10.100.0.1/32"
