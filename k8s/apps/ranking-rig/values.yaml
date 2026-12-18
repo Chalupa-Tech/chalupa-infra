@@ -87,3 +87,12 @@ monthly:
   schedule: "0 3 1 * *"
   timeZone: America/New_York
   args: ["record"]
+
+# The daily check of the forward log (data-estate phase 3n): `rig verify-log`
+# recomputes the hash chain from the stored rows in a read-only transaction;
+# an empty log passes. Alerts ForwardLogCheckFailed and ForwardLogCheckMissed
+# read its Jobs. After the monthly run, which starts at 03:00 on the 1st.
+verifyLog:
+  schedule: "15 10 * * *"
+  timeZone: America/New_York
+  activeDeadlineSeconds: 1800

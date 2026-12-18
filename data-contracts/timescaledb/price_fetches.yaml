@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.price_fetches
 name: price_fetches
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -61,9 +61,11 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal
-    value: { signal: "marketstore_price_fetches_total{outcome=\"failed\"}", alert: "none" }
+    value: { signal: "marketstore_price_fetches_total{outcome=\"failed\"}; the load Jobs' status and last success; not seen: up to 5% of symbols the loader refuses in a run that exits 0 (market-data phase 28i decides that exit)", alert: "PriceFetchFailed, PriceLoadFailed, PriceLoadMissed, RawDailyPricesMissed" }
   - property: alerts
-    value: none
+    value:
+      - "PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml)"
+      - "PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily, once it exists (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Schwab's data for personal, non-business use (licences brief, 2026-12-09 addendum)
   - property: measure

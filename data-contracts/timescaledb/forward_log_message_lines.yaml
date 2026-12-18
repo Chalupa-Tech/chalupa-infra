@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.forward_log_message_lines
 name: forward_log_message_lines
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: data-estate
 description:
@@ -51,9 +51,10 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "none", alert: "none" }
+    value: { signal: "rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; these rows are in their entry's hash; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log)", alert: "ForwardLogCheckFailed, ForwardLogCheckMissed" }
   - property: alerts
-    value: none
+    value:
+      - "ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml)"
   - property: sensitivity
     value: public market data
   - property: measure

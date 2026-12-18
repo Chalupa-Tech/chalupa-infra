@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.kv_finra_state
 name: KV_FINRA_STATE
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -45,7 +45,7 @@ customProperties:
   - property: backup
     value: none
   - property: lossSignal
-    value: { signal: none, alert: none }
+    value: { signal: "none: operational state, which dates were published whole; a lost key has its date pulled again, and the store keeps one row per version, so no data is lost with it", alert: "none" }
   - property: alerts
     value: none
   - property: sensitivity
