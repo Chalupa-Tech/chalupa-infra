@@ -1,0 +1,9 @@
+---
+# Public keys that must no longer log in. Adding a user's new key does not
+# remove the old one (authorized_keys is not managed exclusively), so a replaced
+# key is listed here and taken off every host this role runs on.
+# Retire a key only after a deploy has worked with its replacement.
+user_setup_retired_keys:
+  # CI's key until 2026-12-18. It was readable by any workflow on any branch.
+  - user: ci
+    key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGptqjfRc899tF+u7kwCoNC+Mm4PkdLCFqORaFPW1E1N"
