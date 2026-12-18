@@ -1,0 +1,110 @@
+{{- if .Values.rawDaily.enabled }}
+{{- /* `feed raw-daily` exists from go-schwab-feed v0.23.0, and go-market-store
+accepts its rows from v0.24.0; an older feed image exits on the unknown
+argument. The database settings and the pricereader-db-secrets ExternalSecret
+are the prices CronJob's. */}}
+{{- if not (kindIs "bool" .Values.rawDaily.suspend) }}
+{{- fail (printf "rawDaily.suspend must be true or false, not %q: a string is always truthy in a template" (toString .Values.rawDaily.suspend)) }}
+{{- end }}
+{{- if and (not .Values.rawDaily.suspend) (semverCompare "<0.23.0-0" .Values.image.tag) }}
+{{- fail (printf "rawDaily.suspend is false but image.tag %s has no `feed raw-daily` (needs v0.23.0 or later, and go-market-store v0.24.0 or later deployed)" .Values.image.tag) }}
+{{- end }}
+{{- if not .Values.prices.enabled }}
+{{- fail "rawDaily.enabled needs prices.enabled: prices-cronjob.yaml holds the ExternalSecret pricereader-db-secrets that both use (prices.suspend stops the weekly run)" }}
+{{- end }}
+# Raw daily bars: runs the feed image in its one-shot `feed raw-daily` mode
+# the night after each session, which fetches every universe symbol's bar of
+# that session, checks that nothing has been adjusted since its newest stored
+# bar, and publishes the bars as one raw_daily fetch on stream PRICES for
+# go-market-store (market-data phase 36; chalupa-brain data-estate brief
+# 2026-12-leak-boundaries, rule 1). A night not recorded is not recorded later.
+#
+# rawDaily.suspend: true stops the schedule. Suspend it, and let
+# market-store-prices drain PRICES, before rolling go-market-store back below
+# v0.24.0: an older store discards the rows.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-schwab-feed-raw-daily
+  labels:
+    app: go-schwab-feed-raw-daily
+spec:
+  schedule: {{ .Values.rawDaily.schedule | quote }}
+  timeZone: {{ .Values.rawDaily.timeZone | quote }}
+  suspend: {{ .Values.rawDaily.suspend }}
+  # A slot missed by more than an hour is skipped: without this, setting
+  # suspend to false starts the last missed run at once, at any hour.
+  startingDeadlineSeconds: 3600
+  # A run that has stored no row yet leaves no trace for the next to see; the
+  # database refuses a second complete fetch of a session (migration 027).
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 604800
+      # Not retried at once: a run refuses to start within 2 hours of the last
+      # row of one that died. The schedule's second slot is the retry.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.rawDaily.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app: go-schwab-feed-raw-daily
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: raw-daily
+              image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              command: ["./main", "raw-daily"]
+              env:
+                - name: APP_VERSION
+                  value: {{ .Values.image.tag | quote }}
+                - name: HOST_IP
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: status.hostIP
+                - name: OTEL_EXPORTER_OTLP_ENDPOINT
+                  value: "http://$(HOST_IP):4317"
+                - name: NATS_URL
+                  value: {{ .Values.nats.url | quote }}
+                # This job declares PRICES too, as `feed prices` does; keep them equal.
+                - name: NATS_STREAM_REPLICAS
+                  value: {{ .Values.nats.streamReplicas | quote }}
+                - name: SCHWAB_REGISTRATION
+                  value: {{ .Values.schwab.registration | quote }}
+                - name: VAULT_ADDR
+                  value: {{ .Values.vault.addr | quote }}
+                - name: VAULT_KUBE_ROLE
+                  value: {{ .Values.vault.kubeRole | quote }}
+                - name: VAULT_SECRET_PATH
+                  value: {{ .Values.vault.secretPath | quote }}
+                - name: VAULT_TOKEN_PATH
+                  value: {{ .Values.vault.tokenPath | quote }}
+                - name: RATE_LIMIT
+                  value: {{ .Values.rawDaily.rateLimit | quote }}
+                # The comparator funds and other watchlist ETFs join the universe.
+                - name: WATCHLIST
+                  value: {{ .Values.feed.watchlist | quote }}
+                # pgx reads the PG* variables, so the password is never part of a URL.
+                - name: PGHOST
+                  value: {{ .Values.prices.database.host | quote }}
+                - name: PGPORT
+                  value: {{ .Values.prices.database.port | quote }}
+                - name: PGDATABASE
+                  value: {{ .Values.prices.database.name | quote }}
+                - name: PGUSER
+                  value: {{ .Values.prices.database.user | quote }}
+                - name: PGSSLMODE
+                  value: {{ .Values.prices.database.sslMode | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: pricereader-db-secrets
+                      key: password
+              envFrom:
+                - secretRef:
+                    name: schwab-secrets
+              resources:
+                {{- toYaml .Values.rawDaily.resources | nindent 16 }}
+{{- end }}

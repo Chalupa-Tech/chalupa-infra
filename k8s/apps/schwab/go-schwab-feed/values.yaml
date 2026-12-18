@@ -88,6 +88,32 @@ prices:
     limits:
       memory: 256Mi
 
+# Raw daily bars CronJob (templates/raw-daily-cronjob.yaml), market-data phase 36.
+# Reads prices.database; needs prices.enabled.
+rawDaily:
+  enabled: true
+  suspend: false
+  # After midnight New York, when the session's bar is finished, on the nights
+  # after Monday to Friday. A run dates the session itself, so after a holiday
+  # it finds the last session stored and stops. The second slot is the retry: it
+  # stops the same way when the first run's fetch is complete, and it is 2
+  # hours past the first run's last request, since a run refuses to start
+  # sooner after a row of one that died.
+  schedule: "30 0,5 * * 2-6"
+  timeZone: "America/New_York"
+  # Requests per minute, one per symbol: about 5,430 symbols take 3 hours.
+  rateLimit: "30"
+  # 3 hours of requests, then up to 30 minutes for the store's verdict. Under 4
+  # hours, so a stuck first run ends before the second slot and a second run
+  # before the market opens.
+  activeDeadlineSeconds: 13500
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
 # Daily history backfill CronJob (templates/backfill-cronjob.yaml).
 # Requires image.tag >= v0.9.0.
 backfill:

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase-36a, migration 027: raw daily bars every night)
+
+- CronJob `go-schwab-feed-raw-daily` runs `feed raw-daily` at 00:30 New York on the nights after Monday to Friday, with a retry slot at 05:30 that stops at once when the night is stored.
+  It records each universe symbol's unadjusted bar of the last session as one `raw_daily` fetch (`price_daily.adjustment` `none`).
+  `CronJobFailed` covers a failed run.
+- Migration 027: a unique index allows one complete `raw_daily` fetch per source and session (go-market-store records a second one as failed), and `price_daily_guard` refuses an unadjusted row in a full or append fetch.
+  No stored row changes.
+- Data contracts: `price_daily`, `price_fetches`, `price_fetches_complete` and the `PRICES` stream describe `raw_daily`; `candles` is marked not for research (overwritten in place, no receipt time); the `PRICES` message ids are corrected to what go-schwab-feed sends.
+
 ### Changed (market-data phase-28c: the price history CronJob runs)
 
 - `go-schwab-feed-prices` is no longer suspended: it runs on Saturdays at 06:00 New York.
