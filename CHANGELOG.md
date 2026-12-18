@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The old private keys, and `tpi2`'s, were committed to this public repository in plain-text `vault.yml` files on 2026-03-28, so treat them as known to anyone.
   `tpi1`'s key was always encrypted and does not change.
 - The new keys are encrypted with Ansible Vault, and `tpi2`'s key files are deleted: the gateways dropped it as a peer on 2026-03-29, and it needs a new key if it returns.
-- CI fails when a vault file under `ansible/` is not encrypted, or a secret-named variable in `ansible/inventory/` is a literal (`scripts/ci-tests/ansible-vault-encrypted-test.py`).
+- CI fails when a vault file under `ansible/` is not encrypted, or when a variable in `ansible/inventory/` whose name says it is a secret holds a literal (`scripts/ci-tests/ansible-vault-encrypted-test.py`).
 
 ### Added (data-estate phase-3n: loss alerts for the tables the model reads)
 

@@ -10,7 +10,7 @@ check for it. Two rules over the tracked files:
    is one whole Ansible Vault payload: header, salt, HMAC and ciphertext of the
    right sizes.
 2. In every other file under ansible/inventory/, whatever its name, a variable
-   named like a secret (vault_*, *private_key*, *password*, *token*, ...), and
+   named like a secret (vault_*, *key, *password*, *token*, *salt, ...), and
    everything nested under it, is a `{{ variable }}` reference or an inline
    `!vault` payload, never a literal. Names ending in _file, _path, _name or
    _ttl describe a secret and are exempt, unless vault_*. The fields of a
@@ -22,7 +22,7 @@ check for it. Two rules over the tracked files:
 Not checked: that a payload decrypts (the deploy does, with the password CI's
 pull requests do not have); a secret under a name that does not say so; and
 literals in roles, playbooks and templates. MinIO access keys are names here
-(group_vars/all/vars.yml), so *access_key* is not on the list.
+(group_vars/all/vars.yml), so *access_key is not on the list.
 
 Prints file names, variable names and lines, never a value.
 Run from anywhere: python3 scripts/ci-tests/ansible-vault-encrypted-test.py
@@ -43,12 +43,16 @@ HEADER = re.compile(rb"\$ANSIBLE_VAULT;1\.[12];AES256(;[^;\s]+)?")
 VAULT_NAME = re.compile(
     r"(^|/)vault(\.[^/]*)?$|\.vault(\.[^/]*)?$|"
     r"(^ansible/inventory/|/(vars|defaults|group_vars|host_vars)/)(.*/)?vault[^/]*$", re.I)
+# Any *key but a public key or an access key (a name here, see above).
 SECRET_NAME = re.compile(
-    r"^vault_|private_?key|passw(or)?d|passphrase|secret|token|api_?key|"
-    r"auth_?key|preshared_?key|credential|(^|_)(pass|psk|pwd)$|^wg_key$", re.I)
+    r"^vault_|passw(or)?d|passphrase|secret|token|credential|"
+    r"(?<!public)(?<!public_)(?<!access)(?<!access_)key$|"
+    r"(^|_)(pass|psk|pwd|salt|pin)$", re.I)
 DESCRIBES = re.compile(r"^(?!vault_).*_(file|path|name|ttl)$", re.I)
-# No quoted text inside: {{ "text" }} is a literal too; default('') is not.
-REFERENCE = re.compile(r"\s*\{\{([^{}'\"]|''|\"\")+\}\}\s*")
+# One expression that starts with a variable. Quotes only as a subscript
+# (x['k']) or empty (default('')): {{ "text" }} and {{ 1234 }} are literals.
+REFERENCE = re.compile(
+    r"\s*\{\{-?\s*[a-z_]([^{}'\"]|\['\w+'\]|\[\"\w+\"\]|''|\"\")*\}\}\s*", re.I)
 
 
 def is_payload(data: bytes) -> bool:
@@ -69,6 +73,10 @@ def literals(node: yaml.Node, name: str = "") -> list[tuple[str, int]]:
 
     name is the secret-named variable the node is under, if any.
     """
+    line = node.start_mark.line + 1
+    if node.tag == "!vault":
+        whole = isinstance(node, yaml.ScalarNode) and is_payload(node.value.encode())
+        return [] if whole else [(name or "!vault", line)]
     if isinstance(node, yaml.MappingNode):
         found = []
         outer = "" if name == "secrets" else name
@@ -79,9 +87,6 @@ def literals(node: yaml.Node, name: str = "") -> list[tuple[str, int]]:
         return found
     if isinstance(node, yaml.SequenceNode):
         return [hit for item in node.value for hit in literals(item, name)]
-    line = node.start_mark.line + 1
-    if node.tag == "!vault":
-        return [] if is_payload(node.value.encode()) else [(name or "!vault", line)]
     plain = node.tag not in ("tag:yaml.org,2002:null", "tag:yaml.org,2002:bool")
     if name and plain and node.value and not REFERENCE.fullmatch(node.value):
         return [(name, line)]
@@ -171,6 +176,12 @@ def self_test() -> None:
         inv + "host_vars/ini_line": (b"host1 ansible_password=x\n", 1),
         inv + "host_vars/pass.yml": (
             b"ansible_become_pass: x\nwg_psk: x\ndb_pwd: x\nvault_a_name: x\n", 4),
+        inv + "host_vars/keys.yml": (
+            b"openbao_unseal_key: x\noffsite_b2_key: x\noffsite_crypt_salt: x\n"
+            b"wg_public_key: x\nminio_access_key: x\n", 3),
+        inv + "host_vars/number.yml": (b"a_pin: \"{{ 1234 }}\"\n", 1),
+        inv + "host_vars/ok/subscript.yml": (b"a_key: \"{{ vault_wg['k'] }}\"\n", 0),
+        inv + "host_vars/tagged.yml": (b"a: !vault\n  b: x\nc: !vault [x]\n", 2),
         inv + "host_vars/secrets.yml": (b"secrets:\n  - x\n", 1),
         inv + "host_vars/fake.yml": (b"k: !vault |\n  plain\n", 1),
         inv + "host_vars/ini": (b"[a]\nb = c\n: {\n", 1),
