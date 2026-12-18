@@ -1,0 +1,96 @@
+---
+# Prove that every tunnel in the repo's wg_peers can be set up, while the
+# running ones keep carrying the traffic. Run it before wireguard.yml applies a
+# new gateway or a new pair:
+#
+#   ansible-playbook playbooks/wireguard-rehearse.yml
+#
+# On each gateway it adds the peers wg0 does not have yet, with no AllowedIPs:
+# such a peer completes handshakes (keys, endpoints, port forwards and
+# firewalls all have to be right) and is never given a packet to carry. A
+# gateway without a wg0 gets a temporary interface with no address and no route.
+# Both are removed at the end, whatever the result. Nothing is written to disk.
+- name: Rehearse the WireGuard tunnels
+  hosts: wg_gateways
+  become: true
+  vars:
+    wireguard_rehearse_interface: wgrehearse
+  tasks:
+    - name: Install WireGuard tools
+      ansible.builtin.include_role:
+        name: wireguard_tunnel
+        tasks_from: install.yml
+
+    - name: Rehearse, then clean up
+      block:
+        - name: Add the peers that are not there yet, without AllowedIPs
+          ansible.builtin.shell: |
+            set -euo pipefail
+            tmp={{ wireguard_rehearse_interface }}
+            ip link del "$tmp" 2>/dev/null || true
+            dev=wg0
+            if ! ip link show wg0 >/dev/null 2>&1; then
+              dev=$tmp
+              ip link add "$tmp" type wireguard
+              wg set "$tmp" listen-port {{ wg_listen_port }} private-key /dev/stdin
+              ip link set "$tmp" up
+            fi
+            add() {
+              case "$(wg show "$dev" peers)" in *"$1"*) return 0 ;; esac
+              wg set "$dev" peer "$1" ${2:+endpoint "$2"} persistent-keepalive 25
+            }
+            {% for peer in wg_peers %}
+            add '{{ peer.public_key }}' '{{ peer.endpoint | default('') }}'
+            {% endfor %}
+          args:
+            executable: /bin/bash
+            stdin: "{{ wg_private_key }}"
+          changed_when: true
+          # The private key is on stdin.
+          no_log: true
+
+        - name: Wait for a handshake with every peer
+          ansible.builtin.shell: |
+            set -euo pipefail
+            dev=wg0
+            ip link show wg0 >/dev/null 2>&1 || dev={{ wireguard_rehearse_interface }}
+            now=$(date +%s)
+            fail=0
+            check() {
+              at=$(wg show "$dev" latest-handshakes | awk -v k="$2" '$1 == k { print $2 }')
+              if [ "${at:-0}" -gt $((now - 180)) ]; then
+                echo "$1: handshake $((now - at))s ago"
+              else
+                echo "$1: NO HANDSHAKE"
+                fail=1
+              fi
+            }
+            {% for peer in wg_peers %}
+            check '{{ peer.name }}' '{{ peer.public_key }}'
+            {% endfor %}
+            exit $fail
+          args:
+            executable: /bin/bash
+          register: wireguard_rehearse_handshakes
+          changed_when: false
+          until: wireguard_rehearse_handshakes.rc == 0
+          retries: 12
+          delay: 5
+
+      always:
+        - name: Report the handshakes
+          ansible.builtin.debug:
+            var: wireguard_rehearse_handshakes.stdout_lines
+
+        # A rehearsed peer is one with no AllowedIPs; a configured one has some.
+        - name: Remove what the rehearsal added
+          ansible.builtin.shell: |
+            set -euo pipefail
+            ip link del {{ wireguard_rehearse_interface }} 2>/dev/null || true
+            ip link show wg0 >/dev/null 2>&1 || exit 0
+            wg show wg0 allowed-ips | awk '$2 == "(none)" { print $1 }' | while read -r key; do
+              wg set wg0 peer "$key" remove
+            done
+          args:
+            executable: /bin/bash
+          changed_when: true

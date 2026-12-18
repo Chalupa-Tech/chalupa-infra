@@ -591,6 +591,6 @@ jobs:
 
       - name: Syntax check — wireguard
         working-directory: ansible
-        run: ansible-playbook playbooks/wireguard.yml --syntax-check
+        run: ansible-playbook playbooks/wireguard.yml playbooks/wireguard-rehearse.yml --syntax-check
         env:
           ANSIBLE_VAULT_PASSWORD: dummy

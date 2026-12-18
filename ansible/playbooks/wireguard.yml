@@ -3,10 +3,41 @@
   hosts: site_dustin:site_tayven:site_oracle
   become: true
   # One host at a time: a failure stops the play before the next node, and
-  # two gateways never restart wg0 together.
-  serial: 1
+  # two gateways never restart wg0 together. A change of which tunnel carries a
+  # prefix is the exception: between the first gateway and the last, that path is
+  # dead, so rehearse it (wireguard-rehearse.yml) and apply it to all of them at
+  # once, with --limit and -e wg_serial=<how many>.
+  serial: "{{ wg_serial | default(1) }}"
   # A written config whose restart or reload handler was skipped by a later
   # failure would look unchanged to the next run and never be applied.
   force_handlers: true
   roles:
     - wireguard_tunnel
+
+# The role's own pings report and never fail: in a one-at-a-time run the other
+# end may not have its config yet. Here every gateway of the run has been done.
+- name: Check that every tunnel carries traffic
+  hosts: wg_gateways
+  gather_facts: false
+  tasks:
+    - name: Reach each peer's tunnel and node address through wg0
+      ansible.builtin.shell: |
+        set -eu
+        for address in {{ hostvars[item.name].wg_tunnel_ip.split('/')[0] }} {{ hostvars[item.name].k3s_node_ip }}; do
+          case "$(ip -o route get "$address")" in
+            *' dev wg0 '*) ;;
+            *) echo "$address does not leave through wg0"; exit 1 ;;
+          esac
+          ping -c 2 -W 3 "$address" >/dev/null || { echo "$address does not answer"; exit 1; }
+        done
+      loop: "{{ wg_peers }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: wireguard_paths
+      changed_when: false
+      until: wireguard_paths.rc == 0
+      retries: 12
+      delay: 5
+      when:
+        - wg_gateway_apply | default(false) | bool
+        - not ansible_check_mode

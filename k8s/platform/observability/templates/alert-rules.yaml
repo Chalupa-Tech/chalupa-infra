@@ -139,15 +139,16 @@ spec:
         # 15 minutes: in the 14 days to 2026-12-18 every path but oracle1-tpi1
         # (then through dpi2 both ways) had at most 5 minutes in all at which
         # the last 10 held no success.
-        # Blind to a prober that never succeeded since it started (no series).
+        # Blind to a prober that never succeeded since it started, and to one
+        # that is not scraped (no series): the probes the other way still fire.
         - alert: MeshPathDown
           expr: |
             sum by (source_node, target_node) (
               increase(telemetry_mesh_probe_total{result="success"}[10m])
             ) == 0
-            unless on (target_node)
+            and on (target_node)
             label_replace(
-              kube_node_status_condition{condition="Ready",status="true"} == 0,
+              kube_node_status_condition{condition="Ready",status="true"} == 1,
               "target_node", "$1", "node", "(.+)"
             )
           for: 5m

@@ -27,6 +27,33 @@
   ansible.builtin.debug:
     msg: "{{ wg_interface }} config file vs running interface: {{ wireguard_tunnel_wg_live.stdout }}"
 
+# etcd refuses a peer whose address is not in its certificate, and a server's
+# connections to another site leave from wg_tunnel_ip. K3s puts that address in
+# the certificate when it restarts on a config.yaml that lists it (k3s_config).
+- name: Read the addresses in K3s's etcd peer certificate
+  ansible.builtin.shell: |
+    set -eu
+    cert=/var/lib/rancher/k3s/server/tls/etcd/peer-server-client.crt
+    [ -f "$cert" ] || { echo "not an etcd member"; exit 0; }
+    openssl x509 -in "$cert" -noout -ext subjectAltName
+  register: wireguard_tunnel_etcd_cert
+  changed_when: false
+  check_mode: false
+  when: wg_gateway_apply | bool
+
+- name: Stop if etcd would refuse this node's tunnel address
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}'s etcd certificate does not list {{ wg_tunnel_ip }}.
+      First run `ansible-playbook playbooks/k3s-rolling-restart.yml --limit {{ inventory_hostname }}
+      -e k3s_restart_drain=false -e k3s_restart_reboot=false`. Nothing was changed.
+  when:
+    - wg_gateway_apply | bool
+    - wireguard_tunnel_etcd_cert.stdout != 'not an etcd member'
+    - >-
+      wg_tunnel_ip.split('/')[0] not in
+      (wireguard_tunnel_etcd_cert.stdout | regex_findall('IP Address:([0-9.]+)'))
+
 # Two tasks, never both: a task forced into check mode still notifies its
 # handler when it reports a change, which would restart wg0 on an unwritten
 # config. The compare-only one has no notify.

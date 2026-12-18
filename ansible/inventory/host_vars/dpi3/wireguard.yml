@@ -2,7 +2,8 @@
 # dpi3 is the Dustin site's second gateway, for itself only: its own traffic to
 # the other sites does not pass through dpi2, so losing dpi2 leaves etcd and
 # OpenBao their quorum. dpi1 and fw1 still route via dpi2 (wg_local_gateway).
-wg_tunnel_ip: "10.100.0.4/24"
+# /32, not the site gateway's /24: 10.100.0.1 (dpi2) stays on the LAN route.
+wg_tunnel_ip: "10.100.0.4/32"
 wg_listen_port: 51821
 wg_public_key: "iAowZlMzCBefvJkWiJGrH3huxkUGEs25kTY18Wgmtxs="
 wg_private_key: "{{ vault_wg_private_key }}"

@@ -60,7 +60,16 @@ No gateway, no double encapsulation, no additional software.
   oracle1 has a public address.
   tpi1 is behind the tayven router, which forwards no port to wg0, so it initiates all three of its tunnels; PersistentKeepalive keeps the NAT mappings open.
 - **Certificates.** etcd refuses a peer whose address is not in its certificate, and dpi3 reaches oracle1 from 10.100.0.4.
-  `k3s_config` adds `wg_tunnel_ip` to `tls-san`; K3s must restart on a new gateway that is a server before its wg0 comes up.
+  `k3s_config` adds `wg_tunnel_ip` to `tls-san`; K3s must restart on a new gateway that is a server before its wg0 comes up, and the role refuses to apply until the certificate lists the address.
+
+**Adding a gateway or moving a path to another tunnel**
+
+1. On a new gateway that is a K3s server: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit <node> -e k3s_restart_drain=false -e k3s_restart_reboot=false`.
+2. `ansible-playbook playbooks/wireguard-rehearse.yml`: every tunnel must complete a handshake, with no traffic on the new ones.
+3. `ansible-playbook playbooks/wireguard.yml --limit <changed gateways> -e wg_gateway_apply=true -e wg_serial=<how many>`.
+   All of them at once: while only one end has the new AllowedIPs the path is dead.
+   The run fails unless every peer answers through wg0.
+4. To go back, run step 3 from the commit before the change, and on a gateway that had no wg0, `systemctl disable --now wg-quick@wg0`.
 
 **Limits**
 

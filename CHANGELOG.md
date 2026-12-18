@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dpi1` and `fw1` still use `dpi2` (`docs/adr/007-cross-site-wireguard-routing.md`).
 - The `wireguard_tunnel` role restarts a changed wg0 before it checks it; it used to report the old interface.
   It pings the peers named in `wg_peers`, so `wg_transit_peers` is gone.
+- `wireguard.yml` with `wg_gateway_apply=true` fails unless every peer answers through wg0, and before it changes anything if a server's etcd certificate does not list its tunnel address.
+- `wireguard-rehearse.yml` proves new tunnels (keys, endpoints, port forwards) before any traffic uses them.
 - `test_mesh.py` fails CI on peers that disagree on a key, are listed on one side only, or answer through another tunnel.
 
 ### Added (fw-infra phase-13: an alert for one broken path between nodes)
