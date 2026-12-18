@@ -1,0 +1,21 @@
+# The default project, which every Application but Sharadar's uses: as Argo
+# CD creates it, plus a deny on namespace sharadar (data-estate phase 3e,
+# L5). A destination is valid when an allow rule matches and no "!" rule
+# does, whatever the order (Argo CD user guide, "Projects").
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false,ServerSideApply=false
+spec:
+  sourceRepos: ["*"]
+  destinations:
+    - namespace: "!sharadar"
+      server: "*"
+    - namespace: "*"
+      server: "*"
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"

@@ -138,6 +138,12 @@ jobs:
           if echo "$CHANGED" | grep -qE '^ansible/roles/wireguard_tunnel/'; then
             WIREGUARD=true
           fi
+          # The users' and CI's public keys: user_setup installs them, and both
+          # bootstrap.yml and docker-node.yml apply that role.
+          if echo "$CHANGED" | grep -qE '^ansible/ssh_keys/'; then
+            SITE=true
+            DOCKER=true
+          fi
           # Always run both if shared inventory/group_vars changed
           if echo "$CHANGED" | grep -qE '^ansible/(inventory|playbooks)/'; then
             SITE=true
@@ -160,6 +166,9 @@ jobs:
       needs.detect-changes.outputs.run_minio == 'true' ||
       needs.detect-changes.outputs.run_backups == 'true'
     runs-on: ubuntu-latest
+    # The Ansible key and vault password live only in this environment,
+    # which only main may use (data-estate phase 3e, L5).
+    environment: deploy
     steps:
       - uses: actions/checkout@v4
 
@@ -243,6 +252,9 @@ jobs:
       needs.detect-changes.outputs.run_docker == 'true' &&
       (needs.deploy-cluster.result == 'success' || needs.deploy-cluster.result == 'skipped')
     runs-on: ubuntu-latest
+    # The Ansible key and vault password live only in this environment,
+    # which only main may use (data-estate phase 3e, L5).
+    environment: deploy
     steps:
       - uses: actions/checkout@v4
 
@@ -288,6 +300,9 @@ jobs:
       needs.detect-changes.result == 'success' &&
       needs.detect-changes.outputs.run_wireguard == 'true'
     runs-on: ubuntu-latest
+    # The Ansible key and vault password live only in this environment,
+    # which only main may use (data-estate phase 3e, L5).
+    environment: deploy
     steps:
       - uses: actions/checkout@v4
 

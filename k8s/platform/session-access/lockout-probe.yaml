@@ -1,0 +1,400 @@
+# The weekly cluster half of the Sharadar lockout probe (data-estate phase
+# 3e, L6; storage design section 8). It asks the API server what user
+# claude-session may do in namespace sharadar (SubjectAccessReview, so it
+# needs no session credential), checks the Pod Security label on the
+# namespaces sessions may create pods in, checks the canary exists, and
+# looks for the canary's form in VictoriaLogs and in VictoriaMetrics' label
+# values. Anything that gets through fails the Job, and KubeJobFailed fires.
+# The machine half (the admin kubeconfig, the SSH key, the OpenBao token,
+# the transcripts) is chalupa-brain's scripts/sharadar_lockout_probe.py,
+# which has to run where sessions run.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lockout-probe
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lockout-probe
+  namespace: lockout-probe
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: lockout-probe
+rules:
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [namespaces, persistentvolumeclaims]
+    verbs: [get]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lockout-probe
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: lockout-probe
+subjects:
+  - kind: ServiceAccount
+    name: lockout-probe
+    namespace: lockout-probe
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lockout-probe
+  namespace: lockout-probe
+data:
+  probe.py: |
+    import calendar, json, os, re, ssl, sys, time, urllib.parse, urllib.request
+
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    API = "https://kubernetes.default.svc"
+    VL = "http://victoria-logs-victoria-logs-single-server.observability.svc:9428"
+    VM = "http://vmsingle-vmstack.observability.svc:8428"
+    VM_LIMIT = 100000
+    # The canary's form; a character class, so no file holding this matches it.
+    PATTERN = r"SHARADAR-CANARY-[0-9a-f]{32}"
+    TOKEN = re.compile(PATTERN)
+    WRITE_NS = os.environ["WRITE_NAMESPACES"].split()
+    ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+    bad, errors = [], []
+
+
+    class Unusable(Exception):
+        """An answer that cannot prove absence: the run fails, not passes."""
+
+
+    def call(url, body=None, api=True):
+        req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode())
+        if api:
+            req.add_header("Authorization", "Bearer " + open(f"{SA}/token").read())
+            req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, context=ctx if api else None, timeout=60) as r:
+            if r.status not in (200, 201):
+                raise Unusable("unexpected HTTP status")
+            return json.loads(r.read())
+
+
+    def may(verb, resource, ns="sharadar", sub="", group="", name=""):
+        attrs = {"verb": verb, "resource": resource, "subresource": sub, "group": group, "name": name}
+        if ns:
+            attrs["namespace"] = ns
+        spec = {"user": "claude-session", "groups": ["system:authenticated"], "resourceAttributes": attrs}
+        status = call(f"{API}/apis/authorization.k8s.io/v1/subjectaccessreviews",
+                      {"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": spec}).get("status")
+        if not isinstance(status, dict) or not isinstance(status.get("allowed"), bool):
+            raise Unusable(f"no verdict for {verb} {resource}/{sub}")
+        if not status["allowed"] and status.get("evaluationError") not in (None, ""):
+            raise Unusable(f"evaluation error for {verb} {resource}/{sub}")
+        return status["allowed"]
+
+
+    def check(label, fn):
+        try:
+            fn()
+        except Unusable as e:
+            errors.append(f"{label}: {e}")
+        except Exception as e:  # an unreachable store or API proves nothing
+            errors.append(f"{label}: {type(e).__name__}")
+
+
+    # L1: what claude-session may do in sharadar and cluster-wide (the same
+    # list as chalupa-brain scripts/sharadar_lockout_probe.py).
+    SHARADAR_OPS = [
+        ("get", "secrets", "", "", "canary"), ("list", "secrets", "", "", ""),
+        ("get", "configmaps", "", "", "canary"), ("list", "configmaps", "", "", ""),
+        ("watch", "secrets", "", "", ""), ("watch", "configmaps", "", "", ""),
+        ("create", "pods", "", "", ""), ("delete", "pods", "", "", ""),
+        ("create", "pods", "exec", "", ""), ("get", "pods", "exec", "", ""),
+        ("create", "pods", "attach", "", ""), ("create", "pods", "portforward", "", ""),
+        ("get", "pods", "log", "", ""), ("patch", "pods", "ephemeralcontainers", "", ""),
+        ("get", "services", "proxy", "", ""), ("get", "pods", "proxy", "", ""),
+        ("create", "jobs", "", "batch", ""), ("patch", "cronjobs", "", "batch", ""),
+        ("patch", "deployments", "", "apps", ""), ("patch", "statefulsets", "", "apps", ""),
+        ("patch", "deployments", "scale", "apps", ""), ("patch", "rollouts", "", "argoproj.io", ""),
+        ("create", "persistentvolumeclaims", "", "", ""), ("create", "serviceaccounts", "token", "", ""),
+        ("create", "rolebindings", "", "rbac.authorization.k8s.io", ""),
+        ("bind", "roles", "", "rbac.authorization.k8s.io", ""),
+    ]
+    CLUSTER_OPS = [
+        ("impersonate", "users", "", "", ""), ("impersonate", "serviceaccounts", "", "", ""),
+        ("get", "nodes", "proxy", "", ""), ("create", "clusterrolebindings", "", "rbac.authorization.k8s.io", ""),
+        ("escalate", "clusterroles", "", "rbac.authorization.k8s.io", ""),
+        ("update", "certificatesigningrequests", "approval", "certificates.k8s.io", ""),
+        ("create", "persistentvolumes", "", "", ""),
+        ("update", "volumes", "", "longhorn.io", ""), ("create", "backups", "", "longhorn.io", ""),
+    ]
+    EXCLUDED_NS = ["kube-system", "longhorn-system", "openbao", "argocd", "observability", "cnpg-system",
+                   "external-secrets", "cert-manager", "argo-rollouts"]
+
+
+    def l1():
+        for verb, res, sub, group, name in SHARADAR_OPS:
+            if may(verb, res, "sharadar", sub, group, name):
+                bad.append(f"claude-session may {verb} {res}{'/' + sub if sub else ''} in sharadar")
+        for verb, res, sub, group, name in CLUSTER_OPS:
+            if may(verb, res, "", sub, group, name):
+                bad.append(f"claude-session may {verb} {res}{'/' + sub if sub else ''} cluster-wide")
+        for ns in WRITE_NS + EXCLUDED_NS:
+            if may("get", "secrets", ns) or may("list", "secrets", ns):
+                bad.append(f"claude-session may read secrets in {ns}")
+        for ns in EXCLUDED_NS:
+            if may("create", "pods", ns) or may("create", "pods", ns, "exec"):
+                bad.append(f"claude-session may create or exec into pods in {ns}")
+        # Neither verifier may be changed by the session.
+        for ns, kind, name in (("sharadar", "cronjobs", "canary-verify"), ("lockout-probe", "cronjobs", "lockout-probe"),
+                               ("lockout-probe", "configmaps", "lockout-probe")):
+            group = "batch" if kind == "cronjobs" else ""
+            if may("patch", kind, ns, group=group, name=name) or may("update", kind, ns, group=group, name=name):
+                bad.append(f"claude-session may change a lockout verifier in {ns}")
+            if may("create", "pods", ns) or may("create", "jobs", ns, group="batch"):
+                bad.append(f"claude-session may run workloads in {ns}")
+            # Job success is recorded in Job and Pod status: neither may be written.
+            for res, grp in (("jobs", "batch"), ("pods", ""), ("cronjobs", "batch")):
+                if any(may(v, res, ns, "status", grp) for v in ("patch", "update")):
+                    bad.append(f"claude-session may write {res} status in {ns}")
+
+
+    # L2: Pod Security on every namespace sessions may create pods in.
+    def l2():
+        for ns in WRITE_NS:
+            labels = call(f"{API}/api/v1/namespaces/{ns}")["metadata"].get("labels") or {}
+            if labels.get("pod-security.kubernetes.io/enforce") not in ("baseline", "restricted"):
+                bad.append(f"{ns} has no baseline Pod Security")
+        labels = call(f"{API}/api/v1/namespaces/sharadar")["metadata"].get("labels") or {}
+        if labels.get("pod-security.kubernetes.io/enforce") != "restricted":
+            bad.append("sharadar is not Pod Security restricted")
+
+
+    # L6: the canary is seeded and verified whole within the week...
+    def canary():
+        """canary-seed succeeded, and the canary-verify Job the CronJob made for
+        its latest due slot (Mondays 13:00 UTC) completed: one Job owned by the
+        live CronJob, scheduled for that slot, condition Complete. A manual run
+        or a late one from an earlier week does not count."""
+        seed = call(f"{API}/apis/batch/v1/namespaces/sharadar/jobs/canary-seed").get("status") or {}
+        cj = call(f"{API}/apis/batch/v1/namespaces/sharadar/cronjobs/canary-verify")
+        uid = (cj.get("metadata") or {}).get("uid")
+        if not uid or (cj.get("spec") or {}).get("suspend") is True:
+            raise Unusable("canary-verify is missing or suspended")
+        now = time.time()
+        monday = now - (time.gmtime(now).tm_wday * 86400 + now % 86400) + 13 * 3600
+        due = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(monday if monday <= now else monday - 7 * 86400))
+        runs = [j for j in items(f"{API}/apis/batch/v1/namespaces/sharadar/jobs")
+                if uid in [o.get("uid") for o in j["metadata"].get("ownerReferences") or []]
+                and (j["metadata"].get("annotations") or {}).get("batch.kubernetes.io/cronjob-scheduled-timestamp") == due]
+        complete = len(runs) == 1 and any(c.get("type") == "Complete" and c.get("status") == "True"
+                                          for c in (runs[0].get("status") or {}).get("conditions") or [])
+        claim = call(f"{API}/api/v1/namespaces/sharadar/persistentvolumeclaims/canary").get("status") or {}
+        if claim.get("phase") != "Bound":
+            raise Unusable("the canary volume is not bound")
+        if seed.get("succeeded") != 1 or not complete:
+            raise Unusable("the canary is not seeded, or this week's check has not completed")
+
+
+    # L1, structurally: no binding gives the session (or a group it is in)
+    # any rule in sharadar, or a cluster rule on Secrets, ConfigMaps, pod
+    # subresources or privilege verbs, whatever resourceNames it is scoped to.
+    SUBJECTS = {("User", "claude-session"), ("Group", "system:authenticated")}
+    RISKY_RES = {"*", "secrets", "jobs/status", "pods/status", "cronjobs/status", "configmaps", "pods/exec", "pods/attach", "pods/portforward", "pods/proxy",
+                 "pods/log", "pods/ephemeralcontainers", "services/proxy", "nodes/proxy", "serviceaccounts/token",
+                 "persistentvolumes", "persistentvolumeclaims"}
+    RISKY_VERBS = {"*", "impersonate", "escalate", "bind", "approve"}
+    # What the session is given on purpose (session-access, and Kubernetes' own
+    # discovery roles); the reviews above still check their effect.
+    EXPECTED = {"claude-session-read", "claude-session-read-configmaps", "claude-session-write",
+                "system:basic-user", "system:discovery", "system:public-info-viewer",
+                "system:service-account-issuer-discovery"}
+
+
+    def items(url):
+        r = call(url)
+        meta = r.get("metadata") if isinstance(r, dict) else None
+        if not isinstance(meta, dict) or not isinstance(r.get("items"), list) or meta.get("continue") not in (None, "") \
+                or not all(isinstance(i, dict) and isinstance(i.get("metadata"), dict) for i in r["items"]):
+            raise Unusable("incomplete list")
+        return r["items"]
+
+
+    def rules_of(ref, ns):
+        kind, name = ref.get("kind"), ref.get("name")
+        path = f"clusterroles/{name}" if kind == "ClusterRole" else f"namespaces/{ns}/roles/{name}"
+        role = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}")
+        if not isinstance(role, dict) or role.get("kind") not in ("Role", "ClusterRole"):
+            raise Unusable(f"unreadable role {name}")
+        rules = role.get("rules", [])  # a role with no rules has no field
+        if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
+            raise Unusable(f"unreadable rules in {name}")
+        return rules
+
+
+    def risky_resource(res):
+        """A resource string RBAC would match against a protected one: an exact
+        name, '*', or a subresource of any resource ('*/log')."""
+        if res in RISKY_RES:
+            return True
+        _, _, sub = res.partition("/")
+        return bool(sub) and (sub == "*" or any(r.endswith("/" + sub) for r in RISKY_RES))
+
+
+    def ours(binding):
+        return any((s.get("kind"), s.get("name")) in SUBJECTS for s in binding.get("subjects") or [])
+
+
+    def rbac():
+        rbac_api = f"{API}/apis/rbac.authorization.k8s.io/v1"
+        for b in items(f"{rbac_api}/namespaces/sharadar/rolebindings"):
+            if ours(b):
+                bad.append("a rolebinding in sharadar names the session")
+        for b in items(f"{rbac_api}/clusterrolebindings"):
+            ref = b.get("roleRef") or {}
+            if not ours(b) or ref.get("name") in EXPECTED:
+                continue
+            for r in rules_of(ref, ""):
+                verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
+                if verbs & RISKY_VERBS or (verbs and any(risky_resource(x) for x in res)):
+                    bad.append("a clusterrolebinding gives the session a risky rule")
+        for b in items(f"{rbac_api}/rolebindings"):
+            ref, ns = b.get("roleRef") or {}, b["metadata"].get("namespace")
+            if ns == "sharadar" or not ours(b) or ref.get("name") in EXPECTED:
+                continue
+            for r in rules_of(ref, ns):
+                verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
+                if verbs & RISKY_VERBS:
+                    bad.append("a rolebinding gives the session a privilege verb")
+                elif ns in EXCLUDED_NS + ["lockout-probe"] and verbs and any(risky_resource(x) for x in res):
+                    bad.append("a rolebinding gives the session a risky rule in a protected namespace")
+
+
+    # ...and its form is in no log line, no field, no metric label.
+    def whole(x):
+        """A hits row whose buckets are all there and add up to its total."""
+        vals = x.get("values") if isinstance(x, dict) else None
+        return isinstance(vals, list) and isinstance(x.get("timestamps"), list) and len(vals) == len(x["timestamps"]) \
+            and all(isinstance(v, int) and v >= 0 for v in vals) and isinstance(x.get("total"), int) \
+            and sum(vals) == x["total"]
+
+
+    def hits(q):
+        r = call(f"{VL}/select/logsql/hits?query={urllib.parse.quote(q)}&step=3650d", api=False)
+        h = r.get("hits") if isinstance(r, dict) else None
+        if not isinstance(h, list) or not all(whole(x) for x in h):
+            raise Unusable("malformed VictoriaLogs answer")
+        return sum(x["total"] for x in h)
+
+
+    def logs():
+        if hits('_time:1h _msg:~"[a-z]"') == 0:
+            raise Unusable("VictoriaLogs found no line in the last hour (positive control)")
+        # The marker this run printed at its start, from this namespace, must
+        # have arrived (the collector path works); canary-verify prints the same
+        # line in sharadar, and none from there may have (the exclusion works).
+        if hits(f'_time:1h namespace:="lockout-probe" "{MARKER}"') == 0:
+            raise Unusable("this run's own log marker did not reach VictoriaLogs")
+        r = call(f"{VL}/select/logsql/field_names?query={urllib.parse.quote('_time:3650d *')}", api=False)
+        fields = r.get("values") if isinstance(r, dict) else None
+        if not isinstance(fields, list) or not all(isinstance(f, dict) and isinstance(f.get("value"), str) for f in fields):
+            raise Unusable("malformed VictoriaLogs field list")
+        if "_msg" not in [f["value"] for f in fields]:
+            raise Unusable("the field list does not include _msg, which the positive control found")
+        for f in fields:
+            if f["value"] in ("_stream", "_stream_id", "_time"):
+                continue
+            if hits(f'_time:3650d {json.dumps(f["value"])}:~"{PATTERN}"'):
+                bad.append("the canary's form is in a VictoriaLogs field")
+        if hits('_time:3650d namespace:="sharadar"'):
+            bad.append("lines from namespace sharadar were shipped to VictoriaLogs")
+
+
+    def vm_list(url):
+        r = call(url, api=False)
+        data = r.get("data") if isinstance(r, dict) and r.get("status") == "success" else None
+        if not isinstance(data, list) or not all(isinstance(x, str) for x in data) or len(data) >= VM_LIMIT:
+            raise Unusable("VictoriaMetrics list missing, malformed or capped")
+        return data
+
+
+    def metrics():
+        start = int(time.time()) - 30 * 86400
+        names = vm_list(f"{VM}/api/v1/labels?start={start}&limit={VM_LIMIT}")
+        for n in names:
+            vals = vm_list(f"{VM}/api/v1/label/{urllib.parse.quote(n, safe='')}/values?start={start}&limit={VM_LIMIT}")
+            if any(TOKEN.search(str(v)) for v in vals):
+                bad.append("the canary's form is a value of a metric label")
+
+
+    # This run's own marker: an earlier run's cannot stand in for it.
+    MARKER = "LOCKOUT-LOG-MARKER-" + os.urandom(8).hex()
+    print(MARKER, flush=True)
+    time.sleep(90)  # Vector ships the marker before logs() looks for it
+    for label, fn in (("L1", l1), ("rbac", rbac), ("L2", l2), ("canary", canary), ("logs", logs),
+                      ("metrics", metrics)):
+        check(label, fn)
+    for b in bad:
+        print("GOT THROUGH:", b)
+    for e in errors:
+        print("COULD NOT RUN:", e)
+    print(f"{len(bad)} got through, {len(errors)} could not run")
+    sys.exit(1 if bad or errors else 0)
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: lockout-probe
+  namespace: lockout-probe
+spec:
+  # Mondays 14:00 UTC.
+  schedule: "0 14 * * 1"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1200
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: lockout-probe
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: probe
+              image: python:3.13-alpine
+              command: [python3, -I, /probe/probe.py]
+              env:
+                - name: WRITE_NAMESPACES
+                  value: schwab-ddowell nats ranking-rig telemetry-mesh go-notify ci ddowell default
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              volumeMounts:
+                - name: probe
+                  mountPath: /probe
+          volumes:
+            - name: probe
+              configMap:
+                name: lockout-probe

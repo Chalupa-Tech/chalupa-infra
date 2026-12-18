@@ -1,0 +1,333 @@
+# ConfigMaps, read per namespace: every namespace but sharadar (data-estate
+# phase 3e, L1). A namespace created later has no row here, so sessions
+# cannot read its ConfigMaps until one is added; never add sharadar.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: claude-session-read-configmaps
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: argo-rollouts
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: argocd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: cert-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: ci
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: cnpg-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: ddowell
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: external-dns
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: external-secrets
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: go-notify
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: kube-node-lease
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: kube-public
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: nats
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: observability
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: openbao
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: ranking-rig
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: schwab-ddowell
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: schwab-tbigelow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: tailscale-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: tbigelow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-read-configmaps
+  namespace: telemetry-mesh
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read-configmaps
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session

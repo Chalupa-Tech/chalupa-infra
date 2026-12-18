@@ -1,0 +1,36 @@
+# Sharadar's own ApplicationSet (data-estate phase 3e, L5): its one
+# Application is in AppProject sharadar, the only project allowed to deploy
+# to namespace sharadar (k8s/platform/argocd-projects). Kept apart from
+# user-apps so no template change there can reach the namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: sharadar
+  namespace: argocd
+spec:
+  # Removing the Application (or this file) leaves what it made in place:
+  # the namespace and its volumes are deleted by hand, on purpose (storage
+  # design section 11), never by a rollback.
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  generators:
+    - list:
+        elements:
+          - name: sharadar
+            path: k8s/apps/sharadar
+  template:
+    metadata:
+      name: "{{name}}"
+    spec:
+      project: sharadar
+      source:
+        repoURL: https://github.com/Chalupa-Tech/chalupa-infra.git
+        targetRevision: HEAD
+        path: "{{path}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: sharadar
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
