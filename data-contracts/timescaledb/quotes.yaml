@@ -32,6 +32,22 @@ schema:
       - { name: bid, physicalType: float8 }
       - { name: ask, physicalType: float8 }
       - { name: source, physicalType: text, classification: internal } # the Schwab registration name
+      - { name: close_price, physicalType: float8 } # the previous close; migration 026
+      - { name: ext_bid, physicalType: float8 } # Schwab's extended block, equities, live about 20 hours a day
+      - { name: ext_bid_size, physicalType: int8 }
+      - { name: ext_ask, physicalType: float8 }
+      - { name: ext_ask_size, physicalType: int8 }
+      - { name: ext_last_price, physicalType: float8 }
+      - { name: ext_last_size, physicalType: int8 }
+      - { name: ext_mark, physicalType: float8 }
+      - { name: ext_total_volume, physicalType: float8 }
+      - { name: ext_quote_time, physicalType: timestamptz }
+      - { name: ext_trade_time, physicalType: timestamptz }
+      - { name: reg_last_price, physicalType: float8 } # Schwab's regular block, equities and options
+      - { name: reg_last_size, physicalType: int8 }
+      - { name: reg_net_change, physicalType: float8 }
+      - { name: reg_percent_change, physicalType: float8 }
+      - { name: reg_trade_time, physicalType: timestamptz }
 slaProperties:
   - { property: retention, value: unlimited, description: "no retention job in the live database; migration 017 removes any (market-data phase 24)" }
 customProperties:
