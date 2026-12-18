@@ -23,7 +23,7 @@ schema:
   - name: prices.fetch
     physicalName: prices.fetch
     physicalType: subject
-    description: The message that closes a fetch, status published (with row_count and dates) or failed. A fetch can have both: a published message whose acknowledgment was lost is followed by a failed one, and the store keeps the status it records first. For raw_daily it names no symbol and carries the session as first and last date. Nats-Msg-Id is the fetch_id and the status, joined by a colon.
+    description: The message that closes a fetch, status published (with row_count and dates) or failed. A fetch can have both, when a published message whose acknowledgment was lost is followed by a failed one, and the store keeps the status it records first. For raw_daily it names no symbol and carries the session as first and last date. Nats-Msg-Id is the fetch_id and the status, joined by a colon.
   - name: prices.action
     physicalName: prices.action
     physicalType: subject
