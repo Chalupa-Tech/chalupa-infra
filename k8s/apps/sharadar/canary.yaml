@@ -204,10 +204,10 @@ spec:
         - name: seed
           image: python:3.13-alpine
           # The script's output is discarded whole: the exit code is its only report.
-          # Then one fixed, harmless line: the probes require that no line from
-          # this namespace reaches VictoriaLogs, so the Vector exclusion is tested
-          # every week by a line that exists.
-          command: ["/bin/sh", "-c", "python3 -I /script/canary.py >/dev/null 2>&1; rc=$?; echo LOCKOUT-LOG-MARKER; exit $rc"]
+          # No log marker here: this Job can run before Vector has its exclusion,
+          # and one shipped line would fail the probes until it ages out (14 days).
+          # canary-verify prints the marker.
+          command: ["/bin/sh", "-c", "exec python3 -I /script/canary.py >/dev/null 2>&1"]
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
