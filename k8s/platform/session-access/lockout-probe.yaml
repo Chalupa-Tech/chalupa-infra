@@ -255,6 +255,19 @@ data:
         return any((s.get("kind"), s.get("name")) in SUBJECTS for s in binding.get("subjects") or [])
 
 
+    # Given on purpose: read-only queries to these monitoring services, which
+    # the session's own probe searches. Compared whole, so any added verb,
+    # resource or service is reported.
+    MONITORING = {"vmsingle-vmstack", "vmsingle-vmstack:8428", "vmalert-vmstack", "vmalert-vmstack:8080",
+                  "victoria-logs-victoria-logs-single-server", "victoria-logs-victoria-logs-single-server:9428"}
+
+
+    def is_monitoring_proxy(rule):
+        names = rule.get("resourceNames") or []
+        return rule.get("verbs") == ["get"] and rule.get("resources") == ["services/proxy"] \
+            and rule.get("apiGroups") == [""] and bool(names) and set(names) <= MONITORING
+
+
     def rbac():
         rbac_api = f"{API}/apis/rbac.authorization.k8s.io/v1"
         for b in items(f"{rbac_api}/namespaces/sharadar/rolebindings"):
@@ -276,6 +289,8 @@ data:
                 verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
                 if verbs & RISKY_VERBS:
                     bad.append("a rolebinding gives the session a privilege verb")
+                elif ns == "observability" and is_monitoring_proxy(r):
+                    continue
                 elif ns in EXCLUDED_NS + ["lockout-probe"] and verbs and any(risky_resource(x) for x in res):
                     bad.append("a rolebinding gives the session a risky rule in a protected namespace")
 
