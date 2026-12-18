@@ -9,6 +9,11 @@ app.kubernetes.io/name: ranking-rig
 app.kubernetes.io/part-of: ranking-rig
 {{- end }}
 
+{{/* The chain in use. Empty is the first chain's directories, which are closed (values.yaml). */}}
+{{- define "ranking-rig.chainSuffix" -}}
+{{- required "storage.chainSuffix is empty: that is the first counted chain, which is closed" .Values.storage.chainSuffix -}}
+{{- end }}
+
 {{- define "ranking-rig.jobSpec" -}}
 # One submission, one attempt: a retried pod would be a second run of the
 # same trial (or a second deletion) under a new run id.
@@ -57,13 +62,13 @@ template:
           - name: CHALUPA_RIG_LEDGER
             value: counted
           - name: CHALUPA_RIG_EVAL_DIR
-            value: "{{ .Values.storage.mountPath }}/eval{{ .Values.storage.chainSuffix }}"
+            value: "{{ .Values.storage.mountPath }}/eval{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_CACHE
-            value: "{{ .Values.storage.mountPath }}/cache{{ .Values.storage.chainSuffix }}"
+            value: "{{ .Values.storage.mountPath }}/cache{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_STATE
-            value: "{{ .Values.storage.mountPath }}/state{{ .Values.storage.chainSuffix }}"
+            value: "{{ .Values.storage.mountPath }}/state{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_FILES
-            value: "{{ .Values.storage.mountPath }}/files{{ .Values.storage.chainSuffix }}"
+            value: "{{ .Values.storage.mountPath }}/files{{ include "ranking-rig.chainSuffix" . }}"
           - name: TMPDIR
             value: /tmp
           # The database backend (rig/dbbackend.py) reads libpq's PG* variables,
