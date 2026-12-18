@@ -63,7 +63,7 @@ customProperties:
     value:
       - "EventFeedPollerStale, producer side"
       - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-listings (alert-rules.yaml)"
-      - "ListingRunFailed, ListingRowsSkipped: the poller's and the store's counters, a first count of any size included; ListingDayMissing: no run finished by 10:00 PM New York (11:00 PM on the daylight time days of March and November), while the day can still be fetched (alert-rules.yaml)"
+      - "ListingRunFailed, ListingRowsSkipped: the poller's and the store's counters, a first count of any size included; ListingDayMissing: no run finished by 10:00 PM New York, while the day can still be fetched (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Nasdaq Trader rows under its non-commercial-use terms
   - property: measure

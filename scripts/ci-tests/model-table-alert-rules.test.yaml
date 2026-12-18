@@ -33,7 +33,7 @@ tests:
               namespace: schwab-ddowell
               job: go-event-feed
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: ListingRunFailed
         exp_alerts: []
 
@@ -55,7 +55,7 @@ tests:
               namespace: schwab-ddowell
               job: go-event-feed
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: ListingRunFailed
         exp_alerts: []
 
@@ -84,7 +84,7 @@ tests:
               namespace: schwab-ddowell
               job: go-event-feed
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: ListingRunFailed
         exp_alerts: []
 
@@ -113,7 +113,7 @@ tests:
               namespace: schwab-ddowell
               job: go-market-store
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: ListingRunFailed
         exp_alerts: []
 
@@ -135,7 +135,7 @@ tests:
               namespace: schwab-ddowell
               job: go-market-store
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: ListingRunFailed
         exp_alerts: []
 
@@ -164,7 +164,7 @@ tests:
               namespace: schwab-ddowell
               job: go-market-store
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: ListingRunFailed
         exp_alerts: []
 
@@ -195,7 +195,7 @@ tests:
               job: go-market-store
               reason: decode
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: ListingRowsSkipped
         exp_alerts: []
 
@@ -218,7 +218,7 @@ tests:
               job: go-market-store
               reason: decode
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: ListingRowsSkipped
         exp_alerts: []
 
@@ -249,7 +249,7 @@ tests:
               job: go-market-store
               reason: decode
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: ListingRowsSkipped
         exp_alerts: []
 
@@ -280,7 +280,7 @@ tests:
               job: go-event-feed
               reason: duplicate_symbol
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: ListingRowsSkipped
         exp_alerts: []
 
@@ -303,7 +303,7 @@ tests:
               job: go-event-feed
               reason: duplicate_symbol
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: ListingRowsSkipped
         exp_alerts: []
 
@@ -334,7 +334,7 @@ tests:
               job: go-event-feed
               reason: duplicate_symbol
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: ListingRowsSkipped
         exp_alerts: []
 
@@ -363,7 +363,7 @@ tests:
               namespace: schwab-ddowell
               kind: full
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: PriceFetchFailed
         exp_alerts: []
 
@@ -385,7 +385,7 @@ tests:
               namespace: schwab-ddowell
               kind: full
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: PriceFetchFailed
         exp_alerts: []
 
@@ -414,7 +414,7 @@ tests:
               namespace: schwab-ddowell
               kind: full
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: PriceFetchFailed
         exp_alerts: []
 
@@ -443,7 +443,7 @@ tests:
               namespace: schwab-ddowell
               reason: fetch_closed
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: PriceRowsSkipped
         exp_alerts: []
 
@@ -465,7 +465,7 @@ tests:
               namespace: schwab-ddowell
               reason: fetch_closed
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: PriceRowsSkipped
         exp_alerts: []
 
@@ -494,7 +494,7 @@ tests:
               namespace: schwab-ddowell
               reason: fetch_closed
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: PriceRowsSkipped
         exp_alerts: []
 
@@ -523,7 +523,7 @@ tests:
               namespace: schwab-ddowell
               dataset: finra_short_volume
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: FinraDateIncomplete
         exp_alerts: []
 
@@ -545,7 +545,7 @@ tests:
               namespace: schwab-ddowell
               dataset: finra_short_volume
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: FinraDateIncomplete
         exp_alerts: []
 
@@ -574,7 +574,7 @@ tests:
               namespace: schwab-ddowell
               dataset: finra_short_volume
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: FinraDateIncomplete
         exp_alerts: []
 
@@ -605,7 +605,7 @@ tests:
               job: go-market-store
               reason: bad_hash
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: FinraRowsSkipped
         exp_alerts: []
 
@@ -628,7 +628,7 @@ tests:
               job: go-market-store
               reason: bad_hash
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: FinraRowsSkipped
         exp_alerts: []
 
@@ -659,7 +659,7 @@ tests:
               job: go-market-store
               reason: bad_hash
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: FinraRowsSkipped
         exp_alerts: []
 
@@ -692,7 +692,7 @@ tests:
               dataset: finra_short_interest
               reason: bad_number
               severity: warning
-      - eval_time: 140m
+      - eval_time: 150m
         alertname: FinraRowsSkipped
         exp_alerts: []
 
@@ -716,7 +716,7 @@ tests:
               dataset: finra_short_interest
               reason: bad_number
               severity: warning
-      - eval_time: 190m
+      - eval_time: 200m
         alertname: FinraRowsSkipped
         exp_alerts: []
 
@@ -749,7 +749,7 @@ tests:
               dataset: finra_short_interest
               reason: bad_number
               severity: warning
-      - eval_time: 165m
+      - eval_time: 180m
         alertname: FinraRowsSkipped
         exp_alerts: []
 
@@ -1301,7 +1301,7 @@ tests:
       - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
         values: '-200000x149 9000x280'
       - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
-        values: '-78660x149 9002x280'
+        values: '-78660x149 9120x280'
     alert_rule_test:
       - eval_time: 3h5m
         alertname: ListingDayMissing
@@ -1350,7 +1350,7 @@ tests:
               severity: warning
               namespace: schwab-ddowell
               reason: fetch_closed
-      - eval_time: 135m
+      - eval_time: 150m
         alertname: PriceRowsSkipped
         exp_alerts: []
 
@@ -1371,4 +1371,166 @@ tests:
         exp_alerts: []
       - eval_time: 137m
         alertname: PriceRowsSkipped
+        exp_alerts: []
+
+  # The store completes the last day at 01:30 UTC and stops; the poller publishes today at 02:09.
+  - name: 'the day before completing late does not hide a day the store did not finish'
+    interval: 1m
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '-78660x89 5400x340'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x128 7740x300'
+    alert_rule_test:
+      - eval_time: 3h5m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+
+  # That evening is daylight time; the clock starts at 00:00 UTC of the next date.
+  - name: '10 PM to midnight New York on October 31'
+    interval: 1m
+    start_timestamp: 1793491200
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '1793412540x430'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '1793291200x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '1793412540x430'
+    alert_rule_test:
+      - eval_time: 1h55m
+        alertname: ListingDayMissing
+        exp_alerts: []
+      - eval_time: 2h5m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 3h55m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 4h5m
+        alertname: ListingDayMissing
+        exp_alerts: []
+
+  # That evening is standard time; the clock starts at 00:00 UTC of the next date.
+  - name: '10 PM to midnight New York on the first Sunday of November'
+    interval: 1m
+    start_timestamp: 1793577600
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '1793498940x430'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '1793377600x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '1793498940x430'
+    alert_rule_test:
+      - eval_time: 2h55m
+        alertname: ListingDayMissing
+        exp_alerts: []
+      - eval_time: 3h5m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 4h55m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 5h5m
+        alertname: ListingDayMissing
+        exp_alerts: []
+
+  # That evening is standard time; the clock starts at 00:00 UTC of the next date.
+  - name: '10 PM to midnight New York on the Saturday before daylight time'
+    interval: 1m
+    start_timestamp: 1772928000
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '1772849340x430'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '1772728000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '1772849340x430'
+    alert_rule_test:
+      - eval_time: 2h55m
+        alertname: ListingDayMissing
+        exp_alerts: []
+      - eval_time: 3h5m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 4h55m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 5h5m
+        alertname: ListingDayMissing
+        exp_alerts: []
+
+  # That evening is daylight time; the clock starts at 00:00 UTC of the next date.
+  - name: '10 PM to midnight New York on the second Sunday of March'
+    interval: 1m
+    start_timestamp: 1773014400
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '1772935740x430'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '1772814400x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '1772935740x430'
+    alert_rule_test:
+      - eval_time: 1h55m
+        alertname: ListingDayMissing
+        exp_alerts: []
+      - eval_time: 2h5m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 3h55m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 4h5m
+        alertname: ListingDayMissing
+        exp_alerts: []
+
+  # That evening is daylight time; the clock starts at 00:00 UTC of the next date.
+  - name: '10 PM to midnight New York on March 31'
+    interval: 1m
+    start_timestamp: 1775001600
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '1774922940x430'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '1774801600x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '1774922940x430'
+    alert_rule_test:
+      - eval_time: 1h55m
+        alertname: ListingDayMissing
+        exp_alerts: []
+      - eval_time: 2h5m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 3h55m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+      - eval_time: 4h5m
+        alertname: ListingDayMissing
         exp_alerts: []

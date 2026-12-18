@@ -4,12 +4,33 @@ begins with its first count: a rise; a series seen in those 30 minutes that
 did not exist in the 10 before them, even if its process has since gone; any
 count in a process younger than both, which covers a restarted container that
 counts again under the same labels. Only a scrape gap longer than 10 minutes
-can repeat an old count, once; that is chosen over missing a new one. */}}
+can repeat an old count, once; that is chosen over missing a new one. The
+rules that use it keep firing for 15 minutes, so that a count seen in one
+scrape outlasts Alertmanager's group_wait. */}}
 {{- define "modelTables.counted" -}}
 sum by ({{ .by }}) (
   increase({{ .s }}[30m]) > 0
   or (max_over_time({{ .s }}[30m]) > 0 unless last_over_time({{ .s }}[10m] offset 30m))
   or ({{ .s }} > 0 and on (namespace, pod) (time() - process_start_time_seconds) < 2400)
+)
+{{- end }}
+{{- /* When go-event-feed last finished a listing run, 0 if it has not. */}}
+{{- define "modelTables.listingPolled" -}}
+(
+  max(max_over_time((
+    eventfeed_last_success_timestamp_seconds{poller="listing_snapshots"}
+    > on (namespace, pod) (process_start_time_seconds + 300)
+  )[6h:1m])) or vector(0)
+)
+{{- end }}
+{{- /* Present when New York's date five hours before now in UTC is in US
+daylight time, by its evening. */}}
+{{- define "modelTables.newYorkDaylight" -}}
+{{- $at := "(vector(time() - 5 * 3600))" -}}
+(
+  (month{{ $at }} >= 4 and month{{ $at }} <= 10)
+  or (month{{ $at }} == 3 and day_of_month{{ $at }} - day_of_week{{ $at }} >= 8)
+  or (month{{ $at }} == 11 and day_of_month{{ $at }} - day_of_week{{ $at }} <= 0)
 )
 {{- end }}
 apiVersion: operator.victoriametrics.com/v1beta1
@@ -721,6 +742,7 @@ spec:
             {{- include "modelTables.counted" (dict "s" "eventfeed_listing_runs_total{outcome=\"failed\"}" "by" "namespace, job") | nindent 12 }}
             or
             {{- include "modelTables.counted" (dict "s" "marketstore_listing_runs_total{outcome=\"failed\"}" "by" "namespace, job") | nindent 12 }}
+          keep_firing_for: 15m
           labels:
             severity: warning
           annotations:
@@ -735,6 +757,7 @@ spec:
             {{- include "modelTables.counted" (dict "s" "marketstore_listing_messages_skipped_total" "by" "namespace, job, reason") | nindent 12 }}
             or
             {{- include "modelTables.counted" (dict "s" "eventfeed_listing_rows_skipped_total" "by" "namespace, job, reason") | nindent 12 }}
+          keep_firing_for: 15m
           labels:
             severity: warning
           annotations:
@@ -744,37 +767,35 @@ spec:
         # The snapshot is due at 9:00 PM New York and belongs to that date
         # until midnight. Scheduled runs completed between 9:08 and 9:11 PM
         # (listing_snapshot_runs, 2026-12-09 to 2026-12-17), and a third
-        # attempt would end by about 9:52 PM, so this asks at 10:00 PM: 02:00 UTC in
-        # daylight time, 03:00 UTC in standard time. PromQL has no time zone,
-        # so the months that are wholly daylight time are named; on the
-        # daylight time days of March and November it asks from 11:00 PM to
-        # 1:00 AM, an hour late.
-        # 9:00 PM is never before 01:00 UTC, so both sides must have finished
-        # since then: the store, and the poller, because the store may be
-        # working through the day before's run. max_over_time keeps the times
-        # across a restart, which sets the store's gauge to 0 and the poller's
-        # to its start (a run takes minutes, so a time within a minute of the
-        # start is no run); vector(0) covers a gauge that is not reported. A
-        # metrics outage at this hour therefore fires too: the day cannot be
-        # fetched tomorrow, so not knowing is worth a look.
+        # attempt would end by about 9:52 PM, so this asks from 10:00 PM to
+        # midnight. PromQL has no time zone, so it works out US daylight time
+        # from the New York date (the UTC time less five hours, in this
+        # window): April to October, from the second Sunday of March, and
+        # before the first Sunday of November.
+        #
+        # 9:00 PM is never before 01:00 UTC, so the poller must have finished a
+        # run since then. The store must have completed one since the poller
+        # finished (a minute's grace: the store can be first by a moment), or
+        # it may have been working through the day before's. max_over_time
+        # keeps the times across a restart, which sets the store's gauge to 0
+        # and the poller's to its start; a start takes up to about two minutes
+        # and a run about nine, so a time within five minutes of the process's
+        # start is no run. vector(0) covers a gauge that is not reported: a
+        # metrics outage at this hour fires too, because the day cannot be
+        # fetched tomorrow and not knowing is worth a look.
         - alert: ListingDayMissing
           expr: |
             (
-              (max(max_over_time(marketstore_listing_last_complete_run_timestamp_seconds[6h])) or vector(0))
+              {{- include "modelTables.listingPolled" . | nindent 14 }}
               < (time() - time() % 86400 + 3600)
               or
-              (
-                max(max_over_time((
-                  eventfeed_last_success_timestamp_seconds{poller="listing_snapshots"}
-                  > on (namespace, pod) (process_start_time_seconds + 60)
-                )[6h:1m])) or vector(0)
-              )
-              < (time() - time() % 86400 + 3600)
+              (max(max_over_time(marketstore_listing_last_complete_run_timestamp_seconds[6h])) or vector(0))
+              < {{- include "modelTables.listingPolled" . | nindent 14 }} - 60
             )
             and on ()
             (
-              (hour() >= 2 and hour() < 4 and month() >= 4 and month() <= 10)
-              or (hour() >= 3 and hour() < 5 and (month() < 4 or month() > 10))
+              (hour() >= 3 and hour() < 5 unless on () {{- include "modelTables.newYorkDaylight" . | nindent 16 }})
+              or (hour() >= 2 and hour() < 4 and on () {{- include "modelTables.newYorkDaylight" . | nindent 16 }})
             )
           for: 2m
           labels:
@@ -786,6 +807,7 @@ spec:
         - alert: PriceFetchFailed
           expr: |
             {{- include "modelTables.counted" (dict "s" "marketstore_price_fetches_total{outcome=\"failed\"}" "by" "namespace, kind") | nindent 12 }}
+          keep_firing_for: 15m
           labels:
             severity: warning
           annotations:
@@ -795,6 +817,7 @@ spec:
         - alert: PriceRowsSkipped
           expr: |
             {{- include "modelTables.counted" (dict "s" "marketstore_price_messages_skipped_total" "by" "namespace, reason") | nindent 12 }}
+          keep_firing_for: 15m
           labels:
             severity: warning
           annotations:
@@ -865,17 +888,19 @@ spec:
         - alert: FinraDateIncomplete
           expr: |
             {{- include "modelTables.counted" (dict "s" "eventfeed_finra_dates_incomplete_total" "by" "namespace, dataset") | nindent 12 }}
+          keep_firing_for: 15m
           labels:
             severity: warning
           annotations:
             summary: "go-event-feed could not read a {{ "{{" }} $labels.dataset {{ "}}" }} date whole"
-            description: "The rows read differ from FINRA's own total, repeat, or (short volume) include some that cannot be used. The date is not recorded and is pulled again every day; an alert every day means it never reads clean. The log line 'finra date incomplete' names the date. FINRA keeps short volume for about one year."
+            description: "The rows read differ from FINRA's own total, repeat, or (short volume) include some that cannot be used. A date not recorded before is pulled again every day until it reads clean. A short interest date that was already recorded is pulled again only while it is among the newest dates go-event-feed revisits; after that, delete its key from bucket FINRA_STATE to have it pulled. The log line 'finra date incomplete' names the date. FINRA keeps short volume for about one year."
 
         - alert: FinraRowsSkipped
           expr: |
             {{- include "modelTables.counted" (dict "s" "marketstore_finra_messages_skipped_total" "by" "namespace, job, reason") | nindent 12 }}
             or
             {{- include "modelTables.counted" (dict "s" "eventfeed_finra_rows_skipped_total" "by" "namespace, job, dataset, reason") | nindent 12 }}
+          keep_firing_for: 15m
           labels:
             severity: warning
           annotations:

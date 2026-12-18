@@ -45,7 +45,7 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (a full discard-new stream refuses publishes); eventfeed_publish_errors_total, which no alert reads: a refused publish ends the sweep with its date unrecorded, and the next daily run pulls the date again; marketstore_finra_messages_skipped_total{reason}", alert: "FinraRowsSkipped for messages the store drops; none for a refused publish, which the next daily run repeats (NatsStreamAtByteCap warns of low headroom, not of loss)" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (a full discard-new stream refuses publishes); eventfeed_publish_errors_total, which no alert reads: a refused publish ends the sweep, and the next daily run pulls the date again if it was not recorded before; a revision of a recorded short interest date is pulled again only while the date is among those revisited, so it can be missed; marketstore_finra_messages_skipped_total{reason}", alert: "FinraRowsSkipped for messages the store drops; none for a refused publish (NatsStreamAtByteCap warns of low headroom, not of loss)" }
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"

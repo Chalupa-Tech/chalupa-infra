@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (data-estate phase-3n: loss alerts for the tables the model reads)
 
 - Alert group `model-tables`: 12 rules over prices, FINRA short interest and short volume, the listing snapshots and the forward log, none of which any alert read.
-  `ListingDayMissing` fires at 10:00 PM New York when the day has no complete listing run, two hours before the day is lost (11:00 PM on the daylight time days of March and November).
+  `ListingDayMissing` fires at 10:00 PM New York when the day has no complete listing run, two hours before the day is lost.
 - The counter rules also read a counter's first appearance and a restarted process: on 2026-12-17 the store skipped 61,009 price rows in one burst, and `increase()` on VictoriaMetrics returned 0 for it.
 - `rig-verify-log` (chart `ranking-rig`): a daily `rig verify-log`, read-only, whose failure or absence alerts.
   It does not see the newest entries gone, as after an old backup is restored.
