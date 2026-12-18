@@ -57,7 +57,8 @@ No gateway, no double encapsulation, no additional software.
 - **How.** WireGuard picks the peer with the longest matching AllowedIPs, so dpi3's `/32`s win over dpi2's `/24` on oracle1 and tpi1.
   On dpi3, wg0's routes (metric 0) win over the ones via dpi2 (metric 100).
 - **Endpoints.** The Dustin router forwards UDP 51821 to dpi2 and UDP 51822 to dpi3 (port 51821 there).
-  oracle1 has a public address.
+  oracle1 has a public address, and the security list of its subnet (`Default Security List for oracle_vcn_1`) admits UDP 51821 from any source.
+  Any source, because the tayven address changes; WireGuard answers no one without a listed key.
   tpi1 is behind the tayven router, which forwards no port to wg0, so it initiates all three of its tunnels; PersistentKeepalive keeps the NAT mappings open.
 - **Certificates.** etcd refuses a peer whose address is not in its certificate, and dpi3 reaches oracle1 from 10.100.0.4.
   `k3s_config` adds `wg_tunnel_ip` to `tls-san`; K3s must restart on a new gateway that is a server before its wg0 comes up, and the role refuses to apply until the certificate lists the address.
