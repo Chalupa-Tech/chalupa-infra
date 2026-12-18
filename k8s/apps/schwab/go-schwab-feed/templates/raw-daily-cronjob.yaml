@@ -6,8 +6,8 @@ are the prices CronJob's. */}}
 {{- if not (kindIs "bool" .Values.rawDaily.suspend) }}
 {{- fail (printf "rawDaily.suspend must be true or false, not %q: a string is always truthy in a template" (toString .Values.rawDaily.suspend)) }}
 {{- end }}
-{{- if and (not .Values.rawDaily.suspend) (semverCompare "<0.23.0-0" .Values.image.tag) }}
-{{- fail (printf "rawDaily.suspend is false but image.tag %s has no `feed raw-daily` (needs v0.23.0 or later, and go-market-store v0.24.0 or later deployed)" .Values.image.tag) }}
+{{- if and (not .Values.rawDaily.suspend) (semverCompare "<0.23.1-0" .Values.image.tag) }}
+{{- fail (printf "rawDaily.suspend is false but image.tag %s is too old for `feed raw-daily` (needs v0.23.1 or later, which keeps a symbol whose midnight copy differs and asks twice for one a short fault lost, and go-market-store v0.24.0 or later deployed)" .Values.image.tag) }}
 {{- end }}
 {{- if not .Values.prices.enabled }}
 {{- fail "rawDaily.enabled needs prices.enabled: prices-cronjob.yaml holds the ExternalSecret pricereader-db-secrets that both use (prices.suspend stops the weekly run)" }}
@@ -33,9 +33,10 @@ spec:
   schedule: {{ .Values.rawDaily.schedule | quote }}
   timeZone: {{ .Values.rawDaily.timeZone | quote }}
   suspend: {{ .Values.rawDaily.suspend }}
-  # A slot missed by more than an hour is skipped: without this, setting
-  # suspend to false starts the last missed run at once, at any hour.
-  startingDeadlineSeconds: 3600
+  # A slot missed by more than 20 minutes is skipped: without this, setting
+  # suspend to false starts the last missed run at once, at any hour. The
+  # retry's timing counts on it (rawDaily.schedule in values.yaml).
+  startingDeadlineSeconds: 1200
   # A run that has stored no row yet leaves no trace for the next to see; the
   # database refuses a second complete fetch of a session (migration 027).
   concurrencyPolicy: Forbid

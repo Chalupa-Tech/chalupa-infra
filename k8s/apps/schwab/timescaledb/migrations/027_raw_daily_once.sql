@@ -26,18 +26,6 @@
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
--- The application roles can create in public: CREATE OR REPLACE would keep a function of this name that
--- one of them made, owner and all, who could later change what it enforces (as in 015).
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
-              WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'price_daily_unadjusted_guard'
-                AND r.rolname <> current_user) THEN
-    RAISE EXCEPTION '027: refusing to replace public.price_daily_unadjusted_guard, not owned by %', current_user;
-  END IF;
-END
-$$;
-
 -- Dropped first, so a re-run leaves this definition whatever carried the name. Neither can run
 -- concurrently: the Job runs this file in one transaction, and the table is 4 MB (the live store).
 -- squawk-ignore require-concurrent-index-deletion
@@ -61,6 +49,18 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
+$$;
+
+-- The application roles can create in public: CREATE OR REPLACE keeps a function of this name that one
+-- of them made, owner and all, who could later change what it enforces (as in 015). Checked after the
+-- replacement, which holds the function's row: no role can put its own there before this commits.
+DO $$
+BEGIN
+  IF (SELECT r.rolname FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+       WHERE p.oid = 'public.price_daily_unadjusted_guard()'::regprocedure) <> current_user THEN
+    RAISE EXCEPTION '027: refusing to replace public.price_daily_unadjusted_guard, not owned by %', current_user;
+  END IF;
+END
 $$;
 
 DROP TRIGGER IF EXISTS price_daily_unadjusted_guard ON public.price_daily;

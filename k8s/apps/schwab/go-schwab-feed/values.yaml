@@ -96,18 +96,19 @@ rawDaily:
   # After midnight New York, when the session's bar is finished, on the nights
   # after Monday to Friday. A run dates the session itself, so after a holiday
   # it finds the last session stored and stops. The second slot is the retry: it
-  # stops the same way when the first run's fetch is complete, and it is more
-  # than 2 hours past the first run's last request (by 02:45), since a run
-  # refuses to start sooner after a row of one that died.
-  schedule: "30 0,5 * * 2-6"
+  # stops the same way when the first run's fetch is complete. A run refuses to
+  # start within 2 hours of a row of one that died, and the first run is dead by
+  # 03:25 at the latest (started by 00:25, killed after 3 hours), so the retry
+  # at 06:05 is always clear of it and is itself over by 09:25, before the open.
+  schedule: "5 0,6 * * 2-6"
   timeZone: "America/New_York"
   # Requests per minute, one per symbol: 5,404 symbols take 2 hours (3 hours at
   # 30, with no 429, in the dry run of 2026-12-18; the live poller's 15:45
   # option run asks for 60).
   rateLimit: "45"
   # 2 hours of requests, 12 minutes for the second pass over symbols a short
-  # fault lost, then up to 30 minutes for the store's verdict. The first run
-  # ends by 03:30 and the second by 08:30, before the 09:30 open.
+  # fault lost, then up to 30 minutes for the store's verdict. The schedule
+  # above counts on this limit.
   activeDeadlineSeconds: 10800
   resources:
     requests:
