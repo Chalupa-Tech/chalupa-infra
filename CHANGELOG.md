@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (fw-infra phase-13: the wg0 private keys were public)
+
+- `dpi2` and `oracle1` have new wg0 key pairs, live since 2026-12-18 14:03 UTC.
+  The old private keys, and `tpi2`'s, were committed to this public repository in plain-text `vault.yml` files on 2026-03-28; no gateway accepts them any more.
+  `tpi1`'s key was always encrypted and does not change.
+- The new keys are encrypted with Ansible Vault, and `tpi2`'s key files are deleted: no gateway had it as a peer.
+- CI fails when a vault file under `ansible/` is not encrypted (`scripts/ci-tests/ansible-vault-encrypted-test.py`).
+
 ### Changed (market-data phase-28c: timescaledb's memory limit)
 
 - `timescaledb`'s memory limit goes from 1Gi to 2Gi: compressing `price_daily` peaked at 866Mi and batched reads of it at 943Mi, and a read of the whole table was OOMKilled (2026-12-18 03:14 UTC).

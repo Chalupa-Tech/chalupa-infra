@@ -540,6 +540,10 @@ jobs:
       - name: Test wireguard_tunnel route-owner detection
         run: python3 ansible/roles/wireguard_tunnel/tests/test_client_routes.py
 
+      # This repository is public: a plain-text vault.yml publishes its secrets.
+      - name: Check that every Ansible vault file is encrypted
+        run: python3 scripts/ci-tests/ansible-vault-encrypted-test.py
+
   ansible-syntax:
     name: Ansible Syntax Check
     needs: changes
