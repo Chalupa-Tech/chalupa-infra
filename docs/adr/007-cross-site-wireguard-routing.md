@@ -72,11 +72,14 @@ Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
 2. Check from outside that each new endpoint's port reaches its gateway (the site router's forward, the OCI security list): send UDP from another site while something on the gateway listens, or tcpdump does.
 3. `ansible-playbook playbooks/wireguard.yml --limit <the gateways> -e wg_gateway_apply=true -e wg_serial=<how many>`.
    All of them at once: while only one end has the new AllowedIPs the path is dead.
+   Even so the moved paths, and everything else through a restarting wg0, are cut for some seconds, and for longer if the run fails half way.
+   etcd and OpenBao keep their majority through that on dpi2 and dpi3, which reach each other over the LAN, so both must be up before the run, and neither may be restarted until it has passed.
    Nothing is written unless every one of them is reachable and ready, and the run fails unless every peer answers through wg0, has shaken hands, and (between servers) serves etcd to the other.
 4. To go back: on a gateway that had no wg0, `ansible <node> -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`.
    On the others, from the commit before the change: `ansible-playbook playbooks/wireguard.yml --limit <those gateways> -e wg_gateway_apply=true`.
    Keep the limit: without it the run stops at the first node that is down, with some gateways on the old tunnels and some on the new.
    Before this change the playbook did one host at a time, so the moved paths stay down until the last one is done.
+   It also reported failed pings without failing, so check by hand: from dpi3, oracle1 and tpi1, `ping` the others' node addresses, and `kubectl get --raw /readyz/etcd` on each server.
 
 ### When to remove the workaround
 
@@ -84,7 +87,9 @@ Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
 
 **Step 2 — When both routers forward UDP 51820 (flannel-wg):**
 
-Remove the wg0 tunnel entirely:
+Remove the wg0 tunnel entirely.
+First move oracle1 off it: its node address, and so its etcd peer address, is 10.100.0.3 (`host_vars/oracle1/k3s.yml`), which exists only on wg0.
+Stopping wg0 before oracle1 has rejoined under another address takes it out of the cluster and leaves etcd with two of three votes.
 
 1. Stop wg0: `ansible wg_gateways -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`
 2. Remove the cross-site routes that `client.yml` put in NetworkManager or systemd-networkd on every node that is not its site's gateway

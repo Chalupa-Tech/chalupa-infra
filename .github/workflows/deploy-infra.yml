@@ -353,7 +353,9 @@ jobs:
             hosts=$(ansible-playbook -i inventory/hosts.yml \
                       --vault-password-file /tmp/vault-pass.txt \
                       --limit "$CI_LIMIT:&$LIMIT" --list-hosts playbooks/wireguard.yml)
-            n=$(sed -n 's/^ *hosts (\([0-9]*\)):.*/\1/p' <<<"$hosts" | head -1)
+            # The most any play selects: the first play is the gateways' alone,
+            # and dpi1 or fw1 is in none of it.
+            n=$(sed -n 's/^ *hosts (\([0-9]*\)):.*/\1/p' <<<"$hosts" | sort -n | tail -n 1)
             if [ "${n:-0}" -eq 0 ]; then
               echo "limit $LIMIT selects no host of wireguard.yml inside CI_LIMIT" >&2
               exit 1

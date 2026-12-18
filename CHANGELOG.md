@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `MeshPathDown`: no mesh probe from one node reached another's pod for 15 minutes while that node is Ready.
 
+### Fixed (fw-infra phase-13: a tunnel repair limited to dpi1 or fw1 was refused)
+
+- `deploy-infra` with `playbook=wireguard` counts the hosts of every play in `wireguard.yml`, not only the first, which is now the gateways' check.
+
 ### Fixed (fw-infra phase-13: docs that named the wrong nodes)
 
 - `CLAUDE.md`, `README.md` and `GEMINI.md` listed `tpi2` and `tpi3` as cluster nodes, and named a main playbook, scripts and ApplicationSet paths that no longer exist.

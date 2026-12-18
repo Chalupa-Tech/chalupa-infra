@@ -42,6 +42,10 @@ openbao:
     # volume is recreated. The zone spread above stays soft on purpose: a dead
     # site's nodes still count as an empty zone, and a hard rule would then
     # refuse to place the replacement anywhere else.
+    # dpi1 is the only node without a member that a member may run on (fw1 and
+    # oracle1 are tainted). If a member's node is lost for good while dpi1 is
+    # down or cordoned, its replacement stays Pending and the other two serve:
+    # bring dpi1 back, or add a node, before deleting the lost member's PVC.
     affinity: |
       podAntiAffinity:
         requiredDuringSchedulingIgnoredDuringExecution:

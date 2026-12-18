@@ -6,7 +6,7 @@
 2.  **ArgoCD**: Once bootstrapped, ArgoCD manages the lifecycle of core platform services and end-user applications using the `ApplicationSet` (App-of-Apps) pattern.
 
 The cluster nodes are `dpi1`, `dpi2`, `dpi3` and `fw1` at one home, `tpi1` at another, and `oracle1` in Oracle Cloud.
-Pod and node traffic between the sites runs over WireGuard (`docs/adr/007-cross-site-wireguard-routing.md`); **Tailscale** is for administration and for reaching services.
+Pod and node traffic between the sites runs over WireGuard (`docs/adr/007-cross-site-wireguard-routing.md`); **Tailscale** is for administration, for reaching services, and for the address a K3s node joins through (`chalupa-k3s.tailbecff0.ts.net`).
 
 ## Core Technologies
 - **Ansible**: Infrastructure orchestration and cluster bootstrapping.
@@ -65,7 +65,7 @@ New applications are added by:
     - **Other Apps**: All other applications and user workloads SHOULD utilize OpenBao for secret storage and retrieval via External-Secrets.
     - **Vault Storage**: Vaulted variables in Ansible should be prefixed with `vault_` and mapped to plaintext variable names in `vars.yml`.
 - **Kubernetes**: Prefer `ApplicationSet` for grouping related applications. Namespace creation and server-side apply are standard sync options in `ApplicationSets`.
-- **Networking**: People and CI reach the nodes and services over Tailscale. Node-to-node traffic does not use it.
+- **Networking**: People and CI reach the nodes and services over Tailscale. K3s nodes also join through a Tailscale service; pod, etcd and kubelet traffic between nodes does not use Tailscale.
 
 ## Pull Request Process
 1.  **Branching**: All changes must be developed on a feature or fix branch (e.g., `feat/my-feature` or `fix/issue-description`).

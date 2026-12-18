@@ -11,8 +11,8 @@ The infrastructure is managed in two primary stages:
 ### Node & Service Orchestration
 The main playbook `playbooks/bootstrap.yml` runs in sequential stages:
 1.  **Primary Server (`dpi2`)**: Provisions the first control plane node, registers its Tailscale IP, and captures the cluster token.
-2.  **HA Servers (`dpi3`, then `oracle1`)**: Join the cluster as additional control plane nodes using the discovered token and IP.
-3.  **Agents (`dpi1`, `tpi1`, `fw1`)**: Join worker-only nodes.
+2.  **HA Servers (`dpi3`, then `oracle1`)**: Join as additional control plane nodes with the captured token, through the Tailscale service `chalupa-k3s`.
+3.  **Agents (`dpi1`, `tpi1`, `fw1`)**: Join as worker-only nodes. `tpi3` is still in this inventory group but out of the cluster, so leave it out: `--limit 'all:!tpi3'`.
 4.  **Finalize**: Bootstraps ArgoCD and OpenBao on the control plane.
 
 ## Bootstrap Guide

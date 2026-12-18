@@ -41,7 +41,16 @@
   tasks:
     - name: Reach each peer's tunnel, node and site LAN address through wg0
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
+        # wg0 gives each prefix to one peer and drops a reply from any other, so
+        # with these on this peer the pings below cannot pass through another.
+        live=$(wg show wg0 allowed-ips | awk -F'\t' -v key='{{ item.public_key }}' '$1 == key { print $2 }')
+        for prefix in {{ item.allowed_ips | join(' ') }}; do
+          case " $live " in
+            *" $prefix "*) ;;
+            *) echo "wg0 does not send $prefix to {{ item.name }}"; exit 1 ;;
+          esac
+        done
         for address in {{ hostvars[item.name].wg_tunnel_ip.split('/')[0] }} {{ hostvars[item.name].k3s_node_ip }} {{ hostvars[item.name].wg_local_gateway }}; do
           case "$(ip -o route get "$address")" in
             *' dev wg0 '*) ;;
@@ -49,7 +58,6 @@
           esac
           ping -c 2 -W 3 "$address" >/dev/null || { echo "$address does not answer"; exit 1; }
         done
-        # Not by way of another gateway: this peer itself has shaken hands.
         case "$(wg show wg0 latest-handshakes)" in
           *"{{ item.public_key }}"$'\t'[1-9]*) ;;
           *) echo "no handshake with {{ item.name }} itself"; exit 1 ;;
