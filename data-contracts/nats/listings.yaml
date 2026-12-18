@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.listings
 name: LISTINGS
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -49,12 +49,13 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome=\"failed\"}", alert: "none: a full discard-new stream refuses publishes, which only the publish and run failure counters show, and no alert reads them (NatsStreamAtByteCap warns of low headroom, see alerts)" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_listing_runs_total{outcome=\"failed\"} (a refused publish fails the run); marketstore_listing_messages_skipped_total{reason}", alert: "NatsStreamAtByteCap, ListingRunFailed, ListingRowsSkipped, ListingDayMissing" }
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
       - "NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-listings (alert-rules.yaml)"
       - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml)"
+      - "ListingRunFailed, ListingRowsSkipped: the poller's and the store's counters, a first count of any size included; ListingDayMissing: no run completed by 10:00 PM New York (11:00 PM in March and the first days of November), while the day can still be fetched (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Nasdaq Trader rows under its non-commercial-use terms
   - property: measure

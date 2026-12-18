@@ -1,3 +1,16 @@
+{{- /* A counter (s, a selector) that counted anything in the last 30 minutes,
+summed by the labels in "by". Three clauses, because the counter's series
+begins with its first count: a rise; a series that did not exist 30 minutes
+ago; any count in a process younger than that, which covers a restarted
+container that counts again under the same labels. A scrape gap that held 30
+minutes ago can repeat an old count once; it cannot hide a new one. */}}
+{{- define "modelTables.counted" -}}
+sum by ({{ .by }}) (
+  increase({{ .s }}[30m]) > 0
+  or ({{ .s }} > 0 unless {{ .s }} offset 30m)
+  or ({{ .s }} > 0 and on (namespace, pod) (time() - process_start_time_seconds) < 1800)
+)
+{{- end }}
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMRule
 metadata:
@@ -689,6 +702,206 @@ spec:
           annotations:
             summary: "paper-trader book {{ "{{" }} $labels.book_id {{ "}}" }} has held a fill for 5m and is not trading"
             description: "Book {{ "{{" }} $labels.book_id {{ "}}" }} holds {{ "{{" }} $value {{ "}}" }} fill(s) it persisted or tried to persist but has not applied, so it refuses new orders (sim.ErrFillHeld) and writes no snapshot until its retry lands them. Look in the go-paper-trader logs for \"held\" and \"append failed\" (the paper_fills or paper_order_events write is failing) and for \"persisted fill refused by the fold\" or \"resting fill not applied\" (the writes succeeded but the fill cannot be applied: an application error, not the database)."
+
+    # ── Tables the model reads (data-estate phase 3n) ────────────────
+    # Prices, FINRA, listing snapshots and the forward log. The counters
+    # here have no series until their first count, and a loss often comes in
+    # one burst, so `increase` alone is not enough: Prometheus ignores a new
+    # series' first sample, and VictoriaMetrics does when it is large
+    # (increase() returned 0 for the 61,009 price rows skipped on
+    # 2026-12-17). "modelTables.counted" (top of this file) reads a first
+    # appearance of any size. Tests: scripts/ci-tests/model-table-alert-rules-test.sh.
+    - name: model-tables
+      rules:
+        # A failed attempt is followed by another, 11 minutes later, three in
+        # all. It alerts at once because the day is over at midnight New York.
+        - alert: ListingRunFailed
+          expr: |
+            {{- include "modelTables.counted" (dict "s" "eventfeed_listing_runs_total{outcome=\"failed\"}" "by" "namespace, job") | nindent 12 }}
+            or
+            {{- include "modelTables.counted" (dict "s" "marketstore_listing_runs_total{outcome=\"failed\"}" "by" "namespace, job") | nindent 12 }}
+          labels:
+            severity: warning
+          annotations:
+            summary: "A listing snapshot run failed ({{ "{{" }} $labels.job {{ "}}" }})"
+            description: "job go-event-feed: an attempt to fetch or publish the day's listing files failed; it tries three times, 11 minutes apart, from 9:00 PM New York. job go-market-store: the store closed a run as failed, because the poller said so or because rows were missing. The day cannot be fetched after midnight New York: look for 'listing snapshot attempt failed' in the go-event-feed log, and check that a later run completed (marketstore_listing_last_complete_run_timestamp_seconds). ListingDayMissing fires if none has."
+
+        # A skipped row leaves its run short, so the store fails the run; a
+        # row the poller skips is not in the declared count and only this
+        # shows it.
+        - alert: ListingRowsSkipped
+          expr: |
+            {{- include "modelTables.counted" (dict "s" "marketstore_listing_messages_skipped_total" "by" "namespace, job, reason") | nindent 12 }}
+            or
+            {{- include "modelTables.counted" (dict "s" "eventfeed_listing_rows_skipped_total" "by" "namespace, job, reason") | nindent 12 }}
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.job {{ "}}" }} dropped listing rows ({{ "{{" }} $labels.reason {{ "}}" }})"
+            description: "Listing rows or run messages were dropped instead of stored. Each reason's first drop is in the service's log. A past day cannot be fetched again: if today's run did not complete, act before midnight New York (see ListingDayMissing)."
+
+        # The snapshot is due at 9:00 PM New York and belongs to that date
+        # until midnight. Scheduled runs completed between 9:08 and 9:11 PM
+        # (listing_snapshot_runs, 2026-12-09 to 2026-12-17), and a third
+        # attempt would end by about 9:52 PM, so this asks at 10:00 PM: 02:00 UTC in
+        # daylight time, 03:00 UTC in standard time. PromQL has no time zone,
+        # so the months that are wholly daylight time are named; in the rest
+        # of March and the first days of November it asks at 11:00 PM.
+        # 9:00 PM is never before 01:00 UTC and the previous day's run never
+        # ends after it, so "complete since 01:00 UTC" is "complete today".
+        # max_over_time keeps the time across a go-market-store restart, which
+        # sets the gauge to 0; vector(0) covers a gauge that is not reported.
+        - alert: ListingDayMissing
+          expr: |
+            (
+              (max(max_over_time(marketstore_listing_last_complete_run_timestamp_seconds[6h])) or vector(0))
+              < (time() - time() % 86400 + 3600)
+            )
+            and on ()
+            (
+              (hour() >= 3 and hour() < 5)
+              or (hour() == 2 and month() >= 4 and month() <= 10)
+            )
+          for: 2m
+          labels:
+            severity: error
+          annotations:
+            summary: "No complete listing snapshot for today: it is lost at midnight New York"
+            description: "No listing run has completed since 9:00 PM New York, and the files of a past day cannot be fetched again. Before midnight New York: check the go-event-feed log for 'listing snapshot', then restart go-event-feed, which takes a day that is due and not recorded as soon as it starts. If the log says 'listing snapshot already published', go-event-feed sent the day and go-market-store did not complete it: check go-market-store and the market-store-listings consumer first; a fresh run needs the day's key deleted from bucket LISTINGS_STATE before the restart."
+
+        - alert: PriceFetchFailed
+          expr: |
+            {{- include "modelTables.counted" (dict "s" "marketstore_price_fetches_total{outcome=\"failed\"}" "by" "namespace, kind") | nindent 12 }}
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-market-store recorded a failed price fetch ({{ "{{" }} $labels.kind {{ "}}" }})"
+            description: "A fetch of daily prices was closed as failed, so none of its rows are served. price_fetches holds it with status failed and the reason in details. The next weekly run fetches the symbol again; a raw_daily fetch must be repeated before the next session closes."
+
+        - alert: PriceRowsSkipped
+          expr: |
+            {{- include "modelTables.counted" (dict "s" "marketstore_price_messages_skipped_total" "by" "namespace, reason") | nindent 12 }}
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-market-store dropped price rows ({{ "{{" }} $labels.reason {{ "}}" }})"
+            description: "Price rows or messages were dropped instead of stored. reason fetch_closed: rows arrived after their fetch was closed, as when a load is stopped part way (61,009 on 2026-12-17, all fetched again later). Check that each symbol concerned has a later complete row in price_fetches; do not read price_daily across all symbols, which has run the database out of memory."
+
+        # CronJobFailed sees these too, at info severity, which Alertmanager
+        # mutes while any warning fires in the namespace.
+        - alert: PriceLoadFailed
+          expr: |
+            max by (namespace, job_name) (
+              kube_job_status_failed{namespace="schwab-ddowell",job_name=~"go-schwab-feed-(prices|raw-daily)-.+"} > 0
+              or
+              kube_job_failed{namespace="schwab-ddowell",job_name=~"go-schwab-feed-(prices|raw-daily)-.+",condition="true"} > 0
+            )
+            and on (namespace, job_name)
+            (time() - kube_job_created{namespace="schwab-ddowell"}) < 2 * 86400
+          labels:
+            severity: warning
+          annotations:
+            summary: "Price load {{ "{{" }} $labels.job_name {{ "}}" }} failed"
+            description: "The Job exited with an error or ran past its deadline, so some symbols were not fetched. Its log names them. The weekly load resumes where it stopped: start it again from CronJob go-schwab-feed-prices while the market is closed. A raw-daily run has a second slot at 5:30 AM New York; after that the session can be recorded only until the next one closes. Fires for two days after the Job was created."
+
+        # Weekly, up to 8 hours long. A CronJob that has never succeeded is
+        # timed from its creation; a suspended or deleted one fires too.
+        - alert: PriceLoadMissed
+          expr: |
+            (
+              time() - (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="schwab-ddowell",cronjob="go-schwab-feed-prices"})
+                or
+                max by (namespace, cronjob) (kube_cronjob_created{namespace="schwab-ddowell",cronjob="go-schwab-feed-prices"})
+              )
+            ) > 7.5 * 86400
+            or
+            absent(kube_cronjob_created{namespace="schwab-ddowell",cronjob="go-schwab-feed-prices"})
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "The weekly price load has not succeeded for over a week"
+            description: "CronJob go-schwab-feed-prices (Saturdays, 6:00 AM New York) has had no successful Job in 7.5 days: it failed, missed its slot, is suspended or is gone. `kubectl -n schwab-ddowell get cronjob,jobs | grep prices`."
+
+        # Slots at 00:30 and 05:30 New York, Tuesday to Saturday (market-data
+        # phase 36a). A run records the last session only, so one missed is
+        # lost when the next session closes, at 20:00 UTC at the earliest.
+        # Both slots have ended by 15:00 UTC, and 00:30 New York is never
+        # before 04:30 UTC. Quiet until the CronJob exists.
+        - alert: RawDailyPricesMissed
+          expr: |
+            (
+              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="schwab-ddowell",cronjob="go-schwab-feed-raw-daily"})
+              or
+              max by (namespace, cronjob) (kube_cronjob_created{namespace="schwab-ddowell",cronjob="go-schwab-feed-raw-daily"})
+            ) < (time() - time() % 86400 + 4 * 3600)
+            and on ()
+            (hour() >= 15 and hour() < 21 and day_of_week() >= 2 and day_of_week() <= 6)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Last night's raw daily prices were not recorded"
+            description: "Neither run of CronJob go-schwab-feed-raw-daily has succeeded since midnight New York. The last session's unadjusted bars can be recorded only until the next session closes (4:00 PM New York on a trading day): read the last Job's log, then start a Job from the CronJob."
+
+        # A date FINRA served short or with bad rows is pulled again on the
+        # next daily run; short interest records a date with skipped rows as
+        # whole, so for it the rows are lost unless someone looks.
+        - alert: FinraDateIncomplete
+          expr: |
+            {{- include "modelTables.counted" (dict "s" "eventfeed_finra_dates_incomplete_total" "by" "namespace, dataset") | nindent 12 }}
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-event-feed could not read a {{ "{{" }} $labels.dataset {{ "}}" }} date whole"
+            description: "The rows read differ from FINRA's own total, repeat, or (short volume) include some that cannot be used. The date is not recorded and is pulled again every day; an alert every day means it never reads clean. The log line 'finra date incomplete' names the date. FINRA keeps short volume for about one year."
+
+        - alert: FinraRowsSkipped
+          expr: |
+            {{- include "modelTables.counted" (dict "s" "marketstore_finra_messages_skipped_total" "by" "namespace, job, reason") | nindent 12 }}
+            or
+            {{- include "modelTables.counted" (dict "s" "eventfeed_finra_rows_skipped_total" "by" "namespace, job, dataset, reason") | nindent 12 }}
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.job {{ "}}" }} dropped FINRA rows ({{ "{{" }} $labels.reason {{ "}}" }})"
+            description: "FINRA rows were dropped instead of stored. From go-event-feed, dataset finra_short_volume: the date stays unrecorded and is pulled again every day. Otherwise (finra_short_interest, or any drop by go-market-store) nothing repeats it: fix the cause, then have go-event-feed pull the date again by deleting its key from bucket FINRA_STATE, while FINRA still serves it."
+
+        # Recomputes the hash chain over forward_log_entries, _lines,
+        # _rankings and _message_lines every day; an empty log passes.
+        - alert: ForwardLogCheckFailed
+          expr: |
+            max by (namespace, job_name) (
+              kube_job_status_failed{namespace="ranking-rig",job_name=~"rig-verify-log-.+"} > 0
+              or
+              kube_job_failed{namespace="ranking-rig",job_name=~"rig-verify-log-.+",condition="true"} > 0
+            )
+            and on (namespace, job_name)
+            (time() - kube_job_created{namespace="ranking-rig"}) < 2 * 86400
+          labels:
+            severity: error
+          annotations:
+            summary: "The forward log did not verify ({{ "{{" }} $labels.job_name {{ "}}" }})"
+            description: "Read the Job's log (`kubectl -n ranking-rig logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`). 'does not match its entry_hash', 'not on the chain' or 'name no entry': stored rankings were changed or lost and cannot be recorded again, so write nothing to the log and compare it with a backup. Anything else (a login, a connection, a pod that did not start) means the log was not checked."
+
+        - alert: ForwardLogCheckMissed
+          expr: |
+            (
+              time() - (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="ranking-rig",cronjob="rig-verify-log"})
+                or
+                max by (namespace, cronjob) (kube_cronjob_created{namespace="ranking-rig",cronjob="rig-verify-log"})
+              )
+            ) > 2 * 86400
+            or
+            absent(kube_cronjob_created{namespace="ranking-rig",cronjob="rig-verify-log"})
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "The forward log has not been verified for two days"
+            description: "CronJob rig-verify-log in namespace ranking-rig runs daily and has had no successful Job in two days: it fails, does not start, is suspended or is gone."
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info

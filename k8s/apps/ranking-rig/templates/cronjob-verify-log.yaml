@@ -1,0 +1,33 @@
+---
+# The forward log's daily check, `rig verify-log` (data-estate phase 3n). It
+# reads the database only, so it runs without the rig's volume: the volume
+# attaches to one node, and a check must not wait for a ranking to end.
+# Its name is in the alerts ForwardLogCheckFailed and ForwardLogCheckMissed
+# (k8s/platform/observability/templates/alert-rules.yaml).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rig-verify-log
+  labels:
+    {{- include "ranking-rig.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.verifyLog.schedule | quote }}
+  timeZone: {{ .Values.verifyLog.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      {{- $spec := include "ranking-rig.jobSpec" . | fromYaml }}
+      {{- $_ := set $spec "activeDeadlineSeconds" .Values.verifyLog.activeDeadlineSeconds }}
+      {{- $pod := $spec.template.spec }}
+      {{- $rig := index $pod.containers 0 }}
+      {{- $_ := set $rig "args" (list "verify-log") }}
+      {{- $mounts := list }}
+      {{- range $rig.volumeMounts }}{{ if ne .name "data" }}{{ $mounts = append $mounts . }}{{ end }}{{ end }}
+      {{- $_ := set $rig "volumeMounts" $mounts }}
+      {{- $volumes := list }}
+      {{- range $pod.volumes }}{{ if ne .name "data" }}{{ $volumes = append $volumes . }}{{ end }}{{ end }}
+      {{- $_ := set $pod "volumes" $volumes }}
+      {{- toYaml $spec | nindent 6 }}

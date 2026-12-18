@@ -16,12 +16,12 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 |---|---|---|---:|---:|---:|---:|---|---:|---:|---|---|
 | [EVENTS](#nats-nats-nats-events) | nats | buffer | 471,191 | 5,001 | 377 MiB | ~4.0 MiB | 7 d | 74% | - | 3 | alerted |
 | [EVENTS_HISTORY](#nats-nats-nats-events-history) | nats | buffer | 0 | not read | 0 B | not read | unlimited | 0% | not read | 2 | not alerted |
-| [FINRA](#nats-nats-nats-finra) | nats | buffer | 14 | not read | 6.0 KiB | not read | unlimited | 0% | not read | 1 | not alerted |
+| [FINRA](#nats-nats-nats-finra) | nats | buffer | 14 | not read | 6.0 KiB | not read | unlimited | 0% | not read | 1 | alerted |
 | [KV_EVENTFEED_PUBLISHED](#nats-nats-nats-kv-eventfeed-published) | nats | derived | 42,031 | 5,007 | 6.7 MiB | ~817 KiB | 30d | 5% | - | 1 | alerted |
 | [KV_FINRA_STATE](#nats-nats-nats-kv-finra-state) | nats | derived | 222 | 11 | 32 KiB | ~1.6 KiB | unlimited | - | - | 1 | **none** |
 | [KV_LISTINGS_STATE](#nats-nats-nats-kv-listings-state) | nats | derived | 8 | 8 | 2.3 KiB | ~2.3 KiB | unlimited | - | - | 1 | **none** |
-| [LISTINGS](#nats-nats-nats-listings) | nats | buffer | 0 | 0 | 0 B | - | unlimited | 0% | not read | 1 | not alerted |
-| [PRICES](#nats-nats-nats-prices) | nats | buffer | 0 | not read | 0 B | not read | unlimited | 0% | not read | 1 | not alerted |
+| [LISTINGS](#nats-nats-nats-listings) | nats | buffer | 0 | 0 | 0 B | - | unlimited | 0% | not read | 1 | alerted |
+| [PRICES](#nats-nats-nats-prices) | nats | buffer | 0 | not read | 0 B | not read | unlimited | 0% | not read | 1 | alerted |
 | [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 163,307 | 74,731 | 355 MiB | ~162 MiB | 2 d | 69% | - | 5 | alerted |
 | [SCHWAB_TOKENS](#nats-nats-nats-schwab-tokens) | nats | buffer | 0 | 0 | 0 B | - | 0.25 d | - | - | 1 | **none** |
 | [account_message_rejects](#timescaledb-market-public-account-message-rejects) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | **none** | not alerted |
@@ -35,24 +35,24 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | derived | 0 | - | 24 KiB | - | unlimited | - | - | 1 | **none** |
 | [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~1,099,795 | 158,241 | 886 MiB | ~499 KiB | unlimited | - | - | 3 | not alerted |
 | [events_current](#timescaledb-market-public-events-current) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
-| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | **none** | not alerted |
-| [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
-| [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | refetchable-until FINRA's rolling one-year API window ends | ~431,031 | - | 107 MiB | - | unlimited | - | - | **none** | not alerted |
-| [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
-| [forward_log_entries](#timescaledb-market-public-forward-log-entries) | timescaledb | irreplaceable | 0 | - | 40 KiB | - | unlimited | - | - | 3 | **none** |
+| [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | **none** | alerted |
+| [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
+| [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | refetchable-until FINRA's rolling one-year API window ends | ~431,031 | - | 107 MiB | - | unlimited | - | - | **none** | alerted |
+| [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
+| [forward_log_entries](#timescaledb-market-public-forward-log-entries) | timescaledb | irreplaceable | 0 | - | 40 KiB | - | unlimited | - | - | 3 | alerted |
 | [forward_log_events](#timescaledb-market-public-forward-log-events) | timescaledb | derived | 2 | - | 48 KiB | - | unlimited | - | - | 1 | **none** |
-| [forward_log_lines](#timescaledb-market-public-forward-log-lines) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 2 | **none** |
-| [forward_log_message_lines](#timescaledb-market-public-forward-log-message-lines) | timescaledb | irreplaceable | 0 | - | 16 KiB | - | unlimited | - | - | 2 | **none** |
-| [forward_log_rankings](#timescaledb-market-public-forward-log-rankings) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 2 | **none** |
+| [forward_log_lines](#timescaledb-market-public-forward-log-lines) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 2 | alerted |
+| [forward_log_message_lines](#timescaledb-market-public-forward-log-message-lines) | timescaledb | irreplaceable | 0 | - | 16 KiB | - | unlimited | - | - | 2 | alerted |
+| [forward_log_rankings](#timescaledb-market-public-forward-log-rankings) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 2 | alerted |
 | [headline_tagger_names](#timescaledb-market-public-headline-tagger-names) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
 | [headline_tags](#timescaledb-market-public-headline-tags) | timescaledb | derived | 102,991 | 12,462 | 32 MiB | ~3.8 MiB | unlimited | - | - | 1 | alerted |
 | [headlines_tagged](#timescaledb-market-public-headlines-tagged) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
 | [kalshi_trade_log](#timescaledb-market-public-kalshi-trade-log) | timescaledb | irreplaceable | not read | not read | 16 KiB | not read | unlimited | - | - | 1 | **none** |
 | [kalshi_trade_results](#timescaledb-market-public-kalshi-trade-results) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
-| [listing_snapshot_complete_runs](#timescaledb-market-public-listing-snapshot-complete-runs) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
-| [listing_snapshot_runs](#timescaledb-market-public-listing-snapshot-runs) | timescaledb | derived | 16 | - | 64 KiB | - | unlimited | - | - | **none** | not alerted |
-| [listing_snapshots](#timescaledb-market-public-listing-snapshots) | timescaledb | irreplaceable | ~183,462 | - | 82 MiB | - | unlimited | - | - | 1 | not alerted |
-| [listing_snapshots_latest](#timescaledb-market-public-listing-snapshots-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
+| [listing_snapshot_complete_runs](#timescaledb-market-public-listing-snapshot-complete-runs) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | alerted |
+| [listing_snapshot_runs](#timescaledb-market-public-listing-snapshot-runs) | timescaledb | derived | 16 | - | 64 KiB | - | unlimited | - | - | **none** | alerted |
+| [listing_snapshots](#timescaledb-market-public-listing-snapshots) | timescaledb | irreplaceable | ~183,462 | - | 82 MiB | - | unlimited | - | - | 1 | alerted |
+| [listing_snapshots_latest](#timescaledb-market-public-listing-snapshots-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
 | [monthly_report_v](#timescaledb-market-public-monthly-report-v) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
 | [movers](#timescaledb-market-public-movers) | timescaledb | irreplaceable | 9,530 | 283 | 1.8 MiB | ~54 KiB | unlimited | - | - | 1 | not alerted |
 | [operator_pick_entries](#timescaledb-market-public-operator-pick-entries) | timescaledb | derived | not read | not read | 16 KiB | not read | unlimited | - | - | 1 | **none** |
@@ -68,9 +68,9 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [paper_orders](#timescaledb-market-public-paper-orders) | timescaledb | derived | ~559,047 | 2,115 | 295 MiB | ~1.1 MiB | unlimited | - | - | 2 | **none** |
 | [paper_positions](#timescaledb-market-public-paper-positions) | timescaledb | derived | ~13,057,601 | 45,568 | 374 MiB | ~1.3 MiB | unlimited | - | - | 4 | **none** |
 | [position_snapshots](#timescaledb-market-public-position-snapshots) | timescaledb | irreplaceable | 37,544 | 2,541 | 11 MiB | ~8.5 KiB | unlimited | - | - | 2 | not alerted |
-| [price_daily](#timescaledb-market-public-price-daily) | timescaledb | irreplaceable | ~3,732,281 | 207 | 916 MiB | ~52 KiB | unlimited | - | - | 2 | not alerted |
-| [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 2,052 | - | 776 KiB | - | unlimited | - | - | 2 | not alerted |
-| [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) | timescaledb | derived | - | - | - | - | unlimited | - | - | 2 | **none** |
+| [price_daily](#timescaledb-market-public-price-daily) | timescaledb | irreplaceable | ~3,732,281 | 207 | 916 MiB | ~52 KiB | unlimited | - | - | 2 | alerted |
+| [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 2,052 | - | 776 KiB | - | unlimited | - | - | 2 | alerted |
+| [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) | timescaledb | derived | - | - | - | - | unlimited | - | - | 2 | alerted |
 | [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | **none** | not alerted |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~3,840,386 | 58,900 | 242 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
 | [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 32 KiB | not read | unlimited | - | - | 3 | **none** |
@@ -339,19 +339,11 @@ By its contract, nothing would show rows or messages lost; not checked against t
 - [candles_from_quotes](#timescaledb-market-public-candles-from-quotes) (timescaledb)
 - [corporate_actions](#timescaledb-market-public-corporate-actions) (timescaledb)
 - [events_current](#timescaledb-market-public-events-current) (timescaledb)
-- [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) (timescaledb)
-- [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) (timescaledb)
-- [forward_log_entries](#timescaledb-market-public-forward-log-entries) (timescaledb)
 - [forward_log_events](#timescaledb-market-public-forward-log-events) (timescaledb)
-- [forward_log_lines](#timescaledb-market-public-forward-log-lines) (timescaledb)
-- [forward_log_message_lines](#timescaledb-market-public-forward-log-message-lines) (timescaledb)
-- [forward_log_rankings](#timescaledb-market-public-forward-log-rankings) (timescaledb)
 - [headline_tagger_names](#timescaledb-market-public-headline-tagger-names) (timescaledb)
 - [headlines_tagged](#timescaledb-market-public-headlines-tagged) (timescaledb)
 - [kalshi_trade_log](#timescaledb-market-public-kalshi-trade-log) (timescaledb)
 - [kalshi_trade_results](#timescaledb-market-public-kalshi-trade-results) (timescaledb)
-- [listing_snapshot_complete_runs](#timescaledb-market-public-listing-snapshot-complete-runs) (timescaledb)
-- [listing_snapshots_latest](#timescaledb-market-public-listing-snapshots-latest) (timescaledb)
 - [monthly_report_v](#timescaledb-market-public-monthly-report-v) (timescaledb)
 - [operator_pick_entries](#timescaledb-market-public-operator-pick-entries) (timescaledb)
 - [operator_pick_lines](#timescaledb-market-public-operator-pick-lines) (timescaledb)
@@ -362,7 +354,6 @@ By its contract, nothing would show rows or messages lost; not checked against t
 - [paper_order_events](#timescaledb-market-public-paper-order-events) (timescaledb)
 - [paper_orders](#timescaledb-market-public-paper-orders) (timescaledb)
 - [paper_positions](#timescaledb-market-public-paper-positions) (timescaledb)
-- [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) (timescaledb)
 - [schema_migrations](#timescaledb-market-migrations-schema-migrations) (timescaledb)
 - [grafana](#grafana-observability-grafana-observability-sqlite) (platform)
 - [openbao](#openbao-openbao-raft-secrets) (platform)
@@ -372,25 +363,16 @@ By its contract, nothing would show rows or messages lost; not checked against t
 By its contract, something would show the loss, but only to someone who looks; not checked against the alert rules.
 
 - [EVENTS_HISTORY](#nats-nats-nats-events-history) (nats): the contract records its alerts as: none: a full discard-new stream refuses a publish, which stops the Job; the Job's failure shows in its log and, once the Job has failed, in CronJobFailed (info severity, any Job with a failed pod), which says nothing of the cause; a terminated message shows only in go-market-store's log, the advisories and that counter, and no alert reads them (NatsStreamAtByteCap warns of low headroom, see alerts)
-- [FINRA](#nats-nats-nats-finra) (nats): the contract records its alerts as: none: a full discard-new stream refuses publishes, which only eventfeed_publish_errors_total shows, and no alert reads it (NatsStreamAtByteCap warns of low headroom, see alerts)
-- [LISTINGS](#nats-nats-nats-listings) (nats): the contract records its alerts as: none: a full discard-new stream refuses publishes, which only the publish and run failure counters show, and no alert reads them (NatsStreamAtByteCap warns of low headroom, see alerts)
-- [PRICES](#nats-nats-nats-prices) (nats): the contract records its alerts as: none: a full discard-new stream makes the loader wait and retry, and a load it abandons (a publish that fails, or a stream full for 2 hours) shows in the loader's logs and its non-zero exit, not in the store's counter, which counts only failures the store records; no alert reads either (NatsStreamAtByteCap warns of low headroom, see alerts)
 - [account_message_rejects](#timescaledb-market-public-account-message-rejects) (timescaledb): the contract records the signal as: the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go)
 - [account_snapshots](#timescaledb-market-public-account-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [candle_backfill_gaps](#timescaledb-market-public-candle-backfill-gaps) (timescaledb): the contract records the signal as: the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard
 - [candles](#timescaledb-market-public-candles) (timescaledb): the contract records its alerts as: none on rows; CronJobFailed for a failed backfill run
 - [events](#timescaledb-market-public-events) (timescaledb): the contract records its alerts as: none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only
-- [finra_short_interest](#timescaledb-market-public-finra-short-interest) (timescaledb): the contract records the signal as: marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_dates_incomplete_total
-- [finra_short_volume](#timescaledb-market-public-finra-short-volume) (timescaledb): the contract records the signal as: marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_dates_incomplete_total{dataset}
-- [listing_snapshot_runs](#timescaledb-market-public-listing-snapshot-runs) (timescaledb): the contract records the signal as: marketstore_listing_runs_total{outcome="failed"}; marketstore_listing_last_complete_run_timestamp_seconds
-- [listing_snapshots](#timescaledb-market-public-listing-snapshots) (timescaledb): the contract records the signal as: marketstore_listing_runs_total{outcome="failed"}; marketstore_listing_messages_skipped_total{reason}; eventfeed_listing_runs_total{outcome}
 - [movers](#timescaledb-market-public-movers) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
 - [option_snapshots](#timescaledb-market-public-option-snapshots) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
 - [order_status_history](#timescaledb-market-public-order-status-history) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [orders](#timescaledb-market-public-orders) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
 - [position_snapshots](#timescaledb-market-public-position-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
-- [price_daily](#timescaledb-market-public-price-daily) (timescaledb): the contract records the signal as: marketstore_price_fetches_total{outcome="failed"}; marketstore_price_messages_skipped_total
-- [price_fetches](#timescaledb-market-public-price-fetches) (timescaledb): the contract records the signal as: marketstore_price_fetches_total{outcome="failed"}
 - [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) (timescaledb): the contract records the signal as: marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total
 - [quotes](#timescaledb-market-public-quotes) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
 - [transactions](#timescaledb-market-public-transactions) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
@@ -565,8 +547,8 @@ Limitations: Declared by go-event-feed (internal/finra/message.go) from go-platf
 | Aging | tier: hot, until: acknowledged by market-store-finra; tier: deleted, after: acknowledgement |
 | Quality | completeness: go-event-feed's FINRA_STATE bucket records a settlement date only when the rows published equal FINRA's record-total, timeliness: EventFeedPollerStale for poller finra_short_interest, uniqueness: Nats-Msg-Id over sha256(settlement_date\|symbol\|row_hash), dedup window 2 minutes, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total, alert: none: a full discard-new stream refuses publishes, which only eventfeed_publish_errors_total shows, and no alert reads it (NatsStreamAtByteCap warns of low headroom, see alerts) |
-| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-finra (alert-rules.yaml); NatsConsumerBacklog fires during the first run's backfill if the publisher outpaces the consumer; NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes (a full discard-new stream refuses publishes); eventfeed_publish_errors_total, which no alert reads: a refused publish ends the sweep with its date unrecorded, and the next daily run pulls the date again; marketstore_finra_messages_skipped_total{reason}, alert: NatsStreamAtByteCap, FinraRowsSkipped |
+| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-finra (alert-rules.yaml); NatsConsumerBacklog fires during the first run's backfill if the publisher outpaces the consumer; NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml); FinraDateIncomplete, FinraRowsSkipped: the poller's and the store's counters, a first count of any size included (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -678,7 +660,7 @@ Limitations: After a restore of the TimescaleDB database from backup, delete the
 | Aging | tier: hot, until: forever |
 | Quality | completeness: none, timeliness: none, uniqueness: one value per key, validity: an unreadable value counts as a date not done |
 | Backup | none |
-| Loss signal | signal: none, alert: none |
+| Loss signal | signal: none: operational state, which dates were published whole; a lost key has its date pulled again, and the store keeps one row per version, so no data is lost with it, alert: none |
 | Alerts | none |
 | Sensitivity | operational |
 | Retention | unlimited |
@@ -730,7 +712,7 @@ Limitations: The bucket says the poller published the run, not that the store co
 | Aging | tier: hot, until: forever |
 | Quality | completeness: none, timeliness: none, uniqueness: one value per key, validity: an unreadable value counts as a day not done |
 | Backup | none |
-| Loss signal | signal: none, alert: none |
+| Loss signal | signal: none: operational state, which days were published; a lost key has the day taken again under a new run_id while it is still that day, so no data is lost with it, alert: none |
 | Alerts | none |
 | Sensitivity | operational |
 | Retention | unlimited |
@@ -782,8 +764,8 @@ Limitations: Declared by go-event-feed (internal/listings/message.go) from go-pl
 | Aging | tier: hot, until: acknowledged by market-store-listings; tier: deleted, after: acknowledgement |
 | Quality | completeness: the run message carries the per-source row counts the poller published, which the store compares with what it stored before it calls the run complete, timeliness: EventFeedPollerStale for poller listing_snapshots, uniqueness: Nats-Msg-Id over sha256(run_id\|source\|symbol) for rows and sha256(run_id\|run\|status) for run messages, dedup window 2 minutes, validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total; eventfeed_listing_runs_total{outcome="failed"}, alert: none: a full discard-new stream refuses publishes, which only the publish and run failure counters show, and no alert reads them (NatsStreamAtByteCap warns of low headroom, see alerts) |
-| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-listings (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_listing_runs_total{outcome="failed"} (a refused publish fails the run); marketstore_listing_messages_skipped_total{reason}, alert: NatsStreamAtByteCap, ListingRunFailed, ListingRowsSkipped, ListingDayMissing |
+| Alerts | EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml); NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-listings (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml); ListingRunFailed, ListingRowsSkipped: the poller's and the store's counters, a first count of any size included; ListingDayMissing: no run completed by 10:00 PM New York (11:00 PM in March and the first days of November), while the day can still be fetched (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -838,8 +820,8 @@ Limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not
 | Aging | tier: hot, until: acknowledged by market-store-prices; tier: deleted, after: acknowledgement |
 | Quality | completeness: the fetch message carries the row count, which the store compares with what it stored before it calls the fetch complete, timeliness: none, uniqueness: Nats-Msg-Id dedup window 2 minutes, validity: none on the stream; the consumer skips bad messages by reason |
 | Backup | none |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; marketstore_price_fetches_total{outcome="failed"}, alert: none: a full discard-new stream makes the loader wait and retry, and a load it abandons (a publish that fails, or a stream full for 2 hours) shows in the loader's logs and its non-zero exit, not in the store's counter, which counts only failures the store records; no alert reads either (NatsStreamAtByteCap warns of low headroom, see alerts) |
-| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml) |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; the load Jobs' status (a full discard-new stream makes the loader wait and retry, and a load it abandons exits non-zero); marketstore_price_messages_skipped_total, alert: NatsStreamAtByteCap, PriceLoadFailed, PriceFetchFailed, PriceRowsSkipped |
+| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml); PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily, once it exists (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1449,8 +1431,8 @@ Limitations: received_at is when go-event-feed first got that version, not FINRA
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: go-event-feed records a settlement date only when the rows read equal FINRA's record-total header, and counts dates that differ (eventfeed_finra_dates_incomplete_total), timeliness: EventFeedPollerStale for poller finra_short_interest, a daily run, uniqueness: primary key (settlement_date, symbol, row_hash); go-event-feed counts a repeated symbolCode within a date (eventfeed_finra_duplicate_rows_total), validity: the consumer skips and counts messages of another version, undecodable, missing a field, with a bad hash, date or whole number (marketstore_finra_messages_skipped_total{reason}) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_dates_incomplete_total, alert: none |
-| Alerts | EventFeedPollerStale, producer side; NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-finra (alert-rules.yaml) |
+| Loss signal | signal: marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_rows_skipped_total{dataset,reason} (a date with skipped rows is still recorded as whole); eventfeed_finra_dates_incomplete_total{dataset}, alert: FinraRowsSkipped, FinraDateIncomplete |
+| Alerts | EventFeedPollerStale, producer side; NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-finra (alert-rules.yaml); FinraDateIncomplete, FinraRowsSkipped: the poller's and the store's counters, a first count of any size included (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1487,7 +1469,7 @@ Limitations: Two rows of one symbol and date that arrive in one pull share recei
 | Aging | tier: hot, until: follows finra_short_interest |
 | Quality | completeness: unknown, timeliness: none, uniqueness: one row per (settlement_date, symbol) by construction, validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention (the definition travels with the database) |
-| Loss signal | signal: none, alert: none |
+| Loss signal | signal: derived: a view of finra_short_interest, which holds the rows and whose signals show a loss, alert: those of finra_short_interest: FinraRowsSkipped, FinraDateIncomplete |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -1524,8 +1506,8 @@ Limitations: FINRA's API serves a rolling year of trade dates (2025-12-16 to 202
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: go-event-feed records a trade date only when the rows read equal FINRA's record-total header, and counts dates that differ (eventfeed_finra_dates_incomplete_total{dataset}), timeliness: EventFeedPollerStale for poller finra_short_volume, a daily run, uniqueness: primary key (trade_report_date, symbol, row_hash), validity: the consumer skips and counts messages of another version, undecodable, missing a field, with a bad hash, date or number (marketstore_finra_messages_skipped_total{reason}) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_dates_incomplete_total{dataset}, alert: none |
-| Alerts | EventFeedPollerStale, producer side; NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-finra (alert-rules.yaml) |
+| Loss signal | signal: marketstore_finra_messages_skipped_total{reason}; eventfeed_finra_rows_skipped_total{dataset,reason} (a date with skipped rows is incomplete and pulled again); eventfeed_finra_dates_incomplete_total{dataset}, alert: FinraRowsSkipped, FinraDateIncomplete |
+| Alerts | EventFeedPollerStale, producer side; NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-finra (alert-rules.yaml); FinraDateIncomplete, FinraRowsSkipped: the poller's and the store's counters, a first count of any size included (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1562,7 +1544,7 @@ Limitations: Two rows of one key that arrive in one pull share received_at, and 
 | Aging | tier: hot, until: follows finra_short_volume |
 | Quality | completeness: unknown, timeliness: none, uniqueness: one row per (trade_report_date, symbol, reporting_facility, market_code) by construction, validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention (the definition travels with the database) |
-| Loss signal | signal: none, alert: none |
+| Loss signal | signal: derived: a view of finra_short_volume, which holds the rows and whose signals show a loss, alert: those of finra_short_volume: FinraRowsSkipped, FinraDateIncomplete |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -1599,8 +1581,8 @@ Limitations: entry_hash is computed and checked by the rig, not the database; th
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a model entry has its lines and ranking at commit (deferred trigger), timeliness: a model entry after its first open is refused, uniqueness: (period, book, model_id, comparator); prev_hash unique, validity: an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none, alert: none |
-| Alerts | none |
+| Loss signal | signal: rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log), alert: ForwardLogCheckFailed, ForwardLogCheckMissed |
+| Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1637,7 +1619,7 @@ Limitations: Entered by hand from public filings; nothing checks a fund for even
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: only events someone entered, timeliness: none, uniqueness: (symbol, kind, event_date), validity: kind check constraint; never updated (trigger) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none, alert: none |
+| Loss signal | signal: none: the table is outside the hash chain that rig verify-log checks; the operator types its rows (rig event add), no service feeds it, and triggers refuse an update or delete, alert: none |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -1675,8 +1657,8 @@ Limitations: Written only with their entry; a row for an existing entry is refus
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: an entry's rows at commit, timeliness: with its entry, uniqueness: (entry_id, rank); (entry_id, symbol), validity: an entry and every child row in one transaction (trigger on the entry row's xmin); never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none, alert: none |
-| Alerts | none |
+| Loss signal | signal: rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; these rows are in their entry's hash; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log), alert: ForwardLogCheckFailed, ForwardLogCheckMissed |
+| Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1713,8 +1695,8 @@ Limitations: Written only with their entry; a row for an existing entry is refus
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: an entry's rows at commit, timeliness: with its entry, uniqueness: (entry_id, section, position), validity: an entry and every child row in one transaction (trigger on the entry row's xmin); never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none, alert: none |
-| Alerts | none |
+| Loss signal | signal: rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; these rows are in their entry's hash; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log), alert: ForwardLogCheckFailed, ForwardLogCheckMissed |
+| Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1751,8 +1733,8 @@ Limitations: Written only with their entry; a row for an existing entry is refus
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: an entry's rows at commit, timeliness: with its entry, uniqueness: (entry_id, symbol); (entry_id, rank), validity: an entry and every child row in one transaction (trigger on the entry row's xmin); never updated or deleted (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none, alert: none |
-| Alerts | none |
+| Loss signal | signal: rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; these rows are in their entry's hash; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log), alert: ForwardLogCheckFailed, ForwardLogCheckMissed |
+| Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1979,7 +1961,7 @@ Limitations: A date can have several complete runs (two polls on one New York da
 | Aging | tier: hot, until: follows its tables |
 | Quality | completeness: complete runs only, timeliness: none, uniqueness: listing_snapshots_latest: one run per date, so (snapshot_date, source, symbol) is unique; listing_snapshot_complete_runs: one row per run (unique partial index), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: none, alert: none |
+| Loss signal | signal: derived: a view of listing_snapshot_runs, which holds the rows and whose signals show a loss, alert: those of listing_snapshot_runs: ListingRunFailed, ListingDayMissing |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -2016,8 +1998,8 @@ Limitations: A run whose run message never arrived (the poller died after the ro
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a trigger refuses a complete row whose declared counts differ from the stored rows, and any row after a complete one, timeliness: marketstore_listing_last_complete_run_timestamp_seconds, uniqueness: one complete row per run (unique partial index), validity: check constraints on status and on completed_at being set exactly when complete |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_listing_runs_total{outcome="failed"}; marketstore_listing_last_complete_run_timestamp_seconds, alert: none |
-| Alerts | none |
+| Loss signal | signal: marketstore_listing_runs_total{outcome="failed"}; marketstore_listing_last_complete_run_timestamp_seconds, alert: ListingRunFailed, ListingDayMissing |
+| Alerts | ListingRunFailed, ListingRowsSkipped: the poller's and the store's counters, a first count of any size included; ListingDayMissing: no run completed by 10:00 PM New York (11:00 PM in March and the first days of November), while the day can still be fetched (alert-rules.yaml) |
 | Sensitivity | operational |
 | Retention | unlimited |
 
@@ -2054,8 +2036,8 @@ Limitations: Rows of a run that never completed (a poller that died, a half-read
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a run completes only when the stored rows per source equal the counts the poller declared, checked by go-market-store and by a trigger on listing_snapshot_runs; go-event-feed fails a run whose file is truncated (no trailer), whose SEC fields differ from the expected ones or that has no rows, timeliness: EventFeedPollerStale for poller listing_snapshots, a daily run (interval 24h); marketstore_listing_last_complete_run_timestamp_seconds, uniqueness: primary key (run_id, source, symbol); go-event-feed drops a repeated symbol within a source and counts it (eventfeed_listing_rows_skipped_total{reason}), validity: check constraints on source and security_class; the consumer skips and counts messages of another version, undecodable, missing a field or with a bad run id, source or date (marketstore_listing_messages_skipped_total{reason}) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_listing_runs_total{outcome="failed"}; marketstore_listing_messages_skipped_total{reason}; eventfeed_listing_runs_total{outcome}, alert: none |
-| Alerts | EventFeedPollerStale, producer side; NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-listings (alert-rules.yaml) |
+| Loss signal | signal: marketstore_listing_runs_total{outcome="failed"}; eventfeed_listing_runs_total{outcome="failed"}; marketstore_listing_messages_skipped_total{reason}; eventfeed_listing_rows_skipped_total{source,reason}; marketstore_listing_last_complete_run_timestamp_seconds, alert: ListingRunFailed, ListingRowsSkipped, ListingDayMissing |
+| Alerts | EventFeedPollerStale, producer side; NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store-listings (alert-rules.yaml); ListingRunFailed, ListingRowsSkipped: the poller's and the store's counters, a first count of any size included; ListingDayMissing: no run completed by 10:00 PM New York (11:00 PM in March and the first days of November), while the day can still be fetched (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -2092,7 +2074,7 @@ Limitations: It shows only the newest complete run of a date, so an earlier comp
 | Aging | tier: hot, until: follows its tables |
 | Quality | completeness: complete runs only, timeliness: none, uniqueness: listing_snapshots_latest: one run per date, so (snapshot_date, source, symbol) is unique; listing_snapshot_complete_runs: one row per run (unique partial index), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: none, alert: none |
+| Loss signal | signal: derived: a view of listing_snapshots, which holds the rows and whose signals show a loss, alert: those of listing_snapshots: ListingRunFailed, ListingRowsSkipped, ListingDayMissing |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -2751,8 +2733,8 @@ Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adj
 | Aging | tier: hot, until: 180 days; tier: compressed, until: forever |
 | Quality | completeness: a fetch is complete only when its stored rows equal its declared row_count and dates (price_fetches trigger), timeliness: the monthly job; marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: primary key (source, symbol, trade_date, fetch_id), validity: a row joins only a loading fetch of its own source and symbol (trigger); adjustment check constraint; row_hash length |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_price_fetches_total{outcome="failed"}; marketstore_price_messages_skipped_total, alert: none |
-| Alerts | none |
+| Loss signal | signal: marketstore_price_fetches_total{outcome="failed"}; marketstore_price_messages_skipped_total; the load Jobs' status and last success; not seen: up to 5% of symbols the loader refuses in a run that exits 0 (market-data phase 28i decides that exit), alert: PriceFetchFailed, PriceRowsSkipped, PriceLoadFailed, PriceLoadMissed, RawDailyPricesMissed |
+| Alerts | PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily, once it exists (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -2794,8 +2776,8 @@ Limitations: A fetch whose closing message never arrived stays loading for ever 
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a trigger refuses a complete row whose declared count or dates differ from the stored rows, and any row after a complete one, timeliness: marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: one complete row per fetch (unique partial index), validity: check constraints on kind, base_fetch_id, symbol and completed_at |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_price_fetches_total{outcome="failed"}, alert: none |
-| Alerts | none |
+| Loss signal | signal: marketstore_price_fetches_total{outcome="failed"}; the load Jobs' status and last success; not seen: up to 5% of symbols the loader refuses in a run that exits 0 (market-data phase 28i decides that exit), alert: PriceFetchFailed, PriceLoadFailed, PriceLoadMissed, RawDailyPricesMissed |
+| Alerts | PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily, once it exists (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -2832,7 +2814,7 @@ Limitations: A symbol has several complete full fetches once Schwab re-adjusts i
 | Aging | tier: hot, until: follows its table |
 | Quality | completeness: complete fetches only, timeliness: none, uniqueness: one row per fetch (unique partial index), validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: none, alert: none |
+| Loss signal | signal: derived: a view of price_fetches, which holds the rows and whose signals show a loss, alert: those of price_fetches: PriceFetchFailed, PriceLoadFailed, PriceLoadMissed, RawDailyPricesMissed |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |

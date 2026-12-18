@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.finra
 name: FINRA
-version: 1.0.0
+version: 1.0.1
 status: active
 domain: market-data
 description:
@@ -45,12 +45,13 @@ customProperties:
   - property: backup
     value: none # the NATS volume is a Longhorn PVC (k8s/platform/nats/values.yaml); BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only
   - property: lossSignal
-    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes; eventfeed_publish_errors_total", alert: "none: a full discard-new stream refuses publishes, which only eventfeed_publish_errors_total shows, and no alert reads it (NatsStreamAtByteCap warns of low headroom, see alerts)" }
+    value: { signal: "nats_stream_total_bytes against nats_stream_limit_bytes (a full discard-new stream refuses publishes); eventfeed_publish_errors_total, which no alert reads: a refused publish ends the sweep with its date unrecorded, and the next daily run pulls the date again; marketstore_finra_messages_skipped_total{reason}", alert: "NatsStreamAtByteCap, FinraRowsSkipped" }
   - property: alerts
     value:
       - "EventFeedPollerStale, producer side (k8s/platform/observability/templates/alert-rules.yaml)"
       - "NatsConsumerNotPulling (once the durable reports), NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-finra (alert-rules.yaml); NatsConsumerBacklog fires during the first run's backfill if the publisher outpaces the consumer"
       - "NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml)"
+      - "FinraDateIncomplete, FinraRowsSkipped: the poller's and the store's counters, a first count of any size included (alert-rules.yaml)"
   - property: sensitivity
     value: public market data
   - property: measure
