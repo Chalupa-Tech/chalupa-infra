@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (market-data phase-28c: timescaledb's memory limit)
+
+- `timescaledb`'s memory limit goes from 1Gi to 2Gi: compressing `price_daily` peaked at 866Mi and batched reads of it at 943Mi, and a read of the whole table was OOMKilled (2026-12-18 03:14 UTC).
+  The sync restarts the database, which has one instance; go-market-store retries the writes that fail meanwhile.
+
 ### Changed (market-data phase-28c: the price history CronJob runs)
 
 - `go-schwab-feed-prices` is no longer suspended: it runs on Saturdays at 06:00 New York.
