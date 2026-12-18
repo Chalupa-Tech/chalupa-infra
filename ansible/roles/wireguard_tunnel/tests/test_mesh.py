@@ -13,6 +13,7 @@ Exits 1 and names each problem.
 import copy
 import ipaddress as ip
 import pathlib
+import re
 import sys
 
 import yaml
@@ -75,6 +76,9 @@ def problems(inv):
         for peer in gateway["wg_peers"]:
             if peer.get("endpoint"):
                 endpoints.setdefault(peer["name"], set()).add(peer["endpoint"])
+                # One spelling per address, so the comparisons below hold.
+                if not re.fullmatch(r"(\d+\.){3}\d+:[1-9]\d*", peer["endpoint"]):
+                    found.append(f"{host}: {peer['name']} needs an IPv4:port endpoint")
     for name, used in endpoints.items():
         if len(used) > 1:
             found.append(f"{name} is dialled at different endpoints: {sorted(used)}")
@@ -187,6 +191,8 @@ def self_test(inv):
             endpoint=peer(g, "tpi1", "dpi2")["endpoint"])),
         ("have the same endpoint", lambda g, n: [peer(g, h, "dpi3").update(
             endpoint=peer(g, h, "dpi2")["endpoint"]) for h in ("oracle1", "tpi1")]),
+        ("needs an IPv4:port", lambda g, n: [peer(g, h, "dpi3").update(
+            endpoint="73.95.229.48:051821") for h in ("oracle1", "tpi1")]),
         ("is listed for both", lambda g, n: peer(g, "tpi1", "dpi3")["allowed_ips"].append("192.168.2.0/24")),
         ("is listed for both", lambda g, n: peer(g, "dpi3", "oracle1")["allowed_ips"].append("10.100.0.2")),
         ("is listed twice", lambda g, n: g["oracle1"]["wg_peers"].append(
