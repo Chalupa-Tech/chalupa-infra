@@ -68,6 +68,19 @@ def problems(inv):
         found.append(f"two gateways share a wg_tunnel_ip: {tunnel}")
     if len({g["wg_public_key"] for g in gateways.values()}) != len(gateways):
         found.append("two gateways share a wg_public_key")
+    # One address and port per gateway, whoever dials it: two gateways behind
+    # one router differ only in the forwarded port.
+    endpoints = {}
+    for host, gateway in gateways.items():
+        for peer in gateway["wg_peers"]:
+            if peer.get("endpoint"):
+                endpoints.setdefault(peer["name"], set()).add(peer["endpoint"])
+    for name, used in endpoints.items():
+        if len(used) > 1:
+            found.append(f"{name} is dialled at different endpoints: {sorted(used)}")
+        for other, others in endpoints.items():
+            if name < other and used & others:
+                found.append(f"{name} and {other} have the same endpoint: {sorted(used & others)}")
     for host, gateway in gateways.items():
         seen = {}
         for peer in gateway["wg_peers"]:
@@ -82,6 +95,8 @@ def problems(inv):
                 found.append(f"{host} lists {name}, but {name} does not list {host}")
             elif not peer.get("endpoint") and not back[0].get("endpoint"):
                 found.append(f"{host} and {name}: neither has an endpoint for the other")
+            elif not back[0].get("endpoint") and not int(peer.get("persistent_keepalive", 25)):
+                found.append(f"{host}: no persistent_keepalive to {name}, which cannot dial back")
             for net in map(ip.ip_network, peer["allowed_ips"]):
                 if net in seen:
                     found.append(f"{host}: {net} is listed for both {seen[net]} and {name}; the last one wins")
@@ -89,25 +104,45 @@ def problems(inv):
     if found:
         return found
 
+    # Each site's LAN, by the address of its gateway there. oracle1 joins the
+    # cluster with its tunnel address, so it is known as its site's only gateway.
+    lan = {}
+    for site in {n["site"] for n in nodes.values()}:
+        here = [g for g in gateways if nodes[g]["site"] == site]
+        via = next(n["via"] for n in nodes.values() if n["site"] == site)
+        owner = [g for g in here if nodes[g]["ip"] == via]
+        if not owner and len(here) == 1 and nodes[here[0]]["ip"] == tunnel[here[0]]:
+            owner = here
+        if not owner:
+            found.append(f"{site}: no gateway has its wg_local_gateway {via}")
+        else:
+            lan[site] = (via, owner[0])
+    if found:
+        return found
+
     for node, facts in nodes.items():
         routes = [ip.ip_network(net) for net in facts["routes"]]
-        owner = [g for g in gateways if nodes[g]["ip"] == facts["via"]]
+        owner = lan[facts["site"]][1]
         if node in gateways:
             mine = node
             # A second gateway's wider tunnel prefix would take the addresses of
             # its own site's gateway, which is not one of its peers.
             site = [g for g in gateways if nodes[g]["site"] == facts["site"]]
-            if len(site) > 1 and owner != [node] and not gateways[node]["wg_tunnel_ip"].endswith("/32"):
+            if len(site) > 1 and owner != node and not gateways[node]["wg_tunnel_ip"].endswith("/32"):
                 found.append(f"{node}: wg_tunnel_ip must be a /32 on a site's second gateway")
-        elif not owner:
-            found.append(f"{node}: no gateway has its wg_local_gateway {facts['via']}")
-            continue
         else:
-            mine = owner[0]
+            mine = owner
             for far in gateways:
                 if nodes[far]["site"] != facts["site"] and not any(
                         ip.ip_address(nodes[far]["ip"]) in net for net in routes):
                     found.append(f"{node}: no wg_remote_subnets route to {far} ({nodes[far]['ip']})")
+        for site, (address, far) in lan.items():
+            if site == facts["site"]:
+                continue
+            if not any(ip.ip_address(address) in net for net in routes):
+                found.append(f"{node}: no wg_remote_subnets route to {site}'s LAN ({address})")
+            if peer_for(gateways[mine], address) != far:
+                found.append(f"{node} to {site}'s LAN ({address}): {mine} does not send it to {far}")
         for far, far_gateway in gateways.items():
             if nodes[far]["site"] == facts["site"]:
                 continue
@@ -122,46 +157,50 @@ def problems(inv):
 
 
 def self_test(inv):
-    """Each kind of mistake must be found, or a pass means nothing."""
-    def broken(change):
-        bad = copy.deepcopy(inv)
-        change(bad["gateways"])
-        return problems(bad)
+    """Each kind of mistake must be found, and named, or a pass means nothing."""
+    def peer(g, host, name):
+        return next(p for p in g[host]["wg_peers"] if p["name"] == name)
 
-    def broken_node(**facts):
-        bad = copy.deepcopy(inv)
-        bad["nodes"]["dpi1"].update(facts)
-        return problems(bad)
-
-    def peer(gateways, host, name):
-        return next(p for p in gateways[host]["wg_peers"] if p["name"] == name)
-
-    def stolen(g):  # dpi3's address left to dpi2's /24, as a one-sided edit would
-        peer(g, "oracle1", "dpi3")["allowed_ips"].remove("192.168.2.250/32")
-
-    cases = {
-        "a stale public key": lambda g: peer(g, "tpi1", "dpi2").update(public_key="old"),
-        "a one-sided peer": lambda g: g["tpi1"]["wg_peers"].remove(peer(g, "tpi1", "dpi3")),
-        "no endpoint on either side": lambda g: peer(g, "tpi1", "oracle1").pop("endpoint"),
-        "a subnet given to two peers": lambda g: peer(g, "tpi1", "dpi3")["allowed_ips"].append("192.168.2.0/24"),
-        "an answer through the other gateway": stolen,
-        "a shared tunnel address": lambda g: g["dpi3"].update(wg_tunnel_ip="10.100.0.1/24"),
-        "a prefix listed twice, spelled differently":
-            lambda g: peer(g, "dpi3", "oracle1")["allowed_ips"].append("10.100.0.2"),
-        "a wide tunnel prefix on the second gateway": lambda g: g["dpi3"].update(wg_tunnel_ip="10.100.0.4/24"),
-    }
-    results = {name: broken(change) for name, change in cases.items()}
-
-    def share_key(g):  # every reference agrees, and WireGuard still sees one peer
+    def share_key(g, n):  # every reference agrees, and WireGuard still sees one peer
         key = g["dpi2"]["wg_public_key"]
         g["dpi3"]["wg_public_key"] = key
         for host in ("oracle1", "tpi1"):
             peer(g, host, "dpi3")["public_key"] = key
 
-    results["a key shared by two gateways"] = broken(share_key)
-    results["a next hop no gateway has"] = broken_node(via="192.168.2.99")
-    results["a missing client route"] = broken_node(routes=["192.168.1.0/24"])
-    return [f"self-test: {name} was not found" for name, got in results.items() if not got]
+    def unlisted(g, n):
+        del g["dpi3"]
+
+    cases = [
+        ("wrong public key", lambda g, n: peer(g, "tpi1", "dpi2").update(public_key="old")),
+        ("does not list", lambda g, n: g["tpi1"]["wg_peers"].remove(peer(g, "tpi1", "dpi3"))),
+        ("is not in wg_gateways", unlisted),
+        ("neither has an endpoint", lambda g, n: peer(g, "tpi1", "oracle1").pop("endpoint")),
+        ("cannot dial back", lambda g, n: peer(g, "tpi1", "dpi3").update(persistent_keepalive=0)),
+        # dpi3 dialled on the port forwarded to dpi2: by one side, then by both
+        ("at different endpoints", lambda g, n: peer(g, "tpi1", "dpi3").update(
+            endpoint=peer(g, "tpi1", "dpi2")["endpoint"])),
+        ("have the same endpoint", lambda g, n: [peer(g, h, "dpi3").update(
+            endpoint=peer(g, h, "dpi2")["endpoint"]) for h in ("oracle1", "tpi1")]),
+        ("is listed for both", lambda g, n: peer(g, "tpi1", "dpi3")["allowed_ips"].append("192.168.2.0/24")),
+        ("is listed for both", lambda g, n: peer(g, "dpi3", "oracle1")["allowed_ips"].append("10.100.0.2")),
+        ("share a wg_tunnel_ip", lambda g, n: g["dpi3"].update(wg_tunnel_ip="10.100.0.1/32")),
+        ("share a wg_public_key", share_key),
+        ("must be a /32", lambda g, n: g["dpi3"].update(wg_tunnel_ip="10.100.0.4/24")),
+        # the way out, then only the way back
+        ("leaves dpi3 for None", lambda g, n: peer(g, "dpi3", "oracle1")["allowed_ips"].remove("10.100.0.3/32")),
+        ("answers through dpi2", lambda g, n: peer(g, "oracle1", "dpi3")["allowed_ips"].remove("192.168.2.250/32")),
+        ("does not send it to", lambda g, n: peer(g, "tpi1", "oracle1")["allowed_ips"].remove("10.0.0.0/24")),
+        ("has its wg_local_gateway", lambda g, n: [n[h].update(via="192.168.2.99") for h in ("dpi1", "dpi2", "dpi3", "fw1")]),
+        ("route to tpi1", lambda g, n: n["dpi1"].update(routes=["10.100.0.0/24", "10.0.0.0/24"])),
+        ("'s LAN (", lambda g, n: n["dpi1"].update(routes=["10.100.0.0/24", "192.168.1.0/24"])),
+    ]
+    missed = []
+    for expected, change in cases:
+        bad = copy.deepcopy(inv)
+        change(bad["gateways"], bad["nodes"])
+        if not any(expected in problem for problem in problems(bad)):
+            missed.append(f"self-test: nothing reported '{expected}'")
+    return missed
 
 
 def main():

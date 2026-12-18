@@ -11,6 +11,9 @@ tests:
     input_series:
       - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="oracle1", result="success", pod="a"}'
         values: '0+6x30 180x40'
+      # Failing probes are no sign of life, under whichever name they are counted.
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="oracle1", result="error", pod="a"}'
+        values: '0x30 0+6x40'
       - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="10.42.4.25", result="error", pod="a"}'
         values: '0x30 0+6x40'
       - series: 'telemetry_mesh_probe_total{source_node="dpi2", target_node="oracle1", result="success", pod="b"}'
@@ -18,10 +21,10 @@ tests:
       - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
         values: '1x70'
     alert_rule_test:
-      - eval_time: 42m
+      - eval_time: 43m
         alertname: MeshPathDown
         exp_alerts: []
-      - eval_time: 47m
+      - eval_time: 44m
         alertname: MeshPathDown
         exp_alerts:
           - exp_labels: {severity: warning, source_node: dpi3, target_node: oracle1}

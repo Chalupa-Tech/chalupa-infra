@@ -10,6 +10,8 @@
 # firewalls all have to be right) and is never given a packet to carry. A
 # gateway without a wg0 gets a temporary interface with no address and no route.
 # Both are removed at the end, whatever the result. Nothing is written to disk.
+# A peer wg0 already has is checked as it runs, not as the repo has it: a changed
+# endpoint for one of those is proven only by wireguard.yml's last play.
 - name: Rehearse the WireGuard tunnels
   hosts: wg_gateways
   become: true

@@ -20,10 +20,10 @@
   hosts: wg_gateways
   gather_facts: false
   tasks:
-    - name: Reach each peer's tunnel and node address through wg0
+    - name: Reach each peer's tunnel, node and site LAN address through wg0
       ansible.builtin.shell: |
         set -eu
-        for address in {{ hostvars[item.name].wg_tunnel_ip.split('/')[0] }} {{ hostvars[item.name].k3s_node_ip }}; do
+        for address in {{ hostvars[item.name].wg_tunnel_ip.split('/')[0] }} {{ hostvars[item.name].k3s_node_ip }} {{ hostvars[item.name].wg_local_gateway }}; do
           case "$(ip -o route get "$address")" in
             *' dev wg0 '*) ;;
             *) echo "$address does not leave through wg0"; exit 1 ;;
