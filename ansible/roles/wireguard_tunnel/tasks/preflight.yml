@@ -1,0 +1,26 @@
+---
+# etcd refuses a peer whose address is not in its certificate, and a server's
+# connections to another site leave from wg_tunnel_ip. K3s puts that address in
+# the certificate when it restarts on a config.yaml that lists it (k3s_config).
+# Reads only. Every K3s server here runs the embedded etcd, so a missing
+# certificate is a failure, not a pass.
+- name: Read the addresses in K3s's etcd peer certificate
+  ansible.builtin.command: >-
+    openssl x509 -noout -ext subjectAltName
+    -in /var/lib/rancher/k3s/server/tls/etcd/peer-server-client.crt
+  register: wireguard_tunnel_etcd_cert
+  changed_when: false
+  check_mode: false
+  when: "group_names | intersect(['k3s_servers', 'k3s_ha_servers', 'k3s_oci_servers']) | length > 0"
+
+- name: Stop if etcd would refuse this node's tunnel address
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}'s etcd certificate does not list {{ wg_tunnel_ip }}.
+      First run `ansible-playbook playbooks/k3s-rolling-restart.yml --limit {{ inventory_hostname }}
+      -e k3s_restart_drain=false -e k3s_restart_reboot=false`. Nothing was changed.
+  when:
+    - wireguard_tunnel_etcd_cert is not skipped
+    - >-
+      wg_tunnel_ip.split('/')[0] not in
+      (wireguard_tunnel_etcd_cert.stdout | regex_findall('IP Address:([0-9.]+)'))

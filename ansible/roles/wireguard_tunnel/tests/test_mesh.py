@@ -82,6 +82,12 @@ def problems(inv):
             if name < other and used & others:
                 found.append(f"{name} and {other} have the same endpoint: {sorted(used & others)}")
     for host, gateway in gateways.items():
+        names = [peer["name"] for peer in gateway["wg_peers"]]
+        if len(set(names)) != len(names):  # WireGuard keeps only the last block's AllowedIPs
+            found.append(f"{host}: a peer is listed twice: {names}")
+        for node, facts in nodes.items():
+            if facts["site"] == nodes[host]["site"] and peer_for(gateway, facts["ip"]):
+                found.append(f"{host}: {peer_for(gateway, facts['ip'])} takes the address of {node}, on its own LAN")
         seen = {}
         for peer in gateway["wg_peers"]:
             name = peer["name"]
@@ -183,6 +189,9 @@ def self_test(inv):
             endpoint=peer(g, h, "dpi2")["endpoint"]) for h in ("oracle1", "tpi1")]),
         ("is listed for both", lambda g, n: peer(g, "tpi1", "dpi3")["allowed_ips"].append("192.168.2.0/24")),
         ("is listed for both", lambda g, n: peer(g, "dpi3", "oracle1")["allowed_ips"].append("10.100.0.2")),
+        ("is listed twice", lambda g, n: g["oracle1"]["wg_peers"].append(
+            dict(peer(g, "oracle1", "tpi1"), allowed_ips=["192.168.9.0/24"]))),
+        ("on its own LAN", lambda g, n: peer(g, "dpi3", "oracle1")["allowed_ips"].append("192.168.2.24/32")),
         ("share a wg_tunnel_ip", lambda g, n: g["dpi3"].update(wg_tunnel_ip="10.100.0.1/32")),
         ("share a wg_public_key", share_key),
         ("must be a /32", lambda g, n: g["dpi3"].update(wg_tunnel_ip="10.100.0.4/24")),

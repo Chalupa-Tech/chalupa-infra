@@ -65,20 +65,11 @@ No gateway, no double encapsulation, no additional software.
 **Adding a gateway or moving a path to another tunnel**
 
 1. On a new gateway that is a K3s server: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit <node> -e k3s_restart_drain=false -e k3s_restart_reboot=false`.
-2. `ansible-playbook playbooks/wireguard-rehearse.yml`: every tunnel must complete a handshake, with no traffic on the new ones.
+2. Check from outside that each new endpoint's port reaches its gateway: the site router's forward, the OCI security list.
 3. `ansible-playbook playbooks/wireguard.yml --limit <changed gateways> -e wg_gateway_apply=true -e wg_serial=<how many>`.
    All of them at once: while only one end has the new AllowedIPs the path is dead.
-   The run fails unless every peer answers through wg0.
-4. To go back, run step 3 from the commit before the change, and on a gateway that had no wg0, `systemctl disable --now wg-quick@wg0`.
-
-**Limits**
-
-- dpi1 and fw1 still reach the other sites through dpi2 only, and lose them with it.
-- dpi3 does not fall back to dpi2 when its own tunnel breaks: the other sites answer it through its own peer.
-  To send it through dpi2 again, remove the dpi3 peer on oracle1 and tpi1 and stop wg0 on dpi3.
-- `MeshPathDown` fires when one node cannot reach another's pods for 15 minutes while both are up, which is what a single broken tunnel looks like.
-
-`roles/wireguard_tunnel/tests/test_mesh.py` checks in CI that the keys agree, every peer is listed on both sides, and each path returns through the tunnel it left by.
+   Nothing is written unless every one of them is reachable and ready, and the run fails unless every peer answers through its own tunnel.
+4. To go back: on a gateway that had no wg0, `systemctl disable --now wg-quick@wg0`; on the others, `wireguard.yml` from the commit before the change, with `-e wg_gateway_apply=true`.
 
 ### When to remove the workaround
 
