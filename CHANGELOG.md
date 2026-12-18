@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dpi1` and `fw1` still use `dpi2` (`docs/adr/007-cross-site-wireguard-routing.md`).
 - The `wireguard_tunnel` role restarts a changed wg0 before it checks it; it used to report the old interface.
   It pings the peers named in `wg_peers`, so `wg_transit_peers` is gone.
-- `wireguard.yml` with `wg_gateway_apply=true` fails unless every peer answers through wg0 and every server's etcd accepts the others, and before it changes any gateway if one is unreachable or a server's etcd certificate does not list its tunnel address.
+- `wireguard.yml` with `wg_gateway_apply=true` fails unless every peer answers through its own tunnel and each server joined to another by one can reach its etcd, and before it changes any gateway if one is unreachable or a server's etcd certificate does not list its tunnel address.
 - `test_mesh.py` fails CI on peers that disagree on a key, are listed on one side only, or answer through another tunnel.
 
 ### Changed (fw-infra phase-13: one OpenBao member per node is now a rule)
@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (fw-infra phase-13: an alert for one broken path between nodes)
 
 - `MeshPathDown`: no mesh probe from one node reached another's pod for 15 minutes while that node is Ready.
+
+### Fixed (fw-infra phase-13: the rolling restart did not check the server it restarted)
+
+- `k3s-rolling-restart.yml` asks the restarted server about etcd, not `dpi2`, which answers ok while the restarted member is still out.
 
 ### Fixed (fw-infra phase-13: a tunnel repair limited to dpi1 or fw1 was refused)
 

@@ -94,7 +94,7 @@ Stopping wg0 before oracle1 has rejoined under another address takes it out of t
 1. Stop wg0: `ansible wg_gateways -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`
 2. Remove the cross-site routes that `client.yml` put in NetworkManager or systemd-networkd on every node that is not its site's gateway
 3. Remove the dustin router forwards for UDP 51821 and 51822
-4. Restart K3s on servers to reset flannel-wg peer endpoints
+4. Restart K3s on the servers, one at a time, to reset flannel-wg peer endpoints: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit <node> -e k3s_restart_drain=false -e k3s_restart_reboot=false`, and the next only when etcd has all three members again
 
 ## Alternatives considered
 

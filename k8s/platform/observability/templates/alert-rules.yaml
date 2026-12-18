@@ -143,6 +143,7 @@ spec:
         # success counter now: a prober restarted while its path is down has none.
         # Blind to a pair that never worked (a new node: wireguard.yml checks its
         # tunnels) and to a prober that is not scraped (TargetDown covers it).
+        # Clears by itself once a pair has been silent for the whole 7 days.
         - alert: MeshPathDown
           expr: |
             (
