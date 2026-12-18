@@ -1,14 +1,15 @@
 {{- /* A counter (s, a selector) that counted anything in the last 30 minutes,
 summed by the labels in "by". Three clauses, because the counter's series
-begins with its first count: a rise; a series that did not exist 30 minutes
-ago; any count in a process younger than that, which covers a restarted
-container that counts again under the same labels. A scrape gap that held 30
-minutes ago can repeat an old count once; it cannot hide a new one. */}}
+begins with its first count: a rise; a series seen in those 30 minutes that
+did not exist in the 10 before them, even if its process has since gone; any
+count in a process younger than both, which covers a restarted container that
+counts again under the same labels. Only a scrape gap longer than 10 minutes
+can repeat an old count, once; that is chosen over missing a new one. */}}
 {{- define "modelTables.counted" -}}
 sum by ({{ .by }}) (
   increase({{ .s }}[30m]) > 0
-  or ({{ .s }} > 0 unless {{ .s }} offset 30m)
-  or ({{ .s }} > 0 and on (namespace, pod) (time() - process_start_time_seconds) < 1800)
+  or (max_over_time({{ .s }}[30m]) > 0 unless last_over_time({{ .s }}[10m] offset 30m))
+  or ({{ .s }} > 0 and on (namespace, pod) (time() - process_start_time_seconds) < 2400)
 )
 {{- end }}
 apiVersion: operator.victoriametrics.com/v1beta1
@@ -745,29 +746,42 @@ spec:
         # (listing_snapshot_runs, 2026-12-09 to 2026-12-17), and a third
         # attempt would end by about 9:52 PM, so this asks at 10:00 PM: 02:00 UTC in
         # daylight time, 03:00 UTC in standard time. PromQL has no time zone,
-        # so the months that are wholly daylight time are named; in the rest
-        # of March and the first days of November it asks at 11:00 PM.
-        # 9:00 PM is never before 01:00 UTC and the previous day's run never
-        # ends after it, so "complete since 01:00 UTC" is "complete today".
-        # max_over_time keeps the time across a go-market-store restart, which
-        # sets the gauge to 0; vector(0) covers a gauge that is not reported.
+        # so the months that are wholly daylight time are named; on the
+        # daylight time days of March and November it asks from 11:00 PM to
+        # 1:00 AM, an hour late.
+        # 9:00 PM is never before 01:00 UTC, so both sides must have finished
+        # since then: the store, and the poller, because the store may be
+        # working through the day before's run. max_over_time keeps the times
+        # across a restart, which sets the store's gauge to 0 and the poller's
+        # to its start (a run takes minutes, so a time within a minute of the
+        # start is no run); vector(0) covers a gauge that is not reported. A
+        # metrics outage at this hour therefore fires too: the day cannot be
+        # fetched tomorrow, so not knowing is worth a look.
         - alert: ListingDayMissing
           expr: |
             (
               (max(max_over_time(marketstore_listing_last_complete_run_timestamp_seconds[6h])) or vector(0))
               < (time() - time() % 86400 + 3600)
+              or
+              (
+                max(max_over_time((
+                  eventfeed_last_success_timestamp_seconds{poller="listing_snapshots"}
+                  > on (namespace, pod) (process_start_time_seconds + 60)
+                )[6h:1m])) or vector(0)
+              )
+              < (time() - time() % 86400 + 3600)
             )
             and on ()
             (
-              (hour() >= 3 and hour() < 5)
-              or (hour() == 2 and month() >= 4 and month() <= 10)
+              (hour() >= 2 and hour() < 4 and month() >= 4 and month() <= 10)
+              or (hour() >= 3 and hour() < 5 and (month() < 4 or month() > 10))
             )
           for: 2m
           labels:
             severity: error
           annotations:
             summary: "No complete listing snapshot for today: it is lost at midnight New York"
-            description: "No listing run has completed since 9:00 PM New York, and the files of a past day cannot be fetched again. Before midnight New York: check the go-event-feed log for 'listing snapshot', then restart go-event-feed, which takes a day that is due and not recorded as soon as it starts. If the log says 'listing snapshot already published', go-event-feed sent the day and go-market-store did not complete it: check go-market-store and the market-store-listings consumer first; a fresh run needs the day's key deleted from bucket LISTINGS_STATE before the restart."
+            description: "Since 9:00 PM New York either go-event-feed has finished no listing run or go-market-store has completed none, and the files of a past day cannot be fetched again. Before midnight New York: check the go-event-feed log for 'listing snapshot', then restart go-event-feed, which takes a day that is due and not recorded as soon as it starts. If the log says 'listing snapshot already published', go-event-feed sent the day and go-market-store did not complete it: check go-market-store and the market-store-listings consumer first; a fresh run needs the day's key deleted from bucket LISTINGS_STATE before the restart."
 
         - alert: PriceFetchFailed
           expr: |

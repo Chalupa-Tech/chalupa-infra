@@ -84,7 +84,7 @@ tests:
               namespace: schwab-ddowell
               job: go-event-feed
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: ListingRunFailed
         exp_alerts: []
 
@@ -164,7 +164,7 @@ tests:
               namespace: schwab-ddowell
               job: go-market-store
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: ListingRunFailed
         exp_alerts: []
 
@@ -249,7 +249,7 @@ tests:
               job: go-market-store
               reason: decode
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: ListingRowsSkipped
         exp_alerts: []
 
@@ -334,7 +334,7 @@ tests:
               job: go-event-feed
               reason: duplicate_symbol
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: ListingRowsSkipped
         exp_alerts: []
 
@@ -414,7 +414,7 @@ tests:
               namespace: schwab-ddowell
               kind: full
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: PriceFetchFailed
         exp_alerts: []
 
@@ -494,7 +494,7 @@ tests:
               namespace: schwab-ddowell
               reason: fetch_closed
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: PriceRowsSkipped
         exp_alerts: []
 
@@ -574,7 +574,7 @@ tests:
               namespace: schwab-ddowell
               dataset: finra_short_volume
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: FinraDateIncomplete
         exp_alerts: []
 
@@ -659,7 +659,7 @@ tests:
               job: go-market-store
               reason: bad_hash
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: FinraRowsSkipped
         exp_alerts: []
 
@@ -749,7 +749,7 @@ tests:
               dataset: finra_short_interest
               reason: bad_number
               severity: warning
-      - eval_time: 155m
+      - eval_time: 165m
         alertname: FinraRowsSkipped
         exp_alerts: []
 
@@ -781,6 +781,10 @@ tests:
   - name: 'a listing day that completes is quiet (standard time)'
     interval: 1m
     input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x128 7740x300'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
         values: '-78660x128 7740x300'
     alert_rule_test:
@@ -798,6 +802,10 @@ tests:
   - name: 'a listing day with no run fires from 10 PM to midnight New York (standard time)'
     interval: 1m
     input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x128 7740x300'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
         values: '-78660x430'
     alert_rule_test:
@@ -821,6 +829,10 @@ tests:
   - name: 'a run that completes late ends the alert'
     interval: 1m
     input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x128 7740x300'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
         values: '-78660x210 12660x200'
     alert_rule_test:
@@ -837,6 +849,10 @@ tests:
   - name: 'a restart after the run resets the gauge and stays quiet'
     interval: 1m
     input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x128 7740x300'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
         values: '-78660x128 7740x20'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-2"}'
@@ -852,6 +868,10 @@ tests:
   - name: 'a restart on a day with no run still fires'
     interval: 1m
     input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x128 7740x300'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
         values: '-78660x100'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-2"}'
@@ -880,6 +900,10 @@ tests:
     interval: 1m
     start_timestamp: 1784073600
     input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '1783873600x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '1783994940x68 1784077740x300'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
         values: '1783991340x300'
     alert_rule_test:
@@ -891,16 +915,23 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: error
-      - eval_time: 3h30m
+      - eval_time: 3h55m
         alertname: ListingDayMissing
         exp_alerts:
           - exp_labels:
               severity: error
+      - eval_time: 4h5m
+        alertname: ListingDayMissing
+        exp_alerts: []
 
   - name: 'a daylight time day that completes is quiet'
     interval: 1m
     start_timestamp: 1784073600
     input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '1783873600x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '1783994940x68 1784077740x300'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
         values: '1783991340x68 1784077740x300'
     alert_rule_test:
@@ -915,6 +946,10 @@ tests:
     interval: 1m
     start_timestamp: 1793664000
     input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '1793464000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '1793585340x128 1793671740x300'
       - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
         values: '1793585340x128 1793671740x300'
     alert_rule_test:
@@ -1238,4 +1273,102 @@ tests:
     alert_rule_test:
       - eval_time: 16h
         alertname: RawDailyPricesMissed
+        exp_alerts: []
+
+  # The store catches up on the last run at 01:30 UTC; the poller never ran.
+  - name: 'the day before completing late does not hide a day with no run'
+    interval: 1m
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '-78660x89 5400x340'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x430'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x430'
+    alert_rule_test:
+      - eval_time: 3h5m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+
+  # The gauge starts at the process's start, here 02:30 UTC.
+  - name: 'a poller restart is not a run'
+    interval: 1m
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '-78660x89 5400x340'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x149 9000x280'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x149 9002x280'
+    alert_rule_test:
+      - eval_time: 3h5m
+        alertname: ListingDayMissing
+        exp_alerts:
+          - exp_labels:
+              severity: error
+
+  # The run ended at 02:09 UTC, the restart came at 02:30.
+  - name: 'a poller restart after the run is quiet'
+    interval: 1m
+    input_series:
+      - series: 'marketstore_listing_last_complete_run_timestamp_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '-78660x128 7740x300'
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1"}'
+        values: '-200000x149 9000x280'
+      - series: 'eventfeed_last_success_timestamp_seconds{namespace="schwab-ddowell", job="go-event-feed", pod="ef-1", poller="listing_snapshots"}'
+        values: '-78660x128 7740x20 9002x280'
+    alert_rule_test:
+      - eval_time: 3h5m
+        alertname: ListingDayMissing
+        exp_alerts: []
+      - eval_time: 4h55m
+        alertname: ListingDayMissing
+        exp_alerts: []
+
+  # One sample, then a stale marker.
+  - name: 'a burst scraped once before its process went fires'
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '0x100 stale'
+      - series: 'marketstore_price_messages_skipped_total{namespace="schwab-ddowell", job="go-market-store", pod="ms-1", reason="fetch_closed"}'
+        values: '_x99 61009 stale'
+    alert_rule_test:
+      - eval_time: 101m
+        alertname: PriceRowsSkipped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: schwab-ddowell
+              reason: fetch_closed
+      - eval_time: 125m
+        alertname: PriceRowsSkipped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: schwab-ddowell
+              reason: fetch_closed
+      - eval_time: 135m
+        alertname: PriceRowsSkipped
+        exp_alerts: []
+
+  # The gap is at 100 to 108 minutes.
+  - name: 'a scrape gap of up to 10 minutes does not repeat an old count'
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '0x99 _x8 0x200'
+      - series: 'marketstore_price_messages_skipped_total{namespace="schwab-ddowell", job="go-market-store", pod="ms-1", reason="fetch_closed"}'
+        values: '7x99 _x8 7x200'
+    alert_rule_test:
+      - eval_time: 112m
+        alertname: PriceRowsSkipped
+        exp_alerts: []
+      - eval_time: 134m
+        alertname: PriceRowsSkipped
+        exp_alerts: []
+      - eval_time: 137m
+        alertname: PriceRowsSkipped
         exp_alerts: []

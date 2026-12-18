@@ -56,7 +56,7 @@ for r in rules:
     # A bare increase() misses a counter's first appearance: every counter is
     # read through modelTables.counted, which has all three clauses.
     for s in re.findall(r"increase\((.+?)\[30m\]\)", r["expr"]):
-        assert s + " offset 30m" in r["expr"] and "process_start_time_seconds" in r["expr"], r["alert"]
+        assert s + "[10m] offset 30m" in r["expr"] and "process_start_time_seconds" in r["expr"], r["alert"]
     assert len(re.findall(r"_total\b", r["expr"])) == 4 * len(re.findall(r"increase\(", r["expr"])), r["alert"] + ": a counter read outside modelTables.counted"
 
 # The CronJobs the rules name are the ones the charts render.
@@ -72,6 +72,7 @@ assert not check.get("suspend"), "rig-verify-log is suspended"
 pod = check["jobTemplate"]["spec"]["template"]["spec"]
 assert pod["containers"][0]["args"] == ["verify-log"], pod["containers"][0].get("args")
 assert not [v for v in pod["volumes"] if "persistentVolumeClaim" in v], "the check must not wait for the rig's volume"
+assert "PGPASSWORD" not in {e["name"] for e in pod["containers"][0]["env"]}, "the check needs one login, not the reader's too"
 assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] for v in pod["volumes"]}
 
 # ListingDayMissing rests on the poll's hour.
