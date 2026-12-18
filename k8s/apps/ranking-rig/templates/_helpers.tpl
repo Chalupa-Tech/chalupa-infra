@@ -11,7 +11,11 @@ app.kubernetes.io/part-of: ranking-rig
 
 {{/* The chain in use. Empty is the first chain's directories, which are closed (values.yaml). */}}
 {{- define "ranking-rig.chainSuffix" -}}
-{{- required "storage.chainSuffix is empty: that is the first counted chain, which is closed" .Values.storage.chainSuffix -}}
+{{- $suffix := .Values.storage.chainSuffix | toString }}
+{{- if not (regexMatch "^-([2-9]|[1-9][0-9]+)$" $suffix) }}
+{{- fail (printf "storage.chainSuffix is -2, -3, ..., not %q: nothing else names a chain in use, and no suffix is the first one, which is closed" $suffix) }}
+{{- end }}
+{{- $suffix -}}
 {{- end }}
 
 {{- define "ranking-rig.jobSpec" -}}
