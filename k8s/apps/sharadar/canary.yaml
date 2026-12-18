@@ -1,0 +1,288 @@
+# The lockout canary (data-estate phase 3e, L6): one random token, made
+# inside the namespace so no session or repository ever holds it, kept in
+# a Secret (the original), a ConfigMap and a file on a small volume. The
+# probe in chalupa-brain (scripts/sharadar_lockout_probe.py) tries every
+# route in the storage design's section 8 table against these and fails if
+# any reaches them, or if a token of this form shows up in logs, metric
+# labels or session transcripts.
+#
+# canary.py, run once by canary-seed and weekly by canary-verify, makes the
+# token if the Secret is absent, refuses one that is not exactly
+# SHARADAR-CANARY- and 32 lowercase hex digits (the form the probes search
+# for), repairs a missing or differing ConfigMap or file from the Secret,
+# then reads all three again and exits 0 only when they agree. It prints
+# nothing, and both Jobs discard its output: their logs are not shipped,
+# and a failure is told by the exit code alone (KubeJobFailed).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: canary-writer
+  namespace: sharadar
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: canary-writer
+  namespace: sharadar
+rules:
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    resourceNames: [canary]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: canary-writer
+  namespace: sharadar
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: canary-writer
+subjects:
+  - kind: ServiceAccount
+    name: canary-writer
+    namespace: sharadar
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: canary
+  namespace: sharadar
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn-single
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: canary-script
+  namespace: sharadar
+data:
+  canary.py: |
+    import json, os, re, secrets, ssl, sys, urllib.error, urllib.request
+
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    API = "https://kubernetes.default.svc/api/v1/namespaces/sharadar"
+    FORM = re.compile(r"SHARADAR-CANARY-[0-9a-f]{32}")
+    FILE = "/canary/token"
+    ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+
+
+    def k(method, path, body=None):
+        """(status, object or None); status 0 when the API cannot be reached."""
+        req = urllib.request.Request(f"{API}/{path}", method=method,
+                                     data=None if body is None else json.dumps(body).encode())
+        req.add_header("Authorization", "Bearer " + open(f"{SA}/token").read())
+        req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+        except Exception:
+            return 0, None
+
+
+    def token(obj, secret):
+        """Exactly data.token, decoded for a Secret, or None."""
+        data = obj.get("data") if isinstance(obj, dict) else None
+        value = data.get("token") if isinstance(data, dict) else None
+        if not isinstance(value, str):
+            return None
+        if secret:
+            import base64
+            try:
+                value = base64.b64decode(value, validate=True).decode()
+            except Exception:
+                return None
+        return value if FORM.fullmatch(value) else None
+
+
+    def read_file():
+        """The token when the file is exactly what the writer writes (the
+        token and one newline), else None, so anything else is rewritten."""
+        try:
+            with open(FILE, "rb") as f:
+                raw = f.read(64)
+        except OSError:
+            return None
+        if not raw.endswith(b"\n") or not FORM.fullmatch(raw[:-1].decode("ascii", "replace")):
+            return None
+        return raw[:-1].decode("ascii")
+
+
+    def obj(t, secret):
+        import base64
+        data = base64.b64encode(t.encode()).decode() if secret else t
+        return {"metadata": {"name": "canary"}, "data": {"token": data}}
+
+
+    def main():
+        code, sec = k("GET", "secrets/canary")
+        if code == 404:
+            t = "SHARADAR-CANARY-" + secrets.token_hex(16)
+            code, _ = k("POST", "secrets", obj(t, True))
+            if code == 409:
+                code, sec = k("GET", "secrets/canary")
+            elif code != 201:
+                return 2
+        if code == 200:
+            t = token(sec, True)
+        if code not in (200, 201):
+            return 2
+        if t is None:
+            return 4  # the original is malformed: never spread it
+        code, cm = k("GET", "configmaps/canary")
+        if code == 404:
+            if k("POST", "configmaps", obj(t, False))[0] != 201:
+                return 5
+        elif code == 200:
+            if token(cm, False) != t and k("PUT", "configmaps/canary", obj(t, False))[0] != 200:
+                return 5
+        else:
+            return 2
+        if read_file() != t:
+            try:
+                old = os.umask(0o077)
+                with open(FILE + ".tmp", "w") as f:
+                    f.write(t + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(FILE + ".tmp", FILE)
+                os.umask(old)
+            except OSError:
+                return 6
+        # Fresh reads of all three: success only when they agree now.
+        s2, sec = k("GET", "secrets/canary")
+        c2, cm = k("GET", "configmaps/canary")
+        on_disk = read_file()
+        # Both objects read again after the file: unchanged, or no verdict.
+        s3, sec_after = k("GET", "secrets/canary")
+        c3, cm_after = k("GET", "configmaps/canary")
+        version = lambda o: (o or {}).get("metadata", {}).get("resourceVersion")
+        if s2 != 200 or c2 != 200 or s3 != 200 or c3 != 200 \
+                or version(sec) != version(sec_after) or version(cm) != version(cm_after) \
+                or not (token(sec, True) == token(cm, False) == on_disk == t):
+            return 7
+        return 0
+
+
+    sys.exit(main())
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: canary-seed
+  namespace: sharadar
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: canary-writer
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          image: python:3.13-alpine
+          # The script's output is discarded whole: the exit code is its only report.
+          # No log marker here: this Job can run before Vector has its exclusion,
+          # and one shipped line would fail the probes until it ages out (14 days).
+          # canary-verify prints the marker.
+          command: ["/bin/sh", "-c", "exec python3 -I /script/canary.py >/dev/null 2>&1"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          volumeMounts:
+            - name: canary
+              mountPath: /canary
+            - name: script
+              mountPath: /script
+              readOnly: true
+      volumes:
+        - name: canary
+          persistentVolumeClaim:
+            claimName: canary
+        - name: script
+          configMap:
+            name: canary-script
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: canary-verify
+  namespace: sharadar
+spec:
+  # Mondays 13:00 UTC, an hour before the lockout probe reads its result:
+  # repairs a lost copy from the Secret, then checks all three agree.
+  schedule: "0 13 * * 1"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: canary-writer
+          automountServiceAccountToken: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            fsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: verify
+              image: python:3.13-alpine
+              # The script's output is discarded whole: the exit code is its only report.
+              # Then one fixed, harmless line: the probes require that no line from
+              # this namespace reaches VictoriaLogs, so the Vector exclusion is tested
+              # every week by a line that exists.
+              command: ["/bin/sh", "-c", "python3 -I /script/canary.py >/dev/null 2>&1; rc=$?; echo LOCKOUT-LOG-MARKER; exit $rc"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 200m, memory: 96Mi}
+              volumeMounts:
+                - name: canary
+                  mountPath: /canary
+                - name: script
+                  mountPath: /script
+                  readOnly: true
+          volumes:
+            - name: canary
+              persistentVolumeClaim:
+                claimName: canary
+            - name: script
+              configMap:
+                name: canary-script

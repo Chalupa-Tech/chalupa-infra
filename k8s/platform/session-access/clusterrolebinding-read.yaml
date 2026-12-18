@@ -1,0 +1,16 @@
+# The session identity reads every resource but Secrets, cluster-wide
+# (data-estate phase 3e, L1). User claude-session is the CN of the client
+# certificate in the sessions' kubeconfig; it is in no group but
+# system:authenticated.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: claude-session-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-read
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session

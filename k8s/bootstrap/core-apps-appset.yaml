@@ -68,6 +68,16 @@ spec:
             path: k8s/platform/cert-manager
             namespace: cert-manager
             wave: "0"
+          # Data-estate phase 3e: who may deploy to namespace sharadar (L5)
+          # and what the claude-session identity may do (L1, L2).
+          - name: argocd-projects
+            path: k8s/platform/argocd-projects
+            namespace: argocd
+            wave: "0"
+          - name: session-access
+            path: k8s/platform/session-access
+            namespace: default
+            wave: "0"
           - name: argo-rollouts
             path: k8s/platform/argo-rollouts
             namespace: argo-rollouts

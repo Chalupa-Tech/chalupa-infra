@@ -1,0 +1,118 @@
+# Where the session identity may write (operator, 2026-12-17: the namespaces
+# sessions use plus the empty ones; never sharadar, kube-system,
+# longhorn-system, openbao, argocd, observability, cnpg-system,
+# external-secrets, cert-manager or argo-rollouts). Add a namespace only
+# after checking that no ServiceAccount in it reaches beyond it, and add it
+# to namespaces.yaml too.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-write
+  namespace: schwab-ddowell
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-write
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-write
+  namespace: nats
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-write
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-write
+  namespace: ranking-rig
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-write
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-write
+  namespace: telemetry-mesh
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-write
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-write
+  namespace: go-notify
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-write
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-write
+  namespace: ci
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-write
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-write
+  namespace: ddowell
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-write
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-write
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: claude-session-write
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session

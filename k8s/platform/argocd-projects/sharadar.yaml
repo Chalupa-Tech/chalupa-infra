@@ -1,0 +1,36 @@
+# Licensed Sharadar data lives only in namespace sharadar, and only
+# Applications in this project may deploy there (data-estate phase 3e, L5).
+# Its one cluster-scoped kind is the namespace itself; phase 3f adds the
+# CloudNativePG kinds the database needs.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: sharadar
+  namespace: argocd
+spec:
+  description: Licensed Sharadar data (restricted; operator review on every change)
+  sourceRepos:
+    - https://github.com/Chalupa-Tech/chalupa-infra.git
+  destinations:
+    - namespace: sharadar
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: ""
+      kind: ServiceAccount
+    - group: batch
+      kind: Job
+    - group: batch
+      kind: CronJob
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding

@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No stored row changes.
 - Data contracts: `price_daily`, `price_fetches`, `price_fetches_complete` and the `PRICES` stream describe `raw_daily`; `candles` is marked not for research (overwritten in place, no receipt time); the `PRICES` message ids are corrected to what go-schwab-feed sends.
 
+### Security (fw-infra phase-13: the wg0 private keys were public)
+
+- `dpi2` and `oracle1` have new wg0 key pairs, applied to all three gateways by hand on 2026-12-18 (`wireguard.yml` with `wg_gateway_apply=true`).
+  The old private keys, and `tpi2`'s, were committed to this public repository in plain-text `vault.yml` files on 2026-03-28, so treat them as known to anyone.
+  `tpi1`'s key was always encrypted and does not change.
+- The new keys are encrypted with Ansible Vault, and `tpi2`'s key files are deleted: the gateways dropped it as a peer on 2026-03-29, and it needs a new key if it returns.
+- CI fails when a vault file under `ansible/` is not encrypted, or when a variable in `ansible/inventory/` whose name says it is a secret holds a literal (`scripts/ci-tests/ansible-vault-encrypted-test.py`).
+
+### Added (data-estate phase-3n: loss alerts for the tables the model reads)
+
+- Alert group `model-tables`: 12 rules over prices, FINRA short interest and short volume, the listing snapshots and the forward log, none of which any alert read.
+  `ListingDayMissing` fires at 10:00 PM New York when the day has no complete listing run, two hours before the day is lost.
+- The counter rules also read a counter's first appearance and a restarted process: on 2026-12-17 the store skipped 61,009 price rows in one burst, and `increase()` on VictoriaMetrics returned 0 for it.
+- `rig-verify-log` (chart `ranking-rig`): a daily `rig verify-log`, read-only, whose failure or absence alerts.
+  It does not see the newest entries gone, as after an old backup is restored.
+- The contracts of these tables, their views, streams and state buckets name their signal and alert, or why they need none.
+
 ### Changed (market-data phase-28c: timescaledb's memory limit)
 
 - `timescaledb`'s memory limit goes from 1Gi to 2Gi: compressing `price_daily` peaked at 866Mi and batched reads of it at 943Mi, and a read of the whole table was OOMKilled (2026-12-18 03:14 UTC).

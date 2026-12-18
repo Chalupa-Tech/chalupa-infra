@@ -26,6 +26,27 @@
     exclusive: false
   loop: "{{ managed_users }}"
 
+# A retired key that is still some user's current key would lock that user out.
+- name: Check that no retired key is still in use
+  ansible.builtin.assert:
+    that:
+      - item.0.key.split()[1] not in lookup('file', item.1.pubkey_file)
+    fail_msg: "A retired key of {{ item.0.user }} is still in {{ item.1.pubkey_file | basename }}"
+    quiet: true
+  loop: "{{ user_setup_retired_keys | product(managed_users) | list }}"
+  loop_control:
+    label: "{{ item.0.user }} / {{ item.1.name }}"
+
+- name: Remove retired keys
+  ansible.posix.authorized_key:
+    user: "{{ item.user }}"
+    key: "{{ item.key }}"
+    path: "/home/{{ item.user }}/.ssh/authorized_keys"
+    state: absent
+  loop: "{{ user_setup_retired_keys }}"
+  loop_control:
+    label: "{{ item.user }}"
+
 - name: Configure passwordless sudo for managed users
   ansible.builtin.lineinfile:
     path: /etc/sudoers.d/{{ item.name }}

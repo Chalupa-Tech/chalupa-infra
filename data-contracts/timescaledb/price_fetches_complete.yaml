@@ -46,7 +46,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention" # the definition travels with the database
   - property: lossSignal
-    value: { signal: "none", alert: "none" }
+    value: { signal: "derived: a view of price_fetches, which holds the rows and whose signals show a loss", alert: "those of price_fetches: PriceFetchFailed, PriceLoadFailed, PriceLoadMissed, RawDailyPricesMissed" }
   - property: alerts
     value: none
   - property: sensitivity

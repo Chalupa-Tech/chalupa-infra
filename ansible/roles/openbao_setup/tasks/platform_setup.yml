@@ -272,3 +272,44 @@
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
   changed_when: true
   no_log: true
+
+# ----- Sharadar: the licensed data's credentials (data-estate phase 3e, L4) -----
+#
+# Sharadar's API key, and later its database logins, live under
+# secret/data/sharadar/*. Only the sharadar namespace's service account reads
+# them; no user policy names the path (policy-user.hcl.j2 grants only
+# secret/data/<app>-<user>/*, and sharadar is no such app), so a session
+# holding the operator's token cannot read it either. The operator writes the
+# key with an admin login outside sessions:
+#   bao kv put secret/sharadar/api api_key=-   (value on stdin)
+
+- name: Write sharadar-reader policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/sharadar-reader-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # Sharadar's credentials, read by namespace sharadar only.
+        path "secret/data/sharadar/*" {
+          capabilities = ["read"]
+        }
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
+- name: Write sharadar K8s auth role
+  ansible.builtin.shell: |
+    kubectl exec -n openbao openbao-0 -- sh -c "
+      BAO_TOKEN={{ openbao_setup_root_token }} bao write auth/kubernetes/role/sharadar-role \
+        bound_service_account_names=sharadar \
+        bound_service_account_namespaces=sharadar \
+        policies=sharadar-reader-policy \
+        ttl=1h
+    "
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  changed_when: true
+  no_log: true
