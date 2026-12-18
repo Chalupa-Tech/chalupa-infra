@@ -24,6 +24,7 @@ spec:
       {{- $pod := $spec.template.spec }}
       {{- $rig := index $pod.containers 0 }}
       {{- $_ := set $rig "args" (list "verify-log") }}
+      {{- $_ := set $rig "resources" .Values.verifyLog.resources }}
       {{- /* It connects as the forward log's writer only, the one login that may read the log's tables and that the command uses. */}}
       {{- $env := list }}
       {{- range $rig.env }}{{ if not (has .name (list "PGUSER" "PGPASSWORD")) }}{{ $env = append $env . }}{{ end }}{{ end }}

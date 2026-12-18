@@ -57,13 +57,13 @@ template:
           - name: CHALUPA_RIG_LEDGER
             value: counted
           - name: CHALUPA_RIG_EVAL_DIR
-            value: "{{ .Values.storage.mountPath }}/eval"
+            value: "{{ .Values.storage.mountPath }}/eval{{ .Values.storage.chainSuffix }}"
           - name: CHALUPA_RIG_CACHE
-            value: "{{ .Values.storage.mountPath }}/cache"
+            value: "{{ .Values.storage.mountPath }}/cache{{ .Values.storage.chainSuffix }}"
           - name: CHALUPA_RIG_STATE
-            value: "{{ .Values.storage.mountPath }}/state"
+            value: "{{ .Values.storage.mountPath }}/state{{ .Values.storage.chainSuffix }}"
           - name: CHALUPA_RIG_FILES
-            value: "{{ .Values.storage.mountPath }}/files"
+            value: "{{ .Values.storage.mountPath }}/files{{ .Values.storage.chainSuffix }}"
           - name: TMPDIR
             value: /tmp
           # The database backend (rig/dbbackend.py) reads libpq's PG* variables,
