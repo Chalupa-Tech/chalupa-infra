@@ -41,8 +41,11 @@ resources:
   requests:
     cpu: 100m
     memory: 512Mi
+  # 1Gi was too small (2026-12-17 and 18): compressing price_daily peaked at
+  # 866Mi, batched reads of it at 943Mi, and a read of the whole table was
+  # OOMKilled. A change here restarts the database: there is one instance.
   limits:
-    memory: 1Gi
+    memory: 2Gi
 
 monitoring:
   enabled: true
