@@ -36,18 +36,20 @@ openbao:
           matchLabels:
             app.kubernetes.io/name: openbao
             component: server
+    # One member per node, always: two members on one node would make that
+    # node's loss a loss of quorum. Each member's local-path volume already
+    # ties it to its node, so this decides only where a member goes after its
+    # volume is recreated. The zone spread above stays soft on purpose: a dead
+    # site's nodes still count as an empty zone, and a hard rule would then
+    # refuse to place the replacement anywhere else.
     affinity: |
       podAntiAffinity:
-        preferredDuringSchedulingIgnoredDuringExecution:
-          - weight: 100
-            podAffinityTerm:
-              labelSelector:
-                matchExpressions:
-                  - key: app.kubernetes.io/name
-                    operator: In
-                    values:
-                      - openbao
-              topologyKey: kubernetes.io/hostname
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: openbao
+                component: server
+            topologyKey: kubernetes.io/hostname
     dataStorage:
       enabled: true
       size: 1Gi
