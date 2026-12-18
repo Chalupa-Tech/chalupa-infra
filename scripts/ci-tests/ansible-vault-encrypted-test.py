@@ -52,7 +52,7 @@ DESCRIBES = re.compile(r"^(?!vault_).*_(file|path|name|ttl)$", re.I)
 # One expression that starts with a variable. Quotes only as a subscript
 # (x['k']) or empty (default('')): {{ "text" }} and {{ 1234 }} are literals.
 REFERENCE = re.compile(
-    r"\s*\{\{-?\s*[a-z_]([^{}'\"]|\['\w+'\]|\[\"\w+\"\]|''|\"\")*\}\}\s*", re.I)
+    r"(?!.*(?<!\w)\d)\s*\{\{-?\s*[a-z_]([^{}'\"]|\['\w+'\]|\[\"\w+\"\]|''|\"\")*\}\}\s*", re.I)
 
 
 def is_payload(data: bytes) -> bool:
@@ -123,7 +123,10 @@ def check(root: pathlib.Path) -> tuple[int, list[str]]:
         path = root / name
         if path.is_symlink():
             problems.append(f"{name}: a symlink, so not checked")
-        elif is_payload(data := path.read_bytes()):
+        # The staged copy, which is what a commit publishes; in CI, the commit.
+        elif is_payload(data := subprocess.run(
+                ["git", "-C", str(root), "show", f":{name}"],
+                check=True, capture_output=True).stdout):
             continue
         elif vault:
             problems.append(f"{name}: not encrypted with Ansible Vault")
@@ -179,7 +182,7 @@ def self_test() -> None:
         inv + "host_vars/keys.yml": (
             b"openbao_unseal_key: x\noffsite_b2_key: x\noffsite_crypt_salt: x\n"
             b"wg_public_key: x\nminio_access_key: x\n", 3),
-        inv + "host_vars/number.yml": (b"a_pin: \"{{ 1234 }}\"\n", 1),
+        inv + "host_vars/number.yml": (b"a_pin: \"{{ x | default(1234) }}\"\n", 1),
         inv + "host_vars/ok/subscript.yml": (b"a_key: \"{{ vault_wg['k'] }}\"\n", 0),
         inv + "host_vars/tagged.yml": (b"a: !vault\n  b: x\nc: !vault [x]\n", 2),
         inv + "host_vars/secrets.yml": (b"secrets:\n  - x\n", 1),
@@ -197,6 +200,7 @@ def self_test() -> None:
             (root / name).write_bytes(b"not a variable file\n")
         (root / inv / "host_vars/link").symlink_to("ok")
         subprocess.run(["git", "-C", tmp, "add", "-A", "-f"], check=True)
+        (root / inv / "host_vars/plain/vault.yml").write_bytes(good)  # not staged
         checked, problems = check(root)
     assert f"{inv}host_vars/link: a symlink, so not checked" in problems, problems
     for name, (_, want) in cases.items():
