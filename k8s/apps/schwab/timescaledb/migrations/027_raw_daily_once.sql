@@ -13,24 +13,27 @@
 -- the store would discard the retry's rows. Every status row of a raw_daily fetch carries its session
 -- as first_date and last_date (015's checks), so first_date is the session.
 --
--- price_daily_guard is 015's with one more refusal: a row with adjustment 'none' joins only a raw_daily
--- fetch. 015 refused adjusted rows in a raw fetch but not the reverse; go-market-store refuses both
--- before it writes.
+-- A row with adjustment 'none' joins only a raw_daily fetch. 015's price_daily_guard refuses adjusted
+-- rows in a raw fetch but not the reverse; go-market-store refuses both before it writes. The refusal is
+-- a trigger and function of its own, fired for unadjusted rows alone: a replay of 015 cannot undo it,
+-- and the millions of adjusted rows of a load pay nothing for it.
 --
 -- No stored row is read, changed or deleted, except that the index reads price_fetches, which holds
--- about 13,000 rows and no raw_daily fetch (the live store, 2026-12-18); writes to it wait meanwhile.
--- Rows already in price_daily are not checked: the guard judges a row as it is inserted.
+-- about 13,000 rows and no raw_daily fetch (the live store, 2026-12-18); writes to it and to
+-- price_daily wait meanwhile. Rows already in price_daily are not checked: the trigger judges a row as
+-- it is inserted.
 
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
--- The application roles can create in public: CREATE OR REPLACE keeps the owner of a function that is
--- already there, who could later change what it enforces (as in 015). It must be there, and ours.
+-- The application roles can create in public: CREATE OR REPLACE would keep a function of this name that
+-- one of them made, owner and all, who could later change what it enforces (as in 015).
 DO $$
 BEGIN
-  IF (SELECT r.rolname FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
-       WHERE p.oid = to_regprocedure('public.price_daily_guard()')) IS DISTINCT FROM current_user THEN
-    RAISE EXCEPTION '027: public.price_daily_guard() is missing or not owned by %', current_user;
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+              WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'price_daily_unadjusted_guard'
+                AND r.rolname <> current_user) THEN
+    RAISE EXCEPTION '027: refusing to replace public.price_daily_unadjusted_guard, not owned by %', current_user;
   END IF;
 END
 $$;
@@ -43,49 +46,24 @@ DROP INDEX IF EXISTS public.price_fetches_one_raw_daily;
 CREATE UNIQUE INDEX price_fetches_one_raw_daily
   ON public.price_fetches (source, first_date) WHERE kind = 'raw_daily' AND status = 'complete';
 
-CREATE OR REPLACE FUNCTION public.price_daily_guard() RETURNS trigger
+-- Fires after price_daily_guard (triggers fire in name order), which takes the fetch's lock and refuses
+-- a row whose fetch is not recorded. A fetch's kind never changes (price_fetches_guard).
+CREATE OR REPLACE FUNCTION public.price_daily_unadjusted_guard() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  latest    text;
-  first_row public.price_fetches%ROWTYPE;
+  fetch_kind text := (SELECT f.kind FROM public.price_fetches f WHERE f.fetch_id = NEW.fetch_id ORDER BY f.status_id LIMIT 1);
 BEGIN
-  IF current_setting('transaction_isolation') <> 'read committed' THEN
-    RAISE EXCEPTION 'price writes need READ COMMITTED: a snapshot taken before the fetch lock could miss what the last writer committed'
-      USING ERRCODE = 'integrity_constraint_violation';
-  END IF;
-  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.fetch_id::text, 0));
-  -- complete outranks failed outranks loading, then the newest: the identity is allocated before the
-  -- guard takes the lock, so status_id alone could put a late row above a complete one.
-  SELECT status INTO latest FROM public.price_fetches WHERE fetch_id = NEW.fetch_id
-   ORDER BY CASE status WHEN 'complete' THEN 3 WHEN 'failed' THEN 2 ELSE 1 END DESC, status_id DESC LIMIT 1;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'price fetch % has no status: record it loading before its rows', NEW.fetch_id
-      USING ERRCODE = 'integrity_constraint_violation';
-  END IF;
-  IF latest <> 'loading' THEN
-    RAISE EXCEPTION 'price fetch % is %: no row may join it', NEW.fetch_id, latest
-      USING ERRCODE = 'integrity_constraint_violation';
-  END IF;
-  SELECT * INTO first_row FROM public.price_fetches WHERE fetch_id = NEW.fetch_id ORDER BY status_id LIMIT 1;
-  IF first_row.source <> NEW.source THEN
-    RAISE EXCEPTION 'price fetch % is from %, a row from %', NEW.fetch_id, first_row.source, NEW.source
-      USING ERRCODE = 'integrity_constraint_violation';
-  END IF;
-  IF first_row.kind = 'raw_daily' THEN
-    IF NEW.adjustment <> 'none' OR (NEW.trade_date BETWEEN first_row.first_date AND first_row.last_date) IS NOT TRUE THEN
-      RAISE EXCEPTION 'raw_daily fetch % takes unadjusted rows from % to %, not a % row of %', NEW.fetch_id,
-        first_row.first_date, first_row.last_date, NEW.adjustment, NEW.trade_date
-        USING ERRCODE = 'integrity_constraint_violation';
-    END IF;
-  ELSIF NEW.adjustment = 'none' THEN
-    RAISE EXCEPTION 'price fetch % is of kind %: only a raw_daily fetch takes unadjusted rows', NEW.fetch_id, first_row.kind
-      USING ERRCODE = 'integrity_constraint_violation';
-  ELSIF first_row.symbol <> NEW.symbol THEN
-    RAISE EXCEPTION 'price fetch % is for %, a row for %', NEW.fetch_id, first_row.symbol, NEW.symbol
+  IF fetch_kind IS DISTINCT FROM 'raw_daily' THEN
+    RAISE EXCEPTION 'price fetch % is of kind %: only a raw_daily fetch takes unadjusted rows', NEW.fetch_id, fetch_kind
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   RETURN NEW;
 END;
 $$;
+
+DROP TRIGGER IF EXISTS price_daily_unadjusted_guard ON public.price_daily;
+CREATE TRIGGER price_daily_unadjusted_guard
+  BEFORE INSERT ON public.price_daily
+  FOR EACH ROW WHEN (NEW.adjustment = 'none') EXECUTE FUNCTION public.price_daily_unadjusted_guard();

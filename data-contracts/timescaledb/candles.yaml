@@ -7,7 +7,7 @@ status: active
 domain: market-data
 description:
   purpose: OHLCV bars per symbol and frequency, from two families of source, Schwab price history (5m, 30m, 1d) and bars derived from stored quotes (5m, 1h, 1d, source `quote`).
-  usage: Not for research. Rows are overwritten in place (the nightly backfill rewrites a symbol's history after a split) and no receipt time is stored, so a read gives prices as adjusted today, never as known then; research reads price_daily through price_series(symbol, as_of). For live use, go-paper-trader's warm-up, the reconciliation views and the Schwab Trading dashboard.
+  usage: Not for research. Rows are overwritten in place (the nightly backfill rewrites a symbol's history after a split) and no receipt time is stored, so a read gives prices as adjusted today, never as known then; price_daily through price_series(symbol, as_of) is the table for research. Read live by go-paper-trader's warm-up, the reconciliation views and the Schwab Trading dashboard, and, still, by the backtest CLI (see readers).
   limitations: Two series for the same instant can coexist under different `source` values and are not the same series (quote bars sit on UTC boundaries); the table has no 30m rows from quotes and no 1h rows from Schwab; the bar's receipt time is not stored.
 servers:
   - server: timescaledb
@@ -50,7 +50,7 @@ customProperties:
   - property: readers
     value:
       - go-paper-trader start-up warm-up and bars, RecentCandles (go-schwab-accounts-and-trading internal/store/candles.go:31, cmd/paper-trader/main.go:530)
-      - backtest CLI, run by hand, `--table candles` for bars (go-schwab-accounts-and-trading cmd/backtest/main.go:127), the one research reader, which is to move off this table (chalupa-brain workstreams/market-data/backlog.md)
+      - backtest CLI, run by hand, `--table candles` for bars (go-schwab-accounts-and-trading cmd/backtest/main.go:127), the one research reader; its results use prices as adjusted today, and moving it to price_series is planned, not done (chalupa-brain workstreams/market-data/backlog.md)
       - views candle_backfill_gaps*, candle_source_variance* (migration 001)
       - Schwab Trading dashboard, symbol list and candlestick panels (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:38,324)
       - papertrader role holds SELECT (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml GRANT)

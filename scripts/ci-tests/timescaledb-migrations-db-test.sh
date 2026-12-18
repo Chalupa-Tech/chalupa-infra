@@ -1798,7 +1798,11 @@ raw_row() {  # fetch_id date [source] [adjustment]
         VALUES ('${3:-schwab}', 'RAW', $2, 5, '${4:-none}', '$1', now(), now(), decode(repeat('00', 32), 'hex'))"
 }
 raw_whole() { pw "$(raw_st "$1" loading NULL "$2" "${3:-schwab}"); $(raw_row "$1" "$2" "${3:-schwab}")"; pw "$(raw_st "$1" complete 1 "$2" "${3:-schwab}")"; }
-guard027() { sql "SELECT md5(prosrc) || ' ' || pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'public.price_daily_guard()'::regprocedure"; }
+guard027() {  # the function, and its trigger on the hypertable and on every chunk
+  sql "SELECT coalesce((SELECT md5(prosrc) || ' ' || pg_get_userbyid(proowner) FROM pg_proc WHERE oid = to_regprocedure('public.price_daily_unadjusted_guard()')), 'none')
+       || ' ' || (SELECT count(*) FROM pg_trigger WHERE tgname = 'price_daily_unadjusted_guard' AND tgenabled = 'O' AND tgqual IS NOT NULL
+                   AND (tgrelid = 'public.price_daily'::regclass OR tgrelid IN (SELECT inhrelid FROM pg_inherits WHERE inhparent = 'public.price_daily'::regclass)))"
+}
 index027() { sql "SELECT coalesce((SELECT pg_get_indexdef(indexrelid) || ' ' || indisvalid FROM pg_index WHERE indexrelid = to_regclass('public.price_fetches_one_raw_daily')), 'none')"; }
 ledger027() { sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '027'"; }
 rows027() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM price_fetches)"; }
@@ -1806,34 +1810,39 @@ w1="(CURRENT_DATE - 10)" w2="(CURRENT_DATE - 9)"
 RA=00000000-0000-0000-0000-000000000301 RB=00000000-0000-0000-0000-000000000302 RC=00000000-0000-0000-0000-000000000303
 RD=00000000-0000-0000-0000-000000000304 RE=00000000-0000-0000-0000-000000000305 RF=00000000-0000-0000-0000-000000000306
 RG=00000000-0000-0000-0000-000000000307
-# 015's section re-ran 015, which put its own guard back: run 027 again to read what it leaves.
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '027'"
-out="$(migrate 2>&1)" || fail "027 over a re-run 015: $out"
 new027="$(guard027)"
+[ "${new027##* }" = "$(sql "SELECT count(*) + 1 FROM pg_inherits WHERE inhparent = 'public.price_daily'::regclass")" ] || fail "027: the trigger is not on price_daily and every chunk: $new027"
+# An unadjusted row in a full fetch is refused. 015's section replayed 015 with 027 recorded, so this also
+# shows that a replay of 015 does not undo it.
+refused_in_full027() {
+  spc_refused "$(st "$RC" full loading NULL NULL NULL); $(row "$RC" "$1" 10 | sed "s/'split'/'none'/")" "an unadjusted row in a full fetch$2" "is of kind full: only a raw_daily fetch takes unadjusted rows"
+}
+refused_in_full027 "$d1" " after a replay of 015"
+# A chunk made after the trigger has it too.
+refused_in_full027 "DATE '2101-06-01'" " in a new chunk"
 want027="CREATE UNIQUE INDEX price_fetches_one_raw_daily ON public.price_fetches USING btree (source, first_date) WHERE ((kind = 'raw_daily'::text) AND (status = 'complete'::text)) true"
-# The live database before 027: 015's guard, no index.
-sql "$(sed -n '/^CREATE OR REPLACE FUNCTION public.price_daily_guard()/,/^\$\$;/p' "$chart/migrations/015_price_history.sql")"
-sql "DROP INDEX price_fetches_one_raw_daily; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '027'"
+# The live database before 027: no trigger of its own, no index.
+sql "DROP TRIGGER price_daily_unadjusted_guard ON price_daily; DROP FUNCTION public.price_daily_unadjusted_guard();
+     DROP INDEX price_fetches_one_raw_daily; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '027'"
 old027="$(guard027)"
-[ "$old027" != "$new027" ] || fail "027 fixture: 015's guard is not back"
+[ "$old027" = "none 0" ] || fail "027 fixture: not as before 027: $old027"
 # Before it, an unadjusted row joins a full fetch (rolled back) and a session completes twice.
 sql "BEGIN; SET LOCAL ROLE price_writer; $(st "$RC" full loading NULL NULL NULL); $(row "$RC" "$d1" 10 | sed "s/'split'/'none'/"); ROLLBACK"
 raw_whole "$RA" "$w1"
 raw_whole "$RB" "$w1"
-# Two complete fetches of one session: 027 fails and leaves the guard, the index and the ledger as they were.
+# Two complete fetches of one session: 027 fails and leaves the trigger, the index and the ledger as they were.
 if out="$(migrate 2>&1)"; then fail "027 ran over a session with two complete fetches"; fi
 grep -q 'could not create unique index "price_fetches_one_raw_daily"' <<<"$out" || fail "027 over two complete fetches: wrong failure: $out"
 [ "$(guard027) $(index027) $(ledger027)" = "$old027 none 0" ] || fail "027 refused and changed something: $(guard027) $(index027) $(ledger027)"
 sql "SET price.allow_delete = on; DELETE FROM price_daily WHERE fetch_id = '$RB'; DELETE FROM price_fetches WHERE fetch_id = '$RB'"
-# A guard another role owns is not adopted.
-owner027="$(sql "SELECT current_user")"
-sql "ALTER FUNCTION public.price_daily_guard() OWNER TO marketstore"
-if out="$(migrate 2>&1)"; then fail "027 adopted a guard owned by marketstore"; fi
-grep -q "027: public.price_daily_guard() is missing or not owned by" <<<"$out" || fail "027 over a foreign guard: wrong failure: $out"
-sql "ALTER FUNCTION public.price_daily_guard() OWNER TO \"$owner027\""
+# A function of its name that another role owns is not adopted.
+sql "CREATE FUNCTION public.price_daily_unadjusted_guard() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; ALTER FUNCTION public.price_daily_unadjusted_guard() OWNER TO marketstore"
+if out="$(migrate 2>&1)"; then fail "027 adopted a function owned by marketstore"; fi
+grep -q "027: refusing to replace public.price_daily_unadjusted_guard" <<<"$out" || fail "027 over a foreign function: wrong failure: $out"
+sql "DROP FUNCTION public.price_daily_unadjusted_guard()"
 # The first run, over stored rows: nothing stored changes.
 before027="$(rows027)"
-out="$(migrate 2>&1)" || fail "027 from 015's guard: $out"
+out="$(migrate 2>&1)" || fail "027: $out"
 [ "$(guard027)" = "$new027" ] && [ "$(index027)" = "$want027" ] && [ "$(ledger027)" = 1 ] || fail "027: $(guard027) / $(index027) / $(ledger027)"
 [ "$(rows027)" = "$before027" ] || fail "027 changed the rows: $(rows027), was $before027"
 # A second fetch of the session loads, is refused its completion, and can then be failed.
@@ -1858,7 +1867,7 @@ pw "$(st "$RH" append loading NULL NULL NULL "$RG")"
 spc_refused "$(row "$RH" "$d3" 12 | sed "s/'split'/'none'/")" "an unadjusted row in an append" "is of kind append: only a raw_daily fetch takes unadjusted rows"
 spc_refused "$(raw_row "$RD" "$w2" schwab split)" "an adjusted row in a raw fetch" "takes unadjusted rows"
 spc_refused "$(raw_row "$RD" "$w1")" "a raw row of another session" "takes unadjusted rows"
-# 015's other refusals still stand in the replaced guard.
+# 015's refusals come first, and stand.
 spc_refused "$(raw_row 00000000-0000-0000-0000-0000000003ff "$w1")" "a row before its fetch is recorded" "has no status"
 spc_refused "$(raw_row "$RE" "$w2")" "a row joining a complete raw fetch" "is complete: no row may join it"
 spc_refused "$(raw_row "$RD" "$w2" other)" "a row of another source" "a row from other"

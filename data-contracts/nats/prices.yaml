@@ -23,11 +23,11 @@ schema:
   - name: prices.fetch
     physicalName: prices.fetch
     physicalType: subject
-    description: One message per fetch that closes it, status published (with row_count and dates) or failed. For raw_daily it names no symbol and carries the session as first and last date. Nats-Msg-Id is the fetch_id and the status, joined by a colon.
+    description: The message that closes a fetch, status published (with row_count and dates) or failed. A fetch can have both: a published message whose acknowledgment was lost is followed by a failed one, and the store keeps the status it records first. For raw_daily it names no symbol and carries the session as first and last date. Nats-Msg-Id is the fetch_id and the status, joined by a colon.
   - name: prices.action
     physicalName: prices.action
     physicalType: subject
-    description: One inferred corporate action (a split or a special dividend) per message. Nats-Msg-Id is a sha256 of the source, symbol, action, effective date, ratio, amount and the fetch that inferred it.
+    description: One inferred corporate action (a split or a special dividend) per message. Nats-Msg-Id is action: and the first 16 bytes, in hex, of a sha256 of the source, symbol, action, effective date, ratio, amount and the fetch that inferred it.
 slaProperties:
   - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 268435456 with discard new" }
 customProperties:

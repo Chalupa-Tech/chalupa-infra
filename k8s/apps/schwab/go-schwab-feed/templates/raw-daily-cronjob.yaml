@@ -17,7 +17,8 @@ are the prices CronJob's. */}}
 # that session, checks that nothing has been adjusted since its newest stored
 # bar, and publishes the bars as one raw_daily fetch on stream PRICES for
 # go-market-store (market-data phase 36; chalupa-brain data-estate brief
-# 2026-12-leak-boundaries, rule 1). A night not recorded is not recorded later.
+# 2026-12-leak-boundaries, rule 1). A run records the last session only, so a
+# session no run recorded before the next one closes is never recorded.
 #
 # rawDaily.suspend: true stops the schedule. Suspend it, and let
 # market-store-prices drain PRICES, before rolling go-market-store back below
