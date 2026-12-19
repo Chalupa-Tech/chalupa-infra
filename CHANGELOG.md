@@ -7,10 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed (data-estate phase 1zj: the migrations outgrew a client-side apply)
+### Fixed (the Market Overview panel shows its quotes)
 
-- Argo CD applies the `timescaledb-migrations` ConfigMap server-side: with migration 031 the files passed the 256 KiB an annotation may hold, and the timescaledb sync failed before it ran any migration.
-  CI now fails on a resource of that chart too large for the way it is applied.
+- The Schwab Trading dashboard's Market Overview panel lists every followed symbol, where it showed "No data": its five queries now return a table with a symbol column, which the panel joins them on.
 
 ### Fixed (the Backfill Gaps panel loads)
 
@@ -22,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TimescaleDB migration 030 comments every table, view and column the ranking model reads; a table comment's first line says what the dataset is used for.
 - `docs/schema/market`, one page per relation, written by `tbls` from the database the migrations build (`docs/schema/tbls.yml`).
   CI fails on a table or column the model reads without a comment, on a page that is not what the migrations give, and on a relation `rig_reader` may read that has no page.
+- Argo CD applies the `timescaledb-migrations` ConfigMap server-side: with migration 031 the files passed the 256 KiB an annotation may hold, and the timescaledb sync failed before it ran any migration.
+  CI now fails on a resource of that chart too large for the way it is applied.
 - TimescaleDB migration 031: `securities` and `security_symbols`, our own id for a security and the symbol each source uses for it, minted from the daily listing snapshot by an hourly job.
   `forward_log_lines` and `forward_log_rankings` gain a nullable `security_id`; an id is checked when the entry commits, and an entry without any is taken, so the writer deployed today keeps working.
 

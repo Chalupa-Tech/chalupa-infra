@@ -1,0 +1,29 @@
+# `rig_job.py trial` (py-ranking-rig) sends a counted trial's criteria in a
+# ConfigMap that its Job owns (data-estate phase 3r). This is the one ConfigMap
+# write a session holds, in this one namespace. It is not a verb of
+# claude-session-write, which is bound across the write set. No delete: the
+# ConfigMap goes with its Job. The weekly lockout probe fails on a ConfigMap
+# write anywhere else, or with any other verb.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: claude-session-rig-trial
+  namespace: ranking-rig
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: claude-session-rig-trial
+  namespace: ranking-rig
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: claude-session-rig-trial
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: claude-session
