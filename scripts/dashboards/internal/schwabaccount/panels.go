@@ -218,6 +218,7 @@ func allocation(y int) *piechart.PanelBuilder {
 	return piechart.NewPanelBuilder().
 		Id(202).
 		Title("Position Allocation").
+		Description("Shares of the long positions' value. Short positions and cash are left out.").
 		GridPos(layout.Pos(0, y, 12, 10)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", "SELECT symbol, market_value"+fromLatestPositions+
@@ -238,7 +239,7 @@ func dayPnLByPosition(y int) *bargauge.PanelBuilder {
 	return bargauge.NewPanelBuilder().
 		Id(203).
 		Title("Day P&L by Position").
-		Description(dayNote).
+		Description(dayNote + " A position without a figure is left out.").
 		GridPos(layout.Pos(12, y, 12, 10)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", "SELECT symbol, day_gain_loss"+fromDayPositions+

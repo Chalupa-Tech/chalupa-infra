@@ -527,6 +527,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "description": "Shares of the long positions' value. Short positions and cash are left out.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -586,7 +587,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "The last trading day's result until the next one opens; the Day P\u0026L tile at the top names the day.",
+      "description": "The last trading day's result until the next one opens; the Day P\u0026L tile at the top names the day. A position without a figure is left out.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -991,7 +992,7 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "description": "Every symbol the feed quotes.",
+      "description": "Every symbol the feed quotes. The quote panel above shows how old the quotes are.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,

@@ -140,7 +140,7 @@ func marketOverview(y int) *table.PanelBuilder {
 	return table.NewPanelBuilder().
 		Id(403).
 		Title("Market Overview").
-		Description("Every symbol the feed quotes.").
+		Description("Every symbol the feed quotes. The quote panel above shows how old the quotes are.").
 		GridPos(layout.Pos(0, y, 24, 10)).
 		Datasource(datasources.Victoria()).
 		WithTarget(quotes("price", "schwab_quote_price")).
