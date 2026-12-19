@@ -27,13 +27,15 @@ const (
 	// bars and those built from quotes; Schwab's wins, and a quote bar fills
 	// in until it arrives. Quote bars without volume are closed hours. A day's
 	// two bars start at different hours, so days are matched by date and drawn
-	// at noon UTC, which is the same date in New York. The averages start
-	// before the visible range, so they are whole from its first bar.
+	// at noon UTC, which is the same date in New York. Of two Schwab bars for
+	// one day the later start is the kept one (data-contracts, candles:
+	// uniqueness). The averages start before the visible range, so they are
+	// whole from its first bar, and need 20 bars with a close.
 	barsQuery = "WITH bars AS (SELECT DISTINCT ON (bar) CASE WHEN frequency = '1d' THEN time_bucket('1 day', time) + INTERVAL '12 hours' ELSE time END AS bar," +
 		" open, high, low, close, volume FROM candles" +
-		" WHERE symbol = '$symbol' AND frequency = CASE WHEN " + fineBars + " THEN '5m' ELSE '1d' END AND volume > 0" +
+		" WHERE symbol = '$symbol' AND frequency = CASE WHEN " + fineBars + " THEN '5m' ELSE '1d' END AND volume > 0 AND close IS NOT NULL" +
 		" AND time >= $__timeFrom()::timestamptz - CASE WHEN " + fineBars + " THEN INTERVAL '5 days' ELSE INTERVAL '45 days' END" +
-		" AND time <= $__timeTo()::timestamptz ORDER BY bar, (source = 'quote'))," +
+		" AND time <= $__timeTo()::timestamptz ORDER BY bar, (source = 'quote'), time DESC)," +
 		" averaged AS (SELECT *, count(*) OVER w AS n, avg(close) OVER w AS mean, stddev(close) OVER w AS dev FROM bars" +
 		" WINDOW w AS (ORDER BY bar ROWS BETWEEN 19 PRECEDING AND CURRENT ROW))" +
 		" SELECT bar AS time, open, high, low, close, volume, CASE WHEN n = 20 THEN mean END AS sma20," +

@@ -78,7 +78,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "The last trading day's result, until the next one starts.",
+      "description": "The last trading day's result, until the next one opens at 9:30 AM New York time.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -127,7 +127,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT to_char(time AT TIME ZONE 'America/New_York' - INTERVAL '4 hours', 'Dy Mon DD') AS day, day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND abs(day_gain_loss) \u003e= 0.01 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now())",
+          "rawSql": "SELECT to_char((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1), 'Dy Mon DD') AS day, day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '8 days' AND time \u003c= now() AND time \u003e= ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '4 hours') AT TIME ZONE 'America/New_York' AND time \u003c ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '27 hours') AT TIME ZONE 'America/New_York')",
           "refId": "A"
         }
       ],
@@ -367,7 +367,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "Click a symbol for its price chart. Day P\u0026L: The last trading day's result until the next one starts; the Day P\u0026L tile at the top names the day. An option is counted as 100 shares a contract.",
+      "description": "Click a symbol for its price chart. Day P\u0026L: The last trading day's result until the next one opens; the Day P\u0026L tile at the top names the day. It is blank for a position changed since. An option is counted as 100 shares a contract.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -514,7 +514,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", current_price AS \"Price\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END AS \"Unrealized P\u0026L\", day_pl AS \"Day P\u0026L\", day_pct AS \"Day P\u0026L %\" FROM (SELECT * FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day') p LEFT JOIN (SELECT symbol, day_gain_loss AS day_pl, day_gain_loss_pct AS day_pct FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND abs(day_gain_loss) \u003e= 0.01 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now())) d USING (symbol) ORDER BY market_value DESC NULLS LAST",
+          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", market_value / nullif((long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END, 0) AS \"Price\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END AS \"Unrealized P\u0026L\", day_pl AS \"Day P\u0026L\", day_pct AS \"Day P\u0026L %\" FROM (SELECT * FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day') p LEFT JOIN (SELECT symbol, asset_type, long_quantity, short_quantity, average_price, max(day_gain_loss) AS day_pl, max(day_gain_loss_pct) AS day_pct FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '8 days' AND time \u003c= now() AND time \u003e= ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '4 hours') AT TIME ZONE 'America/New_York' AND time \u003c ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '27 hours') AT TIME ZONE 'America/New_York') AND time \u003e now() - INTERVAL '8 days' GROUP BY symbol, asset_type, long_quantity, short_quantity, average_price HAVING count(*) = 1) d USING (symbol, asset_type, long_quantity, short_quantity, average_price) ORDER BY market_value DESC NULLS LAST",
           "refId": "A"
         }
       ],
@@ -586,7 +586,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "The last trading day's result until the next one starts; the Day P\u0026L tile at the top names the day.",
+      "description": "The last trading day's result until the next one opens; the Day P\u0026L tile at the top names the day.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -642,7 +642,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND abs(day_gain_loss) \u003e= 0.01 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now()) AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC",
+          "rawSql": "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '8 days' AND time \u003c= now() AND time \u003e= ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '4 hours') AT TIME ZONE 'America/New_York' AND time \u003c ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '27 hours') AT TIME ZONE 'America/New_York') AND time \u003e now() - INTERVAL '8 days' AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC",
           "refId": "A"
         }
       ],
@@ -783,7 +783,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "WITH bars AS (SELECT DISTINCT ON (bar) CASE WHEN frequency = '1d' THEN time_bucket('1 day', time) + INTERVAL '12 hours' ELSE time END AS bar, open, high, low, close, volume FROM candles WHERE symbol = '$symbol' AND frequency = CASE WHEN $__interval_ms \u003c= 600000 THEN '5m' ELSE '1d' END AND volume \u003e 0 AND time \u003e= $__timeFrom()::timestamptz - CASE WHEN $__interval_ms \u003c= 600000 THEN INTERVAL '5 days' ELSE INTERVAL '45 days' END AND time \u003c= $__timeTo()::timestamptz ORDER BY bar, (source = 'quote')), averaged AS (SELECT *, count(*) OVER w AS n, avg(close) OVER w AS mean, stddev(close) OVER w AS dev FROM bars WINDOW w AS (ORDER BY bar ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)) SELECT bar AS time, open, high, low, close, volume, CASE WHEN n = 20 THEN mean END AS sma20, CASE WHEN n = 20 THEN mean + 2 * dev END AS bb_upper, CASE WHEN n = 20 THEN mean - 2 * dev END AS bb_lower FROM averaged WHERE $__timeFilter(bar) ORDER BY bar",
+          "rawSql": "WITH bars AS (SELECT DISTINCT ON (bar) CASE WHEN frequency = '1d' THEN time_bucket('1 day', time) + INTERVAL '12 hours' ELSE time END AS bar, open, high, low, close, volume FROM candles WHERE symbol = '$symbol' AND frequency = CASE WHEN $__interval_ms \u003c= 600000 THEN '5m' ELSE '1d' END AND volume \u003e 0 AND close IS NOT NULL AND time \u003e= $__timeFrom()::timestamptz - CASE WHEN $__interval_ms \u003c= 600000 THEN INTERVAL '5 days' ELSE INTERVAL '45 days' END AND time \u003c= $__timeTo()::timestamptz ORDER BY bar, (source = 'quote'), time DESC), averaged AS (SELECT *, count(*) OVER w AS n, avg(close) OVER w AS mean, stddev(close) OVER w AS dev FROM bars WINDOW w AS (ORDER BY bar ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)) SELECT bar AS time, open, high, low, close, volume, CASE WHEN n = 20 THEN mean END AS sma20, CASE WHEN n = 20 THEN mean + 2 * dev END AS bb_upper, CASE WHEN n = 20 THEN mean - 2 * dev END AS bb_lower FROM averaged WHERE $__timeFilter(bar) ORDER BY bar",
           "refId": "A"
         }
       ],

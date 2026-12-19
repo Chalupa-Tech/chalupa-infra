@@ -1952,31 +1952,63 @@ snap028 15
 snap028 -60 "0 EQUITY 10 0 5 70"
 [ "$(tile028)" = 0 ] || fail "028: unrealized P&L read a future snapshot: $(tile028)"
 sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'"
-# The day's gain or loss is the last one Schwab gave before it set it back to zero, named by its trading day; the chart
-# draws one bar a day, Schwab's over the quotes', and none for a day without volume.
-query028() {  # panel title: its first query, run as the login
-  DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" TITLE="$1" python3 -I - >"$work/one028.sql" <<'PY' || fail "028: the query of $1"
+# The panels that depend on the date, run as the login at a fixed time, against literal answers. 2101-01-06 is a Thursday.
+at028() {  # title, the time now is, days shown, milliseconds a point, the columns to keep, the answer, what it shows
+  local got
+  DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" TITLE="$1" NOW="'$2'::timestamptz" DAYS="$3" MS="$4" \
+    python3 -I - >"$work/at028.sql" <<'PY' || fail "028: the query of $1"
 import json, os, re
 d = json.load(open(os.environ["DASH"]))
 [q] = [p["targets"][0]["rawSql"] for p in d["panels"] if p.get("title") == os.environ["TITLE"]]
-q = re.sub(r"\$__timeFilter\((\w+)\)", r"\1 BETWEEN now() - INTERVAL '30 days' AND now()", q).replace("$account", "s28").replace("$symbol", "S28")
-print(q.replace("$__timeFrom()", "(now() - INTERVAL '30 days')").replace("$__timeTo()", "now()").replace("$__interval_ms", "2000000") + ";")
+start = f"(now() - INTERVAL '{os.environ['DAYS']} days')"
+q = re.sub(r"\$__timeFilter\((\w+)\)", rf"\1 BETWEEN {start} AND now()", q).replace("$__timeFrom()", start).replace("$__timeTo()", "now()")
+q = q.replace("$account", "s28").replace("$symbol", "S28").replace("$__interval_ms", os.environ["MS"]).replace("now()", os.environ["NOW"])
+assert "$" not in q, q
+print(q + ";")
 PY
-  PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -P null=NULL -d "$db" -f "$work/one028.sql"
+  PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -P null=NULL -d "$db" -f "$work/at028.sql" >"$work/at028.out" \
+    || fail "028: $7: the query fails"
+  got="$(cut -d'|' -f"$5" "$work/at028.out" | paste -sd' ' -)"
+  [ "$got" = "$6" ] || fail "028: $7: got '$got', not '$6'"
 }
-[ -z "$(query028 "Day P&L")" ] || fail "028: a day P&L without a snapshot"
-sql "INSERT INTO account_snapshots (time, source, origin, received_at, day_gain_loss) VALUES
-  (now() - INTERVAL '26 hours', 's28', 'stream', now(), 40), (now() - INTERVAL '25 hours', 's28', 'stream', now(), -12.5),
-  (now() - INTERVAL '10 minutes', 's28', 'stream', now(), 0.0000001)"
-want="$(sql "SELECT to_char((now() - INTERVAL '25 hours') AT TIME ZONE 'America/New_York' - INTERVAL '4 hours', 'Dy Mon DD')")|-12.5"
-[ "$(query028 "Day P&L")" = "$want" ] || fail "028: day P&L after the reset: $(query028 "Day P&L"), not $want"
-sql "DELETE FROM account_snapshots WHERE source = 's28'"
-sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) SELECT d + h, 'S28', '1d', 1, 1, 1, c, v, s
-  FROM (SELECT time_bucket('1 day', now()) AS t) x, LATERAL (VALUES
-    (t - INTERVAL '3 days', INTERVAL '0', 10, 5, 'quote'), (t - INTERVAL '3 days', INTERVAL '6 hours', 11, 5, 's28'),
-    (t - INTERVAL '2 days', INTERVAL '0', 12, 5, 'quote'), (t - INTERVAL '1 day', INTERVAL '0', 13, 0, 'quote')) b(d, h, c, v, s)"
-bars="$(query028 '$symbol Price, 20-bar Average and Bollinger Bands' | cut -d'|' -f5 | paste -sd' ' -)"
-[ "$bars" = "11 12" ] || fail "028: the chart's closes: $bars, not Schwab's 11 and the quotes' 12"
-sql "DELETE FROM candles WHERE symbol = 'S28'"
+chart028='$symbol Price, 20-bar Average and Bollinger Bands'
+sat='2101-01-08 17:00+00'
+at028 "Day P&L" "$sat" 1 1 1- "" "a day P&L without a snapshot"
+# Thursday and Friday trade; Saturday has a quote bar without volume and a stray Schwab one with some.
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES
+  ('2101-01-06 20:55+00', 'S28', '5m', 1, 1, 1, 40, 5, 'quote'), ('2101-01-07 20:55+00', 'S28', '5m', 1, 1, 1, 50, 5, 'quote'),
+  ('2101-01-07 20:55+00', 'S28', '5m', 1, 1, 1, 51, 6, 's28'), ('2101-01-08 15:00+00', 'S28', '5m', 1, 1, 1, 50, 0, 'quote'),
+  ('2101-01-08 15:30+00', 'S28', '5m', 1, 1, 1, 50, 3, 's28')"
+# Friday 2:50 AM in New York is still Thursday's; Saturday 4 AM is after the reset.
+sql "INSERT INTO account_snapshots (time, source, origin, received_at, day_gain_loss) VALUES ('2101-01-07 07:50+00', 's28', 'stream', now(), 40),
+  ('2101-01-07 21:00+00', 's28', 'stream', now(), -12.5), ('2101-01-08 09:00+00', 's28', 'stream', now(), 0.0000001)"
+at028 "Day P&L" "$sat" 1 1 1- "Fri Jan 07|-12.5" "day P&L on a Saturday"
+at028 "Day P&L" "2101-01-07 14:00+00" 1 1 1- "Thu Jan 06|40" "day P&L before Friday's open"
+# Saturday's table: an option, a long stock, one whose quantity changed and a short one, then a symbol held twice.
+sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol, asset_type, long_quantity, short_quantity, average_price,
+    market_value, current_price, day_gain_loss, day_gain_loss_pct) SELECT t, 's28', 'stream', now(), i, s, a, l, h, c, v, v / (l + h), g, p FROM (VALUES
+  ('2101-01-07 21:00+00'::timestamptz, 0, 'OPT', 'OPTION', 2, 0, 1.5, 500, 7, 8), ('2101-01-07 21:00+00', 1, 'LNG', 'EQUITY', 10, 0, 5, 70, 3, 4),
+  ('2101-01-07 21:00+00', 2, 'CHG', 'EQUITY', 9, 0, 10, 180, 5, 6), ('2101-01-07 21:00+00', 3, 'SHT', 'EQUITY', 0, 4, 10, -40, 1, 2),
+  ('2101-01-07 21:00+00', 4, 'TWO', 'EQUITY', 1, 0, 1, 1, 1, 1), ('2101-01-07 21:00+00', 5, 'TWO', 'EQUITY', 1, 0, 1, 1, 2, 2),
+  ('2101-01-08 09:00+00', 0, 'SHT', 'EQUITY', 0, 4, 10, -40, 0, 0), ('2101-01-08 09:00+00', 1, 'OPT', 'OPTION', 2, 0, 1.5, 500, 0, 0),
+  ('2101-01-08 09:00+00', 2, 'LNG', 'EQUITY', 10, 0, 5, 70, 0, 0), ('2101-01-08 09:00+00', 3, 'CHG', 'EQUITY', 3, 0, 10, 60, 0, 0),
+  ('2101-01-08 09:00+00', 4, 'TWO', 'EQUITY', 1, 0, 1, 1, 0, 0)) v(t, i, s, a, l, h, c, v, g, p)"
+at028 "Positions" "$sat" 1 1 1- "OPT|2|1.5|2.5|500|200|7|8 LNG|10|5|7|70|20|3|4 CHG|3|10|20|60|30|NULL|NULL TWO|1|1|1|1|0|NULL|NULL SHT|-4|10|10|-40|0|1|2" "the positions"
+# A day that ends flat shows its own zero, and a day without a snapshot shows nothing.
+sql "UPDATE account_snapshots SET day_gain_loss = 0 WHERE source = 's28' AND time = '2101-01-07 21:00+00'"
+at028 "Day P&L" "$sat" 1 1 1- "Fri Jan 07|0" "day P&L of a flat day"
+sql "DELETE FROM account_snapshots WHERE source = 's28' AND time = '2101-01-07 21:00+00'"
+at028 "Day P&L" "$sat" 1 1 1- "" "day P&L of a day without a snapshot"
+# The chart. Five minutes: Schwab's bar over the quotes'. Days: closes 1 to 29 from December 10, of which Schwab has the
+# last twice (the 06:00 copy is the one to keep), the one before without a close, and Saturday has no volume.
+at028 "$chart028" "2101-01-07 21:00+00" 0.1 300000 5-9 "51|6|NULL|NULL|NULL" "the 5-minute chart"
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source)
+  SELECT '2100-12-10 00:00+00'::timestamptz + i * INTERVAL '1 day', 'S28', '1d', 1, 1, 1, i + 1, CASE WHEN i < 29 THEN 5 ELSE 0 END, 'quote' FROM generate_series(0, 29) i"
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES ('2101-01-06 06:00+00', 'S28', '1d', 1, 1, 1, NULL, 9, 's28'),
+  ('2101-01-07 05:00+00', 'S28', '1d', 1, 1, 1, 29, 7, 's28'), ('2101-01-07 06:00+00', 'S28', '1d', 1, 1, 1, 29, 8, 's28')"
+at028 "$chart028" "$sat" 3 2000000 5-7 "28|5|18.5 29|8|19.5" "the daily chart"
+# 20 closes in a row have a sample deviation of the square root of 35: 18.5 + 2 x 5.916 and 18.5 - 2 x 5.916.
+[ "$(head -n 1 "$work/at028.out" | awk -F'|' '{printf "%.3f %.3f", $8, $9}')" = "30.332 6.668" ] || fail "028: the bands: $(head -n 1 "$work/at028.out")"
+sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'; DELETE FROM candles WHERE symbol = 'S28'"
 
 echo "ok"

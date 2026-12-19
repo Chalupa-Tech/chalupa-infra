@@ -29,6 +29,14 @@ DB_PASSWORD = 'db"pass\\word'
 KV = "/v1/secret/data/"
 DB_PATH = "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
 
+METRICS_OK = {"frames": [{"schema": {}, "data": {"values": [[1797693408000], [60]]}}]}
+METRICS_BAD = {
+    "unreachable": {"error": "connection refused", "frames": []},
+    "no frame": {"frames": []},
+    "a frame without a sample": {"frames": [{"schema": {}, "data": {"values": []}}]},
+    "empty columns": {"frames": [{"schema": {}, "data": {"values": [[], []]}}]},
+}
+
 
 class World:
     """The state behind both stand-ins."""
@@ -41,7 +49,7 @@ class World:
         self.prefs = {}
         self.logins_refused = 0
         self.unreadable = 0
-        self.metrics_down = 0
+        self.metrics = [METRICS_OK]  # the store's answers in turn, the last one repeated
         self.ignore_org_header = False
         self.secrets = {
             "platform/grafana/admin-password": {"admin-user": "admin", "admin-password": ADMIN_PASSWORD},
@@ -114,10 +122,10 @@ def handler(world):
                     return self.answer(500, {"message": "answered from the cache"})
                 source = world.datasources[(org, query["datasource"]["uid"])]
                 if source["type"] == "prometheus":
-                    if world.metrics_down:
-                        world.metrics_down -= 1
-                        return self.answer(200, {"results": {"A": {"error": "connection refused", "frames": []}}})
-                    return self.answer(200, {"results": {"A": {"frames": [{"data": {"values": [[1], [1]]}}]}}})
+                    if query["expr"] != "count(up)" or source["url"] != "http://metrics:8428":
+                        return self.answer(400, {"message": f"not modelled: {query['expr']} at {source['url']}"})
+                    answer = world.metrics.pop(0) if len(world.metrics) > 1 else world.metrics[0]
+                    return self.answer(200, {"results": {"A": answer}})
                 world.probes.append(query["rawSql"])
                 login = source["user"]
                 reads = not world.unreadable
@@ -217,10 +225,16 @@ class PrivateOrg(unittest.TestCase):
         self.assertEqual(self.run_script().returncode, 0)
 
     def test_waits_for_the_metrics_store(self):
-        self.world.metrics_down = 2
-        self.assertEqual(self.run_script().returncode, 0)
-        self.world.metrics_down = 99
-        self.assert_fails(self.run_script(), "the metrics store behind VictoriaMetrics: not ready")
+        self.world.metrics = [*METRICS_BAD.values(), METRICS_OK]
+        self.assertEqual(self.run_script(WAIT_TRIES="5").returncode, 0)
+        self.assertIn((2, "schwab-account"), self.world.dashboards)
+
+    def test_writes_no_dashboard_while_the_metrics_store_has_nothing(self):
+        for name, answer in METRICS_BAD.items():
+            with self.subTest(name):
+                self.world.metrics = [answer]
+                self.assert_fails(self.run_script(), "the metrics store behind VictoriaMetrics: not ready")
+                self.assertEqual((self.world.dashboards, self.world.prefs), ({}, {}))
 
     def test_fails_and_writes_no_dashboard_when_the_tables_stay_unreadable(self):
         self.world.unreadable = 99
@@ -267,6 +281,25 @@ class PrivateOrg(unittest.TestCase):
     def test_a_refused_admin_login_is_reported(self):
         self.world.secrets["platform/grafana/admin-password"]["admin-password"] = "stale"
         self.assert_fails(self.run_script(), "HTTP 401 Invalid username or password")
+
+
+class Columns(unittest.TestCase):
+    """Grafana names a merged table's value columns "Value #<refId>": a name that matches no query leaves a raw column."""
+
+    def test_every_value_column_belongs_to_a_query_and_is_renamed(self):
+        seen = 0
+        for panel in json.loads(DASHBOARD.read_text())["panels"]:
+            for step in panel.get("transformations", []):
+                if step["id"] == "organize":
+                    seen += 1
+                    want = {f"Value #{t['refId']}" for t in panel["targets"]} | {"symbol"}
+                    self.assertEqual(set(step["options"]["renameByName"]), want)
+                    self.assertEqual(set(step["options"]["indexByName"]), want)
+                    self.assertTrue(all(t["format"] == "table" and t["instant"] for t in panel["targets"]))
+                    titles = set(step["options"]["renameByName"].values())
+                    for override in panel["fieldConfig"]["overrides"]:
+                        self.assertIn(override["matcher"]["options"], titles)
+        self.assertEqual(seen, 1)
 
 
 class LoginMapping(unittest.TestCase):

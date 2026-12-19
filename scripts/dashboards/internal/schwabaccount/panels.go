@@ -33,8 +33,16 @@ const (
 	// missing. A short position's market value is negative and so is its
 	// signed quantity. An option's average price is per share and its contract
 	// is taken as 100 shares: the snapshot does not record another multiplier.
-	unrealized = "market_value - average_price * (long_quantity - short_quantity)" +
-		" * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type <> '' THEN 1 END"
+	unrealized = "market_value - average_price * " + signedUnits
+
+	// signedUnits is the number of shares a position stands for, negative for
+	// a short one, and NULL when its type is unknown.
+	signedUnits = "(long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type <> '' THEN 1 END"
+
+	// price is per share, like average_price beside it. The snapshot's own
+	// current_price is negative for a short position and per contract for an
+	// option.
+	price = "market_value / nullif(" + signedUnits + ", 0)"
 
 	// unrealizedTotal is 0 for an account with no positions, and NULL ("No
 	// data") when there is no snapshot or one position cannot be valued: a sum
@@ -44,15 +52,32 @@ const (
 
 	optionNote = "An option is counted as 100 shares a contract."
 
-	// dayTime is the snapshot to read the day's gain or loss from. Schwab sets
-	// it back to zero at about 3:30 in the morning, New York time, weekends
-	// included, so the newest snapshot says $0 until trading starts again.
-	// This is the newest one that says more than a cent. Seven days cover the
-	// longest market closure of a normal year.
-	dayTime = "(SELECT max(time) FROM account_snapshots WHERE source = '$account' AND abs(day_gain_loss) >= 0.01" +
-		" AND time > now() - INTERVAL '7 days' AND time <= now())"
+	// tradingDay is the newest New York date on which the market traded: bars
+	// built from quotes have volume in regular hours only, and none on a
+	// weekend or a holiday. Seven days cover the longest closure of a normal
+	// year.
+	tradingDay = "(SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote'" +
+		" AND volume > 0 AND time > now() - INTERVAL '7 days' AND time <= now() ORDER BY time DESC LIMIT 1)"
 
-	dayNote = "The last trading day's result until the next one starts; the Day P&L tile at the top names the day."
+	// dayTime is the snapshot to read the day's gain or loss from: the
+	// trading day's newest. Schwab sets the figure back to zero between 3:30
+	// and 3:45 in the morning, New York time, weekends included, so a day runs
+	// from 4 AM to 3 AM and not to the newest snapshot. It is chosen by the
+	// clock, never by the figure: a day that ends flat, or with everything
+	// sold, shows its zero and not the day before.
+	dayTime = "(SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time > now() - INTERVAL '8 days' AND time <= now()" +
+		" AND time >= (" + tradingDay + " + INTERVAL '4 hours') AT TIME ZONE 'America/New_York'" +
+		" AND time < (" + tradingDay + " + INTERVAL '27 hours') AT TIME ZONE 'America/New_York')"
+
+	fromDayPositions = " FROM position_snapshots WHERE source = '$account' AND time = " + dayTime +
+		" AND time > now() - INTERVAL '8 days'"
+
+	// sameHolding is what two snapshots of one untouched position share. A
+	// symbol alone would give a position closed and opened again the gain of
+	// the one before it.
+	sameHolding = "symbol, asset_type, long_quantity, short_quantity, average_price"
+
+	dayNote = "The last trading day's result until the next one opens; the Day P&L tile at the top names the day."
 
 	// dollars writes the whole amount, $2,881.50 and not $2.88K.
 	dollars = "currency:financial:$"
@@ -88,12 +113,11 @@ func accountValue(y int) *stat.PanelBuilder {
 	return tile(101, "Account Value", "SELECT total_value"+fromLatestAccount, 0, y, 5, single("blue"))
 }
 
-// dayPnL names the trading day above the amount. A day's last snapshots are
-// taken after midnight, up to the reset, so the date is that of 4 hours before.
+// dayPnL names the trading day above the amount.
 func dayPnL(y int) *stat.PanelBuilder {
-	return tile(102, "Day P&L", "SELECT to_char(time AT TIME ZONE 'America/New_York' - INTERVAL '4 hours', 'Dy Mon DD') AS day,"+
+	return tile(102, "Day P&L", "SELECT to_char("+tradingDay+", 'Dy Mon DD') AS day,"+
 		" day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = "+dayTime, 5, y, 5, redGreen()).
-		Description("The last trading day's result, until the next one starts.").
+		Description("The last trading day's result, until the next one opens at 9:30 AM New York time.").
 		TextMode(common.BigValueTextModeValueAndName).
 		ReduceOptions(everyRow())
 }
@@ -159,16 +183,16 @@ func positions(y int) *table.PanelBuilder {
 	return table.NewPanelBuilder().
 		Id(201).
 		Title("Positions").
-		Description("Click a symbol for its price chart. Day P&L: "+dayNote+" "+optionNote).
+		Description("Click a symbol for its price chart. Day P&L: "+dayNote+" It is blank for a position changed since. "+optionNote).
 		GridPos(layout.Pos(0, y, 24, 14)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", "SELECT symbol AS \"Symbol\","+
 			" long_quantity - short_quantity AS \"Quantity\","+
-			" average_price AS \"Avg Cost\", current_price AS \"Price\", market_value AS \"Market Value\","+
+			" average_price AS \"Avg Cost\", "+price+" AS \"Price\", market_value AS \"Market Value\","+
 			" "+unrealized+" AS \"Unrealized P&L\", day_pl AS \"Day P&L\", day_pct AS \"Day P&L %\""+
 			" FROM (SELECT *"+fromLatestPositions+") p"+
-			" LEFT JOIN (SELECT symbol, day_gain_loss AS day_pl, day_gain_loss_pct AS day_pct FROM position_snapshots"+
-			" WHERE source = '$account' AND time = "+dayTime+") d USING (symbol)"+
+			" LEFT JOIN (SELECT "+sameHolding+", max(day_gain_loss) AS day_pl, max(day_gain_loss_pct) AS day_pct"+fromDayPositions+
+			" GROUP BY "+sameHolding+" HAVING count(*) = 1) d USING ("+sameHolding+")"+
 			" ORDER BY market_value DESC NULLS LAST")).
 		Unit(dollars).
 		Decimals(2).
@@ -212,7 +236,7 @@ func dayPnLByPosition(y int) *bargauge.PanelBuilder {
 		Description(dayNote).
 		GridPos(layout.Pos(12, y, 12, 10)).
 		Datasource(datasources.SchwabAccount()).
-		WithTarget(sql.Table("A", "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = "+dayTime+
+		WithTarget(sql.Table("A", "SELECT symbol, day_gain_loss"+fromDayPositions+
 			" AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC")).
 		Unit(dollars).
 		Decimals(2).

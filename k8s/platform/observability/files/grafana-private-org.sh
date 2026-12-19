@@ -148,15 +148,17 @@ jq -n --arg uid "$METRICS_UID" --arg url "$METRICS_URL" \
   '{uid: $uid, name: $uid, type: "prometheus", access: "proxy", url: $url, isDefault: false, jsonData: {httpMethod: "POST"}}' \
   >"$work/metrics.json"
 put_datasource "$METRICS_UID" "$work/metrics.json"
+# A store that holds nothing answers too, so this counts what it scrapes. It does not ask for the quotes: a feed that is
+# down must not keep the account's dashboard from being written.
 jq -n --arg uid "$METRICS_UID" '{from: "now-5m", to: "now", queries: [{
-    refId: "A", datasource: {uid: $uid, type: "prometheus"}, expr: "vector(1)", instant: true, range: false, format: "table"}]}' \
+    refId: "A", datasource: {uid: $uid, type: "prometheus"}, expr: "count(up)", instant: true, range: false, format: "table"}]}' \
   >"$work/metrics-probe.json"
 metrics_answer() {
   call "$work/org" POST "$GRAFANA_URL/api/ds/query" "$work/metrics-probe.json"
-  [ "$status" = 200 ] && jq -e '.results.A | (.error // "") == "" and (.frames | length) > 0' "$work/body" >/dev/null 2>&1
+  [ "$status" = 200 ] && jq -e '.results.A | (.error // "") == "" and .frames[0].data.values[1][0] > 0' "$work/body" >/dev/null 2>&1
 }
 wait_for "the metrics store behind $METRICS_UID" metrics_answer
-echo "datasource $METRICS_UID: answers"
+echo "datasource $METRICS_UID: has metrics"
 
 # ----- The dashboard and the home page -----
 jq '{dashboard: (. + {id: null}), overwrite: true, message: "grafana-private-org Job"}' "$DASHBOARD_FILE" >"$work/dash.json"
