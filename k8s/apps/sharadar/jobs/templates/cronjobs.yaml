@@ -92,7 +92,7 @@ spec:
                 - name: PGDATABASE
                   value: {{ $v.database.name }}
                 - name: SHARADAR_DB_VOLUME_GB
-                  value: {{ $v.database.volumeGb | quote }}
+                  value: {{ ternary $v.database.scratchVolumeGb $v.database.volumeGb (default false .scratch) | quote }}
                 - name: PGUSER
                   valueFrom:
                     secretKeyRef:

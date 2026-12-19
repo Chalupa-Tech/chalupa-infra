@@ -34,6 +34,12 @@ database:
   name: sharadar
   loginSecret: sharadar-db-loader
   volumeGb: 40                       # db/values.yaml storage.size; the loader stops at 80% of it
+  # The scratch database's volume: the rebuild Job's limit, and the size ops.py
+  # scratch-up makes it, read from that Job's template in the cluster. The loader
+  # wants 80% of it to hold what is stored before `holdings` (about 5.5 GB by the
+  # design's section 4) plus that table's 17 (load.py FIRST_LOAD_GB); the first
+  # load prints the real figure as database_bytes.
+  scratchVolumeGb: 30
 
 nodeSelector:
   compute-class: pi5

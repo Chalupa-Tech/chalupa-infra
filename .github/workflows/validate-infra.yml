@@ -195,6 +195,7 @@ jobs:
             sharadarscripts:
               - 'scripts/sharadar/**'
               - 'k8s/apps/sharadar/db/**'
+              - 'k8s/apps/sharadar/jobs/**'
               - 'scripts/ci-tests/sharadar_ops_test.py'
               - '.github/workflows/validate-infra.yml'
             openbaorehearsal:

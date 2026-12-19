@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 spec = importlib.util.spec_from_file_location("ops", Path(__file__).resolve().parents[1] / "sharadar/ops.py")
 ops = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ops)
@@ -268,16 +270,33 @@ class Ops(unittest.TestCase):
         self.assertEqual(self.go(c, "delete", "all"), 0)
 
     def test_scratch_up(self):
-        def empty():
+        chart = Path(__file__).resolve().parents[2] / "k8s/apps/sharadar/jobs"
+        text = subprocess.run(["helm", "template", "j", str(chart), "--set", "database.scratchVolumeGb=23"], stdout=subprocess.PIPE, text=True, check=True).stdout
+        crons = {d["metadata"]["name"]: d for d in yaml.safe_load_all(text) if d and d["kind"] == "CronJob"}
+
+        def empty(cron=crons["rebuild"]):
             c = Cluster()
             c.add(ops.CNPG, "sharadar-db", NS)
+            if cron:
+                c.add("cronjobs", "rebuild", NS, spec=cron["spec"])
             return c
+        # The real database's loads keep its own size.
+        for cron, gb in (("rebuild", "23"), ("load-first", "40"), ("load-p2", "40")):
+            env = {e["name"]: e.get("value") for e in crons[cron]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+            self.assertEqual(env["SHARADAR_DB_VOLUME_GB"], gb, cron)
+        unsized = copy.deepcopy(crons["rebuild"])
+        unsized["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"] = []
+        for cron in (None, unsized):
+            c = empty(cron)
+            self.assertEqual(self.go(c, "scratch-up"), 1)
+            self.assertNotIn((ops.CNPG, NS, "sharadar-scratch"), c.s)
         c = self.every_interruption(empty, "scratch-up")
-        self.assertIn((ops.CNPG, NS, "sharadar-scratch"), c.s)
-        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1") for k in c.s), c.names())
+        self.assertEqual(c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"], "23Gi")
+        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1", "rebuild") for k in c.s), c.names())
         # Everything it made is what `delete scratch` names.
         self.assertEqual(self.go(c, "delete", "scratch"), 0)
-        self.assertEqual(c.names(), [("backuptargets.longhorn.io", LH, "default"), (ops.CNPG, NS, "sharadar-db"), ("nodes.longhorn.io", LH, "n1")])
+        self.assertEqual(c.names(), [("backuptargets.longhorn.io", LH, "default"), (ops.CNPG, NS, "sharadar-db"),
+                                     ("cronjobs", NS, "rebuild"), ("nodes.longhorn.io", LH, "n1")])
 
 
 if __name__ == "__main__":
