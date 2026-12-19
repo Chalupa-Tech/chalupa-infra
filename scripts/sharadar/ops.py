@@ -21,7 +21,7 @@ from pathlib import Path
 
 NS, OLD, CLAIM = "sharadar", "schwab-ddowell", "sharadar-data"
 PV = "pvc-a375ebd7-b9b2-4885-9584-4194ff17ed91"
-SIZE = "50Gi"
+SIZE = "40Gi"
 SCRATCH = "sharadar-scratch"
 LH = "longhorn-system"
 CNPG, LHV = "clusters.postgresql.cnpg.io", "volumes.longhorn.io"
