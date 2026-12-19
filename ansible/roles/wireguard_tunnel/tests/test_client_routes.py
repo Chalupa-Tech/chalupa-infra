@@ -6,6 +6,11 @@ does not hold" and "Compare the connection's routes with wg_remote_subnets"
 tasks from tasks/client.yml, feeds them sample nmcli, networkctl and `ip route`
 output on localhost, and checks the facts they set.
 
+Then runs "Read the routes the link manager saved to disk", "Normalize the
+saved routes" and "Stop if the saved routes differ from wg_remote_subnets" on
+sample NetworkManager keyfiles (with a stub nmcli on PATH) and networkd
+drop-ins, and checks which files the role accepts.
+
 Run from anywhere: python3 ansible/roles/wireguard_tunnel/tests/test_client_routes.py
 Needs ansible-playbook and PyYAML. Exits 1 on any mismatch.
 """
@@ -162,6 +167,144 @@ def backreferences_in_conditionals():
     return found
 
 
+KEYFILE = """\
+[connection]
+id=Wired connection 1
+uuid=%s
+type=ethernet
+
+[ipv4]
+method=auto
+route-metric=100
+route1=192.168.1.0/24,192.168.2.24
+route2=10.0.0.0/24,192.168.2.24
+%s
+[ipv6]
+method=auto
+route1=fd00::/64,fd00::1,not-checked
+""" % (UUID, "%s")
+KEY3 = "route3=10.100.0.0/24,192.168.2.24"
+
+DROPIN = "".join(f"\n[Route]\nDestination={s}\nGateway={GW}\n" for s in SUBNETS)
+
+# name: (file content, accepted). A refused file must also be reported as
+# "unrecognized:", unless the case name ends in "(differs)".
+KEYFILE_CASES = {
+    "keyfile, as written": (KEYFILE % KEY3, True),
+    "keyfile, with a metric": (KEYFILE % (KEY3 + ",100"), True),
+    "keyfile, invalid metric": (KEYFILE % (KEY3 + ",abc"), False),
+    "keyfile, negative metric": (KEYFILE % (KEY3 + ",-5"), False),
+    "keyfile, metric over 32 bits": (KEYFILE % (KEY3 + ",4294967296"), False),
+    "keyfile, empty metric": (KEYFILE % (KEY3 + ","), False),
+    "keyfile, a fourth field": (KEYFILE % (KEY3 + ",100,onlink"), False),
+    "keyfile, route options": (KEYFILE % (KEY3 + "\nroute3_options=onlink=true"), False),
+    "keyfile, no gateway": (KEYFILE % "route3=10.100.0.0/24", False),
+    "keyfile, legacy routes key": (KEYFILE % (KEY3 + "\nroutes=172.16.0.0/12,192.168.2.1;"), False),
+    "keyfile, extra route with spaces around = (differs)": (
+        KEYFILE % (KEY3 + "\nroute4 = 172.16.0.0/12,192.168.2.24"), False),
+    "keyfile, a route missing (differs)": (KEYFILE % "", False),
+}
+
+DROPIN_CASES = {
+    "drop-in, the role's template": (None, True),
+    "drop-in, metric and spaces": (DROPIN.replace("Gateway=", "Gateway = ") + "Metric=100\n", True),
+    "drop-in, invalid metric": (DROPIN + "Metric=abc\n", False),
+    "drop-in, another key": (DROPIN + "Table=50\n", False),
+    "drop-in, a gateway-only route": (DROPIN + f"\n[Route]\nGateway={GW}\n", False),
+    "drop-in, another section": (DROPIN + f"\n[Network]\nGateway={GW}\n", False),
+    "drop-in, a key given twice": (DROPIN + "Destination=10.100.0.0/24\n", False),
+    "drop-in, a continued line": (DROPIN + "Metric=100\\\n", False),
+    "drop-in, invalid destination": (DROPIN.replace("10.100.0.0/24", "10.100.0.0"), False),
+    "drop-in, empty (differs)": ("", False),
+}
+
+NMCLI_STUB = """\
+#!/bin/sh
+[ "$*" = "-g UUID,FILENAME connection show" ] || { echo "unexpected nmcli $*" >&2; exit 2; }
+echo "$STUB_PROFILE"
+"""
+
+
+def saved_route_cases(tasks, tmp, env):
+    """Run the on-disk check on every sample file in one playbook; return failures."""
+    tmp = pathlib.Path(tmp)
+    stub = tmp / "bin" / "nmcli"
+    stub.parent.mkdir()
+    stub.write_text(NMCLI_STUB)
+    stub.chmod(0o755)
+
+    read = tasks["Read the routes the link manager saved to disk"]
+    normalize = tasks["Normalize the saved routes"]
+    stop = tasks["Stop if the saved routes differ from wg_remote_subnets"]
+    script = read["ansible.builtin.shell"]
+    assert script.count("/etc/*)") == 1, "the keyfile path guard moved"
+
+    cases = [("networkmanager", n, c, ok) for n, (c, ok) in KEYFILE_CASES.items()]
+    cases += [("networkd", n, c, ok) for n, (c, ok) in DROPIN_CASES.items()]
+    # The real script refuses a profile outside /etc; the samples need it to
+    # accept the temporary directory instead.
+    cases.append(("networkmanager", "keyfile outside /etc is refused", KEYFILE % KEY3, None))
+
+    play_tasks = []
+    for i, (owner, name, content, accepted) in enumerate(cases):
+        path = tmp / f"saved{i}"
+        if content is None:
+            play_tasks.append({"name": f"render {i}", "ansible.builtin.template": {
+                "src": str(ROLE / "templates" / "wg-routes.network.conf.j2"), "dest": str(path)}})
+        else:
+            path.write_text(content)
+        run = dict(read, name=f"read {i}", ignore_errors=True)
+        if accepted is not None:
+            run["ansible.builtin.shell"] = script.replace("/etc/*)", f"{tmp}/*)")
+        run["environment"] = {
+            "OWNER": owner, "UUID": UUID, "DROPIN": str(path),
+            "STUB_PROFILE": f"{UUID}:{path}", "PATH": f"{stub.parent}:{os.environ['PATH']}",
+        }
+        clear = {"name": f"clear {i}", "ansible.builtin.set_fact": {"wireguard_tunnel_saved_routes": []}}
+        norm = dict(normalize, name=f"normalize {i}",
+                    when=[normalize["when"], "wireguard_tunnel_saved is succeeded"])
+        check = dict(stop, name=f"stop {i}", register="stopped", ignore_errors=True)
+        report = {"name": f"report {i}", "ansible.builtin.debug": {
+            "msg": "RESULT{{ {'i': %d, 'read': wireguard_tunnel_saved is succeeded, "
+                   "'stopped': stopped is failed, 'saved': wireguard_tunnel_saved_routes} | to_json }}" % i}}
+        play_tasks += [run, clear, norm, check, report]
+
+    play = [{
+        "hosts": "localhost", "gather_facts": False, "connection": "local",
+        "vars": {"wireguard_tunnel_route_owner": "networkmanager",
+                 "wireguard_tunnel_wanted_routes": WANTED,
+                 "wg_local_gateway": GW, "wg_remote_subnets": SUBNETS},
+        "tasks": play_tasks,
+    }]
+    path = tmp / "saved.yml"
+    path.write_text(yaml.safe_dump(play, sort_keys=False, width=10000))
+    out = subprocess.run(["ansible-playbook", "-i", "localhost,", str(path)],
+                         capture_output=True, text=True, env=env)
+    results = {}
+    for line in out.stdout.splitlines():
+        if '"msg": "RESULT' in line:
+            got = json.loads(json.loads(line.split('"msg": ', 1)[1])[len("RESULT"):])
+            results[got["i"]] = got
+    if out.returncode != 0 or len(results) != len(cases):
+        print(f"FAIL saved routes: exit {out.returncode}, {len(results)}/{len(cases)} results\n"
+              f"{out.stdout[-3000:]}{out.stderr[-2000:]}")
+        return len(cases), len(cases)
+
+    failures = 0
+    for i, (_, name, _, accepted) in enumerate(cases):
+        got = results[i]
+        marked = any(r.startswith("unrecognized:") for r in got["saved"])
+        if accepted is None:
+            ok = not got["read"]
+        elif accepted:
+            ok = got["read"] and not got["stopped"] and sorted(got["saved"]) == WANTED
+        else:
+            ok = got["read"] and got["stopped"] and (marked or name.endswith("(differs)"))
+        failures += not ok
+        print(f"ok   {name}" if ok else f"FAIL {name}: {got}")
+    return failures, len(cases)
+
+
 def main():
     bad = backreferences_in_conditionals()
     for b in bad:
@@ -213,7 +356,10 @@ def main():
                 print(f"FAIL {name}: " + "; ".join(f"{k} got {g!r} want {w!r}" for k, (g, w) in bad.items()))
             else:
                 print(f"ok   {name}")
-    print(f"{len(CASES) - failures}/{len(CASES)} passed")
+        saved_failures, saved_total = saved_route_cases(tasks, tmp, env)
+    failures += saved_failures
+    total = len(CASES) + saved_total
+    print(f"{total - failures}/{total} passed")
     return 1 if failures else 0
 
 

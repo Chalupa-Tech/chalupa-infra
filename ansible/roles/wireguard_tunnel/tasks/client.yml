@@ -228,6 +228,9 @@
 # profile can hold unsaved changes (an in-memory profile, `nmcli connection
 # modify --temporary`), and `nmcli connection load` can exit 0 on a file it
 # rejected, so both owners are checked by parsing the file on disk.
+# The parsers accept only the shapes the link manager writes for plain routes:
+# anything else it might drop or read differently at boot is printed as
+# "unrecognized:<line>", which never matches, so the oneshot is kept.
 - name: Read the routes the link manager saved to disk
   ansible.builtin.shell: |
     set -euo pipefail
@@ -239,14 +242,51 @@
         /etc/*) ;;
         *) echo "profile $UUID is not saved under /etc (file: '$f')" >&2; exit 1 ;;
       esac
-      awk -F= '/^\[/ { s = $0; next }
-        s == "[ipv4]" && $1 ~ /^route[0-9]+$/ { split($2, a, ","); printf "%s%s %s", (n++ ? ", " : ""), a[1], a[2] }
+      awk '
+        function emit(x) { printf "%s%s", (n++ ? ", " : ""), x }
+        function bad(x) { gsub(/,/, ";", x); gsub(/[ \t]+/, "_", x); emit("unrecognized:" x) }
+        function metric(m) { return m ~ /^[0-9]+$/ && m + 0 <= 4294967295 }
+        { line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line) }
+        line ~ /^\[/ { s = line; next }
+        s != "[ipv4]" || line ~ /^#/ { next }
+        {
+          i = index(line, "=")
+          k = substr(line, 1, i - 1); sub(/[ \t]+$/, "", k)
+          v = substr(line, i + 1); sub(/^[ \t]+/, "", v)
+          # Not route-metric or route-table: those are settings, not routes.
+          if (k !~ /^routes?[0-9]*(_options)?$/) next
+          f = split(v, a, ",")
+          if (k ~ /^route[0-9]+$/ && a[1] ~ /^[0-9.]+\/[0-9]+$/ && a[2] ~ /^[0-9.]+$/ &&
+              (f == 2 || (f == 3 && metric(a[3])))) emit(a[1] " " a[2])
+          else bad(line)
+        }
         END { print "" }' "$f"
     else
-      awk -F= 'function out() { if (d != "") printf "%s%s %s", (n++ ? ", " : ""), d, g; d = g = "" }
-        /^\[/ { out(); s = $0; next }
-        s == "[Route]" && $1 == "Destination" { d = $2 }
-        s == "[Route]" && $1 == "Gateway" { g = $2 }
+      awk '
+        function emit(x) { printf "%s%s", (n++ ? ", " : ""), x }
+        function bad(x) { gsub(/,/, ";", x); gsub(/[ \t]+/, "_", x); emit("unrecognized:" x) }
+        function metric(m) { return m ~ /^[0-9]+$/ && m + 0 <= 4294967295 }
+        function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
+        function out() {
+          if (route) {
+            if (d != "" && g != "") emit(d " " g)
+            else bad("[Route] without Destination and Gateway")
+          }
+          d = g = ""; split("", seen)
+        }
+        { line = trim($0) }
+        line == "" || line ~ /^[#;]/ { next }
+        line ~ /^\[/ { out(); route = (line == "[Route]"); if (!route) bad(line); next }
+        {
+          i = index(line, "=")
+          k = trim(substr(line, 1, i - 1)); v = trim(substr(line, i + 1))
+          # A trailing backslash joins the next line to this one.
+          if (!route || k !~ /^(Destination|Gateway|Metric)$/ || (k in seen) || line ~ /\\$/) { bad(line); next }
+          seen[k] = 1
+          if (k == "Destination" && v ~ /^[0-9.]+\/[0-9]+$/) d = v
+          else if (k == "Gateway" && v ~ /^[0-9.]+$/) g = v
+          else if (k != "Metric" || !metric(v)) bad(line)
+        }
         END { out(); print "" }' "$DROPIN"
     fi
   args:

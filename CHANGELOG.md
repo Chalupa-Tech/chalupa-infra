@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (fw-infra phase-16b: the cross-site route checks are strict and re-run nightly)
+
+- The `wireguard_tunnel` role accepts a saved NetworkManager profile or networkd drop-in only in the shapes a plain route takes.
+  A bad or extra metric, a route option, or an unknown key or section fails the run and keeps the `wg-static-routes` oneshot; these passed before.
+- `deploy-infra.yml` also runs `wireguard.yml` nightly on the Dustin-site client nodes (`dpi1`, `dpi3`, `fw1`), so a failed post-merge run is retried.
+  GitHub emails a failed scheduled run to whoever last changed the cron line.
+- `CrossSiteRouteMissing` counts only routes on `eth0`.
+- node-exporter tolerates the tiebreaker taint, so `oracle1` has host and route metrics.
+  `NodeDown` already covered it through its kubelet.
+
 ### Changed (fw-infra phase-13: losing dpi2 no longer takes the cluster's quorum with it)
 
 - `dpi3` has its own wg0 tunnels to `oracle1` and `tpi1` (10.100.0.4, UDP 51822 on the Dustin router), and `oracle1` and `tpi1` have a direct one.
