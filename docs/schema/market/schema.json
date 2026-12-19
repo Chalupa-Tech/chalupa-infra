@@ -1282,6 +1282,401 @@
    "referenced_tables": [
     "public.price_fetches"
    ]
+  },
+  {
+   "name": "public.securities",
+   "type": "BASE TABLE",
+   "comment": "Used for: telling one stock from another across sources and through ticker changes; the id the forward log records.\nOne row per security, with our own id, minted from the daily listing snapshot by assign_security_ids() and from nothing else. The attributes are the newest known, not as of a date.",
+   "columns": [
+    {
+     "name": "security_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "our id: never reused and never changed; it starts on 2026-12-08, the first snapshot"
+    },
+    {
+     "name": "name",
+     "type": "text",
+     "nullable": true,
+     "comment": "the newest name in Nasdaq Trader's lists; NULL after a purge of that source"
+    },
+    {
+     "name": "security_class",
+     "type": "text",
+     "nullable": false,
+     "comment": "common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots)"
+    },
+    {
+     "name": "is_etf",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "the exchange list's fund flag"
+    },
+    {
+     "name": "cik",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "the SEC's number of the company that issued it, the newest known; it can change under one id (a new holding company)"
+    },
+    {
+     "name": "first_seen",
+     "type": "date",
+     "nullable": false,
+     "comment": "the snapshot date the id was minted on"
+    },
+    {
+     "name": "first_run_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the listing run it was minted from"
+    },
+    {
+     "name": "minted_for",
+     "type": "text",
+     "nullable": false,
+     "comment": "first_run (listed on the first snapshot), new_symbol, or handed_over (its symbol was another company's the day before)"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when the row was written"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "securities_pkey",
+     "def": "CREATE UNIQUE INDEX securities_pkey ON public.securities USING btree (security_id)",
+     "table": "public.securities",
+     "columns": [
+      "security_id"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "securities_minted_for_check",
+     "type": "CHECK",
+     "def": "CHECK ((minted_for = ANY (ARRAY['first_run'::text, 'new_symbol'::text, 'handed_over'::text])))",
+     "table": "public.securities",
+     "referenced_table": "",
+     "columns": [
+      "minted_for"
+     ]
+    },
+    {
+     "name": "securities_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (security_id)",
+     "table": "public.securities",
+     "referenced_table": "",
+     "columns": [
+      "security_id"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "public.security_symbols",
+   "type": "BASE TABLE",
+   "comment": "Used for: joining one stock across prices, listings, the SEC and FINRA on a date.\nOne row per source, symbol and the dates it held, with the security it named. On date d: valid_from <= d and (valid_to is null or valid_to >= d).",
+   "columns": [
+    {
+     "name": "security_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "the security (securities)"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "who writes the symbol this way: listing (Nasdaq Trader), schwab, sec, finra, later a vendor"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the symbol as that source writes it"
+    },
+    {
+     "name": "valid_from",
+     "type": "date",
+     "nullable": false,
+     "comment": "the first snapshot date it named this security; the first snapshot of all is 2026-12-08"
+    },
+    {
+     "name": "valid_to",
+     "type": "date",
+     "nullable": true,
+     "comment": "the last snapshot date it did; NULL while it does"
+    },
+    {
+     "name": "source_key",
+     "type": "text",
+     "nullable": true,
+     "comment": "the source's own permanent id, where it has one (a vendor's rows only)"
+    },
+    {
+     "name": "vendor",
+     "type": "text",
+     "nullable": false,
+     "default": "'free'::text",
+     "comment": "whose terms govern the row: free, or a licensed vendor's name"
+    },
+    {
+     "name": "subscription_id",
+     "type": "text",
+     "nullable": true,
+     "comment": "the subscription a licensed row came under, the unit a deletion works by; NULL for free rows"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when the row was written"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "security_symbols_pkey",
+     "def": "CREATE UNIQUE INDEX security_symbols_pkey ON public.security_symbols USING btree (source, symbol, valid_from)",
+     "table": "public.security_symbols",
+     "columns": [
+      "source",
+      "symbol",
+      "valid_from"
+     ]
+    },
+    {
+     "name": "security_symbols_one_open",
+     "def": "CREATE UNIQUE INDEX security_symbols_one_open ON public.security_symbols USING btree (source, symbol) WHERE (valid_to IS NULL)",
+     "table": "public.security_symbols",
+     "columns": [
+      "source",
+      "symbol"
+     ]
+    },
+    {
+     "name": "security_symbols_by_id",
+     "def": "CREATE INDEX security_symbols_by_id ON public.security_symbols USING btree (security_id, source)",
+     "table": "public.security_symbols",
+     "columns": [
+      "security_id",
+      "source"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "security_symbols_dates",
+     "type": "CHECK",
+     "def": "CHECK ((valid_to >= valid_from))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "valid_to",
+      "valid_from"
+     ]
+    },
+    {
+     "name": "security_symbols_source_check",
+     "type": "CHECK",
+     "def": "CHECK ((source <> ''::text))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "source"
+     ]
+    },
+    {
+     "name": "security_symbols_symbol_check",
+     "type": "CHECK",
+     "def": "CHECK ((symbol <> ''::text))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "symbol"
+     ]
+    },
+    {
+     "name": "security_symbols_tag",
+     "type": "CHECK",
+     "def": "CHECK (((vendor = 'free'::text) = (subscription_id IS NULL)))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "vendor",
+      "subscription_id"
+     ]
+    },
+    {
+     "name": "security_symbols_vendor_check",
+     "type": "CHECK",
+     "def": "CHECK ((vendor <> ''::text))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "vendor"
+     ]
+    },
+    {
+     "name": "security_symbols_security_id_fkey",
+     "type": "FOREIGN KEY",
+     "def": "FOREIGN KEY (security_id) REFERENCES securities(security_id)",
+     "table": "public.security_symbols",
+     "referenced_table": "public.securities",
+     "columns": [
+      "security_id"
+     ],
+     "referenced_columns": [
+      "security_id"
+     ]
+    },
+    {
+     "name": "security_symbols_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (source, symbol, valid_from)",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "source",
+      "symbol",
+      "valid_from"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "public.security_id_runs",
+   "type": "BASE TABLE",
+   "comment": "Used for: seeing what each day's listing changed in the security ids, the odd cases counted.\nOne row per listing date assign_security_ids() has read. A date is read once; a later run of the same date changes nothing.",
+   "columns": [
+    {
+     "name": "snapshot_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the listing date"
+    },
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the complete listing run read for it"
+    },
+    {
+     "name": "listed",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols in the run, test issues dropped"
+    },
+    {
+     "name": "minted",
+     "type": "integer",
+     "nullable": false,
+     "comment": "new ids"
+    },
+    {
+     "name": "renamed",
+     "type": "integer",
+     "nullable": false,
+     "comment": "ids that took a new symbol"
+    },
+    {
+     "name": "returned",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols that came back to the id they had"
+    },
+    {
+     "name": "gone",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols of the run before that are not in this one, renamed ones included"
+    },
+    {
+     "name": "new_number",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols in both runs whose SEC company number changed"
+    },
+    {
+     "name": "handed_over",
+     "type": "integer",
+     "nullable": false,
+     "comment": "of those, the ones whose name changed too: another company has the symbol now"
+    },
+    {
+     "name": "ambiguous",
+     "type": "integer",
+     "nullable": false,
+     "comment": "new symbols that matched a gone one in more than one way: minted as new, to be looked at"
+    },
+    {
+     "name": "processed_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when the date was read"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "security_id_runs_pkey",
+     "def": "CREATE UNIQUE INDEX security_id_runs_pkey ON public.security_id_runs USING btree (snapshot_date)",
+     "table": "public.security_id_runs",
+     "columns": [
+      "snapshot_date"
+     ]
+    },
+    {
+     "name": "security_id_runs_run_id_key",
+     "def": "CREATE UNIQUE INDEX security_id_runs_run_id_key ON public.security_id_runs USING btree (run_id)",
+     "table": "public.security_id_runs",
+     "columns": [
+      "run_id"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "security_id_runs_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (snapshot_date)",
+     "table": "public.security_id_runs",
+     "referenced_table": "",
+     "columns": [
+      "snapshot_date"
+     ]
+    },
+    {
+     "name": "security_id_runs_run_id_key",
+     "type": "UNIQUE",
+     "def": "UNIQUE (run_id)",
+     "table": "public.security_id_runs",
+     "referenced_table": "",
+     "columns": [
+      "run_id"
+     ]
+    }
+   ]
+  }
+ ],
+ "relations": [
+  {
+   "table": "public.security_symbols",
+   "columns": [
+    "security_id"
+   ],
+   "cardinality": "zero_or_more",
+   "parent_table": "public.securities",
+   "parent_columns": [
+    "security_id"
+   ],
+   "parent_cardinality": "exactly_one",
+   "def": "FOREIGN KEY (security_id) REFERENCES securities(security_id)"
   }
  ]
 }
