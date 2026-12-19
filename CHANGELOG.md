@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `wireguard_tunnel` role accepts a saved NetworkManager profile or networkd drop-in only in the shapes a plain route takes.
   A bad or extra metric, a route option, or an unknown key or section fails the run and keeps the `wg-static-routes` oneshot; these passed before.
 - `deploy-infra.yml` also runs `wireguard.yml` nightly on the Dustin-site client nodes (`dpi1`, `dpi3`, `fw1`), so a failed post-merge run is retried.
+  It applies their routes only (`wg_routes_only`), to all of them at once, so one failing node does not stop the others.
+  `deploy-infra.yml` also queues waiting runs (`queue: max`) instead of keeping only the newest.
   GitHub emails a failed scheduled run to whoever last changed the cron line.
 - `CrossSiteRouteMissing` counts only routes on `eth0`.
 - node-exporter tolerates the tiebreaker taint, so `oracle1` has host and route metrics.

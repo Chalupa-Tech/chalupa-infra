@@ -120,9 +120,11 @@ CI_LIMIT=$(cat "$D/ci_limit")
 lim(){ got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED="$1" LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | grep -A1 '^--limit$' | tail -n 1); [ "$got" = "$2" ] && echo "ok   $3" || { echo "FAIL $3: --limit '$got' want '$2'"; fail=1; }; }
 lim 1 "$CI_LIMIT:&site_dustin:!dpi2" 'scheduled run is limited to the Dustin-site clients'
 got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED=1 LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | tr '\n' ' ')
-case "$got" in *'-e wg_gateway_apply=false playbooks/wireguard.yml ') echo "ok   scheduled run is wireguard.yml without gateway writes" ;; *) echo "FAIL scheduled command: $got"; fail=1 ;; esac
+case "$got" in *'-e wg_routes_only=true -e wg_serial=100% -e wg_gateway_apply=false playbooks/wireguard.yml ') echo "ok   scheduled run is wireguard.yml routes only, without gateway writes" ;; *) echo "FAIL scheduled command: $got"; fail=1 ;; esac
 [ "$(printf '%s\n' $got | grep -c '^INVOKED$')" = 1 ] && echo "ok   scheduled run calls ansible-playbook once" || { echo "FAIL scheduled run: $got"; fail=1; }
 lim '' "$CI_LIMIT" 'a push keeps CI_LIMIT'
+got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED= LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | tr '\n' ' ')
+case "$got" in *wg_routes_only*|*wg_serial*) echo "FAIL a push run is routes only: $got"; fail=1 ;; *) echo "ok   a push runs the whole role, one host at a time" ;; esac
 # 3b. A playbook the reader cannot resolve fails detection, never skips docker1.
 B=$(mktemp -d "$D/broken.XXXX"); mkdir -p "$B/.github/scripts" "$B/ansible/playbooks"
 cp "$REPO/.github/scripts/playbook-roles.py" "$B/.github/scripts/"

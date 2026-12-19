@@ -1,10 +1,15 @@
 ---
+# wg_routes_only (the nightly run) leaves the client routes and nothing else:
+# every other include here must be skipped by it.
 - name: Install WireGuard tools
   ansible.builtin.include_tasks: install.yml
+  when: not (wg_routes_only | bool)
 
 - name: Configure WireGuard gateway
   ansible.builtin.include_tasks: gateway.yml
-  when: inventory_hostname in groups['wg_gateways']
+  when:
+    - inventory_hostname in groups['wg_gateways']
+    - not (wg_routes_only | bool)
 
 # Every node but its site's gateway, so also a gateway that serves only itself
 # (dpi3): wg0's own routes have the lower metric and win there. These are no
@@ -24,3 +29,4 @@
   when:
     - wg_verify | bool
     - inventory_hostname in groups['wg_gateways']
+    - not (wg_routes_only | bool)

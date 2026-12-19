@@ -12,12 +12,11 @@ on:
     paths:
       - 'ansible/**'
 
-  # wireguard.yml on the Dustin-site client nodes, 09:23 UTC. A client that has
-  # not drifted changes nothing; a gateway task on dpi3 can fail, never restart
-  # wg0. GitHub emails a failure to whoever last changed this cron line.
-  # CrossSiteRouteMissing pages for lost routes without waiting for this.
-  # It applies main, so it undoes a change run by hand from a branch, and on
-  # dpi3 it enables wg-quick@wg0 again if someone disabled it.
+  # wireguard.yml on the Dustin-site client nodes, 09:23 UTC, their routes only
+  # (wg_routes_only): no gateway task runs, on dpi3 either. A client that has
+  # not drifted changes nothing. GitHub emails a failure to whoever last changed
+  # this cron line. CrossSiteRouteMissing pages for lost routes without waiting
+  # for this. It applies main, so it undoes a route change run from a branch.
   schedule:
     - cron: '23 9 * * *'
 
@@ -385,9 +384,13 @@ jobs:
             fi
           fi
           PATTERN="$CI_LIMIT${LIMIT:+:&$LIMIT}"
-          # Nightly: the nodes that route through the Dustin-site gateway, dpi2.
+          # Nightly: the nodes that route through the Dustin-site gateway, dpi2,
+          # their routes only, and all at once: with one at a time the first
+          # node to fail would stop the rest from being tried.
+          ROUTES_ONLY=()
           if [ -n "$SCHEDULED" ]; then
             PATTERN="$CI_LIMIT:&site_dustin:!dpi2"
+            ROUTES_ONLY=(-e wg_routes_only=true -e wg_serial=100%)
           fi
           ansible-playbook \
             -i inventory/hosts.yml \
@@ -395,6 +398,7 @@ jobs:
             -e ansible_user=ci \
             --limit "$PATTERN" \
             ${CHECK:+--check --diff} \
+            "${ROUTES_ONLY[@]}" \
             -e wg_gateway_apply="$GATEWAYS" \
             playbooks/wireguard.yml
         working-directory: ${{ github.workspace }}/ansible

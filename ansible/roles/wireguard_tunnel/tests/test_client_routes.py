@@ -212,6 +212,9 @@ KEYFILE_CASES = {
     "keyfile, a line GLib rejects": (KEYFILE % (KEY3 + "\n; maintenance"), False),
     "keyfile, a broken group header": (KEYFILE % KEY3 + "[proxy] x\n", False),
     "keyfile, a key before any group": ("stray=1\n" + KEYFILE % KEY3, False),
+    "keyfile, highest route index": (KEYFILE % KEY3.replace("route3", "route2147483647"), True),
+    "keyfile, route index over 32 bits": (KEYFILE % KEY3.replace("route3", "route2147483648"), False),
+    "keyfile, a tab in a group name": (KEYFILE % KEY3 + "[pro\txy]\n", False),
     "keyfile, a route behind a form feed": (
         KEYFILE % (KEY3 + "\n\froute3=172.16.0.0/12,192.168.2.24"), False),
     "keyfile, a route behind a carriage return": (
@@ -233,6 +236,9 @@ DROPIN_CASES = {
         DROPIN + "# note\rGateway=192.168.2.1\n", False),
     "drop-in, empty (differs)": ("", False),
 }
+# A NUL byte refuses the file outright, whichever owns it.
+NUL_CASES = [("networkmanager", "keyfile, a NUL byte is refused", KEYFILE % KEY3 + "#\0\n"),
+             ("networkd", "drop-in, a NUL byte is refused", DROPIN + "# x\0Gateway=192.168.2.1\n")]
 
 NMCLI_STUB = """\
 #!/bin/sh
@@ -267,6 +273,8 @@ def saved_route_cases(tasks, tmp, env):
     for mode in (0o640, 0o620, 0o610, 0o604, 0o602, 0o601, "symlink"):
         name = mode if mode == "symlink" else f"mode {mode:o}"
         cases.append(("networkmanager", f"keyfile, {name} is refused", KEYFILE % KEY3, mode))
+
+    cases += [(owner, name, content, "nul") for owner, name, content in NUL_CASES]
 
     # The real tasks must be able to fail the play.
     for task in (read, stop):
@@ -336,7 +344,7 @@ def saved_route_cases(tasks, tmp, env):
     for i, (_, name, _, accepted) in enumerate(cases):
         got = results[i]
         marked = any(r.startswith("unrecognized:") for r in got["saved"])
-        if accepted is None or type(accepted) is int or accepted == "symlink":
+        if accepted is None or type(accepted) is int or accepted in ("symlink", "nul"):
             ok = not got["read"]
         elif accepted:
             ok = got["read"] and not got["stopped"] and sorted(got["saved"]) == WANTED
@@ -347,6 +355,18 @@ def saved_route_cases(tasks, tmp, env):
     return failures, len(cases)
 
 
+def routes_only_leaks():
+    """Includes in tasks/main.yml that the nightly run would not skip."""
+    leaks = []
+    for task in yaml.safe_load((ROLE / "tasks" / "main.yml").read_text()):
+        if task.get("ansible.builtin.include_tasks") == "client.yml" or "ansible.builtin.meta" in task:
+            continue
+        when = task.get("when", [])
+        if "not (wg_routes_only | bool)" not in (when if isinstance(when, list) else [when]):
+            leaks.append(task["name"])
+    return leaks
+
+
 def main():
     bad = backreferences_in_conditionals()
     for b in bad:
@@ -354,6 +374,11 @@ def main():
     if bad:
         return 1
     print("ok   no regex backreference in a conditional")
+    leaks = routes_only_leaks()
+    if leaks:
+        print(f"FAIL wg_routes_only does not skip: {', '.join(leaks)}")
+        return 1
+    print("ok   wg_routes_only leaves only the client routes")
     tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks" / "client.yml").read_text())}
     decide = tasks["Decide who owns the uplink's routes"]
     live = tasks["Find wanted routes the kernel does not hold"]
