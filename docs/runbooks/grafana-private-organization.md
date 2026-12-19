@@ -50,5 +50,4 @@ bash -c 'set -o pipefail; export BAO_ADDR=https://openbao.chalupatech.com; opens
 
 - `the OpenBao role ... not ready`: `deploy-infra` has not written the role yet; sync again when it has finished.
 - `HTTP 401`: the admin password in OpenBao is not the one in Grafana's database.
-- `already has other members`: an organization of this name existed before the Job made one. Remove or rename it, or check its members and set `grafanaPrivateOrg.id`.
-- `has id N, but org_mapping and ORG_ID say M`: Grafana was rebuilt and numbered the organization differently; correct `grafanaPrivateOrg.id` and `org_mapping` together.
+- `has id N, but ORG_ID says M`: Grafana was rebuilt and numbered the organization differently; correct `grafanaPrivateOrg.id` and `org_mapping` together.

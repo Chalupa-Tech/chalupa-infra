@@ -3,10 +3,10 @@
 # docs/runbooks/grafana-private-organization.md).
 grafanaPrivateOrg:
   name: "schwab-ddowell"
-  # The id Grafana gave it, printed by the Job. Empty until the first run; once
-  # set, the Job fails if the organization has another id, because org_mapping
-  # names organizations by id.
-  id: ""
+  # Grafana numbers organizations in the order they are made; the main one is 1.
+  # The Job prints the id it found and stops, writing nothing there, when it is
+  # not this one, because org_mapping names organizations by id.
+  id: "2"
 
 victoria-metrics-k8s-stack:
   # Required for correct service discovery when deployed via ArgoCD ApplicationSet

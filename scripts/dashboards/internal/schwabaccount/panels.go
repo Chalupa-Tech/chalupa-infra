@@ -33,7 +33,7 @@ const (
 	// signed quantity. An option's average price is per share and its contract
 	// is taken as 100 shares: the snapshot does not record another multiplier.
 	unrealized = "market_value - average_price * (long_quantity - short_quantity)" +
-		" * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END"
+		" * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type <> '' THEN 1 END"
 
 	// unrealizedTotal is 0 for an account with no positions, and NULL ("No
 	// data") when there is no snapshot or one position cannot be valued: a sum

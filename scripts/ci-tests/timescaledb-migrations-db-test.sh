@@ -1916,7 +1916,7 @@ assert len(queries) == 11, len(queries)
 for q in queries:
     q = re.sub(r"\$__timeFilter\((\w+)\)", r"\1 BETWEEN now() - INTERVAL '30 days' AND now()", q).replace("$account", "s28")
     assert "$" not in q, q
-    print(f"SELECT count(*) FROM ({q}) q;")
+    print(q + ";")
 PY
 PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/dash028.sql" >/dev/null || fail "028: a dashboard query fails as the login"
 # The Unrealized P&L tile: a long stock, a short one and an option; then one position that cannot be valued; then
@@ -1942,6 +1942,9 @@ snap028 45 "0 EQUITY 10 0 5 70" "1 EQUITY 0 4 10 -30" "2 OPTION 2 0 1.5 500"
 [ "$(tile028)" = 230 ] || fail "028: unrealized P&L of three positions: $(tile028), not 20 + 10 + 200"
 snap028 30 "0 EQUITY 10 0 5 70" "1 EQUITY 4 0 NULL 30"
 [ "$(tile028)" = NULL ] || fail "028: unrealized P&L with a position of unknown cost: $(tile028)"
+snap028 20 "0 EQUITY 10 0 5 70" "1 EQUITY 4 0 5 30"
+sql "UPDATE position_snapshots SET asset_type = NULL WHERE source = 's28' AND item = 1"
+[ "$(tile028)" = NULL ] || fail "028: unrealized P&L with a position of unknown type: $(tile028)"
 snap028 15
 [ "$(tile028)" = 0 ] || fail "028: unrealized P&L with nothing held: $(tile028)"
 sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'"

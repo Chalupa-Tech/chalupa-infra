@@ -8,14 +8,15 @@
 # stay down, with nothing able to create the organization
 # (docs/runbooks/grafana-private-organization.md).
 #
-# Env: ORG_NAME, ORG_ID (optional: the id auth.generic_oauth's org_mapping
-# names; an organization found or just created with another id stops the run
-# before the datasource or the dashboard is written),
+# Env: ORG_NAME, ORG_ID (the id auth.generic_oauth's org_mapping names; an
+# organization found or just created with another id stops the run before the
+# datasource or the dashboard is written),
 # DS_UID, DS_NAME, DB_URL, DB_NAME, DB_USER, DB_KV_PATH,
 # DB_TABLES (the tables it must be able to read), DASHBOARD_FILE,
 # WAIT_TRIES and WAIT_SECONDS (how long to wait for each dependency).
 # No secret is printed or passed as an argument.
 set -eu
+: "${ORG_ID:?set grafanaPrivateOrg.id in values.yaml}"
 
 GRAFANA_URL="${GRAFANA_URL:-http://observability-grafana.observability.svc.cluster.local}"
 BAO_ADDR="${BAO_ADDR:-http://openbao.openbao.svc.cluster.local:8200}"
@@ -74,7 +75,6 @@ call "$work/bao" GET "$BAO_ADDR/v1/secret/data/platform/grafana/admin-password"
 jq -er '.data.data | select((.["admin-user"] // "") != "" and (.["admin-password"] // "") != "")
   | "\(.["admin-user"]):\(.["admin-password"])" | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"") | "user = \"\(.)\""' \
   "$work/body" >"$work/grafana" || fail "OpenBao holds no Grafana admin login"
-jq '.data.data["admin-user"]' "$work/body" >"$work/admin.json"
 
 call "$work/bao" GET "$BAO_ADDR/v1/secret/data/$DB_KV_PATH"
 [ "$status" = 200 ] || fail "reading $DB_KV_PATH from OpenBao: HTTP $status (seed it: docs/runbooks/grafana-private-organization.md)"
@@ -99,18 +99,13 @@ case "$org_id" in '' | *[!0-9]*) fail "Grafana gave no id for organization $ORG_
 echo "organization $ORG_NAME: $did, id $org_id"
 # Organization 1 is the main one, where every ordinary login is a member.
 [ "$org_id" != 1 ] || fail "organization $ORG_NAME is the main organization"
-[ -z "${ORG_ID:-}" ] || [ "$org_id" = "$ORG_ID" ] \
-  || fail "organization $ORG_NAME has id $org_id, but org_mapping and ORG_ID say $ORG_ID: correct both in values.yaml"
-# Until its id is pinned, an organization found by name is this Job's own only if nobody else is in it.
-if [ "$did" = found ] && [ -z "${ORG_ID:-}" ]; then
-  call "$work/grafana" GET "$GRAFANA_URL/api/orgs/$org_id/users"
-  [ "$status" = 200 ] || refused "listing the members of organization $ORG_NAME"
-  jq -e --slurpfile admin "$work/admin.json" 'length == 1 and .[0].login == $admin[0]' "$work/body" >/dev/null \
-    || fail "organization $ORG_NAME (id $org_id) already has other members: check them, then set grafanaPrivateOrg.id in values.yaml"
-fi
+[ "$org_id" = "$ORG_ID" ] \
+  || fail "organization $ORG_NAME has id $org_id, but ORG_ID says $ORG_ID: correct it, and org_mapping with it, in values.yaml"
 
 cp "$work/grafana" "$work/org"
 echo "header = \"X-Grafana-Org-Id: $org_id\"" >>"$work/org"
+# Grafana caches a datasource for a few seconds: without this the probe below could be answered by the one just replaced.
+echo 'header = "X-Grafana-NoCache: true"' >>"$work/org"
 # Everything below goes to the organization Grafana says it is acting in, never to the main one by accident.
 call "$work/org" GET "$GRAFANA_URL/api/org"
 [ "$status" = 200 ] || refused "opening organization $ORG_NAME"

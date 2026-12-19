@@ -239,7 +239,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE WHEN (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') IS NOT NULL AND count(*) = count(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END) THEN coalesce(sum(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END), 0) END AS unrealized FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day'",
+          "rawSql": "SELECT CASE WHEN (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') IS NOT NULL AND count(*) = count(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END) THEN coalesce(sum(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END), 0) END AS unrealized FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day'",
           "refId": "A"
         }
       ],
@@ -455,7 +455,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END AS \"Unrealized P\u0026L\", day_gain_loss AS \"Day P\u0026L\" FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day' ORDER BY market_value DESC NULLS LAST",
+          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END AS \"Unrealized P\u0026L\", day_gain_loss AS \"Day P\u0026L\" FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day' ORDER BY market_value DESC NULLS LAST",
           "refId": "A"
         }
       ],

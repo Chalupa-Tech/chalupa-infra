@@ -40,7 +40,6 @@ class World:
         self.prefs = {}
         self.logins_refused = 0
         self.unreadable = 0
-        self.members = {}
         self.ignore_org_header = False
         self.secrets = {
             "platform/grafana/admin-password": {"admin-user": "admin", "admin-password": ADMIN_PASSWORD},
@@ -106,12 +105,11 @@ def handler(world):
                 return self.answer(200, {"orgId": number, "message": "Organization created"})
             if self.path == "/api/org":
                 return self.answer(200, {"id": org, "name": world.orgs[org]})
-            if self.path.startswith("/api/orgs/") and self.path.endswith("/users"):
-                number = int(self.path.split("/")[3])
-                return self.answer(200, [{"login": who} for who in world.members.get(number, ["admin"])])
             if self.path == "/api/ds/query":
                 world.writes.pop()  # a read, though it is a POST
                 query = body["queries"][0]
+                if self.headers.get("X-Grafana-NoCache") != "true":
+                    return self.answer(500, {"message": "answered from the cache"})
                 world.probes.append(query["rawSql"])
                 login = world.datasources[(org, query["datasource"]["uid"])]["user"]
                 reads = not world.unreadable
@@ -146,26 +144,30 @@ class PrivateOrg(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         (self.tmp / "jwt").write_text("the-jwt\n")
-        # A curl that records its arguments, as a process list would show them.
-        real = shutil.which("curl")
+        # curl and jq record their arguments, as a process list would show them.
         (self.tmp / "bin").mkdir()
-        shim = self.tmp / "bin/curl"
-        shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >>"{self.tmp}/args"\nexec "{real}" "$@"\n')
-        shim.chmod(0o755)
+        (self.tmp / "args").touch()
+        for tool in ("curl", "jq"):
+            shim = self.tmp / "bin" / tool
+            shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >>"{self.tmp}/args"\nexec "{shutil.which(tool)}" "$@"\n')
+            shim.chmod(0o755)
 
     def run_script(self, **env):
         url = f"http://127.0.0.1:{self.server.server_port}"
         base = {
             "PATH": f"{self.tmp}/bin:{os.environ['PATH']}", "TMPDIR": str(self.tmp), "NO_PROXY": "*",
             "GRAFANA_URL": url, "BAO_ADDR": url, "SA_TOKEN_FILE": str(self.tmp / "jwt"),
-            "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "",
+            "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "2",
             "DS_UID": "schwab-account", "DS_NAME": "Schwab Account", "DB_URL": "db:5432", "DB_NAME": "market",
             "DB_TABLES": "account_snapshots orders", "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
         }
         done = subprocess.run(["sh", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, timeout=60)
         seen = done.stdout + done.stderr + (self.tmp / "args").read_text()
-        for secret in (ADMIN_PASSWORD, DB_PASSWORD, "bao-token", "the-jwt"):
+        held = [v for secret in self.world.secrets.values() for k, v in secret.items() if k != "admin-user" and v]
+        basic = base64.b64encode(f"admin:{ADMIN_PASSWORD}".encode()).decode()
+        for secret in (*held, basic, "bao-token", "the-jwt"):
             self.assertNotIn(secret, seen)
+            self.assertNotIn(json.dumps(secret)[1:-1], seen)
         self.assertEqual([p.name for p in self.tmp.glob("tmp.*")], [], "the work directory was left behind")
         return done
 
@@ -207,28 +209,23 @@ class PrivateOrg(unittest.TestCase):
         self.assertEqual(self.world.dashboards, {})
         self.assertIn("string_to_array('account_snapshots orders', ' ')", self.world.probes[0])
 
-    def test_takes_over_an_unpinned_organization_only_when_it_is_alone_in_it(self):
-        self.world.orgs[2] = "schwab-ddowell"
-        self.world.members[2] = ["admin", "someone"]
-        self.assert_fails(self.run_script(), "already has other members")
-        self.assertEqual(self.world.writes, [])
-        # Once the id is pinned, its members are the ones org_mapping put there.
-        self.assertEqual(self.run_script(ORG_ID="2").returncode, 0)
-        self.world.members[2] = ["admin"]
-        self.assertEqual(self.run_script().returncode, 0)
-
     def test_another_id_than_org_mapping_names_fails_before_any_write_to_it(self):
         self.world.orgs = {1: "Main Org.", 5: "schwab-ddowell"}
-        self.assert_fails(self.run_script(ORG_ID="2"), "has id 5, but org_mapping and ORG_ID say 2")
+        self.assert_fails(self.run_script(ORG_ID="2"), "has id 5, but ORG_ID says 2")
         self.assertEqual(self.world.writes, [])
 
     def test_a_rebuilt_grafana_that_numbers_it_differently_gets_no_datasource(self):
         self.world.next_org = 7
-        self.assert_fails(self.run_script(ORG_ID="2"), "has id 7, but org_mapping and ORG_ID say 2")
+        self.assert_fails(self.run_script(ORG_ID="2"), "has id 7, but ORG_ID says 2")
         self.assertEqual(self.world.writes, [(1, "POST", "/api/orgs")])
         # A second run finds that organization and makes no other.
         self.assert_fails(self.run_script(ORG_ID="2"), "has id 7")
         self.assertEqual(len(self.world.orgs), 2)
+
+    def test_refuses_to_run_without_the_id(self):
+        done = self.run_script(ORG_ID="")
+        self.assert_fails(done, "set grafanaPrivateOrg.id")
+        self.assertEqual(self.world.orgs, {1: "Main Org."})
 
     def test_never_writes_to_the_main_organization(self):
         self.world.orgs = {1: "schwab-ddowell"}
