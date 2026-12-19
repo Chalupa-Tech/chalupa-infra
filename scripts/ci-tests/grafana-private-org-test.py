@@ -12,6 +12,7 @@ import base64
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -248,6 +249,31 @@ class PrivateOrg(unittest.TestCase):
     def test_a_refused_admin_login_is_reported(self):
         self.world.secrets["platform/grafana/admin-password"]["admin-password"] = "stale"
         self.assert_fails(self.run_script(), "HTTP 401 Invalid username or password")
+
+
+class LoginMapping(unittest.TestCase):
+    """Grafana's settings name an organization id and groups that are set elsewhere; a mismatch locks logins out."""
+
+    def setUp(self):
+        text = (ROOT / "k8s/platform/observability/values.yaml").read_text()
+        self.oauth = text[text.index("auth.generic_oauth:"):text.index("skip_org_role_sync:")]
+        mapping = re.search(r'^ *org_mapping: "(.*)"$', self.oauth, re.M).group(1)
+        self.mapping = [tuple(entry.split(":")) for entry in mapping.split()]
+        self.private_id = re.search(r'^grafanaPrivateOrg:\n(?:  .*\n)*?  id: "(\d+)"$', text, re.M).group(1)
+
+    def test_only_the_tenants_group_reaches_the_private_organization(self):
+        self.assertEqual(self.mapping, [("grafana-admin", "1", "Admin"),
+                                        ("grafana-schwab-ddowell", self.private_id, "Admin")])
+
+    def test_a_login_in_no_group_is_refused(self):
+        self.assertRegex(self.oauth, r"(?m)^ *role_attribute_strict: true$")
+        self.assertRegex(self.oauth, r"(?m)^ *org_attribute_path: groups$")
+        self.assertNotRegex(self.oauth, r"(?m)^ *role_attribute_path:")
+
+    def test_openbao_makes_the_groups(self):
+        inventory = (ROOT / "ansible/inventory/group_vars/all/vars.yml").read_text()
+        made = re.search(r"^openbao_login_groups:\n((?:  - .*\n)+)", inventory, re.M).group(1)
+        self.assertLessEqual({group for group, _, _ in self.mapping}, set(re.findall(r"^  - (\S+)", made, re.M)))
 
 
 if __name__ == "__main__":
