@@ -16,10 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (market-data phase 36b: price levels as known at a time)
 
-- Migration 029 adds `price_levels(symbol, as_of)`: each date's raw bar if it was recorded by then, else the bar of the newest fetch complete by then, else no row.
-  Splits are applied by when the database recorded them, so one learned later changes no earlier price, $5 floor or dollar volume.
-  Which bars hold a split comes from its own record (the fetch it was missing from, and the dates it can have taken effect on) and from each fetch's record of the one it replaced.
-  An unadjusted bar inside those dates is not served, and a split whose record does not say is refused.
+- Migration 029 adds `price_levels(symbol, as_of)`: each date's unadjusted bar if it was recorded by then, else the bar of the newest fetch complete by then, else no row.
+  It divides nothing: a date from before a split recorded by then takes Schwab's adjusted bar, from a fetch known to hold the split.
+  Where no bar is known to be right, the date has no price and `missing` says why.
+  A split counts from when the database recorded it, so one learned later changes no earlier price, $5 floor or dollar volume.
   A time less than 60 seconds old is refused, a margin for a fetch or a split still being committed.
   `price_series` and every stored row are unchanged.
 - `corporate_actions.recorded_at` is always the database's clock: an insert that gives its own is refused.

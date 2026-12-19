@@ -7,30 +7,29 @@
 -- with $5 does not. price_levels(symbol, as_of) is the read for levels. Per trade date, the first of:
 --   raw    the session's unadjusted bar, if its raw_daily fetch was complete by as_of;
 --   fetch  the bar of the newest full fetch complete by as_of, or of an append on it complete by then;
---   no row: no level of that date was known, and nothing is served in its place.
+--   none   a split leaves neither fit to serve: the date, no price, and the reason in `missing`.
+-- A date with no bar by as_of has no row. Nothing is ever divided here: each price is one as stored.
 -- price_series is unchanged, for returns and for the readers it has.
 --
 -- An empty full fetch replaces nothing, as in price_series: the newest one that holds rows is the series.
 --
 -- Splits. Schwab names no split; the loader infers one when a new full fetch differs from the last, and
--- its record (details) says which fetch lacked it and the dates it can have taken effect on. Only that
--- evidence is used, never a guess from dates:
---   - a split counts from recorded_at, the database's clock (known_at is the producer's claim);
---   - each full fetch after a symbol's first records which one it replaced (details, loader,
---     previous_fetch_id). A fetch's bars lack a split recorded as missing from their own full fetch, and
---     hold one shown by that fetch or by one it goes back to; or by a fetch that never completed, when
---     the one it was to replace was replaced later (the loader compares the same two series again);
---   - a raw bar is divided by every recorded split after it;
---   - a bar inside the window of a split it may or may not hold (effective_date up to, not including,
---     effective_date_latest, when the date is not exact) is not served: a raw bar gives way to the
---     fetch's, and without one the date has no row.
--- Two fetches that showed one split of the same predecessor (a close that failed, and its retry) are one
--- split, its window the widest of the two. Any other split is refused, not guessed at: another source's,
--- a ratio that is not positive, two attempts that differ in more than the dates, or a fetch whose own
--- past does not say (two loader runs at once, each replacing the same fetch). A new source of splits
--- needs a rule here first. Schwab can
--- apply a split the evening before it takes effect, and the levels follow Schwab. Special dividends and
--- spin-offs change no raw level; a fetch's bars stay on Schwab's basis, those known by it subtracted.
+-- its record (details) says which fetch lacked it, which showed it, and the dates it can have taken
+-- effect on. Each full fetch after a symbol's first records which one it replaced (details, loader).
+--   - A split counts from recorded_at, the database's clock (known_at is the producer's claim), and from
+--     its effective date.
+--   - A raw bar is served only if it is surely from after every such split: dated from
+--     effective_date_latest on, or from effective_date when that is exact. An earlier one gives way to
+--     the fetch's bar, which Schwab adjusted.
+--   - A fetch's bar dated before that is served only if its full fetch is known to hold the split: the
+--     split's record names that fetch, or one it goes back to, as showing it (or another record does, of
+--     the same ratio against the same predecessor: a save that failed, and its retry).
+-- So a wrong guess cannot be a wrong price. What is left without one: the time from a split's record to
+-- the completion of the fetch that holds it, a retry whose record was dropped as a duplicate, two loader
+-- runs at once, and a split of any source but the loader, which needs a rule here first. A split whose
+-- record comes after its fetch is not seen until then: raw bars from before it stand beside that fetch's.
+-- Schwab can apply a split the evening before it takes effect, and the levels follow Schwab. A fetch's
+-- bars have the special dividends known by that fetch subtracted; a raw bar has none.
 --
 -- The commit window. completed_at is read just before its transaction commits (015), and recorded_at is
 -- its transaction's start, so a read of a time inside that gap would miss a row the same read finds
@@ -55,9 +54,9 @@ RETURNS TABLE (
   low        numeric,
   close      numeric,
   volume     bigint,
-  basis      text,          -- raw or fetch
+  basis      text,          -- raw or fetch; null when no price is served
   adjustment text,          -- as stored: what the source had applied
-  factor     numeric,       -- the splits applied here: prices divided by it, volume multiplied
+  missing    text,          -- why no price is served, else null
   fetch_id   uuid,
   known_at   timestamptz    -- when the bar's own fetch completed
 )
@@ -65,13 +64,7 @@ LANGUAGE plpgsql STABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  base          uuid;
-  bad           date;
-  -- The splits recorded by p_as_of, newest first, one place each in the four.
-  first_days    date[];      -- the first date each can have taken effect on
-  held_froms    date[];      -- the first date a bar surely holds it
-  ratios        numeric[];
-  missings      boolean[];   -- from the bars of the full fetch read here
+  base uuid;
 BEGIN
   IF p_as_of IS NULL OR p_as_of > now() - INTERVAL '60 seconds' THEN
     RAISE EXCEPTION 'price_levels: as_of % is not at least 60 seconds before this transaction began (%): a fetch completing now could still change the answer',
@@ -85,99 +78,63 @@ BEGIN
      AND f.row_count > 0 AND f.completed_at <= p_as_of
    ORDER BY f.completed_at DESC, f.fetch_id DESC LIMIT 1;
 
+  RETURN QUERY
   WITH RECURSIVE chain AS (   -- the full fetch read here, the one it replaced, and so on back
-    SELECT base AS id, (SELECT f.details->'loader'->>'previous_fetch_id' FROM public.price_fetches f
-                         WHERE f.fetch_id = base AND f.status = 'complete') AS replaced
+    SELECT base::text AS id
     UNION
-    SELECT c.replaced::uuid, (SELECT f.details->'loader'->>'previous_fetch_id' FROM public.price_fetches f
-                               WHERE f.fetch_id = c.replaced::uuid AND f.status = 'complete')
-      FROM chain c WHERE c.replaced IS NOT NULL
+    SELECT f.details->'loader'->>'previous_fetch_id'
+      FROM chain c JOIN public.price_fetches f ON f.fetch_id = c.id::uuid AND f.status = 'complete'
+     WHERE f.details->'loader'->>'previous_fetch_id' IS NOT NULL
   ), recorded AS (
-    SELECT a.action_id, a.effective_date AS first_day, a.ratio,
+    SELECT a.effective_date AS first_day, a.ratio, a.source,
            a.details->>'previous_fetch_id' AS lacked_by, a.details->>'new_fetch_id' AS shown_by,
-           -- A record from before the loader gave the latest date gets five days past its storing, over
-           -- the next session after any weekend or holiday.
+           -- The first date a bar is surely from after it. A record without the latest date gets five days
+           -- past its storing, over the next session after any weekend or holiday.
            CASE WHEN (a.details->>'effective_date_exact')::boolean THEN a.effective_date
                 ELSE greatest(a.effective_date, coalesce((a.details->>'effective_date_latest')::date,
-                                                         (a.recorded_at AT TIME ZONE 'America/New_York')::date + 5)) END AS held_from,
-           (a.source = 'inferred' AND a.ratio > 0 AND a.ratio < 'Infinity'::numeric) IS TRUE AS valid
+                                                         (a.recorded_at AT TIME ZONE 'America/New_York')::date + 5)) END AS after_from
       FROM public.corporate_actions a
      WHERE a.symbol = p_symbol AND a.action = 'split' AND a.recorded_at <= p_as_of
-  ), attempts AS (   -- per fetch that lacked one: how many fetches showed what it lacked, and whether they agree
-    SELECT r.lacked_by, count(DISTINCT r.shown_by) AS n,
-           count(DISTINCT r.shown_by) = 1
-             OR (count(DISTINCT r.ratio) = 1 AND count(*) = count(DISTINCT r.shown_by)) AS agree
-      FROM recorded r GROUP BY r.lacked_by
-  ), split AS (
-    SELECT min(r.action_id) AS id, min(r.first_day) AS first_day, max(r.held_from) AS held_from, min(r.ratio) AS ratio,
-           r.lacked_by, array_agg(r.shown_by) AS shown_by, bool_and(r.valid AND t.agree) AS valid
-      FROM recorded r JOIN attempts t ON t.lacked_by IS NOT DISTINCT FROM r.lacked_by
-     GROUP BY r.lacked_by, CASE WHEN t.n = 1 THEN r.action_id END
-  ), told AS (
-    SELECT s.id, s.first_day, s.held_from, s.ratio, s.valid, (s.lacked_by = base::text) IS TRUE AS missing,
-           EXISTS (SELECT 1 FROM chain c
-                    WHERE c.replaced = s.lacked_by
-                      AND (c.id::text = ANY (s.shown_by)
-                           OR NOT EXISTS (SELECT 1 FROM public.price_fetches f
-                                           WHERE f.status = 'complete' AND f.source = p_source AND f.symbol = p_symbol
-                                             AND f.kind = 'full' AND f.completed_at <= p_as_of
-                                             AND f.fetch_id::text = ANY (s.shown_by)))) AS held
-      FROM split s
-  )
-  SELECT array_agg(d.first_day ORDER BY d.first_day DESC, d.id), array_agg(d.held_from ORDER BY d.first_day DESC, d.id),
-         array_agg(d.ratio ORDER BY d.first_day DESC, d.id), array_agg(d.missing ORDER BY d.first_day DESC, d.id),
-         min(d.first_day) FILTER (WHERE (d.valid AND (d.missing OR d.held)) IS NOT TRUE)
-    INTO first_days, held_froms, ratios, missings, bad
-    FROM told d;
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'price_levels: the split of % on % does not say which bars hold it as of %', p_symbol, bad, p_as_of
-      USING ERRCODE = 'data_exception';
-  END IF;
-
-  RETURN QUERY
-  WITH RECURSIVE splits AS MATERIALIZED (
-    SELECT s.first_day, s.held_from, s.ratio, s.missing, s.n
-      FROM unnest(first_days, held_froms, ratios, missings) WITH ORDINALITY AS s(first_day, held_from, ratio, missing, n)
-  ), cumulative AS (   -- per split, the product of it and every later one: of all, and of those the fetch lacks
-    SELECT s.n, s.first_day, s.ratio AS of_all, CASE WHEN s.missing THEN s.ratio ELSE 1 END AS of_missing
-      FROM splits s WHERE s.n = 1
-    UNION ALL
-    SELECT s.n, s.first_day, c.of_all * s.ratio, c.of_missing * CASE WHEN s.missing THEN s.ratio ELSE 1 END
-      FROM splits s JOIN cumulative c ON s.n = c.n + 1
-  ), raw AS MATERIALIZED (
-    SELECT d.trade_date, d.open, d.high, d.low, d.close, d.volume, d.adjustment, d.fetch_id, f.completed_at
+       AND a.effective_date <= (p_as_of AT TIME ZONE 'America/New_York')::date
+  ), splits AS MATERIALIZED (
+    SELECT r.first_day, r.after_from, to_char(r.first_day, 'YYYY-MM-DD') AS named,
+           (r.lacked_by = base::text) IS TRUE AS lacking,
+           EXISTS (SELECT 1 FROM recorded o JOIN chain c ON c.id = o.shown_by
+                    WHERE r.source = 'inferred' AND o.source = 'inferred'
+                      AND o.lacked_by = r.lacked_by AND o.ratio = r.ratio) AS held
+      FROM recorded r
+  ), raw AS (
+    SELECT d.trade_date, d.open, d.high, d.low, d.close, d.volume, d.adjustment, d.fetch_id, f.completed_at,
+           (SELECT 'no fetch has this date, and its unadjusted bar may be from before the split recorded for ' || s.named
+              FROM splits s WHERE s.after_from > d.trade_date ORDER BY s.first_day DESC LIMIT 1) AS unfit
       FROM public.price_fetches f
       JOIN public.price_daily d ON d.fetch_id = f.fetch_id AND d.trade_date = f.first_date
      WHERE f.status = 'complete' AND f.kind = 'raw_daily' AND f.source = p_source AND f.completed_at <= p_as_of
        AND d.source = p_source AND d.symbol = p_symbol
-       AND NOT EXISTS (SELECT 1 FROM splits s WHERE s.first_day <= d.trade_date AND d.trade_date < s.held_from)
   ), fetched AS (
-    SELECT d.trade_date, d.open, d.high, d.low, d.close, d.volume, d.adjustment, d.fetch_id, f.completed_at
+    SELECT d.trade_date, d.open, d.high, d.low, d.close, d.volume, d.adjustment, d.fetch_id, f.completed_at,
+           (SELECT CASE WHEN s.lacking THEN 'the newest fetch lacks the split recorded for '
+                        ELSE 'the newest fetch is not known to hold the split recorded for ' END || s.named
+              FROM splits s WHERE s.after_from > d.trade_date AND NOT s.held
+             ORDER BY s.first_day DESC, s.lacking DESC LIMIT 1) AS unfit
       FROM public.price_fetches f
       JOIN public.price_daily d ON d.fetch_id = f.fetch_id
      WHERE f.status = 'complete' AND f.source = p_source AND f.symbol = p_symbol AND f.completed_at <= p_as_of
-       AND (f.fetch_id = base OR (f.kind = 'append' AND f.base_fetch_id = base))
+       AND (f.fetch_id = base OR f.base_fetch_id = base)
        AND d.source = p_source AND d.symbol = p_symbol
-       AND NOT EXISTS (SELECT 1 FROM raw r WHERE r.trade_date = d.trade_date)
-       AND NOT EXISTS (SELECT 1 FROM splits s WHERE s.missing AND s.first_day <= d.trade_date AND d.trade_date < s.held_from)
-  ), bars AS (
-    SELECT 'raw'::text AS basis, r.* FROM raw r
-    UNION ALL
-    SELECT 'fetch'::text, q.* FROM fetched q
-  ), priced AS (
-    SELECT b.*, coalesce((SELECT CASE b.basis WHEN 'raw' THEN c.of_all ELSE c.of_missing END
-                            FROM cumulative c WHERE c.first_day > b.trade_date ORDER BY c.n DESC LIMIT 1), 1) AS split_factor
-      FROM bars b
+  ), chosen AS (   -- per date the raw bar if fit, else the fetch's if fit, else the fetch's reason, else the raw bar's
+    SELECT DISTINCT ON (b.trade_date) b.*
+      FROM (SELECT 'raw'::text AS kind, r.* FROM raw r UNION ALL SELECT 'fetch'::text, q.* FROM fetched q) b
+     ORDER BY b.trade_date, b.unfit IS NOT NULL, (b.kind = 'raw') <> (b.unfit IS NULL)
   )
-  SELECT p.trade_date,   -- a bar no split changes is served as stored, its digits included
-         CASE WHEN p.split_factor = 1 THEN p.open ELSE p.open / p.split_factor END,
-         CASE WHEN p.split_factor = 1 THEN p.high ELSE p.high / p.split_factor END,
-         CASE WHEN p.split_factor = 1 THEN p.low ELSE p.low / p.split_factor END,
-         CASE WHEN p.split_factor = 1 THEN p.close ELSE p.close / p.split_factor END,
-         CASE WHEN p.split_factor = 1 THEN p.volume ELSE round(p.volume * p.split_factor)::bigint END,
-         p.basis, p.adjustment, p.split_factor, p.fetch_id, p.completed_at
-    FROM priced p
-   ORDER BY p.trade_date;
+  SELECT c.trade_date,
+         CASE WHEN c.unfit IS NULL THEN c.open END, CASE WHEN c.unfit IS NULL THEN c.high END,
+         CASE WHEN c.unfit IS NULL THEN c.low END, CASE WHEN c.unfit IS NULL THEN c.close END,
+         CASE WHEN c.unfit IS NULL THEN c.volume END, CASE WHEN c.unfit IS NULL THEN c.kind END,
+         CASE WHEN c.unfit IS NULL THEN c.adjustment END, c.unfit,
+         CASE WHEN c.unfit IS NULL THEN c.fetch_id END, CASE WHEN c.unfit IS NULL THEN c.completed_at END
+    FROM chosen c
+   ORDER BY c.trade_date;
 END;
 $$;
 
