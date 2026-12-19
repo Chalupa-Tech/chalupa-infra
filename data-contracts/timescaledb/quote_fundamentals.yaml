@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.quote_fundamentals
 name: quote_fundamentals
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: The fundamental block of Schwab's quote for each watched symbol (dividend amount, yield, frequency and dates, EPS, P/E, average volumes, last earnings date, shares outstanding), one row per observation (the feed publishes on change and once a New York day), so what was known at a time can be read back (market-data phase 20).
