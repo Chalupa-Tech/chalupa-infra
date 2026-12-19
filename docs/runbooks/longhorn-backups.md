@@ -33,17 +33,23 @@ The market database's volumes are in neither group, so nothing trims them.
 - **Promised**: Longhorn counts each replica's full size, used or not, and refuses a new or larger volume when a disk's size less its reserve would be passed. Only moving, removing or recreating a replica smaller changes it; a trim does not.
 - **Allocated**: what one replica's chain of snapshots and live data takes (`status.actualSize`), deleted files included until a trim. A volume with two replicas takes about this much on each of two disks.
 
-A disk takes a new replica only if there is room to promise, its real free space is above 25%, and Longhorn marks it schedulable, so read all three:
+Each disk's headroom (`unknown` when Longhorn reports no capacity, as it does for a disk that is not ready):
 
 ```bash
-kubectl -n longhorn-system get nodes.longhorn.io -o json | jq -r '.items[] | .metadata.name as $n | .spec as $s | .status.diskStatus | to_entries[] | "\($n) \(.key): \((.value.storageMaximum - $s.disks[.key].storageReserved - .value.storageScheduled) / 1073741824 | floor) GiB to promise, \(.value.storageAvailable * 100 / .value.storageMaximum | floor)% free, schedulable: \($s.allowScheduling and $s.disks[.key].allowScheduling and any(.value.conditions[]; .type == "Schedulable" and .status == "True"))"'
+kubectl -n longhorn-system get nodes.longhorn.io -o json | jq -r '.items[] | .metadata.name as $n | .spec as $s | (.status.diskStatus // {}) | to_entries[] | .value as $v | $s.disks[.key] as $d | if ($v.storageMaximum // 0) == 0 or $d == null then "\($n) \(.key): unknown" else "\($n) \(.key): \(($v.storageMaximum - $d.storageReserved - $v.storageScheduled) / 1073741824 | floor) GiB to promise, \($v.storageAvailable / 1073741824 | floor) GiB free of \($v.storageMaximum / 1073741824 | floor), schedulable: \($s.allowScheduling and $d.allowScheduling and any($v.conditions[]?; .type == "Schedulable" and .status == "True"))" end'
 ```
 
-Allocated per replica, against the volume's size; check a trim's effect with the free space above:
+A replica fits a schedulable disk when both are true: its volume's size is no more than the room to promise, and the free space less its volume's `actualSize` stays above 25% of the disk.
+
+Allocated per replica, against the volume's size:
 
 ```bash
 kubectl -n longhorn-system get volumes.longhorn.io -o json | jq -r '.items[] | "\(.status.kubernetesStatus.pvcName) \(.status.actualSize / 1073741824 * 10 | round / 10) of \(.spec.size | tonumber / 1073741824) GiB, \(.spec.numberOfReplicas) replica(s)"'
 ```
+
+**After a trim, read the allocated size again.** The Job can succeed and free nothing: during a replica rebuild the trim is skipped, and a failed snapshot purge is only logged.
+If the size did not fall, look for purge errors in the Job's log and for snapshots that are still there (`kubectl -n longhorn-system get snapshots.longhorn.io`).
+The filesystem may also remember the skipped blocks as trimmed; then they go only after the volume is unmounted and mounted again (restart its pod) and trimmed once more.
 
 The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`).
 `storageReservedPercentageForDefaultDisk` covers only the default disk of a new node: set `storageReserved` yourself on a disk added to a node that exists.

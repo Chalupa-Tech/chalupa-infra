@@ -124,7 +124,8 @@ recurringJobs:
   # time is the guard. Sunday's backups start at 06:30 and 07:30 UTC and took
   # under 3 minutes each on 2026-12-19; 10:00 leaves over two hours. A backup
   # broken off fires LonghornBackupMissing. A trim during a replica rebuild
-  # frees nothing until a later week. The market database is in neither group.
+  # frees nothing, and the Job still succeeds: check the size (the runbook,
+  # docs/runbooks/longhorn-backups.md). The market database is in neither group.
   # A trim keeps nothing, so retain is 0.
   - name: trim-weekly
     task: filesystem-trim
