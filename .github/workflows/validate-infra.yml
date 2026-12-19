@@ -177,6 +177,8 @@ jobs:
             sessioncert:
               - 'scripts/session-access/issue-session-cert.sh'
               - 'scripts/ci-tests/issue-session-cert-test.sh'
+              - 'scripts/kubeconfig-api-address.sh'
+              - 'scripts/ci-tests/kubeconfig-api-address-test.sh'
               - 'ansible/inventory/hosts.yml'
               - '.github/workflows/validate-infra.yml'
             dataregister:
@@ -295,6 +297,9 @@ jobs:
 
       - name: Test the kubeconfig issue-session-cert.sh writes
         run: scripts/ci-tests/issue-session-cert-test.sh
+
+      - name: Test the kubeconfig address script
+        run: scripts/ci-tests/kubeconfig-api-address-test.sh
 
   image-check-inputs-test:
     name: Image Check Inputs Test
