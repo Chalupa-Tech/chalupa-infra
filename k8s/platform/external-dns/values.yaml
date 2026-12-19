@@ -4,6 +4,9 @@ external-dns:
 
   sources:
     - traefik-proxy
+    # DNSEndpoint objects: records for things that are not an ingress
+    # (templates/kube-api-dnsendpoint.yaml).
+    - crd
 
   domainFilters:
     - chalupatech.com
