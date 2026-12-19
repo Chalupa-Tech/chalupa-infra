@@ -218,7 +218,7 @@ data:
     # discovery roles); the reviews above still check their effect.
     EXPECTED = {"claude-session-read", "claude-session-read-configmaps", "claude-session-write",
                 "system:basic-user", "system:discovery", "system:public-info-viewer",
-                "system:service-account-issuer-discovery"}
+                "system:service-account-issuer-discovery"}  # all ClusterRoles
     # The one ConfigMap write sessions are given (rig-trial.yaml). Every other
     # binding that names them may only read ConfigMaps, expected roles included.
     # Namespace, binding, role kind and role name.
@@ -265,6 +265,10 @@ data:
             and bool(set(rule.get("resources") or []) & {"configmaps", "*"})
 
 
+    def expected(ref):
+        return ref.get("kind") == "ClusterRole" and ref.get("name") in EXPECTED
+
+
     def ours(binding):
         return any((s.get("kind"), s.get("name")) in SUBJECTS for s in binding.get("subjects") or [])
 
@@ -294,7 +298,7 @@ data:
             rules = rules_of(ref, "")
             if any(writes_configmaps(r) for r in rules):
                 bad.append("a clusterrolebinding lets the session write configmaps")
-            if ref.get("name") in EXPECTED:
+            if expected(ref):
                 continue
             for r in rules:
                 verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
@@ -309,7 +313,7 @@ data:
                 and [(s.get("kind"), s.get("name")) for s in b.get("subjects") or []] == [("User", "claude-session")]
             if any(writes_configmaps(r) and not (trial and r == TRIAL_RULE) for r in rules):
                 bad.append(f"a rolebinding in {ns} lets the session write configmaps")
-            if ref.get("name") in EXPECTED:
+            if expected(ref):
                 continue
             for r in rules:
                 verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])

@@ -109,6 +109,13 @@ class Rbac(unittest.TestCase):
         added = [role("Role", "empty", None, "nats"), binding("RoleBinding", "Role", "empty", "nats")]
         self.assertEqual(self.run_check(DOCS + added), [])
 
+    def test_a_role_borrowing_an_expected_name_is_still_checked(self):
+        rules = [{"apiGroups": [""], "resources": ["pods/portforward"], "verbs": ["create"]}]
+        added = [role("Role", "claude-session-read", rules, "openbao"),
+                 binding("RoleBinding", "Role", "claude-session-read", "openbao")]
+        self.assertIn("a rolebinding gives the session a risky rule in a protected namespace",
+                      self.run_check(DOCS + added))
+
     def test_an_expected_role_may_not_write_configmaps(self):
         for name in ("claude-session-write", "claude-session-read-configmaps", "claude-session-read"):
             with self.subTest(role=name):
