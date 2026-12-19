@@ -8,7 +8,9 @@
 #   rebuild   deletes its volume too, and the replica is cloned again. For a
 #             replica whose replication slot is lost (the alert
 #             MarketDatabaseReplicaSlotLost): a restart does not bring it back,
-#             because CloudNativePG 1.30 keeps the lost slot.
+#             because CloudNativePG 1.30 keeps the lost slot. The old volume is
+#             really deleted, though its class is Retain: the new one has to go
+#             on the same node, and the disk has no room for both.
 #
 # Never touches the primary: the instance to delete is the one the operator does
 # not name as primary, and nothing is deleted while a failover is under way or
@@ -29,8 +31,8 @@ k() { "${KUBECTL_CMD[@]}" -n "$NS" "$@"; }
 refuse() { echo "REFUSED, nothing deleted: $*" >&2; exit 1; }
 sql() { k exec "$primary" -c postgres -- psql -X -At -U postgres -d postgres -v ON_ERROR_STOP=1 -c "$1"; }
 
-state="$(k get cluster "$CLUSTER" -o jsonpath='{.status.currentPrimary} {.status.targetPrimary} {.status.instanceNames[*]}')" \
-  || refuse "cannot read the cluster"
+read_state() { k get cluster "$CLUSTER" -o jsonpath='{.status.currentPrimary} {.status.targetPrimary} {.status.instanceNames[*]}'; }
+state="$(read_state)" || refuse "cannot read the cluster"
 read -r primary target names <<<"$state"
 [[ -n "${primary:-}" && "$primary" == "${target:-}" ]] \
   || refuse "a failover or switchover is under way (primary ${primary:-none}, target ${target:-none}); look again in a minute"
@@ -46,10 +48,22 @@ lost="$(sql "SELECT count(*) FROM pg_replication_slots WHERE slot_name = '$slot'
 [[ "$lost" == 0 || "$mode" == rebuild ]] \
   || refuse "the slot of $replica is lost, so a restart would not bring it back: use rebuild"
 
+pv=""
+if [[ "$mode" == rebuild ]]; then
+  # Empty when the volume went in an earlier, unfinished run.
+  pv="$(k get pvc "$replica" --ignore-not-found -o jsonpath='{.spec.volumeName}')" || refuse "cannot read the volume of $replica"
+fi
+# Again, now that the rest is known: a failover may have begun meanwhile.
+[[ "$(read_state)" == "$state" ]] || refuse "the cluster changed while this looked at it; run it again"
+
 echo "primary $primary stays; $mode of the replica $replica"
 # The volume first, as `kubectl cnpg destroy` does: the operator must not find
 # it unused and start a pod on it again. It goes once its pod is gone.
-[[ "$mode" == restart ]] || k delete pvc "$replica" --wait=false --ignore-not-found
+if [[ "$mode" == rebuild ]]; then
+  [[ -z "$pv" ]] || k patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' \
+    || refuse "cannot mark the volume $pv to go with its claim"
+  k delete pvc "$replica" --wait=false --ignore-not-found
+fi
 k delete pod "$replica" --grace-period=0 --force --ignore-not-found 2>/dev/null
 # The new replica may take the old one's name, and with it the lost slot.
 if [[ "$lost" != 0 ]]; then

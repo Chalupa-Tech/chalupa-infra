@@ -143,8 +143,8 @@ wait_for() { local limit="$1" what="$2" start; shift 2; start=$(now)
   done; took=$(( $(now) - start )); }
 healthy() { [[ "$(k get cluster "$C" -o jsonpath='{.status.phase}/{.status.readyInstances}')" == "Cluster in healthy state/$1" ]]; }
 in_sync() { [[ "$(q "$(primary)" -c "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming' AND sync_state IN ('quorum', 'sync')")" == 1 ]]; }
-# Failover is allowed only once the primary has filled this in (again).
-quorum_known() { [[ "$(k get failoverquorum "$C" -o jsonpath='{.status.standbyNumber}')" == 1 ]]; }
+# Failover is allowed only once the current primary has filled this in (again).
+quorum_known() { [[ "$(k get failoverquorum "$C" -o jsonpath='{.status.standbyNumber}/{.status.primary}')" == "1/$(primary)" ]]; }
 settled() { healthy 2 && in_sync && quorum_known; }
 # The chart's alert metric, as the primary answers it.
 slot_lost() { [[ "$(q "$(primary)" -c "$SLOT")" == "_cnpg_${1//-/_}|1" ]]; }
@@ -413,6 +413,8 @@ gap "$t"; note "Replica killed: longest gap in writes" "$g"
 r="$(replica)"; uid="$(uid_of "$r")"; net_up "$r"; t="$(ms)"; isolate "$r" "$(primary)"; cut="$(ms)"
 nap 120
 writes >"$WORK/now" || die "cannot read the writer's log"
+awk -v s="$(( cut + 15000 ))" '$1 > s && $2 == "no" {f = 1} END {exit !f}' "$WORK/now" || [[ "$(writes | tail -n 1)" == *" ok "* ]] \
+  || die "the writer stopped trying, so the cut's effect on writes is unknown"
 stalled=1 st="no write was acknowledged from 15 s after the cut"
 if awk -v s="$(( cut + 15000 ))" '$1 > s && $2 == "ok" {f = 1} END {exit !f}' "$WORK/now"; then stalled="" st="writes went on"; fi
 ready="$(k get pod "$r" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"

@@ -40,6 +40,8 @@ tests:
   - name: a replica lost for good fires, after the time a restart takes
     interval: 1m
     input_series:
+      - series: 'cnpg_pg_replication_in_recovery{namespace="schwab-ddowell", pod="timescaledb-2"}'
+        values: '1x5'
       - series: 'cnpg_pg_replication_in_recovery{namespace="schwab-ddowell", pod="timescaledb-1"}'
         values: '0x90'
       - series: 'cnpg_sync_commit_wait_oldest_seconds{namespace="schwab-ddowell", pod="timescaledb-1"}'
@@ -107,6 +109,8 @@ tests:
   - name: a replica that is connected and not waited for is not a second copy
     interval: 1m
     input_series:
+      - series: 'cnpg_pg_replication_in_recovery{namespace="schwab-ddowell", pod="timescaledb-2"}'
+        values: '1x90'
       - series: 'cnpg_pg_replication_in_recovery{namespace="schwab-ddowell", pod="timescaledb-1"}'
         values: '0x90'
       - series: 'cnpg_sync_commit_wait_oldest_seconds{namespace="schwab-ddowell", pod="timescaledb-1"}'
@@ -268,3 +272,26 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+
+  - name: the replica's exporter gone fires, though the primary still counts it
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_in_recovery{namespace="schwab-ddowell", pod="timescaledb-1"}'
+        values: '0x60'
+      - series: 'cnpg_pg_replication_in_recovery{namespace="schwab-ddowell", pod="timescaledb-2"}'
+        values: '1x10'
+      - series: 'cnpg_sync_commit_wait_oldest_seconds{namespace="schwab-ddowell", pod="timescaledb-1"}'
+        values: '0x60'
+      - series: 'cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell", pod="timescaledb-1"}'
+        values: '1x60'
+      - series: 'cnpg_collector_sync_replicas{namespace="schwab-ddowell", pod="timescaledb-1", value="observed"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MarketDatabaseNoReplica
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: MarketDatabaseNoReplica
+        exp_alerts:
+          - exp_labels:
+              severity: warning
