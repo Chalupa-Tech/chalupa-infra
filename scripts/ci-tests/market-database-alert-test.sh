@@ -43,7 +43,9 @@ assert behind < kept, ("the byte threshold", behind, "is not under the WAL kept 
 # The chart's own metrics that the alerts read exist, and only the primary
 # exports them: the replica's 0 would hide that the primary's are gone.
 docs = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d]
-ref = cl["spec"]["monitoring"]["customQueriesConfigMap"][0]
+refs = cl["spec"]["monitoring"]["customQueriesConfigMap"]
+assert refs[0] == {"name": "cnpg-default-monitoring", "key": "queries"}, ("the operator puts its default queries first when the chart does not name them, and Argo CD then never shows the Cluster as synced", refs)
+ref = [r for r in refs if r["name"] == "timescaledb-metrics"][0]
 cm = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == ref["name"]][0]
 queries = yaml.safe_load(cm["data"][ref["key"]])
 own = {"cnpg_%s_%s" % (q, k) for q, v in queries.items() for m in v["metrics"] for k in m}
