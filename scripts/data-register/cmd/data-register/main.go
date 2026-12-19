@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/checks"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/collect"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/inventory"
@@ -24,12 +25,14 @@ import (
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/wanted"
 )
 
-const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors] collect|report|check
+const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors] collect|checks|report|check
 
   collect  read the cluster (read-only) and write data-contracts/measured.json;
            refuses if any dataset has errors or there are warnings, unless -allow-errors
-  report   write data-contracts/REPORT.md from the contracts and measured.json
-  check    fail on a missing or invalid contract, or a stale REPORT.md`
+  checks   run the model's data checks on the market database (read-only) and write data-contracts/checks.json
+  report   write data-contracts/REPORT.md from the contracts and measured.json, and data-contracts/INVENTORY.md
+           from them, the table comments (docs/schema/market/schema.json) and checks.json
+  check    fail on a missing or invalid contract, or a stale REPORT.md or INVENTORY.md`
 
 func main() {
 	root := flag.String("root", "", "repository root (default: found from the working directory)")
@@ -52,6 +55,8 @@ func main() {
 	switch flag.Arg(0) {
 	case "collect":
 		err = runCollect(r, allowErrors)
+	case "checks":
+		err = runChecks(r)
 	case "report":
 		err = writeReport(r)
 	case "check":
@@ -138,6 +143,35 @@ func runCollect(root string, allow bool) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (%d datasets, %d warnings, %d kubectl calls)\n", mpath, len(m.Datasets), len(m.Warnings), len(c.Calls()))
+	return nil
+}
+
+// runChecks writes what the model's data checks find. A check that could
+// not run is written as failed, and the command then exits with an error.
+func runChecks(root string) error {
+	db, err := collect.Primary(source.Kubectl{Log: os.Stderr}, collect.DefaultConfig, os.Stderr)
+	if err != nil {
+		return err
+	}
+	out := checks.Run(&source.Fetcher{R: source.Kubectl{Log: os.Stderr}, Log: os.Stderr, At: time.Now().Unix()}, db, time.Now(), os.Stderr)
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(root, checks.Path)
+	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	failed := 0
+	for _, r := range out.Results {
+		if r.Failed != "" {
+			failed++
+		}
+	}
+	fmt.Fprintf(os.Stderr, "wrote %s (%d checks)\n", path, len(out.Results))
+	if failed > 0 {
+		return fmt.Errorf("%d checks could not be read; they are written as failed", failed)
+	}
 	return nil
 }
 
@@ -300,6 +334,10 @@ type state struct {
 	// that cannot be matched, a wanted entry whose dataset now exists. A
 	// report is not written while any stands; they are in problems too.
 	blockers []string
+	// purposes is each documented table's "Used for" line; checked is the
+	// last run of the model's data checks.
+	purposes map[string]string
+	checked  checks.File
 }
 
 func (s *state) block(msgs ...string) {
@@ -321,6 +359,12 @@ func build(root string) (*state, error) {
 	if s.measured, err = loadSnapshot(mpath); err != nil {
 		s.problems = append(s.problems, err.Error())
 		s.measured = &snapshot.Snapshot{}
+	}
+	if s.purposes, err = checks.Purposes(root); err != nil {
+		s.block(err.Error())
+	}
+	if s.checked, err = checks.Load(root); err != nil {
+		s.block(err.Error())
 	}
 	cat, err := inventory.LoadCatalog(root)
 	if err != nil {
@@ -523,6 +567,10 @@ func (s *state) render() string {
 	return report.Render(report.Input{Contracts: s.contracts, Wanted: s.wanted, Snapshot: s.measured, Declared: s.declared, Uncovered: s.uncovered})
 }
 
+func (s *state) inventory() string {
+	return checks.Inventory(checks.In{Contracts: s.contracts, Wanted: s.wanted, Snapshot: s.measured, Purposes: s.purposes, Checked: s.checked})
+}
+
 func writeReport(root string) error {
 	_, _, rpath := paths(root)
 	s, err := build(root)
@@ -538,6 +586,11 @@ func writeReport(root string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (%d contracts, %d wanted)\n", rpath, len(s.contracts), len(s.wanted))
+	ipath := filepath.Join(root, checks.InventoryPath)
+	if err := os.WriteFile(ipath, []byte(s.inventory()), 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "wrote %s\n", ipath)
 	for _, p := range s.problems {
 		fmt.Fprintln(os.Stderr, "problem:", p)
 	}
@@ -562,6 +615,11 @@ func check(root string) error {
 		probs = append(probs, "REPORT.md: "+err.Error())
 	} else if string(got) != s.render() {
 		probs = append(probs, "data-contracts/REPORT.md is stale: run `go run ./cmd/data-register report` in scripts/data-register")
+	}
+	if got, err := os.ReadFile(filepath.Join(root, checks.InventoryPath)); err != nil {
+		probs = append(probs, "INVENTORY.md: "+err.Error())
+	} else if string(got) != s.inventory() {
+		probs = append(probs, "data-contracts/INVENTORY.md is stale: run `go run ./cmd/data-register report` in scripts/data-register")
 	}
 	if len(probs) > 0 {
 		return fmt.Errorf("data-register check: %d problems\n  %s", len(probs), strings.Join(probs, "\n  "))

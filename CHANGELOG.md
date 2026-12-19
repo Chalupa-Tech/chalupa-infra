@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CI fails on a table or column the model reads without a comment, on a page that is not what the migrations give, and on a relation `rig_reader` may read that has no page.
 - Argo CD applies the `timescaledb-migrations` ConfigMap server-side: with migration 031 the files passed the 256 KiB an annotation may hold, and the timescaledb sync failed before it ran any migration.
   CI now fails on a resource of that chart too large for the way it is applied.
+- `data-register checks` runs the model's data checks on the market database, read-only: each common stock joined across the listing, Schwab prices, FINRA short interest and the SEC's company numbers, stale and short price histories, and missing days.
+  The results are in `data-contracts/checks.json`.
+- `data-contracts/INVENTORY.md`, generated: what each dataset the model reads is used for, what it holds, and what the checks found.
+- The contracts of `securities`, `security_symbols` and `security_id_runs` are active; the Sharadar bundle is recorded as bought.
 - TimescaleDB migration 031: `securities` and `security_symbols`, our own id for a security and the symbol each source uses for it, minted from the daily listing snapshot by an hourly job.
   `forward_log_lines` and `forward_log_rankings` gain a nullable `security_id`; an id is checked when the entry commits, and an entry without any is taken, so the writer deployed today keeps working.
 

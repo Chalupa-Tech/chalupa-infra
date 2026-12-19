@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/checks"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/inventory"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
@@ -98,6 +99,7 @@ func root(t *testing.T, m *snapshot.Snapshot, contracts map[string]string) strin
 		t.Fatal(err)
 	}
 	put(inventory.NamesFile, string(names))
+	put(checks.SchemaPath, `{"tables":[{"name":"public.x","comment":"Used for: a test."}]}`)
 	for _, rc := range inventory.AlertRuleCharts {
 		put(rc.Dir+"/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\n")
 		put(rc.Dir+"/templates/alert-rules.yaml", rulesFile)
@@ -141,6 +143,9 @@ func TestReportFailsOnProblems(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r, "data-contracts", "REPORT.md")); err != nil {
 		t.Fatalf("REPORT.md not written before failing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r, checks.InventoryPath)); err != nil {
+		t.Fatalf("INVENTORY.md not written before failing: %v", err)
 	}
 }
 

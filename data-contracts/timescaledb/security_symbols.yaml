@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.security_symbols
 name: security_symbols
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The symbol each source uses for a security, with the dates it held."

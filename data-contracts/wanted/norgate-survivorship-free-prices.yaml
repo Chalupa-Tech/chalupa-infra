@@ -7,7 +7,7 @@ status: priced
 domain: data-estate
 description:
   purpose: "Wide daily prices with delisted names and historical index constituents, free of survivorship bias."
-  usage: "The input every test shares. Free prices are survivorship-biased (1f section 8); this is the first purchase."
+  usage: "Five more years of history and Russell membership, if Sharadar (bought 2026-12-10, sharadar-bundle.yaml) proves too short. Free prices are survivorship-biased (1f section 8)."
 customProperties:
   - property: source
     value: { what: "Norgate Data packages", where: "1c [GP1a; GP1b]", terms: "unknown: constituent depth, delisting returns and export terms are open checks (data-needs brief hand-off)" }

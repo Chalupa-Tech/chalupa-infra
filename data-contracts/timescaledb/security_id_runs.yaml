@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.security_id_runs
 name: security_id_runs
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What each listing date changed in the security ids, counted."

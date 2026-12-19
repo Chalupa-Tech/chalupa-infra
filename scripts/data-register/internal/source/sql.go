@@ -44,6 +44,32 @@ type Guard struct {
 // target oid other than the catalog's, make the read a Moved problem: the
 // rows may describe two moments or two servers.
 func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Problem) {
+	rows, p := f.bracketed(read, db, g, query)
+	if p != nil {
+		return nil, p
+	}
+	return f.decode(read, rows)
+}
+
+// Rows is Query for a caller that states each field's shape itself: it
+// decodes the rows into dst, a pointer to a slice of structs, and refuses
+// a field dst does not have. What is in a string is the caller's to check.
+func (f *Fetcher) Rows(read string, db SQL, query string, dst any) *Problem {
+	rows, p := f.bracketed(read, db, nil, query)
+	if p != nil {
+		return p
+	}
+	d := json.NewDecoder(bytes.NewReader(rows))
+	d.DisallowUnknownFields()
+	if err := d.Decode(dst); err != nil {
+		f.logf("%s: the rows do not have the expected fields", read)
+		return f.failed(&Problem{Read: read, Kind: Shape})
+	}
+	return nil
+}
+
+// bracketed runs the query between its two tokens and returns its rows.
+func (f *Fetcher) bracketed(read string, db SQL, g *Guard, query string) (json.RawMessage, *Problem) {
 	tok := sqlToken(g)
 	stmt := sqlPrelude
 	if g != nil {
@@ -97,7 +123,7 @@ func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Pro
 			return nil, f.failed(&Problem{Read: read, Kind: Moved})
 		}
 	}
-	return f.decode(read, vals[1])
+	return vals[1], nil
 }
 
 // jsonStream splits a body into its top-level JSON values, whatever

@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.sharadar-bundle
+name: SHARADAR_BUNDLE
+version: 0.1.0
+status: bought
+domain: data-estate
+description:
+  purpose: "US prices from 1997-12-31 with delisted companies, statements dated by filing, corporate actions, a securities master with a permanent id, S&P 500 membership, fund prices, and eight more tables."
+  usage: "Labels and price inputs with failed companies, value and profitability inputs, the crosswalk on past dates, and a check on Schwab's bars; from the clean backtest on. Licensed: no session reads its rows beyond an excerpt, and no count of one goes to Git before the operator opens that."
+customProperties:
+  - property: source
+    value: { what: "Sharadar direct, the Bundle, 14 tables", where: "chalupa-brain workstreams/data-estate/briefs/2026-12-model-data-readiness.md, addendum of 2026-12-12", terms: "personal use under the subscription; live copies deleted at its end (2026-12-data-licences.md)" }
+  - property: cost
+    value: "bought: an annual plan, on 2026-12-10; the Bundle's listed price is $499 a year (1t [LS13a])"
+  - property: servesPlan
+    value: { plan: "the clean backtest, and the live ranking while the subscription runs", workstream: "data-estate phases 3f, 3fb, 3g and 3m" }
+  - property: priority
+    value: { rank: 1, basis: "the first purchase (data-sufficiency brief section 4, paid tier, as updated 2026-12-10)", override: none }
+  - property: backfillable
+    value: { answer: "yes", reason: "each pull gives the full history while the subscription runs" }
+  - property: owner
+    value: { collector: "chalupa-infra k8s/apps/sharadar (data-estate phase 3f, 3fb)", storage: "a database of its own, behind a read barrier", scoped: "yes" }
+  - property: gate
+    value: "none left: bought; each loaded table gets a contract when the register can read its database"
+  - property: measurement
+    value: "the source-swap test of phase 3g"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }
