@@ -18,7 +18,7 @@ customProperties:
   - property: priority
     value: { rank: 7, basis: "the macro-vintages entry's rank, from which this entry was split in market-data phase 42 (session 459)", override: none }
   - property: backfillable
-    value: { answer: "no", reason: "each file holds its whole history as rebuilt that month (1f [MR6a]), so a month's published version that is not saved is lost; the current values can be fetched at any time" }
+    value: { answer: "no", reason: "each file holds its whole history as rebuilt that month (1f [MR6a]), so a month's published version that is not saved is lost, except where the library links historical archives (the monthly three- and five-factor files among them, seen 2026-12-18; their coverage was not checked)" }
   - property: owner
     value: { collector: "go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; build prompt market-data phase-42e (parked)" }
   - property: gate

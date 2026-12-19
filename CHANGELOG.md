@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The wanted entry `macro-vintages` is gone: FRED's and ALFRED's terms bar storing the data and training on it.
   `treasury-par-curve` and `board-credit-spread` replace it, each promoted on its own; no loader is planned until a test shows market conditions help.
-- `factor-returns` is marked not backfillable: the files are rebuilt each month, so a version not saved is lost.
+- `factor-returns` is marked not backfillable: the files are rebuilt each month, so a version not saved is lost unless the library archived it.
 
 ### Security (fw-infra phase-13: the wg0 private keys were public)
 

@@ -101,7 +101,7 @@ Every other column is what the entry says.
 | 6 | [OSAP_PREDICTORS](#wanted-osap_predictors) | wanted | free | source arm, published-predictors group (sufficiency 3.3, arm 3) | yes | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 7 | [BOARD_CREDIT_SPREAD](#wanted-board_credit_spread) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | unknown | none planned | by hand | not collected, nothing measured | not collected, nothing measured |
 | 7 | [FACTOR_RETURNS](#wanted-factor_returns) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | no | go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes | 2 names | not collected, nothing measured | not collected, nothing measured |
-| 7 | [TREASURY_PAR_CURVE](#wanted-treasury_par_curve) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | yes | none planned: go-event-feed macro-history if it is ever built | 2 names | not collected, nothing measured | not collected, nothing measured |
+| 7 | [TREASURY_PAR_CURVE](#wanted-treasury_par_curve) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | unknown | none planned: go-event-feed macro-history if it is ever built | 2 names | not collected, nothing measured | not collected, nothing measured |
 | 9 | [KALSHI_HISTORY](#wanted-kalshi_history) | wanted | free | the resolution study (data-needs brief); not the learning-curve protocol | unknown | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 10 | [NORGATE_SURVIVORSHIP_FREE_PRICES](#wanted-norgate_survivorship_free_prices) | priced | priced, not bought: $630 or $787.50 a year, by package (1c [GP1a; GP1b]) | every arm, once the free screen warrants it (roadmap decision 3); the breadth arm is re-run on it | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 11 | [IBORROWDESK_BORROW_FEES](#wanted-iborrowdesk_borrow_fees) | priced | priced, not bought: $29 a month (1c [GP4b]) | any short leg of the news-signals plans | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
@@ -220,7 +220,7 @@ Factor exposures and controls in the reference model; a rebuild that changes a p
 - cost: free
 - servesPlan: plan: source arm, macro group (sufficiency 3.3, arm 3), workstream: news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)
 - priority: basis: the macro-vintages entry's rank, from which this entry was split in market-data phase 42 (session 459), override: none, rank: 7
-- backfillable: answer: no, reason: each file holds its whole history as rebuilt that month (1f [MR6a]), so a month's published version that is not saved is lost; the current values can be fetched at any time
+- backfillable: answer: no, reason: each file holds its whole history as rebuilt that month (1f [MR6a]), so a month's published version that is not saved is lost, except where the library links historical archives (the monthly three- and five-factor files among them, seen 2026-12-18; their coverage was not checked)
 - owner: collector: go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes, scoped: yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; build prompt market-data phase-42e (parked), storage: market database tables (operator, 2026-12-14, decision H1)
 - gate: 1f section 6 check
 - measurement: source arm, macro group (sufficiency 3.3, arm 3)
@@ -237,7 +237,7 @@ Columns that combine a stock's trait with a market condition, in the 12-month mo
 - cost: free
 - servesPlan: plan: source arm, macro group (sufficiency 3.3, arm 3), workstream: news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)
 - priority: basis: data-sufficiency brief section 4 row 5 and section 5 hand-off, fifth, override: none, rank: 7
-- backfillable: answer: yes, reason: Treasury serves every year from 1990; whether a past day is ever corrected was not found, so a backfilled value is known by its curve date only as reasoning
+- backfillable: answer: unknown, reason: every day from 1990 is served, but whether a past day is ever corrected was not found; a day's curve is usually published by 6:00 PM Eastern [TM7], so a decision may use it from the next business day at the earliest
 - owner: collector: none planned: go-event-feed macro-history if it is ever built, scoped: yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; no build prompt (market-data phase-42c ran as research, session 525), storage: market database tables (operator, 2026-12-14, decision H1)
 - gate: conditions computed from stock prices help the 12-month model first (chalupa-brain data-estate phase-3q, parked); until then no loader is built
 - measurement: source arm, macro group (sufficiency 3.3, arm 3)
