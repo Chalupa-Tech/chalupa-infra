@@ -34,6 +34,7 @@ server() { kc view --minify ${1:+--context="$1"} -o jsonpath='{.clusters[0].clus
 run() { PATH="$D/bin:$PATH" "$REPO/scripts/kubeconfig-api-address.sh" "$@" > "$D/out" 2>&1; }
 NEW="https://k8s.chalupatech.com:6443 chalupa-k3s.tailbecff0.ts.net"
 
+cp "$C" "$D/fresh"
 DOWN="https://oracle1.tailbecff0.ts.net:6443" run add "$C"
 check "add leaves the default" "$(kc current-context) $(server)" "me@main https://dpi2.tailbecff0.ts.net:6443 "
 check "add writes the contexts" "$(kc get-contexts -o name | sort | tr '\n' ' ')" "chalupa-dpi2 chalupa-dpi3 chalupa-k8s chalupa-oracle1 me@main "
@@ -51,6 +52,13 @@ check "switch stops when the name does not answer" "$r $(cmp "$C" "$D/was" && ec
 run switch "$C"
 check "switch moves the default" "$(kc current-context) $(server)" "me@main $NEW"
 check "switch keeps the servers' contexts" "$(kc get-contexts -o name | sort | tr '\n' ' ')" "chalupa-dpi2 chalupa-dpi3 chalupa-k8s chalupa-oracle1 me@main "
+cp "$D/fresh" "$D/f2"
+run switch "$D/f2"
+check "switch alone writes the contexts too" "$("$REAL_KUBECTL" --kubeconfig="$D/f2" config get-contexts -o name | sort | tr '\n' ' ')" "chalupa-dpi2 chalupa-dpi3 chalupa-k8s chalupa-oracle1 me@main "
+kc set-context chalupa-dpi3 --user=someone >/dev/null; cp "$C" "$D/was"
+if run add "$C"; then r=0; else r=$?; fi
+check "another user's context is not overwritten" "$r $(cmp "$C" "$D/was" && echo same)" "1 same"
+kc set-context chalupa-dpi3 --user=me >/dev/null
 # A refused or stopped run leaves the file as it was.
 kc use-context chalupa-dpi2 >/dev/null; cp "$C" "$D/was"
 for m in add switch; do

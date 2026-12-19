@@ -7,8 +7,8 @@
 #
 # `add` writes a context per control-plane server (chalupa-dpi2, ...) and
 # chalupa-k8s, the Cloudflare name with both home servers behind it, all for
-# the user of the current context. `switch` points the current context's
-# cluster at that name. Neither runs while one of those four contexts is the
+# the user of the current context. `switch` does the same and points the
+# current context's cluster at that name. Neither runs while one of those four contexts is the
 # current one, and neither deletes anything.
 # The change is made on a copy and checked against the API first; the old
 # file is kept beside it, private, as <kubeconfig>.bak-<time>-<random>.
@@ -58,27 +58,31 @@ current .cluster.certificate-authority-data | base64 -d > "$ca"
 [ -s "$ca" ] || { echo "refusing: the current cluster has no CA" >&2; exit 1; }
 
 put() { # context, host, [tls-server-name]
+  local had
+  had=$(k config view -o jsonpath="{.contexts[?(@.name=='$1')].context.user}")
+  if [ -n "$had" ] && [ "$had" != "$user" ]; then
+    echo "refusing: the context $1 exists for another user; rename or delete it first" >&2; exit 1
+  fi
   k config set-cluster "$1" --server="https://$2:6443" ${3:+--tls-server-name="$3"} \
     --certificate-authority="$ca" --embed-certs=true >/dev/null
   k config set-context "$1" --cluster="$1" --user="$user" >/dev/null
 }
 
-if [ "$mode" = add ]; then
-  for s in "${servers[@]}"; do put "chalupa-$s" "$s.tailbecff0.ts.net"; done
-  put chalupa-k8s "$name" "$tls_name"
-  for c in chalupa-k8s "${servers[@]/#/chalupa-}"; do
-    if answers "$c"; then echo "ok    $c"; else echo "WARN  $c does not answer now"; fi
-  done
-else
+for s in "${servers[@]}"; do put "chalupa-$s" "$s.tailbecff0.ts.net"; done
+put chalupa-k8s "$name" "$tls_name"
+for c in chalupa-k8s "${servers[@]/#/chalupa-}"; do
+  if answers "$c"; then echo "ok    $c"; else echo "WARN  $c does not answer now"; fi
+done
+if [ "$mode" = switch ]; then
   k config set-cluster "$cluster" --server="https://$name:6443" --tls-server-name="$tls_name" >/dev/null
 fi
 [ "$(k config current-context)" = "$context" ] || { echo "stopped: the current context changed; nothing was written" >&2; exit 1; }
 answers "$context" || { echo "stopped: $context does not answer through $(current .cluster.server); nothing was written" >&2; exit 1; }
 
 after=$(current .cluster.server)
-cmp -s "$cfg" "$was" || { echo "stopped: $cfg changed while this ran; nothing was written, run it again" >&2; exit 1; }
 backup=$(mktemp "$cfg.bak-$(date +%Y%m%d-%H%M%S)-XXXXXX")
-cat "$was" > "$backup"
+mv -f "$was" "$backup"  # the whole snapshot, in one step
+cmp -s "$cfg" "$backup" || { rm -f "$backup"; echo "stopped: $cfg changed while this ran; nothing was written, run it again" >&2; exit 1; }
 mv -f "$tmp" "$cfg"
 echo "$cfg: default $context, server before: $before"
 echo "$cfg: default $context, server now:    $after"

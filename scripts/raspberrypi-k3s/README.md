@@ -124,7 +124,7 @@ kubectl config use-context chalupa-k3s
 ### Which address kubectl uses
 
 The address to use is `k8s.chalupatech.com`, a Cloudflare name with dpi2 and dpi3 behind it (`k8s/platform/external-dns/templates/kube-api-dnsendpoint.yaml`).
-Set it with `scripts/kubeconfig-api-address.sh switch`; `add` only adds a context per server.
+Set it with `scripts/kubeconfig-api-address.sh switch`; it also adds a context per server, which `add` does alone.
 kubectl tries the other server by itself: at once when one refuses (K3s stopped), after about 15 seconds when one is gone (measured 2026-12-19).
 
 If the name does not resolve, use one server directly: `kubectl --context chalupa-dpi2 get nodes` (or `chalupa-dpi3`, `chalupa-oracle1`).
