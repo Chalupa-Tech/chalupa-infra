@@ -143,7 +143,7 @@ func snapshotAge(y int) *stat.PanelBuilder {
 		{Color: "green", Value: nil}, {Color: "orange", Value: &hour}, {Color: "red", Value: &twoHours}})
 	return tile(105, "Snapshot Age", "SELECT extract(epoch FROM now() - max(time))::float8 AS age FROM account_snapshots"+
 		" WHERE source = '$account' AND time > now() - INTERVAL '7 days' AND time <= now()", 20, y, 4, steps).
-		Description("How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data.").
+		Description("How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data, except the day's gains and losses, which stay at the last trading day's.").
 		Unit("s").
 		Decimals(0)
 }

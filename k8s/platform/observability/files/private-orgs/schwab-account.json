@@ -255,7 +255,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data.",
+      "description": "How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data, except the day's gains and losses, which stay at the last trading day's.",
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
