@@ -25,6 +25,7 @@ on:
       - 'k8s/apps/schwab/go-schwab-feed/files/schwab-rollouts.json'
       - 'k8s/platform/observability/files/storage-logs.json'
       - 'k8s/platform/observability/files/nats-jetstream.json'
+      - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
       - '.github/workflows/validate-dashboards.yml'
 
 concurrency:
@@ -75,6 +76,7 @@ jobs:
             "k8s/apps/schwab/go-schwab-feed/files/schwab-rollouts.json"
             "k8s/platform/observability/files/storage-logs.json"
             "k8s/platform/observability/files/nats-jetstream.json"
+            "k8s/platform/observability/files/private-orgs/schwab-account.json"
           )
           if ! git diff --exit-code "${guarded[@]}"; then
             echo "::error::scripts/dashboards/ source and one or more committed JSONs are out of sync."

@@ -390,7 +390,7 @@
 # openbao_admin_read: true (a boolean; anything else fails the run). The POST
 # sets the whole member list, so removing the flag removes the member on the
 # next run, and the group may hold no child group.
-# Last in this file: a refusal below cannot stop the OIDC setup above.
+# After the OIDC setup: a refusal below cannot stop it.
 # Both objects are checked to be this role's before either is written. The
 # check catches a mistake, not an adversary: only a root-token holder (the
 # admins and this role's CI run) can create or nest policies and groups.
@@ -487,4 +487,72 @@
       {{ openbao_setup_entity_reads.results
          | selectattr('item.openbao_admin_read', 'defined')
          | selectattr('item.openbao_admin_read', 'sameas', true) }}
+  no_log: true
+
+# ── Groups an application reads from the `groups` claim ───────────────────────
+# After the OIDC setup, like admins above, and every group is checked before one
+# is written: they hold no policy, and may not inherit one from a parent group.
+# The POST sets the whole member list, so a name taken out of login_groups
+# leaves the group on the next run. To retire a group, take it out of every
+# login_groups and leave it in openbao_login_groups: that empties it.
+- name: Check login_groups are flat lists of groups this role makes
+  ansible.builtin.assert:
+    that:
+      - item.login_groups is sequence
+      - item.login_groups is not string
+      - item.login_groups is not mapping
+      - item.login_groups | reject('in', openbao_login_groups) | list | length == 0
+    fail_msg: "login_groups of {{ item.name }} must be a list of names from openbao_login_groups"
+    quiet: true
+  loop: "{{ managed_users | selectattr('login_groups', 'defined') }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read the existing login groups
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/identity/group/name/{{ item }}"
+    method: GET
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    status_code: [200, 204, 404]
+    validate_certs: false
+  loop: "{{ openbao_login_groups }}"
+  register: openbao_setup_login_groups
+  no_log: true
+
+- name: Refuse a login group that grants or inherits OpenBao access
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.status != 200
+        or (item.json.data.type == 'internal'
+            and (item.json.data.policies | default([], true)) | length == 0
+            and (item.json.data.member_group_ids | default([], true)) | length == 0
+            and (item.json.data.parent_group_ids | default([], true)) | length == 0)
+    fail_msg: "identity group {{ item.item }} exists with policies, child groups or a parent group, or is external: rename or remove it by hand first"
+    quiet: true
+  loop: "{{ openbao_setup_login_groups.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Upsert the login groups (no policy)
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/identity/group/name/{{ item }}"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      type: internal
+      policies: []
+      member_entity_ids: "{{ openbao_setup_members | map(attribute='json.data.id') | list }}"
+      member_group_ids: []
+    status_code: [200, 204]
+    validate_certs: false
+  loop: "{{ openbao_login_groups }}"
+  vars:
+    openbao_setup_members: >-
+      {{ openbao_setup_entity_reads.results
+         | selectattr('item.login_groups', 'defined')
+         | selectattr('item.login_groups', 'contains', item) }}
   no_log: true

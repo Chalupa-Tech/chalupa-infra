@@ -1,3 +1,13 @@
+# The schwab-ddowell tenant's private Grafana organization, made by the
+# grafana-private-org Job (templates/grafana-private-org.yaml;
+# docs/runbooks/grafana-private-organization.md).
+grafanaPrivateOrg:
+  name: "schwab-ddowell"
+  # Grafana numbers organizations in the order they are made; the main one is 1.
+  # The Job prints the id it found and stops, writing nothing there, when it is
+  # not this one, because org_mapping names organizations by id.
+  id: "2"
+
 victoria-metrics-k8s-stack:
   # Required for correct service discovery when deployed via ArgoCD ApplicationSet
   argocdReleaseOverride: "observability"

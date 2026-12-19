@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-boundaries phase-5: a private Grafana organization for the live account)
+
+- The `grafana-private-org` Job creates the Grafana organization `schwab-ddowell` with its own datasource and the generated `schwab-account` dashboard, all from SQL.
+  The main organization's account panels stay until the new dashboard has been checked.
+- Database login `grafana_schwab_ddowell` (migration 028) reads the live account's six tables and nothing else.
+  Its password is at OpenBao `secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell`; seed it before this is merged (`docs/runbooks/grafana-private-organization.md`).
+- OpenBao identity groups `grafana-admin` and `grafana-schwab-ddowell`, from `login_groups` in `managed_users`. They carry no policy; Grafana will take organizations and roles from them in the next change.
+
 ### Changed (platform phase 144: the database operator before the replica)
 
 - CloudNativePG operator 1.30.2 to 1.30.3, by image tag: no chart release carries it yet.

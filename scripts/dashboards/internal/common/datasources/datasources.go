@@ -13,6 +13,11 @@ const (
 
 	TimescaleUID  = "timescaledb"
 	TimescaleType = "grafana-postgresql-datasource"
+
+	// SchwabAccountUID is the private organization's datasource on the same
+	// database, as a login that reads only the live account's tables. It does
+	// not exist in the main organization.
+	SchwabAccountUID = "schwab-account"
 )
 
 func Victoria() dashboard.DataSourceRef {
@@ -26,5 +31,12 @@ func Timescale() dashboard.DataSourceRef {
 	return dashboard.DataSourceRef{
 		Type: cog.ToPtr(TimescaleType),
 		Uid:  cog.ToPtr(TimescaleUID),
+	}
+}
+
+func SchwabAccount() dashboard.DataSourceRef {
+	return dashboard.DataSourceRef{
+		Type: cog.ToPtr(TimescaleType),
+		Uid:  cog.ToPtr(SchwabAccountUID),
 	}
 }
