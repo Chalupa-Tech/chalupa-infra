@@ -1094,7 +1094,7 @@ Limitations: Plain views over candles, computed on every read. Each only looks a
 | Replaceability | derived |
 | Producer | none, plain views defined by migration 001 (k8s/apps/schwab/timescaledb/migrations/001_candle_reconciliation_views.sql) |
 | Transport | direct, a query over candles |
-| Readers | Schwab Trading dashboard panel "Backfill Gaps" (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:586), the three views chosen by the recon_freq variable |
+| Readers | the migrations DB test, which checks that the Schwab Trading panel "Backfill Gaps" finds the same bars; the panel runs the rule itself, with its dates on every read (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
 | Clock | event: time (start of the quote-derived bar; age is measured from it), receipt: none |
 | Policy | retention: none, compression: none |
 | Aging | none |
