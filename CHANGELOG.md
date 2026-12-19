@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (the Market Overview panel shows its quotes)
+
+- The Schwab Trading dashboard's Market Overview panel lists every followed symbol, where it showed "No data": its five queries now return a table with a symbol column, which the panel joins them on.
+
 ### Fixed (the Backfill Gaps panel loads)
 
 - The Schwab Trading dashboard's Backfill Gaps panel reads only the days it shows, so it answers in under a second in place of running past its 30-second limit.
