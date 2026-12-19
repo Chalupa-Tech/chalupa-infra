@@ -21,21 +21,31 @@ const (
 		" ORDER BY p.held DESC NULLS LAST, c.symbol"
 
 	// fineBars is true when a point on the chart is ten minutes or less.
-	fineBars = "$__interval_ms <= 600000"
+	fineBars = "($__interval_ms <= 600000)"
 
-	// barsQuery draws one bar per time. The table holds two series, Schwab's
-	// bars and those built from quotes; Schwab's wins, and a quote bar fills
-	// in until it arrives. Quote bars without volume are closed hours. A day's
-	// two bars start at different hours, so days are matched by date and drawn
-	// at noon UTC, which is the same date in New York. Of two Schwab bars for
-	// one day the later start is the kept one (data-contracts, candles:
-	// uniqueness). The averages start before the visible range, so they are
-	// whole from its first bar, and need 20 bars with a close.
-	barsQuery = "WITH bars AS (SELECT DISTINCT ON (bar) CASE WHEN frequency = '1d' THEN time_bucket('1 day', time) + INTERVAL '12 hours' ELSE time END AS bar," +
-		" open, high, low, close, volume FROM candles" +
-		" WHERE symbol = '$symbol' AND frequency = CASE WHEN " + fineBars + " THEN '5m' ELSE '1d' END AND volume > 0 AND close IS NOT NULL" +
+	// wholeBar is a bar that can be drawn: all four prices, and volume, which
+	// a quote bar of closed hours does not have.
+	wholeBar = "symbol = '$symbol' AND num_nulls(open, high, low, close) = 0 AND volume > 0" +
 		" AND time >= $__timeFrom()::timestamptz - CASE WHEN " + fineBars + " THEN INTERVAL '5 days' ELSE INTERVAL '45 days' END" +
-		" AND time <= $__timeTo()::timestamptz ORDER BY bar, (source = 'quote'), time DESC)," +
+		" AND time <= $__timeTo()::timestamptz"
+
+	// barsQuery draws one bar per time: Schwab's, or one built from quotes
+	// until it arrives. A quote day is built here from the regular session's
+	// 5-minute bars, because the stored one also covers the night: over 441
+	// bars to 2026-12-18 its open was off by a median of 81 basis points, and
+	// this one by 27. A day is drawn at noon UTC, the same date in New York.
+	// Of two Schwab bars for one day the later start is the kept one
+	// (data-contracts, candles: uniqueness). The averages start before the
+	// visible range, so they are whole from its first bar.
+	barsQuery = "WITH found AS (" +
+		"SELECT time AS bar, time, source = 'quote' AS quoted, open, high, low, close, volume FROM candles" +
+		" WHERE " + fineBars + " AND frequency = '5m' AND " + wholeBar +
+		" UNION ALL SELECT time_bucket('1 day', time) + INTERVAL '12 hours', time, false, open, high, low, close, volume FROM candles" +
+		" WHERE NOT " + fineBars + " AND frequency = '1d' AND source <> 'quote' AND " + wholeBar +
+		" UNION ALL SELECT ((time AT TIME ZONE 'America/New_York')::date + TIME '12:00') AT TIME ZONE 'UTC', min(time), true," +
+		" first(open, time), max(high), min(low), last(close, time), sum(volume)::bigint FROM candles" +
+		" WHERE NOT " + fineBars + " AND frequency = '5m' AND source = 'quote' AND " + regularHours + " AND " + wholeBar + " GROUP BY 1)," +
+		" bars AS (SELECT DISTINCT ON (bar) bar, open, high, low, close, volume FROM found ORDER BY bar, quoted, time DESC)," +
 		" averaged AS (SELECT *, count(*) OVER w AS n, avg(close) OVER w AS mean, stddev(close) OVER w AS dev FROM bars" +
 		" WINDOW w AS (ORDER BY bar ROWS BETWEEN 19 PRECEDING AND CURRENT ROW))" +
 		" SELECT bar AS time, open, high, low, close, volume, CASE WHEN n = 20 THEN mean END AS sma20," +

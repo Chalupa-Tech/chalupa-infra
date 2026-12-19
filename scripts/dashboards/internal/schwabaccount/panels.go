@@ -52,12 +52,17 @@ const (
 
 	optionNote = "An option is counted as 100 shares a contract."
 
-	// tradingDay is the newest New York date on which the market traded: bars
-	// built from quotes have volume in regular hours only, and none on a
-	// weekend or a holiday. Seven days cover the longest closure of a normal
-	// year.
+	// regularHours is the stock market's session. An early close needs no
+	// rule: nothing after it has volume.
+	regularHours = "(time AT TIME ZONE 'America/New_York')::time >= '09:30' AND (time AT TIME ZONE 'America/New_York')::time < '16:00'"
+
+	// tradingDay is the newest New York date on which the market traded: the
+	// newest with volume in a bar built from quotes, which have none on a
+	// weekend or a holiday. Before the open they can: the quotes' volume
+	// counter was reset at 9:00 on 2026-12-11. Seven days cover the longest
+	// closure of a normal year.
 	tradingDay = "(SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote'" +
-		" AND volume > 0 AND time > now() - INTERVAL '7 days' AND time <= now() ORDER BY time DESC LIMIT 1)"
+		" AND volume > 0 AND " + regularHours + " AND time > now() - INTERVAL '7 days' AND time <= now() ORDER BY time DESC LIMIT 1)"
 
 	// dayTime is the snapshot to read the day's gain or loss from: the
 	// trading day's newest. Schwab sets the figure back to zero between 3:30

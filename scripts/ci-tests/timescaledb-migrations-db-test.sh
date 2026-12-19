@@ -1959,7 +1959,7 @@ at028() {  # title, the time now is, days shown, milliseconds a point, the colum
     python3 -I - >"$work/at028.sql" <<'PY' || fail "028: the query of $1"
 import json, os, re
 d = json.load(open(os.environ["DASH"]))
-[q] = [p["targets"][0]["rawSql"] for p in d["panels"] if p.get("title") == os.environ["TITLE"]]
+[q] = [p["targets"][0]["rawSql"] for p in d["panels"] if p.get("title") == os.environ["TITLE"] and p["type"] != "row"]
 start = f"(now() - INTERVAL '{os.environ['DAYS']} days')"
 q = re.sub(r"\$__timeFilter\((\w+)\)", rf"\1 BETWEEN {start} AND now()", q).replace("$__timeFrom()", start).replace("$__timeTo()", "now()")
 q = q.replace("$account", "s28").replace("$symbol", "S28").replace("$__interval_ms", os.environ["MS"]).replace("now()", os.environ["NOW"])
@@ -1974,39 +1974,50 @@ PY
 chart028='$symbol Price, 20-bar Average and Bollinger Bands'
 sat='2101-01-08 17:00+00'
 at028 "Day P&L" "$sat" 1 1 1- "" "a day P&L without a snapshot"
-# Thursday and Friday trade; Saturday has a quote bar without volume and a stray Schwab one with some.
+# Thursday and Friday trade, Friday with volume before the open and one Schwab bar without its open; Saturday has a quote
+# bar without volume and a stray Schwab one with some.
 sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES
   ('2101-01-06 20:55+00', 'S28', '5m', 1, 1, 1, 40, 5, 'quote'), ('2101-01-07 20:55+00', 'S28', '5m', 1, 1, 1, 50, 5, 'quote'),
-  ('2101-01-07 20:55+00', 'S28', '5m', 1, 1, 1, 51, 6, 's28'), ('2101-01-08 15:00+00', 'S28', '5m', 1, 1, 1, 50, 0, 'quote'),
+  ('2101-01-07 14:00+00', 'S28', '5m', 1, 1, 1, 50, 5, 'quote'), ('2101-01-07 20:50+00', 'S28', '5m', 2, 3, 1, 45, 4, 'quote'),
+  ('2101-01-07 20:50+00', 'S28', '5m', NULL, 3, 1, 46, 7, 's28'),
+  ('2101-01-07 20:55+00', 'S28', '5m', 2, 4, 1, 51, 6, 's28'), ('2101-01-08 15:00+00', 'S28', '5m', 1, 1, 1, 50, 0, 'quote'),
   ('2101-01-08 15:30+00', 'S28', '5m', 1, 1, 1, 50, 3, 's28')"
-# Friday 2:50 AM in New York is still Thursday's; Saturday 4 AM is after the reset.
+# Friday 2:50 AM in New York is still Thursday's, 3:10 AM may be either side of the reset, and Saturday 4 AM is after it.
 sql "INSERT INTO account_snapshots (time, source, origin, received_at, day_gain_loss) VALUES ('2101-01-07 07:50+00', 's28', 'stream', now(), 40),
-  ('2101-01-07 21:00+00', 's28', 'stream', now(), -12.5), ('2101-01-08 09:00+00', 's28', 'stream', now(), 0.0000001)"
+  ('2101-01-07 08:10+00', 's28', 'stream', now(), 99), ('2101-01-07 21:00+00', 's28', 'stream', now(), -12.5), ('2101-01-08 09:00+00', 's28', 'stream', now(), 0.0000001)"
 at028 "Day P&L" "$sat" 1 1 1- "Fri Jan 07|-12.5" "day P&L on a Saturday"
-at028 "Day P&L" "2101-01-07 14:00+00" 1 1 1- "Thu Jan 06|40" "day P&L before Friday's open"
-# Saturday's table: an option, a long stock, one whose quantity changed and a short one, then a symbol held twice.
+at028 "Day P&L" "2101-01-07 14:20+00" 1 1 1- "Thu Jan 06|40" "day P&L before Friday's open"
+# Saturday's table: an option, a long stock, one each whose quantity, cost or type changed, a short one, and a symbol Friday held twice.
 sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol, asset_type, long_quantity, short_quantity, average_price,
     market_value, current_price, day_gain_loss, day_gain_loss_pct) SELECT t, 's28', 'stream', now(), i, s, a, l, h, c, v, v / (l + h), g, p FROM (VALUES
-  ('2101-01-07 21:00+00'::timestamptz, 0, 'OPT', 'OPTION', 2, 0, 1.5, 500, 7, 8), ('2101-01-07 21:00+00', 1, 'LNG', 'EQUITY', 10, 0, 5, 70, 3, 4),
+  ('2101-01-07 21:00+00'::timestamptz, 6, 'PRC', 'EQUITY', 1, 0, 10, 50, 9, 9), ('2101-01-07 21:00+00', 7, 'TYP', 'ETF', 1, 0, 10, 40, 9, 9),
+  ('2101-01-08 09:00+00', 5, 'PRC', 'EQUITY', 1, 0, 11, 50, 0, 0), ('2101-01-08 09:00+00', 6, 'TYP', 'EQUITY', 1, 0, 10, 40, 0, 0),
+  ('2101-01-07 21:00+00', 0, 'OPT', 'OPTION', 2, 0, 1.5, 500, 7, 8), ('2101-01-07 21:00+00', 1, 'LNG', 'EQUITY', 10, 0, 5, 70, 3, 4),
   ('2101-01-07 21:00+00', 2, 'CHG', 'EQUITY', 9, 0, 10, 180, 5, 6), ('2101-01-07 21:00+00', 3, 'SHT', 'EQUITY', 0, 4, 10, -40, 1, 2),
   ('2101-01-07 21:00+00', 4, 'TWO', 'EQUITY', 1, 0, 1, 1, 1, 1), ('2101-01-07 21:00+00', 5, 'TWO', 'EQUITY', 1, 0, 1, 1, 2, 2),
   ('2101-01-08 09:00+00', 0, 'SHT', 'EQUITY', 0, 4, 10, -40, 0, 0), ('2101-01-08 09:00+00', 1, 'OPT', 'OPTION', 2, 0, 1.5, 500, 0, 0),
   ('2101-01-08 09:00+00', 2, 'LNG', 'EQUITY', 10, 0, 5, 70, 0, 0), ('2101-01-08 09:00+00', 3, 'CHG', 'EQUITY', 3, 0, 10, 60, 0, 0),
   ('2101-01-08 09:00+00', 4, 'TWO', 'EQUITY', 1, 0, 1, 1, 0, 0)) v(t, i, s, a, l, h, c, v, g, p)"
-at028 "Positions" "$sat" 1 1 1- "OPT|2|1.5|2.5|500|200|7|8 LNG|10|5|7|70|20|3|4 CHG|3|10|20|60|30|NULL|NULL TWO|1|1|1|1|0|NULL|NULL SHT|-4|10|10|-40|0|1|2" "the positions"
+at028 "Positions" "$sat" 1 1 1- "OPT|2|1.5|2.5|500|200|7|8 LNG|10|5|7|70|20|3|4 CHG|3|10|20|60|30|NULL|NULL PRC|1|11|50|50|39|NULL|NULL TYP|1|10|40|40|30|NULL|NULL TWO|1|1|1|1|0|NULL|NULL SHT|-4|10|10|-40|0|1|2" "the positions"
+at028 "Day P&L by Position" "$sat" 1 1 2 "9 9 7 5 3 2 1 1" "Friday's day P&L by position on a Saturday"
 # A day that ends flat shows its own zero, and a day without a snapshot shows nothing.
 sql "UPDATE account_snapshots SET day_gain_loss = 0 WHERE source = 's28' AND time = '2101-01-07 21:00+00'"
 at028 "Day P&L" "$sat" 1 1 1- "Fri Jan 07|0" "day P&L of a flat day"
 sql "DELETE FROM account_snapshots WHERE source = 's28' AND time = '2101-01-07 21:00+00'"
 at028 "Day P&L" "$sat" 1 1 1- "" "day P&L of a day without a snapshot"
-# The chart. Five minutes: Schwab's bar over the quotes'. Days: closes 1 to 29 from December 10, of which Schwab has the
-# last twice (the 06:00 copy is the one to keep), the one before without a close, and Saturday has no volume.
-at028 "$chart028" "2101-01-07 21:00+00" 0.1 300000 5-9 "51|6|NULL|NULL|NULL" "the 5-minute chart"
+# The chart. Five minutes: Schwab's bar over the quotes', unless it lacks a price.
+at028 "$chart028" "2101-01-07 21:00+00" 0.1 300000 2-9 "2|3|1|45|4|NULL|NULL|NULL 2|4|1|51|6|NULL|NULL|NULL" "the 5-minute chart"
+# Days: closes 1 to 29 from December 10. Thursday's Schwab bar has no high, so the day is built from its two quote bars in
+# regular hours, not the one before the open or the stored daily one. Schwab has Friday twice; the 06:00 copy is the one to keep.
+sql "DELETE FROM candles WHERE symbol = 'S28'"
 sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source)
-  SELECT '2100-12-10 00:00+00'::timestamptz + i * INTERVAL '1 day', 'S28', '1d', 1, 1, 1, i + 1, CASE WHEN i < 29 THEN 5 ELSE 0 END, 'quote' FROM generate_series(0, 29) i"
-sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES ('2101-01-06 06:00+00', 'S28', '1d', 1, 1, 1, NULL, 9, 's28'),
-  ('2101-01-07 05:00+00', 'S28', '1d', 1, 1, 1, 29, 7, 's28'), ('2101-01-07 06:00+00', 'S28', '1d', 1, 1, 1, 29, 8, 's28')"
-at028 "$chart028" "$sat" 3 2000000 5-7 "28|5|18.5 29|8|19.5" "the daily chart"
+  SELECT '2100-12-10 15:00+00'::timestamptz + i * INTERVAL '1 day', 'S28', '5m', 1, 1, 1, i + 1, CASE WHEN i < 29 THEN 5 ELSE 0 END, 'quote' FROM generate_series(0, 29) i WHERE i <> 27"
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES
+  ('2101-01-06 14:00+00', 'S28', '5m', 99, 99, 0, 99, 5, 'quote'), ('2101-01-06 15:00+00', 'S28', '5m', 26, 30, 25, 27, 2, 'quote'),
+  ('2101-01-06 20:00+00', 'S28', '5m', 27, 29, 20, 28, 3, 'quote'), ('2101-01-06 00:00+00', 'S28', '1d', 99, 99, 0, 98, 10, 'quote'),
+  ('2101-01-06 06:00+00', 'S28', '1d', 26, NULL, 20, 77, 9, 's28'),
+  ('2101-01-07 05:00+00', 'S28', '1d', 28, 31, 27, 29, 7, 's28'), ('2101-01-07 06:00+00', 'S28', '1d', 28, 31, 27, 29, 8, 's28')"
+at028 "$chart028" "$sat" 3 2000000 2-7 "26|30|20|28|5|18.5 28|31|27|29|8|19.5" "the daily chart"
 # 20 closes in a row have a sample deviation of the square root of 35: 18.5 + 2 x 5.916 and 18.5 - 2 x 5.916.
 [ "$(head -n 1 "$work/at028.out" | awk -F'|' '{printf "%.3f %.3f", $8, $9}')" = "30.332 6.668" ] || fail "028: the bands: $(head -n 1 "$work/at028.out")"
 sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'; DELETE FROM candles WHERE symbol = 'S28'"
