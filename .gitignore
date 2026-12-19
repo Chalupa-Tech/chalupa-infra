@@ -3,3 +3,4 @@ certs/
 .gemini/
 gha-creds-*.json
 vault_password.txt
+__pycache__/

@@ -20,10 +20,10 @@ image:
 # (docs/runbooks/longhorn-backups.md). Size: p1 1.5 GB, x1 2.1 GB, a 14-table
 # pull about 3.7 GB (zipped, read in place; session 402's and 421's check 9),
 # digests a few MB each, and check 9 wants the next pull, 3 GB for the SEC files
-# and `diskMarginGb` free before it downloads. 20Gi holds two more pulls; the
+# and `diskMarginGb` free before it downloads. 50Gi: the operator, 2026-12-15; the
 # class can expand it.
 storage:
-  size: 20Gi
+  size: 50Gi
   storageClassName: longhorn-single
   mountPath: /sharadar
   # No Longhorn backups until they are encrypted: Sharadar's yes (question 1,
