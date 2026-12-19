@@ -269,7 +269,7 @@
           k = substr(line, 1, i - 1); sub(/[ \t]+$/, "", k)
           # GLib rejects the whole file over a line that is neither a comment,
           # a group nor a key in a group.
-          if (s == "" || k == "" || k ~ /[][]/) { bad(line); next }
+          if (s == "" || k == "" || k ~ /[][]/ || k == "Encoding") { bad(line); next }
           # Not route-metric or route-table: those are settings, not routes.
           if (s != "[ipv4]" || k !~ /^routes?[0-9]*(_options)?$/) next
           v = substr(line, i + 1)

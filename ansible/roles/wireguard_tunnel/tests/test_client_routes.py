@@ -214,6 +214,7 @@ KEYFILE_CASES = {
     "keyfile, a key before any group": ("stray=1\n" + KEYFILE % KEY3, False),
     "keyfile, highest route index": (KEYFILE % KEY3.replace("route3", "route2147483647"), True),
     "keyfile, route index over 32 bits": (KEYFILE % KEY3.replace("route3", "route2147483648"), False),
+    "keyfile, an encoding key": (KEYFILE % KEY3 + "[user]\nEncoding=latin1\n", False),
     "keyfile, a tab in a group name": (KEYFILE % KEY3 + "[pro\txy]\n", False),
     "keyfile, a route behind a form feed": (
         KEYFILE % (KEY3 + "\n\froute3=172.16.0.0/12,192.168.2.24"), False),
