@@ -43,6 +43,7 @@ customProperties:
   - property: readers
     value:
       - Grafana panel Cumulative P&L, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
+      - "Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does"
   - property: clock
     value: { event: "time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173)", receipt: none }
   - property: policy

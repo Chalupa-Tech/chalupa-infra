@@ -48,7 +48,7 @@ customProperties:
   - property: readers
     value:
       - "go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql)"
-      - "no dashboard or infra file reads it (grep of scripts/dashboards and k8s)"
+      - "Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql"
   - property: clock
     value: { event: time, receipt: received_at } # time is the feed's envelope timestamp; received_at is when the writer stored the row
   - property: policy
