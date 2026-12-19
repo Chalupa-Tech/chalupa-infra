@@ -2999,7 +2999,7 @@ Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about wh
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: every non-test symbol of a complete listing run has one, checked in scripts/ci-tests/timescaledb-migrations-db-test.sh, timeliness: within an hour of a complete run, uniqueness: primary key (security_id), validity: a run that drops more than 300 symbols is refused whole |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
+| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record (from the release that writes ids) says when the listing of its entries' date was not read, and names every name without an id, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -3029,13 +3029,13 @@ Limitations: A date is read once: a later complete run of the same date changes 
 | Replaceability | irreplaceable |
 | Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql) |
 | Transport | direct |
-| Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); rig record, as rig_reader, for the listing dates not read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
+| Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); rig record, as rig_reader, for whether the listing of its entries' date was read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
 | Clock | event: snapshot_date, receipt: processed_at |
 | Policy | retention: (declared: none (migrations/031_security_ids.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: one row per complete listing date, timeliness: within an hour of a complete run, uniqueness: primary key (snapshot_date); run_id unique, validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
+| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record (from the release that writes ids) says when the listing of its entries' date was not read, and names every name without an id, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -3071,7 +3071,7 @@ Limitations: Starts on 2026-12-08. The schwab and finra symbols are made by rule
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: one listing row per symbol of a run, timeliness: within an hour of a complete run, uniqueness: primary key (source, symbol, valid_from); one open row per source and symbol, validity: a licensed row has a subscription and a free one has none (check constraint) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
+| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record (from the release that writes ids) says when the listing of its entries' date was not read, and names every name without an id, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
