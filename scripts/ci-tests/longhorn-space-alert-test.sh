@@ -35,6 +35,10 @@ rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 names = ["LonghornDiskFilling", "LonghornRoomLow"]
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == names, [r["alert"] for r in rules]
+# The rules as deployed, for `check rules`, which parses the annotations'
+# templates; the unit tests compare labels only, so theirs have none.
+yaml.safe_dump({"groups": [{"name": "longhorn-space", "rules": rules}]}, open(os.path.join(work, "deployed.yaml"), "w"), width=1000, sort_keys=False)
+rules = [dict(r) for r in rules]
 for r in rules:
     assert r.pop("annotations")["summary"]
 read = {m for r in rules for m in re.findall(r"longhorn_cr_\w+", r["expr"])}
@@ -88,6 +92,6 @@ yaml.safe_dump({"groups": [{"name": "longhorn-space", "rules": rules}]}, open(os
 PY
 
 cp "$root/scripts/ci-tests/longhorn-space-alert.test.yaml" "$work/test.yaml"
-"$promtool" check rules "$work/rules.yaml"
+"$promtool" check rules "$work/deployed.yaml"
 "$promtool" test rules "$work/test.yaml"
 echo "PASS: LonghornRoomLow, LonghornDiskFilling, and the exporter behind them"
