@@ -29,6 +29,15 @@ DB_PASSWORD = 'db"pass\\word'
 KV = "/v1/secret/data/"
 DB_PATH = "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
 
+METRICS_OK = {"frames": [{"schema": {}, "data": {"values": [[1797693408000], [60]]}}]}
+METRICS_BAD = {
+    "unreachable": {"error": "connection refused", "frames": []},
+    "an error beside a sample": {"error": "partial answer", **METRICS_OK},
+    "no frame": {"frames": []},
+    "a frame without a sample": {"frames": [{"schema": {}, "data": {"values": []}}]},
+    "empty columns": {"frames": [{"schema": {}, "data": {"values": [[], []]}}]},
+}
+
 
 class World:
     """The state behind both stand-ins."""
@@ -41,6 +50,8 @@ class World:
         self.prefs = {}
         self.logins_refused = 0
         self.unreadable = 0
+        self.db_login = None  # who the database says is connected, when not the datasource's user
+        self.metrics = [METRICS_OK]  # the store's answers in turn, the last one repeated
         self.ignore_org_header = False
         self.secrets = {
             "platform/grafana/admin-password": {"admin-user": "admin", "admin-password": ADMIN_PASSWORD},
@@ -111,8 +122,14 @@ def handler(world):
                 query = body["queries"][0]
                 if self.headers.get("X-Grafana-NoCache") != "true":
                     return self.answer(500, {"message": "answered from the cache"})
+                source = world.datasources[(org, query["datasource"]["uid"])]
+                if source["type"] == "prometheus":
+                    if query["expr"] != "count(up)" or source["url"] != "http://metrics:8428":
+                        return self.answer(400, {"message": f"not modelled: {query['expr']} at {source['url']}"})
+                    answer = world.metrics.pop(0) if len(world.metrics) > 1 else world.metrics[0]
+                    return self.answer(200, {"results": {"A": answer}})
                 world.probes.append(query["rawSql"])
-                login = world.datasources[(org, query["datasource"]["uid"])]["user"]
+                login = world.db_login or source["user"]
                 reads = not world.unreadable
                 world.unreadable = max(0, world.unreadable - 1)
                 return self.answer(200, {"results": {"A": {"frames": [{"data": {"values": [[login], [reads]]}}]}}})
@@ -160,7 +177,8 @@ class PrivateOrg(unittest.TestCase):
             "GRAFANA_URL": url, "BAO_ADDR": url, "SA_TOKEN_FILE": str(self.tmp / "jwt"),
             "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "2",
             "DS_UID": "schwab-account", "DS_NAME": "Schwab Account", "DB_URL": "db:5432", "DB_NAME": "market",
-            "DB_TABLES": "account_snapshots orders", "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
+            "DB_TABLES": "account_snapshots orders", "METRICS_UID": "VictoriaMetrics", "METRICS_URL": "http://metrics:8428",
+            "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
         }
         done = subprocess.run(["sh", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, timeout=60)
         seen = done.stdout + done.stderr + (self.tmp / "args").read_text()
@@ -184,8 +202,12 @@ class PrivateOrg(unittest.TestCase):
         self.assertEqual(source["user"], "grafana_schwab_ddowell")
         self.assertEqual(source["secureJsonData"], {"password": DB_PASSWORD})
         self.assertEqual(source["jsonData"]["database"], "market")
+        metrics = self.world.datasources[(2, "VictoriaMetrics")]
+        self.assertEqual((metrics["type"], metrics["url"], metrics["isDefault"]), ("prometheus", "http://metrics:8428", False))
         sent = self.world.dashboards[(2, "schwab-account")]
         self.assertTrue(sent["overwrite"])
+        used = set(re.findall(r'"uid": "([^"]+)"', json.dumps([p.get("datasource") for p in sent["dashboard"]["panels"]])))
+        self.assertEqual({(2, uid) for uid in used}, set(self.world.datasources), "a panel's datasource is not made here")
         self.assertIsNone(sent["dashboard"]["id"])
         self.assertEqual(sent["dashboard"]["panels"], json.loads(DASHBOARD.read_text())["panels"])
         self.assertEqual(self.world.prefs, {2: {"homeDashboardUID": "schwab-account"}})
@@ -204,11 +226,32 @@ class PrivateOrg(unittest.TestCase):
         self.world.unreadable = 2
         self.assertEqual(self.run_script().returncode, 0)
 
+    def test_waits_for_the_metrics_store(self):
+        self.world.metrics = [*METRICS_BAD.values(), METRICS_OK]
+        self.assertEqual(self.run_script(WAIT_TRIES="6").returncode, 0)
+        self.assertIn((2, "schwab-account"), self.world.dashboards)
+
+    def test_writes_no_dashboard_while_the_metrics_store_has_nothing(self):
+        for name, answer in METRICS_BAD.items():
+            with self.subTest(name):
+                self.world.metrics = [answer]
+                self.assert_fails(self.run_script(), "the metrics store behind VictoriaMetrics: not ready")
+                self.assertEqual((self.world.dashboards, self.world.prefs), ({}, {}))
+
     def test_fails_and_writes_no_dashboard_when_the_tables_stay_unreadable(self):
         self.world.unreadable = 99
         self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
         self.assertEqual(self.world.dashboards, {})
         self.assertIn("string_to_array('account_snapshots orders', ' ')", self.world.probes[0])
+
+    def test_another_database_login_gets_no_dashboard(self):
+        self.world.db_login = "postgres"
+        self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
+        self.assertEqual(self.world.dashboards, {})
+
+    def test_an_empty_list_of_tables_stops_it_at_once(self):
+        self.assert_fails(self.run_script(DB_TABLES=""), "name the tables the login must read")
+        self.assertEqual(self.world.writes, [])
 
     def test_another_id_than_org_mapping_names_fails_before_any_write_to_it(self):
         self.world.orgs = {1: "Main Org.", 5: "schwab-ddowell"}
@@ -249,6 +292,25 @@ class PrivateOrg(unittest.TestCase):
     def test_a_refused_admin_login_is_reported(self):
         self.world.secrets["platform/grafana/admin-password"]["admin-password"] = "stale"
         self.assert_fails(self.run_script(), "HTTP 401 Invalid username or password")
+
+
+class Columns(unittest.TestCase):
+    """Grafana names a merged table's value columns "Value #<refId>": a name that matches no query leaves a raw column."""
+
+    def test_every_value_column_belongs_to_a_query_and_is_renamed(self):
+        seen = 0
+        for panel in json.loads(DASHBOARD.read_text())["panels"]:
+            for step in panel.get("transformations", []):
+                if step["id"] == "organize":
+                    seen += 1
+                    want = {f"Value #{t['refId']}" for t in panel["targets"]} | {"symbol"}
+                    self.assertEqual(set(step["options"]["renameByName"]), want)
+                    self.assertEqual(set(step["options"]["indexByName"]), want)
+                    self.assertTrue(all(t["format"] == "table" and t["instant"] for t in panel["targets"]))
+                    titles = set(step["options"]["renameByName"].values())
+                    for override in panel["fieldConfig"]["overrides"]:
+                        self.assertIn(override["matcher"]["options"], titles)
+        self.assertEqual(seen, 1)
 
 
 class LoginMapping(unittest.TestCase):
