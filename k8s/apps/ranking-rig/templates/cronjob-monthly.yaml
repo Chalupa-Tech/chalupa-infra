@@ -23,6 +23,7 @@ spec:
   jobTemplate:
     spec:
       {{- $spec := include "ranking-rig.jobSpec" . | fromYaml }}
+      {{- $_ := set $spec "activeDeadlineSeconds" .Values.monthly.activeDeadlineSeconds }}
       {{- if .Values.monthly.args }}
       {{- $_ := set (index $spec.template.spec.containers 0) "args" .Values.monthly.args }}
       {{- end }}

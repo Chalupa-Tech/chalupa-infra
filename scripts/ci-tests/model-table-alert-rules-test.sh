@@ -31,6 +31,8 @@ cp "$root/k8s/platform/observability/templates/alert-rules.yaml" "$work/chart/te
 helm template rules "$work/chart" >"$work/render.yaml"
 helm template rig "$root/k8s/apps/ranking-rig" >"$work/rig.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" >"$work/feed.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 >"$work/feed-old.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
 
 ROOT="$root" WORK="$work" python3 -I - <<'PY' || fail "the rendered charts"
@@ -81,7 +83,11 @@ assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] f
 # MonthlyRankingNotRecorded allows for these runs, and reads metrics the database's chart defines.
 monthly = rig["rig-monthly"]
 assert (monthly["schedule"], monthly["timeZone"]) == ("30 1,6,8 1-3 * *", "America/New_York"), monthly["schedule"]
-load = feed["go-schwab-feed-prices-month-end"]
+assert "go-schwab-feed-prices-month-end" not in cronjobs("feed-old.yaml"), "a feed that does not know PRICES_MONTH_END has the month-end CronJob"
+load = cronjobs("feed-new.yaml")["go-schwab-feed-prices-month-end"]
+# A run that hangs must be gone before the next slot: a blocked one is the last before the first open.
+assert load["jobTemplate"]["spec"]["activeDeadlineSeconds"] < 5 * 3600, "a hung 00:15 load blocks the 05:15 one"
+assert monthly["jobTemplate"]["spec"]["activeDeadlineSeconds"] < 2 * 3600, "a hung 06:30 ranking blocks the 08:30 one"
 assert (load["schedule"], load["timeZone"]) == ("15 0,5 1-3,25-31 * *", "America/New_York"), load["schedule"]
 metrics = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
 month = yaml.safe_load(metrics["data"]["queries"])["forward_log_month"]

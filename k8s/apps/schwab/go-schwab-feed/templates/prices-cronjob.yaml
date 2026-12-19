@@ -15,9 +15,16 @@ unknown argument. Starting the job on an older feed tag fails the render. */}}
 {{- if and (not $monthEnd.suspend) (semverCompare "<0.26.0-0" .Values.image.tag) }}
 {{- fail (printf "prices.monthEnd.suspend is false but image.tag %s does not know PRICES_MONTH_END (needs v0.26.0 or later): it would run the ordinary load every night" .Values.image.tag) }}
 {{- end }}
-{{- $weekly := dict "name" "go-schwab-feed-prices" "schedule" .Values.prices.schedule "suspend" .Values.prices.suspend "monthEnd" false }}
-{{- $last := dict "name" "go-schwab-feed-prices-month-end" "schedule" $monthEnd.schedule "suspend" $monthEnd.suspend "monthEnd" true }}
-{{- range $job := list $weekly $last }}
+{{- $weekly := dict "name" "go-schwab-feed-prices" "schedule" .Values.prices.schedule "suspend" .Values.prices.suspend "deadline" .Values.prices.activeDeadlineSeconds "monthEnd" false }}
+{{- $last := dict "name" "go-schwab-feed-prices-month-end" "schedule" $monthEnd.schedule "suspend" $monthEnd.suspend "deadline" $monthEnd.activeDeadlineSeconds "monthEnd" true }}
+{{- $jobs := list $weekly }}
+{{- /* Suspended or not, the month-end CronJob exists only beside a feed that
+knows it: a Job made from a suspended one by hand would run the ordinary load
+on an older image, and succeed. */}}
+{{- if semverCompare ">=0.26.0-0" .Values.image.tag }}
+{{- $jobs = append $jobs $last }}
+{{- end }}
+{{- range $job := $jobs }}
 {{- with $ }}
 ---
 {{- if $job.monthEnd }}
@@ -62,7 +69,7 @@ spec:
       # A run resumes from price_fetches, so a failed run is not retried at
       # once; the next week's run carries on.
       backoffLimit: 0
-      activeDeadlineSeconds: {{ .Values.prices.activeDeadlineSeconds }}
+      activeDeadlineSeconds: {{ $job.deadline }}
       template:
         metadata:
           labels:

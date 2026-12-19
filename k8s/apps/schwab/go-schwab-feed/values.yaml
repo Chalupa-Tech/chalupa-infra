@@ -80,6 +80,9 @@ prices:
   monthEnd:
     suspend: true
     schedule: "15 0,5 1-3,25-31 * *"
+    # 4 h 50 min: a first run that hangs is gone before the 05:15 slot. The
+    # whole universe by price history took 3 h 6 min (2026-12-19).
+    activeDeadlineSeconds: 17400
   database:
     host: "timescaledb.schwab-ddowell.svc.cluster.local"
     port: 5432
