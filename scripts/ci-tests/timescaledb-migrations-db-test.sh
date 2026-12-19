@@ -2015,16 +2015,18 @@ sql "DELETE FROM security_symbols; DELETE FROM security_id_runs; DELETE FROM sec
 [ "$(sql "SELECT count(*) FROM listing_snapshot_complete_runs WHERE snapshot_date >= DATE '2090-01-01'")" = 0 ] || fail "031 fixture: listing runs after 2090 are there already"
 sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs; DELETE FROM listing_snapshots"
 listing031() {  # date, then each row as symbol|name|class|cik ("" for none); T_ is a test issue
-  local day="$1" run p symbol name class cik test; shift
+  local day="$1" run p symbol name class cik test src; shift
   run="$(sql "SELECT gen_random_uuid()")"
   sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$run', '$day', 'loading')"
   sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, name, is_etf, is_test_issue, security_class, raw, received_at)
        VALUES ('$run', '$day', 'otherlisted', 'ZXZZT', 'Test', false, true, 'common', '{}', now())"
+  src=otherlisted   # the first symbol is the other exchange list's, the rest Nasdaq's
   for p in "$@"; do
     IFS='|' read -r symbol name class cik <<<"$p"
     test=false; [ "${symbol#ZZT}" = "$symbol" ] || test=true
     sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, name, is_etf, is_test_issue, security_class, raw, received_at)
-         VALUES ('$run', '$day', 'nasdaqlisted', '$symbol', '$name', false, $test, '$class', '{}', now())"
+         VALUES ('$run', '$day', '$src', '$symbol', '$name', false, $test, '$class', '{}', now())"
+    src=nasdaqlisted
     [ -z "$cik" ] || sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, name, cik, security_class, raw, received_at)
          VALUES ('$run', '$day', 'sec_company_tickers', replace('$symbol', '.', '-'), '$name', $cik, 'other', '{}', now())"
   done
@@ -2044,8 +2046,9 @@ other031() { local a b; a="$(id031 "$1" "$2")" b="$(id031 "$3" "$4")"; [ -n "$a"
 keep=("KEEP|Keep Inc|common|1" "BRK.B|Berk Class B|common|2" "NE.A|Noble A|warrant|3" "NEA|Nuveen|other|4" "AGM\$G|Pref G|preferred|" "ZZT|Test|common|")
 trust=("FA|Fund A|other|50" "FB|Fund B|other|50")
 listing031 2090-01-02 "${keep[@]}" "${trust[@]}" "SYY|Sysco Holdings|common|96021" "OMEX|Minerals|common|7" "RYET|Formind|common|8" "HAND|Old Co|common|9" "AWAY|Away Co|common|10" "TWO|Twin|common|" "TWP|Twin|common|" "MOVE|Mover|common|20"
-refused031 "a first list of 15 symbols" "is the first and lists 15 symbols"
-assign031 "'{\"first_min\": 15}'"
+refused031 "a first list of 15 symbols" "one of its sources holds 1 symbols"
+refused031 "a first list with one source cut short" "one of its sources holds 1 symbols" "'{\"first_min\": 2}'"
+assign031 "'{\"first_min\": 1}'"
 [ "$(run031 2090-01-02)" = "15 15 0 0 0 0 0 0" ] || fail "031: the first run: $(run031 2090-01-02)"
 [ -z "$(id031 ZZT 2090-01-02)" ] || fail "031: a test issue has an id"
 same031 BRK.B 2090-01-02 BRK.B 2090-01-02 "present"
@@ -2165,9 +2168,20 @@ other031 COSM 2090-01-20 COSM 2090-01-21 "a new number after two new names"
 other031 OWN 2090-01-18 OWN 2090-01-19 "a second holder"
 same031 OWN 2090-01-18 OWN 2090-01-21 "the first holder, back after the second"
 other031 ONE 2090-01-18 ONF 2090-01-19 "a number its company has on two securities"
+# KIND's ordinary share replaces its ADR, GUESS's class is only guessed anew. HOLD's number moves to a new symbol while
+# a company whose name starts the same takes HOLD. SOLE is back while its company lists a second common share.
+listing031 2090-01-22 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|adr|90" "GUESS|Guess Co|common|91" "HOLD|Holder One|common|92" "SOLE|Sole Co|common|93"
+listing031 2090-01-23 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|common|90" "GUESS|Guess Co|other|91" "HOLD|Holder Two|common|94" "HOLE|Holder One|common|92"
+listing031 2090-01-24 "${keep[@]}" "RB|Reb|common|41" "GUESS|Guess Co|common|91" "SOLE|Sole A|common|93" "SOLF|Sole B|common|93"
+assign031
+other031 KIND 2090-01-22 KIND 2090-01-23 "another class under one symbol"
+same031 GUESS 2090-01-22 GUESS 2090-01-24 "a class the name no longer tells"
+other031 HOLD 2090-01-22 HOLD 2090-01-23 "a symbol whose old number is on a new one"
+same031 HOLD 2090-01-22 HOLE 2090-01-23 "the holder that moved"
+other031 SOLE 2090-01-22 SOLE 2090-01-24 "a number two shares have on the day of the return"
 # A date that has no listing, or was read, is no date to skip.
 refused031 "the skip of a date that has no listing" "nothing was skipped" "'{\"skip\": \"2090-02-18\"}'"
-refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": \"2090-01-21\"}'"
+refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": \"2090-01-24\"}'"
 # A run that lost a row since it completed is refused, the date before it kept; skipping it loses no other date.
 for day in 20 21; do listing031 "2090-02-$day" "${keep[@]}" "RB|Reb|common|41"; done
 for day in 22 23 24; do listing031 "2090-02-$day" "${keep[@]}"; done
@@ -2178,7 +2192,7 @@ assign031 2>/dev/null
 [ -n "$(run031 2090-02-20)" ] || fail "031: the date before a bad one was lost"
 refused031 "a run that lost a row" "holds rows"
 assign031 "'{\"skip\": \"2090-02-21\"}'"
-[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-21'")" = "2090-02-20 false, 2090-02-21 true, 2090-02-22 false, 2090-02-23 false, 2090-02-24 false" ] || fail "031: the skip"
+[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-24'")" = "2090-02-20 false, 2090-02-21 true, 2090-02-22 false, 2090-02-23 false, 2090-02-24 false" ] || fail "031: the skip"
 [ "$(sql "SELECT max(valid_to) FROM security_symbols WHERE source = 'listing' AND symbol = 'RB'")" = 2090-02-20 ] || fail "031: RB ends on a date that was not read"
 # The forward log takes only the id a symbol had on the entry's reference date, once that date's listing was read.
 # The writer before the column sends none, and is taken.
@@ -2207,8 +2221,15 @@ fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-02-25)" "an id on a date not 
 fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-02-21)" "an id on a date passed over" "the listing of 2090-02-21 was not read"
 fw_refused "$(log031 LATE "$is" "$is" 2090-01-09 "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
       VALUES ('$E31', 2, 'KEEP', 0.4, 1, 10, '2090-01-08', '00000000-0000-0000-0000-0000000000ff');")" "picks of two dates" "closes of two dates"
-sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) VALUES ($keepid, 'schwab', 'LIC', '2090-02-20', 'acme', 'sub-1')"
-fw_refused "$(log031 LIC "$keepid" "$keepid" 2090-02-24)" "an id only a licensed row gives" "on 2090-02-24 it had none"
+for src in listing schwab sec finra; do   # what ids are made from, and looked up in, is free
+  rejected031 "a licensed row of $src" "INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) VALUES ($keepid, '$src', 'LIC', '2090-02-20', 'acme', 'sub-1')" security_symbols_free_sources
+done
+# Two writers at once: the second waits for the first and then sees its row.
+two031="INSERT INTO security_symbols (security_id, source, symbol, valid_from, valid_to, vendor, subscription_id) VALUES ($keepid, 'acme', 'RACE'"
+sql "BEGIN; $two031, '2090-01-01', '2090-01-09', 'acme', 'sub-1'); SELECT pg_sleep(6); COMMIT" >/dev/null & first031=$!
+for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")" = 0 ] || break; sleep 0.1; done
+rejected031 "an overlap written at the same time" "$two031, '2090-01-05', '2090-01-12', 'acme', 'sub-1')" "already names a security"
+wait "$first031" || fail "031: the first of two writers failed"
 sql "DELETE FROM security_symbols WHERE vendor = 'acme'"
 # A list without the numbers of 301 symbols, or cut short by 301, is refused whole until someone says it is real, and that
 # counts for the first waiting date alone.
@@ -2219,11 +2240,14 @@ xs=(); for g in $(seq 1 301); do xs+=("X$g|X$g|common|"); done
 listing031 2090-02-26 "${keep[@]}" "${xs[@]}"
 refused031 "a list without 301 company numbers" "no company number for 301 symbols"
 listing031 2090-02-27 "${keep[@]}"
-assign031 "'{\"allow_gone\": 5000}'" 2>/dev/null
+refused031 "an allowance for no run" "go together" "'{\"allow_gone\": 5000}'"
+allow031() { echo "'{\"allow_gone\": 5000, \"run\": \"$(sql "SELECT run_id FROM listing_snapshot_complete_runs WHERE snapshot_date = '$1'")\"}'"; }
+assign031 "$(allow031 2090-02-26)" 2>/dev/null
 [ -n "$(run031 2090-02-26)" ] || fail "031: the list was not taken when it was allowed"
 refused031 "a list without 301 of the symbols" "not taken as the market"
+refused031 "the next list, by an allowance sent again" "not taken as the market" "$(allow031 2090-02-26)"
 [ -z "$(run031 2090-02-27)" ] || fail "031: the refused run was recorded"
-assign031 "'{\"allow_gone\": 5000}'"
+assign031 "$(allow031 2090-02-27)"
 [ -n "$(run031 2090-02-27)" ] || fail "031: the drop was not taken when it was allowed"
 # After a purge of the listing symbols no list is read until the ids have them back; then KEEP is the same id. A preferred
 # share, whose symbol no other source's row holds, starts again.

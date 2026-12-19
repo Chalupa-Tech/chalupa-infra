@@ -1508,6 +1508,17 @@
      ]
     },
     {
+     "name": "security_symbols_free_sources",
+     "type": "CHECK",
+     "def": "CHECK (((vendor = 'free'::text) OR (source <> ALL (ARRAY['listing'::text, 'schwab'::text, 'sec'::text, 'finra'::text]))))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "vendor",
+      "source"
+     ]
+    },
+    {
      "name": "security_symbols_source_check",
      "type": "CHECK",
      "def": "CHECK ((source <> ''::text))",

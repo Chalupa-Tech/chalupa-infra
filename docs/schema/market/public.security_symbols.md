@@ -24,6 +24,7 @@ One row per source, symbol and the dates it held, with the security it named. On
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
 | security_symbols_dates | CHECK | CHECK ((valid_to >= valid_from)) |
+| security_symbols_free_sources | CHECK | CHECK (((vendor = 'free'::text) OR (source <> ALL (ARRAY['listing'::text, 'schwab'::text, 'sec'::text, 'finra'::text])))) |
 | security_symbols_source_check | CHECK | CHECK ((source <> ''::text)) |
 | security_symbols_symbol_check | CHECK | CHECK ((symbol <> ''::text)) |
 | security_symbols_tag | CHECK | CHECK (((vendor = 'free'::text) = (subscription_id IS NULL))) |
