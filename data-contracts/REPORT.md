@@ -100,7 +100,7 @@ Every other column is what the entry says.
 | 5 | [EDGAR_INSIDER_TRANSACTIONS](#wanted-edgar_insider_transactions) | wanted | free | source arm, event-features group (sufficiency 3.3, arm 3) | yes | go-event-feed insiders-history, a CronJob publishing to stream EDGAR; go-market-store writes | 7 names | not collected, nothing measured | not collected, nothing measured |
 | 6 | [OSAP_PREDICTORS](#wanted-osap_predictors) | wanted | free | source arm, published-predictors group (sufficiency 3.3, arm 3) | yes | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 7 | [FACTOR_RETURNS](#wanted-factor_returns) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | yes | go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes | 2 names | not collected, nothing measured | not collected, nothing measured |
-| 7 | [MACRO_VINTAGES](#wanted-macro_vintages) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | yes | go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes | 5 names | not collected, nothing measured | not collected, nothing measured |
+| 7 | [MACRO_VINTAGES](#wanted-macro_vintages) | wanted | free | source arm, macro group (sufficiency 3.3, arm 3) | yes | none planned: go-event-feed macro-history if it is ever built | 2 names | not collected, nothing measured | not collected, nothing measured |
 | 9 | [KALSHI_HISTORY](#wanted-kalshi_history) | wanted | free | the resolution study (data-needs brief); not the learning-curve protocol | unknown | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 10 | [NORGATE_SURVIVORSHIP_FREE_PRICES](#wanted-norgate_survivorship_free_prices) | priced | priced, not bought: $630 or $787.50 a year, by package (1c [GP1a; GP1b]) | every arm, once the free screen warrants it (roadmap decision 3); the breadth arm is re-run on it | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 11 | [IBORROWDESK_BORROW_FEES](#wanted-iborrowdesk_borrow_fees) | priced | priced, not bought: $29 a month (1c [GP4b]) | any short leg of the news-signals plans | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
@@ -211,19 +211,19 @@ Factor exposures and controls in the reference model; a rebuild that changes a p
 
 ### Wanted: MACRO_VINTAGES
 
-Macro series as first published (ALFRED vintages) and the Treasury par yield curve; factor returns are wanted in factor-returns.yaml, and the Philadelphia Fed real-time data set is in no build prompt yet.
+The Treasury par yield curve and the Federal Reserve Board's credit spread file, as market conditions at the time of purchase; FRED and ALFRED vintages are dropped, since their terms bar storing the data and training on it (2026-12-18); factor returns are wanted in factor-returns.yaml.
 
-The macro interactions of the reference model; each vintage is what was known on its date.
+Columns that combine a stock's trait with a market condition, in the 12-month model that picks stocks for new money. The credit spread's whole history may be revised each month, so a value is known only from the fetch that saw it.
 
-- source: terms: unknown: one request per series per vintage date (1f [MR2b]), what: ALFRED through the FRED API; the Treasury daily par yield curve files, where: chalupa-brain market-data history-backfills brief section 2.3; 1f [MR2b]
+- source: terms: permitted: Board website content is public domain unless marked [TM8]; the Treasury curve is a US government work (reasoning from [TM5], no Treasury page states terms). FRED and ALFRED: barred without written consent [TM1 to TM4], what: the Treasury daily par yield curve files; the Federal Reserve Board's monthly excess bond premium file, where: chalupa-brain market-data market-conditions brief section 5
 - cost: free
 - servesPlan: plan: source arm, macro group (sufficiency 3.3, arm 3), workstream: news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)
 - priority: basis: data-sufficiency brief section 4 row 5 and section 5 hand-off, fifth, override: none, rank: 7
-- backfillable: answer: yes, reason: vintages are kept by their publishers
-- owner: collector: go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes, scoped: yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; build prompt market-data phase-42c, storage: market database tables (operator, 2026-12-14, decision H1)
-- gate: 1f section 6 check
+- backfillable: answer: yes, reason: both publishers serve the full history; past revisions of the credit spread file are not kept by its publisher as far as was read
+- owner: collector: none planned: go-event-feed macro-history if it is ever built, scoped: the curve only: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; no build prompt (market-data phase-42c ran as research, session 525), storage: market database tables (operator, 2026-12-14, decision H1)
+- gate: conditions computed from stock prices help the 12-month model first (chalupa-brain data-estate phase-3q, parked); until then no loader is built
 - measurement: source arm, macro group (sufficiency 3.3, arm 3)
-- appearsAs: streams: , subjectsLike: macro.observations; macro.curve, tables: public.macro_series; public.macro_observations; public.treasury_par_yields
+- appearsAs: streams: , subjectsLike: macro.curve, tables: public.treasury_par_yields
 - measured: not collected, nothing measured
 
 ### Wanted: KALSHI_HISTORY

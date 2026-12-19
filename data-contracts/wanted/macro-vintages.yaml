@@ -6,11 +6,11 @@ version: 0.1.0
 status: wanted
 domain: data-estate
 description:
-  purpose: "Macro series as first published (ALFRED vintages) and the Treasury par yield curve; factor returns are wanted in factor-returns.yaml, and the Philadelphia Fed real-time data set is in no build prompt yet."
-  usage: "The macro interactions of the reference model; each vintage is what was known on its date."
+  purpose: "The Treasury par yield curve and the Federal Reserve Board's credit spread file, as market conditions at the time of purchase; FRED and ALFRED vintages are dropped, since their terms bar storing the data and training on it (2026-12-18); factor returns are wanted in factor-returns.yaml."
+  usage: "Columns that combine a stock's trait with a market condition, in the 12-month model that picks stocks for new money. The credit spread's whole history may be revised each month, so a value is known only from the fetch that saw it."
 customProperties:
   - property: source
-    value: { what: "ALFRED through the FRED API; the Treasury daily par yield curve files", where: "chalupa-brain market-data history-backfills brief section 2.3; 1f [MR2b]", terms: "unknown: one request per series per vintage date (1f [MR2b])" }
+    value: { what: "the Treasury daily par yield curve files; the Federal Reserve Board's monthly excess bond premium file", where: "chalupa-brain market-data market-conditions brief section 5", terms: "permitted: Board website content is public domain unless marked [TM8]; the Treasury curve is a US government work (reasoning from [TM5], no Treasury page states terms). FRED and ALFRED: barred without written consent [TM1 to TM4]" }
   - property: cost
     value: "free"
   - property: servesPlan
@@ -18,12 +18,12 @@ customProperties:
   - property: priority
     value: { rank: 7, basis: "data-sufficiency brief section 4 row 5 and section 5 hand-off, fifth", override: none }
   - property: backfillable
-    value: { answer: "yes", reason: "vintages are kept by their publishers" }
+    value: { answer: "yes", reason: "both publishers serve the full history; past revisions of the credit spread file are not kept by its publisher as far as was read" }
   - property: owner
-    value: { collector: "go-event-feed macro-history, a CronJob publishing to stream MACRO; go-market-store writes", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; build prompt market-data phase-42c" }
+    value: { collector: "none planned: go-event-feed macro-history if it is ever built", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "the curve only: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; no build prompt (market-data phase-42c ran as research, session 525)" }
   - property: gate
-    value: "1f section 6 check"
+    value: "conditions computed from stock prices help the 12-month model first (chalupa-brain data-estate phase-3q, parked); until then no loader is built"
   - property: measurement
     value: "source arm, macro group (sufficiency 3.3, arm 3)"
   - property: appearsAs
-    value: { streams: [], tables: [public.macro_series, public.macro_observations, public.treasury_par_yields], subjectsLike: ["macro.observations", "macro.curve"] }
+    value: { streams: [], tables: [public.treasury_par_yields], subjectsLike: ["macro.curve"] }

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (market-data phase-42c: FRED's terms bar its data)
+
+- The wanted entry `macro-vintages` no longer names FRED or ALFRED, whose terms bar storing the data and training on it.
+  It now wants the Treasury yield curve and the Federal Reserve Board's credit spread file, and no loader is planned until a test shows market conditions help.
+
 ### Security (fw-infra phase-13: the wg0 private keys were public)
 
 - `dpi2` and `oracle1` have new wg0 key pairs, applied to all three gateways by hand on 2026-12-18 (`wireguard.yml` with `wg_gateway_apply=true`).
