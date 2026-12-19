@@ -103,6 +103,38 @@
   no_log: true
   failed_when: false  # Alias may already exist
 
+# ── Groups an application reads from the `groups` claim ───────────────────────
+# The POST sets the whole member list, so a name taken out of login_groups
+# leaves the group on the next run, and a group may end up empty.
+- name: Check every login_groups entry names a group this role makes
+  ansible.builtin.assert:
+    that:
+      - (managed_users | map(attribute='login_groups', default=[]) | flatten) | difference(openbao_login_groups) | length == 0
+    fail_msg: "a managed user's login_groups names a group that openbao_login_groups does not list"
+    quiet: true
+
+- name: Upsert the login groups (no policy)
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/identity/group/name/{{ item }}"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      type: internal
+      policies: []
+      member_entity_ids: "{{ openbao_setup_members | map(attribute='json.data.id') | list }}"
+      member_group_ids: []
+    status_code: [200, 204]
+    validate_certs: false
+  loop: "{{ openbao_login_groups }}"
+  vars:
+    openbao_setup_members: >-
+      {{ openbao_setup_entity_reads.results
+         | selectattr('item.login_groups', 'defined')
+         | selectattr('item.login_groups', 'contains', item) }}
+  no_log: true
+
 - name: Set entity IDs fact (for assignments)
   ansible.builtin.set_fact:
     openbao_setup_entity_ids: >-
