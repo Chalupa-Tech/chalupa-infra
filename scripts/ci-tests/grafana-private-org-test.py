@@ -342,10 +342,8 @@ class MainOrganization(unittest.TestCase):
                 seen.add(path.name)
                 for query in self.queries(json.loads(text)):
                     self.assertIsNone(self.TABLE.search(query), path)
-            else:  # a dashboard inside a template
-                for line in text.splitlines():
-                    if "rawSql" in line:
-                        self.assertIsNone(self.TABLE.search(line), path)
+            elif "rawSql" in text:  # a dashboard inside a template
+                self.assertIsNone(self.TABLE.search(text), path)
         self.assertLessEqual({"schwab-trading.json", "schwab-feed.json", "paper-trading.json"}, seen)
 
     def test_the_checks_would_see_it(self):
@@ -360,6 +358,9 @@ class MainOrganization(unittest.TestCase):
         rule = re.search(r"metricRelabelConfigs:\n +- action: drop\n +sourceLabels: \[__name__\]\n +regex: (\S+)\n", text)
         self.assertIsNotNone(rule)
         self.assertEqual(text.count("- port:"), 1, "another endpoint needs the rule too")
+        scrapes = [p.name for p in (ROOT / "k8s").rglob("*.y*ml")
+                   if re.search(r"kind: (VM\w*Scrape|ServiceMonitor|PodMonitor)\b", p.read_text()) and "go-schwab-feed" in p.read_text()]
+        self.assertEqual(scrapes, ["vmservicescrape.yaml"], "another scrape of the feed needs the rule too")
         for name in ("account_value", "account_day_gain_loss", "account_buying_power", "position_value",
                      "position_day_gain_loss", "position_avg_price", "position_unrealized_pl"):
             self.assertTrue(re.fullmatch(rule[1], f"schwab_{name}"), name)
