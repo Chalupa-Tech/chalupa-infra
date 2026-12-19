@@ -351,6 +351,8 @@ commit "feat(book): thing (#91)"
 GH_API_FAIL=1 run_step
 check "exit 1" rc_is 1
 check "no merge attempt" lacks gh "gh pr merge"
+check "no PR opened" lacks gh "gh pr create"
+check "no branch pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/heads/ci/promote-v0.14.0 >/dev/null"
 
 # 12. Promotion lookup: an open PR from the promotion branch that targets
 # another base is not reused or merged; a PR into main is created instead.

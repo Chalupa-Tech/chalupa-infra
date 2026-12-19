@@ -416,6 +416,8 @@ jobs:
           # It merges itself only where the repository allows auto-merge
           # (below). This run cuts nothing: the run on the merged promotion
           # commit (top of this step) tags, builds and deploys.
+          # Read before anything is pushed: a failed request leaves no PR.
+          AUTO_ALLOWED=$(gh api "repos/$REPO" --jq .allow_auto_merge)
           BRANCH="ci/promote-v$NEW_VERSION"
           TITLE="chore: promote Unreleased to v$NEW_VERSION"
           git config user.name "github-actions[bot]"
@@ -441,7 +443,6 @@ jobs:
           # being refused (go-event-feed #2, #8 and #11 merged themselves).
           # Only 'true' merges.
           NEXT="The release is cut by the Release run on that PR's merge commit."
-          AUTO_ALLOWED=$(gh api "repos/$REPO" --jq .allow_auto_merge)
           if [[ "$AUTO_ALLOWED" != "true" ]]; then
             if [[ "$AUTO_ALLOWED" == "false" ]]; then
               WHY="Auto-merge is off in this repository"
