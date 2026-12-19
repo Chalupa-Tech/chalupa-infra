@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `timescaledb` runs two instances, one on `dpi2` and one on `dpi3`; CloudNativePG promotes the replica when the primary is lost.
   A commit waits for the replica while there is one (`dataDurability: preferred`), and nothing is promoted that might lack an acknowledged write (`failoverQuorum`).
   Adding the node rule restarts the primary once.
-- A replica that has not streamed for five minutes is not ready, so commits stop waiting for it.
-  Cut off while its node still probed it, the rehearsal's replica stalled every write for as long as the cut lasted.
+- A replica that is cut off from the primary while its node still reports it healthy stalls every write; deleting its pod ends that.
+  The operator setting meant for this (`probes.readiness.type: streaming`) keeps a new replica from ever becoming ready on 1.30.2, as the rehearsal found.
 - A primary that loses the network closes its open sessions at once (`smartShutdownTimeout: 0`, was 180 s).
 - An absent replica keeps at most 10 GB of WAL on the primary (`max_slot_wal_keep_size`, was no limit); past that it is cloned again.
 - The CloudNativePG operator runs two replicas, both at site-dpi.
@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (platform phase 144)
 
-- `MarketDatabaseNoReplica` and `MarketDatabaseReplicaLagging`, with a rule test in CI.
+- `MarketDatabaseNoReplica`, `MarketDatabaseWritesStalled` and `MarketDatabaseReplicaLagging`, with a rule test in CI.
 - `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
 - The data register may name the volume `schwab-ddowell/timescaledb-2`.
 

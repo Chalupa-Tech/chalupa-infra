@@ -12,7 +12,7 @@
 #      session open inside it that goes on writing, and check that nothing it
 #      acknowledged is missing from the promoted replica;
 #   5. kill the replica, then cut it off while its node still probes it as
-#      well: writes must go on without it once its readiness gives up;
+#      well: how long writes stall, and that deleting its pod ends it;
 #   6. a 290 s read on the replica while the primary locks and vacuums the
 #      table it reads;
 #   7. a report with a verdict; on a pass the namespace and its volumes go.
@@ -89,11 +89,11 @@ live = [d for d in yaml.safe_load_all(open(os.environ["WORK"] + "/render.yaml"))
 store = live["backup"]["barmanObjectStore"]
 assert store["s3Credentials"]["accessKeyId"]["name"] == secret, "the chart names another backup Secret"
 spec = {k: live[k] for k in ("postgresql", "resources", "enableSuperuserAccess", "imageName",
-                             "instances", "affinity", "smartShutdownTimeout", "probes")}
+                             "instances", "affinity", "smartShutdownTimeout")}
 assert spec["instances"] == 2 and spec["postgresql"].get("synchronous"), "the chart has no replica settings to rehearse"
 if which == "before":
     spec["instances"] = 1
-    del spec["smartShutdownTimeout"], spec["probes"]
+    del spec["smartShutdownTimeout"]
     spec["affinity"] = {"nodeSelector": {"kubernetes.io/hostname": "dpi3"}}
     spec["postgresql"] = {"shared_preload_libraries": live["postgresql"]["shared_preload_libraries"],
                           "parameters": {"wal_compression": "lz4"}}
@@ -180,7 +180,10 @@ gap() { writes | awk -v s="$1" '$2 == "ok" {if (p && $1 >= s && $1 - p > m) m = 
 lost=0 acked=0
 : >"$WORK/inside.acked"
 count_lost() {
-  writes | awk '$2 == "ok" {print "svc|" $3}' >"$WORK/svc.acked"
+  writes >"$WORK/log" || die "cannot read the writer's log"
+  # Every try is one line, numbered from 1: a rotated log would hide rows.
+  awk 'NF >= 3 && $3 != NR {exit 1}' "$WORK/log" || die "the writer's log is not whole, so a lost row could be missing from it"
+  awk '$2 == "ok" && NF >= 3 {print "svc|" $3}' "$WORK/log" >"$WORK/svc.acked"
   [[ -s "$WORK/svc.acked" ]] || die "the writer has no acknowledged row to compare"
   LC_ALL=C sort "$WORK/svc.acked" "$WORK/inside.acked" >"$WORK/acked"
   q "$(primary)" -c "SELECT src || '|' || n FROM rehearsal_writes" | LC_ALL=C sort >"$WORK/stored"
@@ -199,16 +202,34 @@ p["spec"].setdefault("ephemeralContainers", []).append({
 print(json.dumps(p))' | kc replace --raw "/api/v1/namespaces/$NS/pods/$pod/ephemeralcontainers" -f - >/dev/null
   wait_for 120 "the network tool in $pod" net "$pod" ip route; }
 net() { local pod="$1"; shift; k exec "$pod" -c net -- "$@" </dev/null; }
-api_reachable() { net "$1" nc -w 3 -z "$API" 443; }
-# isolate <pod>: takes away the pod's routes beyond its own node's bridge. The
-# kubelet's probes still reach it, and `kubectl exec` does not use its network.
+# port <pod> <host> <port>: `open` or `closed`, seen from the pod; fails when
+# the tool did not run, which says nothing about the port.
+port() { local o; o="$(net "$1" sh -c "nc -w 3 -z $2 $3 2>/dev/null && echo open || echo closed" | tr -d '\r')" || return 1
+  [[ "$o" == open || "$o" == closed ]] && echo "$o"; }
+# isolate <pod> <the other instance>: takes away the pod's routes beyond its
+# own node's bridge. The kubelet's probes still reach it, and `kubectl exec`
+# does not use its network.
 routes=""
-isolate() { local pod="$1" r
+isolate() { local pod="$1" peer r left
+  peer="$(k get pod "$2" -o jsonpath='{.status.podIP}')"
   routes="$(net "$pod" ip route | tr -d '\r' | grep ' via ')" || die "$pod has no routes to cut"
-  api_reachable "$pod" || die "$pod cannot reach the API server before the cut, so the cut would prove nothing"
+  [[ "$(port "$pod" "$API" 443)/$(port "$pod" "$peer" 5432)" == open/open ]] || die "$pod does not reach the API server and $2 before the cut, so the cut would prove nothing"
   while IFS= read -r r; do net "$pod" ip route del "${r%% *}"; done <<<"$routes"
-  ! net "$pod" ip route | grep -q ' via ' || die "$pod still has a way out after the cut"
-  ! api_reachable "$pod" >/dev/null 2>&1 || die "$pod still reaches the API server after the cut"; }
+  left="$(net "$pod" ip route)" || die "cannot read the routes of $pod after the cut"
+  ! grep -q ' via ' <<<"$left" || die "$pod still has a way out after the cut"
+  [[ "$(port "$pod" "$API" 443)/$(port "$pod" "$peer" 5432)" == closed/closed ]] || die "$pod is not shown to be cut off"; }
+# still_cut <pod> <uid>: the same pod, and still without a way out.
+still_cut() { local left; [[ "$(uid_of "$1")" == "$2" ]] && left="$(net "$1" ip route)" && ! grep -q ' via ' <<<"$left"; }
+# cannot_write <pod>: passes only on something seen, never on a failed look.
+# Sets `how`.
+how=""
+cannot_write() { local s l
+  s="$(k exec "$1" -c postgres -- psql -X -At -d "$DB" -c 'SELECT pg_is_in_recovery()' 2>/dev/null)" || s=""
+  case "$s" in t) how="it is in recovery"; return 0;; f) how="it takes writes"; return 1;; esac
+  l="$(net "$1" netstat -ltn)" || { how="unknown: neither postgres nor the pod's sockets could be read"; return 1; }
+  [[ "$l" == *"Local Address"* ]] || { how="unknown: netstat printed no table"; return 1; }
+  if grep -Eq ':5432[[:space:]]' <<<"$l"; then how="unknown: postgres listens and did not answer"; return 1; fi
+  how="postgres is not running there: nothing listens on 5432"; }
 # heal <pod>: gives them back; a pod that was replaced has its own already.
 heal() { local pod="$1" r dst gw
   net "$pod" true 2>/dev/null || { log "$pod was replaced while cut off"; return 0; }
@@ -279,7 +300,7 @@ for i in $(seq "$ROUNDS"); do
 done
 
 # --- 4. the primary is cut off but still runs -------------------------------
-old="$(primary)"; net_up "$old"
+old="$(primary)"; uid="$(uid_of "$old")"; net_up "$old"
 # One session, opened before the cut over the pod's own socket. `inside|n` is
 # printed after that row's INSERT returned; anything else printed before it (a
 # commit that did not reach the replica, an error) means it was not
@@ -290,41 +311,43 @@ old="$(primary)"; net_up "$old"
 wait_for 60 "the inside session's first row" grep -q '^inside|' "$WORK/inside"
 # inside_acked: the rows of that session that were acknowledged.
 inside_acked() { awk '/^inside\|/ {if (!bad) print; bad = 0; next} NF {bad = 1}' "$WORK/inside"; }
-t="$(ms)"; isolate "$old"; log "$old is cut off"
+t="$(ms)"; isolate "$old" "$(replica)"; log "$old is cut off"
 at_cut="$(inside_acked | wc -l | tr -d ' ')"
 wait_for 900 "a promoted replica while the old primary is cut off" promoted_from "$old"; up=$took
 at_promotion="$(inside_acked | wc -l | tr -d ' ')"
 wait_for 300 "writes on the new primary" writer_ok "$(ms)"
 g="$(gap "$t")"
 nap 60
-old_state="$(k exec "$old" -c postgres -- psql -X -At -d "$DB" -c 'SELECT pg_is_in_recovery()' 2>&1 | tail -n 1 || true)"
+if cannot_write "$old"; then fenced=1; else fenced=""; fi
+check "Cut off: it was the same pod, without a network, all along" "$old" still_cut "$old" "$uid"
 inside_acked >"$WORK/inside.acked"; at_end="$(wc -l <"$WORK/inside.acked" | tr -d ' ')"
 count_lost
 check "Cut off: no acknowledged row lost, the inside session's included" "$lost of $acked missing; promoted after $up s; gap in writes $g" test "$lost" = 0
 check "Cut off: the old primary acknowledged nothing after the promotion" "$at_cut rows acknowledged inside by the cut, $at_promotion by the promotion, $at_end a minute later" test "$at_end" = "$at_promotion"
-check "Cut off: the old primary is not writable a minute after the promotion" "pg_is_in_recovery there: ${old_state:0:90}" test "$old_state" != f
-# Not waited for: if the session outlived the cut, it ends with its pod.
-kill "$inside" 2>/dev/null || true; disown -a
+check "Cut off: the old primary is not writable a minute after the promotion" "$how" test -n "$fenced"
 heal "$old"
 wait_for 900 "the cut-off primary back as a replica" settled
 note "Cut off: two instances in sync after the network came back" "$took s"
+# Not waited for: if the session outlived the cut, it ended with its postgres.
+kill "$inside" 2>/dev/null || true; disown -a
+inside_acked >"$WORK/inside.acked"; at_end="$(wc -l <"$WORK/inside.acked" | tr -d ' ')"
+count_lost
+check "Cut off: nor did it acknowledge anything while it rejoined, and no row is missing" "$at_end rows acknowledged inside; $lost of $acked missing" test "$at_end/$lost" = "$at_promotion/0"
 
 # --- 5. the replica goes ----------------------------------------------------
 r="$(replica)"; t="$(ms)"; k delete pod "$r" --grace-period=0 --force >/dev/null 2>&1
 nap 5; wait_for 600 "writes with the replica gone" writer_ok "$(ms)"
 wait_for 900 "the replica back" settled
 note "Replica killed: longest gap in writes" "$(gap "$t")"
-r="$(replica)"; net_up "$r"; t="$(ms)"; isolate "$r"; start=$(now); resumed=""
-# Past the chart's five minutes of readiness failures, and the next status.
-nap 20
-while (( $(now) - start < 480 )); do
-  if writer_ok "$(ms)"; then resumed=$(( $(now) - start )); break; fi
-  sleep "$TICK"; sleep "$TICK"
-done
-check "Replica cut off, its node still probing it: writes go on without it" "$(if [[ -n "$resumed" ]]; then echo "resumed $resumed s after the cut"; else echo "still stalled after 480 s"; fi)" test -n "$resumed"
-heal "$r"; wait_for 900 "the cut-off replica back" settled
-wait_for 60 "writes after the replica's network came back" writer_ok "$(ms)"
-note "Replica cut off: longest gap in writes" "$(gap "$t")"
+r="$(replica)"; uid="$(uid_of "$r")"; net_up "$r"; t="$(ms)"; isolate "$r" "$(primary)"
+nap 120
+if writer_ok "$(( $(ms) - 30000 ))"; then st="writes were going on"; else st="writes were stalled"; fi
+still_cut "$r" "$uid" || die "the replica was replaced while cut off, so what writes did says nothing about the cut"
+note "Replica cut off for 120 s, its node still reporting it ready" "$st at the end of it"
+t2="$(ms)"; k delete pod "$r" --grace-period=0 --force >/dev/null 2>&1
+wait_for 300 "writes after the cut-off replica's pod was deleted" writer_ok "$(( t2 + 1000 ))"; up=$took
+wait_for 900 "a new replica" settled
+check "Replica cut off: deleting its pod lets writes go on" "$up s after it; longest gap in writes $(gap "$t")" test "$up" -le 120
 
 # --- 6. a long read on the replica ------------------------------------------
 P="$(primary)"; r="$(replica)"

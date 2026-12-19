@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Unit tests for MarketDatabaseNoReplica and MarketDatabaseReplicaLagging
-# (platform phase 144): renders alert-rules.yaml, takes the two rules out and
+# Unit tests for MarketDatabaseNoReplica, MarketDatabaseWritesStalled and
+# MarketDatabaseReplicaLagging (platform phase 144): renders alert-rules.yaml, takes the rules out and
 # runs them against the simulated series in market-database-alert.test.yaml.
-# Also: the lag alert must sit above the replay delay the database allows.
+# Also: the lag alert must sit above the replay delay the database allows and
+# below the WAL it keeps for an absent replica.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 # No cluster, no network, no listening port.
 set -euo pipefail
@@ -25,18 +26,21 @@ WORK="$work" python3 -I - <<'PY' || fail "extracting the rules"
 import os, re, yaml
 work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-names = ("MarketDatabaseNoReplica", "MarketDatabaseReplicaLagging")
+names = ("MarketDatabaseNoReplica", "MarketDatabaseReplicaLagging", "MarketDatabaseWritesStalled")
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == sorted(names), [r["alert"] for r in rules]
 for r in rules:
     assert r.pop("annotations")["summary"]
 lag = [r["expr"] for r in rules if r["alert"] == "MarketDatabaseReplicaLagging"][0]
-threshold = int(re.search(r"> (\d+)$", lag.strip())[1])
+threshold = int(re.search(r"> (\d+)$", lag, re.M)[1])
+behind = float(re.search(r"> (\d+e\d+)$", lag, re.M)[1])
 cl = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "Cluster"][0]
 params = cl["spec"]["postgresql"]["parameters"]
 for p in ("max_standby_streaming_delay", "max_standby_archive_delay"):
     delay = int(re.fullmatch(r"(\d+)s", params[p])[1])
     assert threshold > delay, (p, delay, "is not under the lag alert's threshold", threshold)
+kept = int(re.fullmatch(r"(\d+)GB", params["max_slot_wal_keep_size"])[1]) * 2**30
+assert behind < kept, ("the byte threshold", behind, "is not under the WAL kept for a replica", kept)
 assert cl["spec"]["instances"] >= 2, "the alert expects a replica and the chart runs none"
 yaml.safe_dump({"groups": [{"name": "market-database", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
@@ -44,4 +48,4 @@ PY
 cp "$root/scripts/ci-tests/market-database-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: MarketDatabaseNoReplica, MarketDatabaseReplicaLagging"
+echo "PASS: MarketDatabaseNoReplica, MarketDatabaseWritesStalled, MarketDatabaseReplicaLagging"
