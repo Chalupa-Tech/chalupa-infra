@@ -59,6 +59,7 @@ jobs:
       deploydetect: ${{ steps.filter.outputs.deploydetect }}
       tailscale: ${{ steps.filter.outputs.tailscale }}
       openbaorehearsal: ${{ steps.filter.outputs.openbaorehearsal }}
+      sharadarscripts: ${{ steps.filter.outputs.sharadarscripts }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -161,12 +162,28 @@ jobs:
               - 'k8s/bootstrap/**'
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - '.github/workflows/validate-infra.yml'
+            sharadarscripts:
+              - 'scripts/sharadar/**'
+              - 'scripts/ci-tests/sharadar-scripts-test.sh'
+              - '.github/workflows/validate-infra.yml'
             openbaorehearsal:
               - 'scripts/openbao-rehearsal/**'
               - 'scripts/ci-tests/openbao-rehearsal-test.sh'
               # The test compares the rehearsal's server config with production's.
               - 'k8s/platform/openbao/values.yaml'
               - '.github/workflows/validate-infra.yml'
+
+  sharadar-scripts-test:
+    name: Sharadar Scripts Test
+    needs: changes
+    if: needs.changes.outputs.sharadarscripts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run the move and the deletion against a fake cluster
+        run: scripts/ci-tests/sharadar-scripts-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
