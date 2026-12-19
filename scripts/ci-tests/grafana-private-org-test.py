@@ -12,6 +12,7 @@ import base64
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,6 +29,15 @@ DB_PASSWORD = 'db"pass\\word'
 KV = "/v1/secret/data/"
 DB_PATH = "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
 
+METRICS_OK = {"frames": [{"schema": {}, "data": {"values": [[1797693408000], [60]]}}]}
+METRICS_BAD = {
+    "unreachable": {"error": "connection refused", "frames": []},
+    "an error beside a sample": {"error": "partial answer", **METRICS_OK},
+    "no frame": {"frames": []},
+    "a frame without a sample": {"frames": [{"schema": {}, "data": {"values": []}}]},
+    "empty columns": {"frames": [{"schema": {}, "data": {"values": [[], []]}}]},
+}
+
 
 class World:
     """The state behind both stand-ins."""
@@ -40,6 +50,8 @@ class World:
         self.prefs = {}
         self.logins_refused = 0
         self.unreadable = 0
+        self.db_login = None  # who the database says is connected, when not the datasource's user
+        self.metrics = [METRICS_OK]  # the store's answers in turn, the last one repeated
         self.ignore_org_header = False
         self.secrets = {
             "platform/grafana/admin-password": {"admin-user": "admin", "admin-password": ADMIN_PASSWORD},
@@ -110,8 +122,14 @@ def handler(world):
                 query = body["queries"][0]
                 if self.headers.get("X-Grafana-NoCache") != "true":
                     return self.answer(500, {"message": "answered from the cache"})
+                source = world.datasources[(org, query["datasource"]["uid"])]
+                if source["type"] == "prometheus":
+                    if query["expr"] != "count(up)" or source["url"] != "http://metrics:8428":
+                        return self.answer(400, {"message": f"not modelled: {query['expr']} at {source['url']}"})
+                    answer = world.metrics.pop(0) if len(world.metrics) > 1 else world.metrics[0]
+                    return self.answer(200, {"results": {"A": answer}})
                 world.probes.append(query["rawSql"])
-                login = world.datasources[(org, query["datasource"]["uid"])]["user"]
+                login = world.db_login or source["user"]
                 reads = not world.unreadable
                 world.unreadable = max(0, world.unreadable - 1)
                 return self.answer(200, {"results": {"A": {"frames": [{"data": {"values": [[login], [reads]]}}]}}})
@@ -159,7 +177,8 @@ class PrivateOrg(unittest.TestCase):
             "GRAFANA_URL": url, "BAO_ADDR": url, "SA_TOKEN_FILE": str(self.tmp / "jwt"),
             "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "2",
             "DS_UID": "schwab-account", "DS_NAME": "Schwab Account", "DB_URL": "db:5432", "DB_NAME": "market",
-            "DB_TABLES": "account_snapshots orders", "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
+            "DB_TABLES": "account_snapshots orders", "METRICS_UID": "VictoriaMetrics", "METRICS_URL": "http://metrics:8428",
+            "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
         }
         done = subprocess.run(["sh", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, timeout=60)
         seen = done.stdout + done.stderr + (self.tmp / "args").read_text()
@@ -183,8 +202,12 @@ class PrivateOrg(unittest.TestCase):
         self.assertEqual(source["user"], "grafana_schwab_ddowell")
         self.assertEqual(source["secureJsonData"], {"password": DB_PASSWORD})
         self.assertEqual(source["jsonData"]["database"], "market")
+        metrics = self.world.datasources[(2, "VictoriaMetrics")]
+        self.assertEqual((metrics["type"], metrics["url"], metrics["isDefault"]), ("prometheus", "http://metrics:8428", False))
         sent = self.world.dashboards[(2, "schwab-account")]
         self.assertTrue(sent["overwrite"])
+        used = set(re.findall(r'"uid": "([^"]+)"', json.dumps([p.get("datasource") for p in sent["dashboard"]["panels"]])))
+        self.assertEqual({(2, uid) for uid in used}, set(self.world.datasources), "a panel's datasource is not made here")
         self.assertIsNone(sent["dashboard"]["id"])
         self.assertEqual(sent["dashboard"]["panels"], json.loads(DASHBOARD.read_text())["panels"])
         self.assertEqual(self.world.prefs, {2: {"homeDashboardUID": "schwab-account"}})
@@ -203,11 +226,32 @@ class PrivateOrg(unittest.TestCase):
         self.world.unreadable = 2
         self.assertEqual(self.run_script().returncode, 0)
 
+    def test_waits_for_the_metrics_store(self):
+        self.world.metrics = [*METRICS_BAD.values(), METRICS_OK]
+        self.assertEqual(self.run_script(WAIT_TRIES="6").returncode, 0)
+        self.assertIn((2, "schwab-account"), self.world.dashboards)
+
+    def test_writes_no_dashboard_while_the_metrics_store_has_nothing(self):
+        for name, answer in METRICS_BAD.items():
+            with self.subTest(name):
+                self.world.metrics = [answer]
+                self.assert_fails(self.run_script(), "the metrics store behind VictoriaMetrics: not ready")
+                self.assertEqual((self.world.dashboards, self.world.prefs), ({}, {}))
+
     def test_fails_and_writes_no_dashboard_when_the_tables_stay_unreadable(self):
         self.world.unreadable = 99
         self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
         self.assertEqual(self.world.dashboards, {})
         self.assertIn("string_to_array('account_snapshots orders', ' ')", self.world.probes[0])
+
+    def test_another_database_login_gets_no_dashboard(self):
+        self.world.db_login = "postgres"
+        self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
+        self.assertEqual(self.world.dashboards, {})
+
+    def test_an_empty_list_of_tables_stops_it_at_once(self):
+        self.assert_fails(self.run_script(DB_TABLES=""), "name the tables the login must read")
+        self.assertEqual(self.world.writes, [])
 
     def test_another_id_than_org_mapping_names_fails_before_any_write_to_it(self):
         self.world.orgs = {1: "Main Org.", 5: "schwab-ddowell"}
@@ -248,6 +292,105 @@ class PrivateOrg(unittest.TestCase):
     def test_a_refused_admin_login_is_reported(self):
         self.world.secrets["platform/grafana/admin-password"]["admin-password"] = "stale"
         self.assert_fails(self.run_script(), "HTTP 401 Invalid username or password")
+
+
+class Columns(unittest.TestCase):
+    """Grafana names a merged table's value columns "Value #<refId>": a name that matches no query leaves a raw column."""
+
+    def test_every_value_column_belongs_to_a_query_and_is_renamed(self):
+        seen = 0
+        for panel in json.loads(DASHBOARD.read_text())["panels"]:
+            for step in panel.get("transformations", []):
+                if step["id"] == "organize":
+                    seen += 1
+                    want = {f"Value #{t['refId']}" for t in panel["targets"]} | {"symbol"}
+                    self.assertEqual(set(step["options"]["renameByName"]), want)
+                    self.assertEqual(set(step["options"]["indexByName"]), want)
+                    self.assertTrue(all(t["format"] == "table" and t["instant"] for t in panel["targets"]))
+                    titles = set(step["options"]["renameByName"].values())
+                    for override in panel["fieldConfig"]["overrides"]:
+                        self.assertIn(override["matcher"]["options"], titles)
+        self.assertEqual(seen, 1)
+
+
+class MainOrganization(unittest.TestCase):
+    """Every member of the main organization can query its datasources, so nothing there may hold the live account."""
+
+    METRIC = re.compile(r"schwab_(account|position)_\w+")
+    TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:\"?public\"?\.)?\"?(account_snapshots|position_snapshots|order_status_history"
+                       r"|account_message_rejects|orders|transactions)\b", re.I)
+
+    def queries(self, node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("rawSql", "query", "definition") and isinstance(value, str):
+                    yield value
+                else:
+                    yield from self.queries(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from self.queries(value)
+
+    def test_no_dashboard_or_rule_outside_the_private_organization_uses_account_data(self):
+        seen = set()
+        for path in sorted((ROOT / "k8s").rglob("*")):
+            if path.suffix not in (".json", ".yaml", ".yml") or "private-orgs" in path.parts or path.name == "vmservicescrape.yaml":
+                continue
+            text = path.read_text()
+            self.assertIsNone(self.METRIC.search(text), path)
+            if path.suffix == ".json" and '"panels"' in text:
+                seen.add(path.name)
+                for query in self.queries(json.loads(text)):
+                    self.assertIsNone(self.TABLE.search(query), path)
+            elif "rawSql" in text:  # a dashboard inside a template
+                self.assertIsNone(self.TABLE.search(text), path)
+        self.assertLessEqual({"schwab-trading.json", "schwab-feed.json", "paper-trading.json"}, seen)
+
+    def test_the_checks_would_see_it(self):
+        for query in ("SELECT 1\nFROM orders WHERE x", 'SELECT 1 FROM "public"."orders"', "SELECT 1 FROM a JOIN public.transactions t"):
+            self.assertTrue(self.TABLE.search(query), query)
+        self.assertFalse(self.TABLE.search("SELECT 1 FROM paper_orders"))
+        self.assertTrue(self.METRIC.search('sum(schwab_position_value{a="b"})'))
+        self.assertTrue(self.TABLE.search(DASHBOARD.read_text()))
+
+    def test_the_feed_scrape_drops_the_account_metrics(self):
+        text = (ROOT / "k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml").read_text()
+        rule = re.search(r"metricRelabelConfigs:\n +- action: drop\n +sourceLabels: \[__name__\]\n +regex: (\S+)\n", text)
+        self.assertIsNotNone(rule)
+        self.assertEqual(text.count("- port:"), 1, "another endpoint needs the rule too")
+        scrapes = [p.name for p in (ROOT / "k8s").rglob("*.y*ml")
+                   if re.search(r"kind: (VM\w*Scrape|ServiceMonitor|PodMonitor)\b", p.read_text()) and "go-schwab-feed" in p.read_text()]
+        self.assertEqual(scrapes, ["vmservicescrape.yaml"], "another scrape of the feed needs the rule too")
+        for name in ("account_value", "account_day_gain_loss", "account_buying_power", "position_value",
+                     "position_day_gain_loss", "position_avg_price", "position_unrealized_pl"):
+            self.assertTrue(re.fullmatch(rule[1], f"schwab_{name}"), name)
+        for name in ("quote_price", "feed_last_poll_timestamp"):
+            self.assertFalse(re.fullmatch(rule[1], f"schwab_{name}"), name)
+
+
+class LoginMapping(unittest.TestCase):
+    """Grafana's settings name an organization id and groups that are set elsewhere; a mismatch locks logins out."""
+
+    def setUp(self):
+        text = (ROOT / "k8s/platform/observability/values.yaml").read_text()
+        self.oauth = text[text.index("auth.generic_oauth:"):text.index("skip_org_role_sync:")]
+        mapping = re.search(r'^ *org_mapping: "(.*)"$', self.oauth, re.M).group(1)
+        self.mapping = [tuple(entry.split(":")) for entry in mapping.split()]
+        self.private_id = re.search(r'^grafanaPrivateOrg:\n(?:  .*\n)*?  id: "(\d+)"$', text, re.M).group(1)
+
+    def test_only_the_tenants_group_reaches_the_private_organization(self):
+        self.assertEqual(self.mapping, [("grafana-admin", "1", "Admin"),
+                                        ("grafana-schwab-ddowell", self.private_id, "Admin")])
+
+    def test_a_login_in_no_group_is_refused(self):
+        self.assertRegex(self.oauth, r"(?m)^ *role_attribute_strict: true$")
+        self.assertRegex(self.oauth, r"(?m)^ *org_attribute_path: groups$")
+        self.assertNotRegex(self.oauth, r"(?m)^ *role_attribute_path:")
+
+    def test_openbao_makes_the_groups(self):
+        inventory = (ROOT / "ansible/inventory/group_vars/all/vars.yml").read_text()
+        made = re.search(r"^openbao_login_groups:\n((?:  - .*\n)+)", inventory, re.M).group(1)
+        self.assertLessEqual({group for group, _, _ in self.mapping}, set(re.findall(r"^  - (\S+)", made, re.M)))
 
 
 if __name__ == "__main__":

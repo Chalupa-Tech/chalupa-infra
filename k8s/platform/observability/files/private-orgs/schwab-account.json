@@ -1,6 +1,6 @@
 {
   "annotations": {},
-  "description": "The live account, from its 15-minute snapshots. Private to this organization.",
+  "description": "The live account, from its 15-minute snapshots, and its market data. Private to this organization.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -35,7 +35,7 @@
               }
             ]
           },
-          "unit": "currencyUSD"
+          "unit": "currency:financial:$"
         },
         "overrides": []
       },
@@ -78,6 +78,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "description": "The last trading day's result, until the next one opens at 9:30 AM New York time.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -94,7 +95,7 @@
               }
             ]
           },
-          "unit": "currencyUSD"
+          "unit": "currency:financial:$"
         },
         "overrides": []
       },
@@ -114,17 +115,19 @@
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
-          ]
+          ],
+          "limit": 1000,
+          "values": true
         },
         "showPercentChange": false,
-        "textMode": "auto",
+        "textMode": "value_and_name",
         "wideLayout": true
       },
       "repeatDirection": "h",
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now())",
+          "rawSql": "SELECT to_char((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND (time AT TIME ZONE 'America/New_York')::time \u003e= '09:30' AND (time AT TIME ZONE 'America/New_York')::time \u003c '16:00' AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1), 'Dy Mon DD') AS day, day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '8 days' AND time \u003c= now() AND time \u003e= ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND (time AT TIME ZONE 'America/New_York')::time \u003e= '09:30' AND (time AT TIME ZONE 'America/New_York')::time \u003c '16:00' AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '4 hours') AT TIME ZONE 'America/New_York' AND time \u003c ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND (time AT TIME ZONE 'America/New_York')::time \u003e= '09:30' AND (time AT TIME ZONE 'America/New_York')::time \u003c '16:00' AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '27 hours') AT TIME ZONE 'America/New_York')",
           "refId": "A"
         }
       ],
@@ -149,7 +152,7 @@
               }
             ]
           },
-          "unit": "currencyUSD"
+          "unit": "currency:financial:$"
         },
         "overrides": []
       },
@@ -209,7 +212,7 @@
               }
             ]
           },
-          "unit": "currencyUSD"
+          "unit": "currency:financial:$"
         },
         "overrides": []
       },
@@ -252,7 +255,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data.",
+      "description": "How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data, except the day's gains and losses, which stay at the last trading day's.",
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
@@ -323,7 +326,7 @@
             "lineWidth": 2,
             "showPoints": "never"
           },
-          "unit": "currencyUSD"
+          "unit": "currency:financial:$"
         },
         "overrides": []
       },
@@ -364,12 +367,30 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "An option is counted as 100 shares a contract.",
+      "description": "Click a symbol for its price chart. Day P\u0026L: The last trading day's result until the next one opens; the Day P\u0026L tile at the top names the day. It is blank for a position changed since. An option is counted as 100 shares a contract.",
       "fieldConfig": {
         "defaults": {
-          "unit": "currencyUSD"
+          "decimals": 2,
+          "unit": "currency:financial:$"
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show its price chart",
+                    "url": "/d/schwab-account?${__url_time_range}\u0026${account:queryparam}\u0026var-symbol=${__value.raw:percentencode}"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -378,7 +399,11 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "none"
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 4
               }
             ]
           },
@@ -441,11 +466,45 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Day P\u0026L %"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
           }
         ]
       },
       "gridPos": {
-        "h": 10,
+        "h": 14,
         "w": 24,
         "x": 0,
         "y": 15
@@ -455,7 +514,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END AS \"Unrealized P\u0026L\", day_gain_loss AS \"Day P\u0026L\" FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day' ORDER BY market_value DESC NULLS LAST",
+          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", market_value / nullif((long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END, 0) AS \"Price\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END AS \"Unrealized P\u0026L\", day_pl AS \"Day P\u0026L\", day_pct AS \"Day P\u0026L %\" FROM (SELECT * FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day') p LEFT JOIN (SELECT symbol, asset_type, long_quantity, short_quantity, average_price, max(day_gain_loss) AS day_pl, max(day_gain_loss_pct) AS day_pct FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '8 days' AND time \u003c= now() AND time \u003e= ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND (time AT TIME ZONE 'America/New_York')::time \u003e= '09:30' AND (time AT TIME ZONE 'America/New_York')::time \u003c '16:00' AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '4 hours') AT TIME ZONE 'America/New_York' AND time \u003c ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND (time AT TIME ZONE 'America/New_York')::time \u003e= '09:30' AND (time AT TIME ZONE 'America/New_York')::time \u003c '16:00' AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '27 hours') AT TIME ZONE 'America/New_York') AND time \u003e now() - INTERVAL '8 days' GROUP BY symbol, asset_type, long_quantity, short_quantity, average_price HAVING count(*) = 1) d USING (symbol, asset_type, long_quantity, short_quantity, average_price) ORDER BY market_value DESC NULLS LAST",
           "refId": "A"
         }
       ],
@@ -468,13 +527,14 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "description": "Shares of the long positions' value. Short positions and cash are left out.",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "decimals": 0,
-          "unit": "currencyUSD"
+          "unit": "currency:financial:$"
         },
         "overrides": []
       },
@@ -482,7 +542,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 25
+        "y": 29
       },
       "id": 202,
       "options": {
@@ -527,6 +587,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "description": "The last trading day's result until the next one opens; the Day P\u0026L tile at the top names the day. A position without a figure is left out.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -543,7 +604,7 @@
               }
             ]
           },
-          "unit": "currencyUSD"
+          "unit": "currency:financial:$"
         },
         "overrides": []
       },
@@ -551,7 +612,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 25
+        "y": 29
       },
       "id": 203,
       "options": {
@@ -582,7 +643,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day' AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC",
+          "rawSql": "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '8 days' AND time \u003c= now() AND time \u003e= ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND (time AT TIME ZONE 'America/New_York')::time \u003e= '09:30' AND (time AT TIME ZONE 'America/New_York')::time \u003c '16:00' AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '4 hours') AT TIME ZONE 'America/New_York' AND time \u003c ((SELECT (time AT TIME ZONE 'America/New_York')::date FROM candles WHERE frequency = '5m' AND source = 'quote' AND volume \u003e 0 AND (time AT TIME ZONE 'America/New_York')::time \u003e= '09:30' AND (time AT TIME ZONE 'America/New_York')::time \u003c '16:00' AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now() ORDER BY time DESC LIMIT 1) + INTERVAL '27 hours') AT TIME ZONE 'America/New_York') AND time \u003e now() - INTERVAL '8 days' AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC",
           "refId": "A"
         }
       ],
@@ -596,7 +657,625 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 39
+      },
+      "id": 400,
+      "panels": [],
+      "title": "Market",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "Daily bars, or 5-minute bars for a range of about a week or less. Until Schwab's own bars arrive the newest come from quotes: their volume reads low, by about a quarter for a day.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "unit": "currency:financial:$"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sma20"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bb_upper"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "gray",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bb_lower"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "gray",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "volume"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 18,
+        "x": 0,
+        "y": 40
+      },
+      "id": 401,
+      "options": {
+        "candleStyle": "candles",
+        "colorStrategy": "open-close",
+        "colors": {
+          "down": "red",
+          "flat": "gray",
+          "up": "green"
+        },
+        "fields": {},
+        "includeAllFields": true,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "mode": "candles+volume",
+        "tooltip": {
+          "mode": "",
+          "sort": ""
+        }
+      },
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "WITH found AS (SELECT time AS bar, time, source = 'quote' AS quoted, open, high, low, close, volume FROM candles WHERE ($__interval_ms \u003c= 600000) AND frequency = '5m' AND symbol = '$symbol' AND num_nulls(open, high, low, close) = 0 AND least(open, high, low, close) \u003e 0 AND volume \u003e 0 AND time \u003e= $__timeFrom()::timestamptz - CASE WHEN ($__interval_ms \u003c= 600000) THEN INTERVAL '5 days' ELSE INTERVAL '45 days' END AND time \u003c= $__timeTo()::timestamptz UNION ALL SELECT time_bucket('1 day', time) + INTERVAL '12 hours', time, false, open, high, low, close, volume FROM candles WHERE NOT ($__interval_ms \u003c= 600000) AND frequency = '1d' AND source \u003c\u003e 'quote' AND symbol = '$symbol' AND num_nulls(open, high, low, close) = 0 AND least(open, high, low, close) \u003e 0 AND volume \u003e 0 AND time \u003e= $__timeFrom()::timestamptz - CASE WHEN ($__interval_ms \u003c= 600000) THEN INTERVAL '5 days' ELSE INTERVAL '45 days' END AND time \u003c= $__timeTo()::timestamptz UNION ALL SELECT ((time AT TIME ZONE 'America/New_York')::date + TIME '12:00') AT TIME ZONE 'UTC', min(time), true, first(open, time), max(high), min(low), last(close, time), sum(volume)::bigint FROM candles WHERE NOT ($__interval_ms \u003c= 600000) AND frequency = '5m' AND source = 'quote' AND (time AT TIME ZONE 'America/New_York')::time \u003e= '09:30' AND (time AT TIME ZONE 'America/New_York')::time \u003c '16:00' AND symbol = '$symbol' AND num_nulls(open, high, low, close) = 0 AND least(open, high, low, close) \u003e 0 AND volume \u003e 0 AND time \u003e= $__timeFrom()::timestamptz - CASE WHEN ($__interval_ms \u003c= 600000) THEN INTERVAL '5 days' ELSE INTERVAL '45 days' END AND time \u003c= $__timeTo()::timestamptz GROUP BY 1), bars AS (SELECT DISTINCT ON (bar) bar, open, high, low, close, volume FROM found ORDER BY bar, quoted, time DESC), averaged AS (SELECT *, count(*) OVER w AS n, avg(close) OVER w AS mean, stddev(close) OVER w AS dev FROM bars WINDOW w AS (ORDER BY bar ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)) SELECT bar AS time, open, high, low, close, volume, CASE WHEN n = 20 THEN mean END AS sma20, CASE WHEN n = 20 THEN mean + 2 * dev END AS bb_upper, CASE WHEN n = 20 THEN mean - 2 * dev END AS bb_lower FROM averaged WHERE $__timeFilter(bar) ORDER BY bar",
+          "refId": "A"
+        }
+      ],
+      "title": "$symbol Price, 20-bar Average and Bollinger Bands",
+      "transparent": false,
+      "type": "candlestick"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "VictoriaMetrics"
+      },
+      "description": "Last Fetched is how long ago the feed last got quotes from Schwab, not when the last trade was. It turns orange at 20 minutes.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "currency:financial:$"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Change %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volume"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last Fetched"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1200
+                    },
+                    {
+                      "color": "red",
+                      "value": 3600
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 6,
+        "x": 18,
+        "y": 40
+      },
+      "id": 402,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "expr": "max(schwab_quote_price{symbol=\"$symbol\"})",
+          "instant": true,
+          "legendFormat": "Last",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "expr": "max(schwab_quote_change_pct{symbol=\"$symbol\"})",
+          "instant": true,
+          "legendFormat": "Change %",
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "expr": "max(schwab_quote_open{symbol=\"$symbol\"})",
+          "instant": true,
+          "legendFormat": "Open",
+          "range": false,
+          "refId": "C"
+        },
+        {
+          "expr": "max(schwab_quote_high{symbol=\"$symbol\"})",
+          "instant": true,
+          "legendFormat": "High",
+          "range": false,
+          "refId": "D"
+        },
+        {
+          "expr": "max(schwab_quote_low{symbol=\"$symbol\"})",
+          "instant": true,
+          "legendFormat": "Low",
+          "range": false,
+          "refId": "E"
+        },
+        {
+          "expr": "max(schwab_quote_volume{symbol=\"$symbol\"})",
+          "instant": true,
+          "legendFormat": "Volume",
+          "range": false,
+          "refId": "F"
+        },
+        {
+          "expr": "max(schwab_quote_52wk_high{symbol=\"$symbol\"})",
+          "instant": true,
+          "legendFormat": "52-week High",
+          "range": false,
+          "refId": "G"
+        },
+        {
+          "expr": "max(schwab_quote_52wk_low{symbol=\"$symbol\"})",
+          "instant": true,
+          "legendFormat": "52-week Low",
+          "range": false,
+          "refId": "H"
+        },
+        {
+          "expr": "time() - max(schwab_feed_last_poll_timestamp{type=\"quote\"})",
+          "instant": true,
+          "legendFormat": "Last Fetched",
+          "range": false,
+          "refId": "I"
+        }
+      ],
+      "title": "$symbol Quote",
+      "transparent": false,
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "VictoriaMetrics"
+      },
+      "description": "Every symbol the feed quotes. The quote panel above shows how long ago they were fetched.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "unit": "currency:financial:$"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show its price chart",
+                    "url": "/d/schwab-account?${__url_time_range}\u0026${account:queryparam}\u0026var-symbol=${__value.raw:percentencode}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Change %"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volume"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      },
+      "id": 403,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "expr": "max by (symbol) (schwab_quote_price)",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "price"
+        },
+        {
+          "expr": "max by (symbol) (schwab_quote_change_pct)",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "changePct"
+        },
+        {
+          "expr": "max by (symbol) (schwab_quote_volume)",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "volume"
+        },
+        {
+          "expr": "max by (symbol) (schwab_quote_52wk_high)",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "high52"
+        },
+        {
+          "expr": "max by (symbol) (schwab_quote_52wk_low)",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "low52"
+        }
+      ],
+      "title": "Market Overview",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "Value #changePct": 2,
+              "Value #high52": 4,
+              "Value #low52": 5,
+              "Value #price": 1,
+              "Value #volume": 3,
+              "symbol": 0
+            },
+            "renameByName": {
+              "Value #changePct": "Change %",
+              "Value #high52": "52-week High",
+              "Value #low52": "52-week Low",
+              "Value #price": "Price",
+              "Value #volume": "Volume",
+              "symbol": "Symbol"
+            }
+          }
+        }
+      ],
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "schwab-account"
+      },
+      "description": "The 50 newest rows of Schwab's movers lists in the selected time range.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Change"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "currency:financial:$"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Change %"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volume"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 64
+      },
+      "id": 404,
+      "repeatDirection": "h",
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT time AS \"Time\", index_symbol AS \"Index\", symbol AS \"Symbol\", description AS \"Description\", direction AS \"Direction\", change AS \"Change\", change_pct AS \"Change %\", volume AS \"Volume\" FROM movers WHERE $__timeFilter(time) ORDER BY time DESC, abs(change_pct) DESC LIMIT 50",
+          "refId": "A"
+        }
+      ],
+      "title": "Top Movers",
+      "transparent": false,
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 72
       },
       "id": 300,
       "panels": [],
@@ -613,7 +1292,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 73
       },
       "id": 301,
       "repeatDirection": "h",
@@ -651,6 +1330,24 @@
         "multi": false,
         "name": "account",
         "query": "SELECT DISTINCT source FROM account_snapshots WHERE time \u003e now() - INTERVAL '7 days' ORDER BY source",
+        "refresh": 1,
+        "skipUrlSync": false,
+        "type": "query"
+      },
+      {
+        "allowCustomValue": true,
+        "auto": false,
+        "auto_count": 30,
+        "auto_min": "10s",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "schwab-account"
+        },
+        "includeAll": false,
+        "label": "Symbol",
+        "multi": false,
+        "name": "symbol",
+        "query": "SELECT c.symbol FROM (SELECT DISTINCT symbol FROM candles WHERE frequency = '1d' AND time \u003e now() - INTERVAL '14 days') c LEFT JOIN (SELECT symbol, sum(market_value) AS held FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day' GROUP BY symbol) p USING (symbol) ORDER BY p.held DESC NULLS LAST, c.symbol",
         "refresh": 1,
         "skipUrlSync": false,
         "type": "query"

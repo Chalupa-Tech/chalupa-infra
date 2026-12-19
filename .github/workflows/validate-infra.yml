@@ -11,6 +11,7 @@ on:
       - 'k8s/apps/schwab/timescaledb/**'
       - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
+      - 'docs/schema/**'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
@@ -30,6 +31,7 @@ on:
       - 'k8s/apps/schwab/timescaledb/**'
       - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
+      - 'docs/schema/**'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
@@ -61,6 +63,7 @@ jobs:
       tailscale: ${{ steps.filter.outputs.tailscale }}
       openbaorehearsal: ${{ steps.filter.outputs.openbaorehearsal }}
       sharadarscripts: ${{ steps.filter.outputs.sharadarscripts }}
+      sessionaccess: ${{ steps.filter.outputs.sessionaccess }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -114,19 +117,21 @@ jobs:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
+              - 'scripts/ci-tests/gaps-panel-sql.py'
+              - 'k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json'
               # The DB test runs this dashboard's queries as its login.
               - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
               - 'k8s/apps/sharadar/db/**'
               - 'scripts/ci-tests/sharadar-db-test.sh'
               - 'base-images/cnpg-timescaledb/**'
               - 'data-contracts/schema-catalog.json'
+              - 'docs/schema/**'
               - 'k8s/bootstrap/user-apps-appset.yaml'
               - '.github/workflows/validate-infra.yml'
             privateorg:
-              - 'k8s/platform/observability/files/grafana-private-org.sh'
-              - 'k8s/platform/observability/files/private-orgs/**'
-              - 'k8s/platform/observability/templates/grafana-private-org.yaml'
-              - 'k8s/platform/observability/values.yaml'
+              # All of it: no dashboard, rule or scrape of the main organization may use the live account's data.
+              - 'k8s/**'
+              - 'ansible/inventory/group_vars/all/vars.yml'
               - 'scripts/ci-tests/grafana-private-org-test.py'
               - '.github/workflows/validate-infra.yml'
             alertrules:
@@ -137,6 +142,11 @@ jobs:
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
+              - 'scripts/ci-tests/market-database-alert*'
+              - 'scripts/ci-tests/replace-replica-test.sh'
+              - 'scripts/timescaledb/replace-replica.sh'
+              # The replica-lag alert's threshold is checked against this chart.
+              - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/placement-test.py'
               - 'k8s/platform/observability/**'
               - 'k8s/platform/victoria-logs/**'
@@ -171,6 +181,10 @@ jobs:
               - 'k8s/platform/nats/**'
               - 'k8s/bootstrap/**'
               - 'k8s/platform/observability/templates/alert-rules.yaml'
+              - '.github/workflows/validate-infra.yml'
+            sessionaccess:
+              - 'k8s/platform/session-access/**'
+              - 'scripts/ci-tests/lockout-probe-rbac-test.py'
               - '.github/workflows/validate-infra.yml'
             sharadarscripts:
               - 'scripts/sharadar/**'
@@ -366,6 +380,20 @@ jobs:
       - name: Test python-ci-reusable.yml
         run: scripts/ci-tests/python-ci-test.sh
 
+  session-access-test:
+    name: Session Access Probe Test
+    needs: changes
+    if: needs.changes.outputs.sessionaccess == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run the probe's RBAC check against the session-access manifests
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/lockout-probe-rbac-test.py
+
   chart-images-test:
     name: Chart Images Check
     needs: changes
@@ -460,6 +488,13 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/mesh-path-alert-test.sh
 
+      # Same job (its name is a status check): platform phase 144.
+      - name: Test the market database's replica alerts
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/market-database-alert-test.sh
+          scripts/ci-tests/replace-replica-test.sh
+
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
 
@@ -537,12 +572,34 @@ jobs:
           psql --no-psqlrc -Atc "SELECT version()"
           psql --no-psqlrc -Atc "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'"
 
+      # tbls checks the schema pages (docs/schema/market) against that database.
+      - name: Install tbls
+        env:
+          TBLS_VERSION: v1.97.0
+          TBLS_SHA256: 43c81f408495d9b626d0265a6ebb57c6d1c4a5e072d3eecc3e88825cc6c64e9a
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/tbls.tar.gz "https://github.com/k1LoW/tbls/releases/download/${TBLS_VERSION}/tbls_${TBLS_VERSION}_linux_amd64.tar.gz"
+          echo "${TBLS_SHA256}  /tmp/tbls.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/tbls.tar.gz -C /usr/local/bin tbls
+          tbls version
+
       - name: Run the migrations against a real TimescaleDB
         env:
           DISTRO: ${{ matrix.distro }}
+          SCHEMA_PAGES_OUT: ${{ runner.temp }}/schema-pages
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-db-test.sh
+
+      - name: Keep the schema pages this run would commit
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schema-pages-${{ matrix.distro }}
+          path: ${{ runner.temp }}/schema-pages
+          if-no-files-found: ignore
+          retention-days: 7
 
       # The licensed data's own database (data-estate phase 3f), on the same image.
       - name: Run the Sharadar database's migrations and grants check

@@ -17,13 +17,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Chart `k8s/apps/schwab/sharadar` (app `schwab-ddowell-sharadar`).
 
+### Fixed (the Market Overview panel shows its quotes)
+
+- The Schwab Trading dashboard's Market Overview panel lists every followed symbol, where it showed "No data": its five queries now return a table with a symbol column, which the panel joins them on.
+
+### Fixed (the Backfill Gaps panel loads)
+
+- The Schwab Trading dashboard's Backfill Gaps panel reads only the days it shows, so it answers in under a second in place of running past its 30-second limit.
+  It read the `candle_backfill_gaps` views, whose lookups have no date limit and scan every stored bar; the views stay as the definition of a gap, and the migrations DB test checks that the panel finds the same bars.
+
+### Added (data-estate phase 1zj: the model's tables document themselves)
+
+- TimescaleDB migration 030 comments every table, view and column the ranking model reads; a table comment's first line says what the dataset is used for.
+- `docs/schema/market`, one page per relation, written by `tbls` from the database the migrations build (`docs/schema/tbls.yml`).
+  CI fails on a table or column the model reads without a comment, on a page that is not what the migrations give, and on a relation `rig_reader` may read that has no page.
+- Argo CD applies the `timescaledb-migrations` ConfigMap server-side: with migration 031 the files passed the 256 KiB an annotation may hold, and the timescaledb sync failed before it ran any migration.
+  CI now fails on a resource of that chart too large for the way it is applied.
+- TimescaleDB migration 031: `securities` and `security_symbols`, our own id for a security and the symbol each source uses for it, minted from the daily listing snapshot by an hourly job.
+  `forward_log_lines` and `forward_log_rankings` gain a nullable `security_id`; an id is checked when the entry commits, and an entry without any is taken, so the writer deployed today keeps working.
+
+### Fixed (platform phase 157: opening a promotion PR is not a failed release)
+
+- In a repository with auto-merge off, the reusable Release workflow now succeeds after it opens the promotion PR, with a notice that the PR waits for `/release`.
+- In such a repository it also no longer calls `gh pr merge` on the promotion PR, which could merge a mergeable PR at once and skip `/release` (go-event-feed #2, #8 and #11).
+  In a repository with auto-merge on, nothing changes: a clean PR is still merged directly, and any other refusal still fails the run.
+
+### Changed (platform phase 144: losing a node no longer takes the market database with it)
+
+- `timescaledb` runs two instances, one on `dpi2` and one on `dpi3`; CloudNativePG promotes the replica when the primary is lost.
+  Not while a replica is still joining: then, as before, the primary has to come back or be restored.
+  A commit waits for the replica while there is one (`dataDurability: preferred`), and nothing is promoted that might lack a write acknowledged after that wait (`failoverQuorum`).
+  A COMMIT that a client cancels during the wait can still succeed, with a warning, on the primary only.
+  Adding the node rule restarts the primary once.
+- A replica that is cut off from the primary while its node still reports it healthy stalls every write; `scripts/timescaledb/replace-replica.sh restart` ends that.
+  The operator setting meant for this (`probes.readiness.type: streaming`) is left out: with it, losing the primary while the only replica is not ready gets neither a failover nor a new primary pod (cloudnative-pg#12043).
+- A primary that finds itself cut off closes its open sessions as soon as it shuts down, not up to 180 s later (`smartShutdownTimeout: 0`).
+- An absent replica keeps at most 10 GB of WAL on the primary (`max_slot_wal_keep_size`, was no limit); past that it has to be rebuilt (`replace-replica.sh rebuild`).
+- Grafana avoids the node of the database's primary, not either instance's, when it is scheduled; a failover does not move it.
+
+### Added (platform phase 144)
+
+- `MarketDatabaseNoPrimary`, `MarketDatabaseNoReplica`, `MarketDatabaseWritesStalled`, `MarketDatabaseReplicaSlotLost` and `MarketDatabaseReplicaLagging`, with a rule test in CI.
+  The third and fourth read new metrics (`timescaledb-metrics`): how long the oldest commit has waited for the replica, and whether its slot is lost.
+- `scripts/timescaledb/replace-replica.sh restart|rebuild`: takes the replica away for the operator to bring back, and refuses when it cannot tell which instance that is.
+- `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
+- The data register may name the volume `schwab-ddowell/timescaledb-2`.
+
+### Fixed (platform phase 144)
+
+- The `timescaledb` chart names the operator's default metrics (`cnpg-default-monitoring`) beside its own: the operator adds them when they are missing, so Argo CD showed the cluster as out of sync.
+
 ### Added (data-boundaries phase-5: a private Grafana organization for the live account)
 
 - The `grafana-private-org` Job creates the Grafana organization `schwab-ddowell` with its own datasource and the generated `schwab-account` dashboard, all from SQL.
-  The main organization's account panels stay until the new dashboard has been checked.
+- The main organization no longer shows the account: 13 panels are gone from Schwab Trading and Schwab Market Feed, the feed's `schwab_account_*` and `schwab_position_*` metrics are dropped at the scrape, and the `grafana` database login cannot read the six account tables (migration 033).
+- That dashboard also has the price chart, quotes, market overview and movers, from the metrics store and from `candles` and `movers` (migration 032).
+  Day P&L stays at the last trading day's result until the next day's open, when Schwab has long set it to zero, and the chart draws one bar per time where the table holds two.
 - Database login `grafana_schwab_ddowell` (migration 028) reads the live account's six tables and nothing else.
   Its password is at OpenBao `secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell`; seed it before this is merged (`docs/runbooks/grafana-private-organization.md`).
-- OpenBao identity groups `grafana-admin` and `grafana-schwab-ddowell`, from `login_groups` in `managed_users`. They carry no policy; Grafana will take organizations and roles from them in the next change.
+- OpenBao identity groups `grafana-admin` and `grafana-schwab-ddowell`, from `login_groups` in `managed_users`. They carry no policy.
+- Grafana takes organizations and roles from those groups and refuses a login in neither; before, every OpenBao login was an Admin of the main organization, through a `grafana_role` claim that is gone.
+
+### Added (market-data phase 36b: price levels as known at a time)
+
+- Migration 029 adds `price_levels(symbol, as_of)`: each date's unadjusted bar if it was recorded by then, else the bar of the newest fetch complete by then, else no row.
+  It divides nothing: a date from before a split recorded by then takes Schwab's adjusted bar, from a fetch known to hold the split.
+  Where no bar is known to be right, the date has no price and `missing` says why.
+  A split counts from when the database recorded it, so one learned later changes no earlier price, $5 floor or dollar volume.
+  A time less than 60 seconds old is refused, a margin for a fetch or a split still being committed.
+  `price_series` and every stored row are unchanged.
+- `corporate_actions.recorded_at` is always the database's clock: an insert that gives its own is refused.
 
 ### Changed (platform phase 144: the database operator before the replica)
 

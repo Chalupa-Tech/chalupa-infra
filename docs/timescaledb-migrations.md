@@ -7,6 +7,8 @@ The CloudNativePG bootstrap SQL (`configmap-init-sql.yaml`) runs once, when the 
 
 - Migrations are numbered files in `k8s/apps/schwab/timescaledb/migrations/`, named `NNN_snake_case.sql`.
 - Helm puts them in the `timescaledb-migrations` ConfigMap; the `timescaledb-migrate` Job (`templates/migrate-job.yaml`, hook `PostSync`) mounts it and runs `files/migrate.sh`.
+  Argo CD applies that ConfigMap server-side: a client-side apply stores a second copy in an annotation, which stops at 256 KiB, and the files passed that with 031.
+  A ConfigMap holds 1 MiB; `scripts/ci-tests/timescaledb-migrations-test.sh` fails before either limit.
 - The script runs one `psql` session that takes `pg_advisory_lock`, so two syncs cannot interleave.
 - For each file in filename order it looks the name up in the `migrations.schema_migrations` table (`name`, `checksum`, `applied_at`, `baseline`).
   - Not recorded: run the file and insert its row in one transaction. A failed file records nothing.
@@ -37,7 +39,7 @@ Migration 006 replaced the three functions, so if the ledger is ever lost on a c
 A clean run leaves no Job behind (`HookSucceeded` deletes it), so read the table:
 
 ```bash
-kubectl exec -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market -c "SELECT name, left(checksum, 12), applied_at, baseline FROM migrations.schema_migrations ORDER BY name"
+kubectl exec -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market -c "SELECT name, left(checksum, 12), applied_at, baseline FROM migrations.schema_migrations ORDER BY name"
 ```
 
 A failed Job stays for its logs until the next sync: `kubectl logs -n schwab-ddowell job/timescaledb-migrate`.
@@ -64,7 +66,7 @@ PW="$(kubectl get secret -n schwab-ddowell timescaledb-superuser -o jsonpath='{.
 # printf is a shell builtin and the password travels on stdin, so it is in no process arguments
 # and not in the kubectl exec request. Generated passwords are alphanumeric (no quotes to escape).
 printf "SET log_statement = 'none';\n\\set pw '%s'\nALTER ROLE postgres PASSWORD :'pw';\n" "$PW" \
-  | kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market -v ON_ERROR_STOP=1
+  | kubectl exec -i -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market -v ON_ERROR_STOP=1
 unset PW
 # Only after the ALTER succeeded (a failed sync does not retry by itself):
 kubectl -n argocd patch application schwab-ddowell-timescaledb --type merge -p '{"operation":{"sync":{}}}'
@@ -114,7 +116,7 @@ CI runs it in `scripts/ci-tests/timescaledb-migrations-db-test.sh`, with one del
 Against the live database (read-only, rolled back):
 
 ```bash
-PSQL="kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market" \
+PSQL="kubectl exec -i -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market" \
   k8s/apps/schwab/timescaledb/checks/restricted-grants.sh
 ```
 
