@@ -45,7 +45,7 @@ customProperties:
     value: direct, a query over candles
   - property: readers
     value:
-      - Schwab Trading dashboard panel "Backfill Gaps" (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json:586), the three views chosen by the recon_freq variable
+      - the migrations DB test, which checks that the Schwab Trading panel "Backfill Gaps" finds the same bars; the panel runs the rule itself, with its dates on every read (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
   - property: clock
     value: { event: time (start of the quote-derived bar; age is measured from it), receipt: none }
   - property: policy
