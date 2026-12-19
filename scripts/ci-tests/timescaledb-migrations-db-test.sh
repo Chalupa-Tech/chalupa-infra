@@ -385,7 +385,7 @@ sql "SET ROLE marketstore; $pos"
 sql "SET ROLE marketstore; INSERT INTO account_snapshots (time, source, origin, received_at) VALUES (now(), 's', 'stream', now()); INSERT INTO order_status_history (source, order_id, observed_at, origin, received_at) VALUES ('s', 1, now(), 'stream', now())"
 sql "SET ROLE marketstore; INSERT INTO account_message_rejects (stream_time, stream_seq, subject, reason, body, received_at) VALUES (now(), 1, 'market.account', 'decode', '\\x00ff', now())"
 for t in account_snapshots position_snapshots order_status_history account_message_rejects; do
-  [ "$(sql "SET ROLE grafana; SELECT count(*) FROM $t" | tail -n 1)" = 1 ] || fail "grafana cannot read $t"
+  [ "$(sql "SET ROLE grafana_schwab_ddowell; SELECT count(*) FROM $t" | tail -n 1)" = 1 ] || fail "grafana_schwab_ddowell cannot read $t"
 done
 
 echo "== a lost ledger re-runs 009 beside a writer holding an open insert"
@@ -1208,7 +1208,9 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(headline_tags|headlines_t
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(finra_short_volume:(UPDATE|DELETE)|finra_short_volume_latest:(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 026 takes UPDATE and DELETE on quote_fundamentals away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^quote_fundamentals:(UPDATE|DELETE)$' | paste -sd ' ' -)"
-counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)"; }
+# 033 takes the live account's tables away from grafana (checked in its own section).
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
+counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
 c_before="$(counts020)"
 # 022 takes read-all away. Given back as the bootstrap gave it before 022, the check names both logins,
 # and 022 run again revokes it (a live database had the memberships when 022 first ran).
@@ -1229,7 +1231,7 @@ out="$(migrate 2>&1)" || fail "022 run again: $out"
 [ -n "$ms_before" ] || fail "020: no sequence in public to compare"
 [ -n "$g_before" ] && [ -n "$m_before" ] || fail "020: no privileges were compared"
 # Compressed chunks (019 compressed price_daily's) and chunks created after 020 read and write the same.
-[ "$(sql "SET ROLE grafana; SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)")" = "$c_before" ] \
+[ "$(sql "SET ROLE grafana; SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)")" = "$c_before" ] \
   || fail "020: grafana reads other counts than postgres"
 sql "SET ROLE marketstore; INSERT INTO quotes (time, symbol, price, volume, source) VALUES (TIMESTAMPTZ '2099-06-01 15:00:00+00', 'RT020', 1, 1, 't')"
 [ "$(sql "SET ROLE grafana; SELECT count(*) FROM quotes WHERE symbol = 'RT020'")" = 1 ] || fail "020: grafana cannot read a row in a chunk created after 020"
@@ -2021,5 +2023,32 @@ at028 "$chart028" "$sat" 3 2000000 2-7 "26|30|20|28|5|18.5 28|31|27|29|8|19.5" "
 # 20 closes in a row have a sample deviation of the square root of 35: 18.5 + 2 x 5.916 and 18.5 - 2 x 5.916.
 [ "$(head -n 1 "$work/at028.out" | awk -F'|' '{printf "%.3f %.3f", $8, $9}')" = "30.332 6.668" ] || fail "028: the bands: $(head -n 1 "$work/at028.out")"
 sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'; DELETE FROM candles WHERE symbol = 'S28'"
+
+echo "== the main Grafana login (033): none of the account's six tables, chunks included, and the private login keeps them"
+account033="account_message_rejects account_snapshots order_status_history orders position_snapshots transactions"
+reach033() {  # login: how many of the tables and of the position chunks, compressed ones too, it can read
+  sql "SELECT (SELECT count(*) FROM unnest(string_to_array('$account033', ' ')) t WHERE has_table_privilege('$1', 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE'))
+    || ' ' || (SELECT count(*) FROM show_chunks('position_snapshots') c WHERE has_table_privilege('$1', c, 'SELECT'))"
+}
+sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol) VALUES ('2101-02-05', 's33', 'stream', now(), 0, 'T33'), ('2101-03-05', 's33', 'stream', now(), 0, 'T33')"
+sql "SELECT compress_chunk(c) FROM show_chunks('position_snapshots', newer_than => '2101-03-01'::timestamptz) c" >/dev/null
+chunks="$(sql "SELECT count(*) FROM show_chunks('position_snapshots')")"
+[ "$chunks" -ge 2 ] || fail "033: $chunks position chunks to check"
+[ "$(reach033 grafana)" = "0 0" ] || fail "033: grafana reaches $(reach033 grafana)"
+# As the live database had it: the grants of 020, on chunks that exist.
+for t in $account033; do sql "GRANT SELECT ON public.$t TO grafana"; done
+[ "$(reach033 grafana)" = "6 $chunks" ] || fail "033: the grants to take away: $(reach033 grafana), not 6 $chunks"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '033'"
+out="$(migrate 2>&1)" || fail "033 re-run: $out"
+[ "$(reach033 grafana)" = "0 0" ] || fail "033 re-run: grafana reaches $(reach033 grafana)"
+[ "$(reach033 grafana_schwab_ddowell)" = "6 $chunks" ] || fail "033: the private login reaches $(reach033 grafana_schwab_ddowell)"
+[ "$(sql "SELECT has_table_privilege('marketstore', 'position_snapshots', 'INSERT') AND has_table_privilege('notify', 'position_snapshots', 'SELECT') AND has_table_privilege('grafana', 'candles', 'SELECT')")" = t ] \
+  || fail "033: another login or table lost something"
+for t in $account033; do
+  if out="$(sql "SET ROLE grafana; SELECT count(*) FROM $t" 2>&1)"; then fail "033: grafana reads $t"; fi
+  grep -q "permission denied" <<<"$out" || fail "033: reading $t failed otherwise: $out"
+done
+sql "SELECT decompress_chunk(c) FROM show_chunks('position_snapshots', newer_than => '2101-03-01'::timestamptz) c" >/dev/null
+sql "DELETE FROM position_snapshots WHERE source = 's33'"
 
 echo "ok"

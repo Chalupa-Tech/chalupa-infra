@@ -1,5 +1,6 @@
-// feed_health.go — feed plumbing & account header.
-// Renumbered: row 100, panels 101-107 (5 stat tiles + 2 timeseries).
+// feed_health.go — feed plumbing.
+// Renumbered: row 100, panels 101-107 (4 stat tiles + 2 timeseries; 105
+// showed the live account and is gone, see market_data.go).
 // Pre-port hand-written ids did not exist (panels were anonymous).
 package rows
 
@@ -27,7 +28,6 @@ func FeedHealth(db *dashboard.DashboardBuilder, yBase int) int {
 	db.WithPanel(watchlistSize(yBase + 1))
 	db.WithPanel(natsPublishesPerMin(yBase + 1))
 	db.WithPanel(pollErrors5m(yBase + 1))
-	db.WithPanel(accountValue(yBase + 1))
 	db.WithPanel(pollDuration(yBase + 5))
 	db.WithPanel(natsPublishRate(yBase + 5))
 	return feedHealthHeight
@@ -89,7 +89,7 @@ func natsPublishesPerMin(y int) *stat.PanelBuilder {
 	return stat.NewPanelBuilder().
 		Id(103).
 		Title("NATS Publishes / min").
-		GridPos(layout.Pos(9, y, 5, 4)).
+		GridPos(layout.Pos(9, y, 7, 4)).
 		Datasource(datasources.Victoria()).
 		WithTarget(prometheus.NewDataqueryBuilder().
 			RefId("A").
@@ -112,35 +112,13 @@ func pollErrors5m(y int) *stat.PanelBuilder {
 	return stat.NewPanelBuilder().
 		Id(104).
 		Title("Poll Errors / 5m").
-		GridPos(layout.Pos(14, y, 5, 4)).
+		GridPos(layout.Pos(16, y, 8, 4)).
 		Datasource(datasources.Victoria()).
 		WithTarget(prometheus.NewDataqueryBuilder().
 			RefId("A").
 			Expr(`sum(increase(schwab_feed_errors_total{registration=~"$registration"}[5m]))`).
 			LegendFormat("errors")).
 		Decimals(0).
-		Thresholds(steps).
-		ColorMode(common.BigValueColorModeBackground).
-		GraphMode(common.BigValueGraphModeNone).
-		ReduceOptions(common.NewReduceDataOptionsBuilder().
-			Calcs([]string{"lastNotNull"}))
-}
-
-func accountValue(y int) *stat.PanelBuilder {
-	steps := thresholds.Build([]thresholds.Step{
-		{Color: "blue", Value: nil},
-	})
-	return stat.NewPanelBuilder().
-		Id(105).
-		Title("Account Value").
-		GridPos(layout.Pos(19, y, 5, 4)).
-		Datasource(datasources.Victoria()).
-		WithTarget(prometheus.NewDataqueryBuilder().
-			RefId("A").
-			Expr(`max by (registration) (schwab_account_value{registration=~"$registration"})`).
-			LegendFormat("total")).
-		Unit("currencyUSD").
-		Decimals(2).
 		Thresholds(steps).
 		ColorMode(common.BigValueColorModeBackground).
 		GraphMode(common.BigValueGraphModeNone).

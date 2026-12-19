@@ -125,6 +125,9 @@ jobs:
             privateorg:
               - 'k8s/platform/observability/files/grafana-private-org.sh'
               - 'k8s/platform/observability/files/private-orgs/**'
+              - 'k8s/**/*.json'
+              - 'k8s/platform/observability/templates/alert-rules.yaml'
+              - 'k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml'
               - 'k8s/platform/observability/templates/grafana-private-org.yaml'
               - 'k8s/platform/observability/values.yaml'
               - 'ansible/inventory/group_vars/all/vars.yml'

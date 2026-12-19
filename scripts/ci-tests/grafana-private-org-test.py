@@ -313,6 +313,42 @@ class Columns(unittest.TestCase):
         self.assertEqual(seen, 1)
 
 
+class MainOrganization(unittest.TestCase):
+    """Every member of the main organization can query its datasources, so nothing there may hold the live account."""
+
+    METRIC = re.compile(r"schwab_(account|position)_\w+")
+    TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:public\.)?(account_snapshots|position_snapshots|order_status_history"
+                       r"|account_message_rejects|orders|transactions)\b", re.I)
+
+    def test_no_dashboard_or_rule_outside_the_private_organization_uses_account_data(self):
+        seen = set()
+        for path in sorted((ROOT / "k8s").rglob("*")):
+            if path.suffix not in (".json", ".yaml", ".yml") or "private-orgs" in path.parts or path.name == "vmservicescrape.yaml":
+                continue
+            text = path.read_text()
+            self.assertIsNone(self.METRIC.search(text), path)
+            if path.suffix == ".json" and '"panels"' in text:
+                seen.add(path.name)
+                for query in re.findall(r'"rawSql": ("(?:[^"\\]|\\.)*")', text):
+                    self.assertIsNone(self.TABLE.search(json.loads(query)), path)
+        self.assertLessEqual({"schwab-trading.json", "schwab-feed.json", "paper-trading.json"}, seen)
+
+    def test_the_checks_would_see_it(self):
+        self.assertTrue(self.TABLE.search("SELECT 1\nFROM orders WHERE x"))
+        self.assertTrue(self.METRIC.search('sum(schwab_position_value{a="b"})'))
+        self.assertTrue(self.TABLE.search(DASHBOARD.read_text()))
+
+    def test_the_feed_scrape_drops_the_account_metrics(self):
+        text = (ROOT / "k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml").read_text()
+        rule = re.search(r"metricRelabelConfigs:\n +- action: drop\n +sourceLabels: \[__name__\]\n +regex: (\S+)\n", text)
+        self.assertIsNotNone(rule)
+        for name in ("account_value", "account_day_gain_loss", "account_buying_power", "position_value",
+                     "position_day_gain_loss", "position_avg_price", "position_unrealized_pl"):
+            self.assertTrue(re.fullmatch(rule[1], f"schwab_{name}"), name)
+        for name in ("quote_price", "feed_last_poll_timestamp"):
+            self.assertFalse(re.fullmatch(rule[1], f"schwab_{name}"), name)
+
+
 class LoginMapping(unittest.TestCase):
     """Grafana's settings name an organization id and groups that are set elsewhere; a mismatch locks logins out."""
 
