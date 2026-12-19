@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-boundaries phase-5: a private Grafana organization for the live account)
+
+- The `grafana-private-org` Job creates the Grafana organization `schwab-ddowell` with its own datasource and the generated `schwab-account` dashboard, all from SQL.
+  The main organization's account panels stay until the new dashboard has been checked.
+- Database login `grafana_schwab_ddowell` (migration 028) reads the live account's six tables and nothing else.
+  Its password is at OpenBao `secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell`; seed it before this is merged (`docs/runbooks/grafana-private-organization.md`).
+
 ### Changed (fw-infra phase-16b: the cross-site route checks are strict and re-run nightly)
 
 - The `wireguard_tunnel` role accepts a saved NetworkManager profile or networkd drop-in only in the shapes a plain route takes.

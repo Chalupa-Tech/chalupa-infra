@@ -58,7 +58,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [operator_pick_entries](#timescaledb-market-public-operator-pick-entries) | timescaledb | derived | not read | not read | 16 KiB | not read | unlimited | - | - | 1 | **none** |
 | [operator_pick_lines](#timescaledb-market-public-operator-pick-lines) | timescaledb | derived | not read | not read | 24 KiB | not read | unlimited | - | - | 1 | **none** |
 | [option_snapshots](#timescaledb-market-public-option-snapshots) | timescaledb | irreplaceable | ~2,126,348 | 146,283 | 269 MiB | ~1.8 MiB | unlimited | - | - | 1 | not alerted |
-| [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | 1 | not alerted |
+| [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | 2 | not alerted |
 | [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | 0 | 0 | 32 KiB | - | unlimited | - | - | 2 | not alerted |
 | [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | derived | 1,665,063 | 7,189 | 33 MiB | ~42 KiB | unlimited | - | - | 4 | **none** |
 | [paper_cash_adjustments](#timescaledb-market-public-paper-cash-adjustments) | timescaledb | irreplaceable | 0 | 0 | 40 KiB | - | unlimited | - | - | 3 | **none** |
@@ -1045,7 +1045,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Replaceability | irreplaceable |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
-| Readers | go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql); no dashboard or infra file reads it (grep of scripts/dashboards and k8s) |
+| Readers | go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
 | Clock | event: time, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: none |
 | Aging | tier: hot, until: never; tier: deleted, after: never |
@@ -2331,7 +2331,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Replaceability | irreplaceable |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
-| Readers | go-market-store's own writer, Store.AppendOrderStatus (internal/store/account.go:115), which reads each order's latest row to decide whether a snapshot is a state change; no other reader (grep of go-notify, go-schwab-accounts-and-trading, scripts/dashboards and k8s) |
+| Readers | go-market-store's own writer, Store.AppendOrderStatus (internal/store/account.go:115), which reads each order's latest row to decide whether a snapshot is a state change; no other service reads it (grep of go-notify, go-schwab-accounts-and-trading, scripts/dashboards and k8s); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
 | Clock | event: observed_at, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: none |
 | Aging | tier: hot, until: never; tier: deleted, after: never |
@@ -2701,7 +2701,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Replaceability | irreplaceable |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
-| Readers | go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql); no dashboard or infra file reads it (grep of scripts/dashboards and k8s) |
+| Readers | go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
 | Clock | event: time, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: (declared: 7 days, segmentby source and symbol (009_live_account_history.sql add_policy_7d), live: 7 days) |
 | Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |

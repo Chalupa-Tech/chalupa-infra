@@ -50,6 +50,7 @@ jobs:
       ansible: ${{ steps.filter.outputs.ansible }}
       release: ${{ steps.filter.outputs.release }}
       timescaledb: ${{ steps.filter.outputs.timescaledb }}
+      privateorg: ${{ steps.filter.outputs.privateorg }}
       alertrules: ${{ steps.filter.outputs.alertrules }}
       dataregister: ${{ steps.filter.outputs.dataregister }}
       charts: ${{ steps.filter.outputs.charts }}
@@ -117,6 +118,13 @@ jobs:
               - 'base-images/cnpg-timescaledb/**'
               - 'data-contracts/schema-catalog.json'
               - 'k8s/bootstrap/user-apps-appset.yaml'
+              - '.github/workflows/validate-infra.yml'
+            privateorg:
+              - 'k8s/platform/observability/files/grafana-private-org.sh'
+              - 'k8s/platform/observability/files/private-orgs/**'
+              - 'k8s/platform/observability/templates/grafana-private-org.yaml'
+              - 'k8s/platform/observability/values.yaml'
+              - 'scripts/ci-tests/grafana-private-org-test.py'
               - '.github/workflows/validate-infra.yml'
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
@@ -367,6 +375,18 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-test.sh
+
+  grafana-private-org-test:
+    name: Grafana Private Organization Test
+    needs: changes
+    if: needs.changes.outputs.privateorg == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run the Job's script against a stand-in Grafana and OpenBao
+        run: python3 scripts/ci-tests/grafana-private-org-test.py
 
   nats-alert-rules-test:
     name: NATS Alert Rules Test

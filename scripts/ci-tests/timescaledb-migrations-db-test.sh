@@ -1877,4 +1877,49 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '027'"
 out="$(migrate 2>&1)" || fail "027 re-run: $out"
 [ "$(guard027)" = "$new027" ] && [ "$(index027)" = "$want027" ] && [ "$(ledger027)" = 1 ] || fail "027 re-run: $(guard027) / $(index027) / $(ledger027)"
 
+echo "== the private Grafana organization's login (028): the account's six tables, read only, and nothing else"
+holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':' || p.priv, ' ' ORDER BY c.relname COLLATE \"C\", p.priv), '')
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p(priv)
+  WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
+    AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)
+    AND NOT EXISTS (SELECT FROM aclexplode(c.relacl) a WHERE a.grantee = 0 AND a.privilege_type = p.priv)"; }
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
+[ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
+[ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
+     (SELECT count(*) FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))) FROM pg_roles r WHERE rolname = 'grafana_schwab_ddowell'")" \
+  = "f f f f f default_transaction_read_only=on,statement_timeout=30s 0" ] || fail "028: the login's attributes"
+# It reads a row in a chunk made after the grant, and no other table.
+sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol) VALUES ('2101-01-05', 's28', 'stream', now(), 0, 'T28')"
+[ "$(sql "SET ROLE grafana_schwab_ddowell; SELECT count(*) FROM position_snapshots WHERE source = 's28'" | tail -n 1)" = 1 ] || fail "028: the login cannot read a new position row"
+for t in quotes price_daily paper_fills events forward_log_runs; do
+  [ -n "$(sql "SELECT to_regclass('public.$t')")" ] || continue
+  if out="$(sql "SET ROLE grafana_schwab_ddowell; SELECT count(*) FROM $t" 2>&1)"; then fail "028: the login reads $t"; fi
+  grep -q "permission denied" <<<"$out" || fail "028: reading $t failed otherwise: $out"
+done
+sql "DELETE FROM position_snapshots WHERE source = 's28'"
+# A lost ledger row re-runs it to the same end.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '028'"
+out="$(migrate 2>&1)" || fail "028 re-run: $out"
+[ "$(holds028)" = "$want028" ] || fail "028 re-run: the login holds: $(holds028)"
+
+# Every query of the private dashboard runs as that login, with Grafana's macros filled in.
+DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" python3 -I - >"$work/dash028.sql" <<'PY' || fail "028: reading the dashboard's queries"
+import json, os, re
+d = json.load(open(os.environ["DASH"]))
+queries = [v["query"] for v in d["templating"]["list"]]
+def walk(panels):
+    for p in panels:
+        queries.extend(t["rawSql"] for t in p.get("targets", []))
+        walk(p.get("panels", []))
+walk(d["panels"])
+assert len(queries) == 11, len(queries)
+for q in queries:
+    q = re.sub(r"\$__timeFilter\((\w+)\)", r"\1 BETWEEN now() - INTERVAL '30 days' AND now()", q).replace("$account", "s28")
+    assert "$" not in q, q
+    print(f"SELECT count(*) FROM ({q}) q;")
+PY
+PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/dash028.sql" >/dev/null || fail "028: a dashboard query fails as the login"
+
 echo "ok"
