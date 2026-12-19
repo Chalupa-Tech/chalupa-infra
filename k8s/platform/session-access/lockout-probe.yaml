@@ -218,7 +218,12 @@ data:
     # discovery roles); the reviews above still check their effect.
     EXPECTED = {"claude-session-read", "claude-session-read-configmaps", "claude-session-write",
                 "system:basic-user", "system:discovery", "system:public-info-viewer",
-                "system:service-account-issuer-discovery"}
+                "system:service-account-issuer-discovery"}  # all ClusterRoles
+    # The one ConfigMap write sessions are given (rig-trial.yaml). Every other
+    # binding that names them may only read ConfigMaps, expected roles included.
+    # Namespace, binding, role kind and role name.
+    TRIAL = ("ranking-rig", "claude-session-rig-trial", "Role", "claude-session-rig-trial")
+    TRIAL_RULE = {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]}
 
 
     def items(url):
@@ -232,11 +237,20 @@ data:
 
     def rules_of(ref, ns):
         kind, name = ref.get("kind"), ref.get("name")
-        path = f"clusterroles/{name}" if kind == "ClusterRole" else f"namespaces/{ns}/roles/{name}"
-        role = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}")
-        if not isinstance(role, dict) or role.get("kind") not in ("Role", "ClusterRole"):
+        # A role's name may hold '#' or '?', which unquoted would fetch another.
+        segment = urllib.parse.quote(str(name), safe=":")
+        path = f"clusterroles/{segment}" if kind == "ClusterRole" else f"namespaces/{ns}/roles/{segment}"
+        try:
+            role = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            errors.append(f"rbac: a binding names the missing role {name}")  # fails the run, scan goes on
+            return []
+        if not isinstance(role, dict) or role.get("kind") != kind or (role.get("metadata") or {}).get("name") != name:
             raise Unusable(f"unreadable role {name}")
-        rules = role.get("rules", [])  # a role with no rules has no field
+        rules = role.get("rules")  # a role with no rules has null or no field
+        rules = [] if rules is None else rules
         if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
             raise Unusable(f"unreadable rules in {name}")
         return rules
@@ -249,6 +263,16 @@ data:
             return True
         _, _, sub = res.partition("/")
         return bool(sub) and (sub == "*" or any(r.endswith("/" + sub) for r in RISKY_RES))
+
+
+    def writes_configmaps(rule):
+        return bool(set(rule.get("verbs") or []) - {"get", "list", "watch"}) \
+            and bool(set(rule.get("apiGroups") or []) & {"", "*"}) \
+            and bool(set(rule.get("resources") or []) & {"configmaps", "*"})
+
+
+    def expected(ref):
+        return ref.get("kind") == "ClusterRole" and ref.get("name") in EXPECTED
 
 
     def ours(binding):
@@ -275,17 +299,29 @@ data:
                 bad.append("a rolebinding in sharadar names the session")
         for b in items(f"{rbac_api}/clusterrolebindings"):
             ref = b.get("roleRef") or {}
-            if not ours(b) or ref.get("name") in EXPECTED:
+            if not ours(b):
                 continue
-            for r in rules_of(ref, ""):
+            rules = rules_of(ref, "")
+            if any(writes_configmaps(r) for r in rules):
+                bad.append("a clusterrolebinding lets the session write configmaps")
+            if expected(ref):
+                continue
+            for r in rules:
                 verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
                 if verbs & RISKY_VERBS or (verbs and any(risky_resource(x) for x in res)):
                     bad.append("a clusterrolebinding gives the session a risky rule")
         for b in items(f"{rbac_api}/rolebindings"):
             ref, ns = b.get("roleRef") or {}, b["metadata"].get("namespace")
-            if ns == "sharadar" or not ours(b) or ref.get("name") in EXPECTED:
+            if ns == "sharadar" or not ours(b):
                 continue
-            for r in rules_of(ref, ns):
+            rules = rules_of(ref, ns)
+            trial = (ns, b["metadata"].get("name"), ref.get("kind"), ref.get("name")) == TRIAL \
+                and [(s.get("kind"), s.get("name")) for s in b.get("subjects") or []] == [("User", "claude-session")]
+            if any(writes_configmaps(r) and not (trial and r == TRIAL_RULE) for r in rules):
+                bad.append(f"a rolebinding in {ns} lets the session write configmaps")
+            if expected(ref):
+                continue
+            for r in rules:
                 verbs, res = set(r.get("verbs") or []), set(r.get("resources") or [])
                 if verbs & RISKY_VERBS:
                     bad.append("a rolebinding gives the session a privilege verb")
