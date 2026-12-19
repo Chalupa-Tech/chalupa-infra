@@ -502,6 +502,7 @@
           "calcs": [
             "lastNotNull"
           ],
+          "limit": 1000,
           "values": true
         },
         "tooltip": {
@@ -570,6 +571,7 @@
           "calcs": [
             "lastNotNull"
           ],
+          "limit": 1000,
           "values": true
         },
         "showUnfilled": true,

@@ -143,8 +143,9 @@ func positions(y int) *table.PanelBuilder {
 }
 
 // everyRow shows one value per row of a table result, named by its symbol.
+// Without a limit Grafana stops at 25 rows, and the last holding is missing.
 func everyRow() *common.ReduceDataOptionsBuilder {
-	return common.NewReduceDataOptionsBuilder().Values(true).Calcs([]string{"lastNotNull"})
+	return common.NewReduceDataOptionsBuilder().Values(true).Limit(1000).Calcs([]string{"lastNotNull"})
 }
 
 func allocation(y int) *piechart.PanelBuilder {
