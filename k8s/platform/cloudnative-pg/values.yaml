@@ -2,3 +2,29 @@
 cloudnative-pg:
   crds:
     create: true
+  # 1.30.3, ahead of the chart: no chart release carries it (0.29.2 is 1.30.2,
+  # 0.30.0 is 1.31.0), and its release manifest differs from 1.30.2's only in
+  # this image and one CRD default. Remove this with the next chart bump.
+  image:
+    tag: "1.30.3"
+  # The operator is what promotes a database replica, so losing its node must
+  # not cost five minutes of pod eviction first: two pods, one leading, on two
+  # nodes of the databases' own site.
+  replicaCount: 2
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: topology.kubernetes.io/zone
+                operator: In
+                values: [site-dpi]
+              - key: compute-class
+                operator: In
+                values: [pi5]
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
