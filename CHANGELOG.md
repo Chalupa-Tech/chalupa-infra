@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (data-estate phase 1zj: the migrations outgrew a client-side apply)
+
+- Argo CD applies the `timescaledb-migrations` ConfigMap server-side: with migration 031 the files passed the 256 KiB an annotation may hold, and the timescaledb sync failed before it ran any migration.
+  CI now fails on a resource of that chart too large for the way it is applied.
+
 ### Added (data-estate phase 1zj: the model's tables document themselves)
 
 - TimescaleDB migration 030 comments every table, view and column the ranking model reads; a table comment's first line says what the dataset is used for.

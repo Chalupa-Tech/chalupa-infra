@@ -14,7 +14,7 @@ helm lint "$chart" >/dev/null || fail "helm lint"
 helm template t "$chart" >"$work/render.yaml"
 
 CHART="$chart" RENDER="$work/render.yaml" python3 -I - <<'PY' || fail "rendered chart"
-import glob, os, yaml
+import glob, json, os, yaml
 chart, render = os.environ["CHART"], os.environ["RENDER"]
 docs = [d for d in yaml.safe_load_all(open(render)) if d]
 cms = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ConfigMap"}
@@ -24,6 +24,16 @@ mig = cms["timescaledb-migrations"]["data"]
 assert sorted(mig) == [os.path.basename(f) for f in files], "migration set differs"
 for f in files:
     assert mig[os.path.basename(f)] == open(f).read(), f"{f} altered by Helm"
+# What the API server refuses, found here and not at the sync: 256 KiB of annotations (a client-side
+# apply stores the whole object in one), 1 MiB of ConfigMap data.
+for d in docs:
+    options = (d["metadata"].get("annotations") or {}).get("argocd.argoproj.io/sync-options", "")
+    if "ServerSideApply=true" not in options:
+        size = len(json.dumps(d).encode())
+        assert size < 250_000, f"{d['kind']} {d['metadata']['name']}: {size} bytes, too large for a client-side apply"
+    if d["kind"] == "ConfigMap":
+        size = sum(len(k.encode()) + len(v.encode()) for k, v in d["data"].items())
+        assert size < 1_000_000, f"ConfigMap {d['metadata']['name']}: {size} bytes, a ConfigMap holds 1 MiB: split it"
 script = cms["timescaledb-migrate-script"]["data"]["migrate.sh"]
 assert script == open(os.path.join(chart, "files", "migrate.sh")).read(), "script altered"
 job = next(d for d in docs if d["kind"] == "Job")
