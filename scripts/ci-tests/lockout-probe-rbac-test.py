@@ -5,6 +5,7 @@ one rule of rig-trial.yaml. No cluster is called."""
 import copy
 import os
 import unittest
+import urllib.error
 import urllib.parse
 from pathlib import Path
 from unittest import mock
@@ -56,11 +57,14 @@ class Rbac(unittest.TestCase):
                 return {"metadata": {}, "items": [d for d in docs if d["kind"] == "RoleBinding"
                                                   and d["metadata"]["namespace"] == path[1]]}
             kind, ns = ("ClusterRole", None) if path[0] == "clusterroles" else ("Role", path[1])
-            return next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == path[-1]
-                        and d["metadata"].get("namespace") == ns)
+            for d in docs:
+                if (d["kind"], d["metadata"]["name"], d["metadata"].get("namespace")) == (kind, path[-1], ns):
+                    return d
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
 
         probe["call"] = call
         probe["rbac"]()
+        self.errors = probe["errors"]
         return probe["bad"]
 
     def with_rules(self, name, rules):
@@ -115,6 +119,12 @@ class Rbac(unittest.TestCase):
                  binding("RoleBinding", "Role", "claude-session-read", "openbao")]
         self.assertIn("a rolebinding gives the session a risky rule in a protected namespace",
                       self.run_check(DOCS + added))
+
+    def test_a_missing_role_fails_the_run_and_the_scan_goes_on(self):
+        added = [binding("RoleBinding", "ClusterRole", "claude-session-gone", "nats"),
+                 role("ClusterRole", "added", [RULE]), binding("RoleBinding", "ClusterRole", "added", "ci")]
+        self.assertIn("a rolebinding in ci lets the session write configmaps", self.run_check(DOCS + added))
+        self.assertEqual(self.errors, ["rbac: a binding names the missing role claude-session-gone"])
 
     def test_an_expected_role_may_not_write_configmaps(self):
         for name in ("claude-session-write", "claude-session-read-configmaps", "claude-session-read"):

@@ -240,7 +240,13 @@ data:
         # A role's name may hold '#' or '?', which unquoted would fetch another.
         segment = urllib.parse.quote(str(name), safe=":")
         path = f"clusterroles/{segment}" if kind == "ClusterRole" else f"namespaces/{ns}/roles/{segment}"
-        role = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}")
+        try:
+            role = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            errors.append(f"rbac: a binding names the missing role {name}")  # fails the run, scan goes on
+            return []
         if not isinstance(role, dict) or role.get("kind") != kind or (role.get("metadata") or {}).get("name") != name:
             raise Unusable(f"unreadable role {name}")
         rules = role.get("rules")  # a role with no rules has null or no field
