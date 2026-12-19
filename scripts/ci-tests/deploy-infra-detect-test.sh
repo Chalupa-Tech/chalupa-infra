@@ -7,7 +7,8 @@
 # - the step, run from the workflow text with a fake git, diffs the whole
 #   pushed range, runs every playbook when the range cannot be resolved, sets
 #   docker=true for a change to any role docker-node.yml applies, and fails
-#   rather than skipping docker1 when the playbook cannot be read.
+#   rather than skipping docker1 when the playbook cannot be read;
+# - a scheduled run selects wireguard.yml alone, on the Dustin-site clients.
 # Needs python3 with PyYAML. No network, no cluster.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -81,6 +82,49 @@ all4(){ out=$(det "$1"); n=$(echo "$out" | grep -cE '^(site|minio|docker|wiregua
 PB=0000000000000000000000000000000000000000 all4 k8s/x 'new-branch push (zero before) runs every playbook'
 PB= all4 k8s/x 'no before commit runs every playbook'
 FR=1 all4 k8s/x 'before commit that cannot be fetched runs every playbook'
+# 3a. A scheduled run has no pushed range: it must select wireguard.yml alone,
+# not fall through to the diff and run every playbook.
+python3 - .github/workflows/deploy-infra.yml "$D" <<'PY'
+import sys, yaml
+wf = yaml.safe_load(open(sys.argv[1]))
+d = sys.argv[2]
+# YAML 1.1 reads the key `on` as true.
+assert wf.get("on", wf.get(True))["schedule"], "no schedule trigger"
+step = [s for s in wf["jobs"]["detect-changes"]["steps"] if s.get("id") == "filter"][0]
+body = step["run"].replace('"${{ github.event_name }}"', '"schedule"').replace('"${{ github.event.inputs.playbook }}"', '""')
+assert "${{" not in body, "unexpected expression left in the detect step"
+open(d + "/scheduled.sh", "w").write('GITHUB_OUTPUT=$(mktemp "$TMPDIR/out.XXXX")\nGITHUB_SHA=after\n(\n' + body + '\n)\ncat "$GITHUB_OUTPUT"\n')
+run = [s for s in wf["jobs"]["deploy-wireguard"]["steps"] if s.get("name") == "Run wireguard.yml"][0]
+assert run["env"]["SCHEDULED"] == "${{ github.event_name == 'schedule' && '1' || '' }}"
+# Both are empty or false on a schedule: no gateway write, no operator limit.
+assert run["env"]["GATEWAYS"] == "${{ github.event_name == 'workflow_dispatch' && inputs.gateways && 'true' || 'false' }}"
+assert run["env"]["LIMIT"] == "${{ github.event.inputs.limit }}"
+assert wf["concurrency"] == {"group": "deploy-infra", "cancel-in-progress": False, "queue": "max"}
+assert "${{" not in run["run"], "unexpected expression in the wireguard step"
+open(d + "/wireguard.sh", "w").write("set -eo pipefail\n" + run["run"])
+open(d + "/ci_limit", "w").write(wf["env"]["CI_LIMIT"])
+# The job wiring: the detect output reaches the job, and a skipped
+# deploy-cluster (every scheduled run) does not skip it.
+assert wf["jobs"]["detect-changes"]["outputs"]["run_wireguard"] == "${{ steps.filter.outputs.wireguard }}"
+job = wf["jobs"]["deploy-wireguard"]
+assert job["needs"] == ["detect-changes", "deploy-cluster"], job["needs"]
+assert job["if"].split() == ("!cancelled() && needs.detect-changes.result == 'success' && "
+                             "needs.detect-changes.outputs.run_wireguard == 'true'").split(), job["if"]
+PY
+got=$(PATH="$D/gitbin:$PATH" PUSH_BEFORE= TEST_CHANGED= bash "$D/scheduled.sh" 2>&1 | tr '\n' ' ')
+[ "$got" = 'site=false minio=false backups=false docker=false wireguard=true ' ] && echo "ok   schedule selects wireguard alone" || { echo "FAIL schedule: $got"; fail=1; }
+mkdir -p "$D/ansiblebin"
+printf '%s\n' '#!/bin/sh' 'echo INVOKED' 'printf "%s\n" "$@"' > "$D/ansiblebin/ansible-playbook"
+chmod +x "$D/ansiblebin/ansible-playbook"
+CI_LIMIT=$(cat "$D/ci_limit")
+lim(){ got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED="$1" LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | grep -A1 '^--limit$' | tail -n 1); [ "$got" = "$2" ] && echo "ok   $3" || { echo "FAIL $3: --limit '$got' want '$2'"; fail=1; }; }
+lim 1 "$CI_LIMIT:&site_dustin:!dpi2" 'scheduled run is limited to the Dustin-site clients'
+got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED=1 LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | tr '\n' ' ')
+case "$got" in *'-e wg_routes_only=true -e wg_serial=100% -e wg_gateway_apply=false playbooks/wireguard.yml ') echo "ok   scheduled run is wireguard.yml routes only, without gateway writes" ;; *) echo "FAIL scheduled command: $got"; fail=1 ;; esac
+[ "$(printf '%s\n' $got | grep -c '^INVOKED$')" = 1 ] && echo "ok   scheduled run calls ansible-playbook once" || { echo "FAIL scheduled run: $got"; fail=1; }
+lim '' "$CI_LIMIT" 'a push keeps CI_LIMIT'
+got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED= LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | tr '\n' ' ')
+case "$got" in *wg_routes_only*|*wg_serial*) echo "FAIL a push run is routes only: $got"; fail=1 ;; *) echo "ok   a push runs the whole role, one host at a time" ;; esac
 # 3b. A playbook the reader cannot resolve fails detection, never skips docker1.
 B=$(mktemp -d "$D/broken.XXXX"); mkdir -p "$B/.github/scripts" "$B/ansible/playbooks"
 cp "$REPO/.github/scripts/playbook-roles.py" "$B/.github/scripts/"

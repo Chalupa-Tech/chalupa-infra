@@ -91,6 +91,8 @@ spec:
         # proof of routes), and so does a node seen only by node-exporter. Destinations are counted once each, so a duplicate
         # series cannot stand in for a missing one. node_network_route_info
         # comes from node-exporter's network_route collector (values.yaml).
+        # device=eth0 is the clients' uplink: a route via the gateway on another
+        # interface does not count. A client with another uplink name fires.
         # Carries `node`, so NodeDown/NodeNotReady inhibit it for a downed node.
         - alert: CrossSiteRouteMissing
           expr: |
@@ -113,7 +115,7 @@ spec:
             (
               count by (instance) (
                 group by (instance, dest) (
-                  node_network_route_info{job="node-exporter", gw="192.168.2.24", dest=~"192\\.168\\.1\\.0/24|10\\.0\\.0\\.0/24|10\\.100\\.0\\.0/24"}
+                  node_network_route_info{job="node-exporter", device="eth0", gw="192.168.2.24", dest=~"192\\.168\\.1\\.0/24|10\\.0\\.0\\.0/24|10\\.100\\.0\\.0/24"}
                 )
               ) == 3
             )
@@ -124,7 +126,7 @@ spec:
             summary: "{{ "{{" }} $labels.node {{ "}}" }} is missing cross-site routes via 192.168.2.24"
             description: >-
               {{ "{{" }} $labels.node {{ "}}" }} does not route all of 192.168.1.0/24, 10.0.0.0/24 and
-              10.100.0.0/24 via the site gateway 192.168.2.24 (or its node-exporter reports no routes),
+              10.100.0.0/24 on eth0 via the site gateway 192.168.2.24 (or its node-exporter reports no routes),
               so its pods may not reach the other sites.
               Check `ip route get 192.168.1.125` on the node; the uplink's manager (NetworkManager or
               systemd-networkd) owns these routes since phase 16: `nmcli device reapply eth0` or

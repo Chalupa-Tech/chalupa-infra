@@ -406,6 +406,16 @@ victoria-metrics-k8s-stack:
   # Ref: https://home.robusta.dev/blog/stop-using-cpu-limits
   prometheus-node-exporter:
     enabled: true
+    # A list here replaces the chart's default (the NoSchedule entry). The
+    # second entry puts an exporter on oracle1, the etcd tiebreaker, whose
+    # NoExecute taint keeps ordinary workloads off it: without it the node has
+    # no host or route metrics.
+    tolerations:
+      - effect: NoSchedule
+        operator: Exists
+      - key: node-role.kubernetes.io/tiebreaker
+        operator: Exists
+        effect: NoExecute
     # The chart's defaults (the two filesystem flags) repeated: a list here
     # replaces them. network_route feeds the CrossSiteRouteMissing alert.
     extraArgs:
