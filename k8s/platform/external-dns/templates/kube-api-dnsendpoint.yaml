@@ -1,0 +1,40 @@
+# The Kubernetes API for kubectl, outside the cluster: one address per
+# home control-plane server, so a client that cannot connect to one can try
+# the other (platform phase 158). These are tailnet addresses: nothing
+# outside the tailnet reaches them. oracle1 is left out, it answers slower.
+# The servers' certificate does not carry this name: a kubeconfig sets
+# tls-server-name: chalupa-k3s.tailbecff0.ts.net, which every server's has.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: kube-api
+  namespace: {{ .Release.Namespace }}
+spec:
+  endpoints:
+    - dnsName: k8s.chalupatech.com
+      recordType: A
+      targets:
+        - 100.72.211.115  # dpi2
+        - 100.74.137.77  # dpi3
+---
+# TEMPORARY (platform phase 158): what kubectl does when the other address
+# is bad. Remove once measured.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: kube-api-failover-test
+  namespace: {{ .Release.Namespace }}
+spec:
+  endpoints:
+    # dpi1 runs no API server: the connection is refused, as when K3s stops.
+    - dnsName: k8s-refused-test.chalupatech.com
+      recordType: A
+      targets:
+        - 100.105.248.75  # dpi1
+        - 100.74.137.77  # dpi3
+    # tpi2 is off: no answer at all, as from a lost node.
+    - dnsName: k8s-lost-test.chalupatech.com
+      recordType: A
+      targets:
+        - 100.95.138.107  # tpi2
+        - 100.74.137.77  # dpi3

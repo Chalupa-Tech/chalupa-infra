@@ -27,5 +27,6 @@ With the admin kubeconfig (an admin act: it approves a CSR):
 scripts/session-access/issue-session-cert.sh <output-kubeconfig> 180
 ```
 
+Besides its default context, the file has one per control-plane server, for when the default address does not answer: `kubectl --context chalupa-dpi2 get nodes` (or `chalupa-dpi3`, `chalupa-oracle1`).
 The certificate lasts 180 days; the old one keeps working until it expires.
 Admin work that sessions can no longer do (a node debug pod, a cluster-scoped delete, anything in an excluded namespace) is the operator's, with the admin kubeconfig.
