@@ -1958,10 +1958,17 @@ echo "== price levels as known at a time (029)"
 # own sections above, and recorded_at's is below.
 at() { echo "TIMESTAMPTZ '$1 12:00:00+00'"; }
 lv() { sql "SET session_replication_role = replica; $1"; }
-lv_fetch() {  # fetch_id kind day completed [base [rows]]: the fetch alone, its bars by lv_bar
-  local sym="'LVL'" base="NULL"; [ "$2" = raw_daily ] && sym="NULL"; [ -n "${5:-}" ] && base="'$5'"
-  lv "INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at, completed_at, recorded_at)
-      VALUES ('$1', 'schwab', $sym, '$2', $base, '$3', '$3', ${6:-1}, 'complete', $(at "$4"), $(at "$4"), $(at "$4"))"
+lv_fetch() {  # fetch_id kind day completed [base, or for a full fetch the one it replaced [rows]]: the fetch alone, its bars by lv_bar
+  local sym="'LVL'" base="NULL" details="NULL"
+  [ "$2" = raw_daily ] && sym="NULL"
+  [ "$2" = append ] && base="'$5'"
+  [ "$2" = full ] && [ -n "${5:-}" ] && details="jsonb_build_object('loader', jsonb_build_object('previous_fetch_id', '$5'))"
+  lv "INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at, completed_at, recorded_at, details)
+      VALUES ('$1', 'schwab', $sym, '$2', $base, '$3', '$3', ${6:-1}, 'complete', $(at "$4"), $(at "$4"), $(at "$4"), $details)"
+}
+lv_raw() {  # day close: the day's raw fetch, complete that day, and its bar
+  local id="00000000-0000-0000-0000-00000009${1:5:2}${1:8:2}"
+  lv_fetch "$id" raw_daily "$1" "$1"; lv_bar "$id" "$1" "$2" none
 }
 lv_bar() {  # fetch_id day close adjustment: open, high and low are the close and 1, 2 and 3 tenths of it
   lv "INSERT INTO price_daily (source, symbol, trade_date, open, high, low, close, volume, adjustment, fetch_id, received_at, assumed_known_at, row_hash)
@@ -1983,6 +1990,8 @@ floor5() { sql "SELECT close > 5 FROM price_levels('LVL', $(at "$1")) ORDER BY t
 L1=00000000-0000-0000-0000-000000000401 L2=00000000-0000-0000-0000-000000000402 L3=00000000-0000-0000-0000-000000000403
 L4=00000000-0000-0000-0000-000000000404 L5=00000000-0000-0000-0000-000000000405 L6=00000000-0000-0000-0000-000000000406
 L7=00000000-0000-0000-0000-000000000407 L8=00000000-0000-0000-0000-000000000408 L9=00000000-0000-0000-0000-000000000409
+M1=00000000-0000-0000-0000-000000000411 M2=00000000-0000-0000-0000-000000000412 M3=00000000-0000-0000-0000-000000000413
+M4=00000000-0000-0000-0000-000000000414 M5=00000000-0000-0000-0000-000000000415 LOST=00000000-0000-0000-0000-000000000499   # LOST never completes
 # The first fetch, complete on 10 February 2020: bars of 3 and 4 February.
 lv_fetch "$L1" full 2020-02-03 2020-02-10; lv_bar "$L1" 2020-02-03 6 split_special; lv_bar "$L1" 2020-02-04 7 split_special
 levels_are 2020-02-07 "" "no level was known before the first fetch"
@@ -2013,50 +2022,77 @@ levels_are 2020-02-24 "$before" "the day before its record"
 levels_are 2020-02-26 "0203:2:300:fetch:3 0204:2.333333:300:fetch:3 0211:2.5:300:fetch:3 0212:2.833333:300:raw:3 0218:3:300:raw:3" "the split recorded"
 [ "$(floor5 2020-02-26)" = f ] || fail "029: the recorded split did not reach the last close"
 # The full fetch that holds it: its bars are not divided again, the raw bars still are, and the old append is gone.
-lv_fetch "$L6" full 2020-02-03 2020-02-27; lv_bar "$L6" 2020-02-03 2 split_special; lv_bar "$L6" 2020-02-18 3 split_special
+lv_fetch "$L6" full 2020-02-03 2020-02-27 "$L1"; lv_bar "$L6" 2020-02-03 2 split_special; lv_bar "$L6" 2020-02-18 3 split_special
 held="0203:2:100:fetch:1 0212:2.833333:300:raw:3 0218:3:300:raw:3"
 levels_are 2020-02-28 "$held" "the refetch holds the split"
-# An inexact 2-for-1 split, effective from 10 to 12 March, with raw bars before, inside and after the window.
-for d in 09:8 10:8.2 11:4.1 12:4.2; do
-  id="00000000-0000-0000-0000-0000000005${d%%:*}"
-  lv_fetch "$id" raw_daily "2020-03-${d%%:*}" "2020-03-${d%%:*}"; lv_bar "$id" "2020-03-${d%%:*}" "${d#*:}" none
-done
+# An inexact 2-for-1 split, effective from 10 to 12 March, with raw bars before, inside and after the
+# window, and an append's bar inside it.
+lv_raw 2020-03-09 8; lv_raw 2020-03-10 8.2; lv_raw 2020-03-11 4.1; lv_raw 2020-03-12 4.2
+lv_fetch "$M4" append 2020-03-10 2020-03-11 "$L6"; lv_bar "$M4" 2020-03-10 8.1 split_special
 levels_are 2020-03-12 "$held 0309:8:100:raw:1 0310:8.2:100:raw:1 0311:4.1:100:raw:1 0312:4.2:100:raw:1" "before the second split is recorded"
 lv_split 2020-03-10 2020-03-12 2 2020-03-13 "$L6" "$L7"
 two="0212:1.416667:600:raw:6 0218:1.5:600:raw:6 0309:4:200:raw:2"
-levels_are 2020-03-14 "0203:1:200:fetch:2 $two 0312:4.2:100:raw:1" "a raw bar that may or may not hold the split is not served"
+levels_are 2020-03-14 "0203:1:200:fetch:2 $two 0312:4.2:100:raw:1" "no bar that may or may not hold the split is served, raw or fetched"
 # Its fetch holds it, whatever the date: the bars inside the window are the fetch's.
-lv_fetch "$L7" full 2020-02-03 2020-03-15
+lv_fetch "$L7" full 2020-02-03 2020-03-15 "$L6"
 lv_bar "$L7" 2020-02-03 1 split_special; lv_bar "$L7" 2020-03-10 4.15 split_special; lv_bar "$L7" 2020-03-11 4.1 split_special
 served="0203:1:100:fetch:1 $two 0310:4.15:100:fetch:1 0311:4.1:100:fetch:1 0312:4.2:100:raw:1"
 levels_are 2020-03-16 "$served" "the fetch's bars inside the window"
 # Schwab applied the next split the evening before: recorded with a window that reaches past the fetch, not applied to it again.
 lv_split 2020-03-13 2020-03-17 2 2020-03-18 "$L7" "$L8"
-lv_fetch "$L8" full 2020-02-03 2020-03-18; lv_bar "$L8" 2020-02-03 0.5 split_special; lv_bar "$L8" 2020-03-13 2 split_special
+lv_fetch "$L8" full 2020-02-03 2020-03-18 "$L7"; lv_bar "$L8" 2020-02-03 0.5 split_special; lv_bar "$L8" 2020-03-13 2 split_special
 third="0203:0.5:100:fetch:1 0212:0.708333:1200:raw:12 0218:0.75:1200:raw:12 0309:2:400:raw:4"
 levels_are 2020-03-19 "$third 0312:2.1:200:raw:2 0313:2:100:fetch:1" "a split already in its fetch"
 # An inexact record without its latest date is read as open to five days past its storing.
 lv_split 2020-03-19 '?' 2 2020-03-20 "$L8" "$L9"
-for d in 24:3 25:4; do
-  id="00000000-0000-0000-0000-0000000005${d%%:*}"
-  lv_fetch "$id" raw_daily "2020-03-${d%%:*}" "2020-03-${d%%:*}"; lv_bar "$id" "2020-03-${d%%:*}" "${d#*:}" none
-done
+lv_raw 2020-03-24 3; lv_raw 2020-03-25 4
 [[ "$(levels 2020-03-26)" == *" 0313:1:200:fetch:2 0325:4:100:raw:1" ]] || fail "029: no latest date: $(levels 2020-03-26)"
-# A split that does not say which bars hold it is refused from its record on, and not before. Each is
-# tried alone: another source's, one split inferred by two fetches, a ratio of zero, and no details.
-good="$(levels 2020-03-26)"
+# The fetch that holds it, then a second split that fetch showed, whose record came two days after the
+# fetch completed: the raw bars take it from then, and the fetch's own are not divided for being older.
+lv_fetch "$L9" full 2020-02-03 2020-03-28 "$L8"; lv_bar "$L9" 2020-02-03 0.1 split_special
+levels_are 2020-03-29 "0203:0.1:100:fetch:1 0212:0.354167:2400:raw:24 0218:0.375:2400:raw:24 0309:1:800:raw:8 0312:1.05:400:raw:4 0325:4:100:raw:1" "the fourth split in its fetch"
+lv_split 2020-03-26 - 2 2020-03-30 "$L8" "$L9"
+levels_are 2020-03-31 "0203:0.1:100:fetch:1 0212:0.177083:4800:raw:48 0218:0.1875:4800:raw:48 0309:0.5:1600:raw:16 0312:0.525:800:raw:8 0325:2:200:raw:2" "a split recorded after its fetch"
+# A refetch that never completed had published its split, and the retry gave the same split an earlier first
+# date: one split, applied once, its window the widest of the two.
+lv_raw 2020-04-01 10; lv_raw 2020-04-07 5
+lv_split 2020-04-02 2020-04-06 2 2020-04-03 "$L9" "$LOST"
+older="0212:0.088542:9600:raw:96 0218:0.09375:9600:raw:96 0309:0.25:3200:raw:32 0312:0.2625:1600:raw:16 0325:1:400:raw:4"
+levels_are 2020-04-05 "0203:0.05:200:fetch:2 $older 0401:5:200:raw:2" "the split of a fetch that never completed"
+lv_split 2020-04-01 2020-04-07 2 2020-04-06 "$L9" "$M1"
+lv_fetch "$M1" full 2020-02-03 2020-04-06 "$L9"; lv_bar "$M1" 2020-02-03 0.05 split_special; lv_bar "$M1" 2020-04-01 5.1 split_special
+good="0203:0.05:100:fetch:1 $older 0401:5.1:100:fetch:1 0407:5:100:raw:1"
+levels_are 2020-04-08 "$good" "a split two attempts recorded"
+# A split whose record does not say which bars hold it is refused from its record on, and not before. Each
+# is tried alone, as missing from the fetch read here, so nothing else refuses it.
 lv_refused() {  # what
-  levels_are 2020-03-26 "$good" "before $1 is recorded"
-  if out="$(levels 2020-04-02 2>&1)"; then fail "029: $1 was served: $out"; fi
+  levels_are 2020-04-08 "$good" "before $1 is recorded"
+  if out="$(levels 2020-04-10 2>&1)"; then fail "029: $1 was served: $out"; fi
   grep -q "does not say which bars hold it" <<<"$out" || fail "029: $1: wrong failure: $out"
-  lv "DELETE FROM corporate_actions WHERE symbol = 'LVL' AND recorded_at = $(at 2020-04-01)"
-  levels_are 2020-04-02 "$good" "without $1"
+  lv "DELETE FROM corporate_actions WHERE symbol = 'LVL' AND recorded_at = $(at 2020-04-09)"
+  levels_are 2020-04-10 "$good" "without $1"
 }
-lv_split 2020-03-30 - 2 2020-04-01 "$L9" "$L5" vendor; lv_refused "another source's split"
-lv_split 2020-03-20 2020-03-25 2 2020-04-01 "$L8" "$L5"; lv_refused "a split two fetches inferred"
-lv_split 2020-03-30 - 0 2020-04-01 "$L9" "$L5"; lv_refused "a ratio of zero"
-lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, recorded_at, row_hash) VALUES ('inferred', 'LVL', 'split', '2020-03-30', 2, now(), $(at 2020-04-01), sha256('x'))"
+lv_split 2020-04-08 - 2 2020-04-09 "$M1" "$LOST" vendor; lv_refused "another source's split"
+lv_split 2020-04-08 - 0 2020-04-09 "$M1" "$LOST"; lv_refused "a ratio of zero"
+lv_split 2020-04-08 - 2 2020-04-09 "$M1" "$LOST"; lv_split 2020-04-08 - 3 2020-04-09 "$M1" "$M2"; lv_refused "two attempts of two ratios"
+lv_split 2020-04-07 - 2 2020-04-09 "$M1" "$LOST"; lv_split 2020-04-08 - 2 2020-04-09 "$M1" "$LOST"; lv_split 2020-04-08 - 2 2020-04-09 "$M1" "$M2"
+lv_refused "two attempts of two splits and one"
+lv_split 2020-04-08 - 2 2020-04-09 "$LOST" "$M2"; lv_refused "a split of a fetch this one does not go back to"
+lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, recorded_at, row_hash) VALUES ('inferred', 'LVL', 'split', '2020-04-08', 2, now(), $(at 2020-04-09), sha256('x'))"
 lv_refused "a split without details"
+# A retry that finds the very same split stores no second record: the first names a fetch that never
+# completed, and the one that did replaces the same predecessor, so it holds the split.
+lv_split 2020-04-08 - 2 2020-04-10 "$M1" "$LOST"
+lv_fetch "$M5" full 2020-02-03 2020-04-10 "$M1"; lv_bar "$M5" 2020-02-03 0.025 split_special
+[[ "$(levels 2020-04-10)" == "0203:0.025:100:fetch:1 0212:"*" 0407:2.5:200:raw:2" ]] || fail "029: a retry of the same split: $(levels 2020-04-10)"
+# Two loader runs at once replace the same fetch: the one that showed the split is read while it is the
+# newest, and when the other, fetched before Schwab applied it, completes last, nothing is guessed.
+lv_split 2020-04-08 - 2 2020-04-11 "$M5" "$M2"
+lv_fetch "$M2" full 2020-02-03 2020-04-11 "$M5"; lv_bar "$M2" 2020-02-03 0.0125 split_special
+[[ "$(levels 2020-04-12)" == "0203:0.0125:100:fetch:1 0212:"*" 0407:1.25:400:raw:4" ]] || fail "029: the run that showed the split: $(levels 2020-04-12)"
+lv_fetch "$M3" full 2020-02-03 2020-04-13 "$M5"; lv_bar "$M3" 2020-02-03 0.025 split_special
+if out="$(levels 2020-04-14 2>&1)"; then fail "029: a fetch that may lack the split was served: $out"; fi
+grep -q "does not say which bars hold it" <<<"$out" || fail "029: two runs at once: wrong failure: $out"
 # recorded_at is the database's clock: an insert that gives its own is refused, and one that leaves it is stored.
 act="INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, row_hash"
 if out="$(pw "$act, recorded_at) VALUES ('inferred', 'RCN', 'split', '2020-03-30', 2, now(), sha256('r'), now() - INTERVAL '1 day')" 2>&1)"; then fail "029: a recorded_at of the writer's own was stored"; fi

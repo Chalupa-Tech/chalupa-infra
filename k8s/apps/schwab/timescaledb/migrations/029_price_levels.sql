@@ -16,14 +16,19 @@
 -- its record (details) says which fetch lacked it and the dates it can have taken effect on. Only that
 -- evidence is used, never a guess from dates:
 --   - a split counts from recorded_at, the database's clock (known_at is the producer's claim);
---   - a fetch's bar holds every recorded split but one recorded as missing from its own full fetch
---     (previous_fetch_id), which a record stored just before the new fetch completes can be;
+--   - each full fetch after a symbol's first records which one it replaced (details, loader,
+--     previous_fetch_id). A fetch's bars lack a split recorded as missing from their own full fetch, and
+--     hold one shown by that fetch or by one it goes back to; or by a fetch that never completed, when
+--     the one it was to replace was replaced later (the loader compares the same two series again);
 --   - a raw bar is divided by every recorded split after it;
 --   - a bar inside the window of a split it may or may not hold (effective_date up to, not including,
 --     effective_date_latest, when the date is not exact) is not served: a raw bar gives way to the
 --     fetch's, and without one the date has no row.
--- A split that does not say all this (another source's, a ratio that is not positive, one split inferred
--- by two fetches) is refused, not guessed at: a new source of splits needs a rule here first. Schwab can
+-- Two fetches that showed one split of the same predecessor (a close that failed, and its retry) are one
+-- split, its window the widest of the two. Any other split is refused, not guessed at: another source's,
+-- a ratio that is not positive, two attempts that differ in more than the dates, or a fetch whose own
+-- past does not say (two loader runs at once, each replacing the same fetch). A new source of splits
+-- needs a rule here first. Schwab can
 -- apply a split the evening before it takes effect, and the levels follow Schwab. Special dividends and
 -- spin-offs change no raw level; a fetch's bars stay on Schwab's basis, those known by it subtracted.
 --
@@ -60,8 +65,13 @@ LANGUAGE plpgsql STABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  base uuid;
-  bad  date;
+  base          uuid;
+  bad           date;
+  -- The splits recorded by p_as_of, newest first, one place each in the four.
+  first_days    date[];      -- the first date each can have taken effect on
+  held_froms    date[];      -- the first date a bar surely holds it
+  ratios        numeric[];
+  missings      boolean[];   -- from the bars of the full fetch read here
 BEGIN
   IF p_as_of IS NULL OR p_as_of > now() - INTERVAL '60 seconds' THEN
     RAISE EXCEPTION 'price_levels: as_of % is not at least 60 seconds before this transaction began (%): a fetch completing now could still change the answer',
@@ -75,15 +85,50 @@ BEGIN
      AND f.row_count > 0 AND f.completed_at <= p_as_of
    ORDER BY f.completed_at DESC, f.fetch_id DESC LIMIT 1;
 
-  SELECT min(a.effective_date) INTO bad
-    FROM public.corporate_actions a
-   WHERE a.symbol = p_symbol AND a.action = 'split' AND a.recorded_at <= p_as_of
-     AND ((a.source = 'inferred' AND a.details->>'previous_fetch_id' IS NOT NULL AND a.details->>'new_fetch_id' IS NOT NULL
-           AND a.ratio > 0 AND a.ratio < 'Infinity'::numeric) IS NOT TRUE
-          OR EXISTS (SELECT 1 FROM public.corporate_actions o
-                      WHERE o.symbol = p_symbol AND o.action = 'split' AND o.recorded_at <= p_as_of
-                        AND o.details->>'previous_fetch_id' = a.details->>'previous_fetch_id'
-                        AND o.details->>'new_fetch_id' <> a.details->>'new_fetch_id'));
+  WITH RECURSIVE chain AS (   -- the full fetch read here, the one it replaced, and so on back
+    SELECT base AS id, (SELECT f.details->'loader'->>'previous_fetch_id' FROM public.price_fetches f
+                         WHERE f.fetch_id = base AND f.status = 'complete') AS replaced
+    UNION
+    SELECT c.replaced::uuid, (SELECT f.details->'loader'->>'previous_fetch_id' FROM public.price_fetches f
+                               WHERE f.fetch_id = c.replaced::uuid AND f.status = 'complete')
+      FROM chain c WHERE c.replaced IS NOT NULL
+  ), recorded AS (
+    SELECT a.action_id, a.effective_date AS first_day, a.ratio,
+           a.details->>'previous_fetch_id' AS lacked_by, a.details->>'new_fetch_id' AS shown_by,
+           -- A record from before the loader gave the latest date gets five days past its storing, over
+           -- the next session after any weekend or holiday.
+           CASE WHEN (a.details->>'effective_date_exact')::boolean THEN a.effective_date
+                ELSE greatest(a.effective_date, coalesce((a.details->>'effective_date_latest')::date,
+                                                         (a.recorded_at AT TIME ZONE 'America/New_York')::date + 5)) END AS held_from,
+           (a.source = 'inferred' AND a.ratio > 0 AND a.ratio < 'Infinity'::numeric) IS TRUE AS valid
+      FROM public.corporate_actions a
+     WHERE a.symbol = p_symbol AND a.action = 'split' AND a.recorded_at <= p_as_of
+  ), attempts AS (   -- per fetch that lacked one: how many fetches showed what it lacked, and whether they agree
+    SELECT r.lacked_by, count(DISTINCT r.shown_by) AS n,
+           count(DISTINCT r.shown_by) = 1
+             OR (count(DISTINCT r.ratio) = 1 AND count(*) = count(DISTINCT r.shown_by)) AS agree
+      FROM recorded r GROUP BY r.lacked_by
+  ), split AS (
+    SELECT min(r.action_id) AS id, min(r.first_day) AS first_day, max(r.held_from) AS held_from, min(r.ratio) AS ratio,
+           r.lacked_by, array_agg(r.shown_by) AS shown_by, bool_and(r.valid AND t.agree) AS valid
+      FROM recorded r JOIN attempts t ON t.lacked_by IS NOT DISTINCT FROM r.lacked_by
+     GROUP BY r.lacked_by, CASE WHEN t.n = 1 THEN r.action_id END
+  ), told AS (
+    SELECT s.id, s.first_day, s.held_from, s.ratio, s.valid, (s.lacked_by = base::text) IS TRUE AS missing,
+           EXISTS (SELECT 1 FROM chain c
+                    WHERE c.replaced = s.lacked_by
+                      AND (c.id::text = ANY (s.shown_by)
+                           OR NOT EXISTS (SELECT 1 FROM public.price_fetches f
+                                           WHERE f.status = 'complete' AND f.source = p_source AND f.symbol = p_symbol
+                                             AND f.kind = 'full' AND f.completed_at <= p_as_of
+                                             AND f.fetch_id::text = ANY (s.shown_by)))) AS held
+      FROM split s
+  )
+  SELECT array_agg(d.first_day ORDER BY d.first_day DESC, d.id), array_agg(d.held_from ORDER BY d.first_day DESC, d.id),
+         array_agg(d.ratio ORDER BY d.first_day DESC, d.id), array_agg(d.missing ORDER BY d.first_day DESC, d.id),
+         min(d.first_day) FILTER (WHERE (d.valid AND (d.missing OR d.held)) IS NOT TRUE)
+    INTO first_days, held_froms, ratios, missings, bad
+    FROM told d;
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'price_levels: the split of % on % does not say which bars hold it as of %', p_symbol, bad, p_as_of
       USING ERRCODE = 'data_exception';
@@ -91,16 +136,8 @@ BEGIN
 
   RETURN QUERY
   WITH RECURSIVE splits AS MATERIALIZED (
-    SELECT a.effective_date AS first_day, a.ratio,
-           -- The first date a bar surely holds it. A record from before the loader gave the latest date
-           -- gets five days past its storing, over the next session after any weekend or holiday.
-           CASE WHEN (a.details->>'effective_date_exact')::boolean THEN a.effective_date
-                ELSE greatest(a.effective_date, coalesce((a.details->>'effective_date_latest')::date,
-                                                         (a.recorded_at AT TIME ZONE 'America/New_York')::date + 5)) END AS held_from,
-           (a.details->>'previous_fetch_id' = base::text) IS TRUE AS missing,   -- from this full fetch
-           row_number() OVER (ORDER BY a.effective_date DESC, a.action_id) AS n
-      FROM public.corporate_actions a
-     WHERE a.symbol = p_symbol AND a.action = 'split' AND a.recorded_at <= p_as_of
+    SELECT s.first_day, s.held_from, s.ratio, s.missing, s.n
+      FROM unnest(first_days, held_froms, ratios, missings) WITH ORDINALITY AS s(first_day, held_from, ratio, missing, n)
   ), cumulative AS (   -- per split, the product of it and every later one: of all, and of those the fetch lacks
     SELECT s.n, s.first_day, s.ratio AS of_all, CASE WHEN s.missing THEN s.ratio ELSE 1 END AS of_missing
       FROM splits s WHERE s.n = 1
