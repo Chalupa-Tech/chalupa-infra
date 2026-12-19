@@ -93,19 +93,29 @@ job:
 # empty the CronJob is rendered suspended, and enabled: true is refused.
 # `rig record` (data-estate phase 1z): each month's ranking and the comparator
 # funds' closes, written to the forward log before the month's first open
-# (03:00 New York on the 1st; the database refuses a model entry at or after
-# 09:30 on the month's first weekday). Suspended until data-estate phase 1u
-# freezes the first production model (rig/production.yaml).
+# (the database refuses a model entry at or after 09:30 New York on the month's
+# first weekday, which is the 1st, 2nd or 3rd). Three runs a day on those days: a
+# run skips what is recorded, and one after the first open does nothing. The
+# month's last prices are loaded from 00:15 (go-schwab-feed prices.monthEnd),
+# and again from 04:15, which takes about 3 hours if every quote failed;
+# alert MonthlyRankingNotRecorded reads the log from 7:00 AM on the 1st.
+# Suspended until data-estate phase 1u freezes the first production model
+# (rig/production.yaml). Needs a rig later than v0.9.0: that one exits with an
+# error on a run after the first open.
 monthly:
   enabled: false
-  schedule: "0 3 1 * *"
+  schedule: "30 1,6,8 1-3 * *"
+  # At most 10 minutes late and then 1 h 40 min: a 06:30 run that hangs is
+  # gone before the 08:30 one.
+  startingDeadlineSeconds: 600
+  activeDeadlineSeconds: 6000
   timeZone: America/New_York
   args: ["record"]
 
 # The daily check of the forward log (data-estate phase 3n): `rig verify-log`
 # recomputes the hash chain from the stored rows in a read-only transaction;
 # an empty log passes. Alerts ForwardLogCheckFailed and ForwardLogCheckMissed
-# read its Jobs. After the monthly run, which starts at 03:00 on the 1st.
+# read its Jobs. After the monthly runs, the last at 08:30 on days 1 to 3.
 verifyLog:
   schedule: "15 10 * * *"
   timeZone: America/New_York
