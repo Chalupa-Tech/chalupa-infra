@@ -1986,9 +1986,9 @@ levels() {  # as_of: date:close:volume:basis:adjustment in the function's own or
            CASE WHEN l.missing IS NOT NULL AND num_nonnulls(l.open, l.high, l.low, l.close, l.volume, l.basis, l.adjustment, l.fetch_id, l.known_at) = 0 THEN '[' || l.missing || ']'
                 WHEN l.missing IS NULL AND l.open = l.close * 1.1 AND l.high = l.close * 1.2 AND l.low = l.close * 0.7
                  AND (l.fetch_id, l.known_at, l.adjustment) = (SELECT f.fetch_id, f.completed_at, d.adjustment FROM price_fetches f JOIN price_daily d USING (fetch_id)
-                       WHERE f.fetch_id = l.fetch_id AND d.trade_date = l.trade_date AND d.symbol = 'LVL')
+                       WHERE f.fetch_id = l.fetch_id AND d.trade_date = l.trade_date AND d.symbol = '${SYM:-LVL}')
                 THEN trim_scale(l.close) || ':' || l.volume || ':' || l.basis || ':' || l.adjustment ELSE 'BAD' END, ' '), '')
-       FROM price_levels('LVL', $(at "$1")${2:+, '$2'}) l"
+       FROM price_levels('${SYM:-LVL}', $(at "$1")${2:+, '$2'}) l"
 }
 lacks() { local d; for d in $2; do printf '%s:[the newest fetch lacks the split recorded for %s] ' "$d" "$1"; done; }
 unsure() { local d; for d in $2; do printf '%s:[the newest fetch is not known to hold the split recorded for %s] ' "$d" "$1"; done; }
@@ -2059,7 +2059,7 @@ levels_are 2020-03-26 "$(lacks 2020-03-19 0203)$(rawonly 2020-03-19 "0212 0218")
 lv_fetch "$L8" full 2020-02-03 2020-03-27 "$L7"; lv_bar "$L8" 2020-02-03 0.5 split_special; lv_bar "$L8" 2020-03-12 2.1 split_special
 dropped="$(unsure 2020-03-19 0203)$(rawonly 2020-03-19 "0212 0218 0309 0310 0311")$(unsure 2020-03-19 0312)$(rawonly 2020-03-19 0324)0325:4:$R"
 levels_are 2020-03-28 "$dropped" "a retry whose record was dropped"
-# A record of another ratio from the retry does not say it either; one of the same ratio does, whatever its dates.
+# A record of another ratio from the retry does not say it either; one of the same ratio does, when its dates overlap.
 lv_split 2020-03-18 2020-03-25 5 2020-03-29 "$L7" "$L8"
 levels_are 2020-03-29 "$dropped" "a retry's split of another ratio"
 lv "DELETE FROM corporate_actions WHERE symbol = 'LVL' AND recorded_at = $(at 2020-03-29)"
@@ -2083,6 +2083,23 @@ SRC=vendor lv_split 2020-04-20 '?' 2 2020-04-04 "$L8" "$M3"
 lv_raw 2020-04-15 10; lv_raw 2020-04-20 5.1
 levels_are 2020-04-15 "$two 0415:10:$R" "a split announced and not yet effective"
 levels_are 2020-04-21 "$(unsure 2020-04-20 0203)$(rawonly 2020-04-20 "$olds 0331 0415")0420:5.1:$R" "another source's split"
+# Two splits of one ratio, a day apart, missing from one fetch: the save that showed the first failed, and the
+# next one's record of the second says nothing of the first.
+T3=00000000-0000-0000-0000-000000000431 T4=00000000-0000-0000-0000-000000000432
+SYM=TWO lv_fetch "$T3" full 2020-05-04 2020-05-08
+SYM=TWO lv_bar "$T3" 2020-05-04 16 split_special; SYM=TWO lv_bar "$T3" 2020-05-05 8 split_special; SYM=TWO lv_bar "$T3" 2020-05-06 4 split_special
+SYM=TWO lv_split 2020-05-05 - 2 2020-05-09 "$T3" "$LOST"
+SYM=TWO lv_split 2020-05-06 - 2 2020-05-10 "$T3" "$T4"
+SYM=TWO lv_fetch "$T4" full 2020-05-04 2020-05-10 "$T3"
+SYM=TWO lv_bar "$T4" 2020-05-04 8 split_special; SYM=TWO lv_bar "$T4" 2020-05-05 4 split_special; SYM=TWO lv_bar "$T4" 2020-05-06 4 split_special
+SYM=TWO levels_are 2020-05-11 "$(unsure 2020-05-05 0504)0505:4:$F 0506:4:$F" "two splits of one ratio"
+# A Monday's split, in Schwab's prices and recorded on the Saturday: Friday's raw bar gives way that day.
+W1=00000000-0000-0000-0000-000000000441 W2=00000000-0000-0000-0000-000000000442
+SYM=WKD lv_fetch "$W1" full 2020-05-14 2020-05-14; SYM=WKD lv_bar "$W1" 2020-05-14 8 split_special; SYM=WKD lv_raw 2020-05-15 8
+SYM=WKD levels_are 2020-05-15 "0514:8:$F 0515:8:$R" "the Friday before a Monday's split"
+SYM=WKD lv_split 2020-05-18 '?' 2 2020-05-16 "$W1" "$W2"
+SYM=WKD lv_fetch "$W2" full 2020-05-14 2020-05-16 "$W1"; SYM=WKD lv_bar "$W2" 2020-05-14 4 split_special; SYM=WKD lv_bar "$W2" 2020-05-15 4 split_special
+SYM=WKD levels_are 2020-05-17 "0514:4:$F 0515:4:$F" "a Monday's split on the Sunday"
 # recorded_at is the database's clock: an insert that gives its own is refused, and one that leaves it is stored.
 act="INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, row_hash"
 if out="$(pw "$act, recorded_at) VALUES ('inferred', 'RCN', 'split', '2020-03-30', 2, now(), sha256('r'), now() - INTERVAL '1 day')" 2>&1)"; then fail "029: a recorded_at of the writer's own was stored"; fi

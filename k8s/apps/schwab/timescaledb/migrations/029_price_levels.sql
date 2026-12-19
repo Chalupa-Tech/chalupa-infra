@@ -16,14 +16,16 @@
 -- Splits. Schwab names no split; the loader infers one when a new full fetch differs from the last, and
 -- its record (details) says which fetch lacked it, which showed it, and the dates it can have taken
 -- effect on. Each full fetch after a symbol's first records which one it replaced (details, loader).
---   - A split counts from recorded_at, the database's clock (known_at is the producer's claim), and from
---     its effective date.
+--   - A split counts from recorded_at, the database's clock (known_at is the producer's claim). One the
+--     loader inferred is already in Schwab's prices, before its effective date too (a Monday's split on the
+--     Saturday); one of another source counts from its effective date.
 --   - A raw bar is served only if it is surely from after every such split: dated from
 --     effective_date_latest on, or from effective_date when that is exact. An earlier one gives way to
 --     the fetch's bar, which Schwab adjusted.
 --   - A fetch's bar dated before that is served only if its full fetch is known to hold the split: the
---     split's record names that fetch, or one it goes back to, as showing it (or another record does, of
---     the same ratio against the same predecessor: a save that failed, and its retry).
+--     split's record names that fetch, or one it goes back to, as showing it (or another record of the
+--     same split does: a save that failed, and its retry. The same ratio against the same predecessor, and
+--     dates that overlap, since both hold the day it took effect).
 -- So a wrong guess cannot be a wrong price. What is left without one: the time from a split's record to
 -- the completion of the fetch that holds it, a retry whose record was dropped as a duplicate, two loader
 -- runs at once, and a split of any source but the loader, which needs a rule here first. A split whose
@@ -95,13 +97,14 @@ BEGIN
                                                          (a.recorded_at AT TIME ZONE 'America/New_York')::date + 5)) END AS after_from
       FROM public.corporate_actions a
      WHERE a.symbol = p_symbol AND a.action = 'split' AND a.recorded_at <= p_as_of
-       AND a.effective_date <= (p_as_of AT TIME ZONE 'America/New_York')::date
+       AND (a.source = 'inferred' OR a.effective_date <= (p_as_of AT TIME ZONE 'America/New_York')::date)
   ), splits AS MATERIALIZED (
     SELECT r.first_day, r.after_from, to_char(r.first_day, 'YYYY-MM-DD') AS named,
            (r.lacked_by = base::text) IS TRUE AS lacking,
            EXISTS (SELECT 1 FROM recorded o JOIN chain c ON c.id = o.shown_by
                     WHERE r.source = 'inferred' AND o.source = 'inferred'
-                      AND o.lacked_by = r.lacked_by AND o.ratio = r.ratio) AS held
+                      AND o.lacked_by = r.lacked_by AND o.ratio = r.ratio
+                      AND o.first_day <= r.after_from AND r.first_day <= o.after_from) AS held
       FROM recorded r
   ), raw AS (
     SELECT d.trade_date, d.open, d.high, d.low, d.close, d.volume, d.adjustment, d.fetch_id, f.completed_at,
