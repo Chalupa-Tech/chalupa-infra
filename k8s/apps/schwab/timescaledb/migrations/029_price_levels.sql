@@ -28,8 +28,10 @@
 --     dates that overlap, since both hold the day it took effect).
 -- So a wrong guess cannot be a wrong price. What is left without one: the time from a split's record to
 -- the completion of the fetch that holds it, a retry whose record was dropped as a duplicate, two loader
--- runs at once, and a split of any source but the loader, which needs a rule here first. A split whose
--- record comes after its fetch is not seen until then: raw bars from before it stand beside that fetch's.
+-- runs at once, and a split of any source but the loader, or read against another source's prices, which
+-- needs a rule here first. A split whose record comes after its fetch is not seen until then, and one the
+-- loader cannot infer (it needs three dates from before it) never is: raw bars from before it stand
+-- beside that fetch's.
 -- Schwab can apply a split the evening before it takes effect, and the levels follow Schwab. A fetch's
 -- bars have the special dividends known by that fetch subtracted; a raw bar has none.
 --
