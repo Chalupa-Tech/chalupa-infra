@@ -8,9 +8,10 @@
 # `add` writes a context per control-plane server (chalupa-dpi2, ...) and
 # chalupa-k8s, the Cloudflare name with both home servers behind it, all for
 # the user of the current context. `switch` points the current context's
-# cluster at that name and drops chalupa-k8s.
+# cluster at that name. Neither runs while one of those four contexts is the
+# current one, and neither deletes anything.
 # The change is made on a copy and checked against the API first; the old
-# file is kept beside it as <kubeconfig>.bak-<time>.
+# file is kept beside it, private, as <kubeconfig>.bak-<time>-<random>.
 set -euo pipefail
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 mode=${1:-}
@@ -18,6 +19,7 @@ cfg=${2:-$HOME/.kube/config}
 case "$mode" in add|switch) ;; *) echo "usage: $0 add|switch [kubeconfig]" >&2; exit 2 ;; esac
 case "$cfg" in /*) ;; *) cfg=$PWD/$cfg ;; esac
 [ -f "$cfg" ] && [ ! -L "$cfg" ] || { echo "refusing: $cfg is not a regular file" >&2; exit 2; }
+[ -O "$cfg" ] || { echo "refusing: $cfg belongs to another user; run this as its owner" >&2; exit 2; }
 cd /  # under sudo the caller's folder may be unreadable
 
 name=k8s.chalupatech.com
@@ -26,9 +28,11 @@ servers=(dpi2 dpi3 oracle1)
 
 umask 077
 tmp=$(mktemp "$cfg.XXXXXX")
+was=$(mktemp "$cfg.XXXXXX")
 ca=$(mktemp "${TMPDIR:-/tmp}/ca.XXXXXX")
-trap 'rm -f "$tmp" "$ca"' EXIT
-cat "$cfg" > "$tmp"
+trap 'rm -f "$tmp" "$was" "$ca"' EXIT
+cat "$cfg" > "$was"
+cat "$was" > "$tmp"
 unset KUBECONFIG
 k() { kubectl --kubeconfig="$tmp" "$@"; }
 # The current context's cluster field $1.
@@ -39,10 +43,16 @@ context=$(k config current-context)
 cluster=$(current .name)
 user=$(k config view --minify -o jsonpath='{.contexts[0].context.user}')
 before=$(current .cluster.server)
+for own in chalupa-k8s "${servers[@]/#/chalupa-}"; do
+  if [ "$context" = "$own" ] || [ "$cluster" = "$own" ]; then
+    echo "refusing: the current context is $own, which this script writes; select your usual one first (kubectl config use-context)" >&2
+    exit 1
+  fi
+done
 case "$before" in
   "https://$name:6443"|https://chalupa-k3s.tailbecff0.ts.net:6443) ;;
   https://dpi2.tailbecff0.ts.net:6443|https://dpi3.tailbecff0.ts.net:6443|https://oracle1.tailbecff0.ts.net:6443) ;;
-  *) echo "refusing: the current context's server is $before, not this cluster's" >&2; exit 1 ;;
+  *) echo "refusing: the current context's server is not this cluster's" >&2; exit 1 ;;
 esac
 current .cluster.certificate-authority-data | base64 -d > "$ca"
 [ -s "$ca" ] || { echo "refusing: the current cluster has no CA" >&2; exit 1; }
@@ -61,17 +71,14 @@ if [ "$mode" = add ]; then
   done
 else
   k config set-cluster "$cluster" --server="https://$name:6443" --tls-server-name="$tls_name" >/dev/null
-  if k config get-contexts chalupa-k8s >/dev/null 2>&1; then
-    k config delete-context chalupa-k8s >/dev/null 2>&1
-    k config delete-cluster chalupa-k8s >/dev/null 2>&1
-  fi
 fi
 [ "$(k config current-context)" = "$context" ] || { echo "stopped: the current context changed; nothing was written" >&2; exit 1; }
 answers "$context" || { echo "stopped: $context does not answer through $(current .cluster.server); nothing was written" >&2; exit 1; }
 
-backup="$cfg.bak-$(date +%Y%m%d-%H%M%S)"
-cp -p "$cfg" "$backup"
 after=$(current .cluster.server)
+cmp -s "$cfg" "$was" || { echo "stopped: $cfg changed while this ran; nothing was written, run it again" >&2; exit 1; }
+backup=$(mktemp "$cfg.bak-$(date +%Y%m%d-%H%M%S)-XXXXXX")
+cat "$was" > "$backup"
 mv -f "$tmp" "$cfg"
 echo "$cfg: default $context, server before: $before"
 echo "$cfg: default $context, server now:    $after"
