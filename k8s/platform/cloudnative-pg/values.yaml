@@ -2,10 +2,20 @@
 cloudnative-pg:
   crds:
     create: true
+  # 1.30.3, ahead of the chart: no chart release carries it (0.29.2 is 1.30.2,
+  # 0.30.0 is 1.31.0), and its release manifest differs from 1.30.2's only in
+  # this image and one CRD default. Remove this with the next chart bump.
+  image:
+    tag: "1.30.3"
   # The operator is what promotes a database replica, so losing its node must
   # not cost five minutes of pod eviction first: two pods, one leading, on two
   # nodes of the databases' own site.
   replicaCount: 2
+  # With one of the three nodes away, a surge pod has nowhere to go: let an
+  # update take one old pod down first.
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 1}
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:

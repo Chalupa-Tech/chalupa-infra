@@ -14,11 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A commit waits for the replica while there is one (`dataDurability: preferred`), and nothing is promoted that might lack an acknowledged write (`failoverQuorum`).
   Adding the node rule restarts the primary once.
 - A replica that is cut off from the primary while its node still reports it healthy stalls every write; deleting its pod ends that.
-  The operator setting meant for this (`probes.readiness.type: streaming`) keeps a new replica from ever becoming ready on 1.30.2, as the rehearsal found.
+  The operator setting meant for this (`probes.readiness.type: streaming`) is left out: with it, losing the primary while the only replica is not ready gets neither a failover nor a new primary pod (cloudnative-pg#12043).
 - A primary that finds itself cut off closes its open sessions as soon as it shuts down, not up to 180 s later (`smartShutdownTimeout: 0`).
 - An absent replica keeps at most 10 GB of WAL on the primary (`max_slot_wal_keep_size`, was no limit); past that it is cloned again.
-- The CloudNativePG operator runs two replicas, both at site-dpi.
-  Its only one was on `tpi1`, so losing the link between the homes also lost the failover.
 - `vmsingle` prefers, and Grafana avoids, the primary's node when they are scheduled, not either instance's; a failover moves neither.
 
 ### Added (platform phase 144)
@@ -27,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The second reads a new metric, how long the oldest commit has waited for the replica (`timescaledb-metrics`).
 - `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
 - The data register may name the volume `schwab-ddowell/timescaledb-2`.
+
+### Changed (platform phase 144: the database operator before the replica)
+
+- CloudNativePG operator 1.30.2 to 1.30.3, by image tag: no chart release carries it yet.
+  1.30.2 can promote a replica that lacks acknowledged writes (cloudnative-pg#12023), refuse a failover after a replica restarts (#12123), and leave a new replica without its slot (#12039).
+  The operator restarts each database it manages once.
+- The operator runs two pods on two nodes of site-dpi.
+  Its only one was on `tpi1`, so losing the link between the homes would also have lost the failover.
 
 ### Changed (fw-infra phase-16b: the cross-site route checks are strict and re-run nightly)
 
