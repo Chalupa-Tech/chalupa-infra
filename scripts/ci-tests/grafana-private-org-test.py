@@ -41,6 +41,7 @@ class World:
         self.prefs = {}
         self.logins_refused = 0
         self.unreadable = 0
+        self.metrics_down = 0
         self.ignore_org_header = False
         self.secrets = {
             "platform/grafana/admin-password": {"admin-user": "admin", "admin-password": ADMIN_PASSWORD},
@@ -111,8 +112,14 @@ def handler(world):
                 query = body["queries"][0]
                 if self.headers.get("X-Grafana-NoCache") != "true":
                     return self.answer(500, {"message": "answered from the cache"})
+                source = world.datasources[(org, query["datasource"]["uid"])]
+                if source["type"] == "prometheus":
+                    if world.metrics_down:
+                        world.metrics_down -= 1
+                        return self.answer(200, {"results": {"A": {"error": "connection refused", "frames": []}}})
+                    return self.answer(200, {"results": {"A": {"frames": [{"data": {"values": [[1], [1]]}}]}}})
                 world.probes.append(query["rawSql"])
-                login = world.datasources[(org, query["datasource"]["uid"])]["user"]
+                login = source["user"]
                 reads = not world.unreadable
                 world.unreadable = max(0, world.unreadable - 1)
                 return self.answer(200, {"results": {"A": {"frames": [{"data": {"values": [[login], [reads]]}}]}}})
@@ -160,7 +167,8 @@ class PrivateOrg(unittest.TestCase):
             "GRAFANA_URL": url, "BAO_ADDR": url, "SA_TOKEN_FILE": str(self.tmp / "jwt"),
             "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "2",
             "DS_UID": "schwab-account", "DS_NAME": "Schwab Account", "DB_URL": "db:5432", "DB_NAME": "market",
-            "DB_TABLES": "account_snapshots orders", "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
+            "DB_TABLES": "account_snapshots orders", "METRICS_UID": "VictoriaMetrics", "METRICS_URL": "http://metrics:8428",
+            "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
         }
         done = subprocess.run(["sh", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, timeout=60)
         seen = done.stdout + done.stderr + (self.tmp / "args").read_text()
@@ -184,8 +192,12 @@ class PrivateOrg(unittest.TestCase):
         self.assertEqual(source["user"], "grafana_schwab_ddowell")
         self.assertEqual(source["secureJsonData"], {"password": DB_PASSWORD})
         self.assertEqual(source["jsonData"]["database"], "market")
+        metrics = self.world.datasources[(2, "VictoriaMetrics")]
+        self.assertEqual((metrics["type"], metrics["url"], metrics["isDefault"]), ("prometheus", "http://metrics:8428", False))
         sent = self.world.dashboards[(2, "schwab-account")]
         self.assertTrue(sent["overwrite"])
+        used = set(re.findall(r'"uid": "([^"]+)"', json.dumps([p.get("datasource") for p in sent["dashboard"]["panels"]])))
+        self.assertEqual({(2, uid) for uid in used}, set(self.world.datasources), "a panel's datasource is not made here")
         self.assertIsNone(sent["dashboard"]["id"])
         self.assertEqual(sent["dashboard"]["panels"], json.loads(DASHBOARD.read_text())["panels"])
         self.assertEqual(self.world.prefs, {2: {"homeDashboardUID": "schwab-account"}})
@@ -203,6 +215,12 @@ class PrivateOrg(unittest.TestCase):
         self.world.logins_refused = 2
         self.world.unreadable = 2
         self.assertEqual(self.run_script().returncode, 0)
+
+    def test_waits_for_the_metrics_store(self):
+        self.world.metrics_down = 2
+        self.assertEqual(self.run_script().returncode, 0)
+        self.world.metrics_down = 99
+        self.assert_fails(self.run_script(), "the metrics store behind VictoriaMetrics: not ready")
 
     def test_fails_and_writes_no_dashboard_when_the_tables_stay_unreadable(self):
         self.world.unreadable = 99

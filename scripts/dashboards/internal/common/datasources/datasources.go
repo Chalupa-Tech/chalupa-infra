@@ -15,8 +15,8 @@ const (
 	TimescaleType = "grafana-postgresql-datasource"
 
 	// SchwabAccountUID is the private organization's datasource on the same
-	// database, as a login that reads only the live account's tables. It does
-	// not exist in the main organization.
+	// database, as a login that reads the live account's tables, the bars and
+	// the movers. It does not exist in the main organization.
 	SchwabAccountUID = "schwab-account"
 )
 

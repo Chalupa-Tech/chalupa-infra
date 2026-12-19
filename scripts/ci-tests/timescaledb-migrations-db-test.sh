@@ -1877,14 +1877,14 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '027'"
 out="$(migrate 2>&1)" || fail "027 re-run: $out"
 [ "$(guard027)" = "$new027" ] && [ "$(index027)" = "$want027" ] && [ "$(ledger027)" = 1 ] || fail "027 re-run: $(guard027) / $(index027) / $(ledger027)"
 
-echo "== the private Grafana organization's login (028): the account's six tables, read only, and nothing else"
+echo "== the private Grafana organization's login (028, 032): the account's six tables, the bars and the movers, read only, and nothing else"
 holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':' || p.priv, ' ' ORDER BY c.relname COLLATE \"C\", p.priv), '')
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p(priv)
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
-want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
      (SELECT count(*) FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))) FROM pg_roles r WHERE rolname = 'grafana_schwab_ddowell'")" \
@@ -1909,12 +1909,13 @@ d = json.load(open(os.environ["DASH"]))
 queries = [v["query"] for v in d["templating"]["list"]]
 def walk(panels):
     for p in panels:
-        queries.extend(t["rawSql"] for t in p.get("targets", []))
+        queries.extend(t["rawSql"] for t in p.get("targets", []) if "rawSql" in t)
         walk(p.get("panels", []))
 walk(d["panels"])
-assert len(queries) == 11, len(queries)
+assert len(queries) == 14, len(queries)
 for q in queries:
     q = re.sub(r"\$__timeFilter\((\w+)\)", r"\1 BETWEEN now() - INTERVAL '30 days' AND now()", q).replace("$account", "s28")
+    q = q.replace("$__timeFrom()", "(now() - INTERVAL '30 days')").replace("$__timeTo()", "now()").replace("$__interval_ms", "2000000").replace("$symbol", "S28")
     assert "$" not in q, q
     print(q + ";")
 PY
@@ -1951,5 +1952,31 @@ snap028 15
 snap028 -60 "0 EQUITY 10 0 5 70"
 [ "$(tile028)" = 0 ] || fail "028: unrealized P&L read a future snapshot: $(tile028)"
 sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'"
+# The day's gain or loss is the last one Schwab gave before it set it back to zero, named by its trading day; the chart
+# draws one bar a day, Schwab's over the quotes', and none for a day without volume.
+query028() {  # panel title: its first query, run as the login
+  DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" TITLE="$1" python3 -I - >"$work/one028.sql" <<'PY' || fail "028: the query of $1"
+import json, os, re
+d = json.load(open(os.environ["DASH"]))
+[q] = [p["targets"][0]["rawSql"] for p in d["panels"] if p.get("title") == os.environ["TITLE"]]
+q = re.sub(r"\$__timeFilter\((\w+)\)", r"\1 BETWEEN now() - INTERVAL '30 days' AND now()", q).replace("$account", "s28").replace("$symbol", "S28")
+print(q.replace("$__timeFrom()", "(now() - INTERVAL '30 days')").replace("$__timeTo()", "now()").replace("$__interval_ms", "2000000") + ";")
+PY
+  PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -P null=NULL -d "$db" -f "$work/one028.sql"
+}
+[ -z "$(query028 "Day P&L")" ] || fail "028: a day P&L without a snapshot"
+sql "INSERT INTO account_snapshots (time, source, origin, received_at, day_gain_loss) VALUES
+  (now() - INTERVAL '26 hours', 's28', 'stream', now(), 40), (now() - INTERVAL '25 hours', 's28', 'stream', now(), -12.5),
+  (now() - INTERVAL '10 minutes', 's28', 'stream', now(), 0.0000001)"
+want="$(sql "SELECT to_char((now() - INTERVAL '25 hours') AT TIME ZONE 'America/New_York' - INTERVAL '4 hours', 'Dy Mon DD')")|-12.5"
+[ "$(query028 "Day P&L")" = "$want" ] || fail "028: day P&L after the reset: $(query028 "Day P&L"), not $want"
+sql "DELETE FROM account_snapshots WHERE source = 's28'"
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) SELECT d + h, 'S28', '1d', 1, 1, 1, c, v, s
+  FROM (SELECT time_bucket('1 day', now()) AS t) x, LATERAL (VALUES
+    (t - INTERVAL '3 days', INTERVAL '0', 10, 5, 'quote'), (t - INTERVAL '3 days', INTERVAL '6 hours', 11, 5, 's28'),
+    (t - INTERVAL '2 days', INTERVAL '0', 12, 5, 'quote'), (t - INTERVAL '1 day', INTERVAL '0', 13, 0, 'quote')) b(d, h, c, v, s)"
+bars="$(query028 '$symbol Price, 20-bar Average and Bollinger Bands' | cut -d'|' -f5 | paste -sd' ' -)"
+[ "$bars" = "11 12" ] || fail "028: the chart's closes: $bars, not Schwab's 11 and the quotes' 12"
+sql "DELETE FROM candles WHERE symbol = 'S28'"
 
 echo "ok"

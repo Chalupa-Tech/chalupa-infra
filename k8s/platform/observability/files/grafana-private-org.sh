@@ -12,7 +12,8 @@
 # organization found or just created with another id stops the run before the
 # datasource or the dashboard is written),
 # DS_UID, DS_NAME, DB_URL, DB_NAME, DB_USER, DB_KV_PATH,
-# DB_TABLES (the tables it must be able to read), DASHBOARD_FILE,
+# DB_TABLES (the tables it must be able to read), METRICS_UID, METRICS_URL,
+# DASHBOARD_FILE,
 # WAIT_TRIES and WAIT_SECONDS (how long to wait for each dependency).
 # No secret is printed or passed as an argument.
 set -eu
@@ -111,23 +112,26 @@ call "$work/org" GET "$GRAFANA_URL/api/org"
 [ "$status" = 200 ] || refused "opening organization $ORG_NAME"
 [ "$(jq -r '.id // empty' "$work/body")" = "$org_id" ] || fail "Grafana answered for another organization than $ORG_NAME: is the admin a member of it?"
 
-# ----- The datasource -----
+# ----- The datasources -----
 jq -n --slurpfile db "$work/db.json" --arg uid "$DS_UID" --arg name "$DS_NAME" --arg url "$DB_URL" \
   --arg database "$DB_NAME" --arg user "$DB_USER" '{
     uid: $uid, name: $name, type: "grafana-postgresql-datasource", access: "proxy", url: $url, user: $user, isDefault: true,
     jsonData: {database: $database, sslmode: "disable", timescaledb: true, postgresVersion: 1600, maxOpenConns: 3},
     secureJsonData: {password: $db[0].password}}' >"$work/ds.json"
-call "$work/org" GET "$GRAFANA_URL/api/datasources/uid/$DS_UID"
-case "$status" in
-  200) call "$work/org" PUT "$GRAFANA_URL/api/datasources/uid/$DS_UID" "$work/ds.json"; did=updated ;;
-  404) call "$work/org" POST "$GRAFANA_URL/api/datasources" "$work/ds.json"; did=created ;;
-  *) refused "looking up datasource $DS_UID" ;;
-esac
-[ "$status" = 200 ] || refused "writing datasource $DS_UID"
-echo "datasource $DS_UID: $did"
+put_datasource() { # uid, body file
+  call "$work/org" GET "$GRAFANA_URL/api/datasources/uid/$1"
+  case "$status" in
+    200) call "$work/org" PUT "$GRAFANA_URL/api/datasources/uid/$1" "$2"; did=updated ;;
+    404) call "$work/org" POST "$GRAFANA_URL/api/datasources" "$2"; did=created ;;
+    *) refused "looking up datasource $1" ;;
+  esac
+  [ "$status" = 200 ] || refused "writing datasource $1"
+  echo "datasource $1: $did"
+}
+put_datasource "$DS_UID" "$work/ds.json"
 
 # Grafana's own health check only connects. This asks, through the datasource, who it is and what it can read: the
-# login and its grants arrive separately (CloudNativePG and migration 028).
+# login and its grants arrive separately (CloudNativePG and migrations 028 and 032).
 jq -n --arg uid "$DS_UID" --arg tables "$DB_TABLES" '{from: "now-1h", to: "now", queries: [{
     refId: "A", datasource: {uid: $uid, type: "grafana-postgresql-datasource"}, format: "table",
     rawSql: "SELECT current_user::text AS login, count(*) FILTER (WHERE has_table_privilege(t, \u0027SELECT\u0027)) = count(*) AS reads FROM unnest(string_to_array(\u0027\($tables)\u0027, \u0027 \u0027)) t"}]}' \
@@ -138,6 +142,21 @@ ds_reads() {
 }
 wait_for "the database login $DB_USER to read its tables" ds_reads
 echo "datasource $DS_UID: reads as $DB_USER"
+
+# The metrics store, under the name it has in the main organization, so a panel can be moved between the two.
+jq -n --arg uid "$METRICS_UID" --arg url "$METRICS_URL" \
+  '{uid: $uid, name: $uid, type: "prometheus", access: "proxy", url: $url, isDefault: false, jsonData: {httpMethod: "POST"}}' \
+  >"$work/metrics.json"
+put_datasource "$METRICS_UID" "$work/metrics.json"
+jq -n --arg uid "$METRICS_UID" '{from: "now-5m", to: "now", queries: [{
+    refId: "A", datasource: {uid: $uid, type: "prometheus"}, expr: "vector(1)", instant: true, range: false, format: "table"}]}' \
+  >"$work/metrics-probe.json"
+metrics_answer() {
+  call "$work/org" POST "$GRAFANA_URL/api/ds/query" "$work/metrics-probe.json"
+  [ "$status" = 200 ] && jq -e '.results.A | (.error // "") == "" and (.frames | length) > 0' "$work/body" >/dev/null 2>&1
+}
+wait_for "the metrics store behind $METRICS_UID" metrics_answer
+echo "datasource $METRICS_UID: answers"
 
 # ----- The dashboard and the home page -----
 jq '{dashboard: (. + {id: null}), overwrite: true, message: "grafana-private-org Job"}' "$DASHBOARD_FILE" >"$work/dash.json"

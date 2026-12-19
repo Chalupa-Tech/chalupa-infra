@@ -43,6 +43,19 @@ const (
 		" THEN coalesce(sum(" + unrealized + "), 0) END AS unrealized" + fromLatestPositions
 
 	optionNote = "An option is counted as 100 shares a contract."
+
+	// dayTime is the snapshot to read the day's gain or loss from. Schwab sets
+	// it back to zero at about 3:30 in the morning, New York time, weekends
+	// included, so the newest snapshot says $0 until trading starts again.
+	// This is the newest one that says more than a cent. Seven days cover the
+	// longest market closure of a normal year.
+	dayTime = "(SELECT max(time) FROM account_snapshots WHERE source = '$account' AND abs(day_gain_loss) >= 0.01" +
+		" AND time > now() - INTERVAL '7 days' AND time <= now())"
+
+	dayNote = "The last trading day's result until the next one starts; the Day P&L tile at the top names the day."
+
+	// dollars writes the whole amount, $2,881.50 and not $2.88K.
+	dollars = "currency:financial:$"
 )
 
 func zero() *float64 { z := 0.0; return &z }
@@ -63,7 +76,7 @@ func tile(id uint32, title, query string, x, y, w int, steps *dashboard.Threshol
 		GridPos(layout.Pos(x, y, w, 4)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", query)).
-		Unit("currencyUSD").
+		Unit(dollars).
 		Decimals(2).
 		Thresholds(steps).
 		ColorMode(common.BigValueColorModeBackground).
@@ -75,8 +88,14 @@ func accountValue(y int) *stat.PanelBuilder {
 	return tile(101, "Account Value", "SELECT total_value"+fromLatestAccount, 0, y, 5, single("blue"))
 }
 
+// dayPnL names the trading day above the amount. A day's last snapshots are
+// taken after midnight, up to the reset, so the date is that of 4 hours before.
 func dayPnL(y int) *stat.PanelBuilder {
-	return tile(102, "Day P&L", "SELECT day_gain_loss"+fromLatestAccount, 5, y, 5, redGreen())
+	return tile(102, "Day P&L", "SELECT to_char(time AT TIME ZONE 'America/New_York' - INTERVAL '4 hours', 'Dy Mon DD') AS day,"+
+		" day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = "+dayTime, 5, y, 5, redGreen()).
+		Description("The last trading day's result, until the next one starts.").
+		TextMode(common.BigValueTextModeValueAndName).
+		ReduceOptions(everyRow())
 }
 
 func buyingPower(y int) *stat.PanelBuilder {
@@ -108,14 +127,15 @@ func valueOverTime(y int) *timeseries.PanelBuilder {
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.TimeSeries("A", "SELECT time, total_value AS \"Account Value\" FROM account_snapshots"+
 			" WHERE $__timeFilter(time) AND source = '$account' ORDER BY time")).
-		Unit("currencyUSD").
+		Unit(dollars).
 		LineWidth(2).
 		FillOpacity(10).
 		ShowPoints(common.VisibilityModeNever)
 }
 
-func positions(y int) *table.PanelBuilder {
-	gainLoss := []dashboard.DynamicConfigValue{
+// redGreenText colours a table cell's text: red below zero, green from zero up.
+func redGreenText() []dashboard.DynamicConfigValue {
+	return []dashboard.DynamicConfigValue{
 		{Id: "thresholds", Value: map[string]any{
 			"mode": "absolute",
 			"steps": []map[string]any{
@@ -125,21 +145,38 @@ func positions(y int) *table.PanelBuilder {
 		}},
 		{Id: "custom.cellOptions", Value: map[string]any{"type": "color-text"}},
 	}
+}
+
+// showChart links a symbol to this page with the price chart on it.
+func showChart() []dashboard.DynamicConfigValue {
+	return []dashboard.DynamicConfigValue{{Id: "links", Value: []map[string]any{{
+		"title": "Show its price chart",
+		"url":   "/d/" + dashboardUID + "?${__url_time_range}&${account:queryparam}&var-symbol=${__value.raw:percentencode}",
+	}}}}
+}
+
+func positions(y int) *table.PanelBuilder {
 	return table.NewPanelBuilder().
 		Id(201).
 		Title("Positions").
-		Description(optionNote).
-		GridPos(layout.Pos(0, y, 24, 10)).
+		Description("Click a symbol for its price chart. Day P&L: "+dayNote+" "+optionNote).
+		GridPos(layout.Pos(0, y, 24, 14)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", "SELECT symbol AS \"Symbol\","+
 			" long_quantity - short_quantity AS \"Quantity\","+
-			" average_price AS \"Avg Cost\", market_value AS \"Market Value\","+
-			" "+unrealized+" AS \"Unrealized P&L\", day_gain_loss AS \"Day P&L\""+
-			fromLatestPositions+" ORDER BY market_value DESC NULLS LAST")).
-		Unit("currencyUSD").
-		OverrideByName("Quantity", []dashboard.DynamicConfigValue{{Id: "unit", Value: "none"}}).
-		OverrideByName("Unrealized P&L", gainLoss).
-		OverrideByName("Day P&L", gainLoss)
+			" average_price AS \"Avg Cost\", current_price AS \"Price\", market_value AS \"Market Value\","+
+			" "+unrealized+" AS \"Unrealized P&L\", day_pl AS \"Day P&L\", day_pct AS \"Day P&L %\""+
+			" FROM (SELECT *"+fromLatestPositions+") p"+
+			" LEFT JOIN (SELECT symbol, day_gain_loss AS day_pl, day_gain_loss_pct AS day_pct FROM position_snapshots"+
+			" WHERE source = '$account' AND time = "+dayTime+") d USING (symbol)"+
+			" ORDER BY market_value DESC NULLS LAST")).
+		Unit(dollars).
+		Decimals(2).
+		OverrideByName("Symbol", showChart()).
+		OverrideByName("Quantity", []dashboard.DynamicConfigValue{{Id: "unit", Value: "locale"}, {Id: "decimals", Value: 4}}).
+		OverrideByName("Unrealized P&L", redGreenText()).
+		OverrideByName("Day P&L", redGreenText()).
+		OverrideByName("Day P&L %", append(redGreenText(), dashboard.DynamicConfigValue{Id: "unit", Value: "percent"}))
 }
 
 // everyRow shows one value per row of a table result, named by its symbol.
@@ -156,7 +193,7 @@ func allocation(y int) *piechart.PanelBuilder {
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", "SELECT symbol, market_value"+fromLatestPositions+
 			" AND market_value > 0 ORDER BY market_value DESC")).
-		Unit("currencyUSD").
+		Unit(dollars).
 		Decimals(0).
 		ColorScheme(dashboard.NewFieldColorBuilder().Mode(dashboard.FieldColorModeIdPaletteClassic)).
 		PieType(piechart.PieChartTypeDonut).
@@ -172,11 +209,12 @@ func dayPnLByPosition(y int) *bargauge.PanelBuilder {
 	return bargauge.NewPanelBuilder().
 		Id(203).
 		Title("Day P&L by Position").
+		Description(dayNote).
 		GridPos(layout.Pos(12, y, 12, 10)).
 		Datasource(datasources.SchwabAccount()).
-		WithTarget(sql.Table("A", "SELECT symbol, day_gain_loss"+fromLatestPositions+
+		WithTarget(sql.Table("A", "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = "+dayTime+
 			" AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC")).
-		Unit("currencyUSD").
+		Unit(dollars).
 		Decimals(2).
 		Thresholds(redGreen()).
 		Orientation(common.VizOrientationHorizontal).
