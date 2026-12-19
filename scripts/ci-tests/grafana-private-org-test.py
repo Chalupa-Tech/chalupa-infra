@@ -50,6 +50,7 @@ class World:
         self.prefs = {}
         self.logins_refused = 0
         self.unreadable = 0
+        self.db_login = None  # who the database says is connected, when not the datasource's user
         self.metrics = [METRICS_OK]  # the store's answers in turn, the last one repeated
         self.ignore_org_header = False
         self.secrets = {
@@ -128,7 +129,7 @@ def handler(world):
                     answer = world.metrics.pop(0) if len(world.metrics) > 1 else world.metrics[0]
                     return self.answer(200, {"results": {"A": answer}})
                 world.probes.append(query["rawSql"])
-                login = source["user"]
+                login = world.db_login or source["user"]
                 reads = not world.unreadable
                 world.unreadable = max(0, world.unreadable - 1)
                 return self.answer(200, {"results": {"A": {"frames": [{"data": {"values": [[login], [reads]]}}]}}})
@@ -242,6 +243,11 @@ class PrivateOrg(unittest.TestCase):
         self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
         self.assertEqual(self.world.dashboards, {})
         self.assertIn("string_to_array('account_snapshots orders', ' ')", self.world.probes[0])
+
+    def test_another_database_login_gets_no_dashboard(self):
+        self.world.db_login = "postgres"
+        self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
+        self.assertEqual(self.world.dashboards, {})
 
     def test_an_empty_list_of_tables_stops_it_at_once(self):
         self.assert_fails(self.run_script(DB_TABLES=""), "name the tables the login must read")

@@ -1898,7 +1898,7 @@ for t in quotes price_daily price_fetches events headline_tags quote_fundamental
 done
 sql "DELETE FROM position_snapshots WHERE source = 's28'"
 # A lost ledger row re-runs it to the same end.
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '028'"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('028', '032')"
 out="$(migrate 2>&1)" || fail "028 re-run: $out"
 [ "$(holds028)" = "$want028" ] || fail "028 re-run: the login holds: $(holds028)"
 
