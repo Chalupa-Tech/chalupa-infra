@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (platform phase 155: the Sharadar database moves off dpi3)
 
-- `sharadar-db` runs on dpi2, or on dpi1 when dpi2 is down, and never on dpi3, where the market database's primary normally runs, so a load does not compete with it there.
+- `sharadar-db`'s pod is placed on dpi2 by preference, with dpi1 also allowed, and never on dpi3, where the market database's primary normally runs, so a load does not compete with it there.
   The volume's replica on dpi3 is moved to dpi1 by hand afterwards; that step, not this change, gives dpi3 back 40 GiB of Longhorn's promised space.
 
 ### Fixed (the Market Overview panel shows its quotes)
