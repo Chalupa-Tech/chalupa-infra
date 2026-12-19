@@ -16,8 +16,8 @@
     set -eu
     conf=/etc/wireguard/{{ wg_interface }}.conf
     [ -f "$conf" ] || { echo absent; exit 0; }
+    systemctl is-active --quiet "wg-quick@{{ wg_interface }}" || { echo inactive; exit 0; }
     started=$(systemctl show -p ActiveEnterTimestamp --value "wg-quick@{{ wg_interface }}")
-    [ -n "$started" ] || { echo inactive; exit 0; }
     if [ "$(stat -c %Y "$conf")" -gt "$(date -d "$started" +%s)" ]; then echo stale; else echo current; fi
   register: wireguard_tunnel_wg_live
   changed_when: false
@@ -72,6 +72,7 @@
     msg: >-
       {{ inventory_hostname }}'s {{ wg_interface }} does not run the repo's config
       ({{ 'the file differs from the repo' if wireguard_tunnel_wg_conf is changed
+          else wg_interface ~ ' is not running' if wireguard_tunnel_wg_live.stdout == 'inactive'
           else 'the file was written after ' ~ wg_interface ~ ' started' }}):
       applying it restarts {{ wg_interface }}, a few seconds without cross-site
       traffic for the site. Apply it on purpose with
@@ -79,10 +80,12 @@
       which refuses if another gateway must change with it
       (docs/adr/007-cross-site-wireguard-routing.md, "Adding a gateway").
   when:
-    - wireguard_tunnel_wg_conf is changed or wireguard_tunnel_wg_live.stdout == 'stale'
+    - wireguard_tunnel_wg_conf is changed or wireguard_tunnel_wg_live.stdout in ['stale', 'inactive']
     - not (wg_gateway_apply | bool)
     # Also in check mode: a dry run must stop where the real run would.
 
+# Never started on a push: a tunnel that was stopped on purpose (a rollback)
+# has peers that no longer route to it, and starting it cuts this node off.
 - name: Enable and start wg-quick service
   ansible.builtin.systemd:
     name: "wg-quick@{{ wg_interface }}"

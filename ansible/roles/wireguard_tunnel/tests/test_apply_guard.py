@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check offline that a gateway change is never applied by halves, and that the
-check after it sees a wrong peer.
+"""Check offline that a gateway change is never applied by halves, that the
+check after it sees a wrong peer, and that a push starts no stopped tunnel.
 
-Runs the two "change together" tasks of tasks/preflight.yml and the "Compare the
-running tunnel" task of playbooks/wireguard.yml on localhost, one fake host per
+Runs the two "change together" tasks of tasks/preflight.yml, the "Compare the
+running tunnel" task of playbooks/wireguard.yml and the "Stop on a gateway config
+change" task of tasks/gateway.yml on localhost, one fake host per
 gateway, with the repo's host_vars and a stub `wg` that prints a sample state.
 
 Run from anywhere: python3 ansible/roles/wireguard_tunnel/tests/test_apply_guard.py
@@ -62,13 +63,17 @@ VERIFY = {
 }
 
 
+# A push (wg_gateway_apply=false) by what the live check says of wg0: who fails.
+PUSH = {"current": [], "stale": ["dpi3"], "inactive": ["dpi3"]}
+
+
 def named(tasks, *names):
     found = [t for t in tasks if t["name"] in names]
     assert len(found) == len(names), f"{names} not all found"
     return found
 
 
-def run(tasks, live, keys, batch):
+def run(tasks, live, keys, batch, **extra):
     """Run the tasks on the batch; return the hosts that failed and the output."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
@@ -77,7 +82,7 @@ def run(tasks, live, keys, batch):
             (tmp / host).mkdir()
             (tmp / host / "allowed-ips").write_text(wg(live.get(host, {})))
             (tmp / host / "public-key").write_text(keys.get(host, KEY[host]) + "\n" if host in live else "")
-            hosts[host] = {**facts, "wg_interface": "wg0", "wg_gateway_apply": True}
+            hosts[host] = {**facts, "wg_interface": "wg0", "wg_gateway_apply": True, **extra}
         (tmp / "wg").write_text(f'#!/bin/bash\n[ "$1 $2" = "show wg0" ] && cat "{tmp}/$WG_HOST/$3"\n')
         (tmp / "wg").chmod(0o755)
         (tmp / "hosts.yml").write_text(yaml.safe_dump({"all": {
@@ -105,7 +110,14 @@ def main():
     plays = yaml.safe_load((ANSIBLE / "playbooks/wireguard.yml").read_text())
     verify = named([t for play in plays for t in play.get("tasks", [])],
                    "Compare the running tunnel's peers and prefixes with the repo")
+    stop = named(yaml.safe_load((ROLE / "tasks/gateway.yml").read_text()),
+                 "Stop on a gateway config change that was not asked for")
     bad = 0
+    for state, want in PUSH.items():
+        got, out = run(stop, REPO, {}, ["dpi3"], wg_gateway_apply=False,
+                       wireguard_tunnel_wg_conf={"changed": False}, wireguard_tunnel_wg_live={"stdout": state})
+        print(f"{'ok  ' if got == want else 'FAIL'} push: wg0 is {state}" + ("" if got == want else f"\n{out}"))
+        bad += got != want
     cases = [(f"apply: {n}", preflight, *c) for n, c in GUARD.items()]
     cases += [(f"verify: {n}", verify, live, {}, sorted(GATEWAYS), want) for n, (live, want) in VERIFY.items()]
     for name, tasks, live, keys, batch, want in cases:

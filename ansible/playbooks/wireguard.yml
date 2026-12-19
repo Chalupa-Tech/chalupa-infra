@@ -6,6 +6,8 @@
   become: true
   gather_facts: false
   any_errors_fatal: true
+  vars:
+    majority: "{{ (groups['k3s_servers'] + groups['k3s_ha_servers']) | intersect(groups['site_dustin']) }}"
   tasks:
     - name: Check the gateway can be reached
       ansible.builtin.ping:
@@ -15,6 +17,38 @@
       ansible.builtin.include_role:
         name: wireguard_tunnel
         tasks_from: preflight.yml
+      when: wg_gateway_apply | default(false) | bool
+
+    # While wg0 restarts, the servers that share the Dustin LAN are etcd's
+    # whole majority, and no tunnel check covers the path between them.
+    - name: Check etcd on the servers that keep the majority
+      ansible.builtin.command: k3s kubectl get --raw=/healthz/etcd
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      delegate_to: "{{ item }}"
+      loop: "{{ majority }}"
+      register: majority_etcd
+      failed_when: majority_etcd.rc != 0 or majority_etcd.stdout != "ok"
+      changed_when: false
+      check_mode: false
+      run_once: true
+      when: wg_gateway_apply | default(false) | bool
+
+    - name: Check they reach each other's etcd
+      ansible.builtin.uri:
+        url: "https://{{ hostvars[item.1].k3s_node_ip }}:2380/version"
+        ca_path: "{{ etcd_tls }}/peer-ca.crt"
+        client_cert: "{{ etcd_tls }}/peer-server-client.crt"
+        client_key: "{{ etcd_tls }}/peer-server-client.key"
+        timeout: 10
+      vars:
+        etcd_tls: /var/lib/rancher/k3s/server/tls/etcd
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ majority | permutations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} to {{ item.1 }}"
+      check_mode: false
+      run_once: true
       when: wg_gateway_apply | default(false) | bool
 
 - name: Configure WireGuard site-to-site tunnels
