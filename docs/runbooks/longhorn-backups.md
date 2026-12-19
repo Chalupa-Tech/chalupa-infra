@@ -31,16 +31,22 @@ The market database's volumes are in neither group, so nothing trims them.
 ## Reading the two kinds of space
 
 - **Promised**: Longhorn counts each replica's full size, used or not, and refuses a new or larger volume when a disk's size less its reserve would be passed. Only moving, removing or recreating a replica smaller changes it; a trim does not.
-- **Allocated**: what a volume takes on the disk (`status.actualSize`), which includes deleted files and snapshots until a trim. Compare it with the files inside (`kubelet_volume_stats_used_bytes`).
+- **Allocated**: what one replica's chain of snapshots and live data takes (`status.actualSize`), deleted files included until a trim. A volume with two replicas takes about this much on each of two disks.
+
+A disk takes a new replica only if there is room to promise, its real free space is above 25%, and Longhorn marks it schedulable, so read all three:
 
 ```bash
-# GiB left to promise on each node's disk
-kubectl -n longhorn-system get nodes.longhorn.io -o json | jq -r '.items[] | .metadata.name as $n | .spec.disks as $d | .status.diskStatus | to_entries[] | "\($n) \((.value.storageMaximum - $d[.key].storageReserved - .value.storageScheduled) / 1073741824 | floor)"'
-# GiB allocated, against the size
-kubectl -n longhorn-system get volumes.longhorn.io -o json | jq -r '.items[] | "\(.status.kubernetesStatus.pvcName) \(.status.actualSize / 1073741824 * 10 | round / 10) of \(.spec.size | tonumber / 1073741824)"'
+kubectl -n longhorn-system get nodes.longhorn.io -o json | jq -r '.items[] | .metadata.name as $n | .spec as $s | .status.diskStatus | to_entries[] | "\($n) \(.key): \((.value.storageMaximum - $s.disks[.key].storageReserved - .value.storageScheduled) / 1073741824 | floor) GiB to promise, \(.value.storageAvailable * 100 / .value.storageMaximum | floor)% free, schedulable: \($s.allowScheduling and $s.disks[.key].allowScheduling and any(.value.conditions[]; .type == "Schedulable" and .status == "True"))"'
 ```
 
-The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`); `storageReservedPercentageForDefaultDisk` gives a disk added later the same.
+Allocated per replica, against the volume's size; check a trim's effect with the free space above:
+
+```bash
+kubectl -n longhorn-system get volumes.longhorn.io -o json | jq -r '.items[] | "\(.status.kubernetesStatus.pvcName) \(.status.actualSize / 1073741824 * 10 | round / 10) of \(.spec.size | tonumber / 1073741824) GiB, \(.spec.numberOfReplicas) replica(s)"'
+```
+
+The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`).
+`storageReservedPercentageForDefaultDisk` covers only the default disk of a new node: set `storageReserved` yourself on a disk added to a node that exists.
 
 ## Which volumes, and how they join
 

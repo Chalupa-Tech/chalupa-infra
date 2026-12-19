@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (platform phase 155: deleted files' space goes back to the disks)
 
 - Longhorn job `trim-weekly` trims the volumes of the two backup groups on Sundays at 10:00 UTC, after the day's backups; it also removes their local snapshots, not their backups. The market database is not in it.
-- A disk added to Longhorn reserves 25%, as dpi1, dpi2 and dpi3 do since 2026-12-19, in place of 30%.
+- The default disk of a new Longhorn node reserves 25%, as dpi1, dpi2 and dpi3 do since 2026-12-19, in place of 30%.
+- Two Longhorn settings that were live but set by hand are in the chart: `remove-snapshots-during-filesystem-trim` and `snapshot-max-count`.
 
 ### Changed (platform phase 155: the Sharadar database moves off dpi3)
 
