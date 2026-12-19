@@ -11,7 +11,8 @@
 #   4. cut the primary's pod off the network while it still runs, with a
 #      session open inside it that goes on writing, and check that nothing it
 #      acknowledged is missing from the promoted replica;
-#   5. kill the replica, then cut it off: how long writes stall (reported);
+#   5. kill the replica, then cut it off while its node still probes it as
+#      well: writes must go on without it once its readiness gives up;
 #   6. a 290 s read on the replica while the primary locks and vacuums the
 #      table it reads;
 #   7. a report with a verdict; on a pass the namespace and its volumes go.
@@ -88,11 +89,11 @@ live = [d for d in yaml.safe_load_all(open(os.environ["WORK"] + "/render.yaml"))
 store = live["backup"]["barmanObjectStore"]
 assert store["s3Credentials"]["accessKeyId"]["name"] == secret, "the chart names another backup Secret"
 spec = {k: live[k] for k in ("postgresql", "resources", "enableSuperuserAccess", "imageName",
-                             "instances", "affinity", "smartShutdownTimeout")}
+                             "instances", "affinity", "smartShutdownTimeout", "probes")}
 assert spec["instances"] == 2 and spec["postgresql"].get("synchronous"), "the chart has no replica settings to rehearse"
 if which == "before":
     spec["instances"] = 1
-    del spec["smartShutdownTimeout"]
+    del spec["smartShutdownTimeout"], spec["probes"]
     spec["affinity"] = {"nodeSelector": {"kubernetes.io/hostname": "dpi3"}}
     spec["postgresql"] = {"shared_preload_libraries": live["postgresql"]["shared_preload_libraries"],
                           "parameters": {"wal_compression": "lz4"}}
@@ -193,7 +194,7 @@ net_up() { local pod="$1"
 import json, os, sys
 p = json.load(sys.stdin)
 p["spec"].setdefault("ephemeralContainers", []).append({
-    "name": "net", "image": os.environ["NET_IMAGE"], "command": ["sleep", "7200"],
+    "name": "net", "image": os.environ["NET_IMAGE"], "command": ["sh", "-c", "trap \"exit 0\" TERM; sleep 7200 & wait"],
     "securityContext": {"runAsUser": 0, "runAsNonRoot": False, "capabilities": {"add": ["NET_ADMIN"]}}})
 print(json.dumps(p))' | kc replace --raw "/api/v1/namespaces/$NS/pods/$pod/ephemeralcontainers" -f - >/dev/null
   wait_for 120 "the network tool in $pod" net "$pod" ip route; }
@@ -313,11 +314,17 @@ r="$(replica)"; t="$(ms)"; k delete pod "$r" --grace-period=0 --force >/dev/null
 nap 5; wait_for 600 "writes with the replica gone" writer_ok "$(ms)"
 wait_for 900 "the replica back" settled
 note "Replica killed: longest gap in writes" "$(gap "$t")"
-r="$(replica)"; net_up "$r"; t="$(ms)"; isolate "$r"; nap 150
-if writer_ok "$(( $(ms) - 10000 ))"; then st="writing at the end of it"; else st="still stalled at the end of it"; fi
+r="$(replica)"; net_up "$r"; t="$(ms)"; isolate "$r"; start=$(now); resumed=""
+# Past the chart's five minutes of readiness failures, and the next status.
+nap 20
+while (( $(now) - start < 480 )); do
+  if writer_ok "$(ms)"; then resumed=$(( $(now) - start )); break; fi
+  sleep "$TICK"; sleep "$TICK"
+done
+check "Replica cut off, its node still probing it: writes go on without it" "$(if [[ -n "$resumed" ]]; then echo "resumed $resumed s after the cut"; else echo "still stalled after 480 s"; fi)" test -n "$resumed"
 heal "$r"; wait_for 900 "the cut-off replica back" settled
 wait_for 60 "writes after the replica's network came back" writer_ok "$(ms)"
-note "Replica cut off for 150 s, its node still reporting it ready" "$st; longest gap in writes $(gap "$t")"
+note "Replica cut off: longest gap in writes" "$(gap "$t")"
 
 # --- 6. a long read on the replica ------------------------------------------
 P="$(primary)"; r="$(replica)"
@@ -345,6 +352,7 @@ if [[ -z "${KEEP:-}" ]] && (( ${#failed[@]} == 0 )); then
   drop_volumes
   if kc delete ns "$NS" --wait=true --timeout=10m >/dev/null; then gone=1
     rep ""; rep "Namespace \`$NS\` deleted, its volumes with it."; fi
+  # Not deleted in time: `finish` says what is left.
 fi
 log "verdict: $verdict"
 log "report: $REPORT"

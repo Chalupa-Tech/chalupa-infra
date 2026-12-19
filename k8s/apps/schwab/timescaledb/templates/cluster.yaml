@@ -27,6 +27,18 @@ spec:
   # ours hold their connections, so every restart took that long, and a primary
   # cut off from the cluster would go on committing in open sessions meanwhile.
   smartShutdownTimeout: 0
+  # A replica that answers its probes but cannot reach the primary would stall
+  # every commit for as long as that lasts (the rehearsal's replica, cut off):
+  # ready means streaming, so after five minutes without it commits stop
+  # waiting. Not shorter: the failover quorum counts ready replicas only, and
+  # losing the primary also stops the streaming, so a failover has to finish
+  # inside this time (3 to 93 s in the rehearsal).
+  probes:
+    readiness:
+      type: streaming
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 30
   # CloudNativePG generates the `timescaledb-superuser` Secret (Kubernetes only,
   # never OpenBao) that the timescaledb-migrate Job logs in with: the views,
   # functions and continuous aggregates it replaces are owned by postgres.
