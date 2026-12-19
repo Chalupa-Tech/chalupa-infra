@@ -17,7 +17,7 @@ const stocks = `day as (select max(snapshot_date) as d from public.security_id_r
              where y.source = 'listing' and y.valid_to is null and s.security_class = 'common' and not coalesce(s.is_etf, false)),
  names as (select source, symbol, security_id from public.security_symbols where valid_to is null),
  newest as (select distinct on (symbol) symbol, fetch_id, first_date, last_date from public.price_fetches_complete
-             where source = 'schwab' and kind = 'full' and row_count > 0 order by symbol, completed_at desc, fetch_id),
+             where source = 'schwab' and kind = 'full' and row_count > 0 order by symbol, completed_at desc, fetch_id desc),
  loaded as (select n.symbol, n.first_date, greatest(n.last_date, max(a.last_date)) as last_date
               from newest n left join public.price_fetches_complete a on a.base_fetch_id = n.fetch_id and a.kind = 'append' and a.row_count > 0
              group by n.symbol, n.first_date, n.last_date)`
