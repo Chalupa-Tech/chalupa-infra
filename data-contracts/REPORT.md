@@ -410,7 +410,7 @@ Not checked, because how much of the limit is used was not read:
 
 Each contract's `claims` compared with what was read.
 
-- [SCHWAB_MARKET](#nats-nats-nats-schwab-market): consumer.filters of market-store is market.history.>; market.quote.>; market.orders; market.transactions; market.movers.>, cluster market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>
+None.
 
 Not checked, because the value was not read:
 
@@ -926,7 +926,7 @@ Limitations: From go-schwab-feed 0.19.0 (2026-12-12) a number or time Schwab did
 | stream.config.discard is old | old | matches |
 | stream.config.replicas is 3 | 3 | matches |
 | consumer.kind of market-store is durable | durable | matches |
-| consumer.filters of market-store is market.history.>; market.quote.>; market.orders; market.transactions; market.movers.> | market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.> | differs |
+| consumer.filters of market-store is market.history.>; market.quote.>; market.orders; market.transactions; market.movers.>; market.fundamental.> | market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.> | matches |
 | consumer.kind of market-store-options is durable | durable | matches |
 | consumer.filters of market-store-options is market.options.> | market.options.> | matches |
 | consumer.kind of market-store-account is durable | durable | matches |
