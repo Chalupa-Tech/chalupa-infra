@@ -54,6 +54,15 @@ The filesystem may also remember the skipped blocks as trimmed; then they go onl
 The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`).
 `storageReservedPercentageForDefaultDisk` covers only the default disk of a new node: set `storageReserved` yourself on a disk added to a node that exists.
 
+### When a space alert fires
+
+- **`LonghornRoomLow`**: under 15 GiB left to promise on the node's disk.
+  Read the headroom command above, then move a replica to a node with room, remove one, or recreate a volume at a smaller size.
+  A trim changes nothing here.
+  Node `not reported` means the `longhorn_cr_*` series have been missing for an hour: look at the `observability-kube-state-metrics` log and its `customResourceState` config in the observability values, first of all after a Longhorn upgrade.
+- **`LonghornDiskFilling`**: the disk is over 65% used; at 75% Longhorn places nothing more on it.
+  Compare allocated size with the files in each volume, and trim the ones that hold much more than their files.
+
 ## Which volumes, and how they join
 
 A volume joins a group through two labels on its **PVC**; Longhorn copies them to the volume:

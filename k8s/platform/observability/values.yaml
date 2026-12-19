@@ -472,3 +472,63 @@ victoria-metrics-k8s-stack:
         memory: 32Mi
       limits:
         memory: 128Mi
+    # Longhorn 1.7.2 exports no metric for the space it has promised, so the
+    # LonghornRoomLow alert reads it from Longhorn's own node records
+    # (platform phase-155). The chart adds list/watch on CRDs by itself.
+    rbac:
+      extraRules:
+        - apiGroups: ["longhorn.io"]
+          resources: ["nodes"]
+          verbs: ["list", "watch"]
+    customResourceState:
+      enabled: true
+      config:
+        kind: CustomResourceStateMetrics
+        spec:
+          resources:
+            - groupVersionKind:
+                group: longhorn.io
+                version: v1beta2
+                kind: Node
+              metricNamePrefix: longhorn_cr
+              labelsFromPath:
+                node: [metadata, name]
+              metrics:
+                - name: node_allow_scheduling
+                  help: "1 if Longhorn may place replicas on this node"
+                  each:
+                    type: Gauge
+                    gauge:
+                      path: [spec, allowScheduling]
+                - name: disk_allow_scheduling
+                  help: "1 if Longhorn may place replicas on this disk"
+                  each:
+                    type: Gauge
+                    gauge:
+                      path: [spec, disks]
+                      labelFromKey: disk
+                      valueFrom: [allowScheduling]
+                - name: disk_reserved_bytes
+                  help: "Bytes of the disk Longhorn never promises"
+                  each:
+                    type: Gauge
+                    gauge:
+                      path: [spec, disks]
+                      labelFromKey: disk
+                      valueFrom: [storageReserved]
+                - name: disk_maximum_bytes
+                  help: "Size of the disk"
+                  each:
+                    type: Gauge
+                    gauge:
+                      path: [status, diskStatus]
+                      labelFromKey: disk
+                      valueFrom: [storageMaximum]
+                - name: disk_scheduled_bytes
+                  help: "Full size of every replica promised to the disk"
+                  each:
+                    type: Gauge
+                    gauge:
+                      path: [status, diskStatus]
+                      labelFromKey: disk
+                      valueFrom: [storageScheduled]

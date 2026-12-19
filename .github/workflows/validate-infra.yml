@@ -141,6 +141,7 @@ jobs:
               - 'scripts/ci-tests/model-table-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
+              - 'scripts/ci-tests/longhorn-space-alert*'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
               - 'scripts/ci-tests/market-database-alert*'
@@ -499,6 +500,10 @@ jobs:
       # Same job (its name is a status check): platform phase-98.
       - name: Test the LonghornBackupMissing rule
         run: scripts/ci-tests/longhorn-backup-alert-test.sh
+
+      # Same job (its name is a status check): platform phase-155.
+      - name: Test the Longhorn space rules
+        run: scripts/ci-tests/longhorn-space-alert-test.sh
 
       # Same job (its name is a status check): fw-infra phase-13.
       - name: Test the MeshPathDown rule
