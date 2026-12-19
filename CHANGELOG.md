@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (platform phase 157: opening a promotion PR is not a failed release)
+
+- In a repository with auto-merge off, the reusable Release workflow now succeeds after it opens the promotion PR, with a notice that the PR waits for `/release`.
+  Every other refusal of the merge still fails the run.
+
 ### Changed (platform phase 144: losing a node no longer takes the market database with it)
 
 - `timescaledb` runs two instances, one on `dpi2` and one on `dpi3`; CloudNativePG promotes the replica when the primary is lost.

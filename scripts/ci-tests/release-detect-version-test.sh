@@ -313,11 +313,30 @@ new_case promote-other-err
 changelog "### Added
 - thing" "## [0.13.0] - 2026-05-18"
 commit "feat(book): thing (#91)"
-GH_AUTO_ERR="GraphQL: auto merge is not allowed for this repository" run_step
+GH_AUTO_ERR="GraphQL: Resource not accessible by personal access token (enablePullRequestAutoMerge)" run_step
 check "exit 1" rc_is 1
-check "error shown" has log "auto merge is not allowed"
+check "error shown" has log "Resource not accessible by personal access token"
 check "no direct merge" lacks gh "--squash --delete-branch"
 check "only the --auto attempt" bash -c "[[ \$(grep -c 'gh pr merge' '$CASE_DIR/gh') == 1 ]]"
+
+# 11b. Auto-merge is off in the repo: the PR is open and waits for /release,
+# so the run succeeds and merges nothing. GitHub's real message is capitalized;
+# the match ignores case.
+# The case names differ by more than case: macOS paths ignore it.
+for pair in "github:Auto merge is not allowed" "lowercase:auto merge is not allowed"; do
+  spelling="${pair#*:}"
+  new_case "promote-auto-off-${pair%%:*}"
+  changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+  commit "feat(book): thing (#91)"
+  GH_AUTO_ERR="GraphQL: $spelling for this repository (enablePullRequestAutoMerge)" run_step
+  check "exit 0" rc_is 0
+  check "this run cuts nothing" has out "skip=true"
+  check "notice names the PR" has log "::notice title=Promotion PR waits for a merge::Auto-merge is off in this repository. Merge https://github.com/o/r/pull/42 with /release."
+  check "summary says it waits" has sum "waits for \`/release\`"
+  check "summary names the PR" has sum "https://github.com/o/r/pull/42"
+  check "only the --auto attempt" bash -c "[[ \$(grep -c 'gh pr merge' '$CASE_DIR/gh') == 1 ]]"
+done
 
 # 12. Promotion lookup: an open PR from the promotion branch that targets
 # another base is not reused or merged; a PR into main is created instead.
