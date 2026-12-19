@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Schwab Trading dashboard's Backfill Gaps panel reads only the days it shows, so it answers in under a second in place of running past its 30-second limit.
   It read the `candle_backfill_gaps` views, whose lookups have no date limit and scan every stored bar; the views stay as the definition of a gap, and the migrations DB test checks that the panel finds the same bars.
 
+### Added (data-estate phase 1zj: the model's tables document themselves)
+
+- TimescaleDB migration 030 comments every table, view and column the ranking model reads; a table comment's first line says what the dataset is used for.
+- `docs/schema/market`, one page per relation, written by `tbls` from the database the migrations build (`docs/schema/tbls.yml`).
+  CI fails on a table or column the model reads without a comment, on a page that is not what the migrations give, and on a relation `rig_reader` may read that has no page.
+- TimescaleDB migration 031: `securities` and `security_symbols`, our own id for a security and the symbol each source uses for it, minted from the daily listing snapshot by an hourly job.
+  `forward_log_lines` and `forward_log_rankings` gain a nullable `security_id`; an id is checked when the entry commits, and an entry without any is taken, so the writer deployed today keeps working.
+
 ### Fixed (platform phase 157: opening a promotion PR is not a failed release)
 
 - In a repository with auto-merge off, the reusable Release workflow now succeeds after it opens the promotion PR, with a notice that the PR waits for `/release`.

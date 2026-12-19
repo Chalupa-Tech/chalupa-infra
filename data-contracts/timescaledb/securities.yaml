@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.securities
+name: securities
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "Our own id for each listed US security, one row each."
+  usage: "Minted from the daily listing snapshot and nothing else. Find a security through security_symbols by source, symbol and date; the forward log records the id of every pick and ranked name."
+  limitations: "Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: securities
+    physicalName: public.securities
+    physicalType: table # about 13,300 rows, and 10 to 20 more a day
+    properties:
+      - { name: security_id, physicalType: int8, required: true, primaryKey: true }
+      - { name: name, physicalType: text }
+      - { name: former_name, physicalType: text }
+      - { name: name_changed_on, physicalType: date }
+      - { name: matched_by_name_on, physicalType: date }
+      - { name: security_class, physicalType: text, required: true }
+      - { name: is_etf, physicalType: bool }
+      - { name: cik, physicalType: int8 }
+      - { name: first_seen, physicalType: date, required: true }
+      - { name: first_run_id, physicalType: uuid, required: true }
+      - { name: minted_for, physicalType: text, required: true }
+      - { name: recorded_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # made again from the snapshots the ids would differ from those the forward log holds
+  - property: producer
+    value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql)
+  - property: transport
+    value: direct # SQL inside the database, from listing_snapshots
+  - property: readers
+    value:
+      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031)
+  - property: clock
+    value: { event: "first_seen, the snapshot date", receipt: "recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/031_security_ids.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every non-test symbol of a complete listing run has one, checked in scripts/ci-tests/timescaledb-migrations-db-test.sh", timeliness: "within an hour of a complete run", uniqueness: "primary key (security_id)", validity: "a run that drops more than 300 symbols is refused whole" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record (from the release that writes ids) says when the listing of its entries' date was not read, and names every name without an id", alert: "none; ListingDayMissing watches the snapshot it is made from, not this job" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data # names are Nasdaq Trader's, under its non-commercial-use terms
+  - property: measure
+    value: { kind: table, target: public.securities }

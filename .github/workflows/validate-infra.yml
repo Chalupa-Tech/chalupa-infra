@@ -11,6 +11,7 @@ on:
       - 'k8s/apps/schwab/timescaledb/**'
       - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
+      - 'docs/schema/**'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
@@ -30,6 +31,7 @@ on:
       - 'k8s/apps/schwab/timescaledb/**'
       - 'base-images/cnpg-timescaledb/**'
       - 'data-contracts/**'
+      - 'docs/schema/**'
       - 'scripts/data-register/**'
       - 'k8s/apps/**'
       - 'scripts/chart-images/**'
@@ -122,6 +124,7 @@ jobs:
               - 'scripts/ci-tests/sharadar-db-test.sh'
               - 'base-images/cnpg-timescaledb/**'
               - 'data-contracts/schema-catalog.json'
+              - 'docs/schema/**'
               - 'k8s/bootstrap/user-apps-appset.yaml'
               - '.github/workflows/validate-infra.yml'
             privateorg:
@@ -550,12 +553,34 @@ jobs:
           psql --no-psqlrc -Atc "SELECT version()"
           psql --no-psqlrc -Atc "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'"
 
+      # tbls checks the schema pages (docs/schema/market) against that database.
+      - name: Install tbls
+        env:
+          TBLS_VERSION: v1.97.0
+          TBLS_SHA256: 43c81f408495d9b626d0265a6ebb57c6d1c4a5e072d3eecc3e88825cc6c64e9a
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/tbls.tar.gz "https://github.com/k1LoW/tbls/releases/download/${TBLS_VERSION}/tbls_${TBLS_VERSION}_linux_amd64.tar.gz"
+          echo "${TBLS_SHA256}  /tmp/tbls.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/tbls.tar.gz -C /usr/local/bin tbls
+          tbls version
+
       - name: Run the migrations against a real TimescaleDB
         env:
           DISTRO: ${{ matrix.distro }}
+          SCHEMA_PAGES_OUT: ${{ runner.temp }}/schema-pages
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-db-test.sh
+
+      - name: Keep the schema pages this run would commit
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schema-pages-${{ matrix.distro }}
+          path: ${{ runner.temp }}/schema-pages
+          if-no-files-found: ignore
+          retention-days: 7
 
       # The licensed data's own database (data-estate phase 3f), on the same image.
       - name: Run the Sharadar database's migrations and grants check
