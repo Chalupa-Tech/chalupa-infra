@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase 144: the database operator before the replica)
+
+- CloudNativePG operator 1.30.2 to 1.30.3, by image tag: no chart release carries it yet.
+  1.30.2 can promote a replica that lacks acknowledged writes (cloudnative-pg#12023), refuse a failover after a replica restarts (#12123), and leave a new replica without its slot (#12039).
+  The operator restarts each database it manages once.
+- The operator runs two pods on two nodes of site-dpi.
+  Its only one was on `tpi1`, so losing the link between the homes would also have lost the failover.
+
 ### Changed (fw-infra phase-16b: the cross-site route checks are strict and re-run nightly)
 
 - The `wireguard_tunnel` role accepts a saved NetworkManager profile or networkd drop-in only in the shapes a plain route takes.
