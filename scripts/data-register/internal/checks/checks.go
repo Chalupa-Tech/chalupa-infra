@@ -68,6 +68,9 @@ func (c Check) Verify(r Row) string {
 	if r.Found < 0 || r.Of < 0 || r.Found > r.Of {
 		return "its count is not a count of what it looked at"
 	}
+	if r.Of == 0 {
+		return "it looked at nothing"
+	}
 	if !reDay.MatchString(r.AsOf) {
 		return "it has no date"
 	}

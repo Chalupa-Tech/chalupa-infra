@@ -9,14 +9,18 @@ import (
 var lit = source.Literal
 
 // stocks is the common stocks of the newest date the security ids were
-// read on: what the model can rank, before its price and size rules.
+// read on: what the model can rank, before its price and size rules. loaded
+// is the price series it reads: the newest full fetch and its own appends.
 const stocks = `day as (select max(snapshot_date) as d from public.security_id_runs where not skipped),
  stocks as (select y.security_id, y.symbol, s.first_seen, s.minted_for, s.cik
               from public.security_symbols y join public.securities s using (security_id)
              where y.source = 'listing' and y.valid_to is null and s.security_class = 'common' and not coalesce(s.is_etf, false)),
  names as (select source, symbol, security_id from public.security_symbols where valid_to is null),
- loaded as (select symbol, min(first_date) as first_date, max(last_date) as last_date from public.price_fetches_complete
-             where source = 'schwab' and symbol is not null and row_count > 0 group by 1)` // raw_daily is one fetch a day for all symbols
+ newest as (select distinct on (symbol) symbol, fetch_id, first_date, last_date from public.price_fetches_complete
+             where source = 'schwab' and kind = 'full' and row_count > 0 order by symbol, completed_at desc, fetch_id),
+ loaded as (select n.symbol, n.first_date, greatest(n.last_date, max(a.last_date)) as last_date
+              from newest n left join public.price_fetches_complete a on a.base_fetch_id = n.fetch_id and a.kind = 'append' and a.row_count > 0
+             group by n.symbol, n.first_date, n.last_date)`
 
 // answer is the one row a check returns, from found(item, reason), an
 // expression for how many were looked at and the date it is about.
@@ -92,19 +96,20 @@ var All = []Check{
  found as (select symbol as item, ` + lit(short) + ` as reason from priced where first_date > (select max(last_date) from priced) - interval '13 months') ` +
 			answer(`select count(*) from priced`, `select max(last_date) from priced`)},
 	{Name: "finra-rows", Title: "12. Short-interest dates with few rows", Reasons: []string{fewRows},
-		SQL: `with dates as (select settlement_date as d, count(*) as n from public.finra_short_interest group by 1),
+		SQL: `with dates as (select settlement_date as d, count(distinct symbol) as n from public.finra_short_interest group by 1),
  found as (select d::text as item, ` + lit(fewRows) + ` as reason from dates where n < 15378) ` +
 			answer(`select count(*) from dates`, `select max(d) from dates`)},
 	{Name: "listing-days", Title: "13. Listing days missing", Reasons: []string{noSnapshot},
 		SQL: `with runs as (select distinct snapshot_date as d from public.listing_snapshot_complete_runs),
- days as (select g::date as d from generate_series((select min(d) from runs), (select max(d) from runs), interval '1 day') g where extract(isodow from g) < 6),
+ days as (select g::date as d from generate_series((select min(d) from runs), (now() at time zone 'America/New_York')::date - 1, interval '1 day') g where extract(isodow from g) < 6),
  found as (select d::text as item, ` + lit(noSnapshot) + ` as reason from days where d not in (select d from runs)) ` +
-			answer(`select count(*) from days`, `select max(d) from runs`)},
+			answer(`select count(*) from days`, `select max(d) from days`)},
 	{Name: "listing-rows", Title: "13. Listing runs with far fewer rows than the run before", Reasons: []string{fewerListed},
 		SQL: `with runs as (select distinct on (snapshot_date) snapshot_date as d, row_counts from public.listing_snapshot_complete_runs
               order by snapshot_date, completed_at desc, run_id),
- counts as (select d, e.key as source, e.value::bigint as n, lag(e.value::bigint) over (partition by e.key order by d) as was
-              from runs cross join lateral jsonb_each_text(row_counts) e),
+ sources as (select distinct jsonb_object_keys(row_counts) as source from runs),
+ counts as (select d, n, lag(n) over (partition by source order by d) as was   -- a source a run lacks has no rows
+              from (select d, source, coalesce((row_counts ->> source)::bigint, 0) as n from runs cross join sources) x),
  found as (select d::text as item, ` + lit(fewerListed) + ` as reason from counts where n < was * 0.99 group by d) ` +
 			answer(`select count(*) from runs`, `select max(d) from runs`)},
 	{Name: "ids-dates", Title: "Listing dates the security ids did not read", Reasons: []string{notRead, passedOver},

@@ -88,7 +88,7 @@ Not held, in the order of their rank; `REPORT.md` has each one's source, cost an
 Reported, never blocking: the checks that stop a read are the ranking rig's (`rig/validate.py`), and so are the counts that need every price bar (long gaps, days without volume).
 The numbers are those of the readiness brief (chalupa-brain `workstreams/data-estate/briefs/2026-12-model-data-readiness.md`, section 4).
 
-Run at 2026-12-19T20:51:07Z.
+Run at 2026-12-19T21:01:52Z.
 
 | Check | Found | Of | As of |
 |---|---:|---:|---|

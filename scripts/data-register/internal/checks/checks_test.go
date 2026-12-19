@@ -78,6 +78,7 @@ func TestOnlySymbolsDatesAndOwnReasons(t *testing.T) {
 		"more found than held":    func(r *Row) { r.Of = 1 },
 		"no date":                 func(r *Row) { r.AsOf = "" },
 		"a negative count":        func(r *Row) { r.Found, r.Items = -1, nil },
+		"nothing looked at":       func(r *Row) { r.Found, r.Of, r.Items = 0, 0, nil },
 	} {
 		r := ok
 		r.Items = append([]Item(nil), ok.Items...)
