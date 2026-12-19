@@ -60,9 +60,13 @@
   # dead, so apply it to all of them at once, with --limit and
   # -e wg_serial=<how many>.
   serial: "{{ wg_serial | default(1) }}"
-  # A written config whose restart or reload handler was skipped by a later
-  # failure would look unchanged to the next run and never be applied.
-  force_handlers: true
+  # A gateway change is written on every host of the batch, then started on all.
+  # If one fails before that, none starts: a config written but not started is
+  # found and started by the next run.
+  any_errors_fatal: "{{ wg_gateway_apply | default(false) | bool }}"
+  # On a push, a change whose handler (saving iptables, reloading systemd) was
+  # skipped by a later failure would look done to the next run.
+  force_handlers: "{{ not (wg_gateway_apply | default(false) | bool) }}"
   roles:
     - wireguard_tunnel
 

@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It pings the peers named in `wg_peers`, so `wg_transit_peers` is gone.
 - `wireguard.yml` with `wg_gateway_apply=true` fails unless every peer answers through its own tunnel and each server joined to another by one can reach its etcd, and before it changes any gateway if one is unreachable or a server's etcd certificate does not list its tunnel address.
 - A gateway is not written unless every peer that gains a prefix from it (every peer, if its key changed or its wg0 is down) is in the same batch, so CI (which cannot reach `tpi1`) or a narrow `--limit` cannot apply half of a move.
+- A gateway change is written on every gateway of the run before any wg0 restarts; if one fails or drops off while writing, none restarts.
 - A push no longer starts a gateway's stopped wg0: it fails and says so. After a rollback it would have cut the gateway off again.
 - `test_mesh.py` fails CI on peers that disagree on a key, are listed on one side only, or answer through another tunnel.
 

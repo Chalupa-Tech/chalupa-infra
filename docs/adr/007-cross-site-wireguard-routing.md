@@ -75,11 +75,13 @@ Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
    Even so the moved paths, and everything else through a restarting wg0, are cut for some seconds, and for longer if the run fails half way.
    etcd and OpenBao keep their majority through that on dpi2 and dpi3, which reach each other over the LAN, so both must be up before the run, and neither may be restarted until it has passed.
    The run checks that for etcd; for OpenBao check that `openbao-0` and `openbao-2` are Ready (a sealed member is not).
-   If it fails half way, the machines stay reachable over Tailscale: run it again, or go back as in step 4.
+   If one machine fails while the configs are written, none is started. If one fails later, all stay reachable over Tailscale: run it again, or go back as in step 4.
+   A dry run (`--check`) first needs `wireguard-tools` on a new gateway: `ansible <node> -b -m apt -a name=wireguard-tools`.
    Nothing is written unless every one of them is reachable and ready, and the run fails unless every peer answers through wg0, has shaken hands, and (between servers) serves etcd to the other.
 4. To go back: on a gateway that had no wg0, `ansible <node> -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`.
    On the others, from the commit before the change: `ansible-playbook playbooks/wireguard.yml --limit <those gateways> -e wg_gateway_apply=true`.
    Keep the limit: without it the run stops at the first node that is down, with some gateways on the old tunnels and some on the new.
+   If one of those gateways is itself unreachable, leave it out of the limit and do it when it is back.
    Before this change the playbook did one host at a time, so the moved paths stay down until the last one is done.
    Then revert the change in the repo. Until that merges, a deploy stops at the gateway whose wg0 is down and does not start it.
    The old playbook also reported failed pings without failing, so check by hand: from dpi3, oracle1 and tpi1, `ping` the others' node addresses, and `kubectl get --raw /readyz/etcd` on each server.

@@ -58,14 +58,14 @@
   notify: Restart wg-quick
   when: wg_gateway_apply | bool
 
-- name: Restart wg0 on a config written but never applied
+- name: Start wg0 on a config written but never applied
   ansible.builtin.debug:
-    msg: "{{ wg_interface }} started before its config was last written: restarting it"
+    msg: "{{ wg_interface }} is not running its config file ({{ wireguard_tunnel_wg_live.stdout }}): starting it again"
   changed_when: true
   notify: Restart wg-quick
   when:
     - wg_gateway_apply | bool
-    - wireguard_tunnel_wg_live.stdout == 'stale'
+    - wireguard_tunnel_wg_live.stdout in ['stale', 'inactive']
 
 - name: Stop on a gateway config change that was not asked for
   ansible.builtin.fail:
@@ -84,12 +84,12 @@
     - not (wg_gateway_apply | bool)
     # Also in check mode: a dry run must stop where the real run would.
 
-# Never started on a push: a tunnel that was stopped on purpose (a rollback)
-# has peers that no longer route to it, and starting it cuts this node off.
-- name: Enable and start wg-quick service
+# Only the handler starts it, with the whole batch, so a failure before that
+# leaves every old tunnel running. Never on a push: a tunnel stopped on purpose
+# (a rollback) has peers that no longer route to it.
+- name: Enable the wg-quick service
   ansible.builtin.systemd:
     name: "wg-quick@{{ wg_interface }}"
-    state: started
     enabled: true
 
 - name: Ensure iptables-persistent is installed (OCI)
