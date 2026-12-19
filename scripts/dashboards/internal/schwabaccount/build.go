@@ -1,8 +1,9 @@
 // Package schwabaccount composes the live account's dashboard, which is
 // served only in the tenant's private Grafana organization
-// (docs/runbooks/grafana-private-organization.md). Every panel reads the
-// account tables through that organization's own datasource; nothing here may
-// use the main organization's datasources, which do not exist there.
+// (docs/runbooks/grafana-private-organization.md), with the market data that
+// belongs beside it. That organization has two datasources: its own database
+// login (datasources.SchwabAccount) and the metrics store under the name it
+// has in the main organization (datasources.Victoria). No other exists there.
 package schwabaccount
 
 import (
@@ -37,12 +38,13 @@ func accountVar() *dashboard.QueryVariableBuilder {
 func compose() (dashboard.Dashboard, error) {
 	return dashboard.NewDashboardBuilder(dashboardTitle).
 		Uid(dashboardUID).
-		Description("The live account, from its 15-minute snapshots. Private to this organization.").
+		Description("The live account, from its 15-minute snapshots, and its market data. Private to this organization.").
 		Tooltip(dashboard.DashboardCursorSyncCrosshair).
 		Tags([]string{"schwab", "account"}).
 		Refresh("5m").
 		Time("now-30d", "now").
 		WithVariable(accountVar()).
+		WithVariable(symbolVar()).
 		WithRow(layout.Row(100, 0, "Summary")).
 		WithPanel(accountValue(1)).
 		WithPanel(dayPnL(1)).
@@ -52,10 +54,15 @@ func compose() (dashboard.Dashboard, error) {
 		WithPanel(valueOverTime(5)).
 		WithRow(layout.Row(200, 14, "Positions")).
 		WithPanel(positions(15)).
-		WithPanel(allocation(25)).
-		WithPanel(dayPnLByPosition(25)).
-		WithRow(layout.Row(300, 35, "Orders")).
-		WithPanel(recentOrders(36)).
+		WithPanel(allocation(29)).
+		WithPanel(dayPnLByPosition(29)).
+		WithRow(layout.Row(400, 39, "Market")).
+		WithPanel(priceChart(40)).
+		WithPanel(quoteDetails(40)).
+		WithPanel(marketOverview(54)).
+		WithPanel(topMovers(64)).
+		WithRow(layout.Row(300, 72, "Orders")).
+		WithPanel(recentOrders(73)).
 		Build()
 }
 

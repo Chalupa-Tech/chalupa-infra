@@ -41,6 +41,7 @@ customProperties:
     value: NATS stream SCHWAB_MARKET, subjects market.movers.>, durable market-store; published by go-schwab-feed
   - property: readers
     value:
+      - "Grafana's private organization schwab-ddowell, dashboard schwab-account: Top Movers (k8s/platform/observability/files/private-orgs/schwab-account.json; role grafana_schwab_ddowell, SELECT in migration 032_grafana_schwab_ddowell_market.sql)"
       - Grafana panel Top Movers, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
   - property: clock
     value: { event: "time, the NATS envelope timestamp, go-schwab-feed's time when it built the message (internal/feed/publisher.go:87); Schwab gives no time", receipt: none }

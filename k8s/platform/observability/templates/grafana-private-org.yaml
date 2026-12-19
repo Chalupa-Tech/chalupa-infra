@@ -67,7 +67,11 @@ spec:
             - name: DB_USER
               value: "grafana_schwab_ddowell"
             - name: DB_TABLES
-              value: "account_snapshots position_snapshots order_status_history account_message_rejects orders transactions"
+              value: "account_snapshots position_snapshots order_status_history account_message_rejects orders transactions candles movers"
+            - name: METRICS_UID
+              value: "VictoriaMetrics"
+            - name: METRICS_URL
+              value: "http://vmsingle-vmstack.observability.svc.cluster.local.:8428"
             - name: DB_KV_PATH
               value: "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
             - name: DASHBOARD_FILE
