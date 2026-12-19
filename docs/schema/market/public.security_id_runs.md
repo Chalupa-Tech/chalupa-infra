@@ -17,7 +17,7 @@ One row per listing date assign_security_ids() has read. A date is read once; a 
 | returned | integer |  | false |  |  | symbols that came back to the id they had |
 | gone | integer |  | false |  |  | symbols of the run before that are not in this one, renamed ones included |
 | new_number | integer |  | false |  |  | symbols in both runs whose SEC company number changed |
-| handed_over | integer |  | false |  |  | of those, the ones whose name changed too: another company has the symbol now |
+| handed_over | integer |  | false |  |  | symbols in both runs that another company has now |
 | ambiguous | integer |  | false |  |  | new symbols that matched a gone one in more than one way: minted as new, to be looked at |
 | skipped | boolean | false | false |  |  | the date was passed over by hand: nothing was read, every count is 0 |
 | processed_at | timestamp with time zone | now() | false |  |  | when the date was read |

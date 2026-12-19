@@ -1313,6 +1313,12 @@
      "comment": "the snapshot date the name last changed"
     },
     {
+     "name": "matched_by_name_on",
+     "type": "date",
+     "nullable": true,
+     "comment": "the date the id took its symbol by name alone, its SEC number missing from that day's file; NULL once the number agreed, and another number means another company"
+    },
+    {
      "name": "security_class",
      "type": "text",
      "nullable": false,
@@ -1567,6 +1573,12 @@
       "valid_from"
      ]
     }
+   ],
+   "triggers": [
+    {
+     "name": "security_symbols_one_at_a_time",
+     "def": "CREATE TRIGGER security_symbols_one_at_a_time AFTER INSERT OR UPDATE OF source, symbol, valid_from, valid_to ON public.security_symbols FOR EACH ROW EXECUTE FUNCTION security_symbols_no_overlap()"
+    }
    ]
   },
   {
@@ -1626,7 +1638,7 @@
      "name": "handed_over",
      "type": "integer",
      "nullable": false,
-     "comment": "of those, the ones whose name changed too: another company has the symbol now"
+     "comment": "symbols in both runs that another company has now"
     },
     {
      "name": "ambiguous",
