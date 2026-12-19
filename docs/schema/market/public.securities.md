@@ -11,6 +11,8 @@ One row per security, with our own id, minted from the daily listing snapshot by
 | ---- | ---- | ------- | -------- | -------- | ------- | ------- |
 | security_id | bigint |  | false | [public.security_symbols](public.security_symbols.md) |  | our id: never reused and never changed; it starts on 2026-12-08, the first snapshot |
 | name | text |  | true |  |  | the newest name in Nasdaq Trader's lists; NULL after a purge of that source |
+| former_name | text |  | true |  |  | the name before this one, NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word |
+| name_changed_on | date |  | true |  |  | the snapshot date the name last changed |
 | security_class | text |  | false |  |  | common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots) |
 | is_etf | boolean |  | true |  |  | the exchange list's fund flag |
 | cik | bigint |  | true |  |  | the SEC's number of the company that issued it, the newest known; it can change under one id (a new holding company) |

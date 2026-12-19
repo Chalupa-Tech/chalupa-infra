@@ -1301,6 +1301,18 @@
      "comment": "the newest name in Nasdaq Trader's lists; NULL after a purge of that source"
     },
     {
+     "name": "former_name",
+     "type": "text",
+     "nullable": true,
+     "comment": "the name before this one, NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word"
+    },
+    {
+     "name": "name_changed_on",
+     "type": "date",
+     "nullable": true,
+     "comment": "the snapshot date the name last changed"
+    },
+    {
      "name": "security_class",
      "type": "text",
      "nullable": false,
@@ -1460,6 +1472,14 @@
      ]
     },
     {
+     "name": "security_symbols_one_listing",
+     "def": "CREATE UNIQUE INDEX security_symbols_one_listing ON public.security_symbols USING btree (security_id) WHERE ((source = 'listing'::text) AND (valid_to IS NULL))",
+     "table": "public.security_symbols",
+     "columns": [
+      "security_id"
+     ]
+    },
+    {
      "name": "security_symbols_by_id",
      "def": "CREATE INDEX security_symbols_by_id ON public.security_symbols USING btree (security_id, source)",
      "table": "public.security_symbols",
@@ -1613,6 +1633,13 @@
      "type": "integer",
      "nullable": false,
      "comment": "new symbols that matched a gone one in more than one way: minted as new, to be looked at"
+    },
+    {
+     "name": "skipped",
+     "type": "boolean",
+     "nullable": false,
+     "default": "false",
+     "comment": "the date was passed over by hand: nothing was read, every count is 0"
     },
     {
      "name": "processed_at",

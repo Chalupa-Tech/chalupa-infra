@@ -37,6 +37,7 @@ One row per source, symbol and the dates it held, with the security it named. On
 | ---- | ---------- |
 | security_symbols_pkey | CREATE UNIQUE INDEX security_symbols_pkey ON public.security_symbols USING btree (source, symbol, valid_from) |
 | security_symbols_one_open | CREATE UNIQUE INDEX security_symbols_one_open ON public.security_symbols USING btree (source, symbol) WHERE (valid_to IS NULL) |
+| security_symbols_one_listing | CREATE UNIQUE INDEX security_symbols_one_listing ON public.security_symbols USING btree (security_id) WHERE ((source = 'listing'::text) AND (valid_to IS NULL)) |
 | security_symbols_by_id | CREATE INDEX security_symbols_by_id ON public.security_symbols USING btree (security_id, source) |
 
 ---
