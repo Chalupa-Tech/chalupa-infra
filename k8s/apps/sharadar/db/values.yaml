@@ -33,6 +33,13 @@ resources:
 nodeSelector:
   compute-class: pi5
   topology.kubernetes.io/zone: site-dpi
+# The nodes its pod may run on, most preferred first. Not dpi3, where the market
+# database's primary normally runs: a load would compete with it (platform phase
+# 155). dpi2 holds that database's standby, so after a failover to dpi2 start no
+# load until the primary is back on dpi3. dpi1 is second: 8 GB, and vmsingle.
+# This places the pod only. The volume's replicas were put on dpi1 and dpi2 by
+# hand, and a rebuild may choose dpi3 again: read nodes.longhorn.io.
+nodes: [dpi2, dpi1]
 
 vault:
   server: "http://openbao.openbao.svc.cluster.local:8200"
