@@ -371,7 +371,8 @@ ALTER TABLE public.forward_log_rankings ADD COLUMN IF NOT EXISTS security_id big
 
 -- The log is never changed, so a wrong id would stay. Checked at commit, when the entry's rows are all there: an id
 -- is the one its symbol had on the entry's one reference date, and that date's listing was read (a symbol may have
--- changed hands on a list not read yet). No id is always taken: the writer before these columns sends none, and a
+-- changed hands on a list not read yet). A licensed vendor's row gives none: the log is never deleted from, and a
+-- subscription's rows are. No id is always taken: the writer before these columns sends none, and a
 -- name without one can be looked up later by its symbol and the date.
 CREATE OR REPLACE FUNCTION public.forward_log_security_id_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
@@ -394,7 +395,7 @@ BEGIN
       NEW.security_id, coalesce(on_day::text, 'no known date') USING ERRCODE = 'check_violation';
   END IF;
   SELECT y.security_id INTO want FROM public.security_symbols y
-   WHERE y.source = 'schwab' AND y.symbol = NEW.symbol AND y.valid_from <= on_day AND (y.valid_to IS NULL OR y.valid_to >= on_day);
+   WHERE y.source = 'schwab' AND y.vendor = 'free' AND y.symbol = NEW.symbol AND y.valid_from <= on_day AND (y.valid_to IS NULL OR y.valid_to >= on_day);
   IF NEW.security_id IS DISTINCT FROM want THEN
     RAISE EXCEPTION '%: % is written with security id %, and on % it had %', TG_TABLE_NAME, NEW.symbol,
       NEW.security_id, on_day, coalesce(want::text, 'none') USING ERRCODE = 'check_violation';

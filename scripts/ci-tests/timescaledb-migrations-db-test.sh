@@ -2207,6 +2207,9 @@ fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-02-25)" "an id on a date not 
 fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-02-21)" "an id on a date passed over" "the listing of 2090-02-21 was not read"
 fw_refused "$(log031 LATE "$is" "$is" 2090-01-09 "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
       VALUES ('$E31', 2, 'KEEP', 0.4, 1, 10, '2090-01-08', '00000000-0000-0000-0000-0000000000ff');")" "picks of two dates" "closes of two dates"
+sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) VALUES ($keepid, 'schwab', 'LIC', '2090-02-20', 'acme', 'sub-1')"
+fw_refused "$(log031 LIC "$keepid" "$keepid" 2090-02-24)" "an id only a licensed row gives" "on 2090-02-24 it had none"
+sql "DELETE FROM security_symbols WHERE vendor = 'acme'"
 # A list without the numbers of 301 symbols, or cut short by 301, is refused whole until someone says it is real, and that
 # counts for the first waiting date alone.
 sql "INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) SELECT 'X' || g, 'common', DATE '2090-01-06', gen_random_uuid(), 'new_symbol' FROM generate_series(1, 301) g;
