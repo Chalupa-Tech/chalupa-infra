@@ -435,19 +435,28 @@ jobs:
               --base main)
           fi
           echo "Promotion PR: $PR_URL"
-          # --auto is refused when the PR is already clean; merge directly then.
-          # It is also refused in a repo with auto-merge off. That is not a
-          # failure: the PR is open and waits for /release, whose config check
-          # auto-merge would skip. Do not merge it here.
+          # With auto-merge off the PR waits for /release, whose config check a
+          # merge here would skip. Read the setting and do not call gh pr merge
+          # at all: with --auto it merges a mergeable PR at once instead of
+          # being refused (go-event-feed #2, #8 and #11 merged themselves).
+          # Only 'true' merges.
           NEXT="The release is cut by the Release run on that PR's merge commit."
-          if ! MERGE_OUT=$(gh pr merge "$PR_URL" -R "$REPO" --squash --auto --delete-branch 2>&1); then
+          AUTO_ALLOWED=$(gh api "repos/$REPO" --jq .allow_auto_merge)
+          if [[ "$AUTO_ALLOWED" != "true" ]]; then
+            if [[ "$AUTO_ALLOWED" == "false" ]]; then
+              WHY="Auto-merge is off in this repository"
+              LEVEL=notice
+            else
+              WHY="The auto-merge setting of this repository could not be read"
+              LEVEL=warning
+            fi
+            echo "::$LEVEL title=Promotion PR waits for a merge::$WHY. Merge $PR_URL with /release."
+            NEXT="$WHY, so the PR waits for \`/release\`. $NEXT"
+          # --auto is refused when the PR is already clean; merge directly then.
+          elif ! MERGE_OUT=$(gh pr merge "$PR_URL" -R "$REPO" --squash --auto --delete-branch 2>&1); then
             if [[ "$MERGE_OUT" == *"clean status"* ]]; then
               echo "Promotion PR is already clean; merging directly."
               gh pr merge "$PR_URL" -R "$REPO" --squash --delete-branch
-            elif grep -qiF "auto merge is not allowed for this repository" <<< "$MERGE_OUT"; then
-              echo "$MERGE_OUT"
-              echo "::notice title=Promotion PR waits for a merge::Auto-merge is off in this repository. Merge $PR_URL with /release."
-              NEXT="Auto-merge is off in this repository, so the PR waits for \`/release\`. $NEXT"
             else
               echo "$MERGE_OUT" >&2
               exit 1
@@ -796,9 +805,9 @@ jobs:
 
           # GitHub refuses --auto when nothing is pending (the PR is already
           # clean). Merge directly then; any other refusal fails the job.
-          # That includes "Auto merge is not allowed", which the promotion step
-          # accepts: this PR is in chalupa-infra, where auto-merge is on and
-          # nothing else would merge the deploy.
+          # That includes "Auto merge is not allowed". Unlike the promotion step,
+          # this does not leave the PR waiting: it is in chalupa-infra, where
+          # auto-merge is on and nothing else would merge the deploy.
           # Either merge only the commit this job pushed.
           if ! MERGE_OUT=$(gh pr merge "$PR_URL" --squash --auto --match-head-commit "$HEAD_SHA" 2>&1); then
             if [[ "$MERGE_OUT" == *"clean status"* ]]; then

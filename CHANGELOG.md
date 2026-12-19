@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed (platform phase 157: opening a promotion PR is not a failed release)
 
 - In a repository with auto-merge off, the reusable Release workflow now succeeds after it opens the promotion PR, with a notice that the PR waits for `/release`.
-  A PR that is already clean is still merged directly, and any other refusal still fails the run.
+- In such a repository it also no longer calls `gh pr merge` on the promotion PR, which could merge a mergeable PR at once and skip `/release` (go-event-feed #2, #8 and #11).
+  In a repository with auto-merge on, nothing changes: a clean PR is still merged directly, and any other refusal still fails the run.
 
 ### Changed (platform phase 144: losing a node no longer takes the market database with it)
 
