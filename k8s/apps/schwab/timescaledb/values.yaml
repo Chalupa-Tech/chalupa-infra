@@ -41,6 +41,9 @@ database:
   # go-event-feed's headline tagger: writes headline_tags and reads company names, granted in migration 023.
   headlineTaggerUser: headline_tagger
   headlineTaggerConnectionLimit: 3
+  # Grafana's private organization for this tenant: SELECT on the live account's six tables, granted in migration 028.
+  grafanaAccountUser: grafana_schwab_ddowell
+  grafanaAccountConnectionLimit: 5
 
 # The volume can be grown here (CloudNativePG expands it online) but never shrunk.
 # Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
@@ -80,6 +83,9 @@ vault:
   monthlyReportSecretPath: "secret/data/schwab-ddowell/timescaledb/monthly_report"
   # Read by this chart (the managed role) and by go-event-feed's chart for the headline tagger's Deployment.
   headlineTaggerSecretPath: "secret/data/schwab-ddowell/timescaledb/headline_tagger"
+  # Read by this chart (the managed role) and by the observability chart's grafana-private-org Job, whose OpenBao policy
+  # reads this path and Grafana's admin login.
+  grafanaAccountSecretPath: "secret/data/schwab-ddowell/timescaledb/grafana_schwab_ddowell"
 
 # PostSync Job that applies migrations/*.sql (docs/timescaledb-migrations.md).
 migrations:
