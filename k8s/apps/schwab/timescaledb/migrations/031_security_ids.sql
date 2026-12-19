@@ -182,6 +182,9 @@ DECLARE
   skip_date date := (config ->> 'skip')::date;
   n_listed int; n_minted int; n_renamed int; n_returned int; n_gone int; n_number int; n_handed int; n_ambiguous int;
 BEGIN
+  IF config - ARRAY['skip', 'allow_gone', 'run', 'first_min'] <> '{}' THEN   -- a mistyped skip would take the date in
+    RAISE EXCEPTION 'unknown option in %: skip, allow_gone, run and first_min are known', config;
+  END IF;
   IF (config ? 'allow_gone') <> (config ? 'run') THEN
     RAISE EXCEPTION 'allow_gone and run go together: the allowance is for the one listing run someone looked at';
   END IF;

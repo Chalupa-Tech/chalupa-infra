@@ -2436,6 +2436,7 @@ same031 HOLD 2090-01-22 HOLE 2090-01-23 "the holder that moved"
 other031 SOLE 2090-01-22 SOLE 2090-01-24 "a number two shares have on the day of the return"
 # A date that has no listing, or was read, is no date to skip.
 refused031 "the skip of a date that has no listing" "nothing was skipped" "'{\"skip\": \"2090-02-18\"}'"
+refused031 "a mistyped skip" "unknown option" "'{\"skp\": \"2090-02-18\"}'"
 refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": \"2090-01-24\"}'"
 # A run that lost a row since it completed is refused, the date before it kept; skipping it loses no other date.
 for day in 20 21; do listing031 "2090-02-$day" "${keep[@]}" "RB|Reb|common|41"; done
