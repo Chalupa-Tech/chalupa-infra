@@ -15,6 +15,24 @@ So the account's dashboard and the datasource behind it are in an organization o
 
 The Job exists because the organization cannot be provisioned from files: Grafana's provisioning returns an error when a file names an organization that does not exist, so a Grafana that lost its volume could not start.
 
+## Who gets in, and as what
+
+Grafana takes both from the login's OpenBao groups at each login (`org_mapping` in `k8s/platform/observability/values.yaml`):
+
+| Group | Organization | Role | Members |
+|---|---|---|---|
+| `grafana-admin` | main (id 1) | Admin | ddowell, tbigelow |
+| `grafana-schwab-ddowell` | `schwab-ddowell` (id 2) | Admin | ddowell |
+
+A login in neither group is refused.
+Members are the `login_groups` of `managed_users` in `ansible/inventory/group_vars/all/vars.yml`.
+To add a group, merge the Ansible half first and the Grafana half when `deploy-infra` has finished: Argo CD applies Grafana's settings minutes after a merge, before the group exists.
+A change takes effect at the next login; sign out of Grafana to get it.
+To open the account's dashboard, switch organization in the menu at the top left.
+
+**If nobody can log in:** open `https://grafana.chalupatech.com/login?disableAutoLogin=true` and log in as Grafana's own admin, whose name and password are at OpenBao `secret/platform/grafana/admin-password`.
+Then revert the change to `auth.generic_oauth`.
+
 ## Who can read the account's data
 
 - Members of the organization, through Grafana.
