@@ -841,7 +841,7 @@ Limitations: Declared by go-schwab-feed (internal/feed/prices_publisher.go), not
 | Quality | completeness: the fetch message carries the row count, which the store compares with what it stored before it calls the fetch complete, timeliness: none, uniqueness: Nats-Msg-Id dedup window 2 minutes, validity: none on the stream; the consumer skips bad messages by reason |
 | Backup | none |
 | Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; the load Jobs' status (a full discard-new stream makes the loader wait and retry, and a load it abandons exits non-zero); marketstore_price_messages_skipped_total, alert: PriceLoadFailed, PriceFetchFailed, PriceRowsSkipped (NatsStreamAtByteCap warns of low headroom, not of loss) |
-| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml); PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml) |
+| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-prices (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the publisher's errors (alert-rules.yaml); PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices (PriceLoadFailed also the month-end one, go-schwab-feed-prices-month-end); RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1600,8 +1600,8 @@ Limitations: entry_hash is computed and checked by the rig, not the database; th
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a model entry has its lines and ranking at commit (deferred trigger), timeliness: a model entry after its first open is refused, uniqueness: (period, book, model_id, comparator); prev_hash unique, validity: an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log), alert: ForwardLogCheckFailed, ForwardLogCheckMissed |
-| Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml) |
+| Loss signal | signal: rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log), alert: ForwardLogCheckFailed, ForwardLogCheckMissed; a month with no model ranking: MonthlyRankingNotRecorded |
+| Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml); MonthlyRankingNotRecorded, MonthlyRankingCheckMissing: the database exporter's forward_log_month count, from 2027-02 (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -2753,7 +2753,7 @@ Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adj
 | Quality | completeness: a fetch is complete only when its stored rows equal its declared row_count and dates (price_fetches trigger), timeliness: the monthly job; marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: primary key (source, symbol, trade_date, fetch_id), validity: a row joins only a loading fetch of its own source and symbol, or for raw_daily of its session (trigger); unadjusted rows join only raw_daily fetches (trigger, migration 027); adjustment check constraint; row_hash length |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_price_fetches_total{outcome="failed"}; marketstore_price_messages_skipped_total; the load Jobs' status and last success; not seen: up to 5% of symbols the loader refuses in a run that exits 0 (market-data phase 28i decides that exit), alert: PriceFetchFailed, PriceRowsSkipped, PriceLoadFailed, PriceLoadMissed, RawDailyPricesMissed |
-| Alerts | PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml) |
+| Alerts | PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices (PriceLoadFailed also the month-end one, go-schwab-feed-prices-month-end); RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -2796,7 +2796,7 @@ Limitations: A fetch whose closing message never arrived stays loading for ever 
 | Quality | completeness: a trigger refuses a complete row whose declared count or dates differ from the stored rows, and any row after a complete one, timeliness: marketstore_price_last_complete_fetch_timestamp_seconds, uniqueness: one complete row per fetch, and one complete raw_daily fetch per source and session (unique partial indexes), validity: check constraints on kind, base_fetch_id, symbol and completed_at |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_price_fetches_total{outcome="failed"}; the load Jobs' status and last success; not seen: up to 5% of symbols the loader refuses in a run that exits 0 (market-data phase 28i decides that exit), alert: PriceFetchFailed, PriceLoadFailed, PriceLoadMissed, RawDailyPricesMissed |
-| Alerts | PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml) |
+| Alerts | PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml); PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices (PriceLoadFailed also the month-end one, go-schwab-feed-prices-month-end); RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 

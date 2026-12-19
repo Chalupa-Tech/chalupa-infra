@@ -36,6 +36,7 @@ data:
             description: "1 when the WAL it needs is gone: the replica has to be rebuilt"
     forward_log_month:
       primary: true
+      target_databases: [{{ .Values.database.name | quote }}]
       query: "SELECT p.period, p.period_number, EXTRACT(EPOCH FROM p.month_start)::float AS month_start, EXTRACT(EPOCH FROM public.forward_log_first_open(p.period))::float AS first_open, (SELECT count(*) FROM public.forward_log_entries e WHERE e.period = p.period AND e.book <> 'comparator') AS model_entries FROM (SELECT to_char(m, 'YYYY-MM') AS period, to_char(m, 'YYYYMM')::int AS period_number, m AT TIME ZONE 'America/New_York' AS month_start FROM date_trunc('month', now() AT TIME ZONE 'America/New_York') m) p"
       metrics:
         - period:

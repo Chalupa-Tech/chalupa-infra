@@ -43,7 +43,7 @@ bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; 
 
 Rotation and removal follow the reader's steps above, with the writer's names (`timescaledb-forward-log-writer-secret`, `forward-log-writer-db`, `ranking-rig-writer-policy`); a removal migration revokes its grants on the forward log's tables, `kalshi_trade_log`, `security_symbols`, `security_id_runs` and `record_manual_action`, and the log's rows stay.
 
-The monthly CronJob runs `rig record` at 1:00 and 6:00 AM New York on days 1 to 3, before the month's first open (a run skips what is recorded, and one after the open does nothing), and stays suspended (`monthly.enabled: false`) until data-estate phase 1u freezes the first production model in the rig's `rig/production.yaml`.
+The monthly CronJob runs `rig record` at 1:30, 6:30 and 8:30 AM New York on days 1 to 3, before the month's first open (a run skips what is recorded, and one after the open does nothing), and stays suspended (`monthly.enabled: false`) until data-estate phase 1u freezes the first production model in the rig's `rig/production.yaml`.
 
 The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New York (data-estate phase 3n), as the writer, in a read-only transaction and without the rig's volume; an empty log passes.
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.

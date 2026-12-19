@@ -80,13 +80,15 @@ assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] f
 
 # MonthlyRankingNotRecorded allows for these runs, and reads metrics the database's chart defines.
 monthly = rig["rig-monthly"]
-assert (monthly["schedule"], monthly["timeZone"]) == ("0 1,6 1-3 * *", "America/New_York"), monthly["schedule"]
+assert (monthly["schedule"], monthly["timeZone"]) == ("30 1,6,8 1-3 * *", "America/New_York"), monthly["schedule"]
 load = feed["go-schwab-feed-prices-month-end"]
-assert (load["schedule"], load["timeZone"]) == ("15 0,5 1-5,25-31 * *", "America/New_York"), load["schedule"]
+assert (load["schedule"], load["timeZone"]) == ("15 0,5 1-3,25-31 * *", "America/New_York"), load["schedule"]
 metrics = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
 month = yaml.safe_load(metrics["data"]["queries"])["forward_log_month"]
 own = {"cnpg_forward_log_month_" + k for m in month["metrics"] for k, v in m.items() if v["usage"] == "GAUGE"}
 read = {m for r in rules for m in re.findall(r"cnpg_forward_log_month_\w+", r["expr"])}
+cluster = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "Cluster"][0]
+assert month["target_databases"] == [cluster["spec"]["bootstrap"]["initdb"]["database"]], "the log is in the application database"
 assert month["primary"] is True and read == own, (read, own)
 
 # ListingDayMissing rests on the poll's hour.
