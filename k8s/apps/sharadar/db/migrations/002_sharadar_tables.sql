@@ -37,7 +37,7 @@ CREATE TABLE sharadar.pulls (
   tickers_pull text NOT NULL,                 -- the pull whose `tickers` mapped this one's symbols
   tickers_sha256 text NOT NULL,               -- that `tickers` file: one pull is never mapped by two
   manifest_sha256 text NOT NULL,
-  table_count  integer NOT NULL CHECK (table_count > 0),    -- the tables its manifest records
+  files        jsonb NOT NULL CHECK (jsonb_typeof(files) = 'object' AND files <> '{}'),  -- {table: sha256} of every file it records
   verified_at  timestamptz                    -- set once every table of the pull is loaded; read no pull without it
 );
 -- One row per table loaded from a pull, written in the same transaction as its rows.
@@ -678,15 +678,26 @@ ALTER FUNCTION sharadar.compress_before(name, date) OWNER TO sharadar_owner;
 REVOKE ALL ON FUNCTION sharadar.compress_before(name, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION sharadar.compress_before(name, date) TO sharadar_loader;
 
--- A pull is closed once it is verified or another pull follows it, and a closed pull takes no more
--- tables: what the set answers as of it is then fixed. Numbers run on with no gap, so a rebuild gives
--- each pull its own again. The version tables carry no such trigger (200 million rows a load): the
--- loader counts each table's current rows against the file before it commits.
--- All three take one lock first, held to the commit, so a pull cannot close while a table of it is
--- being loaded; the statement after the lock sees what was committed before it.
+-- Pulls are loaded one at a time, whole. The next one starts only when the last is verified, a verified
+-- pull takes no more tables, and a pull is verified once every file its manifest records is loaded: what
+-- the set answers as of a verified pull is then fixed, and numbers run on with no gap, so a rebuild gives
+-- each pull its own again. The version tables carry no such trigger (200 million rows a load): the loader
+-- counts each table's current rows against the file before it commits.
+-- Every step takes one lock first, held to the commit. Only under READ COMMITTED does the statement after
+-- the lock see what was committed before it, so no other isolation is let in.
+CREATE FUNCTION sharadar.pull_lock() RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'pulls are written under READ COMMITTED only' USING ERRCODE = 'invalid_transaction_state';
+  END IF;
+  PERFORM pg_advisory_xact_lock(529004);
+END $fn$;
 CREATE FUNCTION sharadar.pull_is_next() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
-  PERFORM pg_advisory_xact_lock(529004);
+  PERFORM sharadar.pull_lock();
+  IF EXISTS (SELECT FROM sharadar.pulls WHERE verified_at IS NULL) THEN
+    RAISE EXCEPTION 'the last pull is not verified' USING ERRCODE = 'check_violation';
+  END IF;
   IF NEW.verified_at IS NOT NULL OR NEW.pull_no <> (SELECT coalesce(max(pull_no), 0) + 1 FROM sharadar.pulls) THEN
     RAISE EXCEPTION 'not the next pull' USING ERRCODE = 'check_violation';
   END IF;
@@ -695,31 +706,33 @@ END $fn$;
 CREATE TRIGGER pull_is_next BEFORE INSERT ON sharadar.pulls FOR EACH ROW EXECUTE FUNCTION sharadar.pull_is_next();
 CREATE FUNCTION sharadar.pull_is_open() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
-  PERFORM pg_advisory_xact_lock(529004);
-  IF EXISTS (SELECT FROM sharadar.pulls WHERE pull_no > NEW.pull_no OR (pull_no = NEW.pull_no AND verified_at IS NOT NULL)) THEN
-    RAISE EXCEPTION 'the pull is closed' USING ERRCODE = 'check_violation';
+  PERFORM sharadar.pull_lock();
+  IF NOT EXISTS (SELECT FROM sharadar.pulls WHERE pull_no = NEW.pull_no AND verified_at IS NULL
+                 AND files ->> NEW.table_name = NEW.file_sha256) THEN
+    RAISE EXCEPTION 'the pull is closed, or does not record this file' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
 END $fn$;
 CREATE TRIGGER pull_is_open BEFORE INSERT ON sharadar.pull_tables FOR EACH ROW EXECUTE FUNCTION sharadar.pull_is_open();
--- Marks the newest pull verified, once every table its manifest records is loaded, and never back;
--- the loader has no UPDATE on `pulls`. A pull verified already stays as it is.
+-- Marks a pull verified, and never back; the loader has no UPDATE on `pulls`. A pull verified already
+-- stays as it is. The trigger above lets in only files the pull records, one row each (the key), so an
+-- equal count is every one of them.
 CREATE FUNCTION sharadar.verify_pull(p_pull_no integer) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
-  PERFORM pg_advisory_xact_lock(529004);
+  PERFORM sharadar.pull_lock();
   IF EXISTS (SELECT FROM sharadar.pulls WHERE pull_no = p_pull_no AND verified_at IS NOT NULL) THEN
     RETURN;
   END IF;
   UPDATE sharadar.pulls p SET verified_at = now()
-  WHERE pull_no = p_pull_no AND pull_no = (SELECT max(pull_no) FROM sharadar.pulls)
-    AND table_count = (SELECT count(*) FROM sharadar.pull_tables t WHERE t.pull_no = p.pull_no);
+  WHERE pull_no = p_pull_no
+    AND (SELECT count(*) FROM jsonb_object_keys(files)) = (SELECT count(*) FROM sharadar.pull_tables t WHERE t.pull_no = p.pull_no);
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'the pull is not complete, or not the newest' USING ERRCODE = 'check_violation';
+    RAISE EXCEPTION 'the pull is not complete' USING ERRCODE = 'check_violation';
   END IF;
 END $fn$;
-REVOKE ALL ON FUNCTION sharadar.verify_pull(integer), sharadar.pull_is_next(), sharadar.pull_is_open() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION sharadar.verify_pull(integer) TO sharadar_loader;
+REVOKE ALL ON FUNCTION sharadar.pull_lock(), sharadar.verify_pull(integer), sharadar.pull_is_next(), sharadar.pull_is_open() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION sharadar.pull_lock(), sharadar.verify_pull(integer) TO sharadar_loader;
 
 -- A version, a retirement and a load record are never changed or removed: the writer keeps INSERT and
 -- SELECT everywhere, UPDATE and DELETE only on its own bookkeeping.

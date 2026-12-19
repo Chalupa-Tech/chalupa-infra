@@ -111,7 +111,7 @@ got="$(sql "SELECT string_agg(hypertable_name || ':' || coalesce(seg, '-'), ' ' 
 [ "$got" = "daily:sec_id fundamentals:- funds:sec_id holdings:sec_id insiders:sec_id metrics:sec_id stocks:sec_id" ] || fail "compression: $got"
 
 echo "== the loader writes and compresses; it changes and removes nothing"
-as sharadar_loader "INSERT INTO sharadar.pulls VALUES (1, 'p1', now(), 'p1', 'x', 'x', 2);
+as sharadar_loader "INSERT INTO sharadar.pulls VALUES (1, 'p1', now(), 'p1', 'x', 'x', '{\"stocks\": \"x\", \"funds\": \"x\"}');
   INSERT INTO sharadar.stocks (sec_id, permaticker, ticker, date, close, received_at, first_pull)
     SELECT s, s, 'T' || s, d::date, 1.50, now(), 1 FROM generate_series(1, 3) s, generate_series('2020-01-02'::date, '2023-01-02', '7 days') d"
 [ "$(as sharadar_loader "SELECT sharadar.compress_before('stocks', 'infinity')")" -ge 3 ] || fail "nothing was compressed"
@@ -128,9 +128,13 @@ refused sharadar_loader "UPDATE sharadar.stocks SET close = 1"
 refused sharadar_loader "UPDATE sharadar.pulls SET received_at = now()"
 refused sharadar_loader "UPDATE sharadar.pulls SET verified_at = NULL"
 closed() { if as sharadar_loader "$1" >/dev/null 2>"$work/err"; then fail "a closed pull was changed: $1"; fi; grep -q "$2" "$work/err" || fail "another reason: $(cat "$work/err")"; }
-load() { echo "INSERT INTO sharadar.pull_tables VALUES ($1, '$2', 'x', 1, 1, 0, 0)"; }
+load() { echo "INSERT INTO sharadar.pull_tables VALUES ($1, '$2', '${3:-x}', 1, 1, 0, 0)"; }
+pull() { echo "INSERT INTO sharadar.pulls VALUES ($1, 'p$1', now(), 'p$1', 'x', 'x', '{\"stocks\": \"x\", \"funds\": \"x\"}'${2:-})"; }
 as sharadar_loader "$(load 1 stocks)"
+closed "$(load 1 daily)" "does not record this file"
+closed "$(load 1 funds other)" "does not record this file"
 closed "SELECT sharadar.verify_pull(1)" "the pull is not complete"
+closed "$(pull 2)" "the last pull is not verified"
 # A table being loaded holds the pull open: closing it waits for that commit.
 mkfifo "$work/hold"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <"$work/hold" >"$work/held" 2>&1 & holder=$!
@@ -138,19 +142,17 @@ exec 7>"$work/hold"
 echo "BEGIN; SET ROLE sharadar_loader; $(load 1 funds); SELECT 'loading';" >&7
 for _ in $(seq 1 50); do grep -q loading "$work/held" && break; sleep 0.2; done
 grep -q loading "$work/held" || fail "the open load did not start: $(cat "$work/held")"
-for s in "SELECT sharadar.verify_pull(1)" "INSERT INTO sharadar.pulls VALUES (2, 'p2', now(), 'p2', 'x', 'x', 2)"; do
-  if as sharadar_loader "SET lock_timeout = '500ms'; $s" >/dev/null 2>"$work/err"; then fail "a pull closed under an open load: $s"; fi
-  grep -q "lock timeout" "$work/err" || fail "another reason: $(cat "$work/err")"
-done
+closed "SET lock_timeout = '500ms'; SELECT sharadar.verify_pull(1)" "lock timeout"
 echo "COMMIT;" >&7; exec 7>&-; wait "$holder" || fail "the open load: $(cat "$work/held")"
 as sharadar_loader "SELECT sharadar.verify_pull(1); SELECT sharadar.verify_pull(1)" >/dev/null
 [ "$(sql "SELECT count(verified_at) FROM sharadar.pulls")" = 1 ] || fail "the pull was not marked"
-closed "$(load 1 daily)" "the pull is closed"
-closed "INSERT INTO sharadar.pulls VALUES (3, 'p3', now(), 'p3', 'x', 'x', 2)" "not the next pull"
-closed "INSERT INTO sharadar.pulls VALUES (2, 'p2', now(), 'p2', 'x', 'x', 2, now())" "not the next pull"
-as sharadar_loader "INSERT INTO sharadar.pulls VALUES (2, 'p2', now(), 'p2', 'x', 'x', 1), (3, 'p3', now(), 'p3', 'x', 'x', 2)"
-closed "SELECT sharadar.verify_pull(2)" "not the newest"
-closed "$(load 2 funds)" "the pull is closed"
+closed "$(load 1 funds)" "the pull is closed"
+closed "$(pull 3)" "not the next pull"
+closed "$(pull 2 ", now()")" "not the next pull"
+for s in "$(pull 2)" "$(load 1 funds)" "SELECT sharadar.verify_pull(1)"; do
+  closed "BEGIN ISOLATION LEVEL REPEATABLE READ; $s" "READ COMMITTED only"
+done
+as sharadar_loader "$(pull 2)"
 # A table a later migration adds is append-only too.
 sql "BEGIN; SET LOCAL ROLE sharadar_owner; CREATE TABLE sharadar.later (x int); COMMIT"
 as sharadar_loader "INSERT INTO sharadar.later VALUES (1)"
@@ -164,7 +166,7 @@ refused sharadar_loader "CREATE TABLE public.copy (x int)"
 echo "== the readers read; nobody else does"
 for r in sharadar_checks sharadar_derived; do
   [ "$(as "$r" "SELECT count(*) FROM sharadar.stocks WHERE sec_id = 1")" -gt 100 ] || fail "$r cannot read"
-  refused "$r" "INSERT INTO sharadar.pulls VALUES (4, 'p4', now(), 'p4', 'x', 'x', 1)"
+  refused "$r" "$(pull 3)"
   refused "$r" "SELECT lo_create(0)"
   for other in postgres template1; do
     [ "$(sql "SELECT has_database_privilege('$r', '$other', 'CONNECT') OR has_database_privilege('$r', '$other', 'TEMPORARY')")" = f ] || fail "$r reaches $other"
