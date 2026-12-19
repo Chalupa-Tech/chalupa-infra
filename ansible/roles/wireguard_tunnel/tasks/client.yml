@@ -230,7 +230,8 @@
 # rejected, so both owners are checked by parsing the file on disk.
 # The parsers accept only the shapes the link manager writes for plain routes:
 # anything else it might drop or read differently at boot is printed as
-# "unrecognized:<line>", which never matches, so the oneshot is kept. They do
+# "unrecognized:line-<number>" (never the line: a profile can hold passwords),
+# which never matches, so the oneshot is kept. They do
 # not check other settings' values, which only the link manager's parser can.
 - name: Read the routes the link manager saved to disk
   ansible.builtin.shell: |
@@ -256,7 +257,7 @@
       no_nul "$f"
       awk '
         function emit(x) { printf "%s%s", (n++ ? ", " : ""), x }
-        function bad(x) { gsub(/,/, ";", x); gsub(/[ \t]+/, "_", x); gsub(/[\001-\037\177]/, "?", x); emit("unrecognized:" x) }
+        function bad(x) { emit("unrecognized:line-" NR) }
         # The daemons do not split or trim on control characters as awk does.
         { t = $0; gsub(/\t/, "", t) }
         t ~ /[\001-\037\177]/ { bad($0); next }
@@ -285,7 +286,7 @@
       no_nul "$DROPIN"
       awk '
         function emit(x) { printf "%s%s", (n++ ? ", " : ""), x }
-        function bad(x) { gsub(/,/, ";", x); gsub(/[ \t]+/, "_", x); gsub(/[\001-\037\177]/, "?", x); emit("unrecognized:" x) }
+        function bad(x) { emit("unrecognized:line-" NR) }
         # The daemons do not split or trim on control characters as awk does.
         { t = $0; gsub(/\t/, "", t) }
         t ~ /[\001-\037\177]/ { bad($0); next }

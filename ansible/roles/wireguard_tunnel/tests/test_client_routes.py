@@ -189,6 +189,9 @@ DROPIN = "".join(f"\n[Route]\nDestination={s}\nGateway={GW}\n" for s in SUBNETS)
 
 # name: (file content, accepted). A refused file must also be reported as
 # "unrecognized:", unless the case name ends in "(differs)".
+# Must never reach the play's output: a profile can hold credentials.
+SECRET = "hunter2-not-a-real-password"
+
 KEYFILE_CASES = {
     "keyfile, as written": (KEYFILE % KEY3, True),
     "keyfile, with a metric": (KEYFILE % (KEY3 + ",100"), True),
@@ -214,6 +217,9 @@ KEYFILE_CASES = {
     "keyfile, a key before any group": ("stray=1\n" + KEYFILE % KEY3, False),
     "keyfile, highest route index": (KEYFILE % KEY3.replace("route3", "route2147483647"), True),
     "keyfile, route index over 32 bits": (KEYFILE % KEY3.replace("route3", "route2147483648"), False),
+    "keyfile, CRLF with a saved password": (
+        (KEYFILE % KEY3 + "[802-1x]\npassword=%s\n" % SECRET).replace("\n", "\r\n"), False),
+    "keyfile, a password on a rejected line": (KEYFILE % KEY3 + "[802-1x]\n; password=%s\n" % SECRET, False),
     "keyfile, an encoding key": (KEYFILE % KEY3 + "[user]\nEncoding=latin1\n", False),
     "keyfile, a tab in a group name": (KEYFILE % KEY3 + "[pro\txy]\n", False),
     "keyfile, a route behind a form feed": (
@@ -342,6 +348,11 @@ def saved_route_cases(tasks, tmp, env):
         return len(cases), len(cases)
 
     failures = 0
+    if SECRET in out.stdout + out.stderr:
+        print("FAIL a saved password reached the play's output")
+        failures += 1
+    else:
+        print("ok   no saved password in the play's output")
     for i, (_, name, _, accepted) in enumerate(cases):
         got = results[i]
         marked = any(r.startswith("unrecognized:") for r in got["saved"])
