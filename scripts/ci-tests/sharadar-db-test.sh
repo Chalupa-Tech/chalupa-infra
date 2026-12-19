@@ -45,6 +45,12 @@ cluster, = [d for d in docs if d["kind"] == "Cluster"]
 spec = cluster["spec"]
 market = yaml.safe_load(open(os.path.join(os.environ["MARKET"], "values.yaml")))
 assert spec["imageName"] == market["image"]["name"], "the image is not the market database's"
+# Never beside the market database's primary on dpi3 (platform phase 155).
+aff = spec["affinity"]["nodeAffinity"]
+term, = aff["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+assert term["matchExpressions"] == [{"key": "kubernetes.io/hostname", "operator": "In", "values": ["dpi2", "dpi1"]}], "the nodes it may run on"
+pref, = aff["preferredDuringSchedulingIgnoredDuringExecution"]
+assert pref["preference"]["matchExpressions"][0]["values"] == ["dpi2"], "the node it prefers"
 assert "backup" not in spec, "licensed rows go to no backup (design section 11)"
 assert not [d for d in docs if d["kind"] in ("ScheduledBackup", "Service", "Ingress", "PodMonitor")]
 assert all(not r.get("inRoles") for r in spec["managed"]["roles"])

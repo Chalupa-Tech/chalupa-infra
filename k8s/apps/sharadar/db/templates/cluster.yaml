@@ -25,6 +25,22 @@ spec:
   affinity:
     nodeSelector:
       {{- toYaml .Values.nodeSelector | nindent 6 }}
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  {{- toYaml .Values.nodes | nindent 18 }}
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - {{ first .Values.nodes }}
 
   postgresql:
     shared_preload_libraries:

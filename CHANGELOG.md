@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase 155: the Sharadar database moves off dpi3)
+
+- `sharadar-db` runs on dpi2, or on dpi1 when dpi2 is down, and never on dpi3, where the market database's primary runs: a load no longer competes with it, and its replica there can go, which gives dpi3 back 40 GiB of Longhorn's promised space.
+
 ### Fixed (the Market Overview panel shows its quotes)
 
 - The Schwab Trading dashboard's Market Overview panel lists every followed symbol, where it showed "No data": its five queries now return a table with a symbol column, which the panel joins them on.

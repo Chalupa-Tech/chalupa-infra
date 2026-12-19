@@ -33,6 +33,11 @@ resources:
 nodeSelector:
   compute-class: pi5
   topology.kubernetes.io/zone: site-dpi
+# The nodes it may run on, most preferred first; the volume's two replicas are
+# on these two. Not dpi3: the market database's primary runs there, and a load
+# would compete with it (platform phase 155). dpi2 before dpi1, which has 8 GB
+# and runs vmsingle.
+nodes: [dpi2, dpi1]
 
 vault:
   server: "http://openbao.openbao.svc.cluster.local:8200"
