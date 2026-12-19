@@ -502,6 +502,13 @@ CREATE TABLE sharadar.metrics (
 );
 SELECT create_hypertable('sharadar.metrics', 'date', chunk_time_interval => INTERVAL '1 year',
                          create_default_indexes => false);
+CREATE TABLE sharadar.metrics_retired (
+  "sec_id" bigint NOT NULL,
+  "date" date NOT NULL,
+  first_pull integer NOT NULL,
+  retired_pull integer NOT NULL CHECK (retired_pull > first_pull),
+  PRIMARY KEY ("sec_id", "date", "first_pull")
+);
 
 CREATE TABLE sharadar.holdings (
   "sec_id" bigint NOT NULL,
