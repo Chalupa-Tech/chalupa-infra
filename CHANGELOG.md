@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OpenBao identity groups `grafana-admin` and `grafana-schwab-ddowell`, from `login_groups` in `managed_users`. They carry no policy.
 - Grafana takes organizations and roles from those groups and refuses a login in neither; before, every OpenBao login was an Admin of the main organization.
 
+### Added (market-data phase 36b: price levels as known at a time)
+
+- Migration 029 adds `price_levels(symbol, as_of)`: each date's unadjusted bar if it was recorded by then, else the bar of the newest fetch complete by then, else no row.
+  It divides nothing: a date from before a split recorded by then takes Schwab's adjusted bar, from a fetch known to hold the split.
+  Where no bar is known to be right, the date has no price and `missing` says why.
+  A split counts from when the database recorded it, so one learned later changes no earlier price, $5 floor or dollar volume.
+  A time less than 60 seconds old is refused, a margin for a fetch or a split still being committed.
+  `price_series` and every stored row are unchanged.
+- `corporate_actions.recorded_at` is always the database's clock: an insert that gives its own is refused.
+
 ### Changed (platform phase 144: the database operator before the replica)
 
 - CloudNativePG operator 1.30.2 to 1.30.3, by image tag: no chart release carries it yet.
