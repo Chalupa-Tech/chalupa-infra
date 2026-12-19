@@ -141,6 +141,11 @@ jobs:
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
+              - 'scripts/ci-tests/market-database-alert*'
+              - 'scripts/ci-tests/replace-replica-test.sh'
+              - 'scripts/timescaledb/replace-replica.sh'
+              # The replica-lag alert's threshold is checked against this chart.
+              - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/placement-test.py'
               - 'k8s/platform/observability/**'
               - 'k8s/platform/victoria-logs/**'
@@ -463,6 +468,13 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/mesh-path-alert-test.sh
+
+      # Same job (its name is a status check): platform phase 144.
+      - name: Test the market database's replica alerts
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/market-database-alert-test.sh
+          scripts/ci-tests/replace-replica-test.sh
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
