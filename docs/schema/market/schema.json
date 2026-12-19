@@ -1304,13 +1304,13 @@
      "name": "former_name",
      "type": "text",
      "nullable": true,
-     "comment": "the name before this one, NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word"
+     "comment": "the name before it last changed, or before the first of several changes within 30 days; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word"
     },
     {
      "name": "name_changed_on",
      "type": "date",
      "nullable": true,
-     "comment": "the snapshot date the name last changed"
+     "comment": "the snapshot date of that change"
     },
     {
      "name": "matched_by_name_on",
