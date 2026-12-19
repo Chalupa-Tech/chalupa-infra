@@ -1,0 +1,1100 @@
+{
+  "ran_at": "2026-12-19T20:05:29Z",
+  "results": [
+    {
+      "name": "join-listing-prices",
+      "found": 11,
+      "of": 5408,
+      "as_of": "2026-12-18",
+      "items": [
+        {
+          "item": "BAR",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "CECO",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "CFR",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "DDS",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "ET",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "IBOC",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "OBK",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "SUN",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "SUNC",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "TXCP",
+          "reason": "no price history was ever loaded"
+        },
+        {
+          "item": "USAC",
+          "reason": "no price history was ever loaded"
+        }
+      ]
+    },
+    {
+      "name": "join-prices-listing",
+      "found": 12,
+      "of": 5409,
+      "as_of": "2026-12-18",
+      "items": [
+        {
+          "item": "AIED",
+          "reason": "listed, and not as common stock"
+        },
+        {
+          "item": "AIEQ",
+          "reason": "listed, and not as common stock"
+        },
+        {
+          "item": "AYTU",
+          "reason": "not listed on the newest snapshot"
+        },
+        {
+          "item": "BNTX",
+          "reason": "listed, and not as common stock"
+        },
+        {
+          "item": "GTBIF",
+          "reason": "not listed on the newest snapshot"
+        },
+        {
+          "item": "IRDM",
+          "reason": "not listed on the newest snapshot"
+        },
+        {
+          "item": "MTUM",
+          "reason": "listed, and not as common stock"
+        },
+        {
+          "item": "OGN",
+          "reason": "not listed on the newest snapshot"
+        },
+        {
+          "item": "QQQ",
+          "reason": "listed, and not as common stock"
+        },
+        {
+          "item": "RNMBY",
+          "reason": "not listed on the newest snapshot"
+        },
+        {
+          "item": "SPY",
+          "reason": "listed, and not as common stock"
+        },
+        {
+          "item": "V",
+          "reason": "listed, and not as common stock"
+        }
+      ]
+    },
+    {
+      "name": "join-listing-finra",
+      "found": 23,
+      "of": 5408,
+      "as_of": "2026-11-30",
+      "items": [
+        {
+          "item": "AASE",
+          "reason": "first listed after the settlement date"
+        },
+        {
+          "item": "AGXI",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "BHAI",
+          "reason": "first listed after the settlement date"
+        },
+        {
+          "item": "BIO.B",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "ELRY",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "FBLL",
+          "reason": "first listed after the settlement date"
+        },
+        {
+          "item": "FDVS",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "FFM",
+          "reason": "first listed after the settlement date"
+        },
+        {
+          "item": "LIS",
+          "reason": "first listed after the settlement date"
+        },
+        {
+          "item": "NACB",
+          "reason": "first listed after the settlement date"
+        },
+        {
+          "item": "NEA",
+          "reason": "FINRA's form of its symbol names two securities, or none"
+        },
+        {
+          "item": "NTH",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "OMSW",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "PNAQ",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "RACV",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "RITR",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "SLTE",
+          "reason": "first listed after the settlement date"
+        },
+        {
+          "item": "SUPA",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "TLWR",
+          "reason": "first listed after the settlement date"
+        },
+        {
+          "item": "TRLN",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "TSGB",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "WPAC",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        },
+        {
+          "item": "ZYMX",
+          "reason": "not in FINRA's file for the date, under this symbol or an earlier one"
+        }
+      ]
+    },
+    {
+      "name": "join-listing-sec",
+      "found": 7,
+      "of": 5408,
+      "as_of": "2026-12-18",
+      "items": [
+        {
+          "item": "ASBH",
+          "reason": "not in the SEC's ticker file, or there under two numbers"
+        },
+        {
+          "item": "FRBA",
+          "reason": "not in the SEC's ticker file, or there under two numbers"
+        },
+        {
+          "item": "HIFS",
+          "reason": "not in the SEC's ticker file, or there under two numbers"
+        },
+        {
+          "item": "NBN",
+          "reason": "not in the SEC's ticker file, or there under two numbers"
+        },
+        {
+          "item": "RCBC",
+          "reason": "not in the SEC's ticker file, or there under two numbers"
+        },
+        {
+          "item": "SSBI",
+          "reason": "not in the SEC's ticker file, or there under two numbers"
+        },
+        {
+          "item": "TOWN",
+          "reason": "not in the SEC's ticker file, or there under two numbers"
+        }
+      ]
+    },
+    {
+      "name": "prices-stale",
+      "found": 129,
+      "of": 5397,
+      "as_of": "2026-12-18",
+      "items": [
+        {
+          "item": "AACO",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "ACAA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "ADAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "AEAQ",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "AKO.A",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "ALPX",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "ALUB",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "AMAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "APLM",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "ARTC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "BGM",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "BID",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "BIO.B",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "BIXI",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "BMHL",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "BREZ",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "BRRK",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "BSAA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "CAII",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "CCAQ",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "CCCT",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "CEPS",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "CNEY",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "COPL",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "CRAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "DNMX",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "DTSQ",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "EFTY",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "EMIS",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "EWAV",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "FACT",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "FJDI",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "FSHP",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "FTRA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "FVAV",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "FWAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GCGR",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GIX",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GLE",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GPAT",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GSRF",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GSRV",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GTEN",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GTERA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "GUAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "HAVA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "HCHL",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "HLXC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "HTLM",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "HVMC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "HYAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "IACO",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "IDAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "IEAG",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "IPHX",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "IPVV",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "IRAB",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "ISNR",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "JENA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "JONE",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "KBON",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "KCHV",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "KELYB",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "KFII",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "KPET",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "LAFA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "LEDR",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "LFAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "LOVI",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "LPAA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "LPCV",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "LTGR",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "LUD",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MAGH",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MBVI",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MCAH",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MGN",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MIAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MKTX",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MOG.B",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MRCO",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MTAK",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MTAL",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MTNE",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "MYX",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "NCO",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "NHIV",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "NMP",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "NOEM",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "NSAI",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "OACC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "OCAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "OSPR",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "OST",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "OTGA",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "PAAC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "PC",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "PECE",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "PLMK",
+          "reason": "its newest bar is older than the newest session loaded"
+        },
+        {
+          "item": "POLE",
+          "reason": "its newest bar is older than the newest session loaded"
+        }
+      ]
+    },
+    {
+      "name": "prices-short",
+      "found": 445,
+      "of": 5397,
+      "as_of": "2026-12-18",
+      "items": [
+        {
+          "item": "AAC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AACI",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AACO",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AACP",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AADX",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AASE",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ACAA",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ACCV",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ACGC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ADAC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ADBT",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ADIG",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AEAQ",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AESP",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AGBK",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AGIG",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AGPU",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AGXI",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AIAI",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AIBZ",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AIDX",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AIFC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AIIA",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AIIR",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AIOK",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AIOS",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AKTS",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ALMR",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ALOV",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ALP",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ALPX",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ALUB",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AMAC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AMAN",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AMRO",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AMSS",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ANDG",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ANT",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "APAC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "APC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "APMC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "APMD",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "APUR",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ARCI",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ARTC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ARXS",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ASBH",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ATLQ",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "ATTO",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AUC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AUXX",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AVEX",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "AVLN",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BBTX",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BCCQ",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BCSS",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BGDE",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BHAI",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BHAV",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BID",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BIII",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BIOT",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BIXI",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BLRK",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BLSM",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BMM",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BOBS",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BOT",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BPAC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BPRE",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BRAI",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BRKH",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BRNX",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BRRK",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BRTM",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BRVE",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BSP",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BTGO",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BTLN",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BUDA",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "BWIV",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CAES",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CAQ",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CASK",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CATL",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CBRS",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CCCT",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CDNL",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CEPS",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CGCF",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CHGA",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CIGL",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CLBR",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CLYD",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CNSY",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CNXU",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "COAG",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CRAC",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CRAN",
+          "reason": "less than 13 months of prices"
+        },
+        {
+          "item": "CRMN",
+          "reason": "less than 13 months of prices"
+        }
+      ]
+    },
+    {
+      "name": "finra-rows",
+      "found": 0,
+      "of": 215,
+      "as_of": "2026-11-30",
+      "items": []
+    },
+    {
+      "name": "listing-days",
+      "found": 0,
+      "of": 9,
+      "as_of": "2026-12-18",
+      "items": []
+    },
+    {
+      "name": "listing-rows",
+      "found": 0,
+      "of": 11,
+      "as_of": "2026-12-18",
+      "items": []
+    },
+    {
+      "name": "ids-dates",
+      "found": 0,
+      "of": 11,
+      "as_of": "2026-12-18",
+      "items": []
+    },
+    {
+      "name": "ids-odd",
+      "found": 0,
+      "of": 11,
+      "as_of": "2026-12-18",
+      "items": []
+    }
+  ]
+}

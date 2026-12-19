@@ -78,14 +78,14 @@ It is its own directory: the collected loader skips it, and a wanted entry is no
 It has no source declaration (`servers`, `schema`, `slaProperties` and the `measure` label are refused), so the collector measures nothing for it, and the report's Rows and Size columns say "not collected, nothing measured" instead of showing a blank.
 The ranked list comes from `workstreams/data-estate/briefs/2026-12-data-needs.md` (phase 1c) and `2026-12-data-sufficiency.md` sections 4 and 5 (phase 1g) in chalupa-brain.
 
-`status` is `wanted` (free, or no price found) or `priced` (a paid source with a price and no purchase; the operator decided on 2026-12-06 to keep things free for now).
-`priced` needs a `cost` that starts with `priced, not bought`, and that cost needs `priced`.
+`status` is `wanted` (free, or no price found), `priced` (a paid source with a price and no purchase; the operator decided on 2026-12-06 to keep things free for now) or `bought` (paid for, and held as files or in a database the collector does not read, until it has contracts of its own).
+`priced` needs a `cost` that starts with `priced, not bought`, and that cost needs `priced`; `bought` and `bought: ` go together in the same way.
 Write `unknown` when nobody has looked, and `none` where there is none; never guess.
 
 | Label | What it holds |
 |---|---|
 | `source` | `{ what, where, terms }`: the source, the brief ids that checked it, and whether its terms permit the use |
-| `cost` | `free`, `unknown`, or `priced, not bought: <price and where it was found>` |
+| `cost` | `free`, `unknown`, `priced, not bought: <price and where it was found>`, or `bought: <price and plan>` |
 | `servesPlan` | `{ plan, workstream }`: the plan or learning-curve arm (sufficiency brief 3.3) that would test it |
 | `priority` | `{ rank, basis, override }`: the rank from phase 1c and 1g and where it comes from; `override` is `none`, or `{ rank, by, date, reason }` set by the operator, and the report sorts on it |
 | `backfillable` | `{ answer: yes\|no\|unknown, reason }`; `no` means each day not recorded is lost |

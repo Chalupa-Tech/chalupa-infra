@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.securities
 name: securities
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "Our own id for each listed US security, one row each."

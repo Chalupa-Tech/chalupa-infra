@@ -97,7 +97,7 @@ Every other column is what the entry says.
 
 | Rank | Dataset | Status | Cost | Plan served | Backfillable | Owner | Watched | Rows | Size |
 |---:|---|---|---|---|---|---|---|---|---|
-| 1 | [DAILY_PRICES_WITH_CORPORATE_ACTIONS](#wanted-daily_prices_with_corporate_actions) | wanted | free | learning-curve protocol, breadth arm (sufficiency 3.3, arm 1); the labels for every arm | yes | scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
+| 1 | [SHARADAR_BUNDLE](#wanted-sharadar_bundle) | bought | bought: an annual plan, on 2026-12-10; the Bundle's listed price is $499 a year (1t [LS13a]) | the clean backtest, and the live ranking while the subscription runs | yes | chalupa-infra k8s/apps/sharadar (data-estate phase 3f, 3fb) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 3 | [EDGAR_EARNINGS_DATES](#wanted-edgar_earnings_dates) | wanted | free | source arm, event features (sufficiency 3.3, arm 3); the earnings leg of news-signals phase 2a | yes | news-signals phase 1j filings index, then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 4 | [EDGAR_STATEMENT_VALUES](#wanted-edgar_statement_values) | wanted | free | source arm, fundamentals group (sufficiency 3.3, arm 3) | yes | go-event-feed statements-history, a CronJob publishing to stream EDGAR; go-market-store writes | 6 names | not collected, nothing measured | not collected, nothing measured |
 | 5 | [EDGAR_INSIDER_TRANSACTIONS](#wanted-edgar_insider_transactions) | wanted | free | source arm, event-features group (sufficiency 3.3, arm 3) | yes | go-event-feed insiders-history, a CronJob publishing to stream EDGAR; go-market-store writes | 7 names | not collected, nothing measured | not collected, nothing measured |
@@ -111,20 +111,20 @@ Every other column is what the entry says.
 | 12 | [HEADLINE_HISTORY](#wanted-headline_history) | wanted | unknown | the news leg, N1 (news-signals); not the learning-curve protocol | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 | 13 | [OPTION_END_OF_DAY_HISTORY](#wanted-option_end_of_day_history) | priced | priced, not bought: a $599 download whose scope is unclear (1b [OP8b]) | the option leg, N3 (news-signals); not the learning-curve protocol | unknown | none until bought; then scheduled batch job (not yet scoped) | by hand | not collected, nothing measured | not collected, nothing measured |
 
-### Wanted: DAILY_PRICES_WITH_CORPORATE_ACTIONS
+### Wanted: SHARADAR_BUNDLE
 
-Wide daily prices for the whole liquid universe, with raw prices, adjustment factors and the corporate actions needed to adjust them.
+US prices from 1997-12-31 with delisted companies, statements dated by filing, corporate actions, a securities master with a permanent id, S&P 500 membership, fund prices, and eight more tables.
 
-The labels for every model and the price-derived baseline features; the breadth arm runs on it. Free prices cannot be used without the corporate actions (sufficiency brief section 4, row 1).
+Labels and price inputs with failed companies, value and profitability inputs, the crosswalk on past dates, and a check on Schwab's bars; from the clean backtest on. Licensed: no session reads its rows beyond an excerpt, and no count of one goes to Git before the operator opens that.
 
-- source: terms: unknown: Alpaca's rate limit and terms not checked (sufficiency brief section 4, row 1), what: Alpaca Basic daily bars from 2016; Massive Basic as a fallback (2 years, 5 calls a minute), where: 1f [PX2a]; 1f section 11a
-- cost: free
-- servesPlan: plan: learning-curve protocol, breadth arm (sufficiency 3.3, arm 1); the labels for every arm, workstream: news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)
-- priority: basis: data-sufficiency brief section 4 row 1 and section 5 hand-off, first, override: none, rank: 1
-- backfillable: answer: yes, reason: a daily price history is refetchable; free history reaches back to 2016, so a 5-year rolling window cannot be scored (sufficiency 3.3, arm 2)
-- owner: collector: scheduled batch job (not yet scoped), scoped: no, storage: Parquet panel with a manifest (roadmap section 8), not the cluster database
-- gate: 1f section 6 check for a free price source the session can reach (data-needs brief section 5, item 1)
-- measurement: breadth arm (sufficiency 3.3, arm 1)
+- source: terms: personal use under the subscription; live copies deleted at its end (2026-12-data-licences.md), what: Sharadar direct, the Bundle, 14 tables, where: chalupa-brain workstreams/data-estate/briefs/2026-12-model-data-readiness.md, addendum of 2026-12-12
+- cost: bought: an annual plan, on 2026-12-10; the Bundle's listed price is $499 a year (1t [LS13a])
+- servesPlan: plan: the clean backtest, and the live ranking while the subscription runs, workstream: data-estate phases 3f, 3fb, 3g and 3m
+- priority: basis: the first purchase (data-sufficiency brief section 4, paid tier, as updated 2026-12-10), override: none, rank: 1
+- backfillable: answer: yes, reason: each pull gives the full history while the subscription runs
+- owner: collector: chalupa-infra k8s/apps/sharadar (data-estate phase 3f, 3fb), scoped: yes, storage: a database of its own, behind a read barrier
+- gate: none left: bought; each loaded table gets a contract when the register can read its database
+- measurement: the source-swap test of phase 3g
 - appearsAs: streams: , subjectsLike: , tables:
 - measured: not collected, nothing measured
 
@@ -268,7 +268,7 @@ The event record backward, for the resolution study.
 
 Wide daily prices with delisted names and historical index constituents, free of survivorship bias.
 
-The input every test shares. Free prices are survivorship-biased (1f section 8); this is the first purchase.
+Five more years of history and Russell membership, if Sharadar (bought 2026-12-10, sharadar-bundle.yaml) proves too short. Free prices are survivorship-biased (1f section 8).
 
 - source: terms: unknown: constituent depth, delisting returns and export terms are open checks (data-needs brief hand-off), what: Norgate Data packages, where: 1c [GP1a; GP1b]
 - cost: priced, not bought: $630 or $787.50 a year, by package (1c [GP1a; GP1b])
