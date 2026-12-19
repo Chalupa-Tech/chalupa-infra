@@ -30,7 +30,7 @@ class Cluster:
 
     def add(self, kind, name, ns="", **body):
         self.s[kind, ns, name] = {"metadata": {"name": name, "uid": f"{ns}/{name}", "resourceVersion": "1", **body.pop("meta", {})},
-                                  "spec": {}, "status": {}, **body}
+                                  "spec": {"template": {"metadata": {}}} if kind == "jobs" else {}, "status": {}, **body}
 
     def volume(self, name, ns, claim, **pv):
         self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
@@ -293,10 +293,17 @@ class Ops(unittest.TestCase):
         c = self.every_interruption(empty, "scratch-up")
         self.assertEqual(c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"], "23Gi")
         self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1", "rebuild") for k in c.s), c.names())
-        # Everything it made is what `delete scratch` names.
+        # Another size than the rebuild's loader counts on is refused, and changes nothing.
+        c.s[ops.CNPG, NS, "sharadar-scratch"]["spec"]["storage"]["size"] = "40Gi"
+        before = copy.deepcopy(c.s)
+        self.assertEqual(self.go(c, "scratch-up"), 1)
+        self.assertEqual(c.s, before)
+        # Everything it made is what `delete scratch` names, with the rebuild's Jobs and no other template's.
+        for job, cron in (("r-1", "rebuild"), ("load-first-1", "load-first")):
+            c.add("jobs", job, NS, spec=crons[cron]["spec"]["jobTemplate"]["spec"])
         self.assertEqual(self.go(c, "delete", "scratch"), 0)
         self.assertEqual(c.names(), [("backuptargets.longhorn.io", LH, "default"), (ops.CNPG, NS, "sharadar-db"),
-                                     ("cronjobs", NS, "rebuild"), ("nodes.longhorn.io", LH, "n1")])
+                                     ("cronjobs", NS, "rebuild"), ("jobs", NS, "load-first-1"), ("nodes.longhorn.io", LH, "n1")])
 
 
 if __name__ == "__main__":

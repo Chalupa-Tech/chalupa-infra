@@ -161,6 +161,9 @@ def scratch_size() -> str:
 def scratch_up() -> None:
     import yaml
     size = scratch_size()
+    there = get(CNPG, SCRATCH, NS)
+    need(not there or there["spec"]["storage"]["size"] == size,
+         f"{SCRATCH} exists with another volume size than the rebuild Job counts on ({size}): run `delete scratch` first")
     chart = Path(__file__).resolve().parents[2] / "k8s/apps/sharadar/db"
     text = subprocess.run(["helm", "template", SCRATCH, str(chart), "--namespace", NS, "--set", f"name={SCRATCH},storage.size={size}"],
                           stdout=subprocess.PIPE, text=True, check=True).stdout
@@ -286,6 +289,9 @@ def claims(mode: str) -> list[tuple[str, str]]:
 def stop_writers(mode: str) -> None:
     """What makes or uses a volume goes first, so none appears behind the inventory."""
     if mode == "scratch":
+        for job in items("jobs", NS):       # a rebuild still running would start on the next scratch database
+            if job["spec"]["template"]["metadata"].get("labels", {}).get("sharadar/template") == "rebuild":
+                delete("jobs", name(job), NS)
         delete(CNPG, SCRATCH, NS)
         delete("jobs", f"{SCRATCH}-migrate", NS)
         for login in ("loader", "checks", "derived"):
