@@ -323,6 +323,8 @@ print(" ".join(sorted(set(sys.argv[2].split()) - have)))' "$root/docs/schema/tbl
 [ -z "$undocumented" ] || fail "rig_reader reads relations docs/schema/tbls.yml does not list: $undocumented"
 out="$(tbls_in docs/schema/market lint 2>&1)" || fail "tbls lint: $out"
 tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
+# schema.json names the server's exact build, which a rebuilt image changes: left out, so only a schema change is drift.
+python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d.pop("driver"); open(p, "w").write(json.dumps(d, indent=1) + "\n")' "$work/pages/schema.json"
 # One page a relation: a hypertable gets one, its chunks and the extension's own tables none, a view gets one.
 want_pages="$(python3 -I -c 'import sys, yaml; print("\n".join(sorted(t + ".md" for t in yaml.safe_load(open(sys.argv[1]))["include"])))' "$root/docs/schema/tbls.yml")"
 have_pages="$(cd "$work/pages" && find . -name '*.md' ! -name README.md | sed 's|^\./||' | LC_ALL=C sort)"
