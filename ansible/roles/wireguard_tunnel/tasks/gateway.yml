@@ -74,10 +74,10 @@
       ({{ 'the file differs from the repo' if wireguard_tunnel_wg_conf is changed
           else 'the file was written after ' ~ wg_interface ~ ' started' }}):
       applying it restarts {{ wg_interface }}, a few seconds without cross-site
-      traffic for the site. If no other gateway's wg_peers changed, apply it with
-      `gh workflow run deploy-infra.yml -f playbook=wireguard -f limit={{ inventory_hostname }} -f gateways=true`.
-      If another's did, do not: the moved paths are dead until every one of them
-      has it. Follow docs/adr/007-cross-site-wireguard-routing.md, "Adding a gateway".
+      traffic for the site. Apply it on purpose with
+      `gh workflow run deploy-infra.yml -f playbook=wireguard -f limit={{ inventory_hostname }} -f gateways=true`,
+      which refuses if another gateway must change with it
+      (docs/adr/007-cross-site-wireguard-routing.md, "Adding a gateway").
   when:
     - wireguard_tunnel_wg_conf is changed or wireguard_tunnel_wg_live.stdout == 'stale'
     - not (wg_gateway_apply | bool)

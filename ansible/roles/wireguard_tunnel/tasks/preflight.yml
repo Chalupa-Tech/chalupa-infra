@@ -2,8 +2,8 @@
 # etcd refuses a peer whose address is not in its certificate, and a server's
 # connections to another site leave from wg_tunnel_ip. K3s puts that address in
 # the certificate when it restarts on a config.yaml that lists it (k3s_config).
-# Reads only; an expired certificate fails the read too (-checkend). Every K3s server here runs the embedded etcd, so a missing
-# certificate is a failure, not a pass.
+# Reads only; an expired certificate fails the read too (-checkend). Every K3s
+# server here runs the embedded etcd, so a missing certificate is a failure.
 - name: Read the addresses in K3s's etcd peer certificate
   ansible.builtin.command: >-
     openssl x509 -noout -ext subjectAltName -checkend 86400
@@ -24,3 +24,35 @@
     - >-
       wg_tunnel_ip.split('/')[0] not in
       (wireguard_tunnel_etcd_cert.stdout | regex_findall('IP Address:([0-9.]+)'))
+
+# A prefix moved to a peer is dead until that peer has its half. So a peer that
+# gains one, and every peer if this node's own key changes, must be changed in
+# the same batch. A run that leaves one out (CI cannot reach tpi1, a --limit
+# too narrow, a wg_serial too low) stops here, before anything is written.
+- name: Find the peers that must change together with this gateway
+  ansible.builtin.shell: |
+    set -uo pipefail
+    live=$(wg show {{ wg_interface }} allowed-ips 2>/dev/null | awk '{ for (i = 2; i <= NF; i++) print $1, $i }')
+    own=$(wg show {{ wg_interface }} public-key 2>/dev/null)
+    {% for peer in wg_peers %}
+    {% for prefix in peer.allowed_ips %}
+    [ "$own" = '{{ wg_public_key }}' ] && grep -qxF '{{ peer.public_key }} {{ prefix }}' <<<"$live" || echo '{{ peer.name }}'
+    {% endfor %}
+    {% endfor %}
+    exit 0
+  args:
+    executable: /bin/bash
+  register: wireguard_tunnel_together
+  changed_when: false
+  check_mode: false
+
+- name: Stop if one of them is not in this batch
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}'s tunnels to {{ missing | join(' and ') }} change, and
+      {{ missing | join(' and ') }} would not change with it: the path between them would be cut.
+      Run every changed gateway at once, see "Adding a gateway" in
+      docs/adr/007-cross-site-wireguard-routing.md.
+  vars:
+    missing: "{{ wireguard_tunnel_together.stdout_lines | unique | difference(ansible_play_batch) }}"
+  when: missing | length > 0

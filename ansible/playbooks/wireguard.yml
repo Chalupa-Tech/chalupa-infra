@@ -39,18 +39,32 @@
   become: true
   gather_facts: false
   tasks:
+    # wg0 sends each address to the peer with the longest matching prefix and
+    # drops a reply from any other. With exactly the repo's prefixes (which
+    # test_mesh.py checks), the pings below cannot pass through another peer.
+    - name: Compare the running tunnel's peers and prefixes with the repo
+      ansible.builtin.shell: |
+        set -euo pipefail
+        want=$(sort <<'REPO'
+        {% for peer in wg_peers %}
+        {% for prefix in peer.allowed_ips %}
+        {{ peer.public_key }} {{ prefix }}
+        {% endfor %}
+        {% endfor %}
+        REPO
+        )
+        live=$(wg show wg0 allowed-ips | awk '{ for (i = 2; i <= NF; i++) print $1, $i }' | sort)
+        [ "$want" = "$live" ] || { printf 'wg0 runs:\n%s\nthe repo has:\n%s\n' "$live" "$want"; exit 1; }
+      args:
+        executable: /bin/bash
+      changed_when: false
+      when:
+        - wg_gateway_apply | default(false) | bool
+        - not ansible_check_mode
+
     - name: Reach each peer's tunnel, node and site LAN address through wg0
       ansible.builtin.shell: |
         set -euo pipefail
-        # wg0 gives each prefix to one peer and drops a reply from any other, so
-        # with these on this peer the pings below cannot pass through another.
-        live=$(wg show wg0 allowed-ips | awk -F'\t' -v key='{{ item.public_key }}' '$1 == key { print $2 }')
-        for prefix in {{ item.allowed_ips | join(' ') }}; do
-          case " $live " in
-            *" $prefix "*) ;;
-            *) echo "wg0 does not send $prefix to {{ item.name }}"; exit 1 ;;
-          esac
-        done
         for address in {{ hostvars[item.name].wg_tunnel_ip.split('/')[0] }} {{ hostvars[item.name].k3s_node_ip }} {{ hostvars[item.name].wg_local_gateway }}; do
           case "$(ip -o route get "$address")" in
             *' dev wg0 '*) ;;

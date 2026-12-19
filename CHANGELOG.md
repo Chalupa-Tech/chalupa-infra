@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `wireguard_tunnel` role restarts a changed wg0 before it checks it; it used to report the old interface.
   It pings the peers named in `wg_peers`, so `wg_transit_peers` is gone.
 - `wireguard.yml` with `wg_gateway_apply=true` fails unless every peer answers through its own tunnel and each server joined to another by one can reach its etcd, and before it changes any gateway if one is unreachable or a server's etcd certificate does not list its tunnel address.
+- A gateway is not written unless every peer that gains a prefix from it changes in the same batch, so CI (which cannot reach `tpi1`) or a narrow `--limit` cannot apply half of a move.
 - `test_mesh.py` fails CI on peers that disagree on a key, are listed on one side only, or answer through another tunnel.
 
 ### Changed (fw-infra phase-13: one OpenBao member per node is now a rule)
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed (fw-infra phase-13: the rolling restart did not check the server it restarted)
 
 - `k3s-rolling-restart.yml` asks the restarted server about etcd, not `dpi2`, which answers ok while the restarted member is still out.
+  Before each restart it also checks that the servers staying up are healthy and reach each other's etcd.
 
 ### Fixed (fw-infra phase-13: a tunnel repair limited to dpi1 or fw1 was refused)
 

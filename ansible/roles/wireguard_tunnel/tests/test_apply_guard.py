@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Check offline that a gateway change is never applied by halves, and that the
+check after it sees a wrong peer.
+
+Runs the two "change together" tasks of tasks/preflight.yml and the "Compare the
+running tunnel" task of playbooks/wireguard.yml on localhost, one fake host per
+gateway, with the repo's host_vars and a stub `wg` that prints a sample state.
+
+Run from anywhere: python3 ansible/roles/wireguard_tunnel/tests/test_apply_guard.py
+Needs ansible-playbook and PyYAML. Exits 1 on any mismatch.
+"""
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+ROLE = pathlib.Path(__file__).resolve().parent.parent
+ANSIBLE = ROLE.parent.parent
+GATEWAYS = {
+    d.name: yaml.safe_load((d / "wireguard.yml").read_text())
+    for d in sorted((ANSIBLE / "inventory/host_vars").iterdir())
+    if (d / "wireguard.yml").exists()
+}
+KEY = {name: facts["wg_public_key"] for name, facts in GATEWAYS.items()}
+REPO = {name: {p["name"]: p["allowed_ips"] for p in facts["wg_peers"]} for name, facts in GATEWAYS.items()}
+
+# Before dpi3 had a tunnel: dpi2 was the hub.
+HUB = {
+    "dpi2": REPO["dpi2"],
+    "oracle1": {"dpi2": ["10.100.0.1/32", "192.168.2.0/24", "10.100.0.2/32", "192.168.1.0/24"]},
+    "tpi1": {"dpi2": ["10.100.0.1/32", "192.168.2.0/24", "10.100.0.3/32", "10.0.0.0/24"]},
+}
+
+
+def wg(peers):
+    return "".join(f"{KEY[p]}\t{' '.join(nets)}\n" for p, nets in peers.items())
+
+
+def with_peer(host, peer, nets):
+    return {**REPO, host: {**REPO[host], peer: nets}}
+
+
+# name: (live state, running key by host if not the repo's, batch, who refuses)
+GUARD = {
+    "the three changed gateways together": (HUB, {}, ["dpi3", "oracle1", "tpi1"], []),
+    "CI's reach, without tpi1": (HUB, {}, ["dpi2", "dpi3", "oracle1"], ["dpi3", "oracle1"]),
+    "the new gateway alone": (HUB, {}, ["dpi3"], ["dpi3"]),
+    "an old gateway alone": (HUB, {}, ["tpi1"], ["tpi1"]),
+    "nothing moved, one gateway": (REPO, {}, ["oracle1"], []),
+    "a new key on one gateway alone": (REPO, {"dpi2": "old"}, ["dpi2"], ["dpi2"]),
+}
+# name: (live state, who fails)
+VERIFY = {
+    "as in the repo": (REPO, []),
+    "a prefix still on the hub": (with_peer("oracle1", "dpi3", ["10.100.0.4/32"]), ["oracle1"]),
+    "a longer prefix nobody asked for": (
+        with_peer("oracle1", "dpi3", REPO["oracle1"]["dpi3"] + ["192.168.2.6/32"]), ["oracle1"]),
+    "no tunnel": ({**REPO, "dpi3": {}}, ["dpi3"]),
+}
+
+
+def named(tasks, *names):
+    found = [t for t in tasks if t["name"] in names]
+    assert len(found) == len(names), f"{names} not all found"
+    return found
+
+
+def run(tasks, live, keys, batch):
+    """Run the tasks on the batch; return the hosts that failed and the output."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        hosts = {}
+        for host, facts in GATEWAYS.items():
+            (tmp / host).mkdir()
+            (tmp / host / "allowed-ips").write_text(wg(live.get(host, {})))
+            (tmp / host / "public-key").write_text(keys.get(host, KEY[host]) + "\n" if host in live else "")
+            hosts[host] = {**facts, "wg_interface": "wg0", "wg_gateway_apply": True}
+        (tmp / "wg").write_text(f'#!/bin/bash\n[ "$1 $2" = "show wg0" ] && cat "{tmp}/$WG_HOST/$3"\n')
+        (tmp / "wg").chmod(0o755)
+        (tmp / "hosts.yml").write_text(yaml.safe_dump({"all": {
+            "hosts": hosts,
+            "vars": {"ansible_connection": "local", "ansible_remote_tmp": str(tmp / "r"),
+                     "ansible_python_interpreter": sys.executable}}}))
+        (tmp / "play.yml").write_text(yaml.safe_dump([{
+            "hosts": "all", "gather_facts": False, "tasks": tasks,
+            "environment": {"WG_HOST": "{{ inventory_hostname }}", "PATH": f"{tmp}:{os.environ['PATH']}"}}]))
+        done = subprocess.run(
+            ["ansible-playbook", "-i", tmp / "hosts.yml", "--limit", ",".join(batch), tmp / "play.yml"],
+            capture_output=True, text=True, cwd=tmp, env={**os.environ, "ANSIBLE_NOCOLOR": "1",
+                                                        "ANSIBLE_LOCAL_TEMP": str(tmp / "l")})
+        out = done.stdout + done.stderr
+        recap = [line for line in out.splitlines() if "failed=" in line]
+        if len(recap) != len(batch) or any("unreachable=0" not in line for line in recap):
+            sys.exit(f"ansible-playbook did not run on {batch}:\n{out}")
+        return sorted(line.split()[0] for line in recap if "failed=0" not in line), out
+
+
+def main():
+    preflight = named(
+        yaml.safe_load((ROLE / "tasks/preflight.yml").read_text()),
+        "Find the peers that must change together with this gateway", "Stop if one of them is not in this batch")
+    plays = yaml.safe_load((ANSIBLE / "playbooks/wireguard.yml").read_text())
+    verify = named([t for play in plays for t in play.get("tasks", [])],
+                   "Compare the running tunnel's peers and prefixes with the repo")
+    bad = 0
+    cases = [(f"apply: {n}", preflight, *c) for n, c in GUARD.items()]
+    cases += [(f"verify: {n}", verify, live, {}, sorted(GATEWAYS), want) for n, (live, want) in VERIFY.items()]
+    for name, tasks, live, keys, batch, want in cases:
+        got, out = run(tasks, live, keys, batch)
+        print(f"{'ok  ' if got == want else 'FAIL'} {name}" + ("" if got == want else f": failed on {got}, want {want}\n{out}"))
+        bad += got != want
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

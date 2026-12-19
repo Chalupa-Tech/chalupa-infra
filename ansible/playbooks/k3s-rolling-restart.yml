@@ -35,7 +35,36 @@
   hosts: k3s_servers:k3s_ha_servers:k3s_oci_servers
   become: true
   serial: 1
+  vars:
+    staying_up: >-
+      {{ (groups['k3s_servers'] + groups['k3s_ha_servers'] + groups['k3s_oci_servers'])
+         | difference([inventory_hostname]) }}
+    etcd_tls: /var/lib/rancher/k3s/server/tls/etcd
   tasks:
+    # While this server is away the others are the whole quorum. Each must be
+    # healthy, and reach the others itself, not by way of this one's vote.
+    - name: Check etcd on the servers that stay up
+      ansible.builtin.command: k3s kubectl get --raw=/healthz/etcd
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      delegate_to: "{{ item }}"
+      loop: "{{ staying_up }}"
+      register: staying_etcd
+      failed_when: staying_etcd.rc != 0 or staying_etcd.stdout != "ok"
+      changed_when: false
+
+    - name: Check the servers that stay up reach each other's etcd
+      ansible.builtin.uri:
+        url: "https://{{ hostvars[item.1].k3s_node_ip }}:2380/version"
+        ca_path: "{{ etcd_tls }}/peer-ca.crt"
+        client_cert: "{{ etcd_tls }}/peer-server-client.crt"
+        client_key: "{{ etcd_tls }}/peer-server-client.key"
+        timeout: 10
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ staying_up | permutations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} to {{ item.1 }}"
+
     - name: Drain node
       when: k3s_restart_drain | default(true) | bool
       ansible.builtin.command: >

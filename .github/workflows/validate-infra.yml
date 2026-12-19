@@ -562,6 +562,9 @@ jobs:
       - name: Test that the wg0 peers describe one working mesh
         run: python3 ansible/roles/wireguard_tunnel/tests/test_mesh.py
 
+      - name: Test that a gateway change is refused unless its peers change too
+        run: python3 ansible/roles/wireguard_tunnel/tests/test_apply_guard.py
+
   ansible-syntax:
     name: Ansible Syntax Check
     needs: changes
