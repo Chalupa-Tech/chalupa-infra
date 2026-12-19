@@ -164,7 +164,8 @@ jobs:
               - '.github/workflows/validate-infra.yml'
             sharadarscripts:
               - 'scripts/sharadar/**'
-              - 'scripts/ci-tests/sharadar-scripts-test.sh'
+              - 'k8s/apps/sharadar/db/**'
+              - 'scripts/ci-tests/sharadar_ops_test.py'
               - '.github/workflows/validate-infra.yml'
             openbaorehearsal:
               - 'scripts/openbao-rehearsal/**'
@@ -183,7 +184,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run the move and the deletion against a fake cluster
-        run: scripts/ci-tests/sharadar-scripts-test.sh
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/sharadar_ops_test.py
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test

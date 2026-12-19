@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""scripts/sharadar/ops.py against a fake cluster: what it refuses, what it
+changes, that nothing else is deleted, and that a run stopped at any call is
+finished by running it again. kubectl is never called."""
+import contextlib
+import copy
+import importlib.util
+import io
+import json
+import subprocess
+import unittest
+from pathlib import Path
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location("ops", Path(__file__).resolve().parents[1] / "sharadar/ops.py")
+ops = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ops)
+NS, OLD, LH, PV = ops.NS, ops.OLD, ops.LH, ops.PV
+SHORT = {"persistentvolumeclaims": "pvc", "configmap": "configmaps", "job": "jobs", "cluster": ops.CNPG, "externalsecret": ops.EXTERNAL}
+
+
+class Cluster:
+    def __init__(self):
+        self.s: dict = {}
+        self.calls, self.fail_at, self.after, self.late = 0, None, False, []
+
+    def add(self, kind, name, ns="", **body):
+        self.s[kind, ns, name] = {"metadata": {"name": name, "uid": f"{ns}/{name}", "resourceVersion": "1", **body.pop("meta", {})},
+                                  "spec": {}, "status": {}, **body}
+
+    def volume(self, name, ns, claim, **pv):
+        self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
+        self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Retain", "capacity": {"storage": "50Gi"}, "csi": {
+            "driver": "driver.longhorn.io", "volumeHandle": name}, "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
+        self.add(ops.LHV, name, LH, status={"actualSize": 1000})
+
+    def kc(self, *args, stdin=None):
+        self.calls += 1
+        dies = self.calls == self.fail_at
+        if dies and not self.after:
+            raise subprocess.CalledProcessError(1, "kubectl")
+        out = self.run(list(args), stdin)
+        if dies:
+            raise subprocess.CalledProcessError(1, "kubectl")       # done, but the answer was lost
+        return out
+
+    def run(self, a, stdin):
+        ns = a[a.index("-n") + 1] if "-n" in a else ""
+        if "-n" in a:
+            i = a.index("-n")
+            del a[i:i + 2]
+        verb = a[0]
+        if verb == "get":
+            named = len(a) > 2 and not a[2].startswith("-")
+            if named:
+                hit = self.s.get((a[1], ns, a[2]))
+                return json.dumps(hit) if hit else ""
+            return json.dumps({"items": [v for k, v in self.s.items() if k[0] == a[1] and (not ns or k[1] == ns)]})
+        if a[:2] == ["delete", "--raw"]:
+            _, _, _, _, ns, kind, name = a[2].split("/")
+            key = SHORT[kind], ns, name
+            assert json.loads(stdin)["preconditions"]["uid"] == self.s[key]["metadata"]["uid"]
+            return self.drop(key)
+        if verb == "delete":
+            return self.drop((a[1], ns, a[2]))
+        if verb == "patch":
+            pv, ops_ = self.s["pv", "", a[2]], json.loads(a[a.index("-p") + 1])
+            assert ops_[0] == {"op": "test", "path": "/metadata/resourceVersion", "value": pv["metadata"]["resourceVersion"]}
+            ref = pv["spec"]["claimRef"] = ops_[1]["value"]
+            claim = self.s["pvc", ref["namespace"], ref["name"]]
+            if claim["spec"]["volumeName"] == a[2]:
+                claim["status"] = {"phase": "Bound"}
+            return ""
+        if verb in ("apply", "create"):
+            import yaml
+            for d in yaml.safe_load_all(stdin):
+                kind = d["kind"].lower()
+                kind = SHORT.get(kind, kind)
+                key = kind, d["metadata"].get("namespace", ns), d["metadata"]["name"]
+                assert verb == "apply" or key not in self.s, "create of one that exists"
+                self.s[key] = {"status": {}, **d}
+            return ""
+        assert verb == "wait", a
+        kind, name = a[-2].split("/")
+        assert (SHORT.get(kind, kind), ns, name) in self.s
+        return ""
+
+    def drop(self, key):
+        if self.s.pop(key, None) and key[0] == "pvc" and self.late:
+            late = self.late.pop()
+            self.volume(*late)                      # provisioned just as its claim went: the volume stays
+            self.s.pop(("pvc", late[1], late[2]))
+        return ""
+
+    def names(self, *kinds):
+        return sorted(k for k in self.s if not kinds or k[0] in kinds)
+
+
+def before_the_move():
+    c = Cluster()
+    c.volume(PV, OLD, "sharadar-data")
+    c.volume("other", OLD, "keep")
+    c.add("secrets", "schwab-app", OLD)
+    for kind, name in (("secrets", "sharadar-api"), ("cronjobs", "sharadar-day4"), (ops.EXTERNAL, "sharadar-api"), ("serviceaccounts", "sharadar")):
+        c.add(kind, name, OLD)
+    c.add("pvc", "sharadar-data", NS, spec={"volumeName": PV}, status={"phase": "Pending"})
+    return c
+
+
+def after_the_move():
+    c = Cluster()
+    c.volume(PV, NS, "sharadar-data")
+    c.volume("other", OLD, "keep")
+    for cluster in ("sharadar-db", "sharadar-scratch", "sharadar-scratch-copy"):
+        c.volume("v-" + cluster, NS, cluster + "-1")
+        c.add(ops.CNPG, cluster, NS)
+        for kind, name in (("secrets", "loader"), (ops.EXTERNAL, "loader"), ("configmaps", "migrations"), ("jobs", "migrate")):
+            c.add(kind, f"{cluster}-{name}", NS)
+    c.add("cronjobs", "day4", NS)
+    return c
+
+
+class Ops(unittest.TestCase):
+    def go(self, c, *argv, answer="DELETE SHARADAR"):
+        self.out = io.StringIO()
+        with mock.patch.object(ops, "kc", c.kc), mock.patch.object(ops.time, "sleep"), mock.patch("builtins.input", lambda _: answer), \
+                contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.out):
+            return ops.main(list(argv))
+
+    def refuses(self, why, c, *argv, **kw):
+        before = copy.deepcopy(c.s)
+        self.assertEqual(self.go(c, *argv, **kw), 1)
+        self.assertIn(why, self.out.getvalue())
+        self.assertEqual(c.s, before, "changed something before refusing")
+
+    def every_interruption(self, make, *argv):
+        """Stopped at each call in turn, before or after it took effect; the second run ends where one whole run does."""
+        whole = make()
+        self.assertEqual(self.go(whole, *argv), 0, self.out.getvalue())
+        self.assertGreater(whole.calls, 5)
+        for after in (False, True):
+            for n in range(1, whole.calls + 1):
+                c = make()
+                c.fail_at, c.after = n, after
+                self.assertEqual(self.go(c, *argv), 1, f"call {n} failed and the run passed")
+                self.assertEqual(self.go(c, *argv), 0, f"after a stop at call {n}: {self.out.getvalue()}")
+                self.assertEqual(c.s, whole.s, f"after a stop at call {n}")
+        return whole
+
+    def test_move(self):
+        c = self.every_interruption(before_the_move, "move")
+        self.assertEqual(c.names("pv", ops.LHV, "pvc", "secrets", "cronjobs", ops.EXTERNAL, "serviceaccounts"), sorted([
+            ("pv", "", PV), ("pv", "", "other"), (ops.LHV, LH, PV), (ops.LHV, LH, "other"), ("pvc", NS, "sharadar-data"),
+            ("pvc", OLD, "keep"), ("secrets", OLD, "schwab-app")]))
+        self.assertEqual(c.s["pvc", NS, "sharadar-data"]["status"]["phase"], "Bound")
+
+    def test_move_refusals(self):
+        def broken(change):
+            c = before_the_move()
+            change(c)
+            return c
+        pv = lambda c: c.s["pv", "", PV]["spec"]
+        for why, change in (
+                ("not Retain", lambda c: pv(c).update(persistentVolumeReclaimPolicy="Delete")),
+                ("asks 50Gi", lambda c: pv(c).update(capacity={"storage": "20Gi"})),
+                ("ArgoCD still has", lambda c: c.add("applications.argoproj.io", OLD + "-sharadar", "argocd")),
+                ("does not name", lambda c: c.s["pvc", NS, "sharadar-data"]["spec"].update(volumeName="x")),
+                ("on another volume", lambda c: c.s["pvc", OLD, "sharadar-data"]["spec"].update(volumeName="restored")),
+                ("on another volume", lambda c: c.s["pvc", OLD, "sharadar-data"]["metadata"].update(uid="new")),
+                ("belongs to", lambda c: pv(c).update(claimRef={"namespace": "x", "name": "y"})),
+                ("pods still use the claim: p", lambda c: c.add("pods", "p", OLD, status={"phase": "Running"}, spec={
+                    "volumes": [{"persistentVolumeClaim": {"claimName": "sharadar-data"}}]}))):
+            with self.subTest(why):
+                self.refuses(why, broken(change), "move")
+
+    def test_delete_scratch(self):
+        c = self.every_interruption(after_the_move, "delete", "scratch")
+        want = {k for k in after_the_move().s if not (k[2] == "v-sharadar-scratch" or k[2] == "sharadar-scratch" or (
+            k[2].startswith("sharadar-scratch-") and not k[2].startswith("sharadar-scratch-copy")))}
+        self.assertEqual(set(c.s), want)
+
+    def test_delete_all(self):
+        for make in (after_the_move, before_the_move):
+            c = self.every_interruption(make, "delete", "all")
+            self.assertEqual(c.names("pv", ops.LHV), [("pv", "", "other"), (ops.LHV, LH, "other")])
+            self.assertEqual(c.names("pvc"), [("pvc", OLD, "keep")])
+
+    def test_delete_all_refusals(self):
+        for kind, app in (("applicationsets", "sharadar"), ("applications", "sharadar-db"), ("applications", OLD + "-sharadar")):
+            c = after_the_move()
+            c.add(kind + ".argoproj.io", app, "argocd")
+            self.refuses("ArgoCD still has", c, "delete", "all")
+        self.refuses("not confirmed", after_the_move(), "delete", "all", answer="yes")
+
+    def test_a_volume_made_while_its_claim_went_is_deleted(self):
+        c = after_the_move()
+        c.late = [("late", NS, "sharadar-scratch-2")]
+        c.add("pvc", "sharadar-scratch-2", NS)
+        self.assertEqual(self.go(c, "delete", "scratch"), 0, self.out.getvalue())
+        self.assertNotIn(("pv", "", "late"), c.s)
+        self.assertNotIn((ops.LHV, LH, "late"), c.s)
+
+    def test_a_backup_is_reported_until_it_is_gone(self):
+        c = after_the_move()
+        c.add("backupvolumes.longhorn.io", "b", LH, spec={"volumeName": PV})
+        for _ in range(2):
+            self.assertEqual(self.go(c, "delete", "all"), 1)
+            self.assertIn(f"A LONGHORN BACKUP EXISTS of {PV}", self.out.getvalue())
+        c.drop(("backupvolumes.longhorn.io", LH, "b"))
+        self.assertEqual(self.go(c, "delete", "all"), 0)
+
+    def test_scratch_up(self):
+        def empty():
+            c = Cluster()
+            c.add(ops.CNPG, "sharadar-db", NS)
+            return c
+        c = self.every_interruption(empty, "scratch-up")
+        self.assertIn((ops.CNPG, NS, "sharadar-scratch"), c.s)
+        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] == "sharadar-db" for k in c.s), c.names())
+        # Everything it made is what `delete scratch` names.
+        self.assertEqual(self.go(c, "delete", "scratch"), 0)
+        self.assertEqual(c.names(), [(ops.CNPG, NS, "sharadar-db")])
+
+
+if __name__ == "__main__":
+    unittest.main()
