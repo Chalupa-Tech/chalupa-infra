@@ -566,34 +566,39 @@
       "datasource": "VictoriaMetrics",
       "targets": [
         {
-          "expr": "schwab_quote_price{registration=~\"$registration\"}",
+          "expr": "max by (symbol) (schwab_quote_price{registration=~\"$registration\"})",
           "legendFormat": "{{symbol}}",
           "refId": "price",
-          "instant": true
+          "instant": true,
+          "format": "table"
         },
         {
-          "expr": "schwab_quote_change_pct{registration=~\"$registration\"}",
+          "expr": "max by (symbol) (schwab_quote_change_pct{registration=~\"$registration\"})",
           "legendFormat": "{{symbol}}",
           "refId": "changePct",
-          "instant": true
+          "instant": true,
+          "format": "table"
         },
         {
-          "expr": "schwab_quote_volume{registration=~\"$registration\"}",
+          "expr": "max by (symbol) (schwab_quote_volume{registration=~\"$registration\"})",
           "legendFormat": "{{symbol}}",
           "refId": "volume",
-          "instant": true
+          "instant": true,
+          "format": "table"
         },
         {
-          "expr": "schwab_quote_52wk_high{registration=~\"$registration\"}",
+          "expr": "max by (symbol) (schwab_quote_52wk_high{registration=~\"$registration\"})",
           "legendFormat": "{{symbol}}",
           "refId": "high52",
-          "instant": true
+          "instant": true,
+          "format": "table"
         },
         {
-          "expr": "schwab_quote_52wk_low{registration=~\"$registration\"}",
+          "expr": "max by (symbol) (schwab_quote_52wk_low{registration=~\"$registration\"})",
           "legendFormat": "{{symbol}}",
           "refId": "low52",
-          "instant": true
+          "instant": true,
+          "format": "table"
         }
       ],
       "transformations": [
@@ -611,7 +616,8 @@
               "Time 1": true,
               "Time 2": true,
               "Time 3": true,
-              "Time 4": true
+              "Time 4": true,
+              "Time 5": true
             },
             "renameByName": {
               "symbol": "Symbol",

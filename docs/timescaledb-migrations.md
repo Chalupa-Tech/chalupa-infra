@@ -7,6 +7,8 @@ The CloudNativePG bootstrap SQL (`configmap-init-sql.yaml`) runs once, when the 
 
 - Migrations are numbered files in `k8s/apps/schwab/timescaledb/migrations/`, named `NNN_snake_case.sql`.
 - Helm puts them in the `timescaledb-migrations` ConfigMap; the `timescaledb-migrate` Job (`templates/migrate-job.yaml`, hook `PostSync`) mounts it and runs `files/migrate.sh`.
+  Argo CD applies that ConfigMap server-side: a client-side apply stores a second copy in an annotation, which stops at 256 KiB, and the files passed that with 031.
+  A ConfigMap holds 1 MiB; `scripts/ci-tests/timescaledb-migrations-test.sh` fails before either limit.
 - The script runs one `psql` session that takes `pg_advisory_lock`, so two syncs cannot interleave.
 - For each file in filename order it looks the name up in the `migrations.schema_migrations` table (`name`, `checksum`, `applied_at`, `baseline`).
   - Not recorded: run the file and insert its row in one transaction. A failed file records nothing.

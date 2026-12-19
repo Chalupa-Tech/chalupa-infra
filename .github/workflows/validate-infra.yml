@@ -64,6 +64,7 @@ jobs:
       sessioncert: ${{ steps.filter.outputs.sessioncert }}
       openbaorehearsal: ${{ steps.filter.outputs.openbaorehearsal }}
       sharadarscripts: ${{ steps.filter.outputs.sharadarscripts }}
+      sessionaccess: ${{ steps.filter.outputs.sessionaccess }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -186,6 +187,10 @@ jobs:
               - 'k8s/platform/nats/**'
               - 'k8s/bootstrap/**'
               - 'k8s/platform/observability/templates/alert-rules.yaml'
+              - '.github/workflows/validate-infra.yml'
+            sessionaccess:
+              - 'k8s/platform/session-access/**'
+              - 'scripts/ci-tests/lockout-probe-rbac-test.py'
               - '.github/workflows/validate-infra.yml'
             sharadarscripts:
               - 'scripts/sharadar/**'
@@ -392,6 +397,20 @@ jobs:
 
       - name: Test python-ci-reusable.yml
         run: scripts/ci-tests/python-ci-test.sh
+
+  session-access-test:
+    name: Session Access Probe Test
+    needs: changes
+    if: needs.changes.outputs.sessionaccess == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run the probe's RBAC check against the session-access manifests
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/lockout-probe-rbac-test.py
 
   chart-images-test:
     name: Chart Images Check
