@@ -1934,14 +1934,14 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '027'"
 out="$(migrate 2>&1)" || fail "027 re-run: $out"
 [ "$(guard027)" = "$new027" ] && [ "$(index027)" = "$want027" ] && [ "$(ledger027)" = 1 ] || fail "027 re-run: $(guard027) / $(index027) / $(ledger027)"
 
-echo "== the private Grafana organization's login (028): the account's six tables, read only, and nothing else"
+echo "== the private Grafana organization's login (028, 032): the account's six tables, the bars and the movers, read only, and nothing else"
 holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':' || p.priv, ' ' ORDER BY c.relname COLLATE \"C\", p.priv), '')
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p(priv)
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
-want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
      (SELECT count(*) FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))) FROM pg_roles r WHERE rolname = 'grafana_schwab_ddowell'")" \
@@ -1955,7 +1955,7 @@ for t in quotes price_daily price_fetches events headline_tags quote_fundamental
 done
 sql "DELETE FROM position_snapshots WHERE source = 's28'"
 # A lost ledger row re-runs it to the same end.
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '028'"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('028', '032')"
 out="$(migrate 2>&1)" || fail "028 re-run: $out"
 [ "$(holds028)" = "$want028" ] || fail "028 re-run: the login holds: $(holds028)"
 
@@ -1966,12 +1966,13 @@ d = json.load(open(os.environ["DASH"]))
 queries = [v["query"] for v in d["templating"]["list"]]
 def walk(panels):
     for p in panels:
-        queries.extend(t["rawSql"] for t in p.get("targets", []))
+        queries.extend(t["rawSql"] for t in p.get("targets", []) if "rawSql" in t)
         walk(p.get("panels", []))
 walk(d["panels"])
-assert len(queries) == 11, len(queries)
+assert len(queries) == 14, len(queries)
 for q in queries:
     q = re.sub(r"\$__timeFilter\((\w+)\)", r"\1 BETWEEN now() - INTERVAL '30 days' AND now()", q).replace("$account", "s28")
+    q = q.replace("$__timeFrom()", "(now() - INTERVAL '30 days')").replace("$__timeTo()", "now()").replace("$__interval_ms", "2000000").replace("$symbol", "S28")
     assert "$" not in q, q
     print(q + ";")
 PY
@@ -2008,6 +2009,255 @@ snap028 15
 snap028 -60 "0 EQUITY 10 0 5 70"
 [ "$(tile028)" = 0 ] || fail "028: unrealized P&L read a future snapshot: $(tile028)"
 sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'"
+# The panels that depend on the date, run as the login at a fixed time, against literal answers. 2101-01-06 is a Thursday.
+at028() {  # title, the time now is, days shown, milliseconds a point, the columns to keep, the answer, what it shows
+  local got
+  DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" TITLE="$1" NOW="'$2'::timestamptz" DAYS="$3" MS="$4" \
+    python3 -I - >"$work/at028.sql" <<'PY' || fail "028: the query of $1"
+import json, os, re
+d = json.load(open(os.environ["DASH"]))
+[q] = [p["targets"][0]["rawSql"] for p in d["panels"] if p.get("title") == os.environ["TITLE"] and p["type"] != "row"]
+start = f"(now() - INTERVAL '{os.environ['DAYS']} days')"
+q = re.sub(r"\$__timeFilter\((\w+)\)", rf"\1 BETWEEN {start} AND now()", q).replace("$__timeFrom()", start).replace("$__timeTo()", "now()")
+q = q.replace("$account", "s28").replace("$symbol", "S28").replace("$__interval_ms", os.environ["MS"]).replace("now()", os.environ["NOW"])
+assert "$" not in q, q
+print(q + ";")
+PY
+  PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -P null=NULL -d "$db" -f "$work/at028.sql" >"$work/at028.out" \
+    || fail "028: $7: the query fails"
+  got="$(cut -d'|' -f"$5" "$work/at028.out" | paste -sd' ' -)"
+  [ "$got" = "$6" ] || fail "028: $7: got '$got', not '$6'"
+}
+chart028='$symbol Price, 20-bar Average and Bollinger Bands'
+sat='2101-01-08 17:00+00'
+at028 "Day P&L" "$sat" 1 1 1- "" "a day P&L without a snapshot"
+# Thursday and Friday trade, Friday with volume before the open and one Schwab bar without its open; Saturday has a quote
+# bar without volume and a stray Schwab one with some.
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES
+  ('2101-01-06 20:55+00', 'S28', '5m', 1, 1, 1, 40, 5, 'quote'), ('2101-01-07 20:55+00', 'S28', '5m', 1, 1, 1, 50, 5, 'quote'),
+  ('2101-01-07 14:00+00', 'S28', '5m', 1, 1, 1, 50, 5, 'quote'), ('2101-01-07 20:50+00', 'S28', '5m', 2, 3, 1, 45, 4, 'quote'),
+  ('2101-01-07 20:50+00', 'S28', '5m', NULL, 3, 1, 46, 7, 's28'), ('2101-01-07 20:50+00', 'S28', '5m', 2, 3, 0, 46, 7, 's28b'),
+  ('2101-01-07 20:55+00', 'S28', '5m', 2, 4, 1, 51, 6, 's28'), ('2101-01-08 15:00+00', 'S28', '5m', 1, 1, 1, 50, 0, 'quote'),
+  ('2101-01-08 15:30+00', 'S28', '5m', 1, 1, 1, 50, 3, 's28')"
+# Friday 2:50 AM in New York is still Thursday's, 3:10 AM may be either side of the reset, and Saturday 4 AM is after it.
+sql "INSERT INTO account_snapshots (time, source, origin, received_at, day_gain_loss) VALUES ('2101-01-07 07:50+00', 's28', 'stream', now(), 40),
+  ('2101-01-07 08:10+00', 's28', 'stream', now(), 99), ('2101-01-07 21:00+00', 's28', 'stream', now(), -12.5), ('2101-01-08 09:00+00', 's28', 'stream', now(), 0.0000001)"
+at028 "Day P&L" "$sat" 1 1 1- "Fri Jan 07|-12.5" "day P&L on a Saturday"
+at028 "Day P&L" "2101-01-07 14:20+00" 1 1 1- "Thu Jan 06|40" "day P&L before Friday's open"
+# Saturday's table: an option, a long stock, one each whose quantity, cost or type changed, a short one, and a symbol Friday held twice.
+sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol, asset_type, long_quantity, short_quantity, average_price,
+    market_value, current_price, day_gain_loss, day_gain_loss_pct) SELECT t, 's28', 'stream', now(), i, s, a, l, h, c, v, v / (l + h), g, p FROM (VALUES
+  ('2101-01-07 21:00+00'::timestamptz, 6, 'PRC', 'EQUITY', 1, 0, 10, 50, 9, 9), ('2101-01-07 21:00+00', 7, 'TYP', 'ETF', 1, 0, 10, 40, 9, 9),
+  ('2101-01-08 09:00+00', 5, 'PRC', 'EQUITY', 1, 0, 11, 50, 0, 0), ('2101-01-08 09:00+00', 6, 'TYP', 'EQUITY', 1, 0, 10, 40, 0, 0),
+  ('2101-01-07 21:00+00', 0, 'OPT', 'OPTION', 2, 0, 1.5, 500, 7, 8), ('2101-01-07 21:00+00', 1, 'LNG', 'EQUITY', 10, 0, 5, 70, 3, 4),
+  ('2101-01-07 21:00+00', 2, 'CHG', 'EQUITY', 9, 0, 10, 180, 5, 6), ('2101-01-07 21:00+00', 3, 'SHT', 'EQUITY', 0, 4, 10, -40, 1, 2),
+  ('2101-01-07 21:00+00', 4, 'TWO', 'EQUITY', 1, 0, 1, 1, 1, 1), ('2101-01-07 21:00+00', 5, 'TWO', 'EQUITY', 1, 0, 1, 1, 2, 2),
+  ('2101-01-08 09:00+00', 0, 'SHT', 'EQUITY', 0, 4, 10, -40, 0, 0), ('2101-01-08 09:00+00', 1, 'OPT', 'OPTION', 2, 0, 1.5, 500, 0, 0),
+  ('2101-01-08 09:00+00', 2, 'LNG', 'EQUITY', 10, 0, 5, 70, 0, 0), ('2101-01-08 09:00+00', 3, 'CHG', 'EQUITY', 3, 0, 10, 60, 0, 0),
+  ('2101-01-08 09:00+00', 4, 'TWO', 'EQUITY', 1, 0, 1, 1, 0, 0)) v(t, i, s, a, l, h, c, v, g, p)"
+at028 "Positions" "$sat" 1 1 1- "OPT|2|1.5|2.5|500|200|7|8 LNG|10|5|7|70|20|3|4 CHG|3|10|20|60|30|NULL|NULL PRC|1|11|50|50|39|NULL|NULL TYP|1|10|40|40|30|NULL|NULL TWO|1|1|1|1|0|NULL|NULL SHT|-4|10|10|-40|0|1|2" "the positions"
+at028 "Day P&L by Position" "$sat" 1 1 2 "9 9 7 5 3 2 1 1" "Friday's day P&L by position on a Saturday"
+# A day that ends flat shows its own zero, and a day without a snapshot shows nothing.
+sql "UPDATE account_snapshots SET day_gain_loss = 0 WHERE source = 's28' AND time = '2101-01-07 21:00+00'"
+at028 "Day P&L" "$sat" 1 1 1- "Fri Jan 07|0" "day P&L of a flat day"
+sql "DELETE FROM account_snapshots WHERE source = 's28' AND time = '2101-01-07 21:00+00'"
+at028 "Day P&L" "$sat" 1 1 1- "" "day P&L of a day without a snapshot"
+# The chart. Five minutes: Schwab's bar over the quotes', unless it lacks a price.
+at028 "$chart028" "2101-01-07 21:00+00" 0.1 300000 2-9 "2|3|1|45|4|NULL|NULL|NULL 2|4|1|51|6|NULL|NULL|NULL" "the 5-minute chart"
+# Days: closes 1 to 29 from December 10. Thursday's Schwab bar has no high, so the day is built from its two quote bars in
+# regular hours, not the one before the open or the stored daily one. Schwab has Friday twice; the 06:00 copy is the one to keep.
+sql "DELETE FROM candles WHERE symbol = 'S28'"
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source)
+  SELECT '2100-12-10 15:00+00'::timestamptz + i * INTERVAL '1 day', 'S28', '5m', 1, 1, 1, i + 1, CASE WHEN i < 29 THEN 5 ELSE 0 END, 'quote' FROM generate_series(0, 29) i WHERE i <> 27"
+sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES
+  ('2101-01-06 14:00+00', 'S28', '5m', 99, 99, 0, 99, 5, 'quote'), ('2101-01-06 15:00+00', 'S28', '5m', 26, 30, 25, 27, 2, 'quote'),
+  ('2101-01-06 20:00+00', 'S28', '5m', 27, 29, 20, 28, 3, 'quote'), ('2101-01-06 00:00+00', 'S28', '1d', 99, 99, 0, 98, 10, 'quote'),
+  ('2101-01-06 06:00+00', 'S28', '1d', 26, NULL, 20, 77, 9, 's28'),
+  ('2101-01-07 05:00+00', 'S28', '1d', 28, 31, 27, 29, 7, 's28'), ('2101-01-07 06:00+00', 'S28', '1d', 28, 31, 27, 29, 8, 's28')"
+at028 "$chart028" "$sat" 3 2000000 2-7 "26|30|20|28|5|18.5 28|31|27|29|8|19.5" "the daily chart"
+# 20 closes in a row have a sample deviation of the square root of 35: 18.5 + 2 x 5.916 and 18.5 - 2 x 5.916.
+[ "$(head -n 1 "$work/at028.out" | awk -F'|' '{printf "%.3f %.3f", $8, $9}')" = "30.332 6.668" ] || fail "028: the bands: $(head -n 1 "$work/at028.out")"
+sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'; DELETE FROM candles WHERE symbol = 'S28'"
+
+echo "== price levels as known at a time (029)"
+# Rows are placed at chosen times, which the triggers refuse (completed_at and recorded_at are the
+# database's clock), so the fixture inserts with triggers off, as the superuser; the guards have their
+# own sections above, and recorded_at's is below.
+# SYM, SRC, ACTION and HOUR before a call change its symbol, source, action and time of day.
+at() { echo "TIMESTAMPTZ '$1 ${HOUR:-12}:00:00+00'"; }
+lv() { sql "SET session_replication_role = replica; $1"; }
+lv_fetch() {  # fetch_id kind day completed [base, or for a full fetch the one it replaced [rows]]: the fetch alone, its bars by lv_bar
+  local sym="'${SYM:-LVL}'" base="NULL" details="NULL"
+  [ "$2" = raw_daily ] && sym="NULL"
+  [ "$2" = append ] && base="'$5'"
+  [ "$2" = full ] && [ -n "${5:-}" ] && details="jsonb_build_object('loader', jsonb_build_object('previous_fetch_id', '$5'))"
+  lv "INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at, completed_at, recorded_at, details)
+      VALUES ('$1', '${SRC:-schwab}', $sym, '$2', $base, '$3', '$3', ${6:-1}, 'complete', $(at "$4"), $(at "$4"), $(at "$4"), $details)"
+}
+lv_raw() {  # day close: the day's raw fetch, complete that day, and its bar
+  local id="00000000-0000-0000-0000-00000009${1:5:2}${1:8:2}"
+  lv_fetch "$id" raw_daily "$1" "$1"; lv_bar "$id" "$1" "$2" none
+}
+lv_bar() {  # fetch_id day close adjustment: open, high and low are the close and 1, 2 and -3 tenths of it
+  lv "INSERT INTO price_daily (source, symbol, trade_date, open, high, low, close, volume, adjustment, fetch_id, received_at, assumed_known_at, row_hash)
+      VALUES ('${SRC:-schwab}', '${SYM:-LVL}', '$2', $3 * 1.1, $3 * 1.2, $3 * 0.7, $3, 100, '$4', '$1', now(), (DATE '$2' + TIME '16:00') AT TIME ZONE 'America/New_York', decode(repeat('00', 32), 'hex'))"
+}
+lv_split() {  # effective latest(- when exact, ? when not given) ratio recorded previous new
+  local d="'previous_fetch_id', '$5', 'new_fetch_id', '$6', 'effective_date_exact', $([ "$2" = - ] && echo true || echo false)"
+  case "$2" in -|'?') ;; *) d="$d, 'effective_date_latest', '$2'" ;; esac
+  lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, details, known_at, recorded_at, row_hash)
+      VALUES ('${SRC:-inferred}', '${SYM:-LVL}', '${ACTION:-split}', '$1', $3, jsonb_build_object($d), '$1', $(at "$4"), sha256('$1$3$5$6'::bytea))"
+}
+levels() {  # as_of: date:close:volume:basis:adjustment in the function's own order, or date:[why it is missing]; BAD when the other columns do not follow
+  sql "SELECT coalesce(string_agg(to_char(l.trade_date, 'MMDD') || ':' ||
+           CASE WHEN l.missing IS NOT NULL AND num_nonnulls(l.open, l.high, l.low, l.close, l.volume, l.basis, l.adjustment, l.fetch_id, l.known_at) = 0 THEN '[' || l.missing || ']'
+                WHEN l.missing IS NULL AND l.open = l.close * 1.1 AND l.high = l.close * 1.2 AND l.low = l.close * 0.7
+                 AND (l.fetch_id, l.known_at, l.adjustment) = (SELECT f.fetch_id, f.completed_at, d.adjustment FROM price_fetches f JOIN price_daily d USING (fetch_id)
+                       WHERE f.fetch_id = l.fetch_id AND d.trade_date = l.trade_date AND d.symbol = '${SYM:-LVL}')
+                THEN trim_scale(l.close) || ':' || l.volume || ':' || l.basis || ':' || l.adjustment ELSE 'BAD' END, ' '), '')
+       FROM price_levels('${SYM:-LVL}', $(at "$1")${2:+, '$2'}) l"
+}
+lacks() { local d; for d in $2; do printf '%s:[the newest fetch lacks the split recorded for %s] ' "$d" "$1"; done; }
+unsure() { local d; for d in $2; do printf '%s:[the newest fetch is not known to hold the split recorded for %s] ' "$d" "$1"; done; }
+rawonly() { local d; for d in $2; do printf '%s:[the newest fetch does not have this date, and its unadjusted bar may be from before the split recorded for %s] ' "$d" "$1"; done; }
+F=100:fetch:split_special R=100:raw:none
+levels_are() { local got; got="$(levels "$1")"; [ "$got" = "${2% }" ] || fail "price_levels as of $1 ($3): $got, not $2"; }
+floor5() { sql "SELECT close > 5 FROM price_levels('LVL', $(at "$1")) ORDER BY trade_date DESC LIMIT 1"; }
+L1=00000000-0000-0000-0000-000000000401 L2=00000000-0000-0000-0000-000000000402 L3=00000000-0000-0000-0000-000000000403
+L4=00000000-0000-0000-0000-000000000404 L5=00000000-0000-0000-0000-000000000405 L6=00000000-0000-0000-0000-000000000406
+L7=00000000-0000-0000-0000-000000000407 L8=00000000-0000-0000-0000-000000000408 L9=00000000-0000-0000-0000-000000000409
+M1=00000000-0000-0000-0000-000000000411 M3=00000000-0000-0000-0000-000000000413
+M4=00000000-0000-0000-0000-000000000414 LOST=00000000-0000-0000-0000-000000000499   # LOST never completes
+A1=00000000-0000-0000-0000-000000000421 T1=00000000-0000-0000-0000-000000000422 T2=00000000-0000-0000-0000-000000000423
+# The first fetch, complete on 10 February 2020: bars of 3 and 4 February.
+lv_fetch "$L1" full 2020-02-03 2020-02-10; lv_bar "$L1" 2020-02-03 6 split_special; lv_bar "$L1" 2020-02-04 7 split_special
+levels_are 2020-02-07 "" "no level was known before the first fetch"
+[ "$(sql "SELECT count(*) FROM price_series('LVL', $(at 2020-02-07))")" = 2 ] || fail "029: price_series no longer backdates the first fetch"
+first="0203:6:$F 0204:7:$F"
+levels_are 2020-02-11 "$first" "the first fetch"
+# An append of two days, then raw bars of the second and of two days more: raw is served once its fetch is complete.
+lv_fetch "$L2" append 2020-02-11 2020-02-14 "$L1"; lv_bar "$L2" 2020-02-11 7.5 split_special; lv_bar "$L2" 2020-02-12 8 split_special
+levels_are 2020-02-13 "$first" "before the append"
+levels_are 2020-02-15 "$first 0211:7.5:$F 0212:8:$F" "after the append"
+lv_fetch "$L3" raw_daily 2020-02-12 2020-02-16; lv_bar "$L3" 2020-02-12 8.5 none
+lv_fetch "$L4" raw_daily 2020-02-18 2020-02-19; lv_bar "$L4" 2020-02-18 9 none
+levels_are 2020-02-15 "$first 0211:7.5:$F 0212:8:$F" "the raw bar is not known yet"
+before="$first 0211:7.5:$F 0212:8.5:$R 0218:9:$R"
+levels_are 2020-02-20 "$before" "raw before fetch"
+# None of these is LVL's split or Schwab's price of it: an empty full fetch (it replaces nothing, as in
+# price_series), another source's fetch, another symbol's bars and split, and a special dividend.
+lv_fetch "$L5" full 2020-02-03 2020-02-17 "" 0
+SRC=alpaca lv_fetch "$A1" full 2020-02-03 2020-02-17; SRC=alpaca lv_bar "$A1" 2020-02-03 60 split
+SYM=OTH lv_fetch "$T1" full 2020-02-03 2020-02-17; SYM=OTH lv_bar "$T1" 2020-02-03 70 split_special; SYM=OTH lv_bar "$L4" 2020-02-18 71 none
+SYM=OTH lv_split 2020-02-17 - 2 2020-02-17 "$T1" "$T2"
+ACTION=special_dividend lv_split 2020-02-17 - NULL 2020-02-17 "$L1" "$T2"
+levels_are 2020-02-20 "$before" "rows that are not its own"
+[ "$(levels 2020-02-20 alpaca)" = "0203:60:100:fetch:split" ] || fail "029: another source: $(levels 2020-02-20 alpaca)"
+[ "$(floor5 2020-02-20)" = t ] || fail "029: the last close of 9 is not above 5"
+# C2b: a 3-for-1 split effective on 19 February, claimed known then and recorded on 25 February, as missing
+# from the first fetch, changes no answer before its record.
+lv_split 2020-02-19 - 3 2020-02-25 "$L1" "$L6"
+levels_are 2020-02-20 "$before" "a split recorded later"
+levels_are 2020-02-24 "$before" "the day before its record"
+[ "$(floor5 2020-02-24)" = t ] || fail "029: a split recorded later changed the floor"
+# Recorded, and the fetch that holds it not complete: no price from before it is served, and each says why.
+levels_are 2020-02-26 "$(lacks 2020-02-19 "0203 0204 0211 0212")$(rawonly 2020-02-19 0218)" "the split recorded"
+# Its fetch: Schwab's adjusted bars in place of the raw ones, and the floor sees the split.
+lv_fetch "$L6" full 2020-02-03 2020-02-27 "$L1"; lv_bar "$L6" 2020-02-03 2 split_special; lv_bar "$L6" 2020-02-18 3 split_special
+held="0203:2:$F $(rawonly 2020-02-19 0212)0218:3:$F"
+levels_are 2020-02-28 "$held" "the fetch that holds the split"
+[ "$(floor5 2020-02-28)" = f ] || fail "029: the recorded split did not reach the last close"
+# An inexact split, effective from 10 to 12 March, with raw bars before, inside and after the window, and an
+# append's bar inside it.
+lv_raw 2020-03-09 8; lv_raw 2020-03-10 8.2; lv_raw 2020-03-11 4.1; lv_raw 2020-03-12 4.2
+lv_fetch "$M4" append 2020-03-10 2020-03-11 "$L6"; lv_bar "$M4" 2020-03-10 8.1 split_special
+levels_are 2020-03-12 "$held 0309:8:$R 0310:8.2:$R 0311:4.1:$R 0312:4.2:$R" "before the second split is recorded"
+lv_split 2020-03-10 2020-03-12 2 2020-03-13 "$L6" "$L7"
+levels_are 2020-03-14 "$(lacks 2020-03-10 0203)$(rawonly 2020-03-10 0212)$(lacks 2020-03-10 0218)$(rawonly 2020-03-10 0309)$(lacks 2020-03-10 0310)$(rawonly 2020-03-10 0311)0312:4.2:$R" "the second split recorded"
+lv_fetch "$L7" full 2020-02-03 2020-03-15 "$L6"
+lv_bar "$L7" 2020-02-03 1 split_special; lv_bar "$L7" 2020-03-09 4 split_special; lv_bar "$L7" 2020-03-10 4.15 split_special; lv_bar "$L7" 2020-03-11 4.1 split_special
+levels_are 2020-03-16 "0203:1:$F $(rawonly 2020-03-10 "0212 0218")0309:4:$F 0310:4.15:$F 0311:4.1:$F 0312:4.2:$R" "the second split's fetch"
+# A refetch published its split and never completed. The record has no latest date, so it is open to five
+# days past its storing, the evening of 20 March in New York.
+HOUR=02 lv_split 2020-03-19 '?' 2 2020-03-21 "$L7" "$LOST"
+lv_raw 2020-03-24 3; lv_raw 2020-03-25 4
+levels_are 2020-03-26 "$(lacks 2020-03-19 0203)$(rawonly 2020-03-19 "0212 0218")$(lacks 2020-03-19 "0309 0310 0311")$(rawonly 2020-03-19 "0312 0324")0325:4:$R" "the split of a fetch that never completed"
+# Its retry completes, and the same split's record was dropped as a duplicate: nothing says the new fetch holds it.
+lv_fetch "$L8" full 2020-02-03 2020-03-27 "$L7"; lv_bar "$L8" 2020-02-03 0.5 split_special; lv_bar "$L8" 2020-03-12 2.1 split_special
+dropped="$(unsure 2020-03-19 0203)$(rawonly 2020-03-19 "0212 0218 0309 0310 0311")$(unsure 2020-03-19 0312)$(rawonly 2020-03-19 0324)0325:4:$R"
+levels_are 2020-03-28 "$dropped" "a retry whose record was dropped"
+# A retry that recorded the split with other dates does not say it for the failed save's record either; alone, it does.
+lv_split 2020-03-18 2020-03-25 2 2020-03-29 "$L7" "$L8"
+levels_are 2020-03-29 "$dropped" "a retry's own record beside the failed save's"
+lv "DELETE FROM corporate_actions WHERE symbol = 'LVL' AND effective_date = '2020-03-19'"
+levels_are 2020-03-29 "0203:0.5:$F $(rawonly 2020-03-18 "0212 0218 0309 0310 0311")0312:2.1:$F $(rawonly 2020-03-18 0324)0325:4:$R" "a split recorded after its fetch"
+# Two loader runs at once replace the same fetch: the one that showed the split is read while it is the
+# newest, and when the other completes last, its bars from before the split are not served.
+lv_split 2020-03-26 - 2 2020-03-30 "$L8" "$L9"
+lv_fetch "$L9" full 2020-02-03 2020-03-30 "$L8"; lv_bar "$L9" 2020-02-03 0.25 split_special
+olds="0212 0218 0309 0310 0311 0312 0324 0325"
+levels_are 2020-03-30 "0203:0.25:$F $(rawonly 2020-03-26 "$olds")" "the run that showed the split"
+lv_fetch "$M3" full 2020-02-03 2020-03-31 "$L8"; lv_bar "$M3" 2020-02-03 0.5 split_special
+lv_raw 2020-03-31 5
+two="$(unsure 2020-03-26 0203)$(rawonly 2020-03-26 "$olds")0331:5:$R"
+levels_are 2020-04-01 "$two" "two runs at once"
+# Two full fetches complete at one instant: the higher id, as in price_series.
+lv_fetch "$M1" full 2020-02-03 2020-03-31 "$L8"; lv_bar "$M1" 2020-02-04 0.6 split_special
+levels_are 2020-04-01 "$two" "a tie in completion"
+# Another source's split: nothing until it takes effect, then no bar from before it, whatever it claims to show.
+SRC=vendor lv_split 2020-04-20 '?' 2 2020-04-04 "$L8" "$M3"
+lv_raw 2020-04-15 10; lv_raw 2020-04-20 5.1
+levels_are 2020-04-15 "$two 0415:10:$R" "a split announced and not yet effective"
+levels_are 2020-04-21 "$(unsure 2020-04-20 0203)$(rawonly 2020-04-20 "$olds 0331 0415")0420:5.1:$R" "another source's split"
+# Two splits of one ratio, a day apart, missing from one fetch: the save that showed the first failed, and the
+# next one's record of the second says nothing of the first.
+T3=00000000-0000-0000-0000-000000000431 T4=00000000-0000-0000-0000-000000000432
+SYM=TWO lv_fetch "$T3" full 2020-05-04 2020-05-08
+SYM=TWO lv_bar "$T3" 2020-05-04 16 split_special; SYM=TWO lv_bar "$T3" 2020-05-05 8 split_special; SYM=TWO lv_bar "$T3" 2020-05-06 4 split_special
+SYM=TWO lv_split 2020-05-05 - 2 2020-05-09 "$T3" "$LOST"
+SYM=TWO lv_split 2020-05-06 - 2 2020-05-10 "$T3" "$T4"
+SYM=TWO lv_fetch "$T4" full 2020-05-04 2020-05-10 "$T3"
+SYM=TWO lv_bar "$T4" 2020-05-04 8 split_special; SYM=TWO lv_bar "$T4" 2020-05-05 4 split_special; SYM=TWO lv_bar "$T4" 2020-05-06 4 split_special
+SYM=TWO levels_are 2020-05-11 "$(unsure 2020-05-05 0504)0505:4:$F 0506:4:$F" "two splits of one ratio"
+# A Monday's split, in Schwab's prices and recorded on the Saturday: Friday's raw bar gives way that day.
+W1=00000000-0000-0000-0000-000000000441 W2=00000000-0000-0000-0000-000000000442
+SYM=WKD lv_fetch "$W1" full 2020-05-14 2020-05-14; SYM=WKD lv_bar "$W1" 2020-05-14 8 split_special; SYM=WKD lv_raw 2020-05-15 8
+SYM=WKD levels_are 2020-05-15 "0514:8:$F 0515:8:$R" "the Friday before a Monday's split"
+SYM=WKD lv_split 2020-05-18 '?' 2 2020-05-16 "$W1" "$W2"
+SYM=WKD lv_fetch "$W2" full 2020-05-14 2020-05-16 "$W1"; SYM=WKD lv_bar "$W2" 2020-05-14 4 split_special; SYM=WKD lv_bar "$W2" 2020-05-15 4 split_special
+SYM=WKD levels_are 2020-05-17 "0514:4:$F 0515:4:$F" "a Monday's split on the Sunday"
+# recorded_at is the database's clock: an insert that gives its own is refused, and one that leaves it is stored.
+act="INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, row_hash"
+if out="$(pw "$act, recorded_at) VALUES ('inferred', 'RCN', 'split', '2020-03-30', 2, now(), sha256('r'), now() - INTERVAL '1 day')" 2>&1)"; then fail "029: a recorded_at of the writer's own was stored"; fi
+grep -q "recorded at its transaction's own time" <<<"$out" || fail "029: recorded_at: wrong failure: $out"
+pw "$act) VALUES ('inferred', 'RCN', 'split', '2020-03-30', 2, now(), sha256('r'))"
+[ "$(sql "SELECT count(*) FROM corporate_actions WHERE symbol = 'RCN'")" = 1 ] || fail "029: a plain insert was not stored"
+# A time too close to now, later than it, or none is refused: a fetch completing now could change the answer.
+for t in "now()" "now() - INTERVAL '59 seconds'" "now() + INTERVAL '1 day'" "'infinity'" "NULL"; do
+  if out="$(sql "SELECT count(*) FROM price_levels('LVL', $t)" 2>&1)"; then fail "029: price_levels served as of $t"; fi
+  grep -q "is not at least 60 seconds before this transaction began" <<<"$out" || fail "029: as of $t: wrong failure: $out"
+done
+for t in 60 61; do sql "SELECT count(*) FROM price_levels('LVL', now() - INTERVAL '$t seconds')" >/dev/null || fail "029: refused $t seconds ago"; done
+# The readers of the tables can call it, with their own rights; a role without them cannot read through it.
+for role in rig_reader pricereader; do
+  [ "$(sql "SET ROLE $role; SELECT count(*) FROM price_levels('LVL', $(at 2020-02-20))")" = 5 ] || fail "029: $role cannot read price_levels"
+done
+if out="$(sql "SET ROLE rt_outsider; SELECT count(*) FROM price_levels('LVL', $(at 2020-02-20))" 2>&1)"; then fail "029: a role without the tables read price_levels"; fi
+grep -q "permission denied" <<<"$out" || fail "029: rt_outsider: wrong failure: $out"
+# A function of another role's under this name is not adopted; a lost ledger row re-runs 029 to the same end.
+sql "DROP FUNCTION public.price_levels(text, timestamptz, text); DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '029';
+     CREATE FUNCTION public.price_levels(p_symbol text, p_as_of timestamptz, p_source text DEFAULT 'schwab') RETURNS TABLE (trade_date date, open numeric, high numeric, low numeric, close numeric, volume bigint, basis text, adjustment text, missing text, fetch_id uuid, known_at timestamptz) LANGUAGE sql AS 'SELECT NULL::date, 1::numeric, 1::numeric, 1::numeric, 1::numeric, 1::bigint, NULL::text, NULL::text, NULL::text, NULL::uuid, NULL::timestamptz';
+     ALTER FUNCTION public.price_levels(text, timestamptz, text) OWNER TO marketstore"
+if out="$(migrate 2>&1)"; then fail "029 adopted a function owned by marketstore"; fi
+grep -q "029: refusing to replace public.price_levels" <<<"$out" || fail "029 over a foreign function: wrong failure: $out"
+sql "DROP FUNCTION public.price_levels(text, timestamptz, text); ALTER FUNCTION public.corporate_action_recorded_now() OWNER TO marketstore"
+if out="$(migrate 2>&1)"; then fail "029 adopted a trigger function owned by marketstore"; fi
+grep -q "029: refusing to replace public.corporate_action_recorded_now" <<<"$out" || fail "029 over a foreign trigger function: wrong failure: $out"
+sql "ALTER FUNCTION public.corporate_action_recorded_now() OWNER TO CURRENT_USER"
+rows029="$(rows027)"
+out="$(migrate 2>&1)" || fail "029 re-run: $out"
+[ "$(rows027)" = "$rows029" ] || fail "029 changed the rows: $(rows027), was $rows029"
+levels_are 2020-02-20 "$before" "after the re-run"
 
 echo "== security ids (031): kept through renames and new numbers, minted for another company, one row a source"
 sql "SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null

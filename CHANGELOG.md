@@ -40,10 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `grafana-private-org` Job creates the Grafana organization `schwab-ddowell` with its own datasource and the generated `schwab-account` dashboard, all from SQL.
   The main organization's account panels stay until the new dashboard has been checked.
+- That dashboard also has the price chart, quotes, market overview and movers, from the metrics store and from `candles` and `movers` (migration 032).
+  Day P&L stays at the last trading day's result until the next day's open, when Schwab has long set it to zero, and the chart draws one bar per time where the table holds two.
 - Database login `grafana_schwab_ddowell` (migration 028) reads the live account's six tables and nothing else.
   Its password is at OpenBao `secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell`; seed it before this is merged (`docs/runbooks/grafana-private-organization.md`).
 - OpenBao identity groups `grafana-admin` and `grafana-schwab-ddowell`, from `login_groups` in `managed_users`. They carry no policy.
 - Grafana takes organizations and roles from those groups and refuses a login in neither; before, every OpenBao login was an Admin of the main organization.
+
+### Added (market-data phase 36b: price levels as known at a time)
+
+- Migration 029 adds `price_levels(symbol, as_of)`: each date's unadjusted bar if it was recorded by then, else the bar of the newest fetch complete by then, else no row.
+  It divides nothing: a date from before a split recorded by then takes Schwab's adjusted bar, from a fetch known to hold the split.
+  Where no bar is known to be right, the date has no price and `missing` says why.
+  A split counts from when the database recorded it, so one learned later changes no earlier price, $5 floor or dollar volume.
+  A time less than 60 seconds old is refused, a margin for a fetch or a split still being committed.
+  `price_series` and every stored row are unchanged.
+- `corporate_actions.recorded_at` is always the database's clock: an insert that gives its own is refused.
 
 ### Changed (platform phase 144: the database operator before the replica)
 

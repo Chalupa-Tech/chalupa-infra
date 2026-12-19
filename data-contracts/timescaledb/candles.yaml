@@ -49,6 +49,7 @@ customProperties:
     value: NATS stream SCHWAB_MARKET, subjects market.history.>, durable market-store (go-market-store internal/consumer/consumer.go:68, filter includes market.history.*); the merge jobs write inside the database
   - property: readers
     value:
+      - "Grafana's private organization schwab-ddowell, dashboard schwab-account: the price chart and the symbol list (k8s/platform/observability/files/private-orgs/schwab-account.json; role grafana_schwab_ddowell, SELECT in migration 032_grafana_schwab_ddowell_market.sql)"
       - go-paper-trader start-up warm-up and bars, RecentCandles (go-schwab-accounts-and-trading internal/store/candles.go:31, cmd/paper-trader/main.go:530)
       - backtest CLI, run by hand, `--table candles` for bars (go-schwab-accounts-and-trading cmd/backtest/main.go:127), the one research reader; its results use prices as adjusted today, and moving it to price_series is planned, not done (chalupa-brain workstreams/market-data/backlog.md)
       - views candle_backfill_gaps*, candle_source_variance* (migration 001)
