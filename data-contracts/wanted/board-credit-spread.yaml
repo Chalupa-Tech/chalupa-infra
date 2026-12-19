@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.board-credit-spread
+name: BOARD_CREDIT_SPREAD
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "The Federal Reserve Board's monthly corporate bond credit spread and excess bond premium, as a market condition at the time of purchase."
+  usage: "Columns that combine a stock's trait with a market condition, in the 12-month model that picks stocks for new money. The credit spread's whole history may be revised each month, so a value is known only from the fetch that saw it."
+customProperties:
+  - property: source
+    value: { what: "the Federal Reserve Board's monthly excess bond premium file, from 1973", where: "chalupa-brain market-data market-conditions brief section 5", terms: "permitted: Board website content is public domain unless marked [TM8]; part of the inputs come from a commercial provider [MC1d], whose terms were not found" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "source arm, macro group (sufficiency 3.3, arm 3)", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 7, basis: "data-sufficiency brief section 4 row 5 and section 5 hand-off, fifth", override: none }
+  - property: backfillable
+    value: { answer: "unknown", reason: "every month from 1973 is served, but as revised today: the whole history may be revised each month [MC1b] and no archive of past files was found, so values as first published are not recoverable as far as is known" }
+  - property: owner
+    value: { collector: "none planned", storage: "unknown", scoped: "no: chalupa-brain workstreams/market-data/briefs/2026-12-market-conditions.md section 5 names the file; each download would be kept as its own snapshot" }
+  - property: gate
+    value: "conditions computed from stock prices help the 12-month model first (chalupa-brain data-estate phase-3q, parked); until then no loader is built"
+  - property: measurement
+    value: "source arm, macro group (sufficiency 3.3, arm 3)"
+  - property: appearsAs
+    value: { streams: [], tables: [], subjectsLike: [] }
