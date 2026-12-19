@@ -41,6 +41,7 @@ customProperties:
     value: direct # SQL inside the database, from listing_snapshots
   - property: readers
     value:
+      - the guard on the forward log's rows, as forward_log_writer (migration 031)
       - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031)
   - property: clock
     value: { event: "valid_from and valid_to, snapshot dates", receipt: "recorded_at" }

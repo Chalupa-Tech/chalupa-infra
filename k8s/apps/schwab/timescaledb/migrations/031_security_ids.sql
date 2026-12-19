@@ -321,7 +321,7 @@ ALTER TABLE public.forward_log_rankings ADD COLUMN IF NOT EXISTS security_id big
 -- The log is never changed, so a wrong id would stay: each row's id must be the one its symbol had. The date is
 -- the entry's reference close; a ranking has none of its own and takes its entry's lines', which are written first.
 CREATE OR REPLACE FUNCTION public.forward_log_security_id_guard() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $function$
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
 DECLARE
   on_day date;
   want bigint;
@@ -425,3 +425,4 @@ END $$;
 -- The function writes them, as the owner; 020's default privileges gave the store writes.
 REVOKE INSERT, UPDATE, DELETE ON public.securities, public.security_symbols, public.security_id_runs FROM marketstore;
 GRANT SELECT ON public.securities, public.security_symbols, public.security_id_runs TO rig_reader;
+GRANT SELECT ON public.security_symbols TO forward_log_writer;   -- the guard on the log's rows runs as their writer
