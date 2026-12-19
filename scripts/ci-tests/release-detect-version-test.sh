@@ -39,6 +39,10 @@ case "$1 $2" in
         echo "${GH_EXISTING_PR:-}"
       fi
     fi ;;
+  "api repos/o/r")
+    # GH_ALLOW_AUTO: the repository's allow_auto_merge; GH_API_FAIL: no answer.
+    [[ -z "${GH_API_FAIL:-}" ]] || { echo "HTTP 502" >&2; exit 1; }
+    echo "${GH_ALLOW_AUTO-true}" ;;
   "pr create") echo "https://github.com/o/r/pull/42" ;;
   "pr merge")
     # GH_AUTO_ERR: what `--auto` is refused with; a direct merge succeeds.
@@ -313,11 +317,42 @@ new_case promote-other-err
 changelog "### Added
 - thing" "## [0.13.0] - 2026-05-18"
 commit "feat(book): thing (#91)"
-GH_AUTO_ERR="GraphQL: auto merge is not allowed for this repository" run_step
+GH_AUTO_ERR="GraphQL: Resource not accessible by personal access token (enablePullRequestAutoMerge)" run_step
 check "exit 1" rc_is 1
-check "error shown" has log "auto merge is not allowed"
+check "error shown" has log "Resource not accessible by personal access token"
 check "no direct merge" lacks gh "--squash --delete-branch"
 check "only the --auto attempt" bash -c "[[ \$(grep -c 'gh pr merge' '$CASE_DIR/gh') == 1 ]]"
+
+# 11b. Auto-merge is off in the repo: the PR waits for /release. The stub's
+# `gh pr merge` would succeed, as the real one does for a mergeable PR, so the
+# step must not call it. A setting that cannot be read (null) merges nothing.
+for pair in "false:notice:Auto-merge is off in this repository" \
+  "null:warning:The auto-merge setting of this repository could not be read"; do
+  IFS=: read -r setting level why <<< "$pair"
+  new_case "promote-auto-$setting"
+  changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+  commit "feat(book): thing (#91)"
+  GH_ALLOW_AUTO="$setting" run_step
+  check "exit 0" rc_is 0
+  check "this run cuts nothing" has out "skip=true"
+  check "reads the setting" has gh "gh api repos/o/r --jq .allow_auto_merge"
+  check "no merge attempt" lacks gh "gh pr merge"
+  check "annotation names the PR" has log "::$level title=Promotion PR waits for a merge::$why. Merge https://github.com/o/r/pull/42 with /release."
+  check "summary says it waits" has sum "$why, so the PR waits for \`/release\`."
+  check "summary names the PR" has sum "https://github.com/o/r/pull/42"
+done
+
+# 11c. The setting's request fails: the step fails and merges nothing.
+new_case promote-setting-error
+changelog "### Added
+- thing" "## [0.13.0] - 2026-05-18"
+commit "feat(book): thing (#91)"
+GH_API_FAIL=1 run_step
+check "exit 1" rc_is 1
+check "no merge attempt" lacks gh "gh pr merge"
+check "no PR opened" lacks gh "gh pr create"
+check "no branch pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/heads/ci/promote-v0.14.0 >/dev/null"
 
 # 12. Promotion lookup: an open PR from the promotion branch that targets
 # another base is not reused or merged; a PR into main is created instead.

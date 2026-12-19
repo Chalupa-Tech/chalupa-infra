@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (platform phase 157: opening a promotion PR is not a failed release)
+
+- In a repository with auto-merge off, the reusable Release workflow now succeeds after it opens the promotion PR, with a notice that the PR waits for `/release`.
+- In such a repository it also no longer calls `gh pr merge` on the promotion PR, which could merge a mergeable PR at once and skip `/release` (go-event-feed #2, #8 and #11).
+  In a repository with auto-merge on, nothing changes: a clean PR is still merged directly, and any other refusal still fails the run.
+
 ### Changed (platform phase 144: losing a node no longer takes the market database with it)
 
 - `timescaledb` runs two instances, one on `dpi2` and one on `dpi3`; CloudNativePG promotes the replica when the primary is lost.
@@ -27,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/timescaledb/replace-replica.sh restart|rebuild`: takes the replica away for the operator to bring back, and refuses when it cannot tell which instance that is.
 - `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
 - The data register may name the volume `schwab-ddowell/timescaledb-2`.
+
+### Fixed (platform phase 144)
+
+- The `timescaledb` chart names the operator's default metrics (`cnpg-default-monitoring`) beside its own: the operator adds them when they are missing, so Argo CD showed the cluster as out of sync.
 
 ### Added (data-boundaries phase-5: a private Grafana organization for the live account)
 
