@@ -2,11 +2,16 @@
 
 ## What This Is
 
-GitOps infrastructure-as-code repository managing a Raspberry Pi 5 K3s cluster. Two-stage lifecycle: Ansible bootstraps nodes and core services, then ArgoCD manages ongoing application delivery.
+GitOps infrastructure-as-code repository managing a K3s cluster of Raspberry Pi 5s, one VM and one cloud node, at three sites. Two-stage lifecycle: Ansible bootstraps nodes and core services, then ArgoCD manages ongoing application delivery.
 
 ## Architecture Overview
 
-- **K3s HA Cluster**: 3 control planes (tpi2, dpi2, dpi3) + 3 workers (tpi1, tpi3, dpi1), all Raspberry Pi 5 (8GB RAM)
+- **K3s HA Cluster**: 3 control planes, each an etcd voter (`dpi2`, `dpi3`, `oracle1`), and 3 workers (`dpi1`, `fw1`, `tpi1`)
+  - `site-dpi` (Dustin's home): `dpi1` (8 GB), `dpi2` and `dpi3` (16 GB) are Raspberry Pi 5s; `fw1` (16 GB, amd64) is a VM on the Framework host, tainted `workload`, and runs MinIO
+  - `site-tpi` (Tayven's home): `tpi1` (Raspberry Pi 5, 16 GB)
+  - `site-oci` (Oracle Cloud): `oracle1` (1 CPU, 6 GB), tainted as the etcd tiebreaker, so it takes no ordinary workloads
+  - `tpi2` and `tpi3` are not in the cluster: both hung, and `tpi3` did not come back from a power cycle. They are still in the Ansible inventory, and CI excludes them
+  - The sites are joined by WireGuard (`docs/adr/007-cross-site-wireguard-routing.md`); a round trip between the two homes costs about 22 ms
 - **Gitea**: Docker-hosted on docker1 (15.204.88.41), serves as Git server + container/package registry
 - **ArgoCD**: GitOps CD — watches `main` branch, syncs ApplicationSets
 - **OpenBao**: HA secret management (Vault fork), 3-node Raft cluster
@@ -20,11 +25,12 @@ GitOps infrastructure-as-code repository managing a Raspberry Pi 5 K3s cluster. 
 ```
 ansible/                        # Ansible orchestration
   inventory/                    # Hosts, group_vars (vars.yml + vault.yml)
-  playbooks/                    # site.yml (main), docker-node.yml, openbao-only.yml
+  playbooks/                    # bootstrap.yml (main), wireguard.yml, docker-node.yml, openbao-only.yml, ...
   roles/                        # Modular: k3s_install, argocd_setup, openbao_setup,
                                 #   gitea_setup, tailscale_install, user_setup, pi_prepare
 k8s/
-  platform/                     # Core infrastructure ApplicationSets
+  bootstrap/                    # ApplicationSets: core-apps, user-apps, sharadar
+  platform/                     # Core infrastructure charts and manifests (not all listed)
     argocd/                     # ArgoCD install manifests
     cert-manager/               # Helm chart wrapper
     external-secrets/           # External Secrets Operator
@@ -32,10 +38,8 @@ k8s/
     openbao/                    # OpenBao HA Helm chart
     management-proxy/           # Nginx reverse proxy
     tailscale-operator/         # Tailscale ingress
-    core-apps-appset.yaml       # ApplicationSet for all platform services
   apps/                         # End-user application manifests
     schwab/                     # Schwab service group (base + per-service charts)
-    user-apps-appset.yaml       # ApplicationSet for user app instances
 scripts/                        # Deploy scripts, local utilities
 .github/workflows/              # CI (validate-infra.yml) + CD (deploy-infra.yml)
 docs/                           # Architecture guides, implementation docs
@@ -45,7 +49,7 @@ docs/                           # Architecture guides, implementation docs
 
 ```bash
 # Bootstrap cluster (requires vault password)
-cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
+cd ansible && ansible-playbook playbooks/bootstrap.yml --ask-vault-pass
 
 # Deploy only Docker node (Gitea)
 cd ansible && ansible-playbook playbooks/docker-node.yml --ask-vault-pass
@@ -56,8 +60,8 @@ bash scripts/raspberrypi-k3s/local/kube-config/fetch-kubeconfig.sh
 # Bootstrap observability CRDs (if ArgoCD sync fails on large CRDs)
 bash scripts/raspberrypi-k3s/local/observability/bootstrap_observability_crds.sh
 
-# Deploy core platform apps to ArgoCD
-bash scripts/deploy-core-apps.sh
+# Apply the ApplicationSets to ArgoCD (first bootstrap only; ArgoCD manages them after)
+bash scripts/bootstrap-appsets.sh
 ```
 
 ## Secret Management (Two-Tier)
@@ -68,10 +72,10 @@ bash scripts/deploy-core-apps.sh
 ## Conventions
 
 - **GitOps**: All changes via PRs to `main`. ArgoCD auto-syncs on merge.
-- **ApplicationSets**: Use App-of-Apps pattern. Platform services in `core-apps-appset.yaml`, user apps in `apps/`.
+- **ApplicationSets**: Use App-of-Apps pattern. Platform services in `k8s/bootstrap/core-apps-appset.yaml`, user apps in `k8s/bootstrap/user-apps-appset.yaml`.
 - **Linting**: yamllint, ansible-lint (production profile), shellcheck. CI runs on all PRs.
 - **Secrets**: Vault variables prefixed with `vault_`, mapped to plaintext names in `vars.yml`.
-- **Resource limits**: Raspberry Pi nodes have 8GB RAM. All deployments must specify resource requests/limits.
+- **Resource limits**: Raspberry Pi nodes have 8 or 16 GB RAM. All deployments must specify resource requests/limits.
 - **Dashboards as code**: Grafana dashboards under `k8s/apps/schwab/go-paper-trader/files/` are generated artifacts produced from `scripts/dashboards/` (Go, grafana-foundation-sdk). Do not hand-edit the JSON. See `docs/dashboards-as-code.md` for the workflow, CI gate contract, version-pin runbook, and migration plan for the other custom dashboards.
 
 ## Networking

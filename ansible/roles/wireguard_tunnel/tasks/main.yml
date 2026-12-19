@@ -1,17 +1,32 @@
 ---
+# wg_routes_only (the nightly run) leaves the client routes and nothing else:
+# every other include here must be skipped by it.
 - name: Install WireGuard tools
   ansible.builtin.include_tasks: install.yml
+  when: not (wg_routes_only | bool)
 
 - name: Configure WireGuard gateway
   ansible.builtin.include_tasks: gateway.yml
-  when: inventory_hostname in groups['wg_gateways']
+  when:
+    - inventory_hostname in groups['wg_gateways']
+    - not (wg_routes_only | bool)
 
-- name: Configure cross-site static routes on non-gateway nodes
+# Every node but its site's gateway, so also a gateway that serves only itself
+# (dpi3): wg0's own routes have the lower metric and win there. These are no
+# fallback by themselves: the other sites answer dpi3 through its own peer until
+# that peer is removed from their wg_peers.
+- name: Configure cross-site static routes via the site gateway
   ansible.builtin.include_tasks: client.yml
-  when: inventory_hostname not in groups['wg_gateways']
+  when: wg_local_gateway not in ansible_all_ipv4_addresses
+
+# Without this, the checks below read the interface a changed config is about to
+# replace: handlers otherwise run after the last task.
+- name: Restart wg0 on a changed config before checking it
+  ansible.builtin.meta: flush_handlers
 
 - name: Verify WireGuard connectivity
   ansible.builtin.include_tasks: verify.yml
   when:
     - wg_verify | bool
     - inventory_hostname in groups['wg_gateways']
+    - not (wg_routes_only | bool)

@@ -91,6 +91,8 @@ spec:
         # proof of routes), and so does a node seen only by node-exporter. Destinations are counted once each, so a duplicate
         # series cannot stand in for a missing one. node_network_route_info
         # comes from node-exporter's network_route collector (values.yaml).
+        # device=eth0 is the clients' uplink: a route via the gateway on another
+        # interface does not count. A client with another uplink name fires.
         # Carries `node`, so NodeDown/NodeNotReady inhibit it for a downed node.
         - alert: CrossSiteRouteMissing
           expr: |
@@ -113,7 +115,7 @@ spec:
             (
               count by (instance) (
                 group by (instance, dest) (
-                  node_network_route_info{job="node-exporter", gw="192.168.2.24", dest=~"192\\.168\\.1\\.0/24|10\\.0\\.0\\.0/24|10\\.100\\.0\\.0/24"}
+                  node_network_route_info{job="node-exporter", device="eth0", gw="192.168.2.24", dest=~"192\\.168\\.1\\.0/24|10\\.0\\.0\\.0/24|10\\.100\\.0\\.0/24"}
                 )
               ) == 3
             )
@@ -124,12 +126,54 @@ spec:
             summary: "{{ "{{" }} $labels.node {{ "}}" }} is missing cross-site routes via 192.168.2.24"
             description: >-
               {{ "{{" }} $labels.node {{ "}}" }} does not route all of 192.168.1.0/24, 10.0.0.0/24 and
-              10.100.0.0/24 via the site gateway 192.168.2.24 (or its node-exporter reports no routes),
+              10.100.0.0/24 on eth0 via the site gateway 192.168.2.24 (or its node-exporter reports no routes),
               so its pods may not reach the other sites.
               Check `ip route get 192.168.1.125` on the node; the uplink's manager (NetworkManager or
               systemd-networkd) owns these routes since phase 16: `nmcli device reapply eth0` or
               `networkctl reload && networkctl reconfigure eth0` restores them, and the deploy-infra workflow with
               playbook=wireguard, limit=<node> re-applies the config.
+
+        # No pod on source_node has reached the one on target_node for 15 minutes
+        # while target_node is Ready: one wg0 tunnel is down, or flannel between
+        # the two. Each pair of sites has its own tunnel and dpi3 has its own
+        # (ansible/inventory/host_vars/*/wireguard.yml), so one can fail while
+        # both nodes stay Ready. go-telemetry-mesh probes every pair each 10 s.
+        # 15 minutes: in the 14 days to 2026-12-18 every path but oracle1-tpi1
+        # (then through dpi2 both ways) had at most 5 minutes in all at which
+        # the last 10 held no success.
+        # The pairs are those that worked in the last 7 days, not those with a
+        # success counter now: a prober restarted while its path is down has none.
+        # Blind to a pair that never worked (a new node: wireguard.yml checks its
+        # tunnels) and to a prober that is not scraped (TargetDown covers it).
+        # Clears by itself once a pair has been silent for the whole 7 days.
+        - alert: MeshPathDown
+          expr: |
+            (
+              group by (source_node, target_node) (
+                last_over_time(telemetry_mesh_probe_total{result="success"}[7d])
+              )
+              unless
+              sum by (source_node, target_node) (
+                increase(telemetry_mesh_probe_total{result="success"}[10m])
+              ) > 0
+            )
+            and on (source_node)
+            group by (source_node) (telemetry_mesh_probe_total)
+            and on (target_node)
+            label_replace(
+              kube_node_status_condition{condition="Ready",status="true"} == 1,
+              "target_node", "$1", "node", "(.+)"
+            )
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.source_node {{ "}}" }} cannot reach pods on {{ "{{" }} $labels.target_node {{ "}}" }}"
+            description: >-
+              No mesh probe from {{ "{{" }} $labels.source_node {{ "}}" }} to {{ "{{" }} $labels.target_node {{ "}}" }}
+              succeeded for 15 minutes, and {{ "{{" }} $labels.target_node {{ "}}" }} is Ready.
+              Across sites, run `wg show wg0` on both gateways (dpi3 is its own; dpi1 and fw1 use dpi2) and look at
+              the latest handshake; docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
 
         - alert: DeploymentReplicasUnavailable
           expr: kube_deployment_status_available_replicas == 0 and kube_deployment_spec_replicas > 0

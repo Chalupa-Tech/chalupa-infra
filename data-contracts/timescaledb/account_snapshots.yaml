@@ -8,7 +8,7 @@ domain: account-history
 description:
   purpose: "One row per account message (every 15 minutes): headline account values of the live account, from migration 026 (market-data phase 20) also its three balance blocks as published, its flags and the margin-call and cash values, the full account number not kept."
   usage: "go-notify reads it for each holding's weight in its messages."
-  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table by design: at most 96 rows a day at one message every 15 minutes; the register measures the actual rate, which is lower. A one-off end-of-day backfill from the feed's gauges (origin = metrics) leaves some columns NULL."
+  limitations: "Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table by design: at most 96 rows a day at one message every 15 minutes; the register measures the actual rate, which is lower. A one-off end-of-day backfill from the feed's gauges (origin = metrics) leaves some columns NULL. From 2026-12-12 (go-market-store 0.17.0, go-schwab-feed 0.19.0) a number or time Schwab did not send is not written as 0: a new row holds NULL. A row written before may hold 0 for it. The columns migration 026 added hold no value before 2026-12-18 (go-schwab-feed 0.23.0); a NULL there means the value was not collected."
 servers:
   - server: timescaledb
     type: postgresql

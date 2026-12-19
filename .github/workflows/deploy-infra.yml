@@ -3,12 +3,22 @@ name: Deploy Infrastructure
 # Triggers on merge to main for any Ansible changes.
 # Uses Tailscale GitHub Action to ephemerally join the private network,
 # then runs the appropriate Ansible playbook(s) based on what changed.
+# Nightly, it re-runs wireguard.yml on the client nodes: a failed post-merge
+# run is not retried otherwise.
 
 on:
   push:
     branches: [main]
     paths:
       - 'ansible/**'
+
+  # wireguard.yml on the Dustin-site client nodes, 09:23 UTC, their routes only
+  # (wg_routes_only): no gateway task runs, on dpi3 either. A client that has
+  # not drifted changes nothing. GitHub emails a failure to whoever last changed
+  # this cron line. CrossSiteRouteMissing pages for lost routes without waiting
+  # for this. It applies main, so it undoes a route change run from a branch.
+  schedule:
+    - cron: '23 9 * * *'
 
   # Allow manual trigger for any playbook
   workflow_dispatch:
@@ -38,9 +48,13 @@ on:
 
 # One deploy at a time: two runs both write MinIO users and seed OpenBao from
 # their own checkout, so an older run finishing last could restore old keys.
+# queue: max keeps every waiting run, started in the order they began to wait
+# (GitHub does not guarantee it). By default only one waits, and a nightly run
+# would replace a push still waiting.
 concurrency:
   group: deploy-infra
   cancel-in-progress: false
+  queue: max
 
 env:
   ANSIBLE_FORCE_COLOR: "1"
@@ -73,6 +87,13 @@ jobs:
         env:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
+          # The nightly run is wireguard.yml alone. It has no pushed range, so
+          # it must not reach the diff below, which would run every playbook.
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            printf '%s\n' site=false minio=false backups=false docker=false wireguard=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           # On workflow_dispatch, respect the input
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             INPUT="${{ github.event.inputs.playbook }}"
@@ -90,7 +111,7 @@ jobs:
           # that cannot be fetched) runs every playbook. --no-renames lists a
           # move as a delete and an add, so a file moved out of a role still
           # counts for that role; quotePath=false keeps unusual names unquoted.
-          # Limit: a pending run replaced by a newer push (concurrency) is not
+          # Limit: a run cancelled while it waits (the queue holds 100) is not
           # diffed again, so its changes wait for the next push to those roles
           # or a manual run of the playbook.
           ALL=false
@@ -334,6 +355,7 @@ jobs:
       - name: Run wireguard.yml
         env:
           LIMIT: ${{ github.event.inputs.limit }}
+          SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '' }}
           CHECK: ${{ inputs.check && '1' || '' }}
           # Always passed, true or false: extra vars beat inventory, so no
           # host or group variable can switch gateway writes on for a push.
@@ -353,18 +375,30 @@ jobs:
             hosts=$(ansible-playbook -i inventory/hosts.yml \
                       --vault-password-file /tmp/vault-pass.txt \
                       --limit "$CI_LIMIT:&$LIMIT" --list-hosts playbooks/wireguard.yml)
-            n=$(sed -n 's/^ *hosts (\([0-9]*\)):.*/\1/p' <<<"$hosts" | head -1)
+            # The most any play selects: the first play is the gateways' alone,
+            # and dpi1 or fw1 is in none of it.
+            n=$(sed -n 's/^ *hosts (\([0-9]*\)):.*/\1/p' <<<"$hosts" | sort -n | tail -n 1)
             if [ "${n:-0}" -eq 0 ]; then
               echo "limit $LIMIT selects no host of wireguard.yml inside CI_LIMIT" >&2
               exit 1
             fi
           fi
+          PATTERN="$CI_LIMIT${LIMIT:+:&$LIMIT}"
+          # Nightly: the nodes that route through the Dustin-site gateway, dpi2,
+          # their routes only, and all at once: with one at a time the first
+          # node to fail would stop the rest from being tried.
+          ROUTES_ONLY=()
+          if [ -n "$SCHEDULED" ]; then
+            PATTERN="$CI_LIMIT:&site_dustin:!dpi2"
+            ROUTES_ONLY=(-e wg_routes_only=true -e wg_serial=100%)
+          fi
           ansible-playbook \
             -i inventory/hosts.yml \
             --vault-password-file /tmp/vault-pass.txt \
             -e ansible_user=ci \
-            --limit "$CI_LIMIT${LIMIT:+:&$LIMIT}" \
+            --limit "$PATTERN" \
             ${CHECK:+--check --diff} \
+            "${ROUTES_ONLY[@]}" \
             -e wg_gateway_apply="$GATEWAYS" \
             playbooks/wireguard.yml
         working-directory: ${{ github.workspace }}/ansible

@@ -125,6 +125,7 @@ jobs:
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/argocd-pause-alert*'
+              - 'scripts/ci-tests/mesh-path-alert*'
               - 'scripts/ci-tests/placement-test.py'
               - 'k8s/platform/observability/**'
               - 'k8s/platform/victoria-logs/**'
@@ -411,6 +412,12 @@ jobs:
       - name: Test the LonghornBackupMissing rule
         run: scripts/ci-tests/longhorn-backup-alert-test.sh
 
+      # Same job (its name is a status check): fw-infra phase-13.
+      - name: Test the MeshPathDown rule
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/mesh-path-alert-test.sh
+
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
 
@@ -556,6 +563,13 @@ jobs:
       # networkctl output; this runs those tasks on sample output.
       - name: Test wireguard_tunnel route-owner detection
         run: python3 ansible/roles/wireguard_tunnel/tests/test_client_routes.py
+
+      # WireGuard drops one-sided or mismatched peers silently.
+      - name: Test that the wg0 peers describe one working mesh
+        run: python3 ansible/roles/wireguard_tunnel/tests/test_mesh.py
+
+      - name: Test that a gateway change is refused unless its peers change too
+        run: python3 ansible/roles/wireguard_tunnel/tests/test_apply_guard.py
 
   ansible-syntax:
     name: Ansible Syntax Check

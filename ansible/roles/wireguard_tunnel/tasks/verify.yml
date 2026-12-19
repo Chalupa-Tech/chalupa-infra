@@ -11,9 +11,10 @@
   ansible.builtin.debug:
     var: wg_show.stdout_lines
 
-- name: Ping remote gateway tunnel IPs
+# The peers' own addresses, read from their host_vars.
+- name: Ping the peers' tunnel IPs
   ansible.builtin.command: "ping -c 2 -W 3 {{ item }}"
-  loop: "{{ wg_transit_peers | difference([wg_tunnel_ip | regex_replace('/.*', '')]) }}"
+  loop: "{{ wg_peers | map(attribute='name') | map('extract', hostvars, 'wg_tunnel_ip') | map('regex_replace', '/.*', '') }}"
   register: wg_ping_results
   failed_when: false
   changed_when: false

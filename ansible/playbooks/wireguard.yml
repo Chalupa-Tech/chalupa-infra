@@ -1,12 +1,162 @@
 ---
+# Before anything is written: if one gateway of the run is unreachable or not
+# ready, none of them changes. Half a changed mesh is a cut path.
+- name: Check every gateway of the run before changing one
+  hosts: wg_gateways
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    majority: "{{ (groups['k3s_servers'] + groups['k3s_ha_servers']) | intersect(groups['site_dustin']) }}"
+  tasks:
+    - name: Check the gateway can be reached
+      ansible.builtin.ping:
+      when: wg_gateway_apply | default(false) | bool
+
+    - name: Check the gateway is ready
+      ansible.builtin.include_role:
+        name: wireguard_tunnel
+        tasks_from: preflight.yml
+      when: wg_gateway_apply | default(false) | bool
+
+    # While wg0 restarts, the servers that share the Dustin LAN are etcd's
+    # whole majority, and no tunnel check covers the path between them.
+    - name: Check etcd on the servers that keep the majority
+      ansible.builtin.command: k3s kubectl get --raw=/healthz/etcd
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      delegate_to: "{{ item }}"
+      loop: "{{ majority }}"
+      register: majority_etcd
+      failed_when: majority_etcd.rc != 0 or majority_etcd.stdout != "ok"
+      changed_when: false
+      check_mode: false
+      run_once: true
+      when: wg_gateway_apply | default(false) | bool
+
+    - name: Check they reach each other's etcd
+      ansible.builtin.uri:
+        url: "https://{{ hostvars[item.1].k3s_node_ip }}:2380/version"
+        ca_path: "{{ etcd_tls }}/peer-ca.crt"
+        client_cert: "{{ etcd_tls }}/peer-server-client.crt"
+        client_key: "{{ etcd_tls }}/peer-server-client.key"
+        timeout: 10
+      vars:
+        etcd_tls: /var/lib/rancher/k3s/server/tls/etcd
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ majority | permutations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} to {{ item.1 }}"
+      check_mode: false
+      run_once: true
+      when: wg_gateway_apply | default(false) | bool
+
 - name: Configure WireGuard site-to-site tunnels
   hosts: site_dustin:site_tayven:site_oracle
   become: true
   # One host at a time: a failure stops the play before the next node, and
-  # two gateways never restart wg0 together.
-  serial: 1
-  # A written config whose restart or reload handler was skipped by a later
-  # failure would look unchanged to the next run and never be applied.
-  force_handlers: true
+  # two gateways never restart wg0 together. A change of which tunnel carries a
+  # prefix is the exception: between the first gateway and the last, that path is
+  # dead, so apply it to all of them at once, with --limit and
+  # -e wg_serial=<how many>.
+  serial: "{{ wg_serial | default(1) }}"
+  # A gateway change is written on every host of the batch, then started on all.
+  # If one fails before that, none starts: a config written but not started is
+  # found and started by the next run.
+  any_errors_fatal: "{{ wg_gateway_apply | default(false) | bool }}"
+  # On a push, a change whose handler (saving iptables, reloading systemd) was
+  # skipped by a later failure would look done to the next run.
+  force_handlers: "{{ not (wg_gateway_apply | default(false) | bool) }}"
   roles:
     - wireguard_tunnel
+
+# The role's own pings report and never fail: in a one-at-a-time run the other
+# end may not have its config yet. Here every gateway of the run has been done.
+- name: Check that every tunnel carries traffic
+  hosts: wg_gateways
+  become: true
+  gather_facts: false
+  tasks:
+    # wg0 sends each address to the peer with the longest matching prefix and
+    # drops a reply from any other. With exactly the repo's prefixes (which
+    # test_mesh.py checks), the pings below cannot pass through another peer.
+    - name: Compare the running tunnel's peers and prefixes with the repo
+      ansible.builtin.shell: |
+        set -euo pipefail
+        want=$(sort <<'REPO'
+        {% for peer in wg_peers %}
+        {% for prefix in peer.allowed_ips %}
+        {{ peer.public_key }} {{ prefix }}
+        {% endfor %}
+        {% endfor %}
+        REPO
+        )
+        live=$(wg show wg0 allowed-ips | awk '{ for (i = 2; i <= NF; i++) print $1, $i }' | sort)
+        [ "$want" = "$live" ] || { printf 'wg0 runs:\n%s\nthe repo has:\n%s\n' "$live" "$want"; exit 1; }
+      args:
+        executable: /bin/bash
+      changed_when: false
+      when:
+        - wg_gateway_apply | default(false) | bool
+        - not ansible_check_mode
+
+    - name: Reach each peer's tunnel, node and site LAN address through wg0
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for address in {{ addresses | unique | join(' ') }}; do
+          case "$(ip -o route get "$address")" in
+            *' dev wg0 '*) ;;
+            *) echo "$address does not leave through wg0"; exit 1 ;;
+          esac
+          ping -c 2 -W 3 "$address" >/dev/null || { echo "$address does not answer"; exit 1; }
+        done
+        case "$(wg show wg0 latest-handshakes)" in
+          *"{{ item.public_key }}"$'\t'[1-9]*) ;;
+          *) echo "no handshake with {{ item.name }} itself"; exit 1 ;;
+        esac
+      args:
+        executable: /bin/bash
+      vars:
+        peer: "{{ hostvars[item.name] }}"
+        # The site LAN address only of the gateway that holds it: dpi3's site
+        # has dpi2's, which goes through dpi2's tunnel.
+        others: "{{ groups['wg_gateways'] | difference([item.name]) | map('extract', hostvars, 'k3s_node_ip') | list }}"
+        addresses: >-
+          {{ [peer.wg_tunnel_ip.split('/')[0], peer.k3s_node_ip]
+             + ([peer.wg_local_gateway] | difference(others)) }}
+      loop: "{{ wg_peers }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: wireguard_paths
+      changed_when: false
+      until: wireguard_paths.rc == 0
+      retries: 12
+      delay: 5
+      when:
+        - wg_gateway_apply | default(false) | bool
+        - not ansible_check_mode
+
+    # A ping does not show that etcd takes this node's new address. Each member
+    # serves /version on its peer port only to a certificate it accepts.
+    - name: Reach each peer's etcd as a member would
+      ansible.builtin.uri:
+        url: "https://{{ hostvars[item.name].k3s_node_ip }}:2380/version"
+        ca_path: "{{ etcd_tls }}/peer-ca.crt"
+        client_cert: "{{ etcd_tls }}/peer-server-client.crt"
+        client_key: "{{ etcd_tls }}/peer-server-client.key"
+        timeout: 10
+      vars:
+        etcd_tls: /var/lib/rancher/k3s/server/tls/etcd
+        servers: "{{ groups['k3s_servers'] + groups['k3s_ha_servers'] + groups['k3s_oci_servers'] }}"
+      loop: "{{ wg_peers }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: wireguard_etcd
+      until: wireguard_etcd is succeeded
+      retries: 6
+      delay: 5
+      when:
+        - wg_gateway_apply | default(false) | bool
+        - not ansible_check_mode
+        - inventory_hostname in servers
+        - item.name in servers
