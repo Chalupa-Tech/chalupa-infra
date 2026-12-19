@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-estate phase 1zj: the model's tables document themselves)
+
+- TimescaleDB migration 030 comments every table, view and column the ranking model reads; a table comment's first line says what the dataset is used for.
+- `docs/schema/market`, one page per relation, written by `tbls` from the database the migrations build (`docs/schema/tbls.yml`).
+  CI fails on a table or column the model reads without a comment, on a page that is not what the migrations give, and on a relation `rig_reader` may read that has no page.
+
 ### Changed (platform phase 144: the database operator before the replica)
 
 - CloudNativePG operator 1.30.2 to 1.30.3, by image tag: no chart release carries it yet.
