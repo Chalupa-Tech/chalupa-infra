@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "Our own id for each listed US security, one row each."
   usage: "Minted from the daily listing snapshot and nothing else. Find a security through security_symbols by source, symbol and date; the forward log records the id of every pick and ranked name."
-  limitations: "Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql."
+  limitations: "Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql."
 servers:
   - server: timescaledb
     type: postgresql
@@ -23,6 +23,8 @@ schema:
     properties:
       - { name: security_id, physicalType: int8, required: true, primaryKey: true }
       - { name: name, physicalType: text }
+      - { name: former_name, physicalType: text }
+      - { name: name_changed_on, physicalType: date }
       - { name: security_class, physicalType: text, required: true }
       - { name: is_etf, physicalType: bool }
       - { name: cik, physicalType: int8 }

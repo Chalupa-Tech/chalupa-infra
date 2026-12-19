@@ -31,6 +31,7 @@ schema:
       - { name: new_number, physicalType: int4, required: true }
       - { name: handed_over, physicalType: int4, required: true }
       - { name: ambiguous, physicalType: int4, required: true }
+      - { name: skipped, physicalType: bool, required: true }
       - { name: processed_at, physicalType: timestamptz, required: true }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention job }

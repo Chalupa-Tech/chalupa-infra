@@ -34,12 +34,18 @@
 -- A list that drops more than 300 symbols (the most in a day so far is 31) or holds none is refused, and the
 -- job fails every hour until someone looks: nothing alerts on it, but `rig record` says when a listing date has
 -- not been read. When the drop is real: SELECT public.assign_security_ids(NULL, '{"allow_gone": 5000}'). To pass
--- over a bad date, INSERT its row into security_id_runs by hand, with zeros. A date whose run completes
--- after a later date was read is never read: what changed on it is dated to the later one.
+-- over a bad date: SELECT public.assign_security_ids(NULL, '{"skip": "YYYY-MM-DD"}'), which reads the dates
+-- before it and records it as skipped. A date whose run completes after a later date was read is never read:
+-- what changed on it is dated to the later one.
+--
+-- When in doubt, two ids: a company split in two loses history, two companies under one id are joined prices.
+-- The SEC's file can lag the lists, so a symbol's new name can arrive days before its new number. A number that
+-- changes within 30 days of the name is another company from the day the number arrives; until then its days
+-- are dated to the old id.
 --
 -- Names, classes, fund flags and listing symbols come from Nasdaq Trader (personal, non-commercial use; 014).
 -- A purge of its rows there stops this job (no list to read), so pause it first with alter_job, then also run
---   UPDATE public.securities SET name = NULL, is_etf = NULL, security_class = 'other';
+--   UPDATE public.securities SET name = NULL, former_name = NULL, is_etf = NULL, security_class = 'other';
 --   DELETE FROM public.security_symbols WHERE source = 'listing';
 -- which keeps every id and the symbols we ask the other sources for.
 --
@@ -55,7 +61,7 @@ DECLARE
 BEGIN
   SELECT string_agg(p.oid::regprocedure::text || ' owned by ' || r.rolname, ', ') INTO bad
     FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
-   WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'assign_security_ids' AND r.rolname <> current_user;
+   WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('assign_security_ids', 'forward_log_security_id_guard') AND r.rolname <> current_user;
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to adopt functions not owned by %: %', current_user, bad;
   END IF;
@@ -64,6 +70,8 @@ END $$;
 CREATE TABLE IF NOT EXISTS public.securities (
   security_id    bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   name           text,
+  former_name    text,
+  name_changed_on date,
   security_class text        NOT NULL,
   is_etf         boolean,
   cik            bigint,
@@ -88,6 +96,7 @@ CREATE TABLE IF NOT EXISTS public.security_symbols (
   CONSTRAINT security_symbols_tag CHECK ((vendor = 'free') = (subscription_id IS NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS security_symbols_one_open ON public.security_symbols (source, symbol) WHERE valid_to IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS security_symbols_one_listing ON public.security_symbols (security_id) WHERE source = 'listing' AND valid_to IS NULL;
 CREATE INDEX IF NOT EXISTS security_symbols_by_id ON public.security_symbols (security_id, source);
 
 CREATE TABLE IF NOT EXISTS public.security_id_runs (
@@ -101,31 +110,43 @@ CREATE TABLE IF NOT EXISTS public.security_id_runs (
   new_number    integer     NOT NULL,
   handed_over   integer     NOT NULL,
   ambiguous     integer     NOT NULL,
+  skipped       boolean     NOT NULL DEFAULT false,
   processed_at  timestamptz NOT NULL DEFAULT now()
 );
 
 -- A TimescaleDB job passes (job_id, config); by hand: SELECT public.assign_security_ids(NULL, NULL).
+-- config: allow_gone (symbols that may go in a day), skip (a date to pass over), first_min (the fewest symbols
+-- the first list of all may hold; a small one would make every later symbol a new listing).
 CREATE OR REPLACE FUNCTION public.assign_security_ids(job_id integer, config jsonb) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
 DECLARE
   r record;
   prev date;
+  held jsonb;
+  bad text;
+  n_read int := 0;
   n_listed int; n_minted int; n_renamed int; n_returned int; n_gone int; n_number int; n_handed int; n_ambiguous int;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('assign_security_ids', 0));
   CREATE TEMP TABLE IF NOT EXISTS sid_now (symbol text PRIMARY KEY, name text, cls text, etf boolean, cik bigint, sec_symbol text, fresh boolean) ON COMMIT DROP;
-  CREATE TEMP TABLE IF NOT EXISTS sid_was (symbol text PRIMARY KEY, security_id bigint, name text, cls text, cik bigint, freed boolean) ON COMMIT DROP;
+  CREATE TEMP TABLE IF NOT EXISTS sid_was (symbol text PRIMARY KEY, security_id bigint, name text, cls text, cik bigint, former_name text, name_changed_on date, freed boolean) ON COMMIT DROP;
   CREATE TEMP TABLE IF NOT EXISTS sid_pair (symbol text, old_symbol text, security_id bigint, alone boolean) ON COMMIT DROP;
+  CREATE TEMP TABLE IF NOT EXISTS sid_back (symbol text, security_id bigint, alone boolean) ON COMMIT DROP;
   CREATE TEMP TABLE IF NOT EXISTS sid_want (security_id bigint, source text, symbol text, PRIMARY KEY (source, symbol)) ON COMMIT DROP;
 
   FOR r IN
-    SELECT DISTINCT ON (c.snapshot_date) c.snapshot_date, c.run_id
+    SELECT DISTINCT ON (c.snapshot_date) c.snapshot_date, c.run_id, c.row_counts
       FROM public.listing_snapshot_complete_runs c
      WHERE c.snapshot_date > coalesce((SELECT max(d.snapshot_date) FROM public.security_id_runs d), '-infinity'::date)
      ORDER BY c.snapshot_date, c.completed_at DESC, c.run_id
   LOOP
-    SELECT max(d.snapshot_date) INTO prev FROM public.security_id_runs d;
-    TRUNCATE sid_now, sid_was, sid_pair, sid_want;
+    IF r.snapshot_date = (config ->> 'skip')::date THEN
+      INSERT INTO public.security_id_runs (snapshot_date, run_id, listed, minted, renamed, returned, gone, new_number, handed_over, ambiguous, skipped)
+        VALUES (r.snapshot_date, r.run_id, 0, 0, 0, 0, 0, 0, 0, 0, true);
+      CONTINUE;
+    END IF;
+    SELECT max(d.snapshot_date) INTO prev FROM public.security_id_runs d WHERE NOT d.skipped;   -- the last date read
+    TRUNCATE sid_now, sid_was, sid_pair, sid_back, sid_want;
 
     INSERT INTO sid_now
       SELECT DISTINCT ON (l.symbol) l.symbol, l.name, l.security_class, l.is_etf, s.cik, s.symbol, true
@@ -138,22 +159,49 @@ BEGIN
        ORDER BY l.symbol, l.source;
     GET DIAGNOSTICS n_listed = ROW_COUNT;
     INSERT INTO sid_was
-      SELECT y.symbol, y.security_id, s.name, s.security_class, s.cik, true
+      SELECT y.symbol, y.security_id, s.name, s.security_class, s.cik, s.former_name, s.name_changed_on, true
         FROM public.security_symbols y JOIN public.securities s USING (security_id)
        WHERE y.source = 'listing' AND y.valid_to IS NULL;
 
     -- A list cut short would close many symbols at once: about ten times the most that went in a day (31).
     SELECT count(*) INTO n_gone FROM sid_was w WHERE NOT EXISTS (SELECT 1 FROM sid_now n WHERE n.symbol = w.symbol);
-    IF n_gone > coalesce((config ->> 'allow_gone')::int, 300) OR n_listed = 0 THEN
-      RAISE EXCEPTION 'listing run % of % lists % symbols and drops % of the last run''s: not taken as the market', r.run_id, r.snapshot_date, n_listed, n_gone;
+    -- And the run's rows must still be the ones it declared when it completed, both exchange lists among them.
+    SELECT coalesce(jsonb_object_agg(c.source, c.n), '{}'::jsonb) INTO held
+      FROM (SELECT l.source, count(*) AS n FROM public.listing_snapshots l WHERE l.run_id = r.run_id GROUP BY l.source) c;
+    bad := CASE
+      WHEN held IS DISTINCT FROM r.row_counts OR NOT held ?& ARRAY['nasdaqlisted', 'otherlisted']
+        THEN format('holds rows %s and declared %s', held, r.row_counts)
+      WHEN n_listed = 0 OR n_gone > coalesce((config ->> 'allow_gone')::int, 300)
+        THEN format('lists %s symbols and drops %s of the last run''s', n_listed, n_gone)
+      WHEN prev IS NULL AND n_listed < coalesce((config ->> 'first_min')::int, 5000)
+        THEN format('is the first and lists %s symbols', n_listed)
+      END;
+    IF bad IS NOT NULL THEN
+      bad := format('listing run %s of %s %s: not taken as the market', r.run_id, r.snapshot_date, bad);
+      IF n_read > 0 THEN   -- keep the dates read before it in this call; the next call starts at this one and fails
+        RAISE WARNING '%', bad;
+        RETURN;
+      END IF;
+      RAISE EXCEPTION '%', bad;
     END IF;
 
-    -- The same symbol: another number and another name on one day is another company.
     SELECT count(*) INTO n_number FROM sid_now n JOIN sid_was w USING (symbol) WHERE n.cik <> w.cik;
     -- `fresh`: a symbol in need of an id; `freed`: a security without its symbol.
+    -- The same symbol keeps its id unless another company has it: its name and its number both changed (the name
+    -- up to 30 days before the number), or its name did and the number went to a symbol that is new today.
     UPDATE sid_now n SET fresh = false FROM sid_was w
-     WHERE w.symbol = n.symbol AND NOT coalesce(n.cik <> w.cik AND n.name IS DISTINCT FROM w.name, false);
+     WHERE w.symbol = n.symbol
+       AND NOT coalesce(n.cik <> w.cik AND (n.name IS DISTINCT FROM w.name
+                                            OR (w.name_changed_on >= r.snapshot_date - 30 AND w.former_name IS DISTINCT FROM n.name)), false)
+       AND NOT (n.cik IS NULL AND n.name IS DISTINCT FROM w.name
+                AND EXISTS (SELECT 1 FROM sid_now m WHERE m.cik = w.cik AND m.cls = w.cls
+                                                      AND NOT EXISTS (SELECT 1 FROM sid_was x WHERE x.symbol = m.symbol)));
     UPDATE sid_was w SET freed = false FROM sid_now n WHERE n.symbol = w.symbol AND NOT n.fresh;
+    -- Where the new company's name came first, the old one gets back the name it was written over.
+    UPDATE sid_was w SET name = w.former_name, former_name = NULL, name_changed_on = NULL FROM sid_now n
+     WHERE n.symbol = w.symbol AND n.fresh AND n.cik <> w.cik AND n.name = w.name AND w.former_name IS NOT NULL;
+    UPDATE public.securities s SET name = w.name, former_name = NULL, name_changed_on = NULL FROM sid_was w
+     WHERE s.security_id = w.security_id AND w.freed AND s.name IS DISTINCT FROM w.name;
     SELECT count(*) INTO n_handed FROM sid_now n JOIN sid_was w USING (symbol) WHERE n.fresh;
 
     -- A symbol freed and one fresh: the same security, renamed. A company can take a symbol on the day its
@@ -175,9 +223,10 @@ BEGIN
     INSERT INTO public.security_symbols (security_id, source, symbol, valid_from)
       SELECT p.security_id, 'listing', p.symbol, r.snapshot_date FROM sid_pair p;
 
-    -- Back after an absence: the last security that held the symbol, if nothing else holds its id now.
-    INSERT INTO public.security_symbols (security_id, source, symbol, valid_from)
-      SELECT b.security_id, 'listing', n.symbol, r.snapshot_date
+    -- Back after an absence: the last security that held the symbol, if nothing else holds its id now and no
+    -- other symbol comes back to it today. A number alone says so only where the company has one such security.
+    INSERT INTO sid_back
+      SELECT n.symbol, b.security_id, count(*) OVER (PARTITION BY b.security_id) = 1
         FROM sid_now n
         CROSS JOIN LATERAL (SELECT y.security_id FROM public.security_symbols y
                              WHERE y.source = 'listing' AND y.symbol = n.symbol ORDER BY y.valid_from DESC LIMIT 1) b
@@ -185,11 +234,19 @@ BEGIN
        WHERE n.fresh
          AND NOT EXISTS (SELECT 1 FROM public.security_symbols o WHERE o.source = 'listing' AND o.valid_to IS NULL
                                                                    AND (o.symbol = n.symbol OR o.security_id = b.security_id))
-         AND s.security_class = n.cls AND (s.name = n.name OR s.cik = n.cik) AND NOT coalesce(s.cik <> n.cik, false);
+         AND s.security_class = n.cls AND NOT coalesce(s.cik <> n.cik, false)
+         AND (s.name = n.name OR (s.cik = n.cik AND (SELECT count(*) FROM public.securities x
+                                                      WHERE x.cik = s.cik AND x.security_class = s.security_class) = 1));
+    n_ambiguous := n_ambiguous + (SELECT count(*) FROM sid_back b WHERE NOT b.alone);
+    INSERT INTO public.security_symbols (security_id, source, symbol, valid_from)
+      SELECT b.security_id, 'listing', b.symbol, r.snapshot_date FROM sid_back b WHERE b.alone;
     GET DIAGNOSTICS n_returned = ROW_COUNT;
 
     -- What the list says now of a security that kept its id. A number the SEC's file lacks today is kept.
-    UPDATE public.securities s SET name = n.name, security_class = n.cls, is_etf = n.etf, cik = coalesce(n.cik, s.cik)
+    UPDATE public.securities s
+       SET name = n.name, security_class = n.cls, is_etf = n.etf, cik = coalesce(n.cik, s.cik),
+           former_name = CASE WHEN s.name IS DISTINCT FROM n.name THEN s.name ELSE s.former_name END,
+           name_changed_on = CASE WHEN s.name IS DISTINCT FROM n.name THEN r.snapshot_date ELSE s.name_changed_on END
       FROM sid_now n JOIN public.security_symbols y ON y.source = 'listing' AND y.symbol = n.symbol AND y.valid_to IS NULL
      WHERE s.security_id = y.security_id
        AND (s.name, s.security_class, s.is_etf, s.cik) IS DISTINCT FROM (n.name, n.cls, n.etf, coalesce(n.cik, s.cik));
@@ -237,7 +294,11 @@ BEGIN
 
     INSERT INTO public.security_id_runs (snapshot_date, run_id, listed, minted, renamed, returned, gone, new_number, handed_over, ambiguous)
       VALUES (r.snapshot_date, r.run_id, n_listed, n_minted, n_renamed, n_returned, n_gone, n_number, n_handed, n_ambiguous);
+    n_read := n_read + 1;
   END LOOP;
+  IF config ? 'skip' AND NOT EXISTS (SELECT 1 FROM public.security_id_runs d WHERE d.skipped AND d.snapshot_date = (config ->> 'skip')::date) THEN
+    RAISE EXCEPTION '% is not a listing date waiting to be read: nothing was skipped', config ->> 'skip';
+  END IF;
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.assign_security_ids(integer, jsonb) FROM PUBLIC;
@@ -250,11 +311,48 @@ ALTER TABLE public.forward_log_lines    ADD COLUMN IF NOT EXISTS security_id big
 -- squawk-ignore adding-foreign-key-constraint
 ALTER TABLE public.forward_log_rankings ADD COLUMN IF NOT EXISTS security_id bigint REFERENCES public.securities (security_id);
 
+-- The log is never changed, so a wrong id would stay: each row's id must be the one its symbol had. The date is
+-- the entry's reference close; a ranking has none of its own and takes its entry's lines', which are written first.
+CREATE OR REPLACE FUNCTION public.forward_log_security_id_guard() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $function$
+DECLARE
+  on_day date;
+  want bigint;
+BEGIN
+  IF TG_TABLE_NAME = 'forward_log_lines' THEN
+    on_day := NEW.ref_close_date;
+  ELSE
+    SELECT max(l.ref_close_date) INTO on_day FROM public.forward_log_lines l WHERE l.entry_id = NEW.entry_id;
+  END IF;
+  SELECT y.security_id INTO want FROM public.security_symbols y
+   WHERE y.source = 'schwab' AND y.symbol = NEW.symbol AND y.valid_from <= on_day AND (y.valid_to IS NULL OR y.valid_to >= on_day)
+   ORDER BY y.valid_from DESC LIMIT 1;
+  IF NEW.security_id IS DISTINCT FROM want THEN
+    RAISE EXCEPTION '%: % is written with security id %, and on % it had %', TG_TABLE_NAME, NEW.symbol,
+      coalesce(NEW.security_id::text, 'none'), coalesce(on_day::text, 'no known date'), coalesce(want::text, 'none')
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.forward_log_security_id_guard() FROM PUBLIC;
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['forward_log_lines', 'forward_log_rankings'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS %I ON public.%I', t || '_with_security_id', t);
+    EXECUTE format('CREATE TRIGGER %I BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION public.forward_log_security_id_guard()', t || '_with_security_id', t);
+  END LOOP;
+END $$;
+
 COMMENT ON TABLE public.securities IS
 'Used for: telling one stock from another across sources and through ticker changes; the id the forward log records.
 One row per security, with our own id, minted from the daily listing snapshot by assign_security_ids() and from nothing else. The attributes are the newest known, not as of a date.';
 COMMENT ON COLUMN public.securities.security_id IS 'our id: never reused and never changed; it starts on 2026-12-08, the first snapshot';
 COMMENT ON COLUMN public.securities.name IS 'the newest name in Nasdaq Trader''s lists; NULL after a purge of that source';
+COMMENT ON COLUMN public.securities.former_name IS 'the name before this one, NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol';
+COMMENT ON COLUMN public.securities.name_changed_on IS 'the snapshot date the name last changed';
 COMMENT ON COLUMN public.securities.security_class IS 'common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots)';
 COMMENT ON COLUMN public.securities.is_etf IS 'the exchange list''s fund flag';
 COMMENT ON COLUMN public.securities.cik IS 'the SEC''s number of the company that issued it, the newest known; it can change under one id (a new holding company)';
@@ -287,6 +385,7 @@ COMMENT ON COLUMN public.security_id_runs.gone IS 'symbols of the run before tha
 COMMENT ON COLUMN public.security_id_runs.new_number IS 'symbols in both runs whose SEC company number changed';
 COMMENT ON COLUMN public.security_id_runs.handed_over IS 'of those, the ones whose name changed too: another company has the symbol now';
 COMMENT ON COLUMN public.security_id_runs.ambiguous IS 'new symbols that matched a gone one in more than one way: minted as new, to be looked at';
+COMMENT ON COLUMN public.security_id_runs.skipped IS 'the date was passed over by hand: nothing was read, every count is 0';
 COMMENT ON COLUMN public.security_id_runs.processed_at IS 'when the date was read';
 COMMENT ON COLUMN public.forward_log_lines.security_id IS 'the pick''s id on the entry''s date (security_symbols, source schwab); NULL when it had none';
 COMMENT ON COLUMN public.forward_log_rankings.security_id IS 'the name''s id on the entry''s date (security_symbols, source schwab); NULL when it had none';

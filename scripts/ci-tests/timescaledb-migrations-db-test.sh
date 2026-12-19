@@ -315,17 +315,24 @@ tbls_in() ( # tbls_in <docs dir> <tbls arguments>: the real configuration over t
   TBLS_DSN="$(cat "$work/dsn")" TBLS_DOC_PATH="$docs" tbls "$@" -c docs/schema/tbls.yml
 )
 # Everything rig_reader may read is in the configuration: a relation it gains later is documented too.
+# Read through any privilege on it, one column's included.
+rig_reads() {
+  sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
+      AND has_any_column_privilege('rig_reader', c.oid, 'SELECT')"
+}
 undocumented() {
   python3 -I -c '
 import sys, yaml
 have, read = set(yaml.safe_load(open(sys.argv[1]))["include"]), set(sys.argv[2].split())
-print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$root/docs/schema/tbls.yml" \
-    "$(sql "SELECT string_agg(table_schema || '.' || table_name, ' ') FROM information_schema.role_table_grants WHERE grantee = 'rig_reader' AND privilege_type = 'SELECT'")"
+print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$root/docs/schema/tbls.yml" "$(rig_reads)"
 }
 [ -z "$(undocumented)" ] || fail "rig_reader reads relations docs/schema/tbls.yml does not list: $(undocumented)"
-sql "GRANT SELECT ON public.movers TO rig_reader"
+sql "GRANT SELECT (symbol) ON public.movers TO rig_reader"
 [ "$(undocumented)" = public.movers ] || fail "a relation rig_reader reads without a page is not seen: '$(undocumented)'"
-sql "REVOKE SELECT ON public.movers FROM rig_reader"
+sql "REVOKE SELECT (symbol) ON public.movers FROM rig_reader"
 out="$(tbls_in docs/schema/market lint 2>&1)" || fail "tbls lint: $out"
 tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
 # schema.json names the server's exact build, which a rebuilt image changes: left out, so only a schema change is drift.
@@ -727,13 +734,8 @@ if out="$(sql "SET ROLE pricereader; $(row "$H" "$d2" 1)" 2>&1)"; then fail "pri
 if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then fail "pricereader can read orders"; fi
 # The rig's role (016, 031) reads exactly the rig's nine relations: every relation in the database,
 # account and order tables included, is checked, so a later grant that widens it fails here.
-rig_reads="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c
-  JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-    AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
-    AND has_table_privilege('rig_reader', c.oid, 'SELECT')")"
-[ "$rig_reads" = "public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetches public.price_fetches_complete public.securities public.security_id_runs public.security_symbols" ] \
-  || fail "rig_reader reads other relations than the rig's nine: $rig_reads"
+[ "$(rig_reads)" = "public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetches public.price_fetches_complete public.securities public.security_id_runs public.security_symbols" ] \
+  || fail "rig_reader reads other relations than the rig's nine: $(rig_reads)"
 [ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_table_privilege('rig_reader', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')")" = 0 ] \
   || fail "rig_reader can write a relation"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
@@ -2015,6 +2017,8 @@ listing031() {  # date, then each row as symbol|name|class|cik ("" for none); T_
   local day="$1" run p symbol name class cik test; shift
   run="$(sql "SELECT gen_random_uuid()")"
   sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$run', '$day', 'loading')"
+  sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, name, is_etf, is_test_issue, security_class, raw, received_at)
+       VALUES ('$run', '$day', 'otherlisted', 'ZXZZT', 'Test', false, true, 'common', '{}', now())"
   for p in "$@"; do
     IFS='|' read -r symbol name class cik <<<"$p"
     test=false; [ "${symbol#ZZT}" = "$symbol" ] || test=true
@@ -2026,7 +2030,12 @@ listing031() {  # date, then each row as symbol|name|class|cik ("" for none); T_
   sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
        SELECT '$run', '$day', (SELECT jsonb_object_agg(source, n) FROM (SELECT source, count(*) n FROM listing_snapshots WHERE run_id = '$run' GROUP BY 1) c), 'complete', now()"
 }
-assign031() { sql "SELECT assign_security_ids(NULL, NULL)" >/dev/null; }
+assign031() { sql "SELECT assign_security_ids(NULL, ${1:-NULL})" >/dev/null; }
+refused031() {  # what, expected error text, config
+  local out
+  if out="$(sql "SELECT assign_security_ids(NULL, ${3:-NULL})" 2>&1)"; then fail "031: $1 was taken"; fi
+  grep -q "$2" <<<"$out" || fail "031: wrong refusal of $1: $out"
+}
 id031() { sql "SELECT security_id FROM security_symbols WHERE source = '${3:-listing}' AND symbol = '$1' AND valid_from <= '$2' AND (valid_to IS NULL OR valid_to >= '$2')"; }
 run031() { sql "SELECT concat_ws(' ', listed, minted, renamed, returned, gone, new_number, handed_over, ambiguous) FROM security_id_runs WHERE snapshot_date = '$1'"; }
 same031() { local a b; a="$(id031 "$1" "$2")" b="$(id031 "$3" "$4")"; [ -n "$a" ] && [ "$a" = "$b" ] || fail "031: $1 on $2 is id '$a', $3 on $4 is '$b': $5"; }
@@ -2034,7 +2043,8 @@ other031() { local a b; a="$(id031 "$1" "$2")" b="$(id031 "$3" "$4")"; [ -n "$a"
 keep=("KEEP|Keep Inc|common|1" "BRK.B|Berk Class B|common|2" "NE.A|Noble A|warrant|3" "NEA|Nuveen|other|4" "AGM\$G|Pref G|preferred|" "ZZT|Test|common|")
 trust=("FA|Fund A|other|50" "FB|Fund B|other|50")
 listing031 2090-01-02 "${keep[@]}" "${trust[@]}" "SYY|Sysco Holdings|common|96021" "OMEX|Minerals|common|7" "RYET|Formind|common|8" "HAND|Old Co|common|9" "AWAY|Away Co|common|10" "TWO|Twin|common|" "TWP|Twin|common|" "MOVE|Mover|common|20"
-assign031
+refused031 "a first list of 15 symbols" "is the first and lists 15 symbols"
+assign031 "'{\"first_min\": 15}'"
 [ "$(run031 2090-01-02)" = "15 15 0 0 0 0 0 0" ] || fail "031: the first run: $(run031 2090-01-02)"
 [ -z "$(id031 ZZT 2090-01-02)" ] || fail "031: a test issue has an id"
 same031 BRK.B 2090-01-02 BRK.B 2090-01-02 "present"
@@ -2089,15 +2099,65 @@ job031 false "1 hour"
 [ "$(state031)" = "$before031" ] || fail "031: a second read of the same runs, or of the file, changed rows"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'")" = 1 ] || fail "031: the job is there more than once"
 [ "$(sql "SELECT count(*) FROM (SELECT security_id FROM security_symbols WHERE source = 'listing' AND valid_to IS NULL GROUP BY 1 HAVING count(*) > 1) x")" = 0 ] || fail "031: an id holds two symbols"
+# The SEC's file late: LATE's new name comes a day before its new number, SWP's holder takes its number to SWQ while
+# SWP's new company has none yet. RB's number changes alone. OLDA becomes OLDB.
+name031() { sql "SELECT name FROM securities WHERE security_id = $1"; }
+listing031 2090-01-07 "${keep[@]}" "LATE|Late Old|common|30" "RB|Reb|common|31" "SWP|Swap Co|common|32" "OLDA|Alias|common|33"
+listing031 2090-01-08 "${keep[@]}" "LATE|Late New|common|30" "RB|Reb|common|31" "SWP|Swap Taker|common|" "SWQ|Swap Holder|common|32" "OLDB|Alias|common|33"
+listing031 2090-01-09 "${keep[@]}" "LATE|Late New|common|40" "RB|Reb|common|41" "SWP|Swap Taker|common|42" "SWQ|Swap Holder|common|32"
+# Both of OLDA and OLDB back at once, and FB under another fund of its trust.
+listing031 2090-01-10 "${keep[@]}" "LATE|Late New|common|40" "RB|Reb|common|41" "OLDA|Alias|common|33" "OLDB|Alias|common|33" "FB|Fund Z|other|50"
+assign031
+same031 LATE 2090-01-07 LATE 2090-01-08 "a new name alone"
+other031 LATE 2090-01-08 LATE 2090-01-09 "a new number a day after a new name"
+[ "$(name031 "$(id031 LATE 2090-01-07)")/$(name031 "$(id031 LATE 2090-01-09)")" = "Late Old/Late New" ] || fail "031: LATE's two companies are not named apart"
+same031 RB 2090-01-07 RB 2090-01-09 "a new number alone, again"
+other031 SWP 2090-01-07 SWP 2090-01-08 "a symbol whose company took its number to another symbol"
+same031 SWP 2090-01-07 SWQ 2090-01-08 "the company that moved"
+same031 SWP 2090-01-08 SWP 2090-01-09 "the taker's number, when it comes"
+same031 OLDA 2090-01-07 OLDB 2090-01-08 "renamed"
+other031 OLDA 2090-01-07 OLDA 2090-01-10 "one id claimed by two symbols"
+other031 OLDA 2090-01-10 OLDB 2090-01-10 "two symbols back at once"
+other031 FB 2090-01-02 FB 2090-01-10 "another fund of one trust under a returning symbol"
+[ "$(sql "SELECT ambiguous FROM security_id_runs WHERE snapshot_date = '2090-01-10'")" = 2 ] || fail "031: two claims on an id were not counted"
+if out="$(sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from) VALUES ($(id031 RB 2090-01-10), 'listing', 'RBX', '2090-01-10')" 2>&1)"; then fail "031: an id took a second open listing symbol"; fi
+# A run that lost a row since it completed is refused, the date before it kept; skipping it loses no other date.
+listing031 2090-01-13 "${keep[@]}" "RB|Reb|common|41"
+listing031 2090-01-14 "${keep[@]}" "RB|Reb|common|41"
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-01-14' AND symbol = 'RB' AND source = 'nasdaqlisted'"
+listing031 2090-01-15 "${keep[@]}"
+assign031 2>/dev/null
+[ -n "$(run031 2090-01-13)" ] || fail "031: the date before a bad one was lost"
+refused031 "a run that lost a row" "holds rows"
+refused031 "the skip of a date that has no listing" "nothing was skipped\|holds rows" "'{\"skip\": \"2090-01-11\"}'"
+assign031 "'{\"skip\": \"2090-01-14\"}'"
+[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-10'")" = "2090-01-13 false, 2090-01-14 true, 2090-01-15 false" ] || fail "031: the skip"
+refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": \"2090-01-13\"}'"
+[ "$(sql "SELECT max(valid_to) FROM security_symbols WHERE source = 'listing' AND symbol = 'RB'")" = 2090-01-13 ] || fail "031: RB ends on a date that was not read"
+# The forward log takes only the id a symbol had on the entry's reference date, or none when it had none.
+head031="decode('$(sql "SELECT encode(entry_hash, 'hex') FROM forward_log_entries e WHERE NOT EXISTS (SELECT 1 FROM forward_log_entries n WHERE n.prev_hash = e.entry_hash)")', 'hex')"
+E31=20000000-0000-0000-0000-000000000031
+log031() {  # symbol, line's id, ranking's id, date
+  echo "BEGIN; $(entry "$E31" 2099-03 contribution "'m31'" 12 NULL "$head031" "$(hx 31)");
+    INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id, security_id)
+      VALUES ('$E31', 1, '$1', 0.5, 1, 10, '$4', '00000000-0000-0000-0000-0000000000ff', $2);
+    INSERT INTO forward_log_rankings (entry_id, symbol, rank, score, security_id) VALUES ('$E31', '$1', 1, 0.5, $3);
+    SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK"
+}
+was="$(id031 LATE 2090-01-08)" is="$(id031 LATE 2090-01-09)"
+fw "$(log031 LATE "$is" "$is" 2090-01-09)" >/dev/null || fail "031: the log refused the right id"
+fw "$(log031 NOID NULL NULL 2090-01-09)" >/dev/null || fail "031: the log refused a name without an id"
+fw_refused "$(log031 LATE "$was" "$is" 2090-01-09)" "a pick with its symbol's old id" "forward_log_lines: LATE is written with security id $was"
+fw_refused "$(log031 LATE "$is" "$was" 2090-01-09)" "a ranked name with its symbol's old id" "forward_log_rankings: LATE is written with security id $was"
+fw_refused "$(log031 LATE NULL "$is" 2090-01-09)" "a pick without the id its symbol had" "security id none"
 # A list cut short is refused whole, until someone says the drop is real.
 sql "INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) SELECT 'X' || g, 'common', DATE '2090-01-06', gen_random_uuid(), 'new_symbol' FROM generate_series(1, 301) g;
      INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT security_id, 'listing', name, first_seen FROM securities WHERE name ~ '^X[0-9]+$'"
-listing031 2090-01-07 "${keep[@]}"
-if out="$(sql "SELECT assign_security_ids(NULL, NULL)" 2>&1)"; then fail "031: a list without 301 of the symbols was taken"; fi
-grep -q "not taken as the market" <<<"$out" || fail "031: wrong refusal: $out"
-[ -z "$(run031 2090-01-07)" ] || fail "031: the refused run was recorded"
-sql "SELECT assign_security_ids(NULL, '{\"allow_gone\": 5000}')" >/dev/null
-[ -n "$(run031 2090-01-07)" ] || fail "031: the drop was not taken when it was allowed"
+listing031 2090-01-20 "${keep[@]}"
+refused031 "a list without 301 of the symbols" "not taken as the market"
+[ -z "$(run031 2090-01-20)" ] || fail "031: the refused run was recorded"
+assign031 "'{\"allow_gone\": 5000}'"
+[ -n "$(run031 2090-01-20)" ] || fail "031: the drop was not taken when it was allowed"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 for tag in "'acme', NULL" "'free', 'sub-1'"; do
   if sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02', $tag FROM securities" >/dev/null 2>&1; then fail "031: a row tagged ($tag) was taken"; fi

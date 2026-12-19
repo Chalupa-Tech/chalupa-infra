@@ -2983,7 +2983,7 @@ Limitations: Row-level security is on with no policy, so the application roles c
 
 Our own id for each listed US security, one row each.
 Minted from the daily listing snapshot and nothing else. Find a security through security_symbols by source, symbol and date; the forward log records the id of every pick and ranked name.
-Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql.
+Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
