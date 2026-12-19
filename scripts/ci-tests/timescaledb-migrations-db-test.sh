@@ -2093,6 +2093,15 @@ SYM=TWO lv_split 2020-05-06 - 2 2020-05-10 "$T3" "$T4"
 SYM=TWO lv_fetch "$T4" full 2020-05-04 2020-05-10 "$T3"
 SYM=TWO lv_bar "$T4" 2020-05-04 8 split_special; SYM=TWO lv_bar "$T4" 2020-05-05 4 split_special; SYM=TWO lv_bar "$T4" 2020-05-06 4 split_special
 SYM=TWO levels_are 2020-05-11 "$(unsure 2020-05-05 0504)0505:4:$F 0506:4:$F" "two splits of one ratio"
+# The same two, and a retry that recorded one split whose dates span both: it may hold either.
+Q1=00000000-0000-0000-0000-000000000451 Q2=00000000-0000-0000-0000-000000000452
+SYM=SPN lv_fetch "$Q1" full 2020-05-19 2020-05-26; SYM=SPN lv_bar "$Q1" 2020-05-19 16 split_special
+SYM=SPN lv_split 2020-05-21 - 2 2020-05-27 "$Q1" "$LOST"
+SYM=SPN lv_split 2020-05-20 2020-05-25 2 2020-05-28 "$Q1" "$Q2"
+SYM=SPN lv_fetch "$Q2" full 2020-05-19 2020-05-28 "$Q1"; SYM=SPN lv_bar "$Q2" 2020-05-19 8 split_special
+SYM=SPN levels_are 2020-05-28 "0519:8:$F" "a retry that spans one split"
+SYM=SPN lv_split 2020-05-25 - 2 2020-05-29 "$Q1" "$LOST"
+SYM=SPN levels_are 2020-05-29 "$(unsure 2020-05-25 0519)" "a retry that spans two splits"
 # A Monday's split, in Schwab's prices and recorded on the Saturday: Friday's raw bar gives way that day.
 W1=00000000-0000-0000-0000-000000000441 W2=00000000-0000-0000-0000-000000000442
 SYM=WKD lv_fetch "$W1" full 2020-05-14 2020-05-14; SYM=WKD lv_bar "$W1" 2020-05-14 8 split_special; SYM=WKD lv_raw 2020-05-15 8

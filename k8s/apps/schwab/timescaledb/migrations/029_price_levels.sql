@@ -106,7 +106,12 @@ BEGIN
            EXISTS (SELECT 1 FROM recorded o JOIN chain c ON c.id = o.shown_by
                     WHERE r.source = 'inferred' AND o.source = 'inferred'
                       AND o.lacked_by = r.lacked_by AND o.ratio = r.ratio
-                      AND o.first_day <= r.after_from AND r.first_day <= o.after_from) AS held
+                      AND o.first_day <= r.after_from AND r.first_day <= o.after_from
+                      -- Nor for either of two splits whose dates are apart: it may hold one. (Its own is never so.)
+                      AND NOT EXISTS (SELECT 1 FROM recorded x
+                           WHERE x.source = 'inferred' AND x.lacked_by = o.lacked_by AND x.ratio = o.ratio
+                             AND x.first_day <= o.after_from AND o.first_day <= x.after_from
+                             AND (x.first_day > r.after_from OR r.first_day > x.after_from))) AS held
       FROM recorded r
   ), raw AS (
     SELECT d.trade_date, d.open, d.high, d.low, d.close, d.volume, d.adjustment, d.fetch_id, f.completed_at,
