@@ -977,6 +977,19 @@ fw "$(entry "$E1" 2099-01 contribution "'m1'" 12 NULL "$Z" "$(hx 11)"); $(line "
     $(entry "$E2" 2099-01 comparator NULL NULL "'sp500_fund'" "$(hx 11)" "$(hx 22)"); $(line "$E2" 1 SPY 100 "$r0")"
 fw "$(entry "$E3" 2099-01 roth_monthly "'m2'" 1 NULL "$(hx 22)" "$(hx 33)"); $(line "$E3" 1 BBB 10 "$r0"); $(ranking "$E3" BBB 1); $(msg "$E3" held 1 BBB)"
 [ "$(sql "SELECT count(*) FROM forward_log_entries")" = 3 ] || fail "the writer's entries were not recorded"
+# The exporter's count of a month's rankings (034), as it runs: the chart's query, as pg_monitor.
+month_query="$(RENDER="$work/render.yaml" python3 -I -c '
+import os, yaml
+cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
+print(yaml.safe_load(cm["data"]["queries"])["forward_log_month"]["query"])')"
+# The value is built first: bash 5 and bash 3 read quotes inside a substitution differently.
+month_at() { local at="timestamptz '$1'"; sql "SET ROLE pg_monitor; ${month_query//now()/$at}"; }
+open99="$(sql "SELECT extract(epoch FROM timestamptz '2099-01-01 14:30+00')::float")"
+[ "$(month_at '2099-01-31 23:59-05')" = "2099-01|209901|$(sql "SELECT extract(epoch FROM timestamptz '2099-01-01 05:00+00')::float")|$open99|2" ] \
+  || fail "034: the month's two rankings and one fund read as $(month_at '2099-01-31 23:59-05')"
+[ "$(month_at '2099-02-01 00:00-05' | cut -d'|' -f1,2,5)" = "2099-02|209902|0" ] || fail "034: a month without a ranking: $(month_at '2099-02-01 00:00-05')"
+sql "SET ROLE pg_monitor; $month_query" >/dev/null || fail "034: the query as exported"
+if out="$(sql "SET ROLE pg_monitor; SELECT model_id FROM forward_log_entries" 2>&1)"; then fail "034: pg_monitor reads more than the count needs"; fi
 # Nothing is added to an entry afterwards, on time or late; nothing is changed or removed.
 fw_refused "$(line "$E1" 2 CCC 10 "$r0")" "a line added to an existing entry" "in the transaction that inserted it"
 fw_refused "$(ranking "$E1" CCC 2)" "a ranking row added to an existing entry" "in the transaction that inserted it"

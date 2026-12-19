@@ -4,6 +4,9 @@
 {{- if and .Values.monthly.enabled (not .Values.monthly.args) }}
 {{- fail "monthly.enabled needs monthly.args: data-estate phase 1z sets the command" }}
 {{- end }}
+{{- if and .Values.monthly.enabled (semverCompare "<0.9.1-0" .Values.image.tag) }}
+{{- fail (printf "monthly.enabled needs a rig later than v0.9.0, not %s: that one fails every run after the month's first open" .Values.image.tag) }}
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -15,11 +18,13 @@ spec:
   schedule: {{ .Values.monthly.schedule | quote }}
   timeZone: {{ .Values.monthly.timeZone | quote }}
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ .Values.monthly.startingDeadlineSeconds }}
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       {{- $spec := include "ranking-rig.jobSpec" . | fromYaml }}
+      {{- $_ := set $spec "activeDeadlineSeconds" .Values.monthly.activeDeadlineSeconds }}
       {{- if .Values.monthly.args }}
       {{- $_ := set (index $spec.template.spec.containers 0) "args" .Values.monthly.args }}
       {{- end }}

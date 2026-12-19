@@ -63,10 +63,11 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log)", alert: "ForwardLogCheckFailed, ForwardLogCheckMissed" }
+    value: { signal: "rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log)", alert: "ForwardLogCheckFailed, ForwardLogCheckMissed; a month with no model ranking: MonthlyRankingNotRecorded" }
   - property: alerts
     value:
       - "ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml)"
+      - "MonthlyRankingNotRecorded, MonthlyRankingCheckMissing: the database exporter's forward_log_month count, from 2027-02 (alert-rules.yaml)"
   - property: sensitivity
     value: public market data
   - property: measure

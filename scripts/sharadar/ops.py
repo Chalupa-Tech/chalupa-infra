@@ -112,6 +112,7 @@ def move() -> None:
     delete("secrets", "sharadar-api", OLD)
     delete("serviceaccounts", "sharadar", OLD)
     print(f"moved: {NS}/{CLAIM} holds the pulls, and nothing is left in {OLD}")
+    print("Still to do by hand: delete the old copy of the paid key, secret/schwab-ddowell/sharadar in OpenBao, once day4's Secret has synced")
 
 
 def movable() -> dict:
@@ -147,10 +148,24 @@ def rebind() -> None:
 # ---------------------------------------------------------------- scratch database
 
 
+def scratch_size() -> str:
+    """The volume size the rebuild Job's loader counts on, from its template in the cluster: one number for both."""
+    cron = get("cronjobs", "rebuild", NS)
+    need(cron, f"{NS} has no CronJob rebuild: sync the app sharadar-jobs first")
+    env = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]
+    gb = next((e.get("value", "") for e in env if e["name"] == "SHARADAR_DB_VOLUME_GB"), "")
+    need(re.fullmatch(r"[1-9]\d*", gb), f"CronJob rebuild does not give its volume's size in whole GB: {gb!r}")
+    return f"{gb}Gi"
+
+
 def scratch_up() -> None:
     import yaml
+    size = scratch_size()
+    there = get(CNPG, SCRATCH, NS)
+    need(not there or there["spec"]["storage"]["size"] == size,
+         f"{SCRATCH} exists with another volume size than the rebuild Job counts on ({size}): run `delete scratch` first")
     chart = Path(__file__).resolve().parents[2] / "k8s/apps/sharadar/db"
-    text = subprocess.run(["helm", "template", SCRATCH, str(chart), "--namespace", NS, "--set", f"name={SCRATCH}"],
+    text = subprocess.run(["helm", "template", SCRATCH, str(chart), "--namespace", NS, "--set", f"name={SCRATCH},storage.size={size}"],
                           stdout=subprocess.PIPE, text=True, check=True).stdout
     # The service account and the secret store are the real database's.
     docs = [d for d in yaml.safe_load_all(text) if d and d["kind"] not in ("ServiceAccount", "SecretStore")]
@@ -159,7 +174,7 @@ def scratch_up() -> None:
     need(get("configmaps", ledger("scratch"), NS) is None, "a deletion of the scratch database is not finished: run `delete scratch`")
     job, = (d for d in docs if d["kind"] == "Job")
     kc("apply", "-n", NS, "-f", "-", stdin=yaml.safe_dump_all([d for d in docs if d is not job]))
-    print("waiting for the database (a few minutes)")
+    print(f"waiting for the database, on a {size} volume (a few minutes)")
     kc("wait", "-n", NS, "--for=condition=Ready", f"{CNPG}/{SCRATCH}", "--timeout=900s")
     made = get("jobs", name(job), NS)
     if made and any(c["type"] == "Failed" and c["status"] == "True" for c in made.get("status", {}).get("conditions", [])):
@@ -274,6 +289,9 @@ def claims(mode: str) -> list[tuple[str, str]]:
 def stop_writers(mode: str) -> None:
     """What makes or uses a volume goes first, so none appears behind the inventory."""
     if mode == "scratch":
+        for job in items("jobs", NS):       # a rebuild still running would start on the next scratch database
+            if job["spec"]["template"]["metadata"].get("labels", {}).get("sharadar/template") == "rebuild":
+                delete("jobs", name(job), NS)
         delete(CNPG, SCRATCH, NS)
         delete("jobs", f"{SCRATCH}-migrate", NS)
         for login in ("loader", "checks", "derived"):

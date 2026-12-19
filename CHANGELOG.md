@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase 155: the Sharadar database moves off dpi3)
+
+- `sharadar-db`'s pod is placed on dpi2 by preference, with dpi1 also allowed, and never on dpi3, where the market database's primary normally runs, so a load does not compete with it there.
+  The volume's replica on dpi3 is moved to dpi1 by hand afterwards; that step, not this change, gives dpi3 back 40 GiB of Longhorn's promised space.
+
 ### Fixed (the Market Overview panel shows its quotes)
 
 - The Schwab Trading dashboard's Market Overview panel lists every followed symbol, where it showed "No data": its five queries now return a table with a symbol column, which the panel joins them on.
@@ -15,6 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Schwab Trading dashboard's Backfill Gaps panel reads only the days it shows, so it answers in under a second in place of running past its 30-second limit.
   It read the `candle_backfill_gaps` views, whose lookups have no date limit and scan every stored bar; the views stay as the definition of a gap, and the migrations DB test checks that the panel finds the same bars.
+
+### Added (data-estate phase 3f: the licensed Sharadar data in its own namespace)
+
+- `sharadar-db`: a one-instance PostgreSQL for the licensed data, with no backups by design, its restricted schema, three logins and a migration Job that checks what it applies.
+- `sharadar-jobs`: the pull files' volume, the paid key and the suspended Job templates (checks, first load, update, rebuild proof), moved from `schwab-ddowell`.
+- `scripts/sharadar/ops.py`: the operator's move of the volume, scratch database and deletion of every copy.
+  The scratch database's volume is `database.scratchVolumeGb` of the Jobs chart, which the rebuild Job's loader also counts on.
+
+### Removed (data-estate phase 3f)
+
+- Chart `k8s/apps/schwab/sharadar` (app `schwab-ddowell-sharadar`).
 
 ### Added (data-estate phase 1zj: the model's tables document themselves)
 

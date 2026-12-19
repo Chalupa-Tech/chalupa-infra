@@ -31,6 +31,9 @@ cp "$root/k8s/platform/observability/templates/alert-rules.yaml" "$work/chart/te
 helm template rules "$work/chart" >"$work/render.yaml"
 helm template rig "$root/k8s/apps/ranking-rig" >"$work/rig.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" >"$work/feed.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 >"$work/feed-old.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
+helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
 
 ROOT="$root" WORK="$work" python3 -I - <<'PY' || fail "the rendered charts"
 import os, re, yaml
@@ -42,7 +45,8 @@ rules = groups[0]["rules"]
 names = [r["alert"] for r in rules]
 assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "PriceFetchFailed", "PriceRowsSkipped",
                  "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "FinraDateIncomplete", "FinraRowsSkipped",
-                 "ForwardLogCheckFailed", "ForwardLogCheckMissed"], names
+                 "ForwardLogCheckFailed", "ForwardLogCheckMissed",
+                 "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing"], names
 
 # A fixture must exist for every rule, firing and quiet.
 tests = yaml.safe_load(open(os.path.join(root, "scripts/ci-tests/model-table-alert-rules.test.yaml")))["tests"]
@@ -75,6 +79,28 @@ assert pod["containers"][0]["args"] == ["verify-log"], pod["containers"][0].get(
 assert not [v for v in pod["volumes"] if "persistentVolumeClaim" in v], "the check must not wait for the rig's volume"
 assert "PGPASSWORD" not in {e["name"] for e in pod["containers"][0]["env"]}, "the check needs one login, not the reader's too"
 assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] for v in pod["volumes"]}
+
+# MonthlyRankingNotRecorded allows for these runs, and reads metrics the database's chart defines.
+monthly = rig["rig-monthly"]
+assert (monthly["schedule"], monthly["timeZone"]) == ("30 1,6,8 1-3 * *", "America/New_York"), monthly["schedule"]
+assert "go-schwab-feed-prices-month-end" not in cronjobs("feed-old.yaml"), "a feed that does not know PRICES_MONTH_END has the month-end CronJob"
+load = cronjobs("feed-new.yaml")["go-schwab-feed-prices-month-end"]
+# A run that starts as late as it may and then hangs must be gone, with its
+# pod, before the next slot: a blocked one is the last before the first open.
+def longest(job):
+    return job["startingDeadlineSeconds"] + job["jobTemplate"]["spec"]["activeDeadlineSeconds"] + 120
+assert longest(load) < 4 * 3600, "a hung 00:15 load blocks the 04:15 one, and that one outlasts the 08:30 ranking's start"
+assert longest(monthly) < 2 * 3600, "a hung 06:30 ranking blocks the 08:30 one"
+env = {e["name"]: e.get("value") for e in load["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+assert env["PRICES_MONTH_END"] == "true" and env["PRICES_IN_FLIGHT_FOR"] == "15m", "the 04:15 load leaves a dead run's symbols alone"
+assert (load["schedule"], load["timeZone"]) == ("15 0,4 1-3,25-31 * *", "America/New_York"), load["schedule"]
+metrics = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
+month = yaml.safe_load(metrics["data"]["queries"])["forward_log_month"]
+own = {"cnpg_forward_log_month_" + k for m in month["metrics"] for k, v in m.items() if v["usage"] == "GAUGE"}
+read = {m for r in rules for m in re.findall(r"cnpg_forward_log_month_\w+", r["expr"])}
+cluster = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "Cluster"][0]
+assert month["target_databases"] == [cluster["spec"]["bootstrap"]["initdb"]["database"]], "the log is in the application database"
+assert month["primary"] is True and read == own, (read, own)
 
 # ListingDayMissing rests on the poll's hour.
 values = yaml.safe_load(open(os.path.join(root, "k8s/apps/schwab/go-event-feed/values.yaml")))

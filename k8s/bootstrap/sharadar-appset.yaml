@@ -22,6 +22,10 @@ spec:
           # login missing from OpenBao cannot hold up the canary's.
           - name: sharadar-db
             path: k8s/apps/sharadar/db
+          # The pull files, the paid key and the suspended Job templates,
+          # moved from namespace schwab-ddowell.
+          - name: sharadar-jobs
+            path: k8s/apps/sharadar/jobs
   template:
     metadata:
       name: "{{name}}"
