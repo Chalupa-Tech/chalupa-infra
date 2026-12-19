@@ -301,7 +301,8 @@ data:
             if ns == "sharadar" or not ours(b):
                 continue
             rules = rules_of(ref, ns)
-            trial = (ns, ref.get("kind"), ref.get("name")) == TRIAL_ROLE
+            trial = (ns, ref.get("kind"), ref.get("name")) == TRIAL_ROLE \
+                and [(s.get("kind"), s.get("name")) for s in b.get("subjects") or []] == [("User", "claude-session")]
             if any(writes_configmaps(r) and not (trial and r == TRIAL_RULE) for r in rules):
                 bad.append(f"a rolebinding in {ns} lets the session write configmaps")
             if ref.get("name") in EXPECTED:

@@ -102,14 +102,19 @@ class Rbac(unittest.TestCase):
     def test_other_ways_to_the_same_write_fail(self):
         cluster = role("ClusterRole", "added", [RULE])
         everyone = {"kind": "Group", "name": "system:authenticated"}
-        for case, added in (
-            ("cluster-wide", [cluster, binding("ClusterRoleBinding", "ClusterRole", "added")]),
-            ("by group", [cluster, binding("RoleBinding", "ClusterRole", "added", "nats", everyone)]),
-            ("a ClusterRole of the trial role's name", [
-                role("ClusterRole", TRIAL, [RULE]), binding("RoleBinding", "ClusterRole", TRIAL, "ranking-rig")]),
+        for case, added, found in (
+            ("cluster-wide", [cluster, binding("ClusterRoleBinding", "ClusterRole", "added")],
+             "a clusterrolebinding lets the session write configmaps"),
+            ("by group", [cluster, binding("RoleBinding", "ClusterRole", "added", "nats", everyone)],
+             "a rolebinding in nats lets the session write configmaps"),
+            ("the trial role given to everyone", [binding("RoleBinding", "Role", TRIAL, "ranking-rig", everyone)],
+             "a rolebinding in ranking-rig lets the session write configmaps"),
+            ("a ClusterRole of the trial role's name",
+             [role("ClusterRole", TRIAL, [RULE]), binding("RoleBinding", "ClusterRole", TRIAL, "ranking-rig")],
+             "a rolebinding in ranking-rig lets the session write configmaps"),
         ):
             with self.subTest(case=case):
-                self.assertTrue(self.run_check(DOCS + added))
+                self.assertIn(found, self.run_check(DOCS + added))
 
 
 if __name__ == "__main__":
