@@ -7,7 +7,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/py-ranking-rig
-  tag: v0.7.1
+  tag: v0.8.0
 
 # One ReadWriteOnce volume holds the four storage roots, as subdirectories:
 # the counted ledger and the exports (eval), the cache, the state (revocations,
@@ -24,6 +24,16 @@ storage:
   size: 5Gi
   storageClassName: longhorn
   mountPath: /rig
+  # Which counted chain the rig writes: its four roots are <mountPath>/eval<suffix>,
+  # cache<suffix>, state<suffix> and files<suffix>. The first chain (no suffix;
+  # holdout boundary 2016-12-31) judged nothing and is closed: its directories stay
+  # on the volume as they were, and no Job reads or sweeps them. They hold
+  # synthetic and free data only. The second (-2) has the boundary 2019-12-31
+  # (news-signals phase 2t). A new suffix needs `rig_job.py init-ledger
+  # --holdout-boundary <date>` once, which records the boundary as the chain's first
+  # line, and every counted Job is refused until then; a chain that judged anything
+  # is never replaced. An empty suffix is refused: it names the closed chain.
+  chainSuffix: "-2"
 
 # The market database, read as rig_reader (chalupa-infra migration 016: SELECT
 # on the price and listing tables only). The password comes from OpenBao
@@ -59,12 +69,15 @@ nodeSelector:
   compute-class: pi5
   topology.kubernetes.io/zone: site-dpi
 
+# For the first trial over the whole price universe (news-signals phase 2t), then
+# both set from its measured peak. The request keeps the Job off dpi1, which has
+# 8 GB.
 resources:
   requests:
     cpu: 100m
-    memory: 512Mi
+    memory: 6Gi
   limits:
-    memory: 2Gi
+    memory: 8Gi
 
 # /tmp, an emptyDir: the root filesystem is read-only.
 tmpSizeLimit: 2Gi
@@ -96,3 +109,10 @@ verifyLog:
   schedule: "15 10 * * *"
   timeZone: America/New_York
   activeDeadlineSeconds: 1800
+  # Its own: it reads the log's rows only, and must not wait for a ranking's memory.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi

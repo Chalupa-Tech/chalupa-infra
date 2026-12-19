@@ -42,6 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `CLAUDE.md`, `README.md` and `GEMINI.md` listed `tpi2` and `tpi3` as cluster nodes, and named a main playbook, scripts and ApplicationSet paths that no longer exist.
 
+### Added (market-data phase-36a, migration 027: raw daily bars every night)
+
+- CronJob `go-schwab-feed-raw-daily` runs `feed raw-daily` at 00:05 New York on the nights after Monday to Friday, with a retry slot at 06:05 that stops at once when the night is stored.
+  It records each universe symbol's unadjusted bar of the last session as one `raw_daily` fetch (`price_daily.adjustment` `none`).
+  `CronJobFailed` covers a failed run.
+- Migration 027: a unique index allows one complete `raw_daily` fetch per source and session (go-market-store records a second one as failed), and a trigger of its own refuses an unadjusted row in a full or append fetch.
+  No stored row changes.
+- Data contracts: `price_daily`, `price_fetches`, `price_fetches_complete` and the `PRICES` stream describe `raw_daily`; `candles` is marked not for research (overwritten in place, no receipt time); the `PRICES` message ids are corrected to what go-schwab-feed sends.
+
 ### Security (fw-infra phase-13: the wg0 private keys were public)
 
 - `dpi2` and `oracle1` have new wg0 key pairs, applied to all three gateways by hand on 2026-12-18 (`wireguard.yml` with `wg_gateway_apply=true`).
