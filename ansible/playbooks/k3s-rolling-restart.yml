@@ -35,7 +35,49 @@
   hosts: k3s_servers:k3s_ha_servers:k3s_oci_servers
   become: true
   serial: 1
+  vars:
+    staying_up: >-
+      {{ (groups['k3s_servers'] + groups['k3s_ha_servers'] + groups['k3s_oci_servers'])
+         | difference([inventory_hostname]) }}
+    etcd_tls: /var/lib/rancher/k3s/server/tls/etcd
   tasks:
+    # While this server is away the others are the whole quorum. Each must be
+    # healthy, and reach the others itself, not by way of this one's vote.
+    - name: Check etcd on the servers that stay up
+      ansible.builtin.command: k3s kubectl get --raw=/healthz/etcd
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      delegate_to: "{{ item }}"
+      loop: "{{ staying_up }}"
+      register: staying_etcd
+      failed_when: staying_etcd.rc != 0 or staying_etcd.stdout != "ok"
+      changed_when: false
+
+    - name: Check the servers that stay up reach each other's etcd
+      ansible.builtin.uri:
+        url: "https://{{ hostvars[item.1].k3s_node_ip }}:2380/version"
+        ca_path: "{{ etcd_tls }}/peer-ca.crt"
+        client_cert: "{{ etcd_tls }}/peer-server-client.crt"
+        client_key: "{{ etcd_tls }}/peer-server-client.key"
+        timeout: 10
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ staying_up | permutations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} to {{ item.1 }}"
+
+    # The check above passes on a path that goes by way of the node about to
+    # reboot (dpi3 to oracle1 through dpi2, when dpi3's own tunnel is down).
+    - name: Check their paths do not run through the node being rebooted
+      ansible.builtin.command: "ip -o route get {{ hostvars[item.1].k3s_node_ip }}"
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ staying_up | permutations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} to {{ item.1 }}"
+      register: staying_route
+      failed_when: staying_route.rc != 0 or (' via ' ~ k3s_node_ip ~ ' ') in staying_route.stdout
+      changed_when: false
+      when: k3s_restart_reboot | default(true) | bool
+
     - name: Drain node
       when: k3s_restart_drain | default(true) | bool
       ansible.builtin.command: >
@@ -87,11 +129,13 @@
       changed_when: false
       when: not ansible_check_mode
 
+    # Asked of the restarted server itself: its API server reads through its own
+    # etcd member, so this fails if that member has not rejoined. Another
+    # server would answer ok on the other two votes.
     - name: Verify etcd health
-      ansible.builtin.command: kubectl get --raw=/healthz/etcd
+      ansible.builtin.command: k3s kubectl get --raw=/healthz/etcd
       environment:
         KUBECONFIG: /etc/rancher/k3s/k3s.yaml
-      delegate_to: "{{ groups['k3s_servers'][0] }}"
       register: etcd_health
       retries: 15
       delay: 10

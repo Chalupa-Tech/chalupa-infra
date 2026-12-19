@@ -36,18 +36,30 @@ openbao:
           matchLabels:
             app.kubernetes.io/name: openbao
             component: server
+    # One member per node, always: two members on one node would make that
+    # node's loss a loss of quorum. Each member's local-path volume already
+    # ties it to its node, so this decides only where a member goes after its
+    # volume is recreated. The zone spread above stays soft on purpose: a dead
+    # site's nodes still count as an empty zone, and a hard rule would then
+    # refuse to place the replacement anywhere else.
+    # dpi1 is the only node without a member that a member may run on (fw1 and
+    # oracle1 are tainted). If a member's node is lost for good while dpi1 is
+    # down or cordoned, its replacement stays Pending and the other two serve:
+    # bring dpi1 back, or add a node, before deleting the lost member's PVC.
+    # If the lost node is dpi2, dpi1's route to tpi1 went with it, so the new
+    # member can join only while openbao-0 (dpi3) leads: if openbao-1 does, run
+    # `bao operator step-down` on it until openbao-0 does.
+    # The rule assumes what was so when it was added (2026-12-18): the three
+    # volumes are on dpi3, tpi1 and dpi2. Two on one node would leave a member
+    # Pending after its pod is next deleted.
     affinity: |
       podAntiAffinity:
-        preferredDuringSchedulingIgnoredDuringExecution:
-          - weight: 100
-            podAffinityTerm:
-              labelSelector:
-                matchExpressions:
-                  - key: app.kubernetes.io/name
-                    operator: In
-                    values:
-                      - openbao
-              topologyKey: kubernetes.io/hostname
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: openbao
+                component: server
+            topologyKey: kubernetes.io/hostname
     dataStorage:
       enabled: true
       size: 1Gi

@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (fw-infra phase-13: losing dpi2 no longer takes the cluster's quorum with it)
+
+- `dpi3` has its own wg0 tunnels to `oracle1` and `tpi1` (10.100.0.4, UDP 51822 on the Dustin router), and `oracle1` and `tpi1` have a direct one.
+  Every cross-site path ran through `dpi2`, so losing it also cut `dpi3` off from the third etcd and OpenBao vote.
+  `dpi1` and `fw1` still use `dpi2` (`docs/adr/007-cross-site-wireguard-routing.md`).
+- The `wireguard_tunnel` role restarts a changed wg0 before it checks it; it used to report the old interface.
+  It pings the peers named in `wg_peers`, so `wg_transit_peers` is gone.
+- `wireguard.yml` with `wg_gateway_apply=true` fails unless every peer answers through its own tunnel and each server joined to another by one can reach its etcd, and before it changes any gateway if one is unreachable or a server's etcd certificate does not list its tunnel address.
+- A gateway is not written unless every peer that gains a prefix from it (every peer, if its key changed or its wg0 is down) is in the same batch, so CI (which cannot reach `tpi1`) or a narrow `--limit` cannot apply half of a move.
+- A gateway change is written on every gateway of the run before any wg0 restarts; if one fails or drops off while writing, none restarts.
+- A push no longer starts a gateway's stopped wg0: it fails and says so. After a rollback it would have cut the gateway off again.
+- `test_mesh.py` fails CI on peers that disagree on a key, are listed on one side only, or answer through another tunnel.
+
+### Changed (fw-infra phase-13: one OpenBao member per node is now a rule)
+
+- OpenBao's pod anti-affinity on the node name is required; it was a preference, so a member whose volume was recreated could land beside another and make that node's loss a loss of quorum.
+  Nothing restarts: the StatefulSet is `OnDelete`, and each member takes the rule when its pod is next deleted.
+
+### Added (fw-infra phase-13: an alert for one broken path between nodes)
+
+- `MeshPathDown`: no mesh probe from one node reached another's pod for 15 minutes while that node is Ready.
+
+### Fixed (fw-infra phase-13: the rolling restart did not check the server it restarted)
+
+- `k3s-rolling-restart.yml` asks the restarted server about etcd, not `dpi2`, which answers ok while the restarted member is still out.
+  Before each restart it also checks that the servers staying up are healthy and reach each other's etcd, and before a reboot that they do not do so through the node going down.
+
+### Fixed (fw-infra phase-13: a tunnel repair limited to dpi1 or fw1 was refused)
+
+- `deploy-infra` with `playbook=wireguard` counts the hosts of every play in `wireguard.yml`, not only the first, which is now the gateways' check.
+
+### Fixed (fw-infra phase-13: docs that named the wrong nodes)
+
+- `CLAUDE.md`, `README.md` and `GEMINI.md` listed `tpi2` and `tpi3` as cluster nodes, and named a main playbook, scripts and ApplicationSet paths that no longer exist.
+
 ### Changed (market-data phase-42c: FRED's terms bar its data)
 
 - The wanted entry `macro-vintages` is gone: FRED's and ALFRED's terms bar storing the data and training on it.

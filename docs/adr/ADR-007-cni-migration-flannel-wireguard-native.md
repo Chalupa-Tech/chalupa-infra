@@ -171,6 +171,9 @@ This is still double encapsulation cross-site, but it's better than before becau
 
 ## Current Network State (2026-03-29)
 
+> The wg0 part is out of date: since fw-infra phase 13 the sites have direct tunnels and dpi3 has its own.
+> The current map is in [007-cross-site-wireguard-routing.md](007-cross-site-wireguard-routing.md).
+
 ### Physical Topology
 
 ```

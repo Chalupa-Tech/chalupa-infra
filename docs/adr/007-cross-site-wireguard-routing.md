@@ -31,53 +31,90 @@ No gateway, no double encapsulation, no additional software.
 
 ### Temporary workaround (current)
 
-A **wg0 site-to-site tunnel** with dpi2 as the hub on port 51821.
+**wg0 site-to-site tunnels** between the gateway nodes, on port 51821.
 
-**Topology: hub-and-spoke through dpi2**
+**Topology: one direct tunnel per pair of sites, and dpi3 with its own (fw-infra phase 13)**
 
 ```
-oracle1 ──wg0──► dpi2 ◄──wg0── tpi1
-                  │
-           (hub forwards between
-            oracle1 ↔ tpi1)
+        oracle1 ◄────────wg0────────► tpi1
+         ▲   ▲                        ▲  ▲
+         │   └────────────┐  ┌────────┘  │
+         │ wg0            │  │       wg0 │
+         ▼                ▼  ▼           ▼
+        dpi3              dpi2  ◄── LAN ── dpi1, fw1
+     (itself only)    (the site's gateway)
 ```
 
-- **dpi2 ↔ tpi1**: tpi1 initiates outbound to dpi2's public IP (tayven NAT). PersistentKeepalive keeps the mapping alive.
-- **dpi2 ↔ oracle1**: oracle1 has a public endpoint; dpi2 initiates.
-- **oracle1 ↔ tpi1**: No direct tunnel — both route through dpi2. Direct tunnel fails because tayven router doesn't forward UDP 51821 to tpi1. Will become direct once port forwarding is configured.
+| From, to | dpi2 peer | dpi3 peer | oracle1 peer | tpi1 peer |
+|------|------|------|------|------|
+| dpi2 | | LAN | 10.100.0.3/32, 10.0.0.0/24 | 10.100.0.2/32, 192.168.1.0/24 |
+| dpi3 | LAN | | 10.100.0.3/32, 10.0.0.0/24 | 10.100.0.2/32, 192.168.1.0/24 |
+| oracle1 | 10.100.0.1/32, 192.168.2.0/24 | 10.100.0.4/32, 192.168.2.250/32 | | 10.100.0.2/32, 192.168.1.0/24 |
+| tpi1 | 10.100.0.1/32, 192.168.2.0/24 | 10.100.0.4/32, 192.168.2.250/32 | 10.100.0.3/32, 10.0.0.0/24 | |
 
-Each spoke's AllowedIPs on oracle1/tpi1 are consolidated into the dpi2 peer:
+- **Why dpi3 has its own.** etcd votes on dpi2, dpi3 and oracle1, and OpenBao on dpi2, dpi3 and tpi1.
+  With every tunnel on dpi2, losing that one machine also cut dpi3 off from the third vote, so both lost quorum.
+- **How.** WireGuard picks the peer with the longest matching AllowedIPs, so dpi3's `/32`s win over dpi2's `/24` on oracle1 and tpi1.
+  On dpi3, wg0's routes (metric 0) win over the ones via dpi2 (metric 100).
+- **Endpoints.** The Dustin router forwards UDP 51821 to dpi2 and UDP 51822 to dpi3 (port 51821 there).
+  oracle1 has a public address, and the security list of its subnet (`Default Security List for oracle_vcn_1`) admits UDP 51821 from any source.
+  Any source, because the tayven address changes; WireGuard answers no one without a listed key.
+  tpi1 is behind the tayven router, which forwards no port to wg0, so it initiates all three of its tunnels; PersistentKeepalive keeps the NAT mappings open.
+- **Certificates.** etcd refuses a peer whose address is not in its certificate, and dpi3 reaches oracle1 from 10.100.0.4.
+  `k3s_config` adds `wg_tunnel_ip` to `tls-san`; K3s must restart on a new gateway that is a server before its wg0 comes up, and the role refuses to apply until the certificate lists the address.
 
-| Node | dpi2 peer AllowedIPs |
-|------|---------------------|
-| oracle1 | 10.100.0.1/32, 192.168.2.0/24, 10.100.0.2/32, 192.168.1.0/24 |
-| tpi1 | 10.100.0.1/32, 192.168.2.0/24, 10.100.0.3/32, 10.0.0.0/24 |
+**Adding a gateway or moving a path to another tunnel**
 
-dpi2's config is unchanged — it already has AllowedIPs for both peers.
+Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
+"The gateways" are the new one and every one whose `wg_peers` changed; for dpi3 they were dpi3, oracle1 and tpi1.
 
-**Known limitation**: traffic originating from dpi2 itself to tayven pods fails
-(WireGuard-over-WireGuard kernel routing issue on the gateway node). All other
-nodes route cross-site traffic through dpi2 successfully.
+1. On a new gateway that is a K3s server: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit <node> -e k3s_restart_drain=false -e k3s_restart_reboot=false`.
+2. Check from outside that each new endpoint's port reaches its gateway (the site router's forward, the OCI security list): send UDP from another site while something on the gateway listens, or tcpdump does.
+3. `ansible-playbook playbooks/wireguard.yml --limit <the gateways> -e wg_gateway_apply=true -e wg_serial=<how many>`.
+   All of them at once: while only one end has the new AllowedIPs the path is dead.
+   Even so the moved paths, and everything else through a restarting wg0, are cut for some seconds, and for longer if the run fails half way.
+   etcd and OpenBao keep their majority through that on dpi2 and dpi3, which reach each other over the LAN, so both must be up before the run, and neither may be restarted until it has passed.
+   The run checks that for etcd; for OpenBao check that `openbao-0` and `openbao-2` are Ready (a sealed member is not).
+   If one machine fails while the configs are written, none is started, but the others now hold a config that a reboot would start: run it again soon, or go back as in step 4, and reboot none of them before that.
+   If one fails later, all stay reachable over Tailscale: run it again, or go back as in step 4.
+   If the run then refuses because a gateway's wg0 is down, add every gateway it names (for oracle1 or tpi1 that includes dpi2) to `--limit` and raise `wg_serial` to match; one whose config is already right is not restarted.
+   The majority is checked once, at the start. The writes take about a minute, and a server lost in that minute is not noticed before the tunnels restart.
+   A dry run (`--check`) first needs `wireguard-tools` on a new gateway: `ansible <node> -b -m apt -a name=wireguard-tools`.
+   Nothing is written unless every one of them is reachable and ready, and the run fails unless every peer answers through wg0, has shaken hands, and (between servers) serves etcd to the other.
+4. To go back: on a gateway that had no wg0, `ansible <node> -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`.
+   On the others, from the commit before the change: `ansible-playbook playbooks/wireguard.yml --limit <those gateways> -e wg_gateway_apply=true`.
+   Keep the limit: without it the run stops at the first node that is down, with some gateways on the old tunnels and some on the new.
+   If one of those gateways is itself unreachable, leave it out of the limit and do it when it is back.
+   Before this change the playbook did one host at a time, so the moved paths stay down until the last one is done.
+   Then revert the change in the repo. Until that merges, a deploy stops at the gateway whose wg0 is down and does not start it.
+   The old playbook also reported failed pings without failing, so check by hand: from dpi3, oracle1 and tpi1, `ping` the others' node addresses, and `kubectl get --raw /readyz/etcd` on each server.
+
+**A tunnel stuck on a site's backup internet line**
+
+The Dustin router fails over to a second line, and a tunnel that moved there does not come back by itself: its keepalive every 25 s keeps the router's record of the connection alive (seen 2026-12-18, unplugging the second line for two minutes did not clear it).
+On oracle1, `sudo wg show wg0 endpoints` shows which address each peer comes from.
+To move it back, let oracle1 call the main address from another port, wait ten minutes for the router to forget the old record, and return; nothing is written to disk:
+
+```bash
+sudo wg set wg0 listen-port 51831 && sudo wg set wg0 peer '<dpi2 public key>' endpoint 73.95.229.48:51821
+# ten minutes later
+sudo wg set wg0 listen-port 51821 && sudo wg set wg0 peer '<dpi2 public key>' endpoint 73.95.229.48:51821
+```
 
 ### When to remove the workaround
 
-**Step 1 — When tayven router forwards UDP 51821:**
-
-Revert hub-and-spoke to full mesh (restore direct oracle1↔tpi1 peer):
-
-1. Restore tpi1 peer in `host_vars/oracle1/wireguard.yml` (move `192.168.1.0/24` back)
-2. Restore oracle1 peer in `host_vars/tpi1/wireguard.yml` (move `10.0.0.0/24` back)
-3. Run `ansible-playbook playbooks/wireguard.yml --limit oracle1,tpi1`
-4. Verify: `ping 192.168.1.125` from oracle1 direct (latency should drop from ~75ms to ~40ms)
+**Step 1, the direct oracle1 to tpi1 tunnel:** done in fw-infra phase 13, without a port forward at tayven, since tpi1 initiates.
 
 **Step 2 — When both routers forward UDP 51820 (flannel-wg):**
 
-Remove the wg0 tunnel entirely:
+Remove the wg0 tunnel entirely.
+First move oracle1 off it: its node address, and so its etcd peer address, is 10.100.0.3 (`host_vars/oracle1/k3s.yml`), which exists only on wg0.
+Stopping wg0 before oracle1 has rejoined under another address takes it out of the cluster and leaves etcd with two of three votes.
 
-1. Stop wg0: `ansible dpi2,tpi1,oracle1 -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`
-2. Remove static routes: `ansible site_dustin,site_tayven,site_oracle -m systemd -a "name=wg-static-routes state=stopped enabled=false"`
-3. Remove dustin router forward for UDP 51821
-4. Restart K3s on servers to reset flannel-wg peer endpoints
+1. Stop wg0: `ansible wg_gateways -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`
+2. Remove the cross-site routes that `client.yml` put in NetworkManager or systemd-networkd on every node that is not its site's gateway
+3. Remove the dustin router forwards for UDP 51821 and 51822
+4. Restart K3s on the servers, one at a time, to reset flannel-wg peer endpoints: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit <node> -e k3s_restart_drain=false -e k3s_restart_reboot=false`, and the next only when etcd has all three members again
 
 ## Alternatives considered
 
@@ -96,9 +133,9 @@ Remove the wg0 tunnel entirely:
 
 ### Symptoms
 
-- Cross-site pod network unreachable from non-gateway nodes (dpi1, dpi3, fw1, tpi3)
+- Cross-site pod network unreachable from nodes that use their site's gateway (dpi1, fw1)
 - `ip route` on affected nodes shows only default + local subnet — no 192.168.1.0/24, 10.0.0.0/24, 10.100.0.0/24 entries
-- wg0 tunnel on gateway nodes (dpi2, tpi1, oracle1) shows healthy handshakes
+- wg0 tunnel on gateway nodes (dpi2, dpi3, tpi1, oracle1) shows healthy handshakes
 - Pods on affected nodes can't reach pods on the other site (openbao raft join fails, NATS JetStream unavailable, etc.)
 
 ### Diagnosis

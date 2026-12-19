@@ -32,3 +32,6 @@ roles/registry_config/handlers/main.yml yaml[line-length]
 roles/tailscale_install/tasks/main.yml var-naming[no-role-prefix]
 roles/wireguard_tunnel/defaults/main.yml var-naming[no-role-prefix]
 roles/wireguard_tunnel/tasks/verify.yml var-naming[no-role-prefix]
+# force_handlers is a template there on purpose: Ansible accepts one (checked with
+# a three-host run, 2026-12-18), the lint schema wants a literal.
+playbooks/wireguard.yml schema[playbook]

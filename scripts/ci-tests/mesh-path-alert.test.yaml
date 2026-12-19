@@ -1,0 +1,88 @@
+# promtool unit tests for MeshPathDown, run by mesh-path-alert-test.sh.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+
+  - name: one silent path fires after 15 minutes, the others do not
+    interval: 1m
+    input_series:
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="oracle1", result="success", pod="a"}'
+        values: '0+6x30 180x40'
+      # Failing probes are no sign of life, under whichever name they are counted.
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="oracle1", result="error", pod="a"}'
+        values: '0x30 0+6x40'
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="10.42.4.25", result="error", pod="a"}'
+        values: '0x30 0+6x40'
+      - series: 'telemetry_mesh_probe_total{source_node="dpi2", target_node="oracle1", result="success", pod="b"}'
+        values: '0+6x70'
+      - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
+        values: '1x70'
+    alert_rule_test:
+      - eval_time: 43m
+        alertname: MeshPathDown
+        exp_alerts: []
+      - eval_time: 44m
+        alertname: MeshPathDown
+        exp_alerts:
+          - exp_labels: {severity: warning, source_node: dpi3, target_node: oracle1}
+
+  - name: probers restarted while the path is down fire both ways without a success counter
+    interval: 1m
+    input_series:
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="oracle1", result="success", pod="a"}'
+        values: '0+6x20 stale'
+      - series: 'telemetry_mesh_probe_total{source_node="oracle1", target_node="dpi3", result="success", pod="c"}'
+        values: '0+6x20 stale'
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="10.42.4.25", result="error", pod="b"}'
+        values: '_x21 0+6x60'
+      - series: 'telemetry_mesh_probe_total{source_node="oracle1", target_node="10.42.3.7", result="error", pod="d"}'
+        values: '_x21 0+6x60'
+      - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
+        values: '1x80'
+      - series: 'kube_node_status_condition{node="dpi3", condition="Ready", status="true"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: MeshPathDown
+        exp_alerts:
+          - exp_labels: {severity: warning, source_node: dpi3, target_node: oracle1}
+          - exp_labels: {severity: warning, source_node: oracle1, target_node: dpi3}
+
+  - name: a prober that is gone does not fire its paths
+    interval: 1m
+    input_series:
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="oracle1", result="success", pod="a"}'
+        values: '0+6x20 stale'
+      - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: MeshPathDown
+        exp_alerts: []
+
+  - name: a node that is NotReady is another alert's business
+    interval: 1m
+    input_series:
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="oracle1", result="success", pod="a"}'
+        values: '0+6x30 180x40'
+      - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
+        values: '1x31 0x40'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: MeshPathDown
+        exp_alerts: []
+
+  - name: a one-minute cut (a wg0 restart) does not fire
+    interval: 1m
+    input_series:
+      - series: 'telemetry_mesh_probe_total{source_node="dpi3", target_node="oracle1", result="success", pod="a"}'
+        values: '0+6x30 180x1 186+6x40'
+      - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
+        values: '1x72'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: MeshPathDown
+        exp_alerts: []
