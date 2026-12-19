@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 NS, OLD, CLAIM = "sharadar", "schwab-ddowell", "sharadar-data"
@@ -57,6 +58,17 @@ def delete(kind: str, name: str, ns: str | None = None) -> None:
     kc("delete", kind, name, *(("-n", ns) if ns else ()), "--ignore-not-found", "--wait", "--cascade=foreground", "--timeout=300s")
 
 
+def delete_seen(path: str, obj: dict, *, unchanged: bool = False) -> None:
+    """Delete the very object that was looked at: one made since under its name is refused by the server,
+    and with `unchanged` so is one that was edited since."""
+    pre = {"uid": obj["metadata"]["uid"], **({"resourceVersion": obj["metadata"]["resourceVersion"]} if unchanged else {})}
+    kc("delete", "--raw", path, "-f", "-", stdin=json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": pre}))
+
+
+def staying(obj: dict) -> bool:
+    return "deletionTimestamp" not in obj["metadata"]
+
+
 def wait_for(what: str, ready, seconds: int = 300) -> None:
     for _ in range(0, seconds, 5):
         if ready():
@@ -89,6 +101,7 @@ def move() -> None:
     need(get("applications.argoproj.io", f"{OLD}-sharadar", "argocd") is None, f"ArgoCD still has {OLD}-sharadar: it would make the old claim again")
     new = get("pvc", CLAIM, NS)
     need(new and new["spec"].get("volumeName") == PV, f"{NS}/{CLAIM} does not name {PV}")
+    need(staying(new), f"{NS}/{CLAIM} is being deleted")
     if new["status"].get("phase") != "Bound":
         rebind()
         wait_for(f"{NS}/{CLAIM} to bind", lambda: ((get("pvc", CLAIM, NS) or {}).get("status") or {}).get("phase") == "Bound")
@@ -104,6 +117,7 @@ def move() -> None:
 def movable() -> dict:
     pv = get("pv", PV)
     need(pv, f"{PV} does not exist")
+    need(staying(pv), f"{PV} is being deleted: releasing it would lose the binding")
     need(pv["spec"]["persistentVolumeReclaimPolicy"] == "Retain", f"{PV} is not Retain: deleting its claim would delete the pulls")
     need(pv["spec"]["capacity"]["storage"] == SIZE, f"{PV} is {pv['spec']['capacity']['storage']}, the new claim asks {SIZE}")
     need(claim_of(pv) in ((OLD, CLAIM), (NS, CLAIM)), f"{PV} belongs to {'/'.join(claim_of(pv))}")
@@ -118,8 +132,8 @@ def rebind() -> None:
              f"{OLD}/{CLAIM} is not bound to {PV}: the live pulls are on another volume")
         users = pods_using(OLD, CLAIM)
         need(not users, f"pods still use the claim: {', '.join(users)}")
-        kc("delete", "--raw", f"/api/v1/namespaces/{OLD}/persistentvolumeclaims/{CLAIM}", "-f", "-", stdin=json.dumps({
-            "apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": old["metadata"]["uid"]}}))
+        need(movable()["metadata"]["resourceVersion"] == pv["metadata"]["resourceVersion"], f"{PV} changed while it was checked; run this again")
+        delete_seen(f"/api/v1/namespaces/{OLD}/persistentvolumeclaims/{CLAIM}", old)
         wait_for(f"{OLD}/{CLAIM} to go", lambda: get("pvc", CLAIM, OLD) is None)
         pv = movable()
     if claim_of(pv) != (NS, CLAIM) or pv["spec"]["claimRef"].get("uid"):
@@ -168,30 +182,80 @@ def in_scope(mode: str, ns: str, claim: str) -> bool:
     return ns == NS or (ns, claim) == (OLD, CLAIM)
 
 
-def find_volumes(mode: str) -> dict[str, str]:
-    """{volume: Longhorn handle} of every PV whose claim is, or was, in scope."""
-    found = {}
+def find_pvs(mode: str) -> tuple[list[dict], set[str]]:
+    """The PVs whose claim is, or was, in scope; and the Longhorn volumes that PVs of anyone else use."""
+    ours, others = [], set()
     for pv in items("pv"):
+        csi = pv["spec"].get("csi") or {}
+        longhorn = csi.get("driver") == "driver.longhorn.io"
         if in_scope(mode, *claim_of(pv)):
-            csi = pv["spec"].get("csi") or {}
-            need(csi.get("driver") == "driver.longhorn.io", f"{name(pv)} is not a Longhorn volume: delete it by hand first")
-            found[name(pv)] = csi["volumeHandle"]
-    return found
+            need(longhorn, f"{name(pv)} is not a Longhorn volume: delete it by hand first")
+            ours.append(pv)
+        elif longhorn:
+            others.add(csi["volumeHandle"])
+    return ours, others
+
+
+def remembers(mode: str, status: str | dict | None) -> bool:
+    """Longhorn's own note of the claim a volume, or a backup, was last bound to; it outlives the PV."""
+    note = json.loads(status) if isinstance(status, str) else status or {}
+    return in_scope(mode, note.get("namespace", ""), note.get("pvcName", ""))
 
 
 def remember(mode: str) -> dict[str, dict]:
-    """Every volume seen by this deletion, in a ConfigMap, so a run that stops after a PV is gone still
-    knows its Longhorn volume. Written before anything on the list is deleted."""
+    """Every Longhorn volume this deletion is for, {handle: uid, bytes}, kept in a ConfigMap so that a run
+    that stops still knows them. Written before anything on the list is deleted."""
     held = get("configmaps", ledger(mode), NS)
     known = json.loads(held["data"]["volumes"]) if held else {}
-    new = {pv: h for pv, h in find_volumes(mode).items() if pv not in known}
-    for pv, handle in new.items():
-        vol = get(LHV, handle, LH) or {}
-        known[pv] = {"handle": handle, "bytes": int((vol.get("status") or {}).get("actualSize") or 0)}
+    ours, others = find_pvs(mode)
+    handles = {pv["spec"]["csi"]["volumeHandle"] for pv in ours}
+    new = {}
+    for vol in items(LHV, LH):
+        mine = name(vol) in handles or (name(vol) not in others and remembers(mode, vol["status"].get("kubernetesStatus")))
+        if mine and name(vol) not in known:
+            new[name(vol)] = {"uid": vol["metadata"]["uid"], "bytes": int(vol["status"].get("actualSize") or 0)}
+    for handle in handles - known.keys() - new.keys():      # a PV whose volume is gone: its backup may not be
+        new[handle] = {"uid": "", "bytes": 0}
+    known |= new
     if new or not held:
         kc("apply", "-f", "-", stdin=json.dumps({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": ledger(mode), "namespace": NS},
                                                  "data": {"volumes": json.dumps(known)}}))
     return known
+
+
+def delete_volumes(mode: str, known: dict[str, dict]) -> list[str]:
+    """Delete the Longhorn volumes on the list, each only while it is the one that was listed."""
+    bad = []
+    for handle, seen in known.items():
+        vol = get(LHV, handle, LH)
+        if vol is None:
+            continue
+        if vol["metadata"]["uid"] != seen["uid"] or handle in find_pvs(mode)[1]:
+            bad.append(f"NOT TOUCHED: {handle} is another volume now, or someone else's; look at it by hand")
+            continue
+        delete_seen(f"/apis/longhorn.io/v1beta2/namespaces/{LH}/volumes/{handle}", vol)
+        wait_for(f"{handle} to go", lambda h=handle: get(LHV, h, LH) is None)
+    return bad
+
+
+def other_copies(mode: str, known: dict[str, dict]) -> list[str]:
+    """Backups and orphaned replicas, after Longhorn has read its backup store again (every 5 minutes):
+    its list is a cache, and a copy it has not read yet would pass for none."""
+    asked = datetime.now(UTC)
+    print("waiting for Longhorn to read its backup store again (up to 10 minutes)")
+
+    def read_again() -> bool:
+        targets = [t["status"] for t in items("backuptargets.longhorn.io", LH)]
+        return bool(targets) and all(t.get("available") and datetime.fromisoformat(t["lastSyncedAt"]) > asked for t in targets)
+    wait_for("Longhorn to read its backup store", read_again, 600)
+    bad = []
+    for b in items("backupvolumes.longhorn.io", LH):
+        if any(f'"{h}"' in json.dumps(b) for h in known) or remembers(mode, (b["status"].get("labels") or {}).get("KubernetesStatus")):
+            bad.append(f"A LONGHORN BACKUP EXISTS, BackupVolume {name(b)}: delete it and its copy off site, then run this again")
+    for o in items("orphans.longhorn.io", LH):
+        if any(h in json.dumps(o) for h in known):
+            bad.append(f"AN ORPHANED REPLICA EXISTS, Orphan {name(o)}: delete it, then run this again")
+    return bad
 
 
 def claims(mode: str) -> list[tuple[str, str]]:
@@ -228,25 +292,23 @@ def delete_data(mode: str) -> int:
     stop_writers(mode)
     quiet = 0
     while quiet < 2:        # a claim deleted while its volume was being made can still get one, moments later
-        known = remember(mode)
+        remember(mode)
         left = claims(mode)
         for ns, claim in left:
             delete("pvc", claim, ns)
-        present = find_volumes(mode)
-        for pv in present:
-            if pv in known:
-                delete("pv", pv)
-        quiet = 0 if left or present else quiet + 1
         time.sleep(15)
+        known = remember(mode)
+        present = find_pvs(mode)[0]
+        for pv in present:
+            if pv["spec"]["csi"]["volumeHandle"] in known:
+                delete_seen(f"/api/v1/persistentvolumes/{name(pv)}", pv, unchanged=True)
+                wait_for(f"{name(pv)} to go", lambda n=name(pv): get("pv", n) is None)
+        quiet = 0 if left or present else quiet + 1
     known = remember(mode)
-    for vol in known.values():
-        delete(LHV, vol["handle"], LH)
-    bad = [f"STILL THERE: {v['handle']}" for v in known.values() if get(LHV, v["handle"], LH)]
-    backups = json.dumps(items("backupvolumes.longhorn.io", LH))
-    bad += [f"A LONGHORN BACKUP EXISTS of {v['handle']}: delete its BackupVolume and its copy off site, then run this again"
-            for v in known.values() if f'"{v["handle"]}"' in backups]
-    need(not find_volumes(mode) and not claims(mode), "a volume or claim came back; run this again")
+    bad = delete_volumes(mode, known)
     print(f"deleted {len(known)} volumes, {sum(v['bytes'] for v in known.values())} bytes, in {time.monotonic() - start:.0f} seconds")
+    bad += other_copies(mode, known)
+    need(not find_pvs(mode)[0] and not claims(mode) and remember(mode) == known, "a volume or claim came back; run this again")
     if bad:
         print("\n".join(bad))
         return 1
