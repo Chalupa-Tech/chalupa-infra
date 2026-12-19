@@ -72,7 +72,7 @@ func priceChart(y int) *candlestick.PanelBuilder {
 	return candlestick.NewPanelBuilder().
 		Id(401).
 		Title("$symbol Price, 20-bar Average and Bollinger Bands").
-		Description("Daily bars, or 5-minute bars for a range of about a week or less. The newest bars come from quotes until Schwab's own arrive.").
+		Description("Daily bars, or 5-minute bars for a range of about a week or less. Until Schwab's own bars arrive the newest come from quotes: their volume reads low, by about a quarter for a day.").
 		GridPos(layout.Pos(0, y, 18, 14)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", barsQuery)).
@@ -100,7 +100,7 @@ func quoteDetails(y int) *stat.PanelBuilder {
 	return stat.NewPanelBuilder().
 		Id(402).
 		Title("$symbol Quote").
-		Description("The age is that of the feed's last successful quote poll, at most about 5 minutes; it turns orange at 20.").
+		Description("Last Fetched is how long ago the feed last got quotes from Schwab, not when the last trade was. It turns orange at 20 minutes.").
 		GridPos(layout.Pos(18, y, 6, 14)).
 		Datasource(datasources.Victoria()).
 		WithTarget(quoteNow("A", "Last", "schwab_quote_price")).
@@ -111,7 +111,7 @@ func quoteDetails(y int) *stat.PanelBuilder {
 		WithTarget(quoteNow("F", "Volume", "schwab_quote_volume")).
 		WithTarget(quoteNow("G", "52-week High", "schwab_quote_52wk_high")).
 		WithTarget(quoteNow("H", "52-week Low", "schwab_quote_52wk_low")).
-		WithTarget(prometheus.NewDataqueryBuilder().RefId("I").LegendFormat("Age").Instant().
+		WithTarget(prometheus.NewDataqueryBuilder().RefId("I").LegendFormat("Last Fetched").Instant().
 			Expr(`time() - max(schwab_feed_last_poll_timestamp{type="quote"})`)).
 		Unit(dollars).
 		Decimals(2).
@@ -120,7 +120,7 @@ func quoteDetails(y int) *stat.PanelBuilder {
 		OverrideByName("Volume", []dashboard.DynamicConfigValue{{Id: "unit", Value: "locale"}, {Id: "decimals", Value: 0}}).
 		// The gauges keep their last value when a poll fails, so an old price looks like a new one without this.
 		// The longest gap between two polls in the two weeks to 2026-12-19 was 15 minutes.
-		OverrideByName("Age", []dashboard.DynamicConfigValue{{Id: "unit", Value: "s"}, {Id: "decimals", Value: 0}, {Id: "thresholds", Value: map[string]any{
+		OverrideByName("Last Fetched", []dashboard.DynamicConfigValue{{Id: "unit", Value: "s"}, {Id: "decimals", Value: 0}, {Id: "thresholds", Value: map[string]any{
 			"mode": "absolute", "steps": []map[string]any{{"color": "green", "value": nil}, {"color": "orange", "value": 1200}, {"color": "red", "value": 3600}}}}}).
 		Orientation(common.VizOrientationHorizontal).
 		TextMode(common.BigValueTextModeValueAndName).
@@ -140,7 +140,7 @@ func marketOverview(y int) *table.PanelBuilder {
 	return table.NewPanelBuilder().
 		Id(403).
 		Title("Market Overview").
-		Description("Every symbol the feed quotes. The quote panel above shows how old the quotes are.").
+		Description("Every symbol the feed quotes. The quote panel above shows how long ago they were fetched.").
 		GridPos(layout.Pos(0, y, 24, 10)).
 		Datasource(datasources.Victoria()).
 		WithTarget(quotes("price", "schwab_quote_price")).
