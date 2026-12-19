@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.price_fetches
 name: price_fetches
-version: 1.0.1
+version: 1.1.0
 status: active
 domain: market-data
 description:
-  purpose: "The status log of each price history fetch (fetch_id): one symbol's full history, an append of new dates on a full fetch, or one day's raw closes for the universe. Loading when its first rows land, then complete or failed; one row per status change, nothing is updated."
-  usage: "Written by go-market-store. A fetch's status is complete if it has a complete row, else failed if it has a failed row, else loading. A fetch is complete only in the transaction that counts its own stored price_daily rows and finds the declared row_count, first_date and last_date; a trigger refuses a complete row that does not match, any row after a complete one, and an append that does not start after its series. completed_at is the database's clock. Readers use price_series(symbol, as_of) or the view price_fetches_complete; go-schwab-feed's loader reads it (as pricereader) to resume and to choose full or append."
-  limitations: "A fetch whose closing message never arrived stays loading for ever and is invisible; the loader starts a new fetch for the symbol after PRICES_IN_FLIGHT_FOR. details is free-form."
+  purpose: "The status log of each price history fetch (fetch_id): one symbol's full history, an append of new dates on a full fetch, or one session's unadjusted bars for the universe (raw_daily). Loading when its first rows land, then complete or failed; one row per status change, nothing is updated."
+  usage: "Written by go-market-store. A fetch's status is complete if it has a complete row, else failed if it has a failed row, else loading. A fetch is complete only in the transaction that counts its own stored price_daily rows and finds the declared row_count, first_date and last_date; a trigger refuses a complete row that does not match, any row after a complete one, and an append that does not start after its series. completed_at is the database's clock. Readers use price_series(symbol, as_of) or the view price_fetches_complete; go-schwab-feed's loader reads it (as pricereader) to resume and to choose full or append. A raw_daily fetch has no symbol, carries its session as first_date and last_date on every status row, and at most one per source and session is complete (unique index, migration 027); its rows are read by its completed_at."
+  limitations: "A fetch whose closing message never arrived stays loading for ever and is invisible; the loader starts a new fetch for the symbol after PRICES_IN_FLIGHT_FOR, and a raw_daily fetch for the session once the loading one has got no row for 2 hours. details is free-form."
 servers:
   - server: timescaledb
     type: postgresql
@@ -19,15 +19,15 @@ servers:
 schema:
   - name: price_fetches
     physicalName: public.price_fetches
-    physicalType: table # plain table: two or three rows per symbol a month
+    physicalType: table # plain table: two or three rows per symbol a month, two a night for raw_daily
     properties:
       - { name: status_id, physicalType: int8, required: true, primaryKey: true, description: "identity; orders the statuses of a fetch" }
       - { name: fetch_id, physicalType: uuid, required: true }
       - { name: source, physicalType: text, required: true, description: "schwab" }
-      - { name: symbol, physicalType: text, description: "NULL only for raw_daily" }
+      - { name: symbol, physicalType: text, description: "NULL exactly for raw_daily, which covers the universe" }
       - { name: kind, physicalType: text, required: true, description: "full, append or raw_daily (check constraint)" }
       - { name: base_fetch_id, physicalType: uuid, description: "the full fetch an append extends; set exactly for append" }
-      - { name: first_date, physicalType: date, description: "declared first trade date; NULL for an empty full fetch" }
+      - { name: first_date, physicalType: date, description: "declared first trade date; NULL for an empty full fetch; the session for raw_daily" }
       - { name: last_date, physicalType: date }
       - { name: row_count, physicalType: int8, description: "declared by the loader; required on the complete row" }
       - { name: status, physicalType: text, required: true, description: "loading, complete or failed" }
@@ -41,12 +41,13 @@ customProperties:
   - property: replaceability
     value: irreplaceable # which version of a series was known when; a re-download is a new fetch, not the old one
   - property: producer
-    value: go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go); the declarations come from go-schwab-feed `feed prices` (internal/feed/prices.go)
+    value: go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go); the declarations come from go-schwab-feed `feed prices` (internal/feed/prices.go) and `feed raw-daily` (internal/feed/raw_daily.go)
   - property: transport
     value: NATS stream PRICES, subjects prices.rows (loading) and prices.fetch (complete or failed), durable market-store-prices
   - property: readers
     value:
       - go-schwab-feed `feed prices`, as pricereader
+      - go-schwab-feed `feed raw-daily`, as pricereader, whether the session is stored and how the store closed its fetch
       - price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1), as rig_reader
   - property: clock
     value: { event: "first_date to last_date, trade dates", receipt: "started_at (the loader), completed_at (the database, under the fetch's lock)" }
@@ -57,7 +58,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a trigger refuses a complete row whose declared count or dates differ from the stored rows, and any row after a complete one", timeliness: "marketstore_price_last_complete_fetch_timestamp_seconds", uniqueness: "one complete row per fetch (unique partial index)", validity: "check constraints on kind, base_fetch_id, symbol and completed_at" }
+    value: { completeness: "a trigger refuses a complete row whose declared count or dates differ from the stored rows, and any row after a complete one", timeliness: "marketstore_price_last_complete_fetch_timestamp_seconds", uniqueness: "one complete row per fetch, and one complete raw_daily fetch per source and session (unique partial indexes)", validity: "check constraints on kind, base_fetch_id, symbol and completed_at" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal
@@ -65,7 +66,7 @@ customProperties:
   - property: alerts
     value:
       - "PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml)"
-      - "PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily, once it exists (alert-rules.yaml)"
+      - "PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Schwab's data for personal, non-business use (licences brief, 2026-12-09 addendum)
   - property: measure

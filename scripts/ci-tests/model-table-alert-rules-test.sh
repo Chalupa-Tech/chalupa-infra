@@ -65,8 +65,9 @@ def cronjobs(f):
 feed, rig = cronjobs("feed.yaml"), cronjobs("rig.yaml")
 assert "go-schwab-feed-prices" in feed, sorted(feed)
 assert feed["go-schwab-feed-prices"]["schedule"] == "0 6 * * 6", "PriceLoadMissed allows for a weekly run"
-raw = feed.get("go-schwab-feed-raw-daily")  # market-data phase 36a adds it
-assert raw is None or (raw["schedule"], raw["timeZone"]) == ("30 0,5 * * 2-6", "America/New_York"), "RawDailyPricesMissed rests on these slots"
+raw = feed["go-schwab-feed-raw-daily"]
+assert (raw["schedule"], raw["timeZone"]) == ("5 0,6 * * 2-6", "America/New_York"), "RawDailyPricesMissed rests on these slots"
+assert not raw.get("suspend"), "go-schwab-feed-raw-daily is suspended"
 check = rig["rig-verify-log"]
 assert not check.get("suspend"), "rig-verify-log is suspended"
 pod = check["jobTemplate"]["spec"]["template"]["spec"]
