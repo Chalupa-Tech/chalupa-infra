@@ -1105,7 +1105,8 @@ reads() {  # role privilege
           AND has_table_privilege('$1', c.oid, '$2')"
 }
 fl="forward_log_entries forward_log_events forward_log_lines forward_log_message_lines forward_log_rankings kalshi_trade_log"
-[ "$(reads forward_log_writer SELECT)" = "$fl" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
+# and the public ids its guard on each row compares (031)
+[ "$(reads forward_log_writer SELECT)" = "$fl security_symbols" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
 [ "$(reads monthly_report SELECT)" = "monthly_report_v" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
