@@ -202,6 +202,14 @@ class PrivateOrg(unittest.TestCase):
         self.assert_fails(self.run_script(ORG_ID="2"), "has id 5, but org_mapping and ORG_ID say 2")
         self.assertEqual(self.world.writes, [])
 
+    def test_a_rebuilt_grafana_that_numbers_it_differently_gets_no_datasource(self):
+        self.world.next_org = 7
+        self.assert_fails(self.run_script(ORG_ID="2"), "has id 7, but org_mapping and ORG_ID say 2")
+        self.assertEqual(self.world.writes, [(1, "POST", "/api/orgs")])
+        # A second run finds that organization and makes no other.
+        self.assert_fails(self.run_script(ORG_ID="2"), "has id 7")
+        self.assertEqual(len(self.world.orgs), 2)
+
     def test_never_writes_to_the_main_organization(self):
         self.world.orgs = {1: "schwab-ddowell"}
         self.assert_fails(self.run_script(), "is the main organization")

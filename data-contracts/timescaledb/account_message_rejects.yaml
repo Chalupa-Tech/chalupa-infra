@@ -40,6 +40,7 @@ customProperties:
   - property: readers
     value:
       - "none in code; read by hand (migration 009 comment says expected to stay empty)"
+      - "Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does"
   - property: clock
     value: { event: stream_time, receipt: received_at } # stream_time is when JetStream stored the message
   - property: policy

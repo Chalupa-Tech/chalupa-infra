@@ -24,7 +24,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [PRICES](#nats-nats-nats-prices) | nats | buffer | 0 | not read | 0 B | not read | unlimited | 0% | not read | 1 | alerted |
 | [SCHWAB_MARKET](#nats-nats-nats-schwab-market) | nats | buffer | 163,307 | 74,731 | 355 MiB | ~162 MiB | 2 d | 69% | - | 5 | alerted |
 | [SCHWAB_TOKENS](#nats-nats-nats-schwab-tokens) | nats | buffer | 0 | 0 | 0 B | - | 0.25 d | - | - | 1 | **none** |
-| [account_message_rejects](#timescaledb-market-public-account-message-rejects) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | **none** | not alerted |
+| [account_message_rejects](#timescaledb-market-public-account-message-rejects) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | 2 | not alerted |
 | [account_snapshots](#timescaledb-market-public-account-snapshots) | timescaledb | irreplaceable | 1,444 | 98 | 328 KiB | ~22 KiB | unlimited | - | - | 2 | not alerted |
 | [candle_backfill_gaps](#timescaledb-market-public-candle-backfill-gaps) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | not alerted |
 | [candle_source_variance](#timescaledb-market-public-candle-source-variance) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
@@ -59,7 +59,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [operator_pick_lines](#timescaledb-market-public-operator-pick-lines) | timescaledb | derived | not read | not read | 24 KiB | not read | unlimited | - | - | 1 | **none** |
 | [option_snapshots](#timescaledb-market-public-option-snapshots) | timescaledb | irreplaceable | ~2,126,348 | 146,283 | 269 MiB | ~1.8 MiB | unlimited | - | - | 1 | not alerted |
 | [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | 2 | not alerted |
-| [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | 0 | 0 | 32 KiB | - | unlimited | - | - | 2 | not alerted |
+| [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | 0 | 0 | 32 KiB | - | unlimited | - | - | 3 | not alerted |
 | [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | derived | 1,665,063 | 7,189 | 33 MiB | ~42 KiB | unlimited | - | - | 4 | **none** |
 | [paper_cash_adjustments](#timescaledb-market-public-paper-cash-adjustments) | timescaledb | irreplaceable | 0 | 0 | 40 KiB | - | unlimited | - | - | 3 | **none** |
 | [paper_equity](#timescaledb-market-public-paper-equity) | timescaledb | derived | 1,668,199 | 7,200 | 23 MiB | ~43 KiB | unlimited | - | - | 2 | **none** |
@@ -74,7 +74,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | **none** | not alerted |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~3,840,386 | 58,900 | 242 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
 | [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 32 KiB | not read | unlimited | - | - | 3 | **none** |
-| [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | unlimited | - | - | 1 | not alerted |
+| [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | unlimited | - | - | 2 | not alerted |
 | [victorialogs](#victorialogs-victoria-logs-single-observability-logs) | observability | operational | - | 985,527 | 132 MiB | - | 14 d | 1% | 8512 | 3 | not alerted |
 | [victoriametrics](#victoriametrics-vmsingle-vmstack-observability-metrics) | observability | operational | 375,629 | 1,365,030,102 | 9.3 GiB | - | 14 d | 47% | - | 3 | alerted |
 | [victoriatraces](#victoriatraces-vt-single-observability-traces) | observability | operational | - | ~1,139,408 | 479 MiB | - | 3 d | 9% | - | 2 | not alerted |
@@ -333,7 +333,6 @@ The option leg N3, when it is reached.
 
 What each contract's readers label says; nothing in this list is checked against the cluster.
 
-- [account_message_rejects](#timescaledb-market-public-account-message-rejects) (timescaledb)
 - [events_current](#timescaledb-market-public-events-current) (timescaledb)
 - [finra_short_interest](#timescaledb-market-public-finra-short-interest) (timescaledb)
 - [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) (timescaledb)
@@ -1006,7 +1005,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Replaceability | irreplaceable |
 | Producer | go-market-store, QuarantineAccountMessage (go-market-store internal/consumer/account.go:196, internal/store/account.go:178) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
-| Readers | none in code; read by hand (migration 009 comment says expected to stay empty) |
+| Readers | none in code; read by hand (migration 009 comment says expected to stay empty); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
 | Clock | event: stream_time, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: none |
 | Aging | tier: hot, until: never; tier: deleted, after: never |
@@ -2370,7 +2369,7 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 | Replaceability | refetchable-until 7 days after entry |
 | Producer | go-market-store, Store.UpsertOrders (internal/store/store.go:107) from Consumer.handleOrders (internal/consumer/consumer.go); polled by go-schwab-feed pollOrders every 5 minutes (internal/feed/scheduler.go:388) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.orders, durable market-store (table); the market-store-account durable also reads market.orders for the live account history; published by go-schwab-feed |
-| Readers | go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22); Grafana panel Recent Orders, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
+| Readers | go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22); Grafana panel Recent Orders, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
 | Clock | event: time, set to the order's entered_time from Schwab (go-market-store internal/store/store.go:115); filled_time is Schwab's close time, receipt: none |
 | Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 1-year job), live: none), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -2990,7 +2989,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 | Replaceability | refetchable-until 30 days after the trade |
 | Producer | go-market-store, Store.UpsertTransactions (internal/store/store.go:165) from Consumer.handleTransactions (internal/consumer/consumer.go); polled by go-schwab-feed pollTransactions every hour (internal/feed/scheduler.go:410) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.transactions, durable market-store; published by go-schwab-feed |
-| Readers | Grafana panel Cumulative P&L, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json) |
+| Readers | Grafana panel Cumulative P&L, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
 | Clock | event: time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173), receipt: none |
 | Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 2-year job), live: none), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |

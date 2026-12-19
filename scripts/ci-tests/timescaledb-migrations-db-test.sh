@@ -1883,8 +1883,7 @@ holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':
   CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p(priv)
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-    AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)
-    AND NOT EXISTS (SELECT FROM aclexplode(c.relacl) a WHERE a.grantee = 0 AND a.privilege_type = p.priv)"; }
+    AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
 want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
@@ -1893,8 +1892,7 @@ want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT p
 # It reads a row in a chunk made after the grant, and no other table.
 sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol) VALUES ('2101-01-05', 's28', 'stream', now(), 0, 'T28')"
 [ "$(sql "SET ROLE grafana_schwab_ddowell; SELECT count(*) FROM position_snapshots WHERE source = 's28'" | tail -n 1)" = 1 ] || fail "028: the login cannot read a new position row"
-for t in quotes price_daily paper_fills events forward_log_runs; do
-  [ -n "$(sql "SELECT to_regclass('public.$t')")" ] || continue
+for t in quotes price_daily price_fetches events headline_tags quote_fundamentals; do
   if out="$(sql "SET ROLE grafana_schwab_ddowell; SELECT count(*) FROM $t" 2>&1)"; then fail "028: the login reads $t"; fi
   grep -q "permission denied" <<<"$out" || fail "028: reading $t failed otherwise: $out"
 done

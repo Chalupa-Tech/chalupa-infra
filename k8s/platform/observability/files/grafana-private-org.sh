@@ -9,7 +9,8 @@
 # (docs/runbooks/grafana-private-organization.md).
 #
 # Env: ORG_NAME, ORG_ID (optional: the id auth.generic_oauth's org_mapping
-# names; a different one fails before anything is written to the organization),
+# names; an organization found or just created with another id stops the run
+# before the datasource or the dashboard is written),
 # DS_UID, DS_NAME, DB_URL, DB_NAME, DB_USER, DB_KV_PATH, DASHBOARD_FILE,
 # WAIT_TRIES and WAIT_SECONDS (how long to wait for each dependency).
 # No secret is printed or passed as an argument.

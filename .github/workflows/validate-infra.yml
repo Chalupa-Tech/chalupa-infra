@@ -113,6 +113,8 @@ jobs:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
+              # The DB test runs this dashboard's queries as its login.
+              - 'k8s/platform/observability/files/private-orgs/schwab-account.json'
               - 'k8s/apps/sharadar/db/**'
               - 'scripts/ci-tests/sharadar-db-test.sh'
               - 'base-images/cnpg-timescaledb/**'
