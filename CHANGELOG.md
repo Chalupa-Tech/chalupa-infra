@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
 - The data register may name the volume `schwab-ddowell/timescaledb-2`.
 
+### Fixed (platform phase 144)
+
+- The `timescaledb` chart names the operator's default metrics (`cnpg-default-monitoring`) beside its own: the operator adds them when they are missing, so Argo CD showed the cluster as out of sync.
+
 ### Added (data-boundaries phase-5: a private Grafana organization for the live account)
 
 - The `grafana-private-org` Job creates the Grafana organization `schwab-ddowell` with its own datasource and the generated `schwab-account` dashboard, all from SQL.

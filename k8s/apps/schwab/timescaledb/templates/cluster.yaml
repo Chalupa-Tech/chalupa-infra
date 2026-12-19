@@ -239,5 +239,8 @@ spec:
   monitoring:
     enablePodMonitor: false
     customQueriesConfigMap:
+      # The operator adds this entry itself; unnamed here, Argo CD never shows the Cluster as synced.
+      - name: cnpg-default-monitoring
+        key: queries
       - name: timescaledb-metrics
         key: queries
