@@ -127,6 +127,7 @@ jobs:
               - 'k8s/platform/observability/files/private-orgs/**'
               - 'k8s/platform/observability/templates/grafana-private-org.yaml'
               - 'k8s/platform/observability/values.yaml'
+              - 'ansible/inventory/group_vars/all/vars.yml'
               - 'scripts/ci-tests/grafana-private-org-test.py'
               - '.github/workflows/validate-infra.yml'
             alertrules:
