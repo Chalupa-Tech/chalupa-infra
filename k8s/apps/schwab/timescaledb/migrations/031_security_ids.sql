@@ -39,7 +39,7 @@
 -- `rig record` says when the listing of its entries' date was not read. When the drop is real:
 -- SELECT public.assign_security_ids(NULL, '{"allow_gone": 5000, "run": "<the run the refusal names>"}'), for that run
 -- only: sent again, it allows nothing more. To pass over
--- a bad date: SELECT public.assign_security_ids(NULL, '{"skip": "YYYY-MM-DD"}'), which reads the dates
+-- a bad date, or one whose rows were purged before it was read: SELECT public.assign_security_ids(NULL, '{"skip": "YYYY-MM-DD"}'), which reads the dates
 -- before it, records it as skipped and stops there. A date whose run completes after a later date was read is never read:
 -- what changed on it is dated to the later one.
 --
@@ -278,6 +278,9 @@ BEGIN
        AND NOT (coalesce(n.cik <> w.cik, n.name <> w.name, false)   -- a number is missing: the name decides, where both are known
                 AND EXISTS (SELECT 1 FROM sid_now m WHERE m.cik = w.cik AND (m.cls = w.cls OR 'other' IN (m.cls, w.cls))
                                                       AND NOT EXISTS (SELECT 1 FROM sid_was x WHERE x.symbol = m.symbol)));
+    -- Nor does it keep it where its old name is on a symbol that is new today (one trust's fund moved, another in its place).
+    UPDATE sid_now n SET fresh = true FROM sid_was w JOIN sid_now m ON m.name = w.name AND NOT coalesce(m.cik <> w.cik, false)
+     WHERE w.symbol = n.symbol AND n.name <> w.name AND NOT EXISTS (SELECT 1 FROM sid_was x WHERE x.symbol = m.symbol);
     UPDATE sid_was w SET freed = false FROM sid_now n WHERE n.symbol = w.symbol AND NOT n.fresh;
     -- Where the new company's name came first, the old one gets back the name it was written over.
     UPDATE sid_was w SET name = w.former_name, former_name = NULL, name_changed_on = NULL FROM sid_now n
@@ -500,6 +503,10 @@ BEGIN
      AND c.relname IN ('securities', 'security_symbols', 'security_id_runs');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner WHERE p.pronamespace = 'public'::regnamespace AND r.rolname <> current_user
+               AND p.proname IN ('assign_security_ids', 'forward_log_security_id_guard', 'security_symbols_no_overlap')) THEN
+    RAISE EXCEPTION 'refusing to adopt functions not owned by %', current_user;   -- one made since the check at the top
   END IF;
   -- The job, once: verified and never altered when it is there (as 002).
   SELECT count(*) INTO n_jobs FROM timescaledb_information.jobs j WHERE j.proc_name = 'assign_security_ids';

@@ -2524,8 +2524,8 @@ assign031
 # The names that list put back are no change of name: the next day's new company has KEEP. SLID's name changes twice, 27
 # days apart, and its number 9 days after that. BLNK has no name for a list, then another company's. HOLP's holder moves
 # to HOLQ under a name that tells no class.
-listing031 2090-03-01 "${keep[@]:1}" "KEEP|Zeta Corp|common|999" "SLID|Alpha Works|common|96" "BLNK|Blank One|common|98" "HOLP|Palace One|common|110" "NUMB|Figure One|common|120"
-listing031 2090-03-05 "${keep[@]:1}" "SLID|Beta Works|common|96" "BLNK||other|98" "HOLP|Palace Two|common|111" "HOLQ|Palace One|other|110" "NUMB|Figure One|common|121"
+listing031 2090-03-01 "${keep[@]:1}" "KEEP|Zeta Corp|common|999" "SLID|Alpha Works|common|96" "BLNK|Blank One|common|98" "HOLP|Palace One|common|110" "NUMB|Figure One|common|120" "FDA|Trust Growth|other|130"
+listing031 2090-03-05 "${keep[@]:1}" "SLID|Beta Works|common|96" "BLNK||other|98" "HOLP|Palace Two|common|111" "HOLQ|Palace One|other|110" "NUMB|Figure One|common|121" "FDA|Trust Value|other|130" "FDB|Trust Growth|other|130"
 listing031 2090-04-01 "${keep[@]:1}" "SLID|Gamma Works|common|96" "BLNK|Other Two|common|99" "NUMB|Digit Two|common|121"
 listing031 2090-04-10 "${keep[@]:1}" "SLID|Gamma Works|common|97"
 assign031
@@ -2533,6 +2533,8 @@ other031 KEEP 2090-02-28 KEEP 2090-03-01 "another company the day after a purge'
 same031 BLNK 2090-03-01 BLNK 2090-03-05 "a list without its name"
 other031 BLNK 2090-03-05 BLNK 2090-04-01 "another company after a list without the name"
 other031 HOLP 2090-03-01 HOLP 2090-03-05 "a symbol whose old number is on a new one of no told class"
+other031 FDA 2090-03-01 FDA 2090-03-05 "another fund of the trust in its place"
+same031 FDA 2090-03-01 FDB 2090-03-05 "the fund that moved"
 same031 NUMB 2090-03-01 NUMB 2090-03-05 "a new number alone, once more"
 other031 NUMB 2090-03-05 NUMB 2090-04-01 "a new name 27 days after a new number"
 same031 HOLP 2090-03-01 HOLQ 2090-03-05 "the holder that moved, its class not told"
