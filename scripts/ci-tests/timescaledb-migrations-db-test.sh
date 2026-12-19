@@ -1953,71 +1953,116 @@ snap028 -60 "0 EQUITY 10 0 5 70"
 sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'"
 
 echo "== price levels as known at a time (029)"
-# Rows are placed at chosen times, which the triggers refuse (completed_at is the database's clock), so
-# the fixture inserts with triggers off, as the superuser; the guards have their own sections above.
+# Rows are placed at chosen times, which the triggers refuse (completed_at and recorded_at are the
+# database's clock), so the fixture inserts with triggers off, as the superuser; the guards have their
+# own sections above, and recorded_at's is below.
 at() { echo "TIMESTAMPTZ '$1 12:00:00+00'"; }
 lv() { sql "SET session_replication_role = replica; $1"; }
-lv_fetch() {  # fetch_id kind day completed [base]: the fetch alone, its bars by lv_bar
+lv_fetch() {  # fetch_id kind day completed [base [rows]]: the fetch alone, its bars by lv_bar
   local sym="'LVL'" base="NULL"; [ "$2" = raw_daily ] && sym="NULL"; [ -n "${5:-}" ] && base="'$5'"
   lv "INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at, completed_at, recorded_at)
-      VALUES ('$1', 'schwab', $sym, '$2', $base, '$3', '$3', 1, 'complete', $(at "$4"), $(at "$4"), $(at "$4"))"
+      VALUES ('$1', 'schwab', $sym, '$2', $base, '$3', '$3', ${6:-1}, 'complete', $(at "$4"), $(at "$4"), $(at "$4"))"
 }
-lv_bar() {  # fetch_id day close adjustment
+lv_bar() {  # fetch_id day close adjustment: open, high and low are the close and 1, 2 and 3 tenths of it
   lv "INSERT INTO price_daily (source, symbol, trade_date, open, high, low, close, volume, adjustment, fetch_id, received_at, assumed_known_at, row_hash)
-      VALUES ('schwab', 'LVL', '$2', $3, $3, $3, $3, 100, '$4', '$1', now(), (DATE '$2' + TIME '16:00') AT TIME ZONE 'America/New_York', decode(repeat('00', 32), 'hex'))"
+      VALUES ('schwab', 'LVL', '$2', $3 * 1.1, $3 * 1.2, $3 * 0.7, $3, 100, '$4', '$1', now(), (DATE '$2' + TIME '16:00') AT TIME ZONE 'America/New_York', decode(repeat('00', 32), 'hex'))"
 }
-lv_split() {  # effective ratio recorded known source
-  lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, recorded_at, row_hash)
-      VALUES ('$5', 'LVL', 'split', '$1', $2, $(at "$4"), $(at "$3"), sha256('$1$2$5'::bytea))"
+lv_split() {  # effective latest(- when exact, ? when not given) ratio recorded previous new [source]
+  local d="'previous_fetch_id', '$5', 'new_fetch_id', '$6', 'effective_date_exact', $([ "$2" = - ] && echo true || echo false)"
+  case "$2" in -|'?') ;; *) d="$d, 'effective_date_latest', '$2'" ;; esac
+  lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, details, known_at, recorded_at, row_hash)
+      VALUES ('${7:-inferred}', 'LVL', 'split', '$1', $3, jsonb_build_object($d), '$1', $(at "$4"), sha256('$1$3$5$6'::bytea))"
 }
-levels() {  # as_of: date:close:volume:basis, the close without trailing zeros
-  sql "SELECT coalesce(string_agg(to_char(trade_date, 'MMDD') || ':' || trim_scale(close) || ':' || volume || ':' || basis, ' ' ORDER BY trade_date), '') FROM price_levels('LVL', $(at "$1"))"
+levels() {  # as_of: date:close:volume:basis:factor; a row whose other prices do not follow its close says so
+  sql "SELECT coalesce(string_agg(to_char(trade_date, 'MMDD') || ':' || trim_scale(round(close, 6)) || ':' || volume || ':' || basis || ':' || trim_scale(factor)
+         || CASE WHEN round(open, 6) = round(close * 1.1, 6) AND round(high, 6) = round(close * 1.2, 6) AND round(low, 6) = round(close * 0.7, 6) THEN '' ELSE ':BAD' END, ' ' ORDER BY trade_date), '')
+       FROM price_levels('LVL', $(at "$1"))"
 }
 levels_are() { local got; got="$(levels "$1")"; [ "$got" = "$2" ] || fail "price_levels as of $1 ($3): $got, not $2"; }
 floor5() { sql "SELECT close > 5 FROM price_levels('LVL', $(at "$1")) ORDER BY trade_date DESC LIMIT 1"; }
 L1=00000000-0000-0000-0000-000000000401 L2=00000000-0000-0000-0000-000000000402 L3=00000000-0000-0000-0000-000000000403
-L4=00000000-0000-0000-0000-000000000404 L5=00000000-0000-0000-0000-000000000405
+L4=00000000-0000-0000-0000-000000000404 L5=00000000-0000-0000-0000-000000000405 L6=00000000-0000-0000-0000-000000000406
+L7=00000000-0000-0000-0000-000000000407 L8=00000000-0000-0000-0000-000000000408 L9=00000000-0000-0000-0000-000000000409
 # The first fetch, complete on 10 February 2020: bars of 3 and 4 February.
 lv_fetch "$L1" full 2020-02-03 2020-02-10; lv_bar "$L1" 2020-02-03 6 split_special; lv_bar "$L1" 2020-02-04 7 split_special
 levels_are 2020-02-07 "" "no level was known before the first fetch"
 [ "$(sql "SELECT count(*) FROM price_series('LVL', $(at 2020-02-07))")" = 2 ] || fail "029: price_series no longer backdates the first fetch"
-first="0203:6:100:fetch 0204:7:100:fetch"
+first="0203:6:100:fetch:1 0204:7:100:fetch:1"
 levels_are 2020-02-11 "$first" "the first fetch"
-# An append, and a raw bar of the same day as it and of one more: the raw bar is served once its fetch is complete.
-lv_fetch "$L2" append 2020-02-12 2020-02-14 "$L1"; lv_bar "$L2" 2020-02-12 8 split_special
+# An append of two days, then raw bars of the second and of two days more: raw is served once its fetch is complete.
+lv_fetch "$L2" append 2020-02-11 2020-02-14 "$L1"; lv_bar "$L2" 2020-02-11 7.5 split_special; lv_bar "$L2" 2020-02-12 8 split_special
 levels_are 2020-02-13 "$first" "before the append"
-levels_are 2020-02-15 "$first 0212:8:100:fetch" "after the append"
+appended="$first 0211:7.5:100:fetch:1 0212:8:100:fetch:1"
+levels_are 2020-02-15 "$appended" "after the append"
 lv_fetch "$L3" raw_daily 2020-02-12 2020-02-16; lv_bar "$L3" 2020-02-12 8.5 none
 lv_fetch "$L4" raw_daily 2020-02-18 2020-02-19; lv_bar "$L4" 2020-02-18 9 none
-levels_are 2020-02-15 "$first 0212:8:100:fetch" "the raw bar is not known yet"
-before="$first 0212:8.5:100:raw 0218:9:100:raw"
+levels_are 2020-02-15 "$appended" "the raw bar is not known yet"
+before="$first 0211:7.5:100:fetch:1 0212:8.5:100:raw:1 0218:9:100:raw:1"
 levels_are 2020-02-20 "$before" "raw before fetch"
+# A full fetch that completed empty replaces nothing, as in price_series.
+lv_fetch "$L5" full 2020-02-03 2020-02-17 "" 0
+levels_are 2020-02-20 "$before" "an empty full fetch"
 [ "$(floor5 2020-02-20)" = t ] || fail "029: the last close of 9 is not above 5"
-# C2b: a 3-for-1 split effective on 19 February, claimed known then and recorded on 25 February, changes no
-# answer before its record, and the last close falls under the floor only after it.
-lv_split 2020-02-19 3 2020-02-25 2020-02-19 inferred
+# C2b: a 3-for-1 split effective on 19 February, claimed known then and recorded on 25 February, as missing
+# from the first fetch, changes no answer before its record, and the last close falls under the floor only after it.
+lv_split 2020-02-19 - 3 2020-02-25 "$L1" "$L6"
 levels_are 2020-02-20 "$before" "a split recorded later"
 levels_are 2020-02-24 "$before" "the day before its record"
 [ "$(floor5 2020-02-24)" = t ] || fail "029: a split recorded later changed the floor"
-levels_are 2020-02-26 "0203:2:300:fetch 0204:$(sql "SELECT trim_scale(7 / 3::numeric)"):300:fetch 0212:$(sql "SELECT trim_scale(8.5 / 3::numeric)"):300:raw 0218:3:300:raw" "the split recorded"
+# Recorded, and the fetch that holds it not complete: the old fetch's bars lack it, so they are divided.
+levels_are 2020-02-26 "0203:2:300:fetch:3 0204:2.333333:300:fetch:3 0211:2.5:300:fetch:3 0212:2.833333:300:raw:3 0218:3:300:raw:3" "the split recorded"
 [ "$(floor5 2020-02-26)" = f ] || fail "029: the recorded split did not reach the last close"
-# The next full fetch holds that split: its bars are not divided again, and the raw bars still are.
-lv_fetch "$L5" full 2020-02-03 2020-02-27; lv_bar "$L5" 2020-02-03 2 split_special; lv_bar "$L5" 2020-02-18 3 split_special
-levels_are 2020-02-28 "0203:2:100:fetch 0212:$(sql "SELECT trim_scale(8.5 / 3::numeric)"):300:raw 0218:3:300:raw" "the refetch holds the split"
-# A later split multiplies with it, from its own effective date; one announced for later does nothing yet.
-lv_split 2020-03-10 2 2020-03-02 2020-03-02 vendor
-levels_are 2020-03-05 "$(levels 2020-02-28)" "a split not yet effective"
-levels_are 2020-03-11 "0203:1:200:fetch 0212:$(sql "SELECT trim_scale(8.5 / 6::numeric)"):600:raw 0218:1.5:600:raw" "two splits"
-# The same ratio from a second source is one split; a different one is refused from its record on, and not before.
-lv_split 2020-03-10 2 2020-03-12 2020-03-12 inferred
-levels_are 2020-03-13 "$(levels 2020-03-11)" "one split from two sources"
-lv_split 2020-03-10 4 2020-03-14 2020-03-14 other
-levels_are 2020-03-13 "$(levels 2020-03-11)" "a conflict recorded later"
-if out="$(levels 2020-03-15 2>&1)"; then fail "029: two ratios for one split were served: $out"; fi
-grep -q "the split of LVL on 2020-03-10 has no single positive ratio" <<<"$out" || fail "029: conflicting ratios: wrong failure: $out"
-# A conflict no served bar would take is no refusal: before every raw bar and the full fetch.
-lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, recorded_at, row_hash) SELECT s, 'LVL', 'split', '2020-01-15', r, $(at 2020-01-15), $(at 2020-01-15), sha256((s || r)::bytea) FROM (VALUES ('a', 2), ('b', 3)) v(s, r)"
-levels_are 2020-02-20 "$before" "a conflict older than every bar"
+# The full fetch that holds it: its bars are not divided again, the raw bars still are, and the old append is gone.
+lv_fetch "$L6" full 2020-02-03 2020-02-27; lv_bar "$L6" 2020-02-03 2 split_special; lv_bar "$L6" 2020-02-18 3 split_special
+held="0203:2:100:fetch:1 0212:2.833333:300:raw:3 0218:3:300:raw:3"
+levels_are 2020-02-28 "$held" "the refetch holds the split"
+# An inexact 2-for-1 split, effective from 10 to 12 March, with raw bars before, inside and after the window.
+for d in 09:8 10:8.2 11:4.1 12:4.2; do
+  id="00000000-0000-0000-0000-0000000005${d%%:*}"
+  lv_fetch "$id" raw_daily "2020-03-${d%%:*}" "2020-03-${d%%:*}"; lv_bar "$id" "2020-03-${d%%:*}" "${d#*:}" none
+done
+levels_are 2020-03-12 "$held 0309:8:100:raw:1 0310:8.2:100:raw:1 0311:4.1:100:raw:1 0312:4.2:100:raw:1" "before the second split is recorded"
+lv_split 2020-03-10 2020-03-12 2 2020-03-13 "$L6" "$L7"
+two="0212:1.416667:600:raw:6 0218:1.5:600:raw:6 0309:4:200:raw:2"
+levels_are 2020-03-14 "0203:1:200:fetch:2 $two 0312:4.2:100:raw:1" "a raw bar that may or may not hold the split is not served"
+# Its fetch holds it, whatever the date: the bars inside the window are the fetch's.
+lv_fetch "$L7" full 2020-02-03 2020-03-15
+lv_bar "$L7" 2020-02-03 1 split_special; lv_bar "$L7" 2020-03-10 4.15 split_special; lv_bar "$L7" 2020-03-11 4.1 split_special
+served="0203:1:100:fetch:1 $two 0310:4.15:100:fetch:1 0311:4.1:100:fetch:1 0312:4.2:100:raw:1"
+levels_are 2020-03-16 "$served" "the fetch's bars inside the window"
+# Schwab applied the next split the evening before: recorded with a window that reaches past the fetch, not applied to it again.
+lv_split 2020-03-13 2020-03-17 2 2020-03-18 "$L7" "$L8"
+lv_fetch "$L8" full 2020-02-03 2020-03-18; lv_bar "$L8" 2020-02-03 0.5 split_special; lv_bar "$L8" 2020-03-13 2 split_special
+third="0203:0.5:100:fetch:1 0212:0.708333:1200:raw:12 0218:0.75:1200:raw:12 0309:2:400:raw:4"
+levels_are 2020-03-19 "$third 0312:2.1:200:raw:2 0313:2:100:fetch:1" "a split already in its fetch"
+# An inexact record without its latest date is read as open to five days past its storing.
+lv_split 2020-03-19 '?' 2 2020-03-20 "$L8" "$L9"
+for d in 24:3 25:4; do
+  id="00000000-0000-0000-0000-0000000005${d%%:*}"
+  lv_fetch "$id" raw_daily "2020-03-${d%%:*}" "2020-03-${d%%:*}"; lv_bar "$id" "2020-03-${d%%:*}" "${d#*:}" none
+done
+[[ "$(levels 2020-03-26)" == *" 0313:1:200:fetch:2 0325:4:100:raw:1" ]] || fail "029: no latest date: $(levels 2020-03-26)"
+# A split that does not say which bars hold it is refused from its record on, and not before. Each is
+# tried alone: another source's, one split inferred by two fetches, a ratio of zero, and no details.
+good="$(levels 2020-03-26)"
+lv_refused() {  # what
+  levels_are 2020-03-26 "$good" "before $1 is recorded"
+  if out="$(levels 2020-04-02 2>&1)"; then fail "029: $1 was served: $out"; fi
+  grep -q "does not say which bars hold it" <<<"$out" || fail "029: $1: wrong failure: $out"
+  lv "DELETE FROM corporate_actions WHERE symbol = 'LVL' AND recorded_at = $(at 2020-04-01)"
+  levels_are 2020-04-02 "$good" "without $1"
+}
+lv_split 2020-03-30 - 2 2020-04-01 "$L9" "$L5" vendor; lv_refused "another source's split"
+lv_split 2020-03-20 2020-03-25 2 2020-04-01 "$L8" "$L5"; lv_refused "a split two fetches inferred"
+lv_split 2020-03-30 - 0 2020-04-01 "$L9" "$L5"; lv_refused "a ratio of zero"
+lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, recorded_at, row_hash) VALUES ('inferred', 'LVL', 'split', '2020-03-30', 2, now(), $(at 2020-04-01), sha256('x'))"
+lv_refused "a split without details"
+# recorded_at is the database's clock: an insert that gives its own is refused, and one that leaves it is stored.
+act="INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, row_hash"
+if out="$(pw "$act, recorded_at) VALUES ('inferred', 'RCN', 'split', '2020-03-30', 2, now(), sha256('r'), now() - INTERVAL '1 day')" 2>&1)"; then fail "029: a recorded_at of the writer's own was stored"; fi
+grep -q "recorded at its transaction's own time" <<<"$out" || fail "029: recorded_at: wrong failure: $out"
+pw "$act) VALUES ('inferred', 'RCN', 'split', '2020-03-30', 2, now(), sha256('r'))"
+[ "$(sql "SELECT count(*) FROM corporate_actions WHERE symbol = 'RCN'")" = 1 ] || fail "029: a plain insert was not stored"
 # A time too close to now, later than it, or none is refused: a fetch completing now could change the answer.
 for t in "now()" "now() - INTERVAL '59 seconds'" "now() + INTERVAL '1 day'" "'infinity'" "NULL"; do
   if out="$(sql "SELECT count(*) FROM price_levels('LVL', $t)" 2>&1)"; then fail "029: price_levels served as of $t"; fi
@@ -2025,7 +2070,7 @@ for t in "now()" "now() - INTERVAL '59 seconds'" "now() + INTERVAL '1 day'" "'in
 done
 # The readers of the tables can call it, with their own rights; a role without them cannot read through it.
 for role in rig_reader pricereader; do
-  [ "$(sql "SET ROLE $role; SELECT count(*) FROM price_levels('LVL', $(at 2020-02-20))")" = 4 ] || fail "029: $role cannot read price_levels"
+  [ "$(sql "SET ROLE $role; SELECT count(*) FROM price_levels('LVL', $(at 2020-02-20))")" = 5 ] || fail "029: $role cannot read price_levels"
 done
 if out="$(sql "SET ROLE rt_outsider; SELECT count(*) FROM price_levels('LVL', $(at 2020-02-20))" 2>&1)"; then fail "029: a role without the tables read price_levels"; fi
 grep -q "permission denied" <<<"$out" || fail "029: rt_outsider: wrong failure: $out"

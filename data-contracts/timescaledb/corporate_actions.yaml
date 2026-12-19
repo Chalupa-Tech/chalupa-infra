@@ -7,7 +7,7 @@ status: active
 domain: market-data
 description:
   purpose: "Corporate actions as known: for now splits and special dividends inferred when a symbol's new full fetch differs from its previous one before some date, by a ratio a split can have or by one constant amount (source inferred, vendor free). Later, a vendor's actions."
-  usage: "Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). price_levels (migration 029) applies splits by recorded_at, the database's clock; known_at is the producer's claim, and a read by it changes when an action is delivered late. Written by go-market-store from prices.action, as price_writer; append-only."
+  usage: "Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). price_levels (migration 029) applies splits by recorded_at, the database's clock (an insert that gives its own is refused); known_at is the producer's claim, and a read by it changes when an action is delivered late. effective_date alone does not say which bars hold a split: price_levels reads details, and refuses a split from any source but inferred until it has a rule for that source. Written by go-market-store from prices.action, as price_writer; append-only."
   limitations: "Free sources give no regular dividends, delistings or mergers, and no spin-offs yet (spinoff is in the list for a vendor; the loader infers none). An inferred split or special dividend is known only once Schwab re-adjusts and the monthly job notices, so known_at is days to weeks after the effective date."
 servers:
   - server: timescaledb
@@ -28,7 +28,7 @@ schema:
       - { name: effective_date, physicalType: date, required: true }
       - { name: ratio, physicalType: numeric, description: "a split: new shares per old share; a spinoff: the factor applied to earlier prices (GE's 0.7980845); null otherwise" }
       - { name: amount, physicalType: numeric, description: "a dividend or special dividend: per share" }
-      - { name: details, physicalType: jsonb, description: "for an inferred split or special dividend: the two fetch ids and the dates compared" }
+      - { name: details, physicalType: jsonb, description: "for an inferred split or special dividend: previous_fetch_id (the full fetch that lacked it), new_fetch_id (the one that showed it), dates (how many were compared), effective_date_exact, and effective_date_latest when it is not exact (effective_date is then the earliest it can be; records before 2026-12-18 lack it)" }
       - { name: known_at, physicalType: timestamptz, required: true }
       - { name: row_hash, physicalType: bytea, required: true }
       - { name: vendor, physicalType: text, required: true }
