@@ -72,6 +72,13 @@ prices:
   # A monthly check of about 5,400 symbols at 30 a minute is 3 hours, plus
   # one more request for each full refetch; 8 hours bounds it.
   activeDeadlineSeconds: 28800
+  # The run around a month's last session (PRICES_MONTH_END, market-data phase
+  # 45), in timeZone. Suspended until a feed that knows it is deployed and its
+  # quotes were compared on a weekday night. The days hold every month's last
+  # session and the nights after it; on the others a run does nothing.
+  monthEnd:
+    suspend: true
+    schedule: "15 0,5 1-5,25-31 * *"
   database:
     host: "timescaledb.schwab-ddowell.svc.cluster.local"
     port: 5432
