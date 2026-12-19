@@ -76,7 +76,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 32 KiB | not read | unlimited | - | - | 3 | **none** |
 | [securities](#timescaledb-market-public-securities) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
 | [security_id_runs](#timescaledb-market-public-security-id-runs) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
-| [security_symbols](#timescaledb-market-public-security-symbols) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
+| [security_symbols](#timescaledb-market-public-security-symbols) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | not alerted |
 | [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | unlimited | - | - | 2 | not alerted |
 | [victorialogs](#victorialogs-victoria-logs-single-observability-logs) | observability | operational | - | 1,291,350 | 137 MiB | - | 14 d | 2% | 5804 | 3 | not alerted |
 | [victoriametrics](#victoriametrics-vmsingle-vmstack-observability-metrics) | observability | operational | 402,384 | 1,380,342,787 | 8.4 GiB | - | 14 d | 42% | - | 3 | alerted |
@@ -3065,7 +3065,7 @@ Limitations: Starts on 2026-12-08. The schwab and finra symbols are made by rule
 | Replaceability | irreplaceable |
 | Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql) |
 | Transport | direct |
-| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031) |
+| Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031) |
 | Clock | event: valid_from and valid_to, snapshot dates, receipt: recorded_at |
 | Policy | retention: (declared: none (migrations/031_security_ids.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
