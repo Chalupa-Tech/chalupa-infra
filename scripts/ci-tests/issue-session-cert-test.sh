@@ -33,9 +33,10 @@ esac
 FAKE
 chmod +x "$D/bin/kubectl"
 
-default=https://chalupa-k3s.tailbecff0.ts.net:6443
+default=https://k8s.chalupatech.com:6443
+tls_name=chalupa-k3s.tailbecff0.ts.net
 admin() { "$REAL_KUBECTL" --kubeconfig="$D/admin" config "$@" >/dev/null; }
-admin set-cluster c --server="$default" --certificate-authority="$D/ca.pem" --embed-certs=true
+admin set-cluster c --server="$default" --tls-server-name="$tls_name" --certificate-authority="$D/ca.pem" --embed-certs=true
 admin set-credentials admin --token=admin-secret
 admin set-context admin --cluster=c --user=admin
 admin use-context admin
@@ -56,6 +57,10 @@ got=$(view '{range .contexts[*]}{.name}{"\n"}{end}' | grep -v '^claude-session$'
 check "one context per server in the inventory" "$(sort <<< "$got")" "$(sort <<< "$want")"
 check "the default context" "$(view '{.current-context}')" claude-session
 check "the default server is the admin context's" "$(view '{.clusters[0].cluster.server}' --minify)" "$default"
+check "the default cluster keeps the admin context's tls-server-name" \
+  "$(view '{.clusters[0].cluster.tls-server-name}' --minify)" "$tls_name"
+check "a server's own context has no tls-server-name" \
+  "$(view '{.clusters[0].cluster.tls-server-name}' --minify --context=chalupa-dpi2)" ""
 check "every context uses the one user" "$(view '{range .contexts[*]}{.context.user}{"\n"}{end}' | sort -u)" claude-session
 check "no admin credential in the output" "$(grep -c admin-secret "$D/out" || true)" 0
 

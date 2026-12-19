@@ -6,7 +6,8 @@
 #
 #   scripts/session-access/issue-session-cert.sh <output-kubeconfig> [days]
 #
-# The default context uses the admin context's server. Beside it goes one
+# The default context uses the admin context's server, with its
+# tls-server-name when it has one. Beside it goes one
 # context per control-plane server (chalupa-dpi2, ...), for when the default
 # address does not answer (platform phase 158).
 #
@@ -56,6 +57,9 @@ trap cleanup EXIT
 # The admin context's server and CA, flattened so a CA kept in a file is
 # inlined, read and checked before any CSR exists.
 server=$(kubectl config view --minify --flatten -o jsonpath='{.clusters[0].cluster.server}')
+# The name to check the server's certificate against, when it is not the
+# server's own (k8s.chalupatech.com needs one); empty otherwise.
+tls_name=$(kubectl config view --minify --flatten -o jsonpath='{.clusters[0].cluster.tls-server-name}')
 kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
   | base64 -d > "$work/ca.pem"
 # A server URL carrying user:password@ would copy that credential into
@@ -115,6 +119,7 @@ subject=${subject# }
 [ "$subject" = "CN=$user" ] || { echo "unexpected subject: $subject" >&2; exit 1; }
 
 kubectl --kubeconfig="$tmp_out" config set-cluster chalupa --server="$server" \
+  ${tls_name:+--tls-server-name="$tls_name"} \
   --certificate-authority="$work/ca-certs.pem" --embed-certs=true >/dev/null
 kubectl --kubeconfig="$tmp_out" config set-credentials "$user" \
   --client-certificate="$work/cert.pem" --client-key="$work/key.pem" --embed-certs=true >/dev/null
