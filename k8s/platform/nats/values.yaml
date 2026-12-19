@@ -44,7 +44,7 @@ nats:
       spec:
         updateStrategy:
           rollingUpdate:
-            partition: 2
+            partition: 1
 
   container:
     # The newest 2.12 chart is 2.12.11; the server is pinned past it to the last
