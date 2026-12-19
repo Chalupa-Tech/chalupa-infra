@@ -1,0 +1,7 @@
+---
+apiVersion: v2
+name: sharadar
+description: The Sharadar pulls and checks (py-ranking-rig scripts/sharadar_checks) as Jobs on one retained volume, with no backups until they are encrypted
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

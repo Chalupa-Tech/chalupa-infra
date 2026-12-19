@@ -112,7 +112,6 @@ def move() -> None:
     delete("secrets", "sharadar-api", OLD)
     delete("serviceaccounts", "sharadar", OLD)
     print(f"moved: {NS}/{CLAIM} holds the pulls, and nothing is left in {OLD}")
-    print("Still to do by hand: delete the old copy of the paid key, secret/schwab-ddowell/sharadar in OpenBao, once day4's Secret has synced")
 
 
 def movable() -> dict:

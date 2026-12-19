@@ -1108,7 +1108,7 @@ spec:
         # 6h. This fires first, 2h after the series stops. Its own rule, not an
         # `or` in the one above, so that rule's tests can feed one claim at a
         # time. Same seven claims: longhorn-backup-alert-test.sh fails if the
-        # two lists differ. sharadar/sharadar-data is out of both while it
+        # two lists differ. schwab-ddowell/sharadar-data is out of both while it
         # has no backup group; putting it back in one means adding it here, in
         # LonghornBackupMissing and in the test (platform phase-98a).
         - alert: LonghornBackupUnwatched
