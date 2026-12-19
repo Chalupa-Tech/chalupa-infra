@@ -39,13 +39,15 @@ class World:
         self.dashboards = {}
         self.prefs = {}
         self.logins_refused = 0
-        self.unhealthy = 0
+        self.unreadable = 0
+        self.members = {}
         self.ignore_org_header = False
         self.secrets = {
             "platform/grafana/admin-password": {"admin-user": "admin", "admin-password": ADMIN_PASSWORD},
             DB_PATH: {"password": DB_PASSWORD},
         }
         self.writes = []
+        self.probes = []
 
 
 def handler(world):
@@ -104,11 +106,17 @@ def handler(world):
                 return self.answer(200, {"orgId": number, "message": "Organization created"})
             if self.path == "/api/org":
                 return self.answer(200, {"id": org, "name": world.orgs[org]})
-            if self.path.endswith("/health"):
-                if world.unhealthy:
-                    world.unhealthy -= 1
-                    return self.answer(400, {"status": "ERROR", "message": "password authentication failed"})
-                return self.answer(200, {"status": "OK"})
+            if self.path.startswith("/api/orgs/") and self.path.endswith("/users"):
+                number = int(self.path.split("/")[3])
+                return self.answer(200, [{"login": who} for who in world.members.get(number, ["admin"])])
+            if self.path == "/api/ds/query":
+                world.writes.pop()  # a read, though it is a POST
+                query = body["queries"][0]
+                world.probes.append(query["rawSql"])
+                login = world.datasources[(org, query["datasource"]["uid"])]["user"]
+                reads = not world.unreadable
+                world.unreadable = max(0, world.unreadable - 1)
+                return self.answer(200, {"results": {"A": {"frames": [{"data": {"values": [[login], [reads]]}}]}}})
             if self.path.startswith("/api/datasources"):
                 key = (org, self.path.rsplit("/", 1)[1] if "/uid/" in self.path else body["uid"])
                 if self.command == "GET":
@@ -152,7 +160,7 @@ class PrivateOrg(unittest.TestCase):
             "GRAFANA_URL": url, "BAO_ADDR": url, "SA_TOKEN_FILE": str(self.tmp / "jwt"),
             "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "",
             "DS_UID": "schwab-account", "DS_NAME": "Schwab Account", "DB_URL": "db:5432", "DB_NAME": "market",
-            "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
+            "DB_TABLES": "account_snapshots orders", "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
         }
         done = subprocess.run(["sh", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, timeout=60)
         seen = done.stdout + done.stderr + (self.tmp / "args").read_text()
@@ -190,12 +198,24 @@ class PrivateOrg(unittest.TestCase):
 
     def test_waits_for_the_openbao_role_and_the_database_login(self):
         self.world.logins_refused = 2
-        self.world.unhealthy = 2
+        self.world.unreadable = 2
         self.assertEqual(self.run_script().returncode, 0)
 
-    def test_fails_when_the_database_login_never_works(self):
-        self.world.unhealthy = 99
-        self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell: not ready")
+    def test_fails_and_writes_no_dashboard_when_the_tables_stay_unreadable(self):
+        self.world.unreadable = 99
+        self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
+        self.assertEqual(self.world.dashboards, {})
+        self.assertIn("string_to_array('account_snapshots orders', ' ')", self.world.probes[0])
+
+    def test_takes_over_an_unpinned_organization_only_when_it_is_alone_in_it(self):
+        self.world.orgs[2] = "schwab-ddowell"
+        self.world.members[2] = ["admin", "someone"]
+        self.assert_fails(self.run_script(), "already has other members")
+        self.assertEqual(self.world.writes, [])
+        # Once the id is pinned, its members are the ones org_mapping put there.
+        self.assertEqual(self.run_script(ORG_ID="2").returncode, 0)
+        self.world.members[2] = ["admin"]
+        self.assertEqual(self.run_script().returncode, 0)
 
     def test_another_id_than_org_mapping_names_fails_before_any_write_to_it(self):
         self.world.orgs = {1: "Main Org.", 5: "schwab-ddowell"}

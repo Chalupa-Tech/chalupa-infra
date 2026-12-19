@@ -309,6 +309,7 @@
         bound_service_account_names=grafana-private-org \
         bound_service_account_namespaces=observability \
         policies=grafana-private-org-policy \
+        token_no_default_policy=true \
         ttl=10m
     "
   environment:

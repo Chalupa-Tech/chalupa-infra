@@ -16,22 +16,32 @@ import (
 )
 
 const (
-	// latestTime is the newest account message. Positions are matched to it,
-	// not to their own newest row, so an account that has sold everything
-	// shows no positions instead of its last ones. The 7-day bound keeps the
-	// read to the uncompressed chunks and covers any market closure.
-	latestTime = "(SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time > now() - INTERVAL '7 days')"
+	// latestTime is the newest account message of the last day. Positions are
+	// matched to it, not to their own newest row, so an account that has sold
+	// everything shows no positions instead of its last ones. Snapshots arrive
+	// every 15 minutes, weekends included, so past a day the tiles say "No
+	// data" instead of showing an old balance as the current one.
+	latestTime = "(SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time > now() - INTERVAL '1 day')"
 
 	fromLatestAccount = " FROM account_snapshots WHERE source = '$account' AND time = " + latestTime
 
 	fromLatestPositions = " FROM position_snapshots WHERE source = '$account' AND time = " + latestTime +
-		" AND time > now() - INTERVAL '7 days'"
+		" AND time > now() - INTERVAL '1 day'"
 
-	// unrealized is market value less cost. A short position's market value
-	// is negative and so is its signed quantity. An option's average price is
-	// per share and its contract is 100 shares.
-	unrealized = "market_value - average_price * (coalesce(long_quantity, 0) - coalesce(short_quantity, 0))" +
+	// unrealized is market value less cost, and NULL when any part of it is
+	// missing. A short position's market value is negative and so is its
+	// signed quantity. An option's average price is per share and its contract
+	// is taken as 100 shares: the snapshot does not record another multiplier.
+	unrealized = "market_value - average_price * (long_quantity - short_quantity)" +
 		" * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END"
+
+	// unrealizedTotal is 0 for an account with no positions, and NULL ("No
+	// data") when there is no snapshot or one position cannot be valued: a sum
+	// would skip that position and show the rest as the account's total.
+	unrealizedTotal = "SELECT CASE WHEN " + latestTime + " IS NOT NULL AND count(*) = count(" + unrealized + ")" +
+		" THEN coalesce(sum(" + unrealized + "), 0) END AS unrealized" + fromLatestPositions
+
+	optionNote = "An option is counted as 100 shares a contract."
 )
 
 func zero() *float64 { z := 0.0; return &z }
@@ -73,20 +83,22 @@ func buyingPower(y int) *stat.PanelBuilder {
 }
 
 func unrealizedPnL(y int) *stat.PanelBuilder {
-	return tile(104, "Unrealized P&L", "SELECT sum("+unrealized+") AS unrealized"+fromLatestPositions, 15, y, 5, redGreen())
+	return tile(104, "Unrealized P&L", unrealizedTotal, 15, y, 5, redGreen()).Description(optionNote)
 }
 
-// lastSnapshot dates the other panels: they keep showing the last snapshot
-// for up to 7 days after the feed stops.
-func lastSnapshot(y int) *stat.PanelBuilder {
-	return tile(105, "Last Snapshot", "SELECT extract(epoch FROM "+latestTime+") * 1000 AS snapshot", 20, y, 4, single("text")).
-		Description("When the values here were read from Schwab. A snapshot arrives about every 15 minutes.").
-		Unit("dateTimeFromNow").
-		ColorMode(common.BigValueColorModeNone)
+// snapshotAge turns red when the values beside it are old. The longest gap
+// between two snapshots in the two weeks to 2026-12-19 was 75 minutes.
+func snapshotAge(y int) *stat.PanelBuilder {
+	hour, twoHours := 3600.0, 7200.0
+	steps := thresholds.Build([]thresholds.Step{
+		{Color: "green", Value: nil}, {Color: "orange", Value: &hour}, {Color: "red", Value: &twoHours}})
+	return tile(105, "Snapshot Age", "SELECT extract(epoch FROM now() - max(time))::float8 AS age FROM account_snapshots"+
+		" WHERE source = '$account' AND time > now() - INTERVAL '7 days'", 20, y, 4, steps).
+		Description("How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data.").
+		Unit("s").
+		Decimals(0)
 }
 
-// valueOverTime skips a stored 0: before 2026-12-12 a value Schwab did not
-// send was written as 0 (data-contracts account_snapshots, limitations).
 func valueOverTime(y int) *timeseries.PanelBuilder {
 	return timeseries.NewPanelBuilder().
 		Id(106).
@@ -94,7 +106,7 @@ func valueOverTime(y int) *timeseries.PanelBuilder {
 		GridPos(layout.Pos(0, y, 24, 9)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.TimeSeries("A", "SELECT time, total_value AS \"Account Value\" FROM account_snapshots"+
-			" WHERE $__timeFilter(time) AND source = '$account' AND total_value <> 0 ORDER BY time")).
+			" WHERE $__timeFilter(time) AND source = '$account' ORDER BY time")).
 		Unit("currencyUSD").
 		LineWidth(2).
 		FillOpacity(10).
@@ -115,10 +127,11 @@ func positions(y int) *table.PanelBuilder {
 	return table.NewPanelBuilder().
 		Id(201).
 		Title("Positions").
+		Description(optionNote).
 		GridPos(layout.Pos(0, y, 24, 10)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", "SELECT symbol AS \"Symbol\","+
-			" coalesce(long_quantity, 0) - coalesce(short_quantity, 0) AS \"Quantity\","+
+			" long_quantity - short_quantity AS \"Quantity\","+
 			" average_price AS \"Avg Cost\", market_value AS \"Market Value\","+
 			" "+unrealized+" AS \"Unrealized P&L\", day_gain_loss AS \"Day P&L\""+
 			fromLatestPositions+" ORDER BY market_value DESC NULLS LAST")).

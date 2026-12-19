@@ -1919,5 +1919,31 @@ for q in queries:
     print(f"SELECT count(*) FROM ({q}) q;")
 PY
 PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/dash028.sql" >/dev/null || fail "028: a dashboard query fails as the login"
+# The Unrealized P&L tile: a long stock, a short one and an option; then one position that cannot be valued; then
+# none held; then no snapshot at all.
+tile028() { PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -P null=NULL -d "$db" -f "$work/tile028.sql"; }
+DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" python3 -I - >"$work/tile028.sql" <<'PY' || fail "028: the Unrealized P&L query"
+import json, os
+d = json.load(open(os.environ["DASH"]))
+[q] = [p["targets"][0]["rawSql"] for p in d["panels"] if p.get("title") == "Unrealized P&L"]
+print(q.replace("$account", "s28") + ";")
+PY
+snap028() {  # minutes ago, then each position as "item type long short average value"
+  local ago="$1" p; shift
+  sql "INSERT INTO account_snapshots (time, source, origin, received_at) VALUES (date_trunc('minute', now()) - INTERVAL '$ago minutes', 's28', 'stream', now())"
+  for p in "$@"; do
+    read -r item type long short average value <<<"$p"
+    sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol, asset_type, long_quantity, short_quantity, average_price, market_value)
+         SELECT max(time), 's28', 'stream', now(), $item, 'P$item', '$type', $long, $short, $average, $value FROM account_snapshots WHERE source = 's28'"
+  done
+}
+[ "$(tile028)" = NULL ] || fail "028: unrealized P&L without a snapshot: $(tile028)"
+snap028 45 "0 EQUITY 10 0 5 70" "1 EQUITY 0 4 10 -30" "2 OPTION 2 0 1.5 500"
+[ "$(tile028)" = 230 ] || fail "028: unrealized P&L of three positions: $(tile028), not 20 + 10 + 200"
+snap028 30 "0 EQUITY 10 0 5 70" "1 EQUITY 4 0 NULL 30"
+[ "$(tile028)" = NULL ] || fail "028: unrealized P&L with a position of unknown cost: $(tile028)"
+snap028 15
+[ "$(tile028)" = 0 ] || fail "028: unrealized P&L with nothing held: $(tile028)"
+sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'"
 
 echo "ok"

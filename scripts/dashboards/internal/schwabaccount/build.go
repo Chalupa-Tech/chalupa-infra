@@ -48,7 +48,7 @@ func compose() (dashboard.Dashboard, error) {
 		WithPanel(dayPnL(1)).
 		WithPanel(buyingPower(1)).
 		WithPanel(unrealizedPnL(1)).
-		WithPanel(lastSnapshot(1)).
+		WithPanel(snapshotAge(1)).
 		WithPanel(valueOverTime(5)).
 		WithRow(layout.Row(200, 14, "Positions")).
 		WithPanel(positions(15)).

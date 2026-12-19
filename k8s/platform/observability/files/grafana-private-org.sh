@@ -11,7 +11,8 @@
 # Env: ORG_NAME, ORG_ID (optional: the id auth.generic_oauth's org_mapping
 # names; an organization found or just created with another id stops the run
 # before the datasource or the dashboard is written),
-# DS_UID, DS_NAME, DB_URL, DB_NAME, DB_USER, DB_KV_PATH, DASHBOARD_FILE,
+# DS_UID, DS_NAME, DB_URL, DB_NAME, DB_USER, DB_KV_PATH,
+# DB_TABLES (the tables it must be able to read), DASHBOARD_FILE,
 # WAIT_TRIES and WAIT_SECONDS (how long to wait for each dependency).
 # No secret is printed or passed as an argument.
 set -eu
@@ -73,6 +74,7 @@ call "$work/bao" GET "$BAO_ADDR/v1/secret/data/platform/grafana/admin-password"
 jq -er '.data.data | select((.["admin-user"] // "") != "" and (.["admin-password"] // "") != "")
   | "\(.["admin-user"]):\(.["admin-password"])" | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"") | "user = \"\(.)\""' \
   "$work/body" >"$work/grafana" || fail "OpenBao holds no Grafana admin login"
+jq '.data.data["admin-user"]' "$work/body" >"$work/admin.json"
 
 call "$work/bao" GET "$BAO_ADDR/v1/secret/data/$DB_KV_PATH"
 [ "$status" = 200 ] || fail "reading $DB_KV_PATH from OpenBao: HTTP $status (seed it: docs/runbooks/grafana-private-organization.md)"
@@ -99,6 +101,13 @@ echo "organization $ORG_NAME: $did, id $org_id"
 [ "$org_id" != 1 ] || fail "organization $ORG_NAME is the main organization"
 [ -z "${ORG_ID:-}" ] || [ "$org_id" = "$ORG_ID" ] \
   || fail "organization $ORG_NAME has id $org_id, but org_mapping and ORG_ID say $ORG_ID: correct both in values.yaml"
+# Until its id is pinned, an organization found by name is this Job's own only if nobody else is in it.
+if [ "$did" = found ] && [ -z "${ORG_ID:-}" ]; then
+  call "$work/grafana" GET "$GRAFANA_URL/api/orgs/$org_id/users"
+  [ "$status" = 200 ] || refused "listing the members of organization $ORG_NAME"
+  jq -e --slurpfile admin "$work/admin.json" 'length == 1 and .[0].login == $admin[0]' "$work/body" >/dev/null \
+    || fail "organization $ORG_NAME (id $org_id) already has other members: check them, then set grafanaPrivateOrg.id in values.yaml"
+fi
 
 cp "$work/grafana" "$work/org"
 echo "header = \"X-Grafana-Org-Id: $org_id\"" >>"$work/org"
@@ -122,9 +131,18 @@ esac
 [ "$status" = 200 ] || refused "writing datasource $DS_UID"
 echo "datasource $DS_UID: $did"
 
-ds_healthy() { call "$work/org" GET "$GRAFANA_URL/api/datasources/uid/$DS_UID/health"; [ "$status" = 200 ]; }
-wait_for "the database login $DB_USER" ds_healthy
-echo "datasource $DS_UID: connects as $DB_USER"
+# Grafana's own health check only connects. This asks, through the datasource, who it is and what it can read: the
+# login and its grants arrive separately (CloudNativePG and migration 028).
+jq -n --arg uid "$DS_UID" --arg tables "$DB_TABLES" '{from: "now-1h", to: "now", queries: [{
+    refId: "A", datasource: {uid: $uid, type: "grafana-postgresql-datasource"}, format: "table",
+    rawSql: "SELECT current_user::text AS login, count(*) FILTER (WHERE has_table_privilege(t, \u0027SELECT\u0027)) = count(*) AS reads FROM unnest(string_to_array(\u0027\($tables)\u0027, \u0027 \u0027)) t"}]}' \
+  >"$work/probe.json"
+ds_reads() {
+  call "$work/org" POST "$GRAFANA_URL/api/ds/query" "$work/probe.json"
+  [ "$status" = 200 ] && jq -e --arg user "$DB_USER" '.results.A.frames[0].data.values == [[$user], [true]]' "$work/body" >/dev/null 2>&1
+}
+wait_for "the database login $DB_USER to read its tables" ds_reads
+echo "datasource $DS_UID: reads as $DB_USER"
 
 # ----- The dashboard and the home page -----
 jq '{dashboard: (. + {id: null}), overwrite: true, message: "grafana-private-org Job"}' "$DASHBOARD_FILE" >"$work/dash.json"

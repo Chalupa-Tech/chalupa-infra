@@ -65,7 +65,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT total_value FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days')",
+          "rawSql": "SELECT total_value FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day')",
           "refId": "A"
         }
       ],
@@ -124,7 +124,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days')",
+          "rawSql": "SELECT day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day')",
           "refId": "A"
         }
       ],
@@ -179,7 +179,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT buying_power FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days')",
+          "rawSql": "SELECT buying_power FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day')",
           "refId": "A"
         }
       ],
@@ -192,6 +192,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "description": "An option is counted as 100 shares a contract.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -238,7 +239,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT sum(market_value - average_price * (coalesce(long_quantity, 0) - coalesce(short_quantity, 0)) * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END) AS unrealized FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days') AND time \u003e now() - INTERVAL '7 days'",
+          "rawSql": "SELECT CASE WHEN (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') IS NOT NULL AND count(*) = count(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END) THEN coalesce(sum(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END), 0) END AS unrealized FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day'",
           "refId": "A"
         }
       ],
@@ -251,20 +252,28 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "When the values here were read from Schwab. A snapshot arrives about every 15 minutes.",
+      "description": "How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data.",
       "fieldConfig": {
         "defaults": {
-          "decimals": 2,
+          "decimals": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "text",
+                "color": "green",
                 "value": null
+              },
+              {
+                "color": "orange",
+                "value": 3600
+              },
+              {
+                "color": "red",
+                "value": 7200
               }
             ]
           },
-          "unit": "dateTimeFromNow"
+          "unit": "s"
         },
         "overrides": []
       },
@@ -276,7 +285,7 @@
       },
       "id": 105,
       "options": {
-        "colorMode": "none",
+        "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "",
@@ -294,11 +303,11 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT extract(epoch FROM (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days')) * 1000 AS snapshot",
+          "rawSql": "SELECT extract(epoch FROM now() - max(time))::float8 AS age FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days'",
           "refId": "A"
         }
       ],
-      "title": "Last Snapshot",
+      "title": "Snapshot Age",
       "transparent": false,
       "type": "stat"
     },
@@ -329,7 +338,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT time, total_value AS \"Account Value\" FROM account_snapshots WHERE $__timeFilter(time) AND source = '$account' AND total_value \u003c\u003e 0 ORDER BY time",
+          "rawSql": "SELECT time, total_value AS \"Account Value\" FROM account_snapshots WHERE $__timeFilter(time) AND source = '$account' ORDER BY time",
           "refId": "A"
         }
       ],
@@ -355,6 +364,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "description": "An option is counted as 100 shares a contract.",
       "fieldConfig": {
         "defaults": {
           "unit": "currencyUSD"
@@ -445,7 +455,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol AS \"Symbol\", coalesce(long_quantity, 0) - coalesce(short_quantity, 0) AS \"Quantity\", average_price AS \"Avg Cost\", market_value AS \"Market Value\", market_value - average_price * (coalesce(long_quantity, 0) - coalesce(short_quantity, 0)) * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END AS \"Unrealized P\u0026L\", day_gain_loss AS \"Day P\u0026L\" FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days') AND time \u003e now() - INTERVAL '7 days' ORDER BY market_value DESC NULLS LAST",
+          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 ELSE 1 END AS \"Unrealized P\u0026L\", day_gain_loss AS \"Day P\u0026L\" FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day' ORDER BY market_value DESC NULLS LAST",
           "refId": "A"
         }
       ],
@@ -503,7 +513,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol, market_value FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days') AND time \u003e now() - INTERVAL '7 days' AND market_value \u003e 0 ORDER BY market_value DESC",
+          "rawSql": "SELECT symbol, market_value FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day' AND market_value \u003e 0 ORDER BY market_value DESC",
           "refId": "A"
         }
       ],
@@ -570,7 +580,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days') AND time \u003e now() - INTERVAL '7 days' AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC",
+          "rawSql": "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day' AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC",
           "refId": "A"
         }
       ],

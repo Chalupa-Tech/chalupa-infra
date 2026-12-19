@@ -9,7 +9,7 @@ So the account's dashboard and the datasource behind it are in an organization o
 - Its password: OpenBao `secret/data/schwab-ddowell/timescaledb/grafana_schwab_ddowell`, property `password`.
   Two readers: ExternalSecret `timescaledb-grafana-account-secret` in `schwab-ddowell` (CloudNativePG's managed role), and the Job below through `grafana-private-org-role` (Ansible, `openbao_setup`).
 - Job `grafana-private-org-schwab-ddowell` in `observability`, after each Argo CD sync (`templates/grafana-private-org.yaml`, script `files/grafana-private-org.sh`).
-  It creates or updates the organization, its datasource `schwab-account`, its dashboard and its home page through Grafana's API, and fails if the datasource cannot connect.
+  It creates or updates the organization, its datasource `schwab-account`, its dashboard and its home page through Grafana's API, and fails if the datasource cannot read the account tables.
 - The dashboard is generated: `scripts/dashboards/internal/schwabaccount` to `files/private-orgs/schwab-account.json`.
   A change made in Grafana is overwritten by the next sync.
 
@@ -17,7 +17,7 @@ The Job exists because the organization cannot be provisioned from files: Grafan
 
 ## First seed (or a rebuilt OpenBao)
 
-Write the value **before** the change reaches `main`: a managed role whose Secret is missing stops CloudNativePG's reconcile of every role.
+Write the value **before** the change reaches `main`: until it exists the timescaledb application's sync stops at the missing Secret, and nothing after it (the database, its logins, its migrations) is applied.
 It prints nothing but the version:
 
 ```bash
@@ -33,7 +33,15 @@ bash -c 'set -o pipefail; export BAO_ADDR=https://openbao.chalupatech.com; opens
    kubectl -n schwab-ddowell annotate externalsecret timescaledb-grafana-account-secret force-sync=$(date +%s) --overwrite
    ```
 
-3. Sync the `observability` application in Argo CD: the Job writes the new value to the datasource and waits until it connects.
+3. Wait until the database has the new password: these two numbers are equal.
+
+   ```bash
+   kubectl -n schwab-ddowell get secret timescaledb-grafana-account-secret -o jsonpath='{.metadata.resourceVersion}{"\n"}'
+   kubectl -n schwab-ddowell get cluster timescaledb -o jsonpath='{.status.managedRolesStatus.passwordStatus.grafana_schwab_ddowell.resourceVersion}{"\n"}'
+   ```
+
+   The old password has stopped working by then, so the dashboard is down until the next step has run.
+4. Sync the `observability` application in Argo CD: the Job writes the new value to the datasource and waits until it can read the tables.
    Grafana needs no restart.
 
 ## When the Job fails
@@ -42,4 +50,5 @@ bash -c 'set -o pipefail; export BAO_ADDR=https://openbao.chalupatech.com; opens
 
 - `the OpenBao role ... not ready`: `deploy-infra` has not written the role yet; sync again when it has finished.
 - `HTTP 401`: the admin password in OpenBao is not the one in Grafana's database.
+- `already has other members`: an organization of this name existed before the Job made one. Remove or rename it, or check its members and set `grafanaPrivateOrg.id`.
 - `has id N, but org_mapping and ORG_ID say M`: Grafana was rebuilt and numbered the organization differently; correct `grafanaPrivateOrg.id` and `org_mapping` together.

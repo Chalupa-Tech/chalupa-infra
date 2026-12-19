@@ -66,6 +66,8 @@ spec:
               value: "market"
             - name: DB_USER
               value: "grafana_schwab_ddowell"
+            - name: DB_TABLES
+              value: "account_snapshots position_snapshots order_status_history account_message_rejects orders transactions"
             - name: DB_KV_PATH
               value: "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
             - name: DASHBOARD_FILE
@@ -73,6 +75,9 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /config
+            # The script's work directory, which holds the passwords while it runs.
+            - name: work
+              mountPath: /tmp
           resources:
             requests:
               cpu: 10m
@@ -80,6 +85,10 @@ spec:
             limits:
               memory: 64Mi
       volumes:
+        - name: work
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
         - name: config
           configMap:
             name: grafana-private-org
