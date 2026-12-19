@@ -19,7 +19,7 @@ servers:
 schema:
   - name: quote_fundamentals
     physicalName: public.quote_fundamentals
-    physicalType: table # plain table: one row per message, at least one a symbol a New York day, more on change or a feed restart (124 for 31 symbols on 2026-12-18)
+    physicalType: table # plain table: one row per message; the feed is meant to send at least one a symbol a New York day, more on change or restart (2026-12-18: 4 for each of 31 symbols)
     properties:
       - { name: source, physicalType: text, required: true, primaryKey: true, description: the Schwab registration }
       - { name: symbol, physicalType: text, required: true, primaryKey: true }

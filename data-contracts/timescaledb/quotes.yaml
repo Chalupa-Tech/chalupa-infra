@@ -33,7 +33,7 @@ schema:
       - { name: ask, physicalType: float8 }
       - { name: source, physicalType: text, classification: internal } # the Schwab registration name
       - { name: close_price, physicalType: float8 } # the previous close; migration 026
-      - { name: ext_bid, physicalType: float8 } # Schwab's extended block, equities; on 2026-12-18 it changed only 8 PM to 4 AM New York and held that last state the rest of the day
+      - { name: ext_bid, physicalType: float8 } # Schwab's extended block, equities; in rows from 2026-12-17 9:45 PM to 2026-12-18 11:59 PM New York, changes were seen only before 4 AM on 12-18
       - { name: ext_bid_size, physicalType: int8 }
       - { name: ext_ask, physicalType: float8 }
       - { name: ext_ask_size, physicalType: int8 }
