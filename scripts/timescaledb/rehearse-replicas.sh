@@ -97,7 +97,10 @@ if which == "before":
     spec["postgresql"] = {"shared_preload_libraries": live["postgresql"]["shared_preload_libraries"],
                           "parameters": {"wal_compression": "lz4"}}
 spec["storage"] = {"size": size, "storageClass": live["storage"]["storageClass"]}
+# The owner's Secret is the superuser's, as on live: left out, CloudNativePG
+# makes a second one for the same role and sets postgres's password from it.
 spec["bootstrap"] = {"recovery": {"source": "live", "database": db, "owner": "postgres",
+                                  "secret": {"name": name + "-superuser"},
                                   "recoveryTarget": {"backupID": backup, "targetImmediate": True}}}
 spec["externalClusters"] = [{"name": "live", "barmanObjectStore": {
     "destinationPath": store["destinationPath"], "endpointURL": store["endpointURL"], "serverName": live_name,
@@ -130,7 +133,7 @@ settled() { healthy 2 && in_sync && quorum_known; }
 promoted_from() { local p; p="$(primary)"; [[ -n "$p" && "$p" != "$1" && "$(q "$p" -c 'SELECT pg_is_in_recovery()')" == f ]]; }
 
 # The writer: one new connection and one row at a time through the -rw
-# service, logged as `<epoch ms> ok|no <n>`. On dpi1, away from both instances.
+# service, logged as `<epoch ms> ok|no <n> [why]`. On dpi1, away from both instances.
 writer_up() { local image
   image="$(python3 -I -c 'import sys, yaml; print([d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Cluster"][0]["spec"]["imageName"])' "$WORK/render.yaml")"
   k apply -f - >/dev/null <<YAML
@@ -158,11 +161,12 @@ spec:
           while :; do
             n=\$((n + 1))
             if out=\$(timeout 5 psql -X -At -c "INSERT INTO rehearsal_writes (src, n) VALUES ('svc', \$n)" 2>&1) && [ "\$out" = "INSERT 0 1" ]
-            then echo "\$(date +%s%3N) ok \$n"; else echo "\$(date +%s%3N) no \$n"; fi
+            then echo "\$(date +%s%3N) ok \$n"; else echo "\$(date +%s%3N) no \$n \$(echo \$out | head -c 200)"; fi
             sleep 0.1
           done
 YAML
-  wait_for 180 "the writer's first row" writer_ok 0; }
+  for _ in $(seq 60); do if writer_ok 0 2>/dev/null; then return 0; fi; nap 2; done
+  die "the writer has saved no row; its last try: $(writes 2>&1 | tail -n 1)"; }
 # The whole log each time: a run is some thousands of short lines.
 writes() { k logs writer --tail=-1; }
 # writer_ok <ms>: a row was acknowledged after that time.
