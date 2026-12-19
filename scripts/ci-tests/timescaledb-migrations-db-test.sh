@@ -1992,7 +1992,7 @@ levels() {  # as_of: date:close:volume:basis:adjustment in the function's own or
 }
 lacks() { local d; for d in $2; do printf '%s:[the newest fetch lacks the split recorded for %s] ' "$d" "$1"; done; }
 unsure() { local d; for d in $2; do printf '%s:[the newest fetch is not known to hold the split recorded for %s] ' "$d" "$1"; done; }
-rawonly() { local d; for d in $2; do printf '%s:[no fetch has this date, and its unadjusted bar may be from before the split recorded for %s] ' "$d" "$1"; done; }
+rawonly() { local d; for d in $2; do printf '%s:[the newest fetch does not have this date, and its unadjusted bar may be from before the split recorded for %s] ' "$d" "$1"; done; }
 F=100:fetch:split_special R=100:raw:none
 levels_are() { local got; got="$(levels "$1")"; [ "$got" = "${2% }" ] || fail "price_levels as of $1 ($3): $got, not $2"; }
 floor5() { sql "SELECT close > 5 FROM price_levels('LVL', $(at "$1")) ORDER BY trade_date DESC LIMIT 1"; }
@@ -2034,7 +2034,7 @@ levels_are 2020-02-20 "$before" "a split recorded later"
 levels_are 2020-02-24 "$before" "the day before its record"
 [ "$(floor5 2020-02-24)" = t ] || fail "029: a split recorded later changed the floor"
 # Recorded, and the fetch that holds it not complete: no price from before it is served, and each says why.
-levels_are 2020-02-26 "$(lacks 2020-02-19 "0203 0204 0211 0212 0218")" "the split recorded"
+levels_are 2020-02-26 "$(lacks 2020-02-19 "0203 0204 0211 0212")$(rawonly 2020-02-19 0218)" "the split recorded"
 # Its fetch: Schwab's adjusted bars in place of the raw ones, and the floor sees the split.
 lv_fetch "$L6" full 2020-02-03 2020-02-27 "$L1"; lv_bar "$L6" 2020-02-03 2 split_special; lv_bar "$L6" 2020-02-18 3 split_special
 held="0203:2:$F $(rawonly 2020-02-19 0212)0218:3:$F"

@@ -105,7 +105,7 @@ BEGIN
       FROM recorded r
   ), raw AS (
     SELECT d.trade_date, d.open, d.high, d.low, d.close, d.volume, d.adjustment, d.fetch_id, f.completed_at,
-           (SELECT 'no fetch has this date, and its unadjusted bar may be from before the split recorded for ' || s.named
+           (SELECT 'the newest fetch does not have this date, and its unadjusted bar may be from before the split recorded for ' || s.named
               FROM splits s WHERE s.after_from > d.trade_date ORDER BY s.first_day DESC LIMIT 1) AS unfit
       FROM public.price_fetches f
       JOIN public.price_daily d ON d.fetch_id = f.fetch_id AND d.trade_date = f.first_date
