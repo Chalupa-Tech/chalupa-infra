@@ -11,6 +11,11 @@ cloudnative-pg:
   # not cost five minutes of pod eviction first: two pods, one leading, on two
   # nodes of the databases' own site.
   replicaCount: 2
+  # With one of the three nodes away, a surge pod has nowhere to go: let an
+  # update take one old pod down first.
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 1}
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
