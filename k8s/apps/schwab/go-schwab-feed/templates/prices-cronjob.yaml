@@ -15,8 +15,8 @@ unknown argument. Starting the job on an older feed tag fails the render. */}}
 {{- if and (not $monthEnd.suspend) (semverCompare "<0.26.0-0" .Values.image.tag) }}
 {{- fail (printf "prices.monthEnd.suspend is false but image.tag %s does not know PRICES_MONTH_END (needs v0.26.0 or later): it would run the ordinary load every night" .Values.image.tag) }}
 {{- end }}
-{{- $weekly := dict "name" "go-schwab-feed-prices" "schedule" .Values.prices.schedule "suspend" .Values.prices.suspend "deadline" .Values.prices.activeDeadlineSeconds "monthEnd" false }}
-{{- $last := dict "name" "go-schwab-feed-prices-month-end" "schedule" $monthEnd.schedule "suspend" $monthEnd.suspend "deadline" $monthEnd.activeDeadlineSeconds "monthEnd" true }}
+{{- $weekly := dict "name" "go-schwab-feed-prices" "schedule" .Values.prices.schedule "suspend" .Values.prices.suspend "start" 3600 "deadline" .Values.prices.activeDeadlineSeconds "monthEnd" false }}
+{{- $last := dict "name" "go-schwab-feed-prices-month-end" "schedule" $monthEnd.schedule "suspend" $monthEnd.suspend "start" $monthEnd.startingDeadlineSeconds "deadline" $monthEnd.activeDeadlineSeconds "monthEnd" true }}
 {{- $jobs := list $weekly }}
 {{- /* Suspended or not, the month-end CronJob exists only beside a feed that
 knows it: a Job made from a suspended one by hand would run the ordinary load
@@ -57,9 +57,9 @@ spec:
   schedule: {{ $job.schedule | quote }}
   timeZone: {{ .Values.prices.timeZone | quote }}
   suspend: {{ $job.suspend }}
-  # A slot missed by more than an hour is skipped: without this, setting
+  # A slot missed by more than this is skipped: without it, setting
   # suspend to false starts last Saturday's run at once, on any day.
-  startingDeadlineSeconds: 3600
+  startingDeadlineSeconds: {{ $job.start }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -114,6 +114,10 @@ spec:
                 {{- if $job.monthEnd }}
                 - name: PRICES_MONTH_END
                   value: "true"
+                # A run that died leaves its last fetches loading: the next slot
+                # must not leave their symbols alone for the default 6 hours.
+                - name: PRICES_IN_FLIGHT_FOR
+                  value: {{ $.Values.prices.monthEnd.inFlightFor | quote }}
                 {{- end }}
                 # pgx reads the PG* variables, so the password is never part of a URL.
                 - name: PGHOST

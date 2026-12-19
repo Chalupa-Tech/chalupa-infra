@@ -18,6 +18,7 @@ spec:
   schedule: {{ .Values.monthly.schedule | quote }}
   timeZone: {{ .Values.monthly.timeZone | quote }}
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ .Values.monthly.startingDeadlineSeconds }}
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
