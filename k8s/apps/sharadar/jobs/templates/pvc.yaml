@@ -1,0 +1,20 @@
+---
+# The pulls, the diffs and the results. ArgoCD neither prunes nor deletes it,
+# and the class keeps the volume when the claim goes; scripts/sharadar/ops.py
+# delete is what removes both.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sharadar-data
+  labels:
+    app.kubernetes.io/name: sharadar
+    recurring-job.longhorn.io/source: enabled
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.storage.storageClassName }}
+  volumeName: {{ required "storage.volumeName: a new empty claim would hide the pulls" .Values.storage.volumeName }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}

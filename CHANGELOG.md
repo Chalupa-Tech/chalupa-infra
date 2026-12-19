@@ -21,6 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Schwab Trading dashboard's Backfill Gaps panel reads only the days it shows, so it answers in under a second in place of running past its 30-second limit.
   It read the `candle_backfill_gaps` views, whose lookups have no date limit and scan every stored bar; the views stay as the definition of a gap, and the migrations DB test checks that the panel finds the same bars.
 
+### Added (data-estate phase 3f: the licensed Sharadar data in its own namespace)
+
+- `sharadar-db`: a one-instance PostgreSQL for the licensed data, with no backups by design, its restricted schema, three logins and a migration Job that checks what it applies.
+- `sharadar-jobs`: the pull files' volume, the paid key and the suspended Job templates (checks, first load, update, rebuild proof), moved from `schwab-ddowell`.
+- `scripts/sharadar/ops.py`: the operator's move of the volume, scratch database and deletion of every copy.
+  The scratch database's volume is `database.scratchVolumeGb` of the Jobs chart, which the rebuild Job's loader also counts on.
+
+### Removed (data-estate phase 3f)
+
+- Chart `k8s/apps/schwab/sharadar` (app `schwab-ddowell-sharadar`).
+
 ### Added (data-estate phase 1zj: the model's tables document themselves)
 
 - TimescaleDB migration 030 comments every table, view and column the ranking model reads; a table comment's first line says what the dataset is used for.

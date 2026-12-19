@@ -1,0 +1,5 @@
+apiVersion: v2
+name: sharadar-jobs
+description: The licensed Sharadar pulls, their checks and the loader, in namespace sharadar (data-estate phase 3f)
+version: 0.1.0
+type: application
