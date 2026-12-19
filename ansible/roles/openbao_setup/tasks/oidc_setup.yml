@@ -500,6 +500,7 @@
     that:
       - item.login_groups is sequence
       - item.login_groups is not string
+      - item.login_groups is not mapping
       - item.login_groups | reject('in', openbao_login_groups) | list | length == 0
     fail_msg: "login_groups of {{ item.name }} must be a list of names from openbao_login_groups"
     quiet: true
