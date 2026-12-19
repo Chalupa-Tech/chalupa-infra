@@ -19,8 +19,9 @@ can still differ. The rules are preferences; after a rollout, check the
 spread (docs/runbooks/longhorn-backups.md, "Check").
 
 Every placement order and every tie-break is tried. Each must end with:
-  - vmsingle, VictoriaLogs and Grafana on three different nodes;
-  - Grafana not on the database primary's node.
+  - vmsingle and VictoriaLogs on different nodes;
+  - Grafana not on the database primary's node. It may share one with a store:
+    vmsingle may sit beside either instance, and then no node is left over.
 Needs python3 with PyYAML. No cluster, no network.
 """
 import itertools
@@ -117,8 +118,7 @@ for db_node, replica_node in itertools.permutations(NODES, 2):
     for order in itertools.permutations(STORES):
         for final in outcomes(list(order), {"timescaledb": db_node, "replica": replica_node}):
             checked += 1
-            stores = [final[s] for s in STORES]
-            if len(set(stores)) != 3:
+            if final["vmsingle"] == final["victoria-logs"]:
                 failures.append(f"order {order}, db on {db_node}: two stores share a node {final}")
             if final["grafana"] == db_node:
                 failures.append(f"order {order}, db on {db_node}: Grafana on the database node {final}")
@@ -132,4 +132,4 @@ if max(g, key=g.get) == "dpi3" or g["dpi3"] >= max(g["dpi1"], g["dpi2"]):
 if failures:
     print("\n".join("FAIL: " + f for f in failures))
     sys.exit(1)
-print(f"PASS: {checked} placements; stores on separate nodes, Grafana never on the database node; Grafana scores with stores on dpi1/dpi2 and db on dpi3: {g}")
+print(f"PASS: {checked} placements; the two stores on separate nodes, Grafana never on the primary's; Grafana scores with stores on dpi1/dpi2 and db on dpi3: {g}")

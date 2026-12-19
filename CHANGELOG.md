@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The operator setting meant for this (`probes.readiness.type: streaming`) is left out: with it, losing the primary while the only replica is not ready gets neither a failover nor a new primary pod (cloudnative-pg#12043).
 - A primary that finds itself cut off closes its open sessions as soon as it shuts down, not up to 180 s later (`smartShutdownTimeout: 0`).
 - An absent replica keeps at most 10 GB of WAL on the primary (`max_slot_wal_keep_size`, was no limit); past that it has to be rebuilt (`replace-replica.sh rebuild`).
-- `vmsingle` prefers, and Grafana avoids, the primary's node when they are scheduled, not either instance's; a failover moves neither.
+- Grafana avoids the node of the database's primary, not either instance's, when it is scheduled; a failover does not move it.
 
 ### Added (platform phase 144)
 

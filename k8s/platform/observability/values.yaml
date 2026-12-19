@@ -64,7 +64,6 @@ victoria-metrics-k8s-stack:
                 labelSelector:
                   matchLabels:
                     cnpg.io/cluster: timescaledb
-                    cnpg.io/instanceRole: primary
       storage:
         accessModes:
           - ReadWriteOnce

@@ -160,8 +160,6 @@ no_slot_lost() { local o; o="$(q "$(primary)" -c "$SLOT")" && [[ -n "$o" && "$o"
 exported() { kc get --raw "/api/v1/namespaces/$NS/pods/$1:9187/proxy/metrics" >"$WORK/metrics" || return 1
   awk -v m="$2" '{n = $1; sub(/[{].*/, "", n)} n == m {v = $NF + 0; if (!f || v > x) x = v; f = 1} END {if (!f) exit 1; print x}' "$WORK/metrics"; }
 over() { local v; v="$(exported "$1" "$2")" && awk -v v="$v" -v l="$3" 'BEGIN {exit !(v > l)}'; }
-# lacks <replica> <lsn>: it has not received the WAL up to there.
-lacks() { [[ "$(q "$1" -c "SELECT coalesce(pg_last_wal_receive_lsn(), '0/0') < '$2'")" == t ]]; }
 # fence <pod>: stops postgres there, and keeps it stopped while its pod stays.
 fence() { k annotate cluster "$C" --overwrite "cnpg.io/fencedInstances=[\"$1\"]" >/dev/null || die "cannot fence $1"; }
 unfence() { k annotate cluster "$C" cnpg.io/fencedInstances- >/dev/null || die "cannot lift the fence"; }
@@ -365,8 +363,11 @@ for when in "before the replica caught up" "as soon as it could be promoted"; do
   unfence
   if [[ "$when" == before* ]]; then wait_for 300 "the replica connected again" come_back
   else wait_for 600 "the replica fit to be promoted" quorum_known; fi
-  short=""; if lacks "$r" "$lsn"; then short=1; fi
-  if quorum_known; then could=1; else could=""; fi
+  # Read, or the round says nothing: a failed look is not a no.
+  short="$(q "$r" -c "SELECT coalesce(pg_last_wal_receive_lsn(), '0/0') < '$lsn'")" && [[ "$short" == [tf] ]] || die "cannot read what WAL $r has"
+  could="$(k get failoverquorum "$C" -o jsonpath='{.status.standbyNumber}/{.status.primary}')" || die "cannot read whether $r may be promoted"
+  [[ "$short" == t ]] || short=""; [[ "$could" == "1/$old" ]] && could=1 || could=""
+  [[ -z "$short" ]] || short=1
   t="$(ms)"; k delete pod "$old" --grace-period=0 --force >/dev/null 2>&1
   wait_for 600 "writes after the primary was killed" writer_ok "$(( t + 2000 ))"
   wait_for 900 "two instances in sync after the returning replica's round" settled
@@ -441,6 +442,7 @@ waited="$(exported "$(primary)" cnpg_sync_commit_wait_oldest_seconds)" || waited
 still_cut "$r" "$uid" || die "the replica was replaced while cut off, so what writes did says nothing about the cut"
 note "Replica cut off for 120 s" "$st; its pod's Ready: $ready"
 check "The primary's exporter reports commits waiting for over a minute" "oldest, in seconds: $waited" test -n "$waits"
+if writer_ok "$(( cut + 15000 ))"; then stalled=""; fi   # it has to last until the restart
 t2="$(ms)"; replace_replica restart >"$WORK/replace" 2>&1 || die "replace-replica.sh restart: $(tail -n 1 "$WORK/replace")"
 wait_for 300 "writes after the cut-off replica's pod was deleted" writer_ok "$(( t2 + 1000 ))"; up=$took
 wait_for 900 "a new replica" settled
