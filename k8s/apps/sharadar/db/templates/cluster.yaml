@@ -68,7 +68,7 @@ spec:
         login: true
         connectionLimit: {{ .connectionLimit }}
         passwordSecret:
-          name: {{ $.Values.name }}-{{ .path }}
+          name: {{ $.Values.name }}-{{ trimPrefix "db-" .path }}
       {{- end }}
 
   resources:

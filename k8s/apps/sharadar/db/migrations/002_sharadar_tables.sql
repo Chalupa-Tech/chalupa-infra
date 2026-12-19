@@ -25,6 +25,9 @@ SELECT migrations.create_restricted_schema('sharadar', 'sharadar_owner',
 -- (templates/cluster.yaml); the owner calls create_hypertable below and compress_chunk at each load.
 GRANT USAGE ON SCHEMA public TO sharadar_owner;
 SET LOCAL ROLE sharadar_owner;
+-- The set is append-only: a later table gives the loader SELECT and INSERT, not the function's
+-- UPDATE and DELETE (the end of this file takes them off the tables made here).
+ALTER DEFAULT PRIVILEGES IN SCHEMA sharadar REVOKE UPDATE, DELETE ON TABLES FROM sharadar_loader;
 
 -- One row per pull, in the order loaded. `pull_no` is what every version's first_pull names.
 CREATE TABLE sharadar.pulls (
@@ -32,6 +35,7 @@ CREATE TABLE sharadar.pulls (
   pull         text NOT NULL UNIQUE,
   received_at  timestamptz NOT NULL,          -- the pull's download time, from its manifest
   tickers_pull text NOT NULL,                 -- the pull whose `tickers` mapped this one's symbols
+  tickers_sha256 text NOT NULL,               -- that `tickers` file: one pull is never mapped by two
   manifest_sha256 text NOT NULL,
   verified_at  timestamptz                    -- set once every table of the pull is loaded; read no pull without it
 );
@@ -673,8 +677,34 @@ ALTER FUNCTION sharadar.compress_before(name, date) OWNER TO sharadar_owner;
 REVOKE ALL ON FUNCTION sharadar.compress_before(name, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION sharadar.compress_before(name, date) TO sharadar_loader;
 
+-- A pull is closed once it is verified or another pull follows it, and a closed pull takes no more
+-- tables: what the set answers as of it is then fixed. Numbers run on with no gap, so a rebuild gives
+-- each pull its own again. The version tables carry no such trigger (200 million rows a load): the
+-- loader counts each table's current rows against the file before it commits.
+CREATE FUNCTION sharadar.pull_is_next() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+  IF NEW.verified_at IS NOT NULL OR NEW.pull_no <> (SELECT coalesce(max(pull_no), 0) + 1 FROM sharadar.pulls) THEN
+    RAISE EXCEPTION 'not the next pull' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER pull_is_next BEFORE INSERT ON sharadar.pulls FOR EACH ROW EXECUTE FUNCTION sharadar.pull_is_next();
+CREATE FUNCTION sharadar.pull_is_open() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+  IF EXISTS (SELECT FROM sharadar.pulls WHERE pull_no > NEW.pull_no OR (pull_no = NEW.pull_no AND verified_at IS NOT NULL)) THEN
+    RAISE EXCEPTION 'the pull is closed' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER pull_is_open BEFORE INSERT ON sharadar.pull_tables FOR EACH ROW EXECUTE FUNCTION sharadar.pull_is_open();
+-- Marks a pull verified, once, and never back; the loader has no UPDATE on `pulls`.
+CREATE FUNCTION sharadar.verify_pull(p_pull_no integer) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $fn$ UPDATE sharadar.pulls SET verified_at = now() WHERE pull_no = p_pull_no AND verified_at IS NULL $fn$;
+REVOKE ALL ON FUNCTION sharadar.verify_pull(integer), sharadar.pull_is_next(), sharadar.pull_is_open() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION sharadar.verify_pull(integer) TO sharadar_loader;
+
 -- A version, a retirement and a load record are never changed or removed: the writer keeps INSERT and
--- SELECT everywhere, UPDATE only where the loader's own bookkeeping needs it.
+-- SELECT everywhere, UPDATE and DELETE only on its own bookkeeping.
 REVOKE UPDATE, DELETE ON ALL TABLES IN SCHEMA sharadar FROM sharadar_loader;
-GRANT UPDATE (verified_at) ON sharadar.pulls TO sharadar_loader;
 GRANT UPDATE, DELETE ON sharadar.group_digests TO sharadar_loader;

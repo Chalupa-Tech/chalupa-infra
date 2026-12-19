@@ -38,3 +38,10 @@ spec:
         automated:
           prune: true
           selfHeal: true
+        # A first sync can meet a Secret or a database that is not there yet.
+        retry:
+          limit: 5
+          backoff:
+            duration: 1m
+            factor: 2
+            maxDuration: 15m

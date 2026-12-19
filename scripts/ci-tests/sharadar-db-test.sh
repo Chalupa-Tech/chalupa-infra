@@ -48,14 +48,24 @@ assert spec["imageName"] == market["image"]["name"], "the image is not the marke
 assert "backup" not in spec, "licensed rows go to no backup (design section 11)"
 assert not [d for d in docs if d["kind"] in ("ScheduledBackup", "Service", "Ingress", "PodMonitor")]
 assert all(not r.get("inRoles") for r in spec["managed"]["roles"])
+made = {d["spec"]["target"]["name"] for d in docs if d["kind"] == "ExternalSecret"}
+assert {r["passwordSecret"]["name"] for r in spec["managed"]["roles"]} == made, "a login's Secret is not the one made for it"
 boot = spec["bootstrap"]["initdb"]
 open(f"{out}/boot.sql", "w").write(";\n".join(boot["postInitTemplateSQL"] + boot["postInitApplicationSQL"]) + ";\n")
 cms = {d["metadata"]["name"]: d["data"] for d in docs if d["kind"] == "ConfigMap"}
 want = {os.path.basename(f): open(f).read() for f in glob.glob(chart + "/migrations/*.sql")}
-assert cms["sharadar-migrations"] == want, "Helm altered a migration"
-assert cms["sharadar-migrate-script"] == {"migrate.sh": open(chart + "/files/migrate.sh").read()}
+assert cms["sharadar-db-migrations"] == want, "Helm altered a migration"
+assert cms["sharadar-db-migrate-script"] == {"migrate.sh": open(chart + "/files/migrate.sh").read()}
 job, = [d for d in docs if d["kind"] == "Job"]
-assert job["spec"]["template"]["spec"]["containers"][0]["command"] == ["bash", "/scripts/migrate.sh"]
+# CloudNativePG makes a service account of the cluster's name and gives it an API token: never the one OpenBao trusts.
+trusted = {d["spec"]["provider"]["vault"]["auth"]["kubernetes"]["serviceAccountRef"]["name"] for d in docs if d["kind"] == "SecretStore"}
+assert trusted == {"sharadar"} and cluster["metadata"]["name"] not in trusted, "the database would run as OpenBao's service account"
+# The Job applies exactly these files: its own list of hashes, run below against a partial set.
+c, = job["spec"]["template"]["spec"]["containers"]
+assert c["command"] == ["bash", "-euc"]
+env = {e["name"]: e.get("value") for e in c["env"]}
+open(f"{out}/job.sh", "w").write(c["args"][0].replace("exec bash /scripts/migrate.sh", "echo complete"))
+open(f"{out}/sums", "w").write(env["MIGRATIONS_SHA256"])
 # Namespace sharadar enforces Pod Security `restricted`.
 pod = job["spec"]["template"]["spec"]
 assert pod["securityContext"]["runAsNonRoot"] and pod["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
@@ -67,6 +77,14 @@ PY
 roles_made=1
 psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d postgres -c "CREATE DATABASE $db TEMPLATE template0"
 sed "s/ON DATABASE sharadar /ON DATABASE $db /" "$work/boot.sql" | psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f - >/dev/null || fail "bootstrap"
+
+echo "== the migration Job refuses a partial, changed or larger set"
+mkdir "$work/m"; cp "$chart"/migrations/*.sql "$work/m/"
+job() { MIGRATIONS_DIR="$work/m" MIGRATIONS_SHA256="$(cat "$work/sums")" bash -euc "$(cat "$work/job.sh")" 2>&1; }
+[ "$(job)" = complete ] || fail "the Job refuses its own files: $(job)"
+mv "$work/m/002_sharadar_tables.sql" "$work/away"; if job >/dev/null; then fail "a missing file passed"; fi
+echo "-- other" | cat "$work/away" - >"$work/m/002_sharadar_tables.sql"; if job >/dev/null; then fail "a changed file passed"; fi
+cp "$work/away" "$work/m/002_sharadar_tables.sql"; touch "$work/m/003_more.sql"; if job >/dev/null; then fail "an unlisted file passed"; fi
 
 echo "== the migrations apply, and a second run skips them"
 migrate() { MIGRATIONS_DIR="$chart/migrations" PGDATABASE="$db" CONNECT_WAIT=30 bash "$chart/files/migrate.sh"; }
@@ -86,7 +104,7 @@ got="$(sql "SELECT string_agg(hypertable_name || ':' || coalesce(seg, '-'), ' ' 
 [ "$got" = "daily:sec_id fundamentals:- funds:sec_id holdings:sec_id insiders:sec_id metrics:sec_id stocks:sec_id" ] || fail "compression: $got"
 
 echo "== the loader writes and compresses; it changes and removes nothing"
-as sharadar_loader "INSERT INTO sharadar.pulls VALUES (1, 'p1', now(), 'p1', 'x');
+as sharadar_loader "INSERT INTO sharadar.pulls VALUES (1, 'p1', now(), 'p1', 'x', 'x');
   INSERT INTO sharadar.stocks (sec_id, permaticker, ticker, date, close, received_at, first_pull)
     SELECT s, s, 'T' || s, d::date, 1.50, now(), 1 FROM generate_series(1, 3) s, generate_series('2020-01-02'::date, '2023-01-02', '7 days') d"
 [ "$(as sharadar_loader "SELECT sharadar.compress_before('stocks', 'infinity')")" -ge 3 ] || fail "nothing was compressed"
@@ -101,7 +119,23 @@ for t in stocks stocks_retired pull_tables tickers_moving; do
 done
 refused sharadar_loader "UPDATE sharadar.stocks SET close = 1"
 refused sharadar_loader "UPDATE sharadar.pulls SET received_at = now()"
-as sharadar_loader "UPDATE sharadar.pulls SET verified_at = now()"
+refused sharadar_loader "UPDATE sharadar.pulls SET verified_at = NULL"
+closed() { if as sharadar_loader "$1" >/dev/null 2>"$work/err"; then fail "a closed pull was changed: $1"; fi; grep -q "$2" "$work/err" || fail "another reason: $(cat "$work/err")"; }
+load() { echo "INSERT INTO sharadar.pull_tables VALUES ($1, '$2', 'x', 1, 1, 0, 0)"; }
+as sharadar_loader "$(load 1 stocks)"
+as sharadar_loader "SELECT sharadar.verify_pull(1)" >/dev/null
+[ "$(sql "SELECT count(verified_at) FROM sharadar.pulls")" = 1 ] || fail "the pull was not marked"
+closed "$(load 1 funds)" "the pull is closed"
+closed "INSERT INTO sharadar.pulls VALUES (3, 'p3', now(), 'p3', 'x', 'x')" "not the next pull"
+closed "INSERT INTO sharadar.pulls VALUES (2, 'p2', now(), 'p2', 'x', 'x', now())" "not the next pull"
+as sharadar_loader "INSERT INTO sharadar.pulls VALUES (2, 'p2', now(), 'p2', 'x', 'x'), (3, 'p3', now(), 'p3', 'x', 'x')"
+closed "$(load 2 funds)" "the pull is closed"
+# A table a later migration adds is append-only too.
+sql "BEGIN; SET LOCAL ROLE sharadar_owner; CREATE TABLE sharadar.later (x int); COMMIT"
+as sharadar_loader "INSERT INTO sharadar.later VALUES (1)"
+refused sharadar_loader "UPDATE sharadar.later SET x = 2"
+refused sharadar_loader "DELETE FROM sharadar.later"
+sql "DROP TABLE sharadar.later"
 refused sharadar_loader "TRUNCATE sharadar.stocks"
 refused sharadar_loader "DROP TABLE sharadar.stocks"
 refused sharadar_loader "CREATE TABLE public.copy (x int)"
@@ -109,7 +143,7 @@ refused sharadar_loader "CREATE TABLE public.copy (x int)"
 echo "== the readers read; nobody else does"
 for r in sharadar_checks sharadar_derived; do
   [ "$(as "$r" "SELECT count(*) FROM sharadar.stocks WHERE sec_id = 1")" -gt 100 ] || fail "$r cannot read"
-  refused "$r" "INSERT INTO sharadar.pulls VALUES (9, 'p9', now(), 'p9', 'x')"
+  refused "$r" "INSERT INTO sharadar.pulls VALUES (2, 'p2', now(), 'p2', 'x', 'x')"
   refused "$r" "SELECT sharadar.compress_before('stocks', 'infinity')"
   refused "$r" "CREATE TEMPORARY TABLE c AS SELECT * FROM sharadar.stocks"
 done

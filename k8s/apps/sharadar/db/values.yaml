@@ -1,10 +1,12 @@
 ---
 # The Sharadar database (data-estate phase 3f; design: chalupa-brain
 # workstreams/data-estate/briefs/2026-12-sharadar-storage-design.md).
-# The cluster's name, and the prefix of everything this chart makes. The
-# deletion drill renders the chart again as sharadar-scratch
-# (scripts/sharadar/scratch-up.sh).
-name: sharadar
+# The cluster's name, and the prefix of everything this chart makes. Never
+# `sharadar`: CloudNativePG runs the database as a service account of the
+# cluster's name, and that one is the account OpenBao trusts
+# (templates/secrets.yaml). The deletion drill renders the chart again as
+# sharadar-scratch (scripts/sharadar/scratch-up.sh).
+name: sharadar-db
 
 # The market database's image (k8s/apps/schwab/timescaledb/values.yaml): the
 # CI database test fails when the two differ.
@@ -51,4 +53,6 @@ logins:
     connectionLimit: 4
 
 migrations:
-  activeDeadlineSeconds: 900
+  # Each try waits 120 s for the database; a first volume and initdb can take longer.
+  backoffLimit: 6
+  activeDeadlineSeconds: 1800

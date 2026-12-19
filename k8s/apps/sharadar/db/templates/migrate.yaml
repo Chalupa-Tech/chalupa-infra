@@ -16,7 +16,11 @@ data:
   migrate.sh: |
 {{ .Files.Get "files/migrate.sh" | indent 4 }}
 ---
-# PostSync: runs once the Cluster is healthy. A failed Job stays.
+# PostSync, which does not wait for the database to accept logins (this Argo CD
+# has no health check for a CloudNativePG Cluster): the Job tries again instead.
+# A failed migration rolls back and changes nothing, so a retry is safe.
+# The Job carries the hash of every file it must apply, so one that sees an
+# older or partial ConfigMap fails and retries, and never reports success.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,7 +29,7 @@ metadata:
     argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 spec:
-  backoffLimit: 0
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
   activeDeadlineSeconds: {{ .Values.migrations.activeDeadlineSeconds }}
   template:
     metadata:
@@ -44,8 +48,19 @@ spec:
       containers:
         - name: migrate
           image: {{ .Values.image.name }}
-          command: ["bash", "/scripts/migrate.sh"]
+          command: ["bash", "-euc"]
+          args:
+            - |
+              cd "$MIGRATIONS_DIR"
+              sha256sum --check --strict --quiet <<< "$MIGRATIONS_SHA256"
+              ls -- *.sql | diff - <(sed 's/^[0-9a-f]*  //' <<< "$MIGRATIONS_SHA256")
+              exec bash /scripts/migrate.sh
           env:
+            - name: MIGRATIONS_SHA256
+              value: |-
+                {{- range $path, $_ := .Files.Glob "migrations/*.sql" }}
+                {{ $.Files.Get $path | sha256sum }}  {{ base $path }}
+                {{- end }}
             - name: PGHOST
               value: {{ .Values.name }}-rw
             - name: PGDATABASE
