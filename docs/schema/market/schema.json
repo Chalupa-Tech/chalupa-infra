@@ -862,7 +862,7 @@
   {
    "name": "public.price_daily",
    "type": "BASE TABLE",
-   "comment": "Used for: the model's labels (next month's return), its price and volume inputs, and the size rule of the free universe.\nDaily bars as delivered, one row per delivered version of a bar, from Schwab's price history. Read adjusted prices through price_series(symbol, as_of), which chooses one complete fetch per symbol, never from this table; raw_daily rows (adjustment none) are read by their fetch.",
+   "comment": "Used for: the model's labels (next month's return), its price and volume inputs, and the size rule of the free universe.\nDaily bars as delivered, one row per delivered version of a bar, from Schwab's price history. Read adjusted prices through price_series(symbol, as_of), which chooses one complete fetch per symbol, and a price as it stood at a time (a price floor, dollar volume) through price_levels(symbol, as_of), never from this table; raw_daily rows (adjustment none) are read by their fetch.",
    "columns": [
     {
      "name": "source",
@@ -1203,6 +1203,10 @@
     {
      "name": "corporate_actions_no_update",
      "def": "CREATE TRIGGER corporate_actions_no_update BEFORE UPDATE ON public.corporate_actions FOR EACH ROW EXECUTE FUNCTION price_no_update()"
+    },
+    {
+     "name": "corporate_actions_recorded_now",
+     "def": "CREATE TRIGGER corporate_actions_recorded_now BEFORE INSERT ON public.corporate_actions FOR EACH ROW EXECUTE FUNCTION corporate_action_recorded_now()"
     }
    ]
   },
@@ -1317,6 +1321,12 @@
      "type": "date",
      "nullable": true,
      "comment": "the date the id took its symbol by name alone, its SEC number missing from that day's file; NULL once the number agreed, and another number means another company"
+    },
+    {
+     "name": "cik_changed_on",
+     "type": "date",
+     "nullable": true,
+     "comment": "the snapshot date cik last changed under this id; a new name within 30 days of it means another company, as a new number does after a new name"
     },
     {
      "name": "security_class",

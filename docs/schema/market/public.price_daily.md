@@ -3,7 +3,7 @@
 ## Description
 
 Used for: the model's labels (next month's return), its price and volume inputs, and the size rule of the free universe.  
-Daily bars as delivered, one row per delivered version of a bar, from Schwab's price history. Read adjusted prices through price_series(symbol, as_of), which chooses one complete fetch per symbol, never from this table; raw_daily rows (adjustment none) are read by their fetch.
+Daily bars as delivered, one row per delivered version of a bar, from Schwab's price history. Read adjusted prices through price_series(symbol, as_of), which chooses one complete fetch per symbol, and a price as it stood at a time (a price floor, dollar volume) through price_levels(symbol, as_of), never from this table; raw_daily rows (adjustment none) are read by their fetch.
 
 ## Columns
 

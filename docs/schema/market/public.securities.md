@@ -14,6 +14,7 @@ One row per security, with our own id, minted from the daily listing snapshot by
 | former_name | text |  | true |  |  | the name before it last changed, or before the first of changes less than 30 days apart; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word |
 | name_changed_on | date |  | true |  |  | the snapshot date it last changed |
 | matched_by_name_on | date |  | true |  |  | the date the id took its symbol by name alone, its SEC number missing from that day's file; NULL once the number agreed, and another number means another company |
+| cik_changed_on | date |  | true |  |  | the snapshot date cik last changed under this id; a new name within 30 days of it means another company, as a new number does after a new name |
 | security_class | text |  | false |  |  | common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots); the last one told, when a new name tells none |
 | is_etf | boolean |  | true |  |  | the exchange list's fund flag |
 | cik | bigint |  | true |  |  | the SEC's number of the company that issued it, the newest known; it can change under one id (a new holding company) |

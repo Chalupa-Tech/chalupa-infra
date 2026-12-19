@@ -45,6 +45,7 @@ Corporate actions as known, one row each. Inferred rows come from a symbol's new
 | ---- | ---------- |
 | corporate_actions_no_delete | CREATE TRIGGER corporate_actions_no_delete BEFORE DELETE ON public.corporate_actions FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete() |
 | corporate_actions_no_update | CREATE TRIGGER corporate_actions_no_update BEFORE UPDATE ON public.corporate_actions FOR EACH ROW EXECUTE FUNCTION price_no_update() |
+| corporate_actions_recorded_now | CREATE TRIGGER corporate_actions_recorded_now BEFORE INSERT ON public.corporate_actions FOR EACH ROW EXECUTE FUNCTION corporate_action_recorded_now() |
 
 ---
 
