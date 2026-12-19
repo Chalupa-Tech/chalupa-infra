@@ -442,9 +442,11 @@ waited="$(exported "$(primary)" cnpg_sync_commit_wait_oldest_seconds)" || waited
 still_cut "$r" "$uid" || die "the replica was replaced while cut off, so what writes did says nothing about the cut"
 note "Replica cut off for 120 s" "$st; its pod's Ready: $ready"
 check "The primary's exporter reports commits waiting for over a minute" "oldest, in seconds: $waited" test -n "$waits"
-if writer_ok "$(( cut + 15000 ))"; then stalled=""; fi   # it has to last until the restart
 t2="$(ms)"; replace_replica restart >"$WORK/replace" 2>&1 || die "replace-replica.sh restart: $(tail -n 1 "$WORK/replace")"
 wait_for 300 "writes after the cut-off replica's pod was deleted" writer_ok "$(( t2 + 1000 ))"; up=$took
+# The stall has to have lasted until the restart: no row in between.
+writes >"$WORK/now" || die "cannot read the writer's log"
+if awk -v s="$(( cut + 15000 ))" -v e="$t2" '$1 > s && $1 < e && $2 == "ok" {f = 1} END {exit !f}' "$WORK/now"; then stalled=""; fi
 wait_for 900 "a new replica" settled
 gap "$t"; check "Replica cut off: replace-replica.sh restart ends the stall" "$up s after it; longest gap in writes $g" test -n "$stalled" -a "$up" -le 120
 
