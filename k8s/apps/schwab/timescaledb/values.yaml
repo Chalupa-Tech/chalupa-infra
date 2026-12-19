@@ -6,6 +6,17 @@ image:
   # digest; the CI migration DB test checks the tag against the Dockerfile.
   name: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-trixie@sha256:5f679ebe3d20c90ddd5a8b2b4f3076954a9e85d32b618a90bb0033b2d905b087
 
+# A primary and one replica, on these nodes (platform phase 144). dpi1 is left
+# out for memory: its 7-day peak is 55% of 8 GB, and an instance at its 2Gi
+# limit would take it past 80%.
+instances: 2
+nodes: [dpi2, dpi3]
+
+replication:
+  maxSlotWalKeepSize: 10GB
+  # Longer than rig_reader's statement_timeout (300s, migration 016).
+  maxStandbyDelay: 360s
+
 database:
   name: market
   appUser: marketstore
@@ -43,7 +54,7 @@ resources:
     memory: 512Mi
   # 1Gi was too small (2026-12-17 and 18): compressing price_daily peaked at
   # 866Mi, batched reads of it at 943Mi, and a read of the whole table was
-  # OOMKilled. A change here restarts the database: there is one instance.
+  # OOMKilled. A change here restarts both instances, the replica first.
   limits:
     memory: 2Gi
 

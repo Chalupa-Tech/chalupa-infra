@@ -8,7 +8,25 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  instances: 1
+  # A primary and one streaming replica. CloudNativePG promotes the replica by
+  # itself when the primary or its node is lost.
+  instances: {{ .Values.instances }}
+  affinity:
+    # One instance per node, and only on the nodes named: a pod elsewhere would
+    # either find no Longhorn disk for its strict-local volume (tpi1) or have
+    # too little memory (dpi1). A change here restarts the instances.
+    podAntiAffinityType: required
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values: {{ toJson .Values.nodes }}
+  # Straight to a fast shutdown. The default waits 180 s for clients to leave;
+  # ours hold their connections, so every restart took that long, and a primary
+  # cut off from the cluster would go on committing in open sessions meanwhile.
+  smartShutdownTimeout: 0
   # CloudNativePG generates the `timescaledb-superuser` Secret (Kubernetes only,
   # never OpenBao) that the timescaledb-migrate Job logs in with: the views,
   # functions and continuous aggregates it replaces are owned by postgres.
@@ -28,6 +46,28 @@ spec:
       # phase 26).
       # Superuser context, so CloudNativePG applies it on reload, not restart.
       wal_compression: lz4
+      # An absent replica's slot keeps WAL on the primary's volume without
+      # limit by default. Past this, the replica catches up from the archive or
+      # is cloned again.
+      max_slot_wal_keep_size: {{ .Values.replication.maxSlotWalKeepSize }}
+      # Let a long read finish on the replica (the rig's statement timeout is
+      # five minutes): feedback stops vacuum on the primary removing rows the
+      # read still needs, and the delays cover what feedback does not, such as
+      # the lock a chunk's compression takes. The price is that the replica can
+      # be that far behind, and a promotion can wait that long, while a read is
+      # in the way. A commit does not wait: it needs the WAL flushed, not applied.
+      hot_standby_feedback: "on"
+      max_standby_streaming_delay: {{ .Values.replication.maxStandbyDelay }}
+      max_standby_archive_delay: {{ .Values.replication.maxStandbyDelay }}
+    # A commit returns once the replica has its WAL on disk too. `preferred`:
+    # with no healthy replica, writes go on with one copy (alert
+    # MarketDatabaseNoReplica). `failoverQuorum`: a replica is promoted only if
+    # it is known to hold every commit acknowledged that way.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+      failoverQuorum: true
 
   bootstrap:
     initdb:

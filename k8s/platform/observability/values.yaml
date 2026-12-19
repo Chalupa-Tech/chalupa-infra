@@ -64,6 +64,7 @@ victoria-metrics-k8s-stack:
                 labelSelector:
                   matchLabels:
                     cnpg.io/cluster: timescaledb
+                    cnpg.io/instanceRole: primary
       storage:
         accessModes:
           - ReadWriteOnce
@@ -151,6 +152,7 @@ victoria-metrics-k8s-stack:
               labelSelector:
                 matchLabels:
                   cnpg.io/cluster: timescaledb
+                  cnpg.io/instanceRole: primary
     # Admin credentials are still reset from env vars on every boot — that
     # path remains independent of SQLite persistence (defense in depth in
     # case the PVC is ever recreated). See ADR-008 Appendix A.

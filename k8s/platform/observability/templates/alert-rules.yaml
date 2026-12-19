@@ -523,6 +523,35 @@ spec:
             summary: "A backup to MinIO on fw1, or its off-site copy, is unhealthy"
             description: "One of: no TimescaleDB base backup in 48h or WAL not reaching MinIO; an etcd server has not uploaded a snapshot in 48h; no successful OpenBao snapshot in 48h; the off-site copy to Backblaze B2 has not succeeded in 48h (`kubectl -n openbao get jobs` and the offsite-copy job logs; it needs fw1 and the internet). All three backups write to MinIO on fw1 (http://192.168.2.51:9000), so first check that fw1 is powered on. Then: `kubectl -n schwab-ddowell get backups.postgresql.cnpg.io` and the ContinuousArchiving condition on cluster/timescaledb; `kubectl get etcdsnapshotfiles.k3s.cattle.io` for s3 entries; `kubectl -n openbao get jobs` and the openbao-snapshot job logs. If fw1 will stay down, disable WAL archiving before the database volume fills. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
+        # The market database runs as a primary and one replica (platform phase
+        # 144). With no replica streaming, writes go on with one copy
+        # (dataDurability: preferred), so nothing else would say that losing
+        # the primary's node now loses data. 20 minutes outlasts a rolling
+        # restart and the clone of a new replica. The streaming count is the
+        # primary's; a replica reports 0.
+        - alert: MarketDatabaseNoReplica
+          expr: |
+            max(cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) < 1
+            or absent(cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*"})
+          for: 20m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The market database has no replica streaming"
+            description: "Writes continue on one copy, and losing the primary's node would need a restore. `kubectl -n schwab-ddowell get cluster timescaledb` and `kubectl -n schwab-ddowell get pods -l cnpg.io/cluster=timescaledb -o wide`. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+
+        # A read on the replica can hold its replay back for up to
+        # max_standby_streaming_delay (6 minutes, the timescaledb chart), so
+        # the threshold is above that.
+        - alert: MarketDatabaseReplicaLagging
+          expr: max(cnpg_pg_replication_lag{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) > 900
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The market database's replica is more than 15 minutes behind"
+            description: "Reads on the replica are stale, and a promotion would have to replay the difference first. Look for a long read on the replica (`pg_stat_activity`) and for errors in its pod's log."
+
         # Data-estate phase 3e: the Sharadar lockout is proved weekly by
         # lockout-probe/lockout-probe, against a canary that
         # sharadar/canary-verify checks whole an hour before. A failed run

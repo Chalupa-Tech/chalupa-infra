@@ -3,7 +3,8 @@
 
 Reads the preferred pod anti-affinity of vmsingle, VictoriaLogs and Grafana
 from their values files and plays the kube-scheduler's InterPodAffinity
-scoring over three site-dpi nodes with timescaledb's primary on one of them.
+scoring over three site-dpi nodes with timescaledb's primary on one of them
+and its replica on another (platform phase 144).
 
 Scoring, as the scheduler does it for preferred terms: a node loses (anti-
 affinity) or gains (affinity) a term's weight for every pod on it that the
@@ -19,7 +20,7 @@ spread (docs/runbooks/longhorn-backups.md, "Check").
 
 Every placement order and every tie-break is tried. Each must end with:
   - vmsingle, VictoriaLogs and Grafana on three different nodes;
-  - Grafana not on the database's node.
+  - Grafana not on the database primary's node.
 Needs python3 with PyYAML. No cluster, no network.
 """
 import itertools
@@ -57,7 +58,8 @@ PODS = {
                       "terms": terms(vl["server"]["affinity"])},
     "grafana": {"ns": "observability", "labels": {"app.kubernetes.io/name": "grafana"},
                 "terms": terms(obs["grafana"]["affinity"])},
-    "timescaledb": {"ns": "schwab-ddowell", "labels": {"cnpg.io/cluster": "timescaledb"}, "terms": []},
+    "timescaledb": {"ns": "schwab-ddowell", "labels": {"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "primary"}, "terms": []},
+    "replica": {"ns": "schwab-ddowell", "labels": {"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "replica"}, "terms": []},
 }
 STORES = ["vmsingle", "victoria-logs", "grafana"]
 NODES = ["dpi1", "dpi2", "dpi3"]
@@ -111,9 +113,9 @@ def outcomes(order, placed):
 
 failures = []
 checked = 0
-for db_node in NODES:
+for db_node, replica_node in itertools.permutations(NODES, 2):
     for order in itertools.permutations(STORES):
-        for final in outcomes(list(order), {"timescaledb": db_node}):
+        for final in outcomes(list(order), {"timescaledb": db_node, "replica": replica_node}):
             checked += 1
             stores = [final[s] for s in STORES]
             if len(set(stores)) != 3:
@@ -122,7 +124,7 @@ for db_node in NODES:
                 failures.append(f"order {order}, db on {db_node}: Grafana on the database node {final}")
 
 # The case the review named: stores on two nodes, database on the third.
-case = {"timescaledb": "dpi3", "vmsingle": "dpi1", "victoria-logs": "dpi2"}
+case = {"timescaledb": "dpi3", "replica": "dpi2", "vmsingle": "dpi1", "victoria-logs": "dpi2"}
 g = {n: score("grafana", n, case) for n in NODES}
 if max(g, key=g.get) == "dpi3" or g["dpi3"] >= max(g["dpi1"], g["dpi2"]):
     failures.append(f"stores on dpi1/dpi2, database on dpi3: Grafana scores {g}, prefers the database node")
