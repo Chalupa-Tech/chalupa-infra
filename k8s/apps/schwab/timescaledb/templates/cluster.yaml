@@ -30,10 +30,9 @@ spec:
   smartShutdownTimeout: 0
   # No `probes.readiness.type: streaming`, though a replica that answers its
   # probes and cannot reach the primary stalls every commit meanwhile
-  # (MarketDatabaseWritesStalled). On CloudNativePG 1.30.2 a new replica never
-  # becomes ready with it and the settings below (cloudnative-pg#10547, met in
-  # the rehearsal, fixed in 1.30.3), and while the only replica is not ready a
-  # lost primary is neither replaced nor restarted (#12043, open).
+  # (MarketDatabaseWritesStalled). With it, while the only replica is not ready,
+  # a lost primary is neither replaced nor restarted (cloudnative-pg#12043, open
+  # on 2026-12-19).
   # CloudNativePG generates the `timescaledb-superuser` Secret (Kubernetes only,
   # never OpenBao) that the timescaledb-migrate Job logs in with: the views,
   # functions and continuous aggregates it replaces are owned by postgres.
@@ -54,8 +53,8 @@ spec:
       # Superuser context, so CloudNativePG applies it on reload, not restart.
       wal_compression: lz4
       # An absent replica's slot keeps WAL on the primary's volume without
-      # limit by default. Past this, the replica catches up from the archive or
-      # is cloned again.
+      # limit by default. Past this the slot is lost and the replica has to be
+      # rebuilt (MarketDatabaseReplicaSlotLost, scripts/timescaledb/replace-replica.sh).
       max_slot_wal_keep_size: {{ .Values.replication.maxSlotWalKeepSize }}
       # Let a long read finish on the replica (the rig's statement timeout is
       # five minutes): feedback stops vacuum on the primary removing rows the

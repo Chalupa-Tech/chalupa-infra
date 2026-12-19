@@ -1,6 +1,9 @@
-# One more metric from CloudNativePG's exporter: commits waiting for the
-# replica (platform phase 144). The stock metrics count replicas that are
-# connected, not ones that answer. Read by the alert MarketDatabaseWritesStalled.
+# Two more metrics from CloudNativePG's exporter (platform phase 144), each from
+# the primary only: the replica would answer 0 and hide that the primary's is gone.
+# sync_commit_wait: commits waiting for the replica. The stock metrics count
+#   replicas that are connected, not ones that answer (MarketDatabaseWritesStalled).
+# replica_slot: the replica's slot was dropped for keeping too much WAL. The stock
+#   slot metric, a distance in bytes, has no value then (MarketDatabaseReplicaSlotLost).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,6 +13,7 @@ metadata:
 data:
   queries: |
     sync_commit_wait:
+      primary: true
       query: "SELECT count(*) AS sessions, COALESCE(max(EXTRACT(EPOCH FROM now() - query_start)), 0)::float AS oldest_seconds FROM pg_catalog.pg_stat_activity WHERE wait_event_type = 'IPC' AND wait_event = 'SyncRep'"
       metrics:
         - sessions:
@@ -18,3 +22,13 @@ data:
         - oldest_seconds:
             usage: "GAUGE"
             description: "How long the oldest of them has waited"
+    replica_slot:
+      primary: true
+      query: "SELECT slot_name, (COALESCE(wal_status, '') = 'lost')::int AS lost FROM pg_catalog.pg_replication_slots WHERE pg_catalog.starts_with(slot_name::text, '_cnpg_')"
+      metrics:
+        - slot_name:
+            usage: "LABEL"
+            description: "The replica's replication slot"
+        - lost:
+            usage: "GAUGE"
+            description: "1 when the WAL it needs is gone: the replica has to be rebuilt"

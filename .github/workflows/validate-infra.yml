@@ -127,6 +127,8 @@ jobs:
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
               - 'scripts/ci-tests/market-database-alert*'
+              - 'scripts/ci-tests/replace-replica-test.sh'
+              - 'scripts/timescaledb/replace-replica.sh'
               # The replica-lag alert's threshold is checked against this chart.
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/placement-test.py'
@@ -426,6 +428,7 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/market-database-alert-test.sh
+          scripts/ci-tests/replace-replica-test.sh
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py

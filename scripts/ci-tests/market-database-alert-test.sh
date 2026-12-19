@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests for MarketDatabaseNoReplica, MarketDatabaseWritesStalled and
-# MarketDatabaseReplicaLagging (platform phase 144): renders alert-rules.yaml, takes the rules out and
-# runs them against the simulated series in market-database-alert.test.yaml.
+# Unit tests for the MarketDatabase* alerts (platform phase 144): renders
+# alert-rules.yaml, takes the rules out and runs them against the simulated series in market-database-alert.test.yaml.
 # Also: the lag alert must sit above the replay delay the database allows and
 # below the WAL it keeps for an absent replica.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
@@ -26,7 +25,7 @@ WORK="$work" python3 -I - <<'PY' || fail "extracting the rules"
 import os, re, yaml
 work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-names = ("MarketDatabaseNoReplica", "MarketDatabaseReplicaLagging", "MarketDatabaseWritesStalled")
+names = ("MarketDatabaseNoReplica", "MarketDatabaseReplicaLagging", "MarketDatabaseWritesStalled", "MarketDatabaseReplicaSlotLost")
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == sorted(names), [r["alert"] for r in rules]
 for r in rules:
@@ -41,13 +40,18 @@ for p in ("max_standby_streaming_delay", "max_standby_archive_delay"):
     assert threshold > delay, (p, delay, "is not under the lag alert's threshold", threshold)
 kept = int(re.fullmatch(r"(\d+)GB", params["max_slot_wal_keep_size"])[1]) * 2**30
 assert behind < kept, ("the byte threshold", behind, "is not under the WAL kept for a replica", kept)
-# The metric the stall alert reads is the chart's own query.
+# The chart's own metrics that the alerts read exist, and only the primary
+# exports them: the replica's 0 would hide that the primary's are gone.
 docs = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d]
 ref = cl["spec"]["monitoring"]["customQueriesConfigMap"][0]
 cm = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == ref["name"]][0]
-own = {"cnpg_%s_%s" % (q, k) for q, v in yaml.safe_load(cm["data"][ref["key"]]).items() for m in v["metrics"] for k in m}
-stall = [r["expr"] for r in rules if r["alert"] == "MarketDatabaseWritesStalled"][0]
-assert "cnpg_sync_commit_wait_oldest_seconds" in own and "cnpg_sync_commit_wait_oldest_seconds{" in stall, own
+queries = yaml.safe_load(cm["data"][ref["key"]])
+own = {"cnpg_%s_%s" % (q, k) for q, v in queries.items() for m in v["metrics"] for k in m}
+for metric, alert in (("cnpg_sync_commit_wait_oldest_seconds", "MarketDatabaseWritesStalled"),
+                      ("cnpg_replica_slot_lost", "MarketDatabaseReplicaSlotLost")):
+    assert metric in own and metric + "{" in [r["expr"] for r in rules if r["alert"] == alert][0], (metric, own)
+for name, query in queries.items():
+    assert query.get("primary") is True, (name, "must run on the primary only")
 assert cl["spec"]["instances"] >= 2, "the alert expects a replica and the chart runs none"
 yaml.safe_dump({"groups": [{"name": "market-database", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
@@ -55,4 +59,4 @@ PY
 cp "$root/scripts/ci-tests/market-database-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: MarketDatabaseNoReplica, MarketDatabaseWritesStalled, MarketDatabaseReplicaLagging"
+echo "PASS: MarketDatabaseNoReplica, MarketDatabaseWritesStalled, MarketDatabaseReplicaLagging, MarketDatabaseReplicaSlotLost"

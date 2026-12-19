@@ -8,11 +8,14 @@
 #      time the clone, the primary's restart and what writers see;
 #   3. ROUNDS times: kill the primary with no grace, time the gap in writes and
 #      count acknowledged rows missing afterwards;
+#      then twice with the replica just back and still short of writes that the
+#      primary acknowledged alone: it must not be promoted without them;
 #   4. cut the primary's pod off the network while it still runs, with a
 #      session open inside it that goes on writing, and check that nothing it
 #      acknowledged is missing from the promoted replica;
 #   5. kill the replica, then cut it off while its node still probes it as
-#      well: how long writes stall, and that deleting its pod ends it;
+#      well: how long writes stall, and that replace-replica.sh restart ends it;
+#      then keep it away until its slot is lost: replace-replica.sh rebuild;
 #   6. a 290 s read on the replica while the primary locks and vacuums the
 #      table it reads;
 #   7. a report with a verdict; on a pass the namespace and its volumes go.
@@ -45,6 +48,7 @@ DB=market
 # Has `ip` and `nc`, which the database's image does not.
 NET_IMAGE="docker.io/library/busybox:1.37"
 CHART="$(cd "$(dirname "$0")/../.." && pwd)/k8s/apps/schwab/timescaledb"
+REPLACE="$(cd "$(dirname "$0")" && pwd)/replace-replica.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/replica-rehearsal.XXXXXX")"
 
 [[ "$NS" =~ ^db-replicas-[a-z0-9-]+$ ]] || { echo "NS must start with db-replicas-" >&2; exit 2; }
@@ -114,11 +118,14 @@ print(json.dumps({"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
 PY
 }
 
-# The chart's own metric for commits that wait, as `sessions|oldest`.
-WAITING="$(python3 -I -c '
+# The chart's own metrics: commits that wait, as `sessions|oldest`, and the
+# replica's slot, as `name|lost`.
+chart_query() { python3 -I -c '
 import sys, yaml
 cm = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
-print(yaml.safe_load(cm["data"]["queries"])["sync_commit_wait"]["query"])' "$WORK/render.yaml")"
+print(yaml.safe_load(cm["data"]["queries"])[sys.argv[2]]["query"])' "$WORK/render.yaml" "$1"; }
+WAITING="$(chart_query sync_commit_wait)"
+SLOT="$(chart_query replica_slot)"
 
 # --- helpers ----------------------------------------------------------------
 q() { local pod="$1"; shift; k exec "$pod" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" "$@"; }
@@ -139,6 +146,20 @@ in_sync() { [[ "$(q "$(primary)" -c "SELECT count(*) FROM pg_stat_replication WH
 # Failover is allowed only once the primary has filled this in (again).
 quorum_known() { [[ "$(k get failoverquorum "$C" -o jsonpath='{.status.standbyNumber}')" == 1 ]]; }
 settled() { healthy 2 && in_sync && quorum_known; }
+# The chart's alert metric, as the primary answers it.
+slot_lost() { [[ "$(q "$(primary)" -c "$SLOT")" == "_cnpg_${1//-/_}|1" ]]; }
+no_slot_lost() { local o; o="$(q "$(primary)" -c "$SLOT")" && [[ -n "$o" && "$o" != *"|1"* ]]; }
+# fence <pod>: stops postgres there, and keeps it stopped while its pod stays.
+fence() { k annotate cluster "$C" --overwrite "cnpg.io/fencedInstances=[\"$1\"]" >/dev/null || die "cannot fence $1"; }
+unfence() { k annotate cluster "$C" cnpg.io/fencedInstances- >/dev/null || die "cannot lift the fence"; }
+connected() { q "$(primary)" -c "SELECT count(*) FROM pg_stat_replication"; }
+gone_quiet() { [[ "$(connected)" == 0 ]]; }
+come_back() { [[ "$(connected)" == 1 ]]; }
+# bulk <MB>: that much WAL, without a commit that would wait for the replica.
+bulk() { q "$(primary)" -c "SELECT count(pg_logical_emit_message(false, 'rehearsal', repeat(md5(g::text), 32768))) FROM generate_series(1, $1) g" >/dev/null || die "cannot write $1 MB of WAL"; }
+wal_kept() { [[ "$(q "$(primary)" -c 'SHOW max_slot_wal_keep_size')" == "$1" ]]; }
+keep_wal() { k patch cluster "$C" --type=merge -p "{\"spec\":{\"postgresql\":{\"parameters\":{\"max_slot_wal_keep_size\":\"$1\"}}}}" >/dev/null || die "cannot set max_slot_wal_keep_size"; wait_for 180 "max_slot_wal_keep_size $1" wal_kept "$1"; }
+replace_replica() { KUBECTL="${KUBECTL:-kubectl}" NS="$NS" CLUSTER="$C" "$REPLACE" "$1"; }
 promoted_from() { local p; p="$(primary)"; [[ -n "$p" && "$p" != "$1" && "$(q "$p" -c 'SELECT pg_is_in_recovery()')" == f ]]; }
 
 # The writer: one new connection and one row at a time through the -rw
@@ -316,6 +337,31 @@ for i in $(seq "$ROUNDS"); do
   note "Round $i: two instances in sync again" "$(( $(now) - start )) s after the kill"
 done
 
+# --- 3b. the primary dies while the replica is catching up --------------------
+# The replica is away, the primary acknowledges writes alone, the replica comes
+# back, and the primary is killed: first before the operator may promote it,
+# then at the moment it may. Either the replica has those writes by then or the
+# old primary has to come back (cloudnative-pg#12023).
+for when in "before the replica caught up" "as soon as it could be promoted"; do
+  wait_for 900 "settled before the returning replica's round" settled
+  old="$(primary)"; r="$(replica)"; fence "$r"
+  wait_for 180 "the fenced replica gone" gone_quiet
+  t="$(ms)"; wait_for 180 "writes without the replica" writer_ok "$t"
+  nap 10; bulk 800
+  alone="$(writes | awk -v s="$t" '$1 > s && $2 == "ok" {c++} END {print c + 0}')"
+  (( alone > 0 )) || die "the primary acknowledged nothing alone, so the round would prove nothing"
+  unfence
+  if [[ "$when" == before* ]]; then wait_for 300 "the replica connected again" come_back
+  else wait_for 600 "the replica fit to be promoted" quorum_known; fi
+  if quorum_known; then could="it could be promoted"; else could="it could not yet be promoted"; fi
+  t="$(ms)"; k delete pod "$old" --grace-period=0 --force >/dev/null 2>&1
+  wait_for 600 "writes after the primary was killed" writer_ok "$(( t + 2000 ))"
+  wait_for 900 "two instances in sync after the returning replica's round" settled
+  count_lost; gap "$t"
+  if [[ "$(primary)" == "$old" ]]; then who="the old primary came back"; else who="the replica was promoted"; fi
+  check "Primary killed $when: no acknowledged row lost" "$lost of $acked missing, $alone acknowledged without the replica; at the kill $could; $who; gap in writes $g" test "$lost" = 0
+done
+
 # --- 4. the primary is cut off but still runs -------------------------------
 old="$(primary)"; uid="$(uid_of "$old")"; net_up "$old"
 # One session, opened before the cut over the pod's own socket. `inside|n` is
@@ -374,10 +420,29 @@ waited="$(q "$(primary)" -c "$WAITING")" || die "cannot ask the primary what wai
 still_cut "$r" "$uid" || die "the replica was replaced while cut off, so what writes did says nothing about the cut"
 note "Replica cut off for 120 s" "$st; its pod's Ready: $ready"
 check "The chart's metric sees commits waiting for over a minute" "sessions, oldest in seconds: ${waited/|/, }" awk -v w="${waited#*|}" 'BEGIN {exit !(w > 60)}'
-t2="$(ms)"; k delete pod "$r" --grace-period=0 --force >/dev/null 2>&1
+t2="$(ms)"; replace_replica restart >"$WORK/replace" 2>&1 || die "replace-replica.sh restart: $(tail -n 1 "$WORK/replace")"
 wait_for 300 "writes after the cut-off replica's pod was deleted" writer_ok "$(( t2 + 1000 ))"; up=$took
 wait_for 900 "a new replica" settled
-gap "$t"; check "Replica cut off: deleting its pod ends the stall" "$up s after it; longest gap in writes $g" test -n "$stalled" -a "$up" -le 120
+gap "$t"; check "Replica cut off: replace-replica.sh restart ends the stall" "$up s after it; longest gap in writes $g" test -n "$stalled" -a "$up" -le 120
+
+# --- 5b. the replica is away for too long -----------------------------------
+kept="$(q "$(primary)" -c 'SHOW max_slot_wal_keep_size')"; keep_wal 64MB
+P="$(primary)"; r="$(replica)"; fence "$r"
+wait_for 180 "the fenced replica gone" gone_quiet
+lose_slot() { bulk 400; q "$P" -c CHECKPOINT >/dev/null; slot_lost "$r"; }
+wait_for 600 "the replica's slot lost, as the chart's metric tells it" lose_slot
+unfence; t="$(ms)"; nap 90
+ready="$(k get pod "$r" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"
+if writer_ok "$(( $(ms) - 20000 ))"; then st="writes go on"; else st="writes hang"; fi
+note "Replica back after its slot was lost, 90 s later" "$st; its pod's Ready: $ready; connected replicas: $(connected)"
+check "A lost slot does not mend itself" "the chart's metric still says lost" slot_lost "$r"
+if replace_replica restart >"$WORK/replace" 2>&1; then refused=""; else refused=1; fi
+check "replace-replica.sh restart refuses a lost slot" "$(tail -n 1 "$WORK/replace" | head -c 160)" test -n "$refused"
+start=$(now); replace_replica rebuild >"$WORK/replace" 2>&1 || die "replace-replica.sh rebuild: $(tail -n 1 "$WORK/replace")"
+wait_for 1800 "the replica rebuilt and in sync" settled; up=$(( $(now) - start ))
+drop_volumes 2; keep_wal "$kept"
+gap "$t"; count_lost
+check "Slot lost: replace-replica.sh rebuild brings a replica back" "$up s to two instances in sync; longest gap in writes $g; $lost of $acked missing" eval 'no_slot_lost && test "$lost" = 0 -a "$(primary)" = "$P"'
 
 # --- 6. a long read on the replica ------------------------------------------
 P="$(primary)"; r="$(replica)"
