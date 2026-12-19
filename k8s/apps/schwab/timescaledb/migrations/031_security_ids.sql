@@ -40,8 +40,9 @@
 --
 -- When in doubt, two ids: a company split in two loses history, two companies under one id are joined prices.
 -- The SEC's file can lag the lists, so a symbol's new name can arrive days before its new number. A number that
--- changes within 30 days of the name is another company from the day the number arrives; until then its days
--- are dated to the old id.
+-- changes within 30 days of the name is another company from the day the number arrives (until then its days are
+-- dated to the old id), unless both names start with the same distinctive word: that is a company under a new
+-- parent, as Sysco Corporation became Sysco Holdings Corporation on 2026-12-18, the one case in the first 11 days.
 --
 -- Names, classes, fund flags and listing symbols come from Nasdaq Trader (personal, non-commercial use; 014).
 -- A purge of its rows there stops this job (no list to read), so pause it first with alter_job, then also run
@@ -188,11 +189,17 @@ BEGIN
     SELECT count(*) INTO n_number FROM sid_now n JOIN sid_was w USING (symbol) WHERE n.cik <> w.cik;
     -- `fresh`: a symbol in need of an id; `freed`: a security without its symbol.
     -- The same symbol keeps its id unless another company has it: its name and its number both changed (the name
-    -- up to 30 days before the number), or its name did and the number went to a symbol that is new today.
+    -- up to 30 days before the number, and to one that starts otherwise), or its name did and the number went to a symbol that is new today.
     UPDATE sid_now n SET fresh = false FROM sid_was w
      WHERE w.symbol = n.symbol
-       AND NOT coalesce(n.cik <> w.cik AND (n.name IS DISTINCT FROM w.name
-                                            OR (w.name_changed_on >= r.snapshot_date - 30 AND w.former_name IS DISTINCT FROM n.name)), false)
+       AND NOT coalesce(n.cik <> w.cik AND EXISTS (
+             SELECT 1 FROM (SELECT CASE WHEN n.name IS DISTINCT FROM w.name THEN w.name
+                                        WHEN w.name_changed_on >= r.snapshot_date - 30 THEN w.former_name END AS old_name) o
+              CROSS JOIN LATERAL (SELECT regexp_replace(lower(split_part(n.name, ' ', 1)), '[^a-z0-9]', '', 'g') AS new_word,
+                                         regexp_replace(lower(split_part(o.old_name, ' ', 1)), '[^a-z0-9]', '', 'g') AS old_word) f
+              WHERE o.old_name <> n.name
+                AND (f.new_word <> f.old_word OR length(f.new_word) < 3
+                     OR f.new_word IN ('the', 'new', 'first', 'american', 'united', 'national', 'general', 'global', 'international'))), false)
        AND NOT (n.cik IS NULL AND n.name IS DISTINCT FROM w.name
                 AND EXISTS (SELECT 1 FROM sid_now m WHERE m.cik = w.cik AND m.cls = w.cls
                                                       AND NOT EXISTS (SELECT 1 FROM sid_was x WHERE x.symbol = m.symbol)));
@@ -351,7 +358,7 @@ COMMENT ON TABLE public.securities IS
 One row per security, with our own id, minted from the daily listing snapshot by assign_security_ids() and from nothing else. The attributes are the newest known, not as of a date.';
 COMMENT ON COLUMN public.securities.security_id IS 'our id: never reused and never changed; it starts on 2026-12-08, the first snapshot';
 COMMENT ON COLUMN public.securities.name IS 'the newest name in Nasdaq Trader''s lists; NULL after a purge of that source';
-COMMENT ON COLUMN public.securities.former_name IS 'the name before this one, NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol';
+COMMENT ON COLUMN public.securities.former_name IS 'the name before this one, NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word';
 COMMENT ON COLUMN public.securities.name_changed_on IS 'the snapshot date the name last changed';
 COMMENT ON COLUMN public.securities.security_class IS 'common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots)';
 COMMENT ON COLUMN public.securities.is_etf IS 'the exchange list''s fund flag';

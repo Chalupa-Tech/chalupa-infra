@@ -2102,16 +2102,18 @@ job031 false "1 hour"
 # The SEC's file late: LATE's new name comes a day before its new number, SWP's holder takes its number to SWQ while
 # SWP's new company has none yet. RB's number changes alone. OLDA becomes OLDB.
 name031() { sql "SELECT name FROM securities WHERE security_id = $1"; }
-listing031 2090-01-07 "${keep[@]}" "LATE|Late Old|common|30" "RB|Reb|common|31" "SWP|Swap Co|common|32" "OLDA|Alias|common|33"
-listing031 2090-01-08 "${keep[@]}" "LATE|Late New|common|30" "RB|Reb|common|31" "SWP|Swap Taker|common|" "SWQ|Swap Holder|common|32" "OLDB|Alias|common|33"
-listing031 2090-01-09 "${keep[@]}" "LATE|Late New|common|40" "RB|Reb|common|41" "SWP|Swap Taker|common|42" "SWQ|Swap Holder|common|32"
+listing031 2090-01-07 "${keep[@]}" "LATE|Elder Works|common|30" "SYSH|Sysco Corporation|common|35" "FRST|First Alpha|common|37" "RB|Reb|common|31" "SWP|Swap Co|common|32" "OLDA|Alias|common|33"
+listing031 2090-01-08 "${keep[@]}" "LATE|Junior Works|common|30" "SYSH|Sysco Holdings Corporation|common|35" "FRST|First Beta|common|38" "RB|Reb|common|31" "SWP|Swap Taker|common|" "SWQ|Swap Holder|common|32" "OLDB|Alias|common|33"
+listing031 2090-01-09 "${keep[@]}" "LATE|Junior Works|common|40" "SYSH|Sysco Holdings Corporation|common|36" "RB|Reb|common|41" "SWP|Swap Taker|common|42" "SWQ|Swap Holder|common|32"
 # Both of OLDA and OLDB back at once, and FB under another fund of its trust.
-listing031 2090-01-10 "${keep[@]}" "LATE|Late New|common|40" "RB|Reb|common|41" "OLDA|Alias|common|33" "OLDB|Alias|common|33" "FB|Fund Z|other|50"
+listing031 2090-01-10 "${keep[@]}" "LATE|Junior Works|common|40" "SYSH|Sysco Holdings Corporation|common|36" "RB|Reb|common|41" "OLDA|Alias|common|33" "OLDB|Alias|common|33" "FB|Fund Z|other|50"
 assign031
 same031 LATE 2090-01-07 LATE 2090-01-08 "a new name alone"
 other031 LATE 2090-01-08 LATE 2090-01-09 "a new number a day after a new name"
-[ "$(name031 "$(id031 LATE 2090-01-07)")/$(name031 "$(id031 LATE 2090-01-09)")" = "Late Old/Late New" ] || fail "031: LATE's two companies are not named apart"
+[ "$(name031 "$(id031 LATE 2090-01-07)")/$(name031 "$(id031 LATE 2090-01-09)")" = "Elder Works/Junior Works" ] || fail "031: LATE's two companies are not named apart"
 same031 RB 2090-01-07 RB 2090-01-09 "a new number alone, again"
+same031 SYSH 2090-01-07 SYSH 2090-01-09 "a new parent under a name that starts the same"
+other031 FRST 2090-01-07 FRST 2090-01-08 "two companies whose names start with a common word"
 other031 SWP 2090-01-07 SWP 2090-01-08 "a symbol whose company took its number to another symbol"
 same031 SWP 2090-01-07 SWQ 2090-01-08 "the company that moved"
 same031 SWP 2090-01-08 SWP 2090-01-09 "the taker's number, when it comes"
