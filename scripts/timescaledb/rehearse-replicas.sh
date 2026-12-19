@@ -17,9 +17,11 @@
 #      table it reads;
 #   7. a report with a verdict; on a pass the namespace and its volumes go.
 #
-# A row counts as acknowledged only if psql reported the insert and no warning:
-# a commit whose wait for the replica is cancelled returns a warning, not an
-# error. Live is only read: its backup list and the backup Secret.
+# A row counts as acknowledged if psql reported the insert, with a warning or
+# without: a commit whose wait for the replica is cancelled can return one with
+# its success, and a client would take that as saved. Live is only read: its
+# backup list and the backup Secret. Exit 0: passed and cleaned up; 1: failed or
+# stopped; 3: passed, and something is left to delete.
 #
 # Usage: [KUBECTL="sudo -u <admin> kubectl --kubeconfig=<file>"] [ROUNDS=3] [KEEP=1] \
 #          [NS=db-replicas-<run>] [REPORT=<file>] scripts/timescaledb/rehearse-replicas.sh
@@ -112,6 +114,12 @@ print(json.dumps({"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
 PY
 }
 
+# The chart's own metric for commits that wait, as `sessions|oldest`.
+WAITING="$(python3 -I -c '
+import sys, yaml
+cm = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
+print(yaml.safe_load(cm["data"]["queries"])["sync_commit_wait"]["query"])' "$WORK/render.yaml")"
+
 # --- helpers ----------------------------------------------------------------
 q() { local pod="$1"; shift; k exec "$pod" -c postgres -- psql -X -v ON_ERROR_STOP=1 -At -d "$DB" "$@"; }
 primary() { k get cluster "$C" -o jsonpath='{.status.currentPrimary}'; }
@@ -161,7 +169,7 @@ spec:
           n=0
           while :; do
             n=\$((n + 1))
-            if out=\$(timeout 5 psql -X -At -c "INSERT INTO rehearsal_writes (src, n) VALUES ('svc', \$n)" 2>&1) && [ "\$out" = "INSERT 0 1" ]
+            if out=\$(timeout 5 psql -X -At -c "INSERT INTO rehearsal_writes (src, n) VALUES ('svc', \$n)" 2>&1) && echo "\$out" | grep -qx "INSERT 0 1"
             then echo "\$(date +%s%3N) ok \$n"; else echo "\$(date +%s%3N) no \$n \$(echo \$out | head -c 200)"; fi
             sleep 0.1
           done
@@ -172,8 +180,10 @@ YAML
 writes() { k logs writer --tail=-1; }
 # writer_ok <ms>: a row was acknowledged after that time.
 writer_ok() { writes >"$WORK/now" && awk -v s="$1" '$1 > s && $2 == "ok" {f = 1} END {exit !f}' "$WORK/now"; }
-# gap <from ms>: the longest time between two acknowledged rows since then.
-gap() { writes | awk -v s="$1" '$2 == "ok" {if (p && $1 >= s && $1 - p > m) m = $1 - p; p = $1} END {printf "%.1f s", m / 1000}'; }
+# gap <from ms>: sets `g`, the longest time between two acknowledged rows since then.
+g=""
+gap() { writes >"$WORK/now" || die "cannot read the writer's log"
+  g="$(awk -v s="$1" '$2 == "ok" {if (p && $1 >= s && $1 - p > m) m = $1 - p; if ($1 >= s) c++; p = $1} END {if (!c) exit 1; printf "%.1f s", m / 1000}' "$WORK/now")" || die "no acknowledged row to measure a gap with"; }
 # count_lost: sets `lost`, the acknowledged rows (of both writers) the current
 # primary does not have, and `acked`, how many were acknowledged. The log is
 # read before the table, so a row still on its way is not counted.
@@ -230,9 +240,10 @@ cannot_write() { local s l
   [[ "$l" == *"Local Address"* ]] || { how="unknown: netstat printed no table"; return 1; }
   if grep -Eq ':5432[[:space:]]' <<<"$l"; then how="unknown: postgres listens and did not answer"; return 1; fi
   how="postgres is not running there: nothing listens on 5432"; }
-# heal <pod>: gives them back; a pod that was replaced has its own already.
-heal() { local pod="$1" r dst gw
-  net "$pod" true 2>/dev/null || { log "$pod was replaced while cut off"; return 0; }
+# heal <pod> <uid>: gives them back; a pod that was replaced has its own already.
+heal() { local pod="$1" r dst gw u
+  u="$(uid_of "$pod")" || die "cannot read $pod to give its network back"
+  [[ "$u" == "$2" ]] || { log "$pod was replaced while cut off"; return 0; }
   while IFS= read -r r; do read -r dst _ gw _ <<<"$r"
     net "$pod" ip route add "$dst" via "$gw"; done <<<"$routes"; }
 
@@ -260,10 +271,13 @@ wait_for 1800 "the restore" healthy 1
 note "Restore to one healthy instance" "$took s"
 k delete secret "$S3_SECRET" >/dev/null
 # Volumes of this class are Retain; the scratch ones are to go with the namespace.
-drop_volumes() { local pv
-  for pv in $(kc get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}"); do
-    kc patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' >/dev/null; done; }
-drop_volumes
+# drop_volumes <how many there must be at least>.
+our_volumes() { kc get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}"; }
+drop_volumes() { local pv pvs; pvs="$(our_volumes)" || die "cannot list the copy's volumes"
+  (( $(wc -w <<<"$pvs") >= $1 )) || die "expected $1 volumes of the copy, found: $pvs"
+  for pv in $pvs; do
+    kc patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' >/dev/null || die "cannot mark $pv to be deleted"; done; }
+drop_volumes 1
 P="$(primary)"
 q "$P" -c "CREATE TABLE rehearsal_writes (src text, n bigint, at timestamptz DEFAULT clock_timestamp(), PRIMARY KEY (src, n))" >/dev/null
 writer_up
@@ -276,13 +290,14 @@ uid="$(uid_of "$P")"; pm="$(started "$P")"; t="$(ms)"
 k apply -f - >/dev/null <<<"$after" || die "the operator refused the chart's settings"
 wait_for 1800 "two healthy instances, in sync" settled
 kill "$top" 2>/dev/null || true; wait "$top" 2>/dev/null || true
-drop_volumes
-note "Settings applied, to two instances in sync" "$took s; dpi3 CPU peak $(awk '{sub("%", "", $3); if ($3 + 0 > m) m = $3 + 0} END {print m + 0}' "$WORK/top")%"
+drop_volumes 2
+cpu="$(awk '{sub("%", "", $3); if ($3 + 0 > m) m = $3 + 0} END {if (m) print m "%"; else print "not read"}' "$WORK/top")"
+note "Settings applied, to two instances in sync" "$took s; dpi3 CPU peak $cpu"
 P="$(primary)"
 if [[ "$(uid_of "$P")" != "$uid" ]]; then how="its pod was replaced"
 elif [[ "$(started "$P")" != "$pm" ]]; then how="postgres restarted in place"
 else how="it did not restart"; fi
-note "The primary during that change" "$how; longest gap in writes $(gap "$t")"
+gap "$t"; note "The primary during that change" "$how; longest gap in writes $g"
 nodes="$( (node_of "$P"; echo; node_of "$(replica)"; echo) | sort | xargs)"
 check "One instance on each of dpi2 and dpi3" "$nodes" test "$nodes" = "dpi2 dpi3"
 
@@ -293,8 +308,8 @@ for i in $(seq "$ROUNDS"); do
   k delete pod "$old" --grace-period=0 --force >/dev/null 2>&1
   wait_for 600 "a promoted replica" promoted_from "$old"; up=$took
   wait_for 300 "writes after the failover" writer_ok "$(ms)"
-  count_lost
-  check "Round $i: no acknowledged row lost" "$lost of $acked missing; promoted after $up s; gap in writes $(gap "$t")" test "$lost" = 0
+  count_lost; gap "$t"
+  check "Round $i: no acknowledged row lost" "$lost of $acked missing; promoted after $up s; gap in writes $g" test "$lost" = 0
   wait_for 900 "the old primary back as a replica" settled
   note "Round $i: two instances in sync again" "$(( $(now) - start )) s after the kill"
 done
@@ -302,30 +317,34 @@ done
 # --- 4. the primary is cut off but still runs -------------------------------
 old="$(primary)"; uid="$(uid_of "$old")"; net_up "$old"
 # One session, opened before the cut over the pod's own socket. `inside|n` is
-# printed after that row's INSERT returned; anything else printed before it (a
-# commit that did not reach the replica, an error) means it was not
-# acknowledged.
+# printed after that row's INSERT returned; an error before it means the row was
+# not acknowledged. How the stream ended is read too: a stream that only broke
+# off would hide what came after.
 (for n in $(seq 8000); do
    printf 'INSERT INTO rehearsal_writes (src, n) VALUES (%s, %s);\n\\echo inside|%s\nSELECT pg_sleep(0.1);\n' "'inside'" "$n" "$n"
- done) | (exec "${KUBECTL_CMD[@]}" -n "$NS" exec -i "$old" -c postgres -- sh -c "exec psql -X -q -At -d $DB 2>&1") >"$WORK/inside" 2>/dev/null & inside=$!
+ done) | (exec "${KUBECTL_CMD[@]}" -n "$NS" exec -i "$old" -c postgres -- sh -c "exec psql -X -q -At -d $DB 2>&1") >"$WORK/inside" 2>"$WORK/inside.err" & inside=$!
 wait_for 60 "the inside session's first row" grep -q '^inside|' "$WORK/inside"
 # inside_acked: the rows of that session that were acknowledged.
-inside_acked() { awk '/^inside\|/ {if (!bad) print; bad = 0; next} NF {bad = 1}' "$WORK/inside"; }
+inside_acked() { awk '/^inside\|/ {if (!bad) print; bad = 0; next} /ERROR|FATAL|PANIC|connection/ {bad = 1}' "$WORK/inside"; }
+# The server ended the session, or the container it ran in stopped.
+inside_ended() { grep -Eq 'terminating connection|server closed the connection|connection to server was lost' "$WORK/inside" \
+  || grep -q 'command terminated with exit code' "$WORK/inside.err"; }
 t="$(ms)"; isolate "$old" "$(replica)"; log "$old is cut off"
 at_cut="$(inside_acked | wc -l | tr -d ' ')"
 wait_for 900 "a promoted replica while the old primary is cut off" promoted_from "$old"; up=$took
 at_promotion="$(inside_acked | wc -l | tr -d ' ')"
 wait_for 300 "writes on the new primary" writer_ok "$(ms)"
-g="$(gap "$t")"
+gap "$t"
 nap 60
 if cannot_write "$old"; then fenced=1; else fenced=""; fi
 check "Cut off: it was the same pod, without a network, all along" "$old" still_cut "$old" "$uid"
 inside_acked >"$WORK/inside.acked"; at_end="$(wc -l <"$WORK/inside.acked" | tr -d ' ')"
 count_lost
 check "Cut off: no acknowledged row lost, the inside session's included" "$lost of $acked missing; promoted after $up s; gap in writes $g" test "$lost" = 0
+check "Cut off: the session inside was writing at the cut, and its end was seen" "$at_cut rows by the cut; last it said: $(grep -v '^inside|' "$WORK/inside" | cat - "$WORK/inside.err" | grep . | tail -n 1 | tr '|' '/' | head -c 120)" eval '(( at_cut > 0 )) && inside_ended'
 check "Cut off: the old primary acknowledged nothing after the promotion" "$at_cut rows acknowledged inside by the cut, $at_promotion by the promotion, $at_end a minute later" test "$at_end" = "$at_promotion"
 check "Cut off: the old primary is not writable a minute after the promotion" "$how" test -n "$fenced"
-heal "$old"
+heal "$old" "$uid"
 wait_for 900 "the cut-off primary back as a replica" settled
 note "Cut off: two instances in sync after the network came back" "$took s"
 # Not waited for: if the session outlived the cut, it ended with its postgres.
@@ -338,16 +357,21 @@ check "Cut off: nor did it acknowledge anything while it rejoined, and no row is
 r="$(replica)"; t="$(ms)"; k delete pod "$r" --grace-period=0 --force >/dev/null 2>&1
 nap 5; wait_for 600 "writes with the replica gone" writer_ok "$(ms)"
 wait_for 900 "the replica back" settled
-note "Replica killed: longest gap in writes" "$(gap "$t")"
-r="$(replica)"; uid="$(uid_of "$r")"; net_up "$r"; t="$(ms)"; isolate "$r" "$(primary)"
+gap "$t"; note "Replica killed: longest gap in writes" "$g"
+r="$(replica)"; uid="$(uid_of "$r")"; net_up "$r"; t="$(ms)"; isolate "$r" "$(primary)"; cut="$(ms)"
 nap 120
-if writer_ok "$(( $(ms) - 30000 ))"; then st="writes were going on"; else st="writes were stalled"; fi
+writes >"$WORK/now" || die "cannot read the writer's log"
+stalled=1 st="no write was acknowledged from 15 s after the cut"
+if awk -v s="$(( cut + 15000 ))" '$1 > s && $2 == "ok" {f = 1} END {exit !f}' "$WORK/now"; then stalled="" st="writes went on"; fi
+ready="$(k get pod "$r" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"
+waited="$(q "$(primary)" -c "$WAITING")" || die "cannot ask the primary what waits"
 still_cut "$r" "$uid" || die "the replica was replaced while cut off, so what writes did says nothing about the cut"
-note "Replica cut off for 120 s, its node still reporting it ready" "$st at the end of it"
+note "Replica cut off for 120 s" "$st; its pod's Ready: $ready"
+check "The chart's metric sees commits waiting for over a minute" "sessions, oldest in seconds: ${waited/|/, }" awk -v w="${waited#*|}" 'BEGIN {exit !(w > 60)}'
 t2="$(ms)"; k delete pod "$r" --grace-period=0 --force >/dev/null 2>&1
 wait_for 300 "writes after the cut-off replica's pod was deleted" writer_ok "$(( t2 + 1000 ))"; up=$took
 wait_for 900 "a new replica" settled
-check "Replica cut off: deleting its pod lets writes go on" "$up s after it; longest gap in writes $(gap "$t")" test "$up" -le 120
+gap "$t"; check "Replica cut off: deleting its pod ends the stall" "$up s after it; longest gap in writes $g" test -n "$stalled" -a "$up" -le 120
 
 # --- 6. a long read on the replica ------------------------------------------
 P="$(primary)"; r="$(replica)"
@@ -357,11 +381,14 @@ nap 5; start=$(now)
 q "$r" -c "SELECT count(*), max(length(s.x::text)) FROM rehearsal_read, (SELECT pg_sleep(290) AS x OFFSET 0) s" >"$WORK/read" 2>&1 & rd=$!
 nap 10
 q "$P" -c "DELETE FROM rehearsal_read WHERE n % 2 = 0" -c "VACUUM rehearsal_read" -c "ALTER TABLE rehearsal_read ADD COLUMN x int" >/dev/null
-nap 60; lag="$(q "$r" -c "SELECT coalesce(extract(epoch FROM now() - pg_last_xact_replay_timestamp())::int, 0)")"
+lsn="$(q "$P" -c "SELECT pg_current_wal_lsn()")"
+nap 60
+held="$(q "$r" -c "SELECT pg_last_wal_receive_lsn() >= '$lsn' AND pg_last_wal_replay_lsn() < '$lsn'")"
+lag="$(q "$r" -c "SELECT coalesce(extract(epoch FROM now() - pg_last_xact_replay_timestamp())::int, 0)")"
 if wait "$rd"; then ok=1; else ok=""; fi
 check "A 290 s read on the replica finishes while the primary locks and vacuums its table" "${ok:+finished} $(head -n 1 "$WORK/read" | tr '|' '/' | head -c 120) after $(( $(now) - start )) s; the replica was $lag s behind a minute in" test -n "$ok"
-check "That read met the lock: replay was held back" "$lag s" test "${lag:-0}" -ge 30
-note "Writes during the long read" "longest gap $(gap "$(( start * 1000 ))")"
+check "That read met the lock: a minute in, the replica had received the ALTER and not applied it" "$held" test "$held" = t
+gap "$(( start * 1000 ))"; note "Writes during the long read" "longest gap $g"
 
 # --- 7. what else a promoted instance must do -------------------------------
 SCHED="SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'TimescaleDB Background Worker Scheduler'"
@@ -371,12 +398,14 @@ count_lost; check "At the end: no acknowledged row missing" "$lost of $acked" te
 
 if (( ${#failed[@]} )); then verdict="**FAIL**: $(printf '%s; ' "${failed[@]}")"; else verdict="**PASS**"; fi
 rep ""; rep "## Verdict: $verdict"
-if [[ -z "${KEEP:-}" ]] && (( ${#failed[@]} == 0 )); then
-  drop_volumes
-  if kc delete ns "$NS" --wait=true --timeout=10m >/dev/null; then gone=1
-    rep ""; rep "Namespace \`$NS\` deleted, its volumes with it."; fi
-  # Not deleted in time: `finish` says what is left.
-fi
 log "verdict: $verdict"
 log "report: $REPORT"
-(( ${#failed[@]} == 0 ))
+(( ${#failed[@]} == 0 )) || exit 1
+[[ -z "${KEEP:-}" ]] || exit 0
+drop_volumes 2
+no_volumes() { local v; v="$(our_volumes)" && [[ -z "${v// /}" ]]; }
+# Not deleted in time: `finish` says what is left.
+kc delete ns "$NS" --wait=true --timeout=10m >/dev/null || exit 3
+for _ in $(seq 60); do if no_volumes; then gone=1; break; fi; nap 5; done
+[[ -n "$gone" ]] || { log "the namespace is gone and its volumes are not: kubectl get pv | grep $NS"; exit 3; }
+rep ""; rep "Namespace \`$NS\` deleted, its volumes with it."

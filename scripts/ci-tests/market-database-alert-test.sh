@@ -41,6 +41,13 @@ for p in ("max_standby_streaming_delay", "max_standby_archive_delay"):
     assert threshold > delay, (p, delay, "is not under the lag alert's threshold", threshold)
 kept = int(re.fullmatch(r"(\d+)GB", params["max_slot_wal_keep_size"])[1]) * 2**30
 assert behind < kept, ("the byte threshold", behind, "is not under the WAL kept for a replica", kept)
+# The metric the stall alert reads is the chart's own query.
+docs = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d]
+ref = cl["spec"]["monitoring"]["customQueriesConfigMap"][0]
+cm = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == ref["name"]][0]
+own = {"cnpg_%s_%s" % (q, k) for q, v in yaml.safe_load(cm["data"][ref["key"]]).items() for m in v["metrics"] for k in m}
+stall = [r["expr"] for r in rules if r["alert"] == "MarketDatabaseWritesStalled"][0]
+assert "cnpg_sync_commit_wait_oldest_seconds" in own and "cnpg_sync_commit_wait_oldest_seconds{" in stall, own
 assert cl["spec"]["instances"] >= 2, "the alert expects a replica and the chart runs none"
 yaml.safe_dump({"groups": [{"name": "market-database", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY

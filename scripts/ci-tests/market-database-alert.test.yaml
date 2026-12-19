@@ -18,7 +18,7 @@ tests:
         values: '1x60'
       - series: 'cnpg_pg_replication_lag{namespace="schwab-ddowell", pod="timescaledb-2"}'
         values: '0x60'
-      - series: 'cnpg_pg_stat_replication_replay_diff_bytes{namespace="schwab-ddowell", pod="timescaledb-1"}'
+      - series: 'cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="schwab-ddowell", pod="timescaledb-1", slot_name="_cnpg_timescaledb_2"}'
         values: '1000000x60'
     alert_rule_test:
       - eval_time: 50m
@@ -101,12 +101,31 @@ tests:
         alertname: MarketDatabaseWritesStalled
         exp_alerts: []
 
-  - name: a replica that replayed all it received and is far behind fires
+  - name: a connected replica that does not answer commits fires
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell", pod="timescaledb-1"}'
+        values: '1x60'
+      - series: 'cnpg_collector_sync_replicas{namespace="schwab-ddowell", pod="timescaledb-1", value="observed"}'
+        values: '1x60'
+      - series: 'cnpg_sync_commit_wait_oldest_seconds{namespace="schwab-ddowell", pod="timescaledb-1"}'
+        values: '0x10 0+60x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MarketDatabaseWritesStalled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: MarketDatabaseWritesStalled
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+
+  - name: a replica whose WAL the primary has kept 6 GB of fires, though its own lag reads 0
     interval: 1m
     input_series:
       - series: 'cnpg_pg_replication_lag{namespace="schwab-ddowell", pod="timescaledb-2"}'
         values: '0x60'
-      - series: 'cnpg_pg_stat_replication_replay_diff_bytes{namespace="schwab-ddowell", pod="timescaledb-1"}'
+      - series: 'cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="schwab-ddowell", pod="timescaledb-1", slot_name="_cnpg_timescaledb_2"}'
         values: '6000000000x60'
     alert_rule_test:
       - eval_time: 20m

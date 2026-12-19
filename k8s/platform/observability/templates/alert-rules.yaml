@@ -544,31 +544,34 @@ spec:
             summary: "The market database has no replica its commits wait for"
             description: "Writes continue on one copy, and losing the primary's node would need a restore. `kubectl -n schwab-ddowell get cluster timescaledb` and `kubectl -n schwab-ddowell get pods -l cnpg.io/cluster=timescaledb -o wide`. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
-        # Commits wait for a replica and none is connected: every write hangs.
-        # CloudNativePG stops the wait when the replica's pod is not ready, so
-        # this lasts only when the pod looks healthy and cannot reach the
-        # primary (platform phase 144's rehearsal).
+        # Commits wait for a replica that is not connected, or that is and does
+        # not answer (the second metric is the timescaledb chart's own):
+        # every write hangs. CloudNativePG stops the wait when the replica's
+        # pod is not ready, so this lasts only while the pod looks healthy
+        # (platform phase 144's rehearsal).
         - alert: MarketDatabaseWritesStalled
           expr: |
-            max(cnpg_collector_sync_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*",value="observed"}) >= 1
-            and max(cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) < 1
+            (max(cnpg_collector_sync_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*",value="observed"}) >= 1
+            and max(cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) < 1)
+            or max(cnpg_sync_commit_wait_oldest_seconds{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) > 60
           for: 2m
           labels:
             severity: critical
           annotations:
             summary: "Writes to the market database are hanging"
-            description: "The primary waits for a replica that is not connected. Delete the replica's pod, never the primary's: `kubectl -n schwab-ddowell get pods -l cnpg.io/cluster=timescaledb -L cnpg.io/instanceRole`, then `kubectl -n schwab-ddowell delete pod <the replica> --grace-period=0 --force`. See section 8 of docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+            description: "Commits wait for a replica that does not answer. Delete the replica's pod, never the primary's: `kubectl -n schwab-ddowell get pods -l cnpg.io/cluster=timescaledb -L cnpg.io/instanceRole`, then `kubectl -n schwab-ddowell delete pod <the replica> --grace-period=0 --force`. See section 8 of docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
         # A read on the replica can hold its replay back for up to
         # max_standby_streaming_delay (6 minutes, the timescaledb chart), so
         # the threshold is above that. The seconds are the replica's own and
-        # stay 0 when it has replayed all it received, so the primary's count
-        # of bytes not yet replayed is there too: at max_slot_wal_keep_size
-        # (10 GB) the replica is dropped and has to be cloned, and this is half.
+        # stay 0 when it has replayed all it received, so the WAL the primary
+        # keeps for the replica's slot, connected or not, is there too: at
+        # max_slot_wal_keep_size (10 GB) the replica is dropped and has to
+        # catch up from the archive or be cloned. This is half.
         - alert: MarketDatabaseReplicaLagging
           expr: |
             max(cnpg_pg_replication_lag{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) > 900
-            or max(cnpg_pg_stat_replication_replay_diff_bytes{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) > 5e9
+            or max(cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="schwab-ddowell",pod=~"timescaledb-.*",slot_name=~"_cnpg_.*"}) > 5e9
           for: 10m
           labels:
             severity: warning

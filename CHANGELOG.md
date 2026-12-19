@@ -10,19 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (platform phase 144: losing a node no longer takes the market database with it)
 
 - `timescaledb` runs two instances, one on `dpi2` and one on `dpi3`; CloudNativePG promotes the replica when the primary is lost.
+  Not while a replica is still joining: then, as before, the primary has to come back or be restored.
   A commit waits for the replica while there is one (`dataDurability: preferred`), and nothing is promoted that might lack an acknowledged write (`failoverQuorum`).
   Adding the node rule restarts the primary once.
 - A replica that is cut off from the primary while its node still reports it healthy stalls every write; deleting its pod ends that.
   The operator setting meant for this (`probes.readiness.type: streaming`) keeps a new replica from ever becoming ready on 1.30.2, as the rehearsal found.
-- A primary that loses the network closes its open sessions at once (`smartShutdownTimeout: 0`, was 180 s).
+- A primary that finds itself cut off closes its open sessions as soon as it shuts down, not up to 180 s later (`smartShutdownTimeout: 0`).
 - An absent replica keeps at most 10 GB of WAL on the primary (`max_slot_wal_keep_size`, was no limit); past that it is cloned again.
 - The CloudNativePG operator runs two replicas, both at site-dpi.
   Its only one was on `tpi1`, so losing the link between the homes also lost the failover.
-- `vmsingle` follows, and Grafana avoids, the primary's node, not either instance's.
+- `vmsingle` prefers, and Grafana avoids, the primary's node when they are scheduled, not either instance's; a failover moves neither.
 
 ### Added (platform phase 144)
 
 - `MarketDatabaseNoReplica`, `MarketDatabaseWritesStalled` and `MarketDatabaseReplicaLagging`, with a rule test in CI.
+  The second reads a new metric, how long the oldest commit has waited for the replica (`timescaledb-metrics`).
 - `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
 - The data register may name the volume `schwab-ddowell/timescaledb-2`.
 

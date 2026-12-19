@@ -8,8 +8,9 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  # A primary and one streaming replica. CloudNativePG promotes the replica by
-  # itself when the primary or its node is lost.
+  # A primary and one streaming replica. When the primary or its node is lost
+  # CloudNativePG promotes the replica by itself, if it can show that the
+  # replica holds every acknowledged write; not while a replica is still joining.
   instances: {{ .Values.instances }}
   affinity:
     # One instance per node, and only on the nodes named: a pod elsewhere would
@@ -25,7 +26,7 @@ spec:
                 values: {{ toJson .Values.nodes }}
   # Straight to a fast shutdown. The default waits 180 s for clients to leave;
   # ours hold their connections, so every restart took that long, and a primary
-  # cut off from the cluster would go on committing in open sessions meanwhile.
+  # that found itself cut off would go on committing in open sessions meanwhile.
   smartShutdownTimeout: 0
   # No `probes.readiness.type: streaming`, though a replica that answers its
   # probes and cannot reach the primary stalls every commit meanwhile
@@ -227,3 +228,6 @@ spec:
 
   monitoring:
     enablePodMonitor: false
+    customQueriesConfigMap:
+      - name: timescaledb-metrics
+        key: queries
