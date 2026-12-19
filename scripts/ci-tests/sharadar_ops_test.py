@@ -32,7 +32,7 @@ class Cluster:
 
     def volume(self, name, ns, claim, **pv):
         self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
-        self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Retain", "capacity": {"storage": "50Gi"}, "csi": {
+        self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Retain", "capacity": {"storage": "40Gi"}, "csi": {
             "driver": "driver.longhorn.io", "volumeHandle": name}, "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
         self.add("replicas.longhorn.io", name + "-r", LH, spec={"volumeName": name, "nodeID": "n1"})
         self.add(ops.LHV, name, LH, status={"actualSize": 1000, "kubernetesStatus": {"namespace": ns, "pvcName": claim}})
@@ -166,7 +166,7 @@ class Ops(unittest.TestCase):
         pv = lambda c: c.s["pv", "", PV]["spec"]
         for why, change in (
                 ("not Retain", lambda c: pv(c).update(persistentVolumeReclaimPolicy="Delete")),
-                ("asks 50Gi", lambda c: pv(c).update(capacity={"storage": "20Gi"})),
+                ("asks 40Gi", lambda c: pv(c).update(capacity={"storage": "20Gi"})),
                 ("ArgoCD still has", lambda c: c.add("applications.argoproj.io", OLD + "-sharadar", "argocd")),
                 ("does not name", lambda c: c.s["pvc", NS, "sharadar-data"]["spec"].update(volumeName="x")),
                 ("on another volume", lambda c: c.s["pvc", OLD, "sharadar-data"]["spec"].update(volumeName="restored")),
