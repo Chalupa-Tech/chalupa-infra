@@ -180,10 +180,11 @@ YAML
 writes() { k logs writer --tail=-1; }
 # writer_ok <ms>: a row was acknowledged after that time.
 writer_ok() { writes >"$WORK/now" && awk -v s="$1" '$1 > s && $2 == "ok" {f = 1} END {exit !f}' "$WORK/now"; }
-# gap <from ms>: sets `g`, the longest time between two acknowledged rows since then.
+# gap <from ms>: sets `g`, the longest time between two acknowledged rows since
+# then, or from the last one to the writer's last try.
 g=""
 gap() { writes >"$WORK/now" || die "cannot read the writer's log"
-  g="$(awk -v s="$1" '$2 == "ok" {if (p && $1 >= s && $1 - p > m) m = $1 - p; if ($1 >= s) c++; p = $1} END {if (!c) exit 1; printf "%.1f s", m / 1000}' "$WORK/now")" || die "no acknowledged row to measure a gap with"; }
+  g="$(awk -v s="$1" '$2 == "ok" {if (p && $1 >= s && $1 - p > m) m = $1 - p; if ($1 >= s) c++; p = $1} {l = $1} END {if (!c) exit 1; if (l - p > m) m = l - p; printf "%.1f s", m / 1000}' "$WORK/now")" || die "no acknowledged row to measure a gap with"; }
 # count_lost: sets `lost`, the acknowledged rows (of both writers) the current
 # primary does not have, and `acked`, how many were acknowledged. The log is
 # read before the table, so a row still on its way is not counted.
@@ -294,8 +295,9 @@ drop_volumes 2
 cpu="$(awk '{sub("%", "", $3); if ($3 + 0 > m) m = $3 + 0} END {if (m) print m "%"; else print "not read"}' "$WORK/top")"
 note "Settings applied, to two instances in sync" "$took s; dpi3 CPU peak $cpu"
 P="$(primary)"
-if [[ "$(uid_of "$P")" != "$uid" ]]; then how="its pod was replaced"
-elif [[ "$(started "$P")" != "$pm" ]]; then how="postgres restarted in place"
+uid2="$(uid_of "$P")"; pm2="$(started "$P")"
+if [[ "$uid2" != "$uid" ]]; then how="its pod was replaced"
+elif [[ "$pm2" != "$pm" ]]; then how="postgres restarted in place"
 else how="it did not restart"; fi
 gap "$t"; note "The primary during that change" "$how; longest gap in writes $g"
 nodes="$( (node_of "$P"; echo; node_of "$(replica)"; echo) | sort | xargs)"
@@ -329,6 +331,9 @@ inside_acked() { awk '/^inside\|/ {if (!bad) print; bad = 0; next} /ERROR|FATAL|
 # The server ended the session, or the container it ran in stopped.
 inside_ended() { grep -Eq 'terminating connection|server closed the connection|connection to server was lost' "$WORK/inside" \
   || grep -q 'command terminated with exit code' "$WORK/inside.err"; }
+inside_past() { (( $(inside_acked | wc -l) > $1 )); }
+wait_for 30 "the inside session still writing just before the cut" inside_past "$(inside_acked | wc -l | tr -d ' ')"
+kill -0 "$inside" 2>/dev/null || die "the inside session ended before the cut"
 t="$(ms)"; isolate "$old" "$(replica)"; log "$old is cut off"
 at_cut="$(inside_acked | wc -l | tr -d ' ')"
 wait_for 900 "a promoted replica while the old primary is cut off" promoted_from "$old"; up=$took
@@ -336,7 +341,8 @@ at_promotion="$(inside_acked | wc -l | tr -d ' ')"
 wait_for 300 "writes on the new primary" writer_ok "$(ms)"
 gap "$t"
 nap 60
-if cannot_write "$old"; then fenced=1; else fenced=""; fi
+# Twice, so that a postgres seen between two starts does not pass.
+if cannot_write "$old" && nap 20 && cannot_write "$old"; then fenced=1; else fenced=""; fi
 check "Cut off: it was the same pod, without a network, all along" "$old" still_cut "$old" "$uid"
 inside_acked >"$WORK/inside.acked"; at_end="$(wc -l <"$WORK/inside.acked" | tr -d ' ')"
 count_lost
@@ -388,6 +394,7 @@ lag="$(q "$r" -c "SELECT coalesce(extract(epoch FROM now() - pg_last_xact_replay
 if wait "$rd"; then ok=1; else ok=""; fi
 check "A 290 s read on the replica finishes while the primary locks and vacuums its table" "${ok:+finished} $(head -n 1 "$WORK/read" | tr '|' '/' | head -c 120) after $(( $(now) - start )) s; the replica was $lag s behind a minute in" test -n "$ok"
 check "That read met the lock: a minute in, the replica had received the ALTER and not applied it" "$held" test "$held" = t
+wait_for 60 "the writer, still writing at the end" writer_ok "$(ms)"
 gap "$(( start * 1000 ))"; note "Writes during the long read" "longest gap $g"
 
 # --- 7. what else a promoted instance must do -------------------------------

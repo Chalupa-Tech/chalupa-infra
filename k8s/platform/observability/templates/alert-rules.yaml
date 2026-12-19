@@ -537,12 +537,13 @@ spec:
             max(cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) < 1
             or max(cnpg_collector_sync_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*",value="observed"}) < 1
             or absent(cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*"})
+            or absent(cnpg_sync_commit_wait_oldest_seconds{namespace="schwab-ddowell",pod=~"timescaledb-.*"})
           for: 20m
           labels:
             severity: warning
           annotations:
             summary: "The market database has no replica its commits wait for"
-            description: "Writes continue on one copy, and losing the primary's node would need a restore. `kubectl -n schwab-ddowell get cluster timescaledb` and `kubectl -n schwab-ddowell get pods -l cnpg.io/cluster=timescaledb -o wide`. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+            description: "Writes continue on one copy, and losing the primary's node would need a restore. Or the database's metrics are missing, which also silences MarketDatabaseWritesStalled. `kubectl -n schwab-ddowell get cluster timescaledb` and `kubectl -n schwab-ddowell get pods -l cnpg.io/cluster=timescaledb -o wide`. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
         # Commits wait for a replica that is not connected, or that is and does
         # not answer (the second metric is the timescaledb chart's own):
