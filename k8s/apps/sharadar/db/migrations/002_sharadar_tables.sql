@@ -37,6 +37,7 @@ CREATE TABLE sharadar.pulls (
   tickers_pull text NOT NULL,                 -- the pull whose `tickers` mapped this one's symbols
   tickers_sha256 text NOT NULL,               -- that `tickers` file: one pull is never mapped by two
   manifest_sha256 text NOT NULL,
+  table_count  integer NOT NULL CHECK (table_count > 0),    -- the tables its manifest records
   verified_at  timestamptz                    -- set once every table of the pull is loaded; read no pull without it
 );
 -- One row per table loaded from a pull, written in the same transaction as its rows.
@@ -681,8 +682,11 @@ GRANT EXECUTE ON FUNCTION sharadar.compress_before(name, date) TO sharadar_loade
 -- tables: what the set answers as of it is then fixed. Numbers run on with no gap, so a rebuild gives
 -- each pull its own again. The version tables carry no such trigger (200 million rows a load): the
 -- loader counts each table's current rows against the file before it commits.
+-- All three take one lock first, held to the commit, so a pull cannot close while a table of it is
+-- being loaded; the statement after the lock sees what was committed before it.
 CREATE FUNCTION sharadar.pull_is_next() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
+  PERFORM pg_advisory_xact_lock(529004);
   IF NEW.verified_at IS NOT NULL OR NEW.pull_no <> (SELECT coalesce(max(pull_no), 0) + 1 FROM sharadar.pulls) THEN
     RAISE EXCEPTION 'not the next pull' USING ERRCODE = 'check_violation';
   END IF;
@@ -691,16 +695,29 @@ END $fn$;
 CREATE TRIGGER pull_is_next BEFORE INSERT ON sharadar.pulls FOR EACH ROW EXECUTE FUNCTION sharadar.pull_is_next();
 CREATE FUNCTION sharadar.pull_is_open() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
+  PERFORM pg_advisory_xact_lock(529004);
   IF EXISTS (SELECT FROM sharadar.pulls WHERE pull_no > NEW.pull_no OR (pull_no = NEW.pull_no AND verified_at IS NOT NULL)) THEN
     RAISE EXCEPTION 'the pull is closed' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
 END $fn$;
 CREATE TRIGGER pull_is_open BEFORE INSERT ON sharadar.pull_tables FOR EACH ROW EXECUTE FUNCTION sharadar.pull_is_open();
--- Marks a pull verified, once, and never back; the loader has no UPDATE on `pulls`.
+-- Marks the newest pull verified, once every table its manifest records is loaded, and never back;
+-- the loader has no UPDATE on `pulls`. A pull verified already stays as it is.
 CREATE FUNCTION sharadar.verify_pull(p_pull_no integer) RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
-AS $fn$ UPDATE sharadar.pulls SET verified_at = now() WHERE pull_no = p_pull_no AND verified_at IS NULL $fn$;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+  PERFORM pg_advisory_xact_lock(529004);
+  IF EXISTS (SELECT FROM sharadar.pulls WHERE pull_no = p_pull_no AND verified_at IS NOT NULL) THEN
+    RETURN;
+  END IF;
+  UPDATE sharadar.pulls p SET verified_at = now()
+  WHERE pull_no = p_pull_no AND pull_no = (SELECT max(pull_no) FROM sharadar.pulls)
+    AND table_count = (SELECT count(*) FROM sharadar.pull_tables t WHERE t.pull_no = p.pull_no);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'the pull is not complete, or not the newest' USING ERRCODE = 'check_violation';
+  END IF;
+END $fn$;
 REVOKE ALL ON FUNCTION sharadar.verify_pull(integer), sharadar.pull_is_next(), sharadar.pull_is_open() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION sharadar.verify_pull(integer) TO sharadar_loader;
 

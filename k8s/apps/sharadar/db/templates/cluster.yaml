@@ -53,12 +53,18 @@ spec:
       # role: platform phase 132).
       secret:
         name: {{ .Values.name }}-superuser
+      postInitSQL:
+        # PUBLIC may connect to these two by default; the logins have no business there.
+        - REVOKE ALL ON DATABASE postgres FROM PUBLIC
+        - REVOKE ALL ON DATABASE template1 FROM PUBLIC
       postInitTemplateSQL:
         - CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '2.32.3'
       postInitApplicationSQL:
         # Nothing for PUBLIC: each login is granted what it needs by name (migration 002).
         - REVOKE ALL ON DATABASE {{ .Values.database }} FROM PUBLIC
         - REVOKE ALL ON SCHEMA public FROM PUBLIC
+        # A large object is storage any login could otherwise write.
+        - REVOKE EXECUTE ON FUNCTION pg_catalog.lo_creat(integer), pg_catalog.lo_create(oid), pg_catalog.lo_from_bytea(oid, bytea) FROM PUBLIC
 
   managed:
     roles:

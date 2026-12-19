@@ -53,18 +53,19 @@ spec:
             - |
               # A copy, checked and then applied: the mount can change between the two.
               checked=$(mktemp -d)
-              cp -L "$MIGRATIONS_DIR"/*.sql "$checked"/
+              cp -L "$MIGRATIONS_DIR"/*.sql /scripts/migrate.sh "$checked"/
               export MIGRATIONS_DIR="$checked"
               cd "$checked"
               sha256sum --check --strict --quiet <<< "$MIGRATIONS_SHA256"
-              ls -- *.sql | diff - <(sed 's/^[0-9a-f]*  //' <<< "$MIGRATIONS_SHA256")
-              exec bash /scripts/migrate.sh
+              ls | diff - <(sed 's/^[0-9a-f]*  //' <<< "$MIGRATIONS_SHA256")
+              exec bash "$checked/migrate.sh"
           env:
             - name: MIGRATIONS_SHA256
               value: |-
                 {{- range $path, $_ := .Files.Glob "migrations/*.sql" }}
                 {{ $.Files.Get $path | sha256sum }}  {{ base $path }}
                 {{- end }}
+                {{ .Files.Get "files/migrate.sh" | sha256sum }}  migrate.sh
             - name: PGHOST
               value: {{ .Values.name }}-rw
             - name: PGDATABASE
