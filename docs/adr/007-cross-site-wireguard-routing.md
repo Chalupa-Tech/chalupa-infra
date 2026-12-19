@@ -113,7 +113,7 @@ Stopping wg0 before oracle1 has rejoined under another address takes it out of t
 
 ### Symptoms
 
-- Cross-site pod network unreachable from non-gateway nodes (dpi1, dpi3, fw1, tpi3)
+- Cross-site pod network unreachable from nodes that use their site's gateway (dpi1, fw1)
 - `ip route` on affected nodes shows only default + local subnet — no 192.168.1.0/24, 10.0.0.0/24, 10.100.0.0/24 entries
 - wg0 tunnel on gateway nodes (dpi2, dpi3, tpi1, oracle1) shows healthy handshakes
 - Pods on affected nodes can't reach pods on the other site (openbao raft join fails, NATS JetStream unavailable, etc.)

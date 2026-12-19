@@ -49,10 +49,11 @@
 - name: Stop if one of them is not in this batch
   ansible.builtin.fail:
     msg: >-
-      {{ inventory_hostname }}'s tunnels to {{ missing | join(' and ') }} change, and
-      {{ missing | join(' and ') }} would not change with it: the path between them would be cut.
-      Run every changed gateway at once, see "Adding a gateway" in
-      docs/adr/007-cross-site-wireguard-routing.md.
+      {{ inventory_hostname }}'s tunnel to {{ missing | join(' and ') }} changes (or its
+      {{ wg_interface }} is down), and this batch leaves out {{ missing | join(' and ') }}, so the
+      path between them could be cut. Add them to --limit and raise wg_serial to the number
+      of gateways; one whose config is already right is not restarted. See "Adding a gateway"
+      in docs/adr/007-cross-site-wireguard-routing.md.
   vars:
     missing: "{{ wireguard_tunnel_together.stdout_lines | unique | difference(ansible_play_batch) }}"
   when: missing | length > 0

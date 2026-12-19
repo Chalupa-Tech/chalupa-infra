@@ -48,7 +48,7 @@ openbao:
     # bring dpi1 back, or add a node, before deleting the lost member's PVC.
     # If the lost node is dpi2, dpi1's route to tpi1 went with it, so the new
     # member can join only while openbao-0 (dpi3) leads: if openbao-1 does, run
-    # `bao operator step-down` on it first.
+    # `bao operator step-down` on it until openbao-0 does.
     # The rule assumes what was so when it was added (2026-12-18): the three
     # volumes are on dpi3, tpi1 and dpi2. Two on one node would leave a member
     # Pending after its pod is next deleted.

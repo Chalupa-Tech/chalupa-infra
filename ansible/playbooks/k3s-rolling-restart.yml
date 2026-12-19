@@ -65,6 +65,19 @@
       loop_control:
         label: "{{ item.0 }} to {{ item.1 }}"
 
+    # The check above passes on a path that goes by way of the node about to
+    # reboot (dpi3 to oracle1 through dpi2, when dpi3's own tunnel is down).
+    - name: Check their paths do not run through the node being rebooted
+      ansible.builtin.command: "ip -o route get {{ hostvars[item.1].k3s_node_ip }}"
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ staying_up | permutations(2) | list }}"
+      loop_control:
+        label: "{{ item.0 }} to {{ item.1 }}"
+      register: staying_route
+      failed_when: staying_route.rc != 0 or (' via ' ~ k3s_node_ip ~ ' ') in staying_route.stdout
+      changed_when: false
+      when: k3s_restart_reboot | default(true) | bool
+
     - name: Drain node
       when: k3s_restart_drain | default(true) | bool
       ansible.builtin.command: >

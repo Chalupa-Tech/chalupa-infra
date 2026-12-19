@@ -65,7 +65,7 @@
     - name: Reach each peer's tunnel, node and site LAN address through wg0
       ansible.builtin.shell: |
         set -euo pipefail
-        for address in {{ hostvars[item.name].wg_tunnel_ip.split('/')[0] }} {{ hostvars[item.name].k3s_node_ip }} {{ hostvars[item.name].wg_local_gateway }}; do
+        for address in {{ addresses | unique | join(' ') }}; do
           case "$(ip -o route get "$address")" in
             *' dev wg0 '*) ;;
             *) echo "$address does not leave through wg0"; exit 1 ;;
@@ -78,6 +78,14 @@
         esac
       args:
         executable: /bin/bash
+      vars:
+        peer: "{{ hostvars[item.name] }}"
+        # The site LAN address only of the gateway that holds it: dpi3's site
+        # has dpi2's, which goes through dpi2's tunnel.
+        others: "{{ groups['wg_gateways'] | difference([item.name]) | map('extract', hostvars, 'k3s_node_ip') | list }}"
+        addresses: >-
+          {{ [peer.wg_tunnel_ip.split('/')[0], peer.k3s_node_ip]
+             + ([peer.wg_local_gateway] | difference(others)) }}
       loop: "{{ wg_peers }}"
       loop_control:
         label: "{{ item.name }}"
