@@ -75,7 +75,10 @@ Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
    Even so the moved paths, and everything else through a restarting wg0, are cut for some seconds, and for longer if the run fails half way.
    etcd and OpenBao keep their majority through that on dpi2 and dpi3, which reach each other over the LAN, so both must be up before the run, and neither may be restarted until it has passed.
    The run checks that for etcd; for OpenBao check that `openbao-0` and `openbao-2` are Ready (a sealed member is not).
-   If one machine fails while the configs are written, none is started. If one fails later, all stay reachable over Tailscale: run it again, or go back as in step 4.
+   If one machine fails while the configs are written, none is started, but the others now hold a config that a reboot would start: run it again soon, or go back as in step 4, and reboot none of them before that.
+   If one fails later, all stay reachable over Tailscale: run it again, or go back as in step 4.
+   If the run then refuses because a gateway's wg0 is down, add every gateway it names (for oracle1 or tpi1 that includes dpi2) to `--limit` and raise `wg_serial` to match; one whose config is already right is not restarted.
+   The majority is checked once, at the start. The writes take about a minute, and a server lost in that minute is not noticed before the tunnels restart.
    A dry run (`--check`) first needs `wireguard-tools` on a new gateway: `ansible <node> -b -m apt -a name=wireguard-tools`.
    Nothing is written unless every one of them is reachable and ready, and the run fails unless every peer answers through wg0, has shaken hands, and (between servers) serves etcd to the other.
 4. To go back: on a gateway that had no wg0, `ansible <node> -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`.
@@ -85,6 +88,18 @@ Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
    Before this change the playbook did one host at a time, so the moved paths stay down until the last one is done.
    Then revert the change in the repo. Until that merges, a deploy stops at the gateway whose wg0 is down and does not start it.
    The old playbook also reported failed pings without failing, so check by hand: from dpi3, oracle1 and tpi1, `ping` the others' node addresses, and `kubectl get --raw /readyz/etcd` on each server.
+
+**A tunnel stuck on a site's backup internet line**
+
+The Dustin router fails over to a second line, and a tunnel that moved there does not come back by itself: its keepalive every 25 s keeps the router's record of the connection alive (seen 2026-12-18, unplugging the second line for two minutes did not clear it).
+On oracle1, `sudo wg show wg0 endpoints` shows which address each peer comes from.
+To move it back, let oracle1 call the main address from another port, wait ten minutes for the router to forget the old record, and return; nothing is written to disk:
+
+```bash
+sudo wg set wg0 listen-port 51831 && sudo wg set wg0 peer '<dpi2 public key>' endpoint 73.95.229.48:51821
+# ten minutes later
+sudo wg set wg0 listen-port 51821 && sudo wg set wg0 peer '<dpi2 public key>' endpoint 73.95.229.48:51821
+```
 
 ### When to remove the workaround
 
