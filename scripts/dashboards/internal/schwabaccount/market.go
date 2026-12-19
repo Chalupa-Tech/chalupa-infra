@@ -23,9 +23,10 @@ const (
 	// fineBars is true when a point on the chart is ten minutes or less.
 	fineBars = "($__interval_ms <= 600000)"
 
-	// wholeBar is a bar that can be drawn: all four prices, and volume, which
-	// a quote bar of closed hours does not have.
-	wholeBar = "symbol = '$symbol' AND num_nulls(open, high, low, close) = 0 AND volume > 0" +
+	// wholeBar is a bar that can be drawn: all four prices, none of them the
+	// zero old rows may hold for a missing one, and volume, which a quote bar
+	// of closed hours does not have.
+	wholeBar = "symbol = '$symbol' AND num_nulls(open, high, low, close) = 0 AND least(open, high, low, close) > 0 AND volume > 0" +
 		" AND time >= $__timeFrom()::timestamptz - CASE WHEN " + fineBars + " THEN INTERVAL '5 days' ELSE INTERVAL '45 days' END" +
 		" AND time <= $__timeTo()::timestamptz"
 
@@ -99,6 +100,7 @@ func quoteDetails(y int) *stat.PanelBuilder {
 	return stat.NewPanelBuilder().
 		Id(402).
 		Title("$symbol Quote").
+		Description("The age is that of the feed's last successful quote poll, at most about 5 minutes; it turns orange at 20.").
 		GridPos(layout.Pos(18, y, 6, 14)).
 		Datasource(datasources.Victoria()).
 		WithTarget(quoteNow("A", "Last", "schwab_quote_price")).
@@ -109,11 +111,17 @@ func quoteDetails(y int) *stat.PanelBuilder {
 		WithTarget(quoteNow("F", "Volume", "schwab_quote_volume")).
 		WithTarget(quoteNow("G", "52-week High", "schwab_quote_52wk_high")).
 		WithTarget(quoteNow("H", "52-week Low", "schwab_quote_52wk_low")).
+		WithTarget(prometheus.NewDataqueryBuilder().RefId("I").LegendFormat("Age").Instant().
+			Expr(`time() - max(schwab_feed_last_poll_timestamp{type="quote"})`)).
 		Unit(dollars).
 		Decimals(2).
 		Thresholds(single("text")).
 		OverrideByName("Change %", append([]dashboard.DynamicConfigValue{{Id: "unit", Value: "percent"}}, redGreenText()[0])).
 		OverrideByName("Volume", []dashboard.DynamicConfigValue{{Id: "unit", Value: "locale"}, {Id: "decimals", Value: 0}}).
+		// The gauges keep their last value when a poll fails, so an old price looks like a new one without this.
+		// The longest gap between two polls in the two weeks to 2026-12-19 was 15 minutes.
+		OverrideByName("Age", []dashboard.DynamicConfigValue{{Id: "unit", Value: "s"}, {Id: "decimals", Value: 0}, {Id: "thresholds", Value: map[string]any{
+			"mode": "absolute", "steps": []map[string]any{{"color": "green", "value": nil}, {"color": "orange", "value": 1200}, {"color": "red", "value": 3600}}}}}).
 		Orientation(common.VizOrientationHorizontal).
 		TextMode(common.BigValueTextModeValueAndName).
 		ColorMode(common.BigValueColorModeValue).

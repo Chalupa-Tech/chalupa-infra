@@ -1979,7 +1979,7 @@ at028 "Day P&L" "$sat" 1 1 1- "" "a day P&L without a snapshot"
 sql "INSERT INTO candles (time, symbol, frequency, open, high, low, close, volume, source) VALUES
   ('2101-01-06 20:55+00', 'S28', '5m', 1, 1, 1, 40, 5, 'quote'), ('2101-01-07 20:55+00', 'S28', '5m', 1, 1, 1, 50, 5, 'quote'),
   ('2101-01-07 14:00+00', 'S28', '5m', 1, 1, 1, 50, 5, 'quote'), ('2101-01-07 20:50+00', 'S28', '5m', 2, 3, 1, 45, 4, 'quote'),
-  ('2101-01-07 20:50+00', 'S28', '5m', NULL, 3, 1, 46, 7, 's28'),
+  ('2101-01-07 20:50+00', 'S28', '5m', NULL, 3, 1, 46, 7, 's28'), ('2101-01-07 20:50+00', 'S28', '5m', 2, 3, 0, 46, 7, 's28b'),
   ('2101-01-07 20:55+00', 'S28', '5m', 2, 4, 1, 51, 6, 's28'), ('2101-01-08 15:00+00', 'S28', '5m', 1, 1, 1, 50, 0, 'quote'),
   ('2101-01-08 15:30+00', 'S28', '5m', 1, 1, 1, 50, 3, 's28')"
 # Friday 2:50 AM in New York is still Thursday's, 3:10 AM may be either side of the reset, and Saturday 4 AM is after it.
