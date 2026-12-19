@@ -81,6 +81,6 @@ customProperties:
       - scrape failures TooManyScrapeErrors (k8s/platform/observability/values.yaml:289)
       - per-service rules in k8s/platform/observability/templates/alert-rules.yaml
   - property: sensitivity
-    value: personal financial # schwab_account_value, schwab_account_buying_power, schwab_account_day_gain_loss and schwab_position_* are account figures; the rest is operational
+    value: operational # the feed's account figures (schwab_account_*, schwab_position_*) are dropped at the scrape since 2026-12 (go-schwab-feed vmservicescrape.yaml); ones scraped before age out after 14 days. The quote metrics name the symbols the feed follows, held ones included
   - property: measure
     value: { kind: victoriametrics, target: observability/vmsingle-vmstack }

@@ -385,7 +385,7 @@ sql "SET ROLE marketstore; $pos"
 sql "SET ROLE marketstore; INSERT INTO account_snapshots (time, source, origin, received_at) VALUES (now(), 's', 'stream', now()); INSERT INTO order_status_history (source, order_id, observed_at, origin, received_at) VALUES ('s', 1, now(), 'stream', now())"
 sql "SET ROLE marketstore; INSERT INTO account_message_rejects (stream_time, stream_seq, subject, reason, body, received_at) VALUES (now(), 1, 'market.account', 'decode', '\\x00ff', now())"
 for t in account_snapshots position_snapshots order_status_history account_message_rejects; do
-  [ "$(sql "SET ROLE grafana; SELECT count(*) FROM $t" | tail -n 1)" = 1 ] || fail "grafana cannot read $t"
+  [ "$(sql "SET ROLE grafana_schwab_ddowell; SELECT count(*) FROM $t" | tail -n 1)" = 1 ] || fail "grafana_schwab_ddowell cannot read $t"
 done
 
 echo "== a lost ledger re-runs 009 beside a writer holding an open insert"
@@ -1208,7 +1208,9 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(headline_tags|headlines_t
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(finra_short_volume:(UPDATE|DELETE)|finra_short_volume_latest:(INSERT|UPDATE|DELETE))$' | paste -sd ' ' -)"
 # 026 takes UPDATE and DELETE on quote_fundamentals away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^quote_fundamentals:(UPDATE|DELETE)$' | paste -sd ' ' -)"
-counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)"; }
+# 033 takes the live account's tables away from grafana (checked in its own section).
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
+counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
 c_before="$(counts020)"
 # 022 takes read-all away. Given back as the bootstrap gave it before 022, the check names both logins,
 # and 022 run again revokes it (a live database had the memberships when 022 first ran).
@@ -1229,7 +1231,7 @@ out="$(migrate 2>&1)" || fail "022 run again: $out"
 [ -n "$ms_before" ] || fail "020: no sequence in public to compare"
 [ -n "$g_before" ] && [ -n "$m_before" ] || fail "020: no privileges were compared"
 # Compressed chunks (019 compressed price_daily's) and chunks created after 020 read and write the same.
-[ "$(sql "SET ROLE grafana; SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM orders)")" = "$c_before" ] \
+[ "$(sql "SET ROLE grafana; SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)")" = "$c_before" ] \
   || fail "020: grafana reads other counts than postgres"
 sql "SET ROLE marketstore; INSERT INTO quotes (time, symbol, price, volume, source) VALUES (TIMESTAMPTZ '2099-06-01 15:00:00+00', 'RT020', 1, 1, 't')"
 [ "$(sql "SET ROLE grafana; SELECT count(*) FROM quotes WHERE symbol = 'RT020'")" = 1 ] || fail "020: grafana cannot read a row in a chunk created after 020"
@@ -1778,7 +1780,7 @@ ins026 "now()" new-recent
 # account_snapshots takes the blocks as jsonb.
 sql "SET ROLE marketstore; INSERT INTO account_snapshots (time, source, origin, received_at, account_type, current_reg_t_call, initial_is_in_call, current_balances)
   VALUES (now(), 's26', 'stream', now(), 'MARGIN', 0, false, '{\"regTCall\":0,\"cashBalance\":-1.5}')"
-[ "$(sql "SET ROLE grafana; SELECT current_balances->>'cashBalance' FROM account_snapshots WHERE source = 's26'" | tail -n 1)" = "-1.5" ] \
+[ "$(sql "SET ROLE grafana_schwab_ddowell; SELECT current_balances->>'cashBalance' FROM account_snapshots WHERE source = 's26'" | tail -n 1)" = "-1.5" ] \
   || fail "026: the balance block does not read back"
 # quote_fundamentals: the store inserts and reads, never updates or deletes; grafana reads.
 sql "SET ROLE marketstore; INSERT INTO quote_fundamentals (source, symbol, observed_at, received_at, div_amount, div_ex_date) VALUES ('s26', 'Q26', now(), now(), 0.25, '2026-12-20T00:00:00Z')"
@@ -2201,5 +2203,44 @@ rows029="$(rows027)"
 out="$(migrate 2>&1)" || fail "029 re-run: $out"
 [ "$(rows027)" = "$rows029" ] || fail "029 changed the rows: $(rows027), was $rows029"
 levels_are 2020-02-20 "$before" "after the re-run"
+
+echo "== the main Grafana login (033): none of the account's six tables, chunks included, and the private login keeps them"
+account033="account_message_rejects account_snapshots order_status_history orders position_snapshots transactions"
+hyper033="VALUES ('position_snapshots'::regclass), ('orders'), ('transactions')"   # the three that have chunks
+# Where their rows lie: the chunks, and the separate table a compressed chunk keeps its rows in.
+store033="SELECT c FROM ($hyper033) h(t), show_chunks(h.t) c
+  UNION ALL SELECT s.compress_relid FROM ($hyper033) h(t), show_chunks(h.t) c JOIN _timescaledb_catalog.compression_settings s ON s.relid = c WHERE s.compress_relid IS NOT NULL"
+reach033() {  # login: how many of the tables and of their chunks, compressed ones too, it can reach
+  sql "SELECT (SELECT count(*) FROM unnest(string_to_array('$account033', ' ')) t WHERE has_table_privilege('$1', 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE'))
+    || ' ' || (SELECT count(*) FROM ($store033) c(r) WHERE has_table_privilege('$1', r, 'SELECT'))"
+}
+sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol) VALUES ('2101-02-05', 's33', 'stream', now(), 0, 'T33'), ('2101-05-05', 's33', 'stream', now(), 0, 'T33')"
+sql "SELECT compress_chunk(c) FROM show_chunks('position_snapshots', newer_than => '2101-04-15'::timestamptz) c" >/dev/null
+sql "INSERT INTO orders (time, order_id, symbol) VALUES ('2101-02-05', 33, 'T33'); INSERT INTO transactions (time, transaction_id) VALUES ('2101-02-05', 33)"
+[ "$(sql "SELECT bool_and((SELECT count(*) FROM show_chunks(h.t)) >= 1) FROM ($hyper033) h(t)")" = t ] || fail "033: a table without a chunk to check"
+[ "$(sql "SELECT count(*) > (SELECT count(*) FROM ($hyper033) h(t), show_chunks(h.t)) FROM ($store033) c(r)")" = t ] || fail "033: no compressed chunk to check"
+chunks="$(sql "SELECT count(*) FROM ($store033) c(r)")"
+[ "$(reach033 grafana)" = "0 0" ] || fail "033: grafana reaches $(reach033 grafana)"
+# As the live database had it: the grants of 020, on chunks that exist.
+for t in $account033; do sql "GRANT SELECT ON public.$t TO grafana"; done
+[ "$(reach033 grafana)" = "6 $chunks" ] || fail "033: the grants to take away: $(reach033 grafana), not 6 $chunks"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '033'"
+out="$(migrate 2>&1)" || fail "033 re-run: $out"
+[ "$(reach033 grafana)" = "0 0" ] || fail "033 re-run: grafana reaches $(reach033 grafana)"
+[ "$(reach033 grafana_schwab_ddowell)" = "6 $chunks" ] || fail "033: the private login reaches $(reach033 grafana_schwab_ddowell)"
+[ "$(sql "SELECT has_table_privilege('marketstore', 'position_snapshots', 'INSERT') AND has_table_privilege('notify', 'position_snapshots', 'SELECT') AND has_table_privilege('grafana', 'candles', 'SELECT')")" = t ] \
+  || fail "033: another login or table lost something"
+for t in $account033; do
+  if out="$(sql "SET ROLE grafana; SELECT count(*) FROM $t" 2>&1)"; then fail "033: grafana reads $t"; fi
+  grep -q "permission denied" <<<"$out" || fail "033: reading $t failed otherwise: $out"
+done
+sql "SELECT decompress_chunk(c) FROM show_chunks('position_snapshots', newer_than => '2101-04-15'::timestamptz) c" >/dev/null
+sql "DELETE FROM position_snapshots WHERE source = 's33'; DELETE FROM orders WHERE order_id = 33; DELETE FROM transactions WHERE transaction_id = 33"
+# 020's default privileges give grafana every later table in public. One that sounds like an account's fails here: revoke
+# it in its migration, or add it below if it is simulated or public data.
+named="$(sql "SELECT coalesce(string_agg(c.relname, ' ' ORDER BY c.relname), '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.relname ~ '(account|position|order|transaction|balance|portfolio|holding)'
+    AND c.relname !~ '^paper_' AND has_table_privilege('grafana', c.oid, 'SELECT')")"
+[ -z "$named" ] || fail "033: the main Grafana login reads $named: is that the live account?"
 
 echo "ok"

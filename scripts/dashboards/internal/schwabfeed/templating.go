@@ -9,8 +9,8 @@ import (
 
 const (
 	// registrationVarQuery resolves the set of Schwab broker
-	// registrations currently emitting account-value samples.
-	registrationVarQuery = "label_values(schwab_account_value, registration)"
+	// registrations currently emitting quotes.
+	registrationVarQuery = "label_values(schwab_quote_price, registration)"
 
 	// symbolVarQuery is scoped to the selected registration so the
 	// picker shrinks when the operator narrows registration.

@@ -7,7 +7,7 @@ status: active
 domain: market-data
 description:
   purpose: Trade transactions of the live Schwab account, one row per transaction.
-  usage: Feeds the Cumulative P&L panel of the Schwab Trading dashboard.
+  usage: No panel or service reads it; the private Grafana organization's login may.
   limitations: "Personal financial data, no value is recorded in this contract. Only transactions of type TRADE, the last 30 days at each poll, first linked account only (go-schwab-feed internal/schwab/client.go:625-640). Empty on 2026-12-11, and what was checked points to no account activity rather than a broken path, without proving it (market-data phase 23): every market.orders and market.transactions message the stream held (2026-12-09 to 2026-12-11) carried no order or transaction, so the store had nothing to write; and position_snapshots, sampled every 15 minutes since 2026-11-19, shows no held quantity changing and no position opening or closing. Not checked: a store write that fails on a non-empty message (none has arrived to test it), and orders cancelled or trades reversed between snapshots. From 2026-12-12 (go-market-store 0.17.0, go-schwab-feed 0.19.0) a number or time Schwab did not send is not written as 0: a new row holds NULL. A row written before may hold 0 for it. Until go-schwab-feed 0.21.0 (2026-12-16) the feed could not decode a time Schwab wrote with a +0000 offset, so an answer holding one failed and nothing from it was stored (chalupa-brain market-data brief 2026-12-schwab-sdk-vs-live-api, D2)."
 servers:
   - server: timescaledb
@@ -42,7 +42,6 @@ customProperties:
     value: NATS stream SCHWAB_MARKET, subject market.transactions, durable market-store; published by go-schwab-feed
   - property: readers
     value:
-      - Grafana panel Cumulative P&L, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
       - "Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does"
   - property: clock
     value: { event: "time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173)", receipt: none }

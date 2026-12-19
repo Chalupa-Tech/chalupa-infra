@@ -33,7 +33,7 @@ To open the account's dashboard, switch organization in the menu at the top left
 **If nobody can log in:** open `https://grafana.chalupatech.com/login?disableAutoLogin=true` and log in as Grafana's own admin, whose name and password are at OpenBao `secret/platform/grafana/admin-password`.
 The Job below logs in with the same password on every sync, so a password that has drifted shows there as `HTTP 401`; then reset Grafana's copy to OpenBao's, which a restart does not do: `grafana cli admin reset-admin-password` in the Grafana pod.
 Then correct `org_mapping` or the groups.
-Do not go back to `role_attribute_path: grafana_role`: it made every OpenBao login an Admin of the main organization, and its claim is being removed.
+Do not go back to `role_attribute_path: grafana_role`: it made every OpenBao login an Admin of the main organization, and OpenBao no longer sends that claim.
 
 **To take someone's access away**, removing the group is not enough: a login that is refused changes nothing in Grafana, and open sessions go on.
 After `deploy-infra` has run, log in as Grafana's own admin, open the user under Administration, Users and access, Users, remove the organization there and choose "Force logout from all devices".
@@ -45,7 +45,10 @@ After `deploy-infra` has run, log in as Grafana's own admin, open the user under
   OpenBao gives the password to the Grafana pod, to the `grafana-sa-mint-*` Jobs and to this Job, each by its service account, so whoever can create a pod in `observability` can have it too.
 - Every pod in `schwab-ddowell`: its `default` service account reads `secret/data/schwab-ddowell/*` in OpenBao, this password included.
   Inside the tenant's namespace a login separates what can be done in the database, not who holds the passwords.
-- Until data-boundaries phase 5 is finished, every member of the main organization, through the panels, metrics and `grafana` login that are still there.
+- Members of the main organization no longer see it in a dashboard, a metric or a table, since migration 033 and the drop rule on the feed's scrape (`k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml`).
+  The metrics store keeps 14 days, so values scraped before that change can be queried until two weeks after its merge.
+  The feed's `/metrics` page still lists the figures inside the cluster, so an Admin of the main organization could read them by adding a datasource that fetches it: the main organization does not show the account, but its Admins are not locked out until the feed stops exporting it.
+  The quote metrics name every symbol the feed follows, the held ones among them, without amounts.
 
 ## First seed (or a rebuilt OpenBao)
 

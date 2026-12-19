@@ -1,18 +1,13 @@
-// market_data.go — quotes, change %, and live position glance.
-// Renumbered: row 200, panels 201-205 (1 stat, 1 table, 1 timeseries,
-// 1 bargauge, 1 piechart). The bargauge and piechart panel types are
-// not present in paper-trading and are the schwab-feed port's first
-// SDK-builder usage of either type.
+// market_data.go — quotes and change %: row 200, panels 202 and 203.
+// 201, 204 and 205 showed the live account. Account data belongs in the
+// private Grafana organization (internal/schwabaccount), never here.
 // Pre-port hand-written ids did not exist (panels were anonymous).
 package rows
 
 import (
-	"github.com/grafana/grafana-foundation-sdk/go/bargauge"
 	"github.com/grafana/grafana-foundation-sdk/go/common"
 	"github.com/grafana/grafana-foundation-sdk/go/dashboard"
-	"github.com/grafana/grafana-foundation-sdk/go/piechart"
 	"github.com/grafana/grafana-foundation-sdk/go/prometheus"
-	"github.com/grafana/grafana-foundation-sdk/go/stat"
 	"github.com/grafana/grafana-foundation-sdk/go/table"
 	"github.com/grafana/grafana-foundation-sdk/go/timeseries"
 
@@ -24,42 +19,14 @@ import (
 const (
 	marketDataRowID    = 200
 	marketDataRowTitle = "Market Data"
-	marketDataHeight   = 27 // 1 (row) + 10 (stat/table) + 8 (ts) + 8 (bargauge/piechart)
+	marketDataHeight   = 19 // 1 (row) + 10 (table) + 8 (ts)
 )
 
 func MarketData(db *dashboard.DashboardBuilder, yBase int) int {
 	db.WithRow(layout.Row(marketDataRowID, yBase, marketDataRowTitle))
-	db.WithPanel(dayPnL(yBase + 1))
 	db.WithPanel(quotePrices(yBase + 1))
 	db.WithPanel(priceChangeRolling(yBase + 11))
-	db.WithPanel(positionDayPnL(yBase + 19))
-	db.WithPanel(positionValues(yBase + 19))
 	return marketDataHeight
-}
-
-// dayPnL — id 201. Account-wide day P&L stat (the only schwab_account_*
-// metric on the market-data row).
-func dayPnL(y int) *stat.PanelBuilder {
-	steps := thresholds.Build([]thresholds.Step{
-		{Color: "red", Value: nil},
-		{Color: "green", Value: pp(0)},
-	})
-	return stat.NewPanelBuilder().
-		Id(201).
-		Title("Day P&L").
-		GridPos(layout.Pos(0, y, 6, 4)).
-		Datasource(datasources.Victoria()).
-		WithTarget(prometheus.NewDataqueryBuilder().
-			RefId("A").
-			Expr(`max by (registration) (schwab_account_day_gain_loss{registration=~"$registration"})`).
-			LegendFormat("day P&L")).
-		Unit("currencyUSD").
-		Decimals(2).
-		Thresholds(steps).
-		ColorMode(common.BigValueColorModeBackground).
-		GraphMode(common.BigValueGraphModeNone).
-		ReduceOptions(common.NewReduceDataOptionsBuilder().
-			Calcs([]string{"lastNotNull"}))
 }
 
 // quotePrices — id 202. The widest panel on the dashboard: a 3-query
@@ -102,7 +69,7 @@ func quotePrices(y int) *table.PanelBuilder {
 		Id(202).
 		Title("Quote Prices").
 		Description("Latest price for each symbol").
-		GridPos(layout.Pos(6, y, 18, 10)).
+		GridPos(layout.Pos(0, y, 24, 10)).
 		Datasource(datasources.Victoria()).
 		WithTarget(prometheus.NewDataqueryBuilder().
 			RefId("A").
@@ -177,57 +144,4 @@ func priceChangeRolling(y int) *timeseries.PanelBuilder {
 		Tooltip(common.NewVizTooltipOptionsBuilder().
 			Mode(common.TooltipDisplayModeMulti).
 			Sort(common.SortOrderDescending))
-}
-
-// positionDayPnL — id 204. First bargauge in the SDK ports. Horizontal
-// gradient across each symbol's day gain/loss.
-func positionDayPnL(y int) *bargauge.PanelBuilder {
-	steps := thresholds.Build([]thresholds.Step{
-		{Color: "red", Value: nil},
-		{Color: "green", Value: pp(0)},
-	})
-	return bargauge.NewPanelBuilder().
-		Id(204).
-		Title("Position Day P&L").
-		Description("Day gain/loss by position").
-		GridPos(layout.Pos(0, y, 12, 8)).
-		Datasource(datasources.Victoria()).
-		WithTarget(prometheus.NewDataqueryBuilder().
-			RefId("A").
-			Expr(`max by (symbol) (schwab_position_day_gain_loss{registration=~"$registration", symbol=~"$symbol"})`).
-			LegendFormat("{{symbol}}").
-			Instant()).
-		Unit("currencyUSD").
-		Decimals(2).
-		Thresholds(steps).
-		Orientation(common.VizOrientationHorizontal).
-		DisplayMode(common.BarGaugeDisplayModeGradient).
-		ReduceOptions(common.NewReduceDataOptionsBuilder().
-			Calcs([]string{"lastNotNull"}))
-}
-
-// positionValues — id 205. First piechart in the SDK ports. Allocates
-// account equity across symbols by current position notional.
-// `> 0` filter drops zero-quantity carryover series.
-func positionValues(y int) *piechart.PanelBuilder {
-	return piechart.NewPanelBuilder().
-		Id(205).
-		Title("Position Values").
-		Description("Market value of each position").
-		GridPos(layout.Pos(12, y, 12, 8)).
-		Datasource(datasources.Victoria()).
-		WithTarget(prometheus.NewDataqueryBuilder().
-			RefId("A").
-			Expr(`max by (symbol) (schwab_position_value{registration=~"$registration", symbol=~"$symbol"}) > 0`).
-			LegendFormat("{{symbol}}").
-			Instant()).
-		Unit("currencyUSD").
-		Decimals(0).
-		ColorScheme(dashboard.NewFieldColorBuilder().Mode(dashboard.FieldColorModeIdPaletteClassic)).
-		Legend(piechart.NewPieChartLegendOptionsBuilder().
-			ShowLegend(true).
-			DisplayMode(common.LegendDisplayModeTable).
-			Placement(common.LegendPlacementRight)).
-		ReduceOptions(common.NewReduceDataOptionsBuilder().
-			Calcs([]string{"lastNotNull"}))
 }

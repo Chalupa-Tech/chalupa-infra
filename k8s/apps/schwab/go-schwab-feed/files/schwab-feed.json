@@ -226,7 +226,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 5,
+        "w": 7,
         "x": 9,
         "y": 1
       },
@@ -288,8 +288,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 5,
-        "x": 14,
+        "w": 8,
+        "x": 16,
         "y": 1
       },
       "id": 104,
@@ -317,61 +317,6 @@
         }
       ],
       "title": "Poll Errors / 5m",
-      "transparent": false,
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "VictoriaMetrics"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              }
-            ]
-          },
-          "unit": "currencyUSD"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 5,
-        "x": 19,
-        "y": 1
-      },
-      "id": 105,
-      "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "",
-        "percentChangeColorMode": "standard",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "showPercentChange": false,
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "expr": "max by (registration) (schwab_account_value{registration=~\"$registration\"})",
-          "legendFormat": "total",
-          "refId": "A"
-        }
-      ],
-      "title": "Account Value",
       "transparent": false,
       "type": "stat"
     },
@@ -472,65 +417,6 @@
         "type": "prometheus",
         "uid": "VictoriaMetrics"
       },
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              }
-            ]
-          },
-          "unit": "currencyUSD"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 0,
-        "y": 12
-      },
-      "id": 201,
-      "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "",
-        "percentChangeColorMode": "standard",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "showPercentChange": false,
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "expr": "max by (registration) (schwab_account_day_gain_loss{registration=~\"$registration\"})",
-          "legendFormat": "day P\u0026L",
-          "refId": "A"
-        }
-      ],
-      "title": "Day P\u0026L",
-      "transparent": false,
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "VictoriaMetrics"
-      },
       "description": "Latest price for each symbol",
       "fieldConfig": {
         "defaults": {},
@@ -609,8 +495,8 @@
       },
       "gridPos": {
         "h": 10,
-        "w": 18,
-        "x": 6,
+        "w": 24,
+        "x": 0,
         "y": 12
       },
       "id": 202,
@@ -734,132 +620,6 @@
       "title": "Price Change % (15m rolling)",
       "transparent": false,
       "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "VictoriaMetrics"
-      },
-      "description": "Day gain/loss by position",
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              }
-            ]
-          },
-          "unit": "currencyUSD"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 30
-      },
-      "id": 204,
-      "options": {
-        "displayMode": "gradient",
-        "legend": {
-          "calcs": [],
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": false
-        },
-        "maxVizHeight": 300,
-        "minVizHeight": 16,
-        "minVizWidth": 8,
-        "namePlacement": "auto",
-        "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "showUnfilled": true,
-        "sizing": "auto",
-        "valueMode": "color"
-      },
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "expr": "max by (symbol) (schwab_position_day_gain_loss{registration=~\"$registration\", symbol=~\"$symbol\"})",
-          "instant": true,
-          "legendFormat": "{{symbol}}",
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "title": "Position Day P\u0026L",
-      "transparent": false,
-      "type": "bargauge"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "VictoriaMetrics"
-      },
-      "description": "Market value of each position",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "decimals": 0,
-          "unit": "currencyUSD"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 30
-      },
-      "id": 205,
-      "options": {
-        "legend": {
-          "calcs": [],
-          "displayMode": "table",
-          "placement": "right",
-          "showLegend": true,
-          "values": []
-        },
-        "orientation": "",
-        "pieType": "",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "",
-          "sort": ""
-        }
-      },
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "expr": "max by (symbol) (schwab_position_value{registration=~\"$registration\", symbol=~\"$symbol\"}) \u003e 0",
-          "instant": true,
-          "legendFormat": "{{symbol}}",
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "title": "Position Values",
-      "transparent": false,
-      "type": "piechart"
     }
   ],
   "refresh": "30s",
@@ -883,7 +643,7 @@
         "includeAll": true,
         "multi": true,
         "name": "registration",
-        "query": "label_values(schwab_account_value, registration)",
+        "query": "label_values(schwab_quote_price, registration)",
         "refresh": 1,
         "skipUrlSync": false,
         "type": "query"
