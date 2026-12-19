@@ -69,13 +69,22 @@ check() { local name="$1" result="$2"; shift 2
 note() { rep "| $1 | measured | $2 |"; log "$1: $2"; }
 die() { log "STOP: $*"; rep ""; rep "**Stopped:** $*"; exit 1; }
 
+# Volumes of this class are Retain; the scratch ones are to go with the namespace.
+# drop_volumes <how many there must be at least>.
+our_volumes() { kc get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}"; }
+drop_volumes() { local pv pvs; pvs="$(our_volumes)" || die "cannot list the copy's volumes"
+  (( $(wc -w <<<"$pvs") >= $1 )) || die "expected $1 volumes of the copy, found: $pvs"
+  for pv in $pvs; do
+    kc patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' >/dev/null || die "cannot mark $pv to be deleted"; done; }
 ours="" gone=""
 finish() {
   # Background jobs of a run that stopped early.
   jobs -p | xargs kill 2>/dev/null || true
   [[ -n "$ours" && -z "$gone" ]] || return 0
   k delete secret "$S3_SECRET" --ignore-not-found >/dev/null 2>&1 || true
-  rep ""; rep "Still there for a look: namespace \`$NS\`. \`kubectl delete ns $NS\` removes it, and its volumes with it."
+  local vols="its volumes with it"
+  (drop_volumes 0) >/dev/null 2>&1 || vols="NOT its volumes: look for them with \`kubectl get pv | grep $NS\`"
+  rep ""; rep "Still there for a look: namespace \`$NS\`. \`kubectl delete ns $NS\` removes it, and $vols."
   log "left running: namespace $NS (report: $REPORT)"
 }
 trap finish EXIT
@@ -95,7 +104,7 @@ live = [d for d in yaml.safe_load_all(open(os.environ["WORK"] + "/render.yaml"))
 store = live["backup"]["barmanObjectStore"]
 assert store["s3Credentials"]["accessKeyId"]["name"] == secret, "the chart names another backup Secret"
 spec = {k: live[k] for k in ("postgresql", "resources", "enableSuperuserAccess", "imageName",
-                             "instances", "affinity", "smartShutdownTimeout")}
+                             "instances", "affinity", "smartShutdownTimeout", "monitoring")}
 assert spec["instances"] == 2 and spec["postgresql"].get("synchronous"), "the chart has no replica settings to rehearse"
 if which == "before":
     spec["instances"] = 1
@@ -118,13 +127,11 @@ print(json.dumps({"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
 PY
 }
 
-# The chart's own metrics: commits that wait, as `sessions|oldest`, and the
-# replica's slot, as `name|lost`.
+# The chart's own metric for the replica's slot, as `name|lost`.
 chart_query() { python3 -I -c '
 import sys, yaml
 cm = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
 print(yaml.safe_load(cm["data"]["queries"])[sys.argv[2]]["query"])' "$WORK/render.yaml" "$1"; }
-WAITING="$(chart_query sync_commit_wait)"
 SLOT="$(chart_query replica_slot)"
 
 # --- helpers ----------------------------------------------------------------
@@ -149,6 +156,12 @@ settled() { healthy 2 && in_sync && quorum_known; }
 # The chart's alert metric, as the primary answers it.
 slot_lost() { [[ "$(q "$(primary)" -c "$SLOT")" == "_cnpg_${1//-/_}|1" ]]; }
 no_slot_lost() { local o; o="$(q "$(primary)" -c "$SLOT")" && [[ -n "$o" && "$o" != *"|1"* ]]; }
+# exported <pod> <metric>: its highest value as the pod's exporter serves it.
+exported() { kc get --raw "/api/v1/namespaces/$NS/pods/$1:9187/proxy/metrics" >"$WORK/metrics" || return 1
+  awk -v m="$2" '{n = $1; sub(/[{].*/, "", n)} n == m {v = $NF + 0; if (!f || v > x) x = v; f = 1} END {if (!f) exit 1; print x}' "$WORK/metrics"; }
+over() { local v; v="$(exported "$1" "$2")" && awk -v v="$v" -v l="$3" 'BEGIN {exit !(v > l)}'; }
+# lacks <replica> <lsn>: it has not received the WAL up to there.
+lacks() { [[ "$(q "$1" -c "SELECT coalesce(pg_last_wal_receive_lsn(), '0/0') < '$2'")" == t ]]; }
 # fence <pod>: stops postgres there, and keeps it stopped while its pod stays.
 fence() { k annotate cluster "$C" --overwrite "cnpg.io/fencedInstances=[\"$1\"]" >/dev/null || die "cannot fence $1"; }
 unfence() { k annotate cluster "$C" cnpg.io/fencedInstances- >/dev/null || die "cannot lift the fence"; }
@@ -287,18 +300,16 @@ import json, os, sys
 s = json.load(sys.stdin)
 print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": s["metadata"]["name"], "namespace": os.environ["NS"]},
                   "data": {k: s["data"][k] for k in ("ACCESS_KEY_ID", "ACCESS_SECRET_KEY")}}))' | k apply -f - >/dev/null
+python3 -I -c '
+import sys, yaml
+cm = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
+cm["metadata"].pop("namespace", None)
+print(yaml.safe_dump(cm))' "$WORK/render.yaml" | k apply -f - >/dev/null || die "cannot install the chart's metrics"
 log "restoring the backup (about 5 minutes)"
 k apply -f - >/dev/null <<<"$before"
 wait_for 1800 "the restore" healthy 1
 note "Restore to one healthy instance" "$took s"
 k delete secret "$S3_SECRET" >/dev/null
-# Volumes of this class are Retain; the scratch ones are to go with the namespace.
-# drop_volumes <how many there must be at least>.
-our_volumes() { kc get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace=='$NS')]}{.metadata.name}{' '}{end}"; }
-drop_volumes() { local pv pvs; pvs="$(our_volumes)" || die "cannot list the copy's volumes"
-  (( $(wc -w <<<"$pvs") >= $1 )) || die "expected $1 volumes of the copy, found: $pvs"
-  for pv in $pvs; do
-    kc patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' >/dev/null || die "cannot mark $pv to be deleted"; done; }
 drop_volumes 1
 P="$(primary)"
 q "$P" -c "CREATE TABLE rehearsal_writes (src text, n bigint, at timestamptz DEFAULT clock_timestamp(), PRIMARY KEY (src, n))" >/dev/null
@@ -347,19 +358,25 @@ for when in "before the replica caught up" "as soon as it could be promoted"; do
   old="$(primary)"; r="$(replica)"; fence "$r"
   wait_for 180 "the fenced replica gone" gone_quiet
   t="$(ms)"; wait_for 180 "writes without the replica" writer_ok "$t"
-  nap 10; bulk 800
+  nap 10; bulk 2400
   alone="$(writes | awk -v s="$t" '$1 > s && $2 == "ok" {c++} END {print c + 0}')"
   (( alone > 0 )) || die "the primary acknowledged nothing alone, so the round would prove nothing"
+  lsn="$(q "$old" -c "SELECT pg_current_wal_lsn()")"
   unfence
   if [[ "$when" == before* ]]; then wait_for 300 "the replica connected again" come_back
   else wait_for 600 "the replica fit to be promoted" quorum_known; fi
-  if quorum_known; then could="it could be promoted"; else could="it could not yet be promoted"; fi
+  short=""; if lacks "$r" "$lsn"; then short=1; fi
+  if quorum_known; then could=1; else could=""; fi
   t="$(ms)"; k delete pod "$old" --grace-period=0 --force >/dev/null 2>&1
   wait_for 600 "writes after the primary was killed" writer_ok "$(( t + 2000 ))"
   wait_for 900 "two instances in sync after the returning replica's round" settled
   count_lost; gap "$t"
   if [[ "$(primary)" == "$old" ]]; then who="the old primary came back"; else who="the replica was promoted"; fi
-  check "Primary killed $when: no acknowledged row lost" "$lost of $acked missing, $alone acknowledged without the replica; at the kill $could; $who; gap in writes $g" test "$lost" = 0
+  if [[ -n "$short" ]]; then seen="at the kill it still lacked WAL"; else seen="at the kill it had all the WAL"; fi
+  if [[ -n "$could" ]]; then seen+=" and could be promoted; $who"; else seen+=" and could not be promoted; $who"; fi
+  check "Primary killed $when: no acknowledged row lost" "$lost of $acked missing, $alone acknowledged without the replica; gap in writes $g" test "$lost" = 0
+  if [[ "$when" == before* ]]; then want="1//$old"; else want="/1/$r"; fi
+  check "Primary killed $when: the round met its moment, and the right instance went on" "$seen" test "$short/$could/$(primary)" = "$want"
 done
 
 # --- 4. the primary is cut off but still runs -------------------------------
@@ -418,10 +435,12 @@ awk -v s="$(( cut + 15000 ))" '$1 > s && $2 == "no" {f = 1} END {exit !f}' "$WOR
 stalled=1 st="no write was acknowledged from 15 s after the cut"
 if awk -v s="$(( cut + 15000 ))" '$1 > s && $2 == "ok" {f = 1} END {exit !f}' "$WORK/now"; then stalled="" st="writes went on"; fi
 ready="$(k get pod "$r" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"
-waited="$(q "$(primary)" -c "$WAITING")" || die "cannot ask the primary what waits"
+# The exporter answers from a cache of up to 30 s.
+waits=""; for _ in $(seq 12); do if over "$(primary)" cnpg_sync_commit_wait_oldest_seconds 60; then waits=1; break; fi; nap 5; done
+waited="$(exported "$(primary)" cnpg_sync_commit_wait_oldest_seconds)" || waited="nothing"
 still_cut "$r" "$uid" || die "the replica was replaced while cut off, so what writes did says nothing about the cut"
 note "Replica cut off for 120 s" "$st; its pod's Ready: $ready"
-check "The chart's metric sees commits waiting for over a minute" "sessions, oldest in seconds: ${waited/|/, }" awk -v w="${waited#*|}" 'BEGIN {exit !(w > 60)}'
+check "The primary's exporter reports commits waiting for over a minute" "oldest, in seconds: $waited" test -n "$waits"
 t2="$(ms)"; replace_replica restart >"$WORK/replace" 2>&1 || die "replace-replica.sh restart: $(tail -n 1 "$WORK/replace")"
 wait_for 300 "writes after the cut-off replica's pod was deleted" writer_ok "$(( t2 + 1000 ))"; up=$took
 wait_for 900 "a new replica" settled
@@ -437,6 +456,8 @@ unfence; t="$(ms)"; nap 90
 ready="$(k get pod "$r" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"
 if writer_ok "$(( $(ms) - 20000 ))"; then st="writes go on"; else st="writes hang"; fi
 note "Replica back after its slot was lost, 90 s later" "$st; its pod's Ready: $ready; connected replicas: $(connected)"
+told=""; for _ in $(seq 12); do if over "$P" cnpg_replica_slot_lost 0; then told=1; break; fi; nap 5; done
+check "The primary's exporter reports the lost slot" "${told:+yes}" test -n "$told"
 check "A lost slot does not mend itself" "the chart's metric still says lost" slot_lost "$r"
 if replace_replica restart >"$WORK/replace" 2>&1; then refused=""; else refused=1; fi
 check "replace-replica.sh restart refuses a lost slot" "$(tail -n 1 "$WORK/replace" | head -c 160)" test -n "$refused"

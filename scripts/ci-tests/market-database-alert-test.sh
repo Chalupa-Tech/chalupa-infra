@@ -25,7 +25,7 @@ WORK="$work" python3 -I - <<'PY' || fail "extracting the rules"
 import os, re, yaml
 work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-names = ("MarketDatabaseNoReplica", "MarketDatabaseReplicaLagging", "MarketDatabaseWritesStalled", "MarketDatabaseReplicaSlotLost")
+names = ("MarketDatabaseNoReplica", "MarketDatabaseReplicaLagging", "MarketDatabaseWritesStalled", "MarketDatabaseReplicaSlotLost", "MarketDatabaseNoPrimary")
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == sorted(names), [r["alert"] for r in rules]
 for r in rules:
@@ -59,4 +59,4 @@ PY
 cp "$root/scripts/ci-tests/market-database-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: MarketDatabaseNoReplica, MarketDatabaseWritesStalled, MarketDatabaseReplicaLagging, MarketDatabaseReplicaSlotLost"
+echo "PASS: MarketDatabaseNoReplica, MarketDatabaseWritesStalled, MarketDatabaseReplicaLagging, MarketDatabaseReplicaSlotLost, MarketDatabaseNoPrimary"

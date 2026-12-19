@@ -68,7 +68,9 @@ spec:
     # A commit returns once the replica has its WAL on disk too. `preferred`:
     # with no healthy replica, writes go on with one copy (alert
     # MarketDatabaseNoReplica). `failoverQuorum`: a replica is promoted only if
-    # it is known to hold every commit acknowledged that way.
+    # it is known to hold every commit acknowledged that way. Not covered: a
+    # client that cancels a COMMIT while it waits gets success with a warning,
+    # and the row may be on the primary only (PostgreSQL's own behaviour).
     synchronous:
       method: any
       number: 1

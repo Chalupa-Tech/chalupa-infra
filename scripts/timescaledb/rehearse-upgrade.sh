@@ -205,6 +205,8 @@ live = cl[0]["spec"]
 spec = {k: live[k] for k in ("postgresql", "resources", "primaryUpdateMethod", "enableSuperuserAccess") if k in live}
 if "timescaledb" not in (spec.get("postgresql") or {}).get("shared_preload_libraries", []):
     sys.exit("the chart's Cluster does not preload timescaledb")
+# One instance: CloudNativePG refuses one that waits for a replica.
+spec["postgresql"].pop("synchronous", None)
 spec.update({
     "instances": 1,
     "imageName": image,

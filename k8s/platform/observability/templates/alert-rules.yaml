@@ -546,6 +546,18 @@ spec:
             summary: "The market database has no replica its commits wait for"
             description: "Writes continue on one copy, and losing the primary's node would need a restore. Or the metrics of either instance are missing, which also silences the other MarketDatabase alerts. `kubectl -n schwab-ddowell get cluster timescaledb` and `kubectl -n schwab-ddowell get pods -l cnpg.io/cluster=timescaledb -o wide`. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
+        # No instance takes writes, or none can be seen to. A failover ends in
+        # well under two minutes (platform phase 144's rehearsal); an operator
+        # that cannot show the replica whole promotes nothing, and this lasts.
+        - alert: MarketDatabaseNoPrimary
+          expr: absent(max(cnpg_pg_replication_in_recovery{namespace="schwab-ddowell",pod=~"timescaledb-.*"} == 0))
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The market database has no primary"
+            description: "No instance has reported that it takes writes for 5 minutes. `kubectl -n schwab-ddowell get cluster,failoverquorum timescaledb` and section 8 of docs/runbooks/cluster-cold-recovery.md in chalupa-brain, \"No replica was promoted\"."
+
         # Commits wait for a replica that is not connected, or that is and does
         # not answer (the second metric is the timescaledb chart's own):
         # every write hangs. CloudNativePG stops the wait when the replica's

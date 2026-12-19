@@ -9,6 +9,7 @@ cat >"$work/kubectl" <<'K'
 #!/usr/bin/env bash
 case "$*" in
   *"get cluster"*) if [[ -e "$LOG.read" && -n "${LATER:-}" ]]; then echo "$LATER"; else echo "$STATE"; fi; : >"$LOG.read" ;;
+  *"get failoverquorum"*) echo "${QUORUM:- }" ;;
   *"get pvc"*) echo pv-of-it ;;
   *"patch pv pv-of-it "*'"persistentVolumeReclaimPolicy":"Delete"'*) [[ -z "${NOPATCH:-}" ]] || exit 1; echo "release pv" >>"$LOG" ;;
   *pg_is_in_recovery*) [[ "$RECOVERY" != down ]] || exit 1; echo "$RECOVERY" ;;
@@ -39,6 +40,9 @@ t "refuses a primary that does not answer" 1 "" rebuild "db-1 db-1 db-1 db-2" do
 t "refuses when there is no replica" 1 "" rebuild "db-1 db-1 db-1" f 0
 t "refuses a status it cannot read" 1 "" rebuild "" f 0
 LATER="db-1 db-2 db-1 db-2" t "refuses when a failover begins while it looks" 1 "" restart "db-1 db-1 db-1 db-2" f 0
+QUORUM="db-1 db-2 " t "refuses to rebuild a replica that may be promoted" 1 "" rebuild "db-1 db-1 db-1 db-2" f 0
+QUORUM="db-2 db-1 " t "a former primary's quorum does not count" 0 "release pv,delete pvc db-2,delete pod db-2" rebuild "db-1 db-1 db-1 db-2" f 0
+QUORUM="db-1 db-2 " t "a lost slot is rebuilt whatever the quorum says" 0 "release pv,delete pvc db-2,delete pod db-2,drop slot" rebuild "db-1 db-1 db-1 db-2" f 1
 NOPATCH=1 t "deletes nothing when the volume cannot be released" 1 "" rebuild "db-1 db-1 db-1 db-2" f 0
 t "refuses an unknown mode" 2 "" destroy "db-1 db-1 db-1 db-2" f 0
 echo "PASS: replace-replica.sh"

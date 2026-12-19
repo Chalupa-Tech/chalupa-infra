@@ -12,6 +12,11 @@
 #             really deleted, though its class is Retain: the new one has to go
 #             on the same node, and the disk has no room for both.
 #
+# A rebuild is refused while the operator may promote the replica (its
+# FailoverQuorum lists it): then a primary that dies during the rebuild cannot
+# be followed by the instance whose volume is going. A restart in that moment
+# costs a second restart and no data.
+#
 # Never touches the primary: the instance to delete is the one the operator does
 # not name as primary, and nothing is deleted while a failover is under way or
 # when the primary does not itself say that it takes writes.
@@ -50,6 +55,9 @@ lost="$(sql "SELECT count(*) FROM pg_replication_slots WHERE slot_name = '$slot'
 
 pv=""
 if [[ "$mode" == rebuild ]]; then
+  quorum="$(k get failoverquorum "$CLUSTER" --ignore-not-found -o jsonpath='{.status.primary} {.status.standbyNames[*]} ')" || refuse "cannot read which replica may be promoted"
+  [[ "$lost" != 0 || "$quorum" != "$primary "*" $replica "* && "$quorum" != "$primary $replica "* ]] \
+    || refuse "$replica is whole and may be promoted at any moment: it needs no rebuild"
   # Empty when the volume went in an earlier, unfinished run.
   pv="$(k get pvc "$replica" --ignore-not-found -o jsonpath='{.spec.volumeName}')" || refuse "cannot read the volume of $replica"
 fi

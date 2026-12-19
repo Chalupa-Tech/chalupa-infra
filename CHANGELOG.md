@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `timescaledb` runs two instances, one on `dpi2` and one on `dpi3`; CloudNativePG promotes the replica when the primary is lost.
   Not while a replica is still joining: then, as before, the primary has to come back or be restored.
-  A commit waits for the replica while there is one (`dataDurability: preferred`), and nothing is promoted that might lack an acknowledged write (`failoverQuorum`).
+  A commit waits for the replica while there is one (`dataDurability: preferred`), and nothing is promoted that might lack a write acknowledged after that wait (`failoverQuorum`).
+  A COMMIT that a client cancels during the wait can still succeed, with a warning, on the primary only.
   Adding the node rule restarts the primary once.
 - A replica that is cut off from the primary while its node still reports it healthy stalls every write; `scripts/timescaledb/replace-replica.sh restart` ends that.
   The operator setting meant for this (`probes.readiness.type: streaming`) is left out: with it, losing the primary while the only replica is not ready gets neither a failover nor a new primary pod (cloudnative-pg#12043).
@@ -21,8 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (platform phase 144)
 
-- `MarketDatabaseNoReplica`, `MarketDatabaseWritesStalled`, `MarketDatabaseReplicaSlotLost` and `MarketDatabaseReplicaLagging`, with a rule test in CI.
-  The second and third read new metrics (`timescaledb-metrics`): how long the oldest commit has waited for the replica, and whether its slot is lost.
+- `MarketDatabaseNoPrimary`, `MarketDatabaseNoReplica`, `MarketDatabaseWritesStalled`, `MarketDatabaseReplicaSlotLost` and `MarketDatabaseReplicaLagging`, with a rule test in CI.
+  The third and fourth read new metrics (`timescaledb-metrics`): how long the oldest commit has waited for the replica, and whether its slot is lost.
 - `scripts/timescaledb/replace-replica.sh restart|rebuild`: takes the replica away for the operator to bring back, and refuses when it cannot tell which instance that is.
 - `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
 - The data register may name the volume `schwab-ddowell/timescaledb-2`.
