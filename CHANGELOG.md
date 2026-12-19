@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TimescaleDB migration 031: `securities` and `security_symbols`, our own id for a security and the symbol each source uses for it, minted from the daily listing snapshot by an hourly job.
   `forward_log_lines` and `forward_log_rankings` gain a nullable `security_id`; an id is checked when the entry commits, and an entry without any is taken, so the writer deployed today keeps working.
 
+### Fixed (platform phase 157: opening a promotion PR is not a failed release)
+
+- In a repository with auto-merge off, the reusable Release workflow now succeeds after it opens the promotion PR, with a notice that the PR waits for `/release`.
+- In such a repository it also no longer calls `gh pr merge` on the promotion PR, which could merge a mergeable PR at once and skip `/release` (go-event-feed #2, #8 and #11).
+  In a repository with auto-merge on, nothing changes: a clean PR is still merged directly, and any other refusal still fails the run.
+
 ### Changed (platform phase 144: losing a node no longer takes the market database with it)
 
 - `timescaledb` runs two instances, one on `dpi2` and one on `dpi3`; CloudNativePG promotes the replica when the primary is lost.
@@ -36,16 +42,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
 - The data register may name the volume `schwab-ddowell/timescaledb-2`.
 
+### Fixed (platform phase 144)
+
+- The `timescaledb` chart names the operator's default metrics (`cnpg-default-monitoring`) beside its own: the operator adds them when they are missing, so Argo CD showed the cluster as out of sync.
+
 ### Added (data-boundaries phase-5: a private Grafana organization for the live account)
 
 - The `grafana-private-org` Job creates the Grafana organization `schwab-ddowell` with its own datasource and the generated `schwab-account` dashboard, all from SQL.
-  The main organization's account panels stay until the new dashboard has been checked.
+- The main organization no longer shows the account: 13 panels are gone from Schwab Trading and Schwab Market Feed, the feed's `schwab_account_*` and `schwab_position_*` metrics are dropped at the scrape, and the `grafana` database login cannot read the six account tables (migration 033).
 - That dashboard also has the price chart, quotes, market overview and movers, from the metrics store and from `candles` and `movers` (migration 032).
   Day P&L stays at the last trading day's result until the next day's open, when Schwab has long set it to zero, and the chart draws one bar per time where the table holds two.
 - Database login `grafana_schwab_ddowell` (migration 028) reads the live account's six tables and nothing else.
   Its password is at OpenBao `secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell`; seed it before this is merged (`docs/runbooks/grafana-private-organization.md`).
 - OpenBao identity groups `grafana-admin` and `grafana-schwab-ddowell`, from `login_groups` in `managed_users`. They carry no policy.
-- Grafana takes organizations and roles from those groups and refuses a login in neither; before, every OpenBao login was an Admin of the main organization.
+- Grafana takes organizations and roles from those groups and refuses a login in neither; before, every OpenBao login was an Admin of the main organization, through a `grafana_role` claim that is gone.
 
 ### Added (market-data phase 36b: price levels as known at a time)
 

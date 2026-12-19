@@ -12,3 +12,9 @@ spec:
     - port: metrics
       interval: 30s
       path: /metrics
+      # The live account's figures. Every member of Grafana's main organization can query the metrics store, so
+      # they are shown from SQL in the private organization (docs/runbooks/grafana-private-organization.md).
+      metricRelabelConfigs:
+        - action: drop
+          sourceLabels: [__name__]
+          regex: schwab_(account|position)_.*

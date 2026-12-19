@@ -59,7 +59,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [operator_pick_lines](#timescaledb-market-public-operator-pick-lines) | timescaledb | derived | not read | not read | 24 KiB | not read | unlimited | - | - | 1 | **none** |
 | [option_snapshots](#timescaledb-market-public-option-snapshots) | timescaledb | irreplaceable | ~2,589,546 | 166,210 | 270 MiB | ~1.8 MiB | unlimited | - | - | 1 | not alerted |
 | [order_status_history](#timescaledb-market-public-order-status-history) | timescaledb | irreplaceable | 0 | 0 | 16 KiB | - | unlimited | - | - | 2 | not alerted |
-| [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | 0 | 0 | 32 KiB | - | unlimited | - | - | 3 | not alerted |
+| [orders](#timescaledb-market-public-orders) | timescaledb | refetchable-until 7 days after entry | 0 | 0 | 32 KiB | - | unlimited | - | - | 2 | not alerted |
 | [paper_cash](#timescaledb-market-public-paper-cash) | timescaledb | derived | 1,684,108 | 7,198 | 27 MiB | ~43 KiB | unlimited | - | - | 4 | **none** |
 | [paper_cash_adjustments](#timescaledb-market-public-paper-cash-adjustments) | timescaledb | irreplaceable | 0 | 0 | 40 KiB | - | unlimited | - | - | 3 | **none** |
 | [paper_equity](#timescaledb-market-public-paper-equity) | timescaledb | derived | 1,687,244 | 7,200 | 18 MiB | ~42 KiB | unlimited | - | - | 2 | **none** |
@@ -77,7 +77,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [securities](#timescaledb-market-public-securities) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
 | [security_id_runs](#timescaledb-market-public-security-id-runs) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | not alerted |
 | [security_symbols](#timescaledb-market-public-security-symbols) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | not alerted |
-| [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | unlimited | - | - | 2 | not alerted |
+| [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | unlimited | - | - | 1 | not alerted |
 | [victorialogs](#victorialogs-victoria-logs-single-observability-logs) | observability | operational | - | 1,291,350 | 137 MiB | - | 14 d | 2% | 5804 | 3 | not alerted |
 | [victoriametrics](#victoriametrics-vmsingle-vmstack-observability-metrics) | observability | operational | 402,384 | 1,380,342,787 | 8.4 GiB | - | 14 d | 42% | - | 3 | alerted |
 | [victoriatraces](#victoriatraces-vt-single-observability-traces) | observability | operational | - | ~1,277,685 | 804 MiB | - | 3 d | 16% | - | 2 | not alerted |
@@ -2360,7 +2360,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 <a id="timescaledb-market-public-orders"></a>`timescaledb.market.public.orders` · `data-contracts/timescaledb/orders.yaml` · active
 
 Orders of the live Schwab account as the feed last saw them, one row per order, updated while the order changes.
-Read by go-notify for the filled-orders part of its digest and by the Recent Orders panel of the Schwab Trading dashboard.
+Read by go-notify for the filled-orders part of its digest.
 Limitations: Personal financial data, no value is recorded in this contract. The feed fetches orders entered in the last 7 days, at most 3,000 (go-schwab-feed 0.19.0 raised it from 100), for the first linked account only (go-schwab-feed internal/schwab/client.go:536-545). The go-notify comment says the table keeps a row per order and snapshot time; the upsert keeps one row per order. Empty on 2026-12-11, and what was checked points to no account activity rather than a broken path, without proving it (market-data phase 23): every market.orders and market.transactions message the stream held (2026-12-09 to 2026-12-11) carried no order or transaction, so the store had nothing to write; and position_snapshots, sampled every 15 minutes since 2026-11-19, shows no held quantity changing and no position opening or closing. Not checked: a store write that fails on a non-empty message (none has arrived to test it), and orders cancelled or trades reversed between snapshots. From 2026-12-12 (go-market-store 0.17.0, go-schwab-feed 0.19.0) a number or time Schwab did not send is not written as 0: a new row holds NULL. A row written before may hold 0 for it. Until go-schwab-feed 0.21.0 (2026-12-16) the feed could not decode a time Schwab wrote with a +0000 offset, so an answer holding one failed and nothing from it was stored (chalupa-brain market-data brief 2026-12-schwab-sdk-vs-live-api, D2).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -2371,7 +2371,7 @@ Limitations: Personal financial data, no value is recorded in this contract. The
 | Replaceability | refetchable-until 7 days after entry |
 | Producer | go-market-store, Store.UpsertOrders (internal/store/store.go:107) from Consumer.handleOrders (internal/consumer/consumer.go); polled by go-schwab-feed pollOrders every 5 minutes (internal/feed/scheduler.go:388) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.orders, durable market-store (table); the market-store-account durable also reads market.orders for the live account history; published by go-schwab-feed |
-| Readers | go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22); Grafana panel Recent Orders, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
+| Readers | go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
 | Clock | event: time, set to the order's entered_time from Schwab (go-market-store internal/store/store.go:115); filled_time is Schwab's close time, receipt: none |
 | Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 1-year job), live: none), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -3090,7 +3090,7 @@ Limitations: Starts on 2026-12-08. The schwab and finra symbols are made by rule
 <a id="timescaledb-market-public-transactions"></a>`timescaledb.market.public.transactions` · `data-contracts/timescaledb/transactions.yaml` · active
 
 Trade transactions of the live Schwab account, one row per transaction.
-Feeds the Cumulative P&L panel of the Schwab Trading dashboard.
+No panel or service reads it; the private Grafana organization's login may.
 Limitations: Personal financial data, no value is recorded in this contract. Only transactions of type TRADE, the last 30 days at each poll, first linked account only (go-schwab-feed internal/schwab/client.go:625-640). Empty on 2026-12-11, and what was checked points to no account activity rather than a broken path, without proving it (market-data phase 23): every market.orders and market.transactions message the stream held (2026-12-09 to 2026-12-11) carried no order or transaction, so the store had nothing to write; and position_snapshots, sampled every 15 minutes since 2026-11-19, shows no held quantity changing and no position opening or closing. Not checked: a store write that fails on a non-empty message (none has arrived to test it), and orders cancelled or trades reversed between snapshots. From 2026-12-12 (go-market-store 0.17.0, go-schwab-feed 0.19.0) a number or time Schwab did not send is not written as 0: a new row holds NULL. A row written before may hold 0 for it. Until go-schwab-feed 0.21.0 (2026-12-16) the feed could not decode a time Schwab wrote with a +0000 offset, so an answer holding one failed and nothing from it was stored (chalupa-brain market-data brief 2026-12-schwab-sdk-vs-live-api, D2).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -3101,7 +3101,7 @@ Limitations: Personal financial data, no value is recorded in this contract. Onl
 | Replaceability | refetchable-until 30 days after the trade |
 | Producer | go-market-store, Store.UpsertTransactions (internal/store/store.go:165) from Consumer.handleTransactions (internal/consumer/consumer.go); polled by go-schwab-feed pollTransactions every hour (internal/feed/scheduler.go:410) |
 | Transport | NATS stream SCHWAB_MARKET, subject market.transactions, durable market-store; published by go-schwab-feed |
-| Readers | Grafana panel Cumulative P&L, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json); Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
+| Readers | Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does |
 | Clock | event: time, set to the transaction's trade_date from Schwab (go-market-store internal/store/store.go:173), receipt: none |
 | Policy | retention: (declared: none (k8s/apps/schwab/timescaledb/templates/configmap-init-sql.yaml declares none; migrations/017_keep_market_history.sql removes the 2-year job), live: none), compression: (declared: none, live: none) |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -3198,7 +3198,7 @@ Limitations: Single replica on a Longhorn volume set to 2 replicas (its StorageC
 | Backup | none |
 | Loss signal | signal: absent current samples; vmagent persistent queue backlog (vm_persistentqueue_bytes_pending); vm_rows_ignored_total, vm_rows_invalid_total, alert: MetricsPipelineStale (alert-rules.yaml) for a stalled pipeline; none on ignored or invalid rows |
 | Alerts | scrape failures TooManyScrapeErrors (k8s/platform/observability/values.yaml:289); per-service rules in k8s/platform/observability/templates/alert-rules.yaml |
-| Sensitivity | personal financial |
+| Sensitivity | operational |
 | Retention | 14 d |
 
 **Measured** (read from the cluster at the collection above)

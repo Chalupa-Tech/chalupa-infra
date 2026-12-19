@@ -7,7 +7,7 @@ status: active
 domain: market-data
 description:
   purpose: Orders of the live Schwab account as the feed last saw them, one row per order, updated while the order changes.
-  usage: Read by go-notify for the filled-orders part of its digest and by the Recent Orders panel of the Schwab Trading dashboard.
+  usage: Read by go-notify for the filled-orders part of its digest.
   limitations: "Personal financial data, no value is recorded in this contract. The feed fetches orders entered in the last 7 days, at most 3,000 (go-schwab-feed 0.19.0 raised it from 100), for the first linked account only (go-schwab-feed internal/schwab/client.go:536-545). The go-notify comment says the table keeps a row per order and snapshot time; the upsert keeps one row per order. Empty on 2026-12-11, and what was checked points to no account activity rather than a broken path, without proving it (market-data phase 23): every market.orders and market.transactions message the stream held (2026-12-09 to 2026-12-11) carried no order or transaction, so the store had nothing to write; and position_snapshots, sampled every 15 minutes since 2026-11-19, shows no held quantity changing and no position opening or closing. Not checked: a store write that fails on a non-empty message (none has arrived to test it), and orders cancelled or trades reversed between snapshots. From 2026-12-12 (go-market-store 0.17.0, go-schwab-feed 0.19.0) a number or time Schwab did not send is not written as 0: a new row holds NULL. A row written before may hold 0 for it. Until go-schwab-feed 0.21.0 (2026-12-16) the feed could not decode a time Schwab wrote with a +0000 offset, so an answer holding one failed and nothing from it was stored (chalupa-brain market-data brief 2026-12-schwab-sdk-vs-live-api, D2)."
 servers:
   - server: timescaledb
@@ -46,7 +46,6 @@ customProperties:
   - property: readers
     value:
       - go-notify filledQuery (go-notify internal/store/store.go:229), role notify (migrations/010_notify_read_role.sql:22)
-      - Grafana panel Recent Orders, dashboard schwab-trading (k8s/apps/schwab/go-schwab-feed/files/schwab-trading.json)
       - "Grafana's private organization schwab-ddowell may read it (role grafana_schwab_ddowell, SELECT in migration 028_grafana_schwab_ddowell.sql); no panel does"
   - property: clock
     value: { event: "time, set to the order's entered_time from Schwab (go-market-store internal/store/store.go:115); filled_time is Schwab's close time", receipt: none }

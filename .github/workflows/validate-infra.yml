@@ -126,10 +126,8 @@ jobs:
               - 'k8s/bootstrap/user-apps-appset.yaml'
               - '.github/workflows/validate-infra.yml'
             privateorg:
-              - 'k8s/platform/observability/files/grafana-private-org.sh'
-              - 'k8s/platform/observability/files/private-orgs/**'
-              - 'k8s/platform/observability/templates/grafana-private-org.yaml'
-              - 'k8s/platform/observability/values.yaml'
+              # All of it: no dashboard, rule or scrape of the main organization may use the live account's data.
+              - 'k8s/**'
               - 'ansible/inventory/group_vars/all/vars.yml'
               - 'scripts/ci-tests/grafana-private-org-test.py'
               - '.github/workflows/validate-infra.yml'

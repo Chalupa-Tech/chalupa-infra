@@ -313,6 +313,61 @@ class Columns(unittest.TestCase):
         self.assertEqual(seen, 1)
 
 
+class MainOrganization(unittest.TestCase):
+    """Every member of the main organization can query its datasources, so nothing there may hold the live account."""
+
+    METRIC = re.compile(r"schwab_(account|position)_\w+")
+    TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:\"?public\"?\.)?\"?(account_snapshots|position_snapshots|order_status_history"
+                       r"|account_message_rejects|orders|transactions)\b", re.I)
+
+    def queries(self, node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("rawSql", "query", "definition") and isinstance(value, str):
+                    yield value
+                else:
+                    yield from self.queries(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from self.queries(value)
+
+    def test_no_dashboard_or_rule_outside_the_private_organization_uses_account_data(self):
+        seen = set()
+        for path in sorted((ROOT / "k8s").rglob("*")):
+            if path.suffix not in (".json", ".yaml", ".yml") or "private-orgs" in path.parts or path.name == "vmservicescrape.yaml":
+                continue
+            text = path.read_text()
+            self.assertIsNone(self.METRIC.search(text), path)
+            if path.suffix == ".json" and '"panels"' in text:
+                seen.add(path.name)
+                for query in self.queries(json.loads(text)):
+                    self.assertIsNone(self.TABLE.search(query), path)
+            elif "rawSql" in text:  # a dashboard inside a template
+                self.assertIsNone(self.TABLE.search(text), path)
+        self.assertLessEqual({"schwab-trading.json", "schwab-feed.json", "paper-trading.json"}, seen)
+
+    def test_the_checks_would_see_it(self):
+        for query in ("SELECT 1\nFROM orders WHERE x", 'SELECT 1 FROM "public"."orders"', "SELECT 1 FROM a JOIN public.transactions t"):
+            self.assertTrue(self.TABLE.search(query), query)
+        self.assertFalse(self.TABLE.search("SELECT 1 FROM paper_orders"))
+        self.assertTrue(self.METRIC.search('sum(schwab_position_value{a="b"})'))
+        self.assertTrue(self.TABLE.search(DASHBOARD.read_text()))
+
+    def test_the_feed_scrape_drops_the_account_metrics(self):
+        text = (ROOT / "k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml").read_text()
+        rule = re.search(r"metricRelabelConfigs:\n +- action: drop\n +sourceLabels: \[__name__\]\n +regex: (\S+)\n", text)
+        self.assertIsNotNone(rule)
+        self.assertEqual(text.count("- port:"), 1, "another endpoint needs the rule too")
+        scrapes = [p.name for p in (ROOT / "k8s").rglob("*.y*ml")
+                   if re.search(r"kind: (VM\w*Scrape|ServiceMonitor|PodMonitor)\b", p.read_text()) and "go-schwab-feed" in p.read_text()]
+        self.assertEqual(scrapes, ["vmservicescrape.yaml"], "another scrape of the feed needs the rule too")
+        for name in ("account_value", "account_day_gain_loss", "account_buying_power", "position_value",
+                     "position_day_gain_loss", "position_avg_price", "position_unrealized_pl"):
+            self.assertTrue(re.fullmatch(rule[1], f"schwab_{name}"), name)
+        for name in ("quote_price", "feed_last_poll_timestamp"):
+            self.assertFalse(re.fullmatch(rule[1], f"schwab_{name}"), name)
+
+
 class LoginMapping(unittest.TestCase):
     """Grafana's settings name an organization id and groups that are set elsewhere; a mismatch locks logins out."""
 

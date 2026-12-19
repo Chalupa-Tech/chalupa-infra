@@ -22,7 +22,7 @@
         "name": "registration",
         "type": "query",
         "datasource": "VictoriaMetrics",
-        "query": "label_values(schwab_account_value, registration)",
+        "query": "label_values(schwab_quote_price, registration)",
         "multi": false,
         "includeAll": false,
         "current": {},
@@ -117,7 +117,7 @@
   ],
   "panels": [
     {
-      "title": "Portfolio Summary",
+      "title": "Price Chart",
       "type": "row",
       "gridPos": {
         "h": 1,
@@ -128,192 +128,13 @@
       "collapsed": false
     },
     {
-      "title": "Account Value",
-      "type": "stat",
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 0,
-        "y": 1
-      },
-      "datasource": "VictoriaMetrics",
-      "targets": [
-        {
-          "expr": "schwab_account_value{registration=~\"$registration\"}",
-          "legendFormat": "Total Value",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "colorMode": "background",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      }
-    },
-    {
-      "title": "Day P&L",
-      "type": "stat",
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 6,
-        "y": 1
-      },
-      "datasource": "VictoriaMetrics",
-      "targets": [
-        {
-          "expr": "schwab_account_day_gain_loss{registration=~\"$registration\"}",
-          "legendFormat": "Day P&L",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "colorMode": "background",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      }
-    },
-    {
-      "title": "Buying Power",
-      "type": "stat",
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 12,
-        "y": 1
-      },
-      "datasource": "VictoriaMetrics",
-      "targets": [
-        {
-          "expr": "schwab_account_buying_power{registration=~\"$registration\"}",
-          "legendFormat": "Buying Power",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "purple",
-                "value": null
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "colorMode": "background",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      }
-    },
-    {
-      "title": "Unrealized P&L",
-      "type": "stat",
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 18,
-        "y": 1
-      },
-      "datasource": "VictoriaMetrics",
-      "targets": [
-        {
-          "expr": "sum(schwab_position_unrealized_pl{registration=~\"$registration\"})",
-          "legendFormat": "Unrealized P&L",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "colorMode": "background",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      }
-    },
-    {
-      "title": "Price Chart",
-      "type": "row",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 5
-      },
-      "collapsed": false
-    },
-    {
       "title": "$symbol Candlestick / SMA-20 / Bollinger",
       "type": "candlestick",
       "gridPos": {
         "h": 14,
         "w": 18,
         "x": 0,
-        "y": 6
+        "y": 1
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -440,7 +261,7 @@
         "h": 8,
         "w": 18,
         "x": 0,
-        "y": 20
+        "y": 15
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -575,7 +396,7 @@
         "h": 6,
         "w": 18,
         "x": 0,
-        "y": 28
+        "y": 23
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -622,7 +443,7 @@
         "h": 28,
         "w": 6,
         "x": 18,
-        "y": 6
+        "y": 1
       },
       "datasource": "VictoriaMetrics",
       "targets": [
@@ -723,265 +544,13 @@
       }
     },
     {
-      "title": "Positions",
-      "type": "row",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 34
-      },
-      "collapsed": false
-    },
-    {
-      "title": "Positions",
-      "type": "table",
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 35
-      },
-      "datasource": "VictoriaMetrics",
-      "targets": [
-        {
-          "expr": "schwab_quote_price{registration=~\"$registration\"}",
-          "legendFormat": "{{symbol}}",
-          "refId": "price",
-          "instant": true
-        },
-        {
-          "expr": "schwab_position_avg_price{registration=~\"$registration\"}",
-          "legendFormat": "{{symbol}}",
-          "refId": "avgPrice",
-          "instant": true
-        },
-        {
-          "expr": "schwab_position_value{registration=~\"$registration\"}",
-          "legendFormat": "{{symbol}}",
-          "refId": "value",
-          "instant": true
-        },
-        {
-          "expr": "schwab_position_unrealized_pl{registration=~\"$registration\"}",
-          "legendFormat": "{{symbol}}",
-          "refId": "unrealized",
-          "instant": true
-        },
-        {
-          "expr": "schwab_position_day_gain_loss{registration=~\"$registration\"}",
-          "legendFormat": "{{symbol}}",
-          "refId": "dayPL",
-          "instant": true
-        }
-      ],
-      "transformations": [
-        {
-          "id": "seriesToColumns",
-          "options": {
-            "byField": "symbol"
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "Time 1": true,
-              "Time 2": true,
-              "Time 3": true,
-              "Time 4": true
-            },
-            "renameByName": {
-              "symbol": "Symbol",
-              "Value #price": "Current Price",
-              "Value #avgPrice": "Avg Cost",
-              "Value #value": "Market Value",
-              "Value #unrealized": "Unrealized P&L",
-              "Value #dayPL": "Day P&L"
-            }
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Symbol"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "string"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Unrealized P&L"
-            },
-            "properties": [
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "red",
-                      "value": null
-                    },
-                    {
-                      "color": "green",
-                      "value": 0
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Day P&L"
-            },
-            "properties": [
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "red",
-                      "value": null
-                    },
-                    {
-                      "color": "green",
-                      "value": 0
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "title": "Allocation & Performance",
-      "type": "row",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 43
-      },
-      "collapsed": false
-    },
-    {
-      "title": "Position Allocation",
-      "type": "piechart",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 44
-      },
-      "datasource": "VictoriaMetrics",
-      "targets": [
-        {
-          "expr": "schwab_position_value{registration=~\"$registration\"}",
-          "legendFormat": "{{symbol}}",
-          "instant": true
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "pieType": "donut",
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "values": [
-            "value",
-            "percent"
-          ]
-        }
-      }
-    },
-    {
-      "title": "Day P&L by Position",
-      "type": "bargauge",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 44
-      },
-      "datasource": "VictoriaMetrics",
-      "targets": [
-        {
-          "expr": "schwab_position_day_gain_loss{registration=~\"$registration\"}",
-          "legendFormat": "{{symbol}}",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "orientation": "horizontal",
-        "displayMode": "gradient",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "showUnfilled": true
-      }
-    },
-    {
       "title": "Market Overview",
       "type": "row",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 52
+        "y": 29
       },
       "collapsed": false
     },
@@ -992,7 +561,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 53
+        "y": 30
       },
       "datasource": "VictoriaMetrics",
       "targets": [
@@ -1122,51 +691,13 @@
       }
     },
     {
-      "title": "Orders",
-      "type": "row",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 61
-      },
-      "collapsed": false
-    },
-    {
-      "title": "Recent Orders",
-      "type": "table",
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 62
-      },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-      },
-      "targets": [
-        {
-          "rawSql": "SELECT entered_time AS \"Time\", symbol AS \"Symbol\", side AS \"Side\", order_type AS \"Type\", status AS \"Status\", quantity AS \"Qty\", filled_qty AS \"Filled\", price AS \"Price\", filled_price AS \"Fill Price\" FROM orders WHERE $__timeFilter(time) AND symbol = '$symbol' ORDER BY time DESC LIMIT 50",
-          "format": "table",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {}
-      },
-      "options": {
-        "showHeader": true
-      }
-    },
-    {
       "title": "Movers",
       "type": "row",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 70
+        "y": 38
       },
       "collapsed": false
     },
@@ -1177,7 +708,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 71
+        "y": 39
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -1280,80 +811,13 @@
       }
     },
     {
-      "title": "P&L",
-      "type": "row",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 79
-      },
-      "collapsed": false
-    },
-    {
-      "title": "Cumulative P&L",
-      "type": "timeseries",
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 80
-      },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "timescaledb"
-      },
-      "targets": [
-        {
-          "rawSql": "SELECT time, SUM(net_amount) OVER (ORDER BY time) AS cumulative_pl FROM transactions WHERE $__timeFilter(time) ORDER BY time",
-          "format": "table",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "custom": {
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "lineWidth": 2
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        }
-      },
-      "options": {
-        "tooltip": {
-          "mode": "single"
-        },
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        }
-      }
-    },
-    {
       "title": "Options",
       "type": "row",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 88
+        "y": 47
       },
       "collapsed": true,
       "panels": [
@@ -1365,7 +829,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 93
+            "y": 52
           },
           "datasource": "VictoriaMetrics",
           "targets": [
@@ -1393,7 +857,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 89
+        "y": 48
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
