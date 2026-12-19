@@ -4,5 +4,9 @@
 -- A revoke on a hypertable covers its chunks. The sequences stay: they hold no account data.
 -- 020's default privileges still give `grafana` SELECT on every later table in public: a migration that
 -- creates another table of account data revokes it there.
+-- The lock waits for inserts under way: a chunk one of them is making would otherwise copy the old grant and be
+-- missed by the revoke.
+SET LOCAL lock_timeout = '10s';
+LOCK TABLE public.position_snapshots, public.orders, public.transactions IN SHARE ROW EXCLUSIVE MODE;
 REVOKE ALL ON public.account_snapshots, public.position_snapshots, public.order_status_history,
   public.account_message_rejects, public.orders, public.transactions FROM grafana;

@@ -45,9 +45,10 @@ After `deploy-infra` has run, log in as Grafana's own admin, open the user under
   OpenBao gives the password to the Grafana pod, to the `grafana-sa-mint-*` Jobs and to this Job, each by its service account, so whoever can create a pod in `observability` can have it too.
 - Every pod in `schwab-ddowell`: its `default` service account reads `secret/data/schwab-ddowell/*` in OpenBao, this password included.
   Inside the tenant's namespace a login separates what can be done in the database, not who holds the passwords.
-- Members of the main organization do not, since migration 033 and the drop rule on the feed's scrape (`k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml`).
+- Members of the main organization no longer see it in a dashboard, a metric or a table, since migration 033 and the drop rule on the feed's scrape (`k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml`).
   The metrics store keeps 14 days, so values scraped before that change can be queried until two weeks after its merge.
-  The feed's `/metrics` page still lists the figures inside the cluster, and the quote metrics name every symbol the feed follows, the held ones among them, without amounts.
+  The feed's `/metrics` page still lists the figures inside the cluster, so an Admin of the main organization could read them by adding a datasource that fetches it: the main organization does not show the account, but its Admins are not locked out until the feed stops exporting it.
+  The quote metrics name every symbol the feed follows, the held ones among them, without amounts.
 
 ## First seed (or a rebuilt OpenBao)
 

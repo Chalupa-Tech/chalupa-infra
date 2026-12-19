@@ -317,8 +317,19 @@ class MainOrganization(unittest.TestCase):
     """Every member of the main organization can query its datasources, so nothing there may hold the live account."""
 
     METRIC = re.compile(r"schwab_(account|position)_\w+")
-    TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:public\.)?(account_snapshots|position_snapshots|order_status_history"
+    TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:\"?public\"?\.)?\"?(account_snapshots|position_snapshots|order_status_history"
                        r"|account_message_rejects|orders|transactions)\b", re.I)
+
+    def queries(self, node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("rawSql", "query", "definition") and isinstance(value, str):
+                    yield value
+                else:
+                    yield from self.queries(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from self.queries(value)
 
     def test_no_dashboard_or_rule_outside_the_private_organization_uses_account_data(self):
         seen = set()
@@ -329,12 +340,18 @@ class MainOrganization(unittest.TestCase):
             self.assertIsNone(self.METRIC.search(text), path)
             if path.suffix == ".json" and '"panels"' in text:
                 seen.add(path.name)
-                for query in re.findall(r'"rawSql": ("(?:[^"\\]|\\.)*")', text):
-                    self.assertIsNone(self.TABLE.search(json.loads(query)), path)
+                for query in self.queries(json.loads(text)):
+                    self.assertIsNone(self.TABLE.search(query), path)
+            else:  # a dashboard inside a template
+                for line in text.splitlines():
+                    if "rawSql" in line:
+                        self.assertIsNone(self.TABLE.search(line), path)
         self.assertLessEqual({"schwab-trading.json", "schwab-feed.json", "paper-trading.json"}, seen)
 
     def test_the_checks_would_see_it(self):
-        self.assertTrue(self.TABLE.search("SELECT 1\nFROM orders WHERE x"))
+        for query in ("SELECT 1\nFROM orders WHERE x", 'SELECT 1 FROM "public"."orders"', "SELECT 1 FROM a JOIN public.transactions t"):
+            self.assertTrue(self.TABLE.search(query), query)
+        self.assertFalse(self.TABLE.search("SELECT 1 FROM paper_orders"))
         self.assertTrue(self.METRIC.search('sum(schwab_position_value{a="b"})'))
         self.assertTrue(self.TABLE.search(DASHBOARD.read_text()))
 
@@ -342,6 +359,7 @@ class MainOrganization(unittest.TestCase):
         text = (ROOT / "k8s/apps/schwab/go-schwab-feed/templates/vmservicescrape.yaml").read_text()
         rule = re.search(r"metricRelabelConfigs:\n +- action: drop\n +sourceLabels: \[__name__\]\n +regex: (\S+)\n", text)
         self.assertIsNotNone(rule)
+        self.assertEqual(text.count("- port:"), 1, "another endpoint needs the rule too")
         for name in ("account_value", "account_day_gain_loss", "account_buying_power", "position_value",
                      "position_day_gain_loss", "position_avg_price", "position_unrealized_pl"):
             self.assertTrue(re.fullmatch(rule[1], f"schwab_{name}"), name)
