@@ -89,11 +89,11 @@ load = cronjobs("feed-new.yaml")["go-schwab-feed-prices-month-end"]
 # pod, before the next slot: a blocked one is the last before the first open.
 def longest(job):
     return job["startingDeadlineSeconds"] + job["jobTemplate"]["spec"]["activeDeadlineSeconds"] + 120
-assert longest(load) < 5 * 3600, "a hung 00:15 load blocks the 05:15 one"
+assert longest(load) < 4 * 3600, "a hung 00:15 load blocks the 04:15 one, and that one outlasts the 08:30 ranking's start"
 assert longest(monthly) < 2 * 3600, "a hung 06:30 ranking blocks the 08:30 one"
 env = {e["name"]: e.get("value") for e in load["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
-assert env["PRICES_MONTH_END"] == "true" and env["PRICES_IN_FLIGHT_FOR"] == "15m", "the 05:15 load leaves a dead run's symbols alone"
-assert (load["schedule"], load["timeZone"]) == ("15 0,5 1-3,25-31 * *", "America/New_York"), load["schedule"]
+assert env["PRICES_MONTH_END"] == "true" and env["PRICES_IN_FLIGHT_FOR"] == "15m", "the 04:15 load leaves a dead run's symbols alone"
+assert (load["schedule"], load["timeZone"]) == ("15 0,4 1-3,25-31 * *", "America/New_York"), load["schedule"]
 metrics = [d for d in yaml.safe_load_all(open(os.path.join(work, "db.yaml"))) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
 month = yaml.safe_load(metrics["data"]["queries"])["forward_log_month"]
 own = {"cnpg_forward_log_month_" + k for m in month["metrics"] for k, v in m.items() if v["usage"] == "GAUGE"}

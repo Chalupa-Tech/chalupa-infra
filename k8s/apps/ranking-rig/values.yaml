@@ -97,7 +97,7 @@ job:
 # first weekday, which is the 1st, 2nd or 3rd). Three runs a day on those days: a
 # run skips what is recorded, and one after the first open does nothing. The
 # month's last prices are loaded from 00:15 (go-schwab-feed prices.monthEnd),
-# and again from 05:15, which takes about 3 hours if every quote failed;
+# and again from 04:15, which takes about 3 hours if every quote failed;
 # alert MonthlyRankingNotRecorded reads the log from 7:00 AM on the 1st.
 # Suspended until data-estate phase 1u freezes the first production model
 # (rig/production.yaml). Needs a rig later than v0.9.0: that one exits with an
