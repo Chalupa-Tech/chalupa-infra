@@ -144,6 +144,7 @@ jq '{dashboard: (. + {id: null}), overwrite: true, message: "grafana-private-org
 call "$work/org" POST "$GRAFANA_URL/api/dashboards/db" "$work/dash.json"
 [ "$status" = 200 ] || refused "writing the dashboard"
 dash_uid="$(jq -r '.uid // empty' "$work/body")"
+[ -n "$dash_uid" ] || fail "Grafana gave no uid for the dashboard"
 echo "dashboard $dash_uid: written"
 
 # Without it the organization opens on the main organization's home dashboard, whose datasources it does not have.

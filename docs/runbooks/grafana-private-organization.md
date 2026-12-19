@@ -15,6 +15,15 @@ So the account's dashboard and the datasource behind it are in an organization o
 
 The Job exists because the organization cannot be provisioned from files: Grafana's provisioning returns an error when a file names an organization that does not exist, so a Grafana that lost its volume could not start.
 
+## Who can read the account's data
+
+- Members of the organization, through Grafana.
+- Whoever holds Grafana's admin password: that login made the organization and is in it.
+  OpenBao gives the password to the Grafana pod, to the `grafana-sa-mint-*` Jobs and to this Job, each by its service account, so whoever can create a pod in `observability` can have it too.
+- Every pod in `schwab-ddowell`: its `default` service account reads `secret/data/schwab-ddowell/*` in OpenBao, this password included.
+  Inside the tenant's namespace a login separates what can be done in the database, not who holds the passwords.
+- Until data-boundaries phase 5 is finished, every member of the main organization, through the panels, metrics and `grafana` login that are still there.
+
 ## First seed (or a rebuilt OpenBao)
 
 Write the value **before** the change reaches `main`: until it exists the timescaledb application's sync stops at the missing Secret, and nothing after it (the database, its logins, its migrations) is applied.

@@ -1947,6 +1947,9 @@ sql "UPDATE position_snapshots SET asset_type = NULL WHERE source = 's28' AND it
 [ "$(tile028)" = NULL ] || fail "028: unrealized P&L with a position of unknown type: $(tile028)"
 snap028 15
 [ "$(tile028)" = 0 ] || fail "028: unrealized P&L with nothing held: $(tile028)"
+# A row dated in the future is not the latest snapshot.
+snap028 -60 "0 EQUITY 10 0 5 70"
+[ "$(tile028)" = 0 ] || fail "028: unrealized P&L read a future snapshot: $(tile028)"
 sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'"
 
 echo "ok"

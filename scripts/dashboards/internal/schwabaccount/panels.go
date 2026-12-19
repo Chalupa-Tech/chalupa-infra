@@ -20,8 +20,9 @@ const (
 	// matched to it, not to their own newest row, so an account that has sold
 	// everything shows no positions instead of its last ones. Snapshots arrive
 	// every 15 minutes, weekends included, so past a day the tiles say "No
-	// data" instead of showing an old balance as the current one.
-	latestTime = "(SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time > now() - INTERVAL '1 day')"
+	// data" instead of showing an old balance as the current one. A row dated
+	// in the future is no snapshot of now: it would hide that the feed stopped.
+	latestTime = "(SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time > now() - INTERVAL '1 day' AND time <= now())"
 
 	fromLatestAccount = " FROM account_snapshots WHERE source = '$account' AND time = " + latestTime
 
@@ -93,7 +94,7 @@ func snapshotAge(y int) *stat.PanelBuilder {
 	steps := thresholds.Build([]thresholds.Step{
 		{Color: "green", Value: nil}, {Color: "orange", Value: &hour}, {Color: "red", Value: &twoHours}})
 	return tile(105, "Snapshot Age", "SELECT extract(epoch FROM now() - max(time))::float8 AS age FROM account_snapshots"+
-		" WHERE source = '$account' AND time > now() - INTERVAL '7 days'", 20, y, 4, steps).
+		" WHERE source = '$account' AND time > now() - INTERVAL '7 days' AND time <= now()", 20, y, 4, steps).
 		Description("How old the values on this page are. A snapshot arrives about every 15 minutes; after a day without one the tiles show no data.").
 		Unit("s").
 		Decimals(0)
@@ -182,18 +183,19 @@ func dayPnLByPosition(y int) *bargauge.PanelBuilder {
 		ReduceOptions(everyRow())
 }
 
-// recentOrders shows each order's newest state.
+// recentOrders shows each order's newest state. It ignores the dashboard's time
+// range: an order still open, last changed before the range, must not vanish.
 func recentOrders(y int) *table.PanelBuilder {
 	return table.NewPanelBuilder().
 		Id(301).
 		Title("Recent Orders").
-		Description("Each order's latest state, recorded when a change is seen. Empty until the feed sees an order.").
+		Description("The 50 newest orders, each in its latest state, whatever time range is selected. Empty until the feed sees an order.").
 		GridPos(layout.Pos(0, y, 24, 8)).
 		Datasource(datasources.SchwabAccount()).
 		WithTarget(sql.Table("A", "SELECT entered_time AS \"Entered\", symbol AS \"Symbol\", side AS \"Side\","+
 			" order_type AS \"Type\", status AS \"Status\", quantity AS \"Qty\", filled_qty AS \"Filled\","+
 			" price AS \"Price\", filled_price AS \"Fill Price\", observed_at AS \"Last Change\""+
 			" FROM (SELECT DISTINCT ON (order_id) * FROM order_status_history"+
-			" WHERE source = '$account' AND $__timeFilter(observed_at) ORDER BY order_id, observed_at DESC) latest"+
+			" WHERE source = '$account' ORDER BY order_id, observed_at DESC) latest"+
 			" ORDER BY entered_time DESC NULLS LAST LIMIT 50"))
 }

@@ -65,7 +65,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT total_value FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day')",
+          "rawSql": "SELECT total_value FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now())",
           "refId": "A"
         }
       ],
@@ -124,7 +124,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day')",
+          "rawSql": "SELECT day_gain_loss FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now())",
           "refId": "A"
         }
       ],
@@ -179,7 +179,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT buying_power FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day')",
+          "rawSql": "SELECT buying_power FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now())",
           "refId": "A"
         }
       ],
@@ -239,7 +239,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE WHEN (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') IS NOT NULL AND count(*) = count(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END) THEN coalesce(sum(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END), 0) END AS unrealized FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day'",
+          "rawSql": "SELECT CASE WHEN (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) IS NOT NULL AND count(*) = count(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END) THEN coalesce(sum(market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END), 0) END AS unrealized FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day'",
           "refId": "A"
         }
       ],
@@ -303,7 +303,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT extract(epoch FROM now() - max(time))::float8 AS age FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days'",
+          "rawSql": "SELECT extract(epoch FROM now() - max(time))::float8 AS age FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '7 days' AND time \u003c= now()",
           "refId": "A"
         }
       ],
@@ -455,7 +455,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END AS \"Unrealized P\u0026L\", day_gain_loss AS \"Day P\u0026L\" FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day' ORDER BY market_value DESC NULLS LAST",
+          "rawSql": "SELECT symbol AS \"Symbol\", long_quantity - short_quantity AS \"Quantity\", average_price AS \"Avg Cost\", market_value AS \"Market Value\", market_value - average_price * (long_quantity - short_quantity) * CASE WHEN asset_type = 'OPTION' THEN 100 WHEN asset_type \u003c\u003e '' THEN 1 END AS \"Unrealized P\u0026L\", day_gain_loss AS \"Day P\u0026L\" FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day' ORDER BY market_value DESC NULLS LAST",
           "refId": "A"
         }
       ],
@@ -513,7 +513,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol, market_value FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day' AND market_value \u003e 0 ORDER BY market_value DESC",
+          "rawSql": "SELECT symbol, market_value FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day' AND market_value \u003e 0 ORDER BY market_value DESC",
           "refId": "A"
         }
       ],
@@ -580,7 +580,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day') AND time \u003e now() - INTERVAL '1 day' AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC",
+          "rawSql": "SELECT symbol, day_gain_loss FROM position_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now()) AND time \u003e now() - INTERVAL '1 day' AND day_gain_loss IS NOT NULL ORDER BY day_gain_loss DESC",
           "refId": "A"
         }
       ],
@@ -606,7 +606,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "Each order's latest state, recorded when a change is seen. Empty until the feed sees an order.",
+      "description": "The 50 newest orders, each in its latest state, whatever time range is selected. Empty until the feed sees an order.",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -618,7 +618,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT entered_time AS \"Entered\", symbol AS \"Symbol\", side AS \"Side\", order_type AS \"Type\", status AS \"Status\", quantity AS \"Qty\", filled_qty AS \"Filled\", price AS \"Price\", filled_price AS \"Fill Price\", observed_at AS \"Last Change\" FROM (SELECT DISTINCT ON (order_id) * FROM order_status_history WHERE source = '$account' AND $__timeFilter(observed_at) ORDER BY order_id, observed_at DESC) latest ORDER BY entered_time DESC NULLS LAST LIMIT 50",
+          "rawSql": "SELECT entered_time AS \"Entered\", symbol AS \"Symbol\", side AS \"Side\", order_type AS \"Type\", status AS \"Status\", quantity AS \"Qty\", filled_qty AS \"Filled\", price AS \"Price\", filled_price AS \"Fill Price\", observed_at AS \"Last Change\" FROM (SELECT DISTINCT ON (order_id) * FROM order_status_history WHERE source = '$account' ORDER BY order_id, observed_at DESC) latest ORDER BY entered_time DESC NULLS LAST LIMIT 50",
           "refId": "A"
         }
       ],
