@@ -982,7 +982,8 @@ month_query="$(RENDER="$work/render.yaml" python3 -I -c '
 import os, yaml
 cm = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "timescaledb-metrics"][0]
 print(yaml.safe_load(cm["data"]["queries"])["forward_log_month"]["query"])')"
-month_at() { sql "SET ROLE pg_monitor; ${month_query//now()/timestamptz '$1'}"; }
+# The value is built first: bash 5 and bash 3 read quotes inside a substitution differently.
+month_at() { local at="timestamptz '$1'"; sql "SET ROLE pg_monitor; ${month_query//now()/$at}"; }
 open99="$(sql "SELECT extract(epoch FROM timestamptz '2099-01-01 14:30+00')::float")"
 [ "$(month_at '2099-01-31 23:59-05')" = "2099-01|209901|$(sql "SELECT extract(epoch FROM timestamptz '2099-01-01 05:00+00')::float")|$open99|2" ] \
   || fail "034: the month's two rankings and one fund read as $(month_at '2099-01-31 23:59-05')"
