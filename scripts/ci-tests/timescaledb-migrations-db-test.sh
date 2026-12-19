@@ -1877,12 +1877,87 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '027'"
 out="$(migrate 2>&1)" || fail "027 re-run: $out"
 [ "$(guard027)" = "$new027" ] && [ "$(index027)" = "$want027" ] && [ "$(ledger027)" = 1 ] || fail "027 re-run: $(guard027) / $(index027) / $(ledger027)"
 
+echo "== the private Grafana organization's login (028): the account's six tables, read only, and nothing else"
+holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':' || p.priv, ' ' ORDER BY c.relname COLLATE \"C\", p.priv), '')
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p(priv)
+  WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
+    AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
+[ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
+[ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
+     (SELECT count(*) FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))) FROM pg_roles r WHERE rolname = 'grafana_schwab_ddowell'")" \
+  = "f f f f f default_transaction_read_only=on,statement_timeout=30s 0" ] || fail "028: the login's attributes"
+# It reads a row in a chunk made after the grant, and no other table.
+sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol) VALUES ('2101-01-05', 's28', 'stream', now(), 0, 'T28')"
+[ "$(sql "SET ROLE grafana_schwab_ddowell; SELECT count(*) FROM position_snapshots WHERE source = 's28'" | tail -n 1)" = 1 ] || fail "028: the login cannot read a new position row"
+for t in quotes price_daily price_fetches events headline_tags quote_fundamentals; do
+  if out="$(sql "SET ROLE grafana_schwab_ddowell; SELECT count(*) FROM $t" 2>&1)"; then fail "028: the login reads $t"; fi
+  grep -q "permission denied" <<<"$out" || fail "028: reading $t failed otherwise: $out"
+done
+sql "DELETE FROM position_snapshots WHERE source = 's28'"
+# A lost ledger row re-runs it to the same end.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '028'"
+out="$(migrate 2>&1)" || fail "028 re-run: $out"
+[ "$(holds028)" = "$want028" ] || fail "028 re-run: the login holds: $(holds028)"
+
+# Every query of the private dashboard runs as that login, with Grafana's macros filled in.
+DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" python3 -I - >"$work/dash028.sql" <<'PY' || fail "028: reading the dashboard's queries"
+import json, os, re
+d = json.load(open(os.environ["DASH"]))
+queries = [v["query"] for v in d["templating"]["list"]]
+def walk(panels):
+    for p in panels:
+        queries.extend(t["rawSql"] for t in p.get("targets", []))
+        walk(p.get("panels", []))
+walk(d["panels"])
+assert len(queries) == 11, len(queries)
+for q in queries:
+    q = re.sub(r"\$__timeFilter\((\w+)\)", r"\1 BETWEEN now() - INTERVAL '30 days' AND now()", q).replace("$account", "s28")
+    assert "$" not in q, q
+    print(q + ";")
+PY
+PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/dash028.sql" >/dev/null || fail "028: a dashboard query fails as the login"
+# The Unrealized P&L tile: a long stock, a short one and an option; then one position that cannot be valued; then
+# none held; then no snapshot at all.
+tile028() { PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -P null=NULL -d "$db" -f "$work/tile028.sql"; }
+DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" python3 -I - >"$work/tile028.sql" <<'PY' || fail "028: the Unrealized P&L query"
+import json, os
+d = json.load(open(os.environ["DASH"]))
+[q] = [p["targets"][0]["rawSql"] for p in d["panels"] if p.get("title") == "Unrealized P&L"]
+print(q.replace("$account", "s28") + ";")
+PY
+snap028() {  # minutes ago, then each position as "item type long short average value"
+  local ago="$1" p; shift
+  sql "INSERT INTO account_snapshots (time, source, origin, received_at) VALUES (date_trunc('minute', now()) - INTERVAL '$ago minutes', 's28', 'stream', now())"
+  for p in "$@"; do
+    read -r item type long short average value <<<"$p"
+    sql "INSERT INTO position_snapshots (time, source, origin, received_at, item, symbol, asset_type, long_quantity, short_quantity, average_price, market_value)
+         SELECT max(time), 's28', 'stream', now(), $item, 'P$item', '$type', $long, $short, $average, $value FROM account_snapshots WHERE source = 's28'"
+  done
+}
+[ "$(tile028)" = NULL ] || fail "028: unrealized P&L without a snapshot: $(tile028)"
+snap028 45 "0 EQUITY 10 0 5 70" "1 EQUITY 0 4 10 -30" "2 OPTION 2 0 1.5 500"
+[ "$(tile028)" = 230 ] || fail "028: unrealized P&L of three positions: $(tile028), not 20 + 10 + 200"
+snap028 30 "0 EQUITY 10 0 5 70" "1 EQUITY 4 0 NULL 30"
+[ "$(tile028)" = NULL ] || fail "028: unrealized P&L with a position of unknown cost: $(tile028)"
+snap028 20 "0 EQUITY 10 0 5 70" "1 EQUITY 4 0 5 30"
+sql "UPDATE position_snapshots SET asset_type = NULL WHERE source = 's28' AND item = 1"
+[ "$(tile028)" = NULL ] || fail "028: unrealized P&L with a position of unknown type: $(tile028)"
+snap028 15
+[ "$(tile028)" = 0 ] || fail "028: unrealized P&L with nothing held: $(tile028)"
+# A row dated in the future is not the latest snapshot.
+snap028 -60 "0 EQUITY 10 0 5 70"
+[ "$(tile028)" = 0 ] || fail "028: unrealized P&L read a future snapshot: $(tile028)"
+sql "DELETE FROM position_snapshots WHERE source = 's28'; DELETE FROM account_snapshots WHERE source = 's28'"
+
 echo "== price levels as known at a time (029)"
 # Rows are placed at chosen times, which the triggers refuse (completed_at is the database's clock), so
 # the fixture inserts with triggers off, as the superuser; the guards have their own sections above.
 at() { echo "TIMESTAMPTZ '$1 12:00:00+00'"; }
 lv() { sql "SET session_replication_role = replica; $1"; }
-lv_fetch() {  # fetch_id kind day completed [base]: one bar, close 6 and volume 100 unless lv_bar adds more
+lv_fetch() {  # fetch_id kind day completed [base]: the fetch alone, its bars by lv_bar
   local sym="'LVL'" base="NULL"; [ "$2" = raw_daily ] && sym="NULL"; [ -n "${5:-}" ] && base="'$5'"
   lv "INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at, completed_at, recorded_at)
       VALUES ('$1', 'schwab', $sym, '$2', $base, '$3', '$3', 1, 'complete', $(at "$4"), $(at "$4"), $(at "$4"))"

@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Runs k8s/platform/observability/files/grafana-private-org.sh against a
+stand-in OpenBao and Grafana, and checks what it wrote, what it refuses and
+that no secret reaches its output or a command line.
+
+The stand-in behaves as Grafana 12.4 does where the script depends on it: a
+request acts on the organization named by X-Grafana-Org-Id, and on the main
+one without it. Needs sh, curl and jq. Run: python3 scripts/ci-tests/grafana-private-org-test.py
+"""
+
+import base64
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "k8s/platform/observability/files/grafana-private-org.sh"
+DASHBOARD = ROOT / "k8s/platform/observability/files/private-orgs/schwab-account.json"
+# The characters curl's config syntax and JSON both treat specially.
+ADMIN_PASSWORD = 'ad"min\\pa:ss $HOME'
+DB_PASSWORD = 'db"pass\\word'
+KV = "/v1/secret/data/"
+DB_PATH = "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
+
+
+class World:
+    """The state behind both stand-ins."""
+
+    def __init__(self):
+        self.orgs = {1: "Main Org."}
+        self.next_org = 2
+        self.datasources = {}
+        self.dashboards = {}
+        self.prefs = {}
+        self.logins_refused = 0
+        self.unreadable = 0
+        self.ignore_org_header = False
+        self.secrets = {
+            "platform/grafana/admin-password": {"admin-user": "admin", "admin-password": ADMIN_PASSWORD},
+            DB_PATH: {"password": DB_PASSWORD},
+        }
+        self.writes = []
+        self.probes = []
+
+
+def handler(world):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def answer(self, status, body):
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def handle_any(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length)) if length else None
+            if self.path.startswith("/v1/"):
+                return self.bao(body)
+            return self.grafana(body)
+
+        do_GET = do_POST = do_PUT = do_PATCH = handle_any
+
+        def bao(self, body):
+            if self.path == "/v1/auth/kubernetes/login":
+                if world.logins_refused:
+                    world.logins_refused -= 1
+                    return self.answer(400, {"errors": ["invalid role name"]})
+                if body != {"role": "grafana-private-org-role", "jwt": "the-jwt"}:
+                    return self.answer(403, {"errors": ["wrong login"]})
+                return self.answer(200, {"auth": {"client_token": "bao-token"}})
+            if self.headers.get("X-Vault-Token") != "bao-token":
+                return self.answer(403, {"errors": ["permission denied"]})
+            secret = world.secrets.get(self.path[len(KV):])
+            if secret is None:
+                return self.answer(404, {"errors": []})
+            return self.answer(200, {"data": {"data": secret}})
+
+        def grafana(self, body):
+            if self.path == "/api/health":
+                return self.answer(200, {"database": "ok"})
+            want = base64.b64encode(f"admin:{ADMIN_PASSWORD}".encode()).decode()
+            if self.headers.get("Authorization") != f"Basic {want}":
+                return self.answer(401, {"message": "Invalid username or password"})
+            org = 1 if world.ignore_org_header else int(self.headers.get("X-Grafana-Org-Id") or 1)
+            if self.command != "GET":
+                world.writes.append((org, self.command, self.path))
+            if self.path.startswith("/api/orgs/name/"):
+                for number, name in world.orgs.items():
+                    if self.path.rsplit("/", 1)[1] == name:
+                        return self.answer(200, {"id": number, "name": name})
+                return self.answer(404, {"message": "Organization not found"})
+            if self.path == "/api/orgs" and self.command == "POST":
+                number, world.next_org = world.next_org, world.next_org + 1
+                world.orgs[number] = body["name"]
+                return self.answer(200, {"orgId": number, "message": "Organization created"})
+            if self.path == "/api/org":
+                return self.answer(200, {"id": org, "name": world.orgs[org]})
+            if self.path == "/api/ds/query":
+                world.writes.pop()  # a read, though it is a POST
+                query = body["queries"][0]
+                if self.headers.get("X-Grafana-NoCache") != "true":
+                    return self.answer(500, {"message": "answered from the cache"})
+                world.probes.append(query["rawSql"])
+                login = world.datasources[(org, query["datasource"]["uid"])]["user"]
+                reads = not world.unreadable
+                world.unreadable = max(0, world.unreadable - 1)
+                return self.answer(200, {"results": {"A": {"frames": [{"data": {"values": [[login], [reads]]}}]}}})
+            if self.path.startswith("/api/datasources"):
+                key = (org, self.path.rsplit("/", 1)[1] if "/uid/" in self.path else body["uid"])
+                if self.command == "GET":
+                    return self.answer(200 if key in world.datasources else 404, {"message": "Data source not found"})
+                if self.command == "POST" and key in world.datasources:
+                    return self.answer(409, {"message": "data source with the same name already exists"})
+                world.datasources[key] = body
+                return self.answer(200, {"message": "ok"})
+            if self.path == "/api/dashboards/db":
+                world.dashboards[(org, body["dashboard"]["uid"])] = body
+                return self.answer(200, {"uid": body["dashboard"]["uid"], "status": "success"})
+            if self.path == "/api/org/preferences" and self.command == "PATCH":
+                world.prefs[org] = body
+                return self.answer(200, {"message": "Preferences updated"})
+            return self.answer(500, {"message": f"not modelled: {self.command} {self.path}"})
+
+    return Handler
+
+
+class PrivateOrg(unittest.TestCase):
+    def setUp(self):
+        self.world = World()
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.world))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        (self.tmp / "jwt").write_text("the-jwt\n")
+        # curl and jq record their arguments, as a process list would show them.
+        (self.tmp / "bin").mkdir()
+        (self.tmp / "args").touch()
+        for tool in ("curl", "jq"):
+            shim = self.tmp / "bin" / tool
+            shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >>"{self.tmp}/args"\nexec "{shutil.which(tool)}" "$@"\n')
+            shim.chmod(0o755)
+
+    def run_script(self, **env):
+        url = f"http://127.0.0.1:{self.server.server_port}"
+        base = {
+            "PATH": f"{self.tmp}/bin:{os.environ['PATH']}", "TMPDIR": str(self.tmp), "NO_PROXY": "*",
+            "GRAFANA_URL": url, "BAO_ADDR": url, "SA_TOKEN_FILE": str(self.tmp / "jwt"),
+            "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "2",
+            "DS_UID": "schwab-account", "DS_NAME": "Schwab Account", "DB_URL": "db:5432", "DB_NAME": "market",
+            "DB_TABLES": "account_snapshots orders", "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
+        }
+        done = subprocess.run(["sh", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, timeout=60)
+        seen = done.stdout + done.stderr + (self.tmp / "args").read_text()
+        held = [v for secret in self.world.secrets.values() for k, v in secret.items() if k != "admin-user" and v]
+        basic = base64.b64encode(f"admin:{ADMIN_PASSWORD}".encode()).decode()
+        for secret in (*held, basic, "bao-token", "the-jwt"):
+            self.assertNotIn(secret, seen)
+            self.assertNotIn(json.dumps(secret)[1:-1], seen)
+        self.assertEqual([p.name for p in self.tmp.glob("tmp.*")], [], "the work directory was left behind")
+        return done
+
+    def assert_fails(self, done, text):
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn(text, done.stderr)
+
+    def test_first_run_makes_everything_in_the_new_organization_only(self):
+        done = self.run_script()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("organization schwab-ddowell: created, id 2", done.stdout)
+        source = self.world.datasources[(2, "schwab-account")]
+        self.assertEqual(source["user"], "grafana_schwab_ddowell")
+        self.assertEqual(source["secureJsonData"], {"password": DB_PASSWORD})
+        self.assertEqual(source["jsonData"]["database"], "market")
+        sent = self.world.dashboards[(2, "schwab-account")]
+        self.assertTrue(sent["overwrite"])
+        self.assertIsNone(sent["dashboard"]["id"])
+        self.assertEqual(sent["dashboard"]["panels"], json.loads(DASHBOARD.read_text())["panels"])
+        self.assertEqual(self.world.prefs, {2: {"homeDashboardUID": "schwab-account"}})
+        self.assertEqual([w for w in self.world.writes if w[0] == 1], [(1, "POST", "/api/orgs")])
+
+    def test_second_run_updates_in_place(self):
+        self.run_script()
+        self.world.secrets[DB_PATH] = {"password": "rotated"}
+        done = self.run_script(ORG_ID="2")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(self.world.orgs), 2)
+        self.assertEqual(self.world.datasources[(2, "schwab-account")]["secureJsonData"], {"password": "rotated"})
+
+    def test_waits_for_the_openbao_role_and_the_database_login(self):
+        self.world.logins_refused = 2
+        self.world.unreadable = 2
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_fails_and_writes_no_dashboard_when_the_tables_stay_unreadable(self):
+        self.world.unreadable = 99
+        self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
+        self.assertEqual(self.world.dashboards, {})
+        self.assertIn("string_to_array('account_snapshots orders', ' ')", self.world.probes[0])
+
+    def test_another_id_than_org_mapping_names_fails_before_any_write_to_it(self):
+        self.world.orgs = {1: "Main Org.", 5: "schwab-ddowell"}
+        self.assert_fails(self.run_script(ORG_ID="2"), "has id 5, but ORG_ID says 2")
+        self.assertEqual(self.world.writes, [])
+
+    def test_a_rebuilt_grafana_that_numbers_it_differently_gets_no_datasource(self):
+        self.world.next_org = 7
+        self.assert_fails(self.run_script(ORG_ID="2"), "has id 7, but ORG_ID says 2")
+        self.assertEqual(self.world.writes, [(1, "POST", "/api/orgs")])
+        # A second run finds that organization and makes no other.
+        self.assert_fails(self.run_script(ORG_ID="2"), "has id 7")
+        self.assertEqual(len(self.world.orgs), 2)
+
+    def test_refuses_to_run_without_the_id(self):
+        done = self.run_script(ORG_ID="")
+        self.assert_fails(done, "set grafanaPrivateOrg.id")
+        self.assertEqual(self.world.orgs, {1: "Main Org."})
+
+    def test_never_writes_to_the_main_organization(self):
+        self.world.orgs = {1: "schwab-ddowell"}
+        self.assert_fails(self.run_script(), "is the main organization")
+        self.assertEqual(self.world.writes, [])
+
+    def test_stops_when_grafana_acts_in_another_organization(self):
+        self.world.orgs[2] = "schwab-ddowell"
+        self.world.ignore_org_header = True
+        self.assert_fails(self.run_script(), "answered for another organization")
+        self.assertEqual(self.world.writes, [])
+
+    def test_a_missing_or_empty_database_password_fails_before_grafana(self):
+        del self.world.secrets[DB_PATH]
+        self.assert_fails(self.run_script(), "seed it")
+        self.world.secrets[DB_PATH] = {"password": ""}
+        self.assert_fails(self.run_script(), "has no password property")
+        self.assertEqual(self.world.writes, [])
+
+    def test_a_refused_admin_login_is_reported(self):
+        self.world.secrets["platform/grafana/admin-password"]["admin-password"] = "stale"
+        self.assert_fails(self.run_script(), "HTTP 401 Invalid username or password")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

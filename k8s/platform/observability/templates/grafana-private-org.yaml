@@ -1,0 +1,94 @@
+---
+# The schwab-ddowell tenant's private Grafana organization (data-boundaries
+# phase 5): the live account's dashboard and a datasource that logs in to the
+# database as a role reading only the account tables. The main organization has
+# neither. docs/runbooks/grafana-private-organization.md.
+#
+# The Job's identity in OpenBao (grafana-private-org-role, ansible
+# openbao_setup). No K8s RBAC: the Job makes no Kubernetes API calls.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: grafana-private-org
+  namespace: observability
+---
+# No grafana_dashboard label: the sidecar would serve the dashboard in the
+# main organization.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-private-org
+  namespace: observability
+data:
+  grafana-private-org.sh: |
+{{ .Files.Get "files/grafana-private-org.sh" | indent 4 }}
+  schwab-account.json: |
+{{ .Files.Get "files/private-orgs/schwab-account.json" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: grafana-private-org-schwab-ddowell
+  namespace: observability
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  ttlSecondsAfterFinished: 86400
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        app: grafana-private-org
+    spec:
+      serviceAccountName: grafana-private-org
+      restartPolicy: Never
+      containers:
+        - name: apply
+          image: alpine:3.20
+          command:
+            - /bin/sh
+            - -c
+            - apk add --no-cache curl jq >/dev/null && sh /config/grafana-private-org.sh
+          env:
+            - name: ORG_NAME
+              value: {{ .Values.grafanaPrivateOrg.name | quote }}
+            - name: ORG_ID
+              value: {{ .Values.grafanaPrivateOrg.id | quote }}
+            - name: DS_UID
+              value: "schwab-account"
+            - name: DS_NAME
+              value: "Schwab Account"
+            - name: DB_URL
+              value: "timescaledb.schwab-ddowell.svc.cluster.local:5432"
+            - name: DB_NAME
+              value: "market"
+            - name: DB_USER
+              value: "grafana_schwab_ddowell"
+            - name: DB_TABLES
+              value: "account_snapshots position_snapshots order_status_history account_message_rejects orders transactions"
+            - name: DB_KV_PATH
+              value: "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
+            - name: DASHBOARD_FILE
+              value: "/config/schwab-account.json"
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            # The script's work directory, which holds the passwords while it runs.
+            - name: work
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: work
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+        - name: config
+          configMap:
+            name: grafana-private-org

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-boundaries phase-5: a private Grafana organization for the live account)
+
+- The `grafana-private-org` Job creates the Grafana organization `schwab-ddowell` with its own datasource and the generated `schwab-account` dashboard, all from SQL.
+  The main organization's account panels stay until the new dashboard has been checked.
+- Database login `grafana_schwab_ddowell` (migration 028) reads the live account's six tables and nothing else.
+  Its password is at OpenBao `secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell`; seed it before this is merged (`docs/runbooks/grafana-private-organization.md`).
+
 ### Added (market-data phase 36b: price levels as known at a time)
 
 - Migration 029 adds `price_levels(symbol, as_of)`: each date's raw bar if it was recorded by then, else the bar of the newest fetch complete by then, else no row.
