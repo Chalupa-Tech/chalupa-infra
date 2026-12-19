@@ -8,6 +8,9 @@ longhorn:
     # Storage reservation: 25% of 234G NVMe (~58G) for OS/K3s/images (actual usage ~15G)
     storageOverProvisioningPercentage: 100
     storageMinimalAvailablePercentage: 25
+    # For a disk Longhorn adds from now on. dpi1-3 were lowered from 30% by hand
+    # on 2026-12-19 (storageReserved on nodes.longhorn.io, which no chart sets).
+    storageReservedPercentageForDefaultDisk: 25
     # 2 replicas within same site (intra-site HA, avoids cross-site MTU issues)
     defaultReplicaCount: 2
     # Soft zone anti-affinity: both replicas may sit in one zone (site-dpi).
@@ -109,3 +112,13 @@ recurringJobs:
     cron: "30 7 * * *"
     retain: 14
     groups: [backup-14d]
+  # Gives the space of deleted files back to the disks (platform phase 155).
+  # Sundays 10:00 UTC, after that day's backups: a trim also removes the
+  # volume's local snapshots (remove-snapshots-during-filesystem-trim), and
+  # must not run while a backup reads one. The market database is in neither
+  # group, so this does not touch it. A trim keeps nothing, so retain is 0.
+  - name: trim-weekly
+    task: filesystem-trim
+    cron: "0 10 * * 0"
+    retain: 0
+    groups: [backup-7d, backup-14d]
