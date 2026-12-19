@@ -32,6 +32,7 @@ DB_PATH = "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
 METRICS_OK = {"frames": [{"schema": {}, "data": {"values": [[1797693408000], [60]]}}]}
 METRICS_BAD = {
     "unreachable": {"error": "connection refused", "frames": []},
+    "an error beside a sample": {"error": "partial answer", **METRICS_OK},
     "no frame": {"frames": []},
     "a frame without a sample": {"frames": [{"schema": {}, "data": {"values": []}}]},
     "empty columns": {"frames": [{"schema": {}, "data": {"values": [[], []]}}]},
@@ -226,7 +227,7 @@ class PrivateOrg(unittest.TestCase):
 
     def test_waits_for_the_metrics_store(self):
         self.world.metrics = [*METRICS_BAD.values(), METRICS_OK]
-        self.assertEqual(self.run_script(WAIT_TRIES="5").returncode, 0)
+        self.assertEqual(self.run_script(WAIT_TRIES="6").returncode, 0)
         self.assertIn((2, "schwab-account"), self.world.dashboards)
 
     def test_writes_no_dashboard_while_the_metrics_store_has_nothing(self):
@@ -241,6 +242,10 @@ class PrivateOrg(unittest.TestCase):
         self.assert_fails(self.run_script(), "the database login grafana_schwab_ddowell to read its tables: not ready")
         self.assertEqual(self.world.dashboards, {})
         self.assertIn("string_to_array('account_snapshots orders', ' ')", self.world.probes[0])
+
+    def test_an_empty_list_of_tables_stops_it_at_once(self):
+        self.assert_fails(self.run_script(DB_TABLES=""), "name the tables the login must read")
+        self.assertEqual(self.world.writes, [])
 
     def test_another_id_than_org_mapping_names_fails_before_any_write_to_it(self):
         self.world.orgs = {1: "Main Org.", 5: "schwab-ddowell"}

@@ -18,6 +18,7 @@
 # No secret is printed or passed as an argument.
 set -eu
 : "${ORG_ID:?set grafanaPrivateOrg.id in values.yaml}"
+: "${DB_TABLES:?name the tables the login must read}"
 
 GRAFANA_URL="${GRAFANA_URL:-http://observability-grafana.observability.svc.cluster.local}"
 BAO_ADDR="${BAO_ADDR:-http://openbao.openbao.svc.cluster.local:8200}"
