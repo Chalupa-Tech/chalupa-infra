@@ -1877,4 +1877,93 @@ sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '027'"
 out="$(migrate 2>&1)" || fail "027 re-run: $out"
 [ "$(guard027)" = "$new027" ] && [ "$(index027)" = "$want027" ] && [ "$(ledger027)" = 1 ] || fail "027 re-run: $(guard027) / $(index027) / $(ledger027)"
 
+echo "== price levels as known at a time (029)"
+# Rows are placed at chosen times, which the triggers refuse (completed_at is the database's clock), so
+# the fixture inserts with triggers off, as the superuser; the guards have their own sections above.
+at() { echo "TIMESTAMPTZ '$1 12:00:00+00'"; }
+lv() { sql "SET session_replication_role = replica; $1"; }
+lv_fetch() {  # fetch_id kind day completed [base]: one bar, close 6 and volume 100 unless lv_bar adds more
+  local sym="'LVL'" base="NULL"; [ "$2" = raw_daily ] && sym="NULL"; [ -n "${5:-}" ] && base="'$5'"
+  lv "INSERT INTO price_fetches (fetch_id, source, symbol, kind, base_fetch_id, first_date, last_date, row_count, status, started_at, completed_at, recorded_at)
+      VALUES ('$1', 'schwab', $sym, '$2', $base, '$3', '$3', 1, 'complete', $(at "$4"), $(at "$4"), $(at "$4"))"
+}
+lv_bar() {  # fetch_id day close adjustment
+  lv "INSERT INTO price_daily (source, symbol, trade_date, open, high, low, close, volume, adjustment, fetch_id, received_at, assumed_known_at, row_hash)
+      VALUES ('schwab', 'LVL', '$2', $3, $3, $3, $3, 100, '$4', '$1', now(), (DATE '$2' + TIME '16:00') AT TIME ZONE 'America/New_York', decode(repeat('00', 32), 'hex'))"
+}
+lv_split() {  # effective ratio recorded known source
+  lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, recorded_at, row_hash)
+      VALUES ('$5', 'LVL', 'split', '$1', $2, $(at "$4"), $(at "$3"), sha256('$1$2$5'::bytea))"
+}
+levels() {  # as_of: date:close:volume:basis, the close without trailing zeros
+  sql "SELECT coalesce(string_agg(to_char(trade_date, 'MMDD') || ':' || trim_scale(close) || ':' || volume || ':' || basis, ' ' ORDER BY trade_date), '') FROM price_levels('LVL', $(at "$1"))"
+}
+levels_are() { local got; got="$(levels "$1")"; [ "$got" = "$2" ] || fail "price_levels as of $1 ($3): $got, not $2"; }
+floor5() { sql "SELECT close > 5 FROM price_levels('LVL', $(at "$1")) ORDER BY trade_date DESC LIMIT 1"; }
+L1=00000000-0000-0000-0000-000000000401 L2=00000000-0000-0000-0000-000000000402 L3=00000000-0000-0000-0000-000000000403
+L4=00000000-0000-0000-0000-000000000404 L5=00000000-0000-0000-0000-000000000405
+# The first fetch, complete on 10 February 2020: bars of 3 and 4 February.
+lv_fetch "$L1" full 2020-02-03 2020-02-10; lv_bar "$L1" 2020-02-03 6 split_special; lv_bar "$L1" 2020-02-04 7 split_special
+levels_are 2020-02-07 "" "no level was known before the first fetch"
+[ "$(sql "SELECT count(*) FROM price_series('LVL', $(at 2020-02-07))")" = 2 ] || fail "029: price_series no longer backdates the first fetch"
+first="0203:6:100:fetch 0204:7:100:fetch"
+levels_are 2020-02-11 "$first" "the first fetch"
+# An append, and a raw bar of the same day as it and of one more: the raw bar is served once its fetch is complete.
+lv_fetch "$L2" append 2020-02-12 2020-02-14 "$L1"; lv_bar "$L2" 2020-02-12 8 split_special
+levels_are 2020-02-13 "$first" "before the append"
+levels_are 2020-02-15 "$first 0212:8:100:fetch" "after the append"
+lv_fetch "$L3" raw_daily 2020-02-12 2020-02-16; lv_bar "$L3" 2020-02-12 8.5 none
+lv_fetch "$L4" raw_daily 2020-02-18 2020-02-19; lv_bar "$L4" 2020-02-18 9 none
+levels_are 2020-02-15 "$first 0212:8:100:fetch" "the raw bar is not known yet"
+before="$first 0212:8.5:100:raw 0218:9:100:raw"
+levels_are 2020-02-20 "$before" "raw before fetch"
+[ "$(floor5 2020-02-20)" = t ] || fail "029: the last close of 9 is not above 5"
+# C2b: a 3-for-1 split effective on 19 February, claimed known then and recorded on 25 February, changes no
+# answer before its record, and the last close falls under the floor only after it.
+lv_split 2020-02-19 3 2020-02-25 2020-02-19 inferred
+levels_are 2020-02-20 "$before" "a split recorded later"
+levels_are 2020-02-24 "$before" "the day before its record"
+[ "$(floor5 2020-02-24)" = t ] || fail "029: a split recorded later changed the floor"
+levels_are 2020-02-26 "0203:2:300:fetch 0204:$(sql "SELECT trim_scale(7 / 3::numeric)"):300:fetch 0212:$(sql "SELECT trim_scale(8.5 / 3::numeric)"):300:raw 0218:3:300:raw" "the split recorded"
+[ "$(floor5 2020-02-26)" = f ] || fail "029: the recorded split did not reach the last close"
+# The next full fetch holds that split: its bars are not divided again, and the raw bars still are.
+lv_fetch "$L5" full 2020-02-03 2020-02-27; lv_bar "$L5" 2020-02-03 2 split_special; lv_bar "$L5" 2020-02-18 3 split_special
+levels_are 2020-02-28 "0203:2:100:fetch 0212:$(sql "SELECT trim_scale(8.5 / 3::numeric)"):300:raw 0218:3:300:raw" "the refetch holds the split"
+# A later split multiplies with it, from its own effective date; one announced for later does nothing yet.
+lv_split 2020-03-10 2 2020-03-02 2020-03-02 vendor
+levels_are 2020-03-05 "$(levels 2020-02-28)" "a split not yet effective"
+levels_are 2020-03-11 "0203:1:200:fetch 0212:$(sql "SELECT trim_scale(8.5 / 6::numeric)"):600:raw 0218:1.5:600:raw" "two splits"
+# The same ratio from a second source is one split; a different one is refused from its record on, and not before.
+lv_split 2020-03-10 2 2020-03-12 2020-03-12 inferred
+levels_are 2020-03-13 "$(levels 2020-03-11)" "one split from two sources"
+lv_split 2020-03-10 4 2020-03-14 2020-03-14 other
+levels_are 2020-03-13 "$(levels 2020-03-11)" "a conflict recorded later"
+if out="$(levels 2020-03-15 2>&1)"; then fail "029: two ratios for one split were served: $out"; fi
+grep -q "the split of LVL on 2020-03-10 has no single positive ratio" <<<"$out" || fail "029: conflicting ratios: wrong failure: $out"
+# A conflict no served bar would take is no refusal: before every raw bar and the full fetch.
+lv "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, recorded_at, row_hash) SELECT s, 'LVL', 'split', '2020-01-15', r, $(at 2020-01-15), $(at 2020-01-15), sha256((s || r)::bytea) FROM (VALUES ('a', 2), ('b', 3)) v(s, r)"
+levels_are 2020-02-20 "$before" "a conflict older than every bar"
+# A time too close to now, later than it, or none is refused: a fetch completing now could change the answer.
+for t in "now()" "now() - INTERVAL '59 seconds'" "now() + INTERVAL '1 day'" "'infinity'" "NULL"; do
+  if out="$(sql "SELECT count(*) FROM price_levels('LVL', $t)" 2>&1)"; then fail "029: price_levels served as of $t"; fi
+  grep -q "is not at least 60 seconds before this transaction began" <<<"$out" || fail "029: as of $t: wrong failure: $out"
+done
+# The readers of the tables can call it, with their own rights; a role without them cannot read through it.
+for role in rig_reader pricereader; do
+  [ "$(sql "SET ROLE $role; SELECT count(*) FROM price_levels('LVL', $(at 2020-02-20))")" = 4 ] || fail "029: $role cannot read price_levels"
+done
+if out="$(sql "SET ROLE rt_outsider; SELECT count(*) FROM price_levels('LVL', $(at 2020-02-20))" 2>&1)"; then fail "029: a role without the tables read price_levels"; fi
+grep -q "permission denied" <<<"$out" || fail "029: rt_outsider: wrong failure: $out"
+# A function of another role's under this name is not adopted; a lost ledger row re-runs 029 to the same end.
+sql "DROP FUNCTION public.price_levels(text, timestamptz, text); DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '029';
+     CREATE FUNCTION public.price_levels(p_symbol text, p_as_of timestamptz, p_source text DEFAULT 'schwab') RETURNS TABLE (trade_date date, open numeric, high numeric, low numeric, close numeric, volume bigint, basis text, adjustment text, factor numeric, fetch_id uuid, known_at timestamptz) LANGUAGE sql AS 'SELECT NULL::date, 1::numeric, 1::numeric, 1::numeric, 1::numeric, 1::bigint, NULL::text, NULL::text, 1::numeric, NULL::uuid, NULL::timestamptz';
+     ALTER FUNCTION public.price_levels(text, timestamptz, text) OWNER TO marketstore"
+if out="$(migrate 2>&1)"; then fail "029 adopted a function owned by marketstore"; fi
+grep -q "029: refusing to replace public.price_levels" <<<"$out" || fail "029 over a foreign function: wrong failure: $out"
+sql "DROP FUNCTION public.price_levels(text, timestamptz, text)"
+rows029="$(rows027)"
+out="$(migrate 2>&1)" || fail "029 re-run: $out"
+[ "$(rows027)" = "$rows029" ] || fail "029 changed the rows: $(rows027), was $rows029"
+levels_are 2020-02-20 "$before" "after the re-run"
+
 echo "ok"
