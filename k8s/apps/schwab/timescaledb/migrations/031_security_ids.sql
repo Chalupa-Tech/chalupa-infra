@@ -279,7 +279,7 @@ BEGIN
                 AND EXISTS (SELECT 1 FROM sid_now m WHERE m.cik = w.cik AND (m.cls = w.cls OR 'other' IN (m.cls, w.cls))
                                                       AND NOT EXISTS (SELECT 1 FROM sid_was x WHERE x.symbol = m.symbol)));
     -- Nor does it keep it where its old name is on a symbol that is new today (one trust's fund moved, another in its place).
-    UPDATE sid_now n SET fresh = true FROM sid_was w JOIN sid_now m ON m.name = w.name AND NOT coalesce(m.cik <> w.cik, false)
+    UPDATE sid_now n SET fresh = true FROM sid_was w JOIN sid_now m ON m.name = w.name AND m.cik = w.cik
      WHERE w.symbol = n.symbol AND n.name <> w.name AND NOT EXISTS (SELECT 1 FROM sid_was x WHERE x.symbol = m.symbol);
     UPDATE sid_was w SET freed = false FROM sid_now n WHERE n.symbol = w.symbol AND NOT n.fresh;
     -- Where the new company's name came first, the old one gets back the name it was written over.
@@ -299,7 +299,7 @@ BEGIN
         FROM (SELECT n.symbol, w.security_id, true AS renamed, n.cik IS NULL AND w.cik IS NOT NULL AS by_name
                 FROM sid_now n JOIN sid_was w ON (w.cls = n.cls AND w.cik = n.cik)
                                               OR (w.name = n.name AND (w.cls = n.cls OR 'other' IN (w.cls, n.cls)))
-               WHERE n.fresh AND w.freed
+               WHERE n.fresh AND w.freed AND w.symbol <> n.symbol   -- never the id it was just found not to have
                  AND NOT coalesce(w.cik <> n.cik, false)
                  AND (w.name = n.name OR ((SELECT count(*) FROM sid_was x WHERE x.cik = w.cik AND x.cls = w.cls) = 1
                                             AND (SELECT count(*) FROM sid_now x WHERE x.cik = w.cik AND x.cls = w.cls) = 1))
