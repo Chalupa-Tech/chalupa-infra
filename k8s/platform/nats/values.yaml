@@ -35,25 +35,35 @@ nats:
         maxSize: 4Gi
 
   statefulSet:
-    # To upgrade one member at a time, set 2, then 1, then 0, each after every
-    # stream shows three current replicas. 0 rolls all three in one go.
+    # To upgrade one member at a time, set 2, then 1, then 0. Before each next
+    # step: the last step's pod is Ready on the StatefulSet's
+    # status.updateRevision, and then every stream shows three current replicas.
+    # Streams alone also look healthy before Argo CD has applied the last step.
+    # 0 rolls all three in one go.
     merge:
       spec:
         updateStrategy:
           rollingUpdate:
-            partition: 0
+            partition: 2
 
   container:
     # The newest 2.12 chart is 2.12.11; the server is pinned past it to the last
     # 2.12 patch. Drop this when a chart that carries it (or a newer one) is used.
     image:
       tag: 2.12.15-alpine
+    # The server's own memory fills the limit under a data load: at 256Mi two
+    # servers were OOMKilled in two days (2026-12-17 and 2026-12-19, peaks 227
+    # to 243 MiB). GOMEMLIMIT tells the Go runtime to collect harder before the
+    # limit; it is about 80% of it, as the chart's README recommends ("NATS
+    # Container Resources"). Change the two together.
+    env:
+      GOMEMLIMIT: 400MiB
     resources:
       requests:
         cpu: 10m
-        memory: 64Mi
-      limits:
         memory: 256Mi
+      limits:
+        memory: 512Mi
 
   podTemplate:
     # One member per node. No zone spread: the JetStream volumes are Longhorn and
