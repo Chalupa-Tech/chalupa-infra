@@ -1,0 +1,29 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: wanted.data-estate.acquisition.treasury-par-curve
+name: TREASURY_PAR_CURVE
+version: 0.1.0
+status: wanted
+domain: data-estate
+description:
+  purpose: "The Treasury daily par yield curve, as a market condition at the time of purchase. It replaces the macro-vintages entry with board-credit-spread.yaml; FRED and ALFRED vintages are dropped, since their terms bar storing the data and training on it (2026-12-18)."
+  usage: "Columns that combine a stock's trait with a market condition, in the 12-month model that picks stocks for new money."
+customProperties:
+  - property: source
+    value: { what: "the Treasury daily par yield curve files, from 1990", where: "chalupa-brain market-data market-conditions brief section 5", terms: "permitted: a US government work (reasoning from [TM5], no Treasury page states terms). FRED and ALFRED: barred without written consent [TM1 to TM4]" }
+  - property: cost
+    value: "free"
+  - property: servesPlan
+    value: { plan: "source arm, macro group (sufficiency 3.3, arm 3)", workstream: "news-signals phase 2a harness; data-estate runs the protocol there (operator, session 372)" }
+  - property: priority
+    value: { rank: 7, basis: "data-sufficiency brief section 4 row 5 and section 5 hand-off, fifth", override: none }
+  - property: backfillable
+    value: { answer: "unknown", reason: "every day from 1990 is served, but whether a past day is ever corrected was not found; a day's curve is usually published by 6:00 PM Eastern [TM7], so a decision may use it from the next business day at the earliest" }
+  - property: owner
+    value: { collector: "none planned: go-event-feed macro-history if it is ever built", storage: "market database tables (operator, 2026-12-14, decision H1)", scoped: "yes: chalupa-brain workstreams/market-data/briefs/2026-12-history-backfills.md section 2.3; no build prompt (market-data phase-42c ran as research, session 525)" }
+  - property: gate
+    value: "conditions computed from stock prices help the 12-month model first (chalupa-brain data-estate phase-3q, parked); until then no loader is built"
+  - property: measurement
+    value: "source arm, macro group (sufficiency 3.3, arm 3)"
+  - property: appearsAs
+    value: { streams: [], tables: [public.treasury_par_yields], subjectsLike: ["macro.curve"] }

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (market-data phase-42c: FRED's terms bar its data)
+
+- The wanted entry `macro-vintages` is gone: FRED's and ALFRED's terms bar storing the data and training on it.
+  `treasury-par-curve` and `board-credit-spread` replace it, each promoted on its own; no loader is planned until a test shows market conditions help.
+- `factor-returns` is marked not backfillable: the files are rebuilt each month, so a version not saved is lost unless the library archived it.
+
 ### Added (market-data phase-36a, migration 027: raw daily bars every night)
 
 - CronJob `go-schwab-feed-raw-daily` runs `feed raw-daily` at 00:05 New York on the nights after Monday to Friday, with a retry slot at 06:05 that stops at once when the night is stored.
