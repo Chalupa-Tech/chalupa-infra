@@ -203,6 +203,15 @@ KEYFILE_CASES = {
     "keyfile, extra route with spaces around = (differs)": (
         KEYFILE % (KEY3 + "\nroute4 = 172.16.0.0/12,192.168.2.24"), False),
     "keyfile, a route missing (differs)": (KEYFILE % "", False),
+    "keyfile, zero-padded route key": (KEYFILE % KEY3.replace("route3", "route03"), False),
+    "keyfile, route0": (KEYFILE % KEY3.replace("route3", "route0"), False),
+    "keyfile, a route key given twice": (KEYFILE % KEY3.replace("route3", "route2"), False),
+    "keyfile, a key repeated in a second [ipv4]": (KEYFILE % KEY3 + "[ipv4]\n" + KEY3 + "\n", False),
+    "keyfile, leading-zero metric": (KEYFILE % (KEY3 + ",08"), False),
+    "keyfile, trailing space on a route": (KEYFILE % (KEY3 + " "), False),
+    "keyfile, a line GLib rejects": (KEYFILE % (KEY3 + "\n; maintenance"), False),
+    "keyfile, a broken group header": (KEYFILE % KEY3 + "[proxy] x\n", False),
+    "keyfile, a key before any group": ("stray=1\n" + KEYFILE % KEY3, False),
 }
 
 DROPIN_CASES = {
@@ -215,6 +224,7 @@ DROPIN_CASES = {
     "drop-in, a key given twice": (DROPIN + "Destination=10.100.0.0/24\n", False),
     "drop-in, a continued line": (DROPIN + "Metric=100\\\n", False),
     "drop-in, invalid destination": (DROPIN.replace("10.100.0.0/24", "10.100.0.0"), False),
+    "drop-in, leading-zero metric": (DROPIN + "Metric=08\n", False),
     "drop-in, empty (differs)": ("", False),
 }
 
@@ -238,12 +248,16 @@ def saved_route_cases(tasks, tmp, env):
     stop = tasks["Stop if the saved routes differ from wg_remote_subnets"]
     script = read["ansible.builtin.shell"]
     assert script.count("/etc/*)") == 1, "the keyfile path guard moved"
+    assert script.count("-user 0 ") == 1, "the keyfile owner guard moved"
+    # The samples belong to whoever runs the test, not to root.
+    owned = script.replace("-user 0 ", f"-user {os.getuid()} ")
 
     cases = [("networkmanager", n, c, ok) for n, (c, ok) in KEYFILE_CASES.items()]
     cases += [("networkd", n, c, ok) for n, (c, ok) in DROPIN_CASES.items()]
     # The real script refuses a profile outside /etc; the samples need it to
     # accept the temporary directory instead.
     cases.append(("networkmanager", "keyfile outside /etc is refused", KEYFILE % KEY3, None))
+    cases.append(("networkmanager", "keyfile others can read is refused", KEYFILE % KEY3, "open"))
 
     play_tasks = []
     for i, (owner, name, content, accepted) in enumerate(cases):
@@ -253,9 +267,10 @@ def saved_route_cases(tasks, tmp, env):
                 "src": str(ROLE / "templates" / "wg-routes.network.conf.j2"), "dest": str(path)}})
         else:
             path.write_text(content)
+            path.chmod(0o644 if accepted == "open" else 0o600)
         run = dict(read, name=f"read {i}", ignore_errors=True)
         if accepted is not None:
-            run["ansible.builtin.shell"] = script.replace("/etc/*)", f"{tmp}/*)")
+            run["ansible.builtin.shell"] = owned.replace("/etc/*)", f"{tmp}/*)")
         run["environment"] = {
             "OWNER": owner, "UUID": UUID, "DROPIN": str(path),
             "STUB_PROFILE": f"{UUID}:{path}", "PATH": f"{stub.parent}:{os.environ['PATH']}",
@@ -294,7 +309,7 @@ def saved_route_cases(tasks, tmp, env):
     for i, (_, name, _, accepted) in enumerate(cases):
         got = results[i]
         marked = any(r.startswith("unrecognized:") for r in got["saved"])
-        if accepted is None:
+        if accepted in (None, "open"):
             ok = not got["read"]
         elif accepted:
             ok = got["read"] and not got["stopped"] and sorted(got["saved"]) == WANTED

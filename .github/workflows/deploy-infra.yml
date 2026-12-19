@@ -47,11 +47,12 @@ on:
 
 # One deploy at a time: two runs both write MinIO users and seed OpenBao from
 # their own checkout, so an older run finishing last could restore old keys.
-# GitHub keeps one pending run per group: a nightly run queued behind a running
-# deploy would replace a push still waiting there.
+# queue: max keeps every waiting run, first in, first out. By default only one
+# waits, and a nightly run would replace a push still waiting.
 concurrency:
   group: deploy-infra
   cancel-in-progress: false
+  queue: max
 
 env:
   ANSIBLE_FORCE_COLOR: "1"
@@ -108,7 +109,7 @@ jobs:
           # that cannot be fetched) runs every playbook. --no-renames lists a
           # move as a delete and an add, so a file moved out of a role still
           # counts for that role; quotePath=false keeps unusual names unquoted.
-          # Limit: a pending run replaced by a newer push (concurrency) is not
+          # Limit: a run cancelled while it waits (the queue holds 100) is not
           # diffed again, so its changes wait for the next push to those roles
           # or a manual run of the playbook.
           ALL=false

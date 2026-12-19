@@ -96,6 +96,10 @@ assert "${{" not in body, "unexpected expression left in the detect step"
 open(d + "/scheduled.sh", "w").write('GITHUB_OUTPUT=$(mktemp "$TMPDIR/out.XXXX")\nGITHUB_SHA=after\n(\n' + body + '\n)\ncat "$GITHUB_OUTPUT"\n')
 run = [s for s in wf["jobs"]["deploy-wireguard"]["steps"] if s.get("name") == "Run wireguard.yml"][0]
 assert run["env"]["SCHEDULED"] == "${{ github.event_name == 'schedule' && '1' || '' }}"
+# Both are empty or false on a schedule: no gateway write, no operator limit.
+assert run["env"]["GATEWAYS"] == "${{ github.event_name == 'workflow_dispatch' && inputs.gateways && 'true' || 'false' }}"
+assert run["env"]["LIMIT"] == "${{ github.event.inputs.limit }}"
+assert wf["concurrency"] == {"group": "deploy-infra", "cancel-in-progress": False, "queue": "max"}
 assert "${{" not in run["run"], "unexpected expression in the wireguard step"
 open(d + "/wireguard.sh", "w").write("set -eo pipefail\n" + run["run"])
 open(d + "/ci_limit", "w").write(wf["env"]["CI_LIMIT"])
@@ -108,6 +112,8 @@ chmod +x "$D/ansiblebin/ansible-playbook"
 CI_LIMIT=$(cat "$D/ci_limit")
 lim(){ got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED="$1" LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | grep -A1 '^--limit$' | tail -n 1); [ "$got" = "$2" ] && echo "ok   $3" || { echo "FAIL $3: --limit '$got' want '$2'"; fail=1; }; }
 lim 1 "$CI_LIMIT:&site_dustin:!dpi2" 'scheduled run is limited to the Dustin-site clients'
+got=$(PATH="$D/ansiblebin:$PATH" CI_LIMIT="$CI_LIMIT" SCHEDULED=1 LIMIT= CHECK= GATEWAYS=false bash "$D/wireguard.sh" | tr '\n' ' ')
+case "$got" in *'-e wg_gateway_apply=false playbooks/wireguard.yml ') echo "ok   scheduled run is wireguard.yml without gateway writes" ;; *) echo "FAIL scheduled command: $got"; fail=1 ;; esac
 lim '' "$CI_LIMIT" 'a push keeps CI_LIMIT'
 # 3b. A playbook the reader cannot resolve fails detection, never skips docker1.
 B=$(mktemp -d "$D/broken.XXXX"); mkdir -p "$B/.github/scripts" "$B/ansible/playbooks"
