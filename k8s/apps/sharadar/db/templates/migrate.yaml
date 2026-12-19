@@ -51,7 +51,11 @@ spec:
           command: ["bash", "-euc"]
           args:
             - |
-              cd "$MIGRATIONS_DIR"
+              # A copy, checked and then applied: the mount can change between the two.
+              checked=$(mktemp -d)
+              cp -L "$MIGRATIONS_DIR"/*.sql "$checked"/
+              export MIGRATIONS_DIR="$checked"
+              cd "$checked"
               sha256sum --check --strict --quiet <<< "$MIGRATIONS_SHA256"
               ls -- *.sql | diff - <(sed 's/^[0-9a-f]*  //' <<< "$MIGRATIONS_SHA256")
               exec bash /scripts/migrate.sh
