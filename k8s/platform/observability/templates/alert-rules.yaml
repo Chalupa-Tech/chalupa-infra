@@ -525,6 +525,87 @@ spec:
             summary: "A backup to MinIO on fw1, or its off-site copy, is unhealthy"
             description: "One of: no TimescaleDB base backup in 48h or WAL not reaching MinIO; an etcd server has not uploaded a snapshot in 48h; no successful OpenBao snapshot in 48h; the off-site copy to Backblaze B2 has not succeeded in 48h (`kubectl -n openbao get jobs` and the offsite-copy job logs; it needs fw1 and the internet). All three backups write to MinIO on fw1 (http://192.168.2.51:9000), so first check that fw1 is powered on. Then: `kubectl -n schwab-ddowell get backups.postgresql.cnpg.io` and the ContinuousArchiving condition on cluster/timescaledb; `kubectl get etcdsnapshotfiles.k3s.cattle.io` for s3 entries; `kubectl -n openbao get jobs` and the openbao-snapshot job logs. If fw1 will stay down, disable WAL archiving before the database volume fills. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
 
+        # The market database runs as a primary and one replica (platform phase
+        # 144). With no replica streaming, writes go on with one copy
+        # (dataDurability: preferred), so nothing else would say that losing
+        # the primary's node now loses data. 20 minutes outlasts a rolling
+        # restart and the clone of a new replica. The streaming count is the
+        # primary's; a replica reports 0. `observed` is how many replicas the
+        # primary's commits wait for: 0 means a connected one is not relied on.
+        - alert: MarketDatabaseNoReplica
+          expr: |
+            max(cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) < 1
+            or max(cnpg_collector_sync_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*",value="observed"} and on(pod) cnpg_pg_replication_in_recovery{namespace="schwab-ddowell",pod=~"timescaledb-.*"} == 0) < 1
+            or absent(max(cnpg_pg_replication_in_recovery{namespace="schwab-ddowell",pod=~"timescaledb-.*"} == 0))
+            or absent(max(cnpg_pg_replication_in_recovery{namespace="schwab-ddowell",pod=~"timescaledb-.*"} == 1))
+            or absent(max(cnpg_sync_commit_wait_oldest_seconds{namespace="schwab-ddowell",pod=~"timescaledb-.*"}))
+          for: 20m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The market database has no replica its commits wait for"
+            description: "Writes continue on one copy, and losing the primary's node would need a restore. Or the metrics of either instance are missing, which also silences the other MarketDatabase alerts. `kubectl -n schwab-ddowell get cluster timescaledb` and `kubectl -n schwab-ddowell get pods -l cnpg.io/cluster=timescaledb -o wide`. See docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+
+        # No instance takes writes, or none can be seen to. A failover ends in
+        # well under two minutes (platform phase 144's rehearsal); an operator
+        # that cannot show the replica whole promotes nothing, and this lasts.
+        - alert: MarketDatabaseNoPrimary
+          expr: absent(max(cnpg_pg_replication_in_recovery{namespace="schwab-ddowell",pod=~"timescaledb-.*"} == 0))
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The market database has no primary"
+            description: "No instance has reported that it takes writes for 5 minutes. `kubectl -n schwab-ddowell get cluster,failoverquorum timescaledb` and section 8 of docs/runbooks/cluster-cold-recovery.md in chalupa-brain, \"No replica was promoted\"."
+
+        # Commits wait for a replica that is not connected, or that is and does
+        # not answer (the second metric is the timescaledb chart's own):
+        # every write hangs. CloudNativePG stops the wait when the replica's
+        # pod is not ready, so this lasts only while the pod looks healthy
+        # (platform phase 144's rehearsal).
+        - alert: MarketDatabaseWritesStalled
+          expr: |
+            (max(cnpg_collector_sync_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*",value="observed"} and on(pod) cnpg_pg_replication_in_recovery{namespace="schwab-ddowell",pod=~"timescaledb-.*"} == 0) >= 1
+            and max(cnpg_pg_replication_streaming_replicas{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) < 1)
+            or max(cnpg_sync_commit_wait_oldest_seconds{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) > 60
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Writes to the market database are hanging"
+            description: "Commits wait for a replica that does not answer. `scripts/timescaledb/replace-replica.sh restart` in chalupa-infra deletes the replica's pod and refuses while a failover is under way; `rebuild` if MarketDatabaseReplicaSlotLost fires too. Do not delete a pod by name: the primary may have just moved. See section 8 of docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+
+        # A read on the replica can hold its replay back for up to
+        # max_standby_streaming_delay (6 minutes, the timescaledb chart), so
+        # the threshold is above that. The seconds are the replica's own and
+        # stay 0 when it has replayed all it received, so the WAL the primary
+        # keeps for the replica's slot, connected or not, is there too: at
+        # max_slot_wal_keep_size (10 GB) the slot is lost, and this series with
+        # it (MarketDatabaseReplicaSlotLost). This is half.
+        - alert: MarketDatabaseReplicaLagging
+          expr: |
+            max(cnpg_pg_replication_lag{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) > 900
+            or max(cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="schwab-ddowell",pod=~"timescaledb-.*",slot_name=~"_cnpg_.*"}) > 5e9
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The market database's replica is more than 15 minutes or 5 GB behind"
+            description: "Reads on the replica are stale, and a promotion would have to replay the difference first. Look for a long read on the replica (`pg_stat_activity`) and for errors in its pod's log."
+
+        # The replica was away while the primary wrote more than
+        # max_slot_wal_keep_size. CloudNativePG keeps the lost slot, so the
+        # replica cannot stream again, while its pod can look healthy and
+        # commits wait for it (platform phase 144).
+        - alert: MarketDatabaseReplicaSlotLost
+          expr: max(cnpg_replica_slot_lost{namespace="schwab-ddowell",pod=~"timescaledb-.*"}) > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The market database's replica cannot catch up and has to be rebuilt"
+            description: "It was away for too long and the WAL it needs is gone; a restart does not help, and writes can hang meanwhile. `scripts/timescaledb/replace-replica.sh rebuild` in chalupa-infra clones it again, in a few minutes. See section 8 of docs/runbooks/cluster-cold-recovery.md in chalupa-brain."
+
         # Data-estate phase 3e: the Sharadar lockout is proved weekly by
         # lockout-probe/lockout-probe, against a canary that
         # sharadar/canary-verify checks whole an hour before. A failed run

@@ -7,7 +7,7 @@
 # Declaration: restricted-schemas.yaml beside this directory unless given. Connection: whatever psql
 # finds in PGHOST, PGUSER, PGDATABASE and so on, as a superuser (the check reads every role's rights),
 # or the command in PSQL, for example the live database:
-#   PSQL="kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market" \
+#   PSQL="kubectl exec -i -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market" \
 #     k8s/apps/schwab/timescaledb/checks/restricted-grants.sh
 # Read-only: the SQL runs in a READ ONLY transaction that is rolled back.
 # Exit: 0 no problems; 1 problems listed; 2 the check could not run, did not finish, or ran in a database
