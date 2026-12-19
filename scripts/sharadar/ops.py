@@ -120,6 +120,8 @@ def movable() -> dict:
     need(staying(pv), f"{PV} is being deleted: releasing it would lose the binding")
     need(pv["spec"]["persistentVolumeReclaimPolicy"] == "Retain", f"{PV} is not Retain: deleting its claim would delete the pulls")
     need(pv["spec"]["capacity"]["storage"] == SIZE, f"{PV} is {pv['spec']['capacity']['storage']}, the new claim asks {SIZE}")
+    rivals = [name(p) for p in items("pv") if claim_of(p) == (OLD, CLAIM) and name(p) != PV]
+    need(not rivals, f"another volume was {OLD}/{CLAIM} too (a restore?): {', '.join(rivals)}; find out which holds the latest pulls")
     need(claim_of(pv) in ((OLD, CLAIM), (NS, CLAIM)), f"{PV} belongs to {'/'.join(claim_of(pv))}")
     return pv
 
@@ -208,12 +210,14 @@ def remember(mode: str) -> dict[str, dict]:
     held = get("configmaps", ledger(mode), NS)
     known = json.loads(held["data"]["volumes"]) if held else {}
     ours, others = find_pvs(mode)
-    handles = {pv["spec"]["csi"]["volumeHandle"] for pv in ours}
+    handles = {pv["spec"]["csi"]["volumeHandle"] for pv in ours} | ({PV} if mode == "all" else set())
+    replicas = items("replicas.longhorn.io", LH)
     new = {}
     for vol in items(LHV, LH):
         mine = name(vol) in handles or (name(vol) not in others and remembers(mode, vol["status"].get("kubernetesStatus")))
         if mine and name(vol) not in known:
-            new[name(vol)] = {"uid": vol["metadata"]["uid"], "bytes": int(vol["status"].get("actualSize") or 0)}
+            new[name(vol)] = {"uid": vol["metadata"]["uid"], "bytes": int(vol["status"].get("actualSize") or 0),
+                              "nodes": sorted({r["spec"].get("nodeID") or "unknown" for r in replicas if r["spec"]["volumeName"] == name(vol)})}
     for handle in handles - known.keys() - new.keys():      # a PV whose volume is gone: its backup may not be
         new[handle] = {"uid": "", "bytes": 0}
     known |= new
@@ -252,6 +256,11 @@ def other_copies(mode: str, known: dict[str, dict]) -> list[str]:
     for b in items("backupvolumes.longhorn.io", LH):
         if any(f'"{h}"' in json.dumps(b) for h in known) or remembers(mode, (b["status"].get("labels") or {}).get("KubernetesStatus")):
             bad.append(f"A LONGHORN BACKUP EXISTS, BackupVolume {name(b)}: delete it and its copy off site, then run this again")
+        elif not (b["status"].get("labels") or {}).get("KubernetesStatus"):
+            bad.append(f"BackupVolume {name(b)} does not say whose it is (yet): look at it, or run this again")
+    ready = {name(n) for n in items("nodes.longhorn.io", LH) for c in n["status"]["conditions"] if (c["type"], c["status"]) == ("Ready", "True")}
+    for node in sorted({n for v in known.values() for n in v.get("nodes", [])} - ready):
+        bad.append(f"NODE {node} held a replica and Longhorn cannot read it: run this again when it is back, or wipe its Longhorn disk")
     for o in items("orphans.longhorn.io", LH):
         if any(h in json.dumps(o) for h in known):
             bad.append(f"AN ORPHANED REPLICA EXISTS, Orphan {name(o)}: delete it, then run this again")

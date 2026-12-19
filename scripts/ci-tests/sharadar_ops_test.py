@@ -23,6 +23,7 @@ class Cluster:
     def __init__(self):
         self.s: dict = {}
         self.add("backuptargets.longhorn.io", "default", LH, status={"available": True, "lastSyncedAt": "2999-01-01T00:00:00Z"})
+        self.add("nodes.longhorn.io", "n1", LH, status={"conditions": [{"type": "Ready", "status": "True"}]})
         self.calls, self.fail_at, self.after, self.late = 0, None, False, []
 
     def add(self, kind, name, ns="", **body):
@@ -33,6 +34,7 @@ class Cluster:
         self.add("pvc", claim, ns, spec={"volumeName": name}, status={"phase": "Bound"})
         self.add("pv", name, spec={"persistentVolumeReclaimPolicy": "Retain", "capacity": {"storage": "50Gi"}, "csi": {
             "driver": "driver.longhorn.io", "volumeHandle": name}, "claimRef": {"namespace": ns, "name": claim, "uid": f"{ns}/{claim}"}, **pv})
+        self.add("replicas.longhorn.io", name + "-r", LH, spec={"volumeName": name, "nodeID": "n1"})
         self.add(ops.LHV, name, LH, status={"actualSize": 1000, "kubernetesStatus": {"namespace": ns, "pvcName": claim}})
 
     def kc(self, *args, stdin=None):
@@ -171,6 +173,7 @@ class Ops(unittest.TestCase):
                 ("on another volume", lambda c: c.s["pvc", OLD, "sharadar-data"]["metadata"].update(uid="new")),
                 ("is being deleted", lambda c: c.s["pv", "", PV]["metadata"].update(deletionTimestamp="now")),
                 ("is being deleted", lambda c: c.s["pvc", NS, "sharadar-data"]["metadata"].update(deletionTimestamp="now")),
+                ("another volume was", lambda c: c.add("pv", "restored", spec={"claimRef": {"namespace": OLD, "name": "sharadar-data"}})),
                 ("belongs to", lambda c: pv(c).update(claimRef={"namespace": "x", "name": "y"})),
                 ("pods still use the claim: p", lambda c: c.add("pods", "p", OLD, status={"phase": "Running"}, spec={
                     "volumes": [{"persistentVolumeClaim": {"claimName": "sharadar-data"}}]}))):
@@ -238,6 +241,23 @@ class Ops(unittest.TestCase):
         self.assertEqual(self.go(c, "delete", "all"), 1)
         self.assertIn("A LONGHORN BACKUP EXISTS", self.out.getvalue())
 
+    def test_what_cannot_be_checked_is_not_clear(self):
+        c = after_the_move()
+        c.s["nodes.longhorn.io", LH, "n1"]["status"]["conditions"][0]["status"] = "False"
+        self.assertEqual(self.go(c, "delete", "scratch"), 1)
+        self.assertIn("NODE n1 held a replica", self.out.getvalue())
+        c = after_the_move()
+        c.add("backupvolumes.longhorn.io", "b", LH)
+        self.assertEqual(self.go(c, "delete", "scratch"), 1)
+        self.assertIn("does not say whose it is", self.out.getvalue())
+
+    def test_an_orphan_of_pulls_already_gone(self):
+        c = after_the_move()
+        del c.s["pv", "", PV], c.s["pvc", NS, "sharadar-data"], c.s[ops.LHV, LH, PV]
+        c.add("orphans.longhorn.io", "o", LH, spec={"parameters": {"DataName": PV + "-ab12"}})
+        self.assertEqual(self.go(c, "delete", "all"), 1)
+        self.assertIn("AN ORPHANED REPLICA EXISTS", self.out.getvalue())
+
     def test_a_backup_is_reported_until_it_is_gone(self):
         c = after_the_move()
         c.add("backupvolumes.longhorn.io", "b", LH, spec={"volumeName": PV})
@@ -254,10 +274,10 @@ class Ops(unittest.TestCase):
             return c
         c = self.every_interruption(empty, "scratch-up")
         self.assertIn((ops.CNPG, NS, "sharadar-scratch"), c.s)
-        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default") for k in c.s), c.names())
+        self.assertTrue(all(k[2].startswith("sharadar-scratch") or k[2] in ("sharadar-db", "default", "n1") for k in c.s), c.names())
         # Everything it made is what `delete scratch` names.
         self.assertEqual(self.go(c, "delete", "scratch"), 0)
-        self.assertEqual(c.names(), [("backuptargets.longhorn.io", LH, "default"), (ops.CNPG, NS, "sharadar-db")])
+        self.assertEqual(c.names(), [("backuptargets.longhorn.io", LH, "default"), (ops.CNPG, NS, "sharadar-db"), ("nodes.longhorn.io", LH, "n1")])
 
 
 if __name__ == "__main__":
