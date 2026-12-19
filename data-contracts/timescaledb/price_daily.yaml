@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.price_daily
 name: price_daily
-version: 1.2.0
+version: 1.3.0
 status: active
 domain: market-data
 description:
   purpose: "Daily bars as delivered, one row per delivered version: every common stock of the latest complete listing snapshot plus the watchlist, back to listing or 1985, from Schwab's price history; and, in raw_daily fetches, each session's unadjusted bar of every symbol, recorded the night after it (adjustment none)."
-  usage: "Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2); never read the base table for prices. The exception is raw_daily rows, which price_series never serves: read them by the session's complete raw_daily fetch (price_fetches_complete, kind raw_daily, first_date the session), visible from its completed_at. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only)."
-  limitations: "Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read as of an earlier date is adjusted as of its first load (a stated bias). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch. A raw_daily fetch lacks a symbol whose bar could not be shown unadjusted that night (an adjustment applied since its newest stored bar, or nothing stored before the session) or that Schwab did not serve; a run records only the last session, so one no run recorded by midnight New York at the end of the next trading day is not recorded later."
+  usage: "Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2), or, where the level of a price matters (a price floor, a dollar volume), price_levels(symbol, as_of) (migration 029), which serves no level before it was known; never read the base table for prices. The exception is raw_daily rows, which price_series never serves: read them by the session's complete raw_daily fetch (price_fetches_complete, kind raw_daily, first_date the session), visible from its completed_at. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only)."
+  limitations: "Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read through price_series as of a time before its first load is adjusted as of that load (a stated bias: fit for returns, not for levels; price_levels gives no row there). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch. A raw_daily fetch lacks a symbol whose bar could not be shown unadjusted that night (an adjustment applied since its newest stored bar, or nothing stored before the session) or that Schwab did not serve; a run records only the last session, so one no run recorded by midnight New York at the end of the next trading day is not recorded later."
 servers:
   - server: timescaledb
     type: postgresql
@@ -47,6 +47,7 @@ customProperties:
     value: NATS stream PRICES, subject prices.rows, durable market-store-prices
   - property: readers
     value:
+      - price_levels(symbol, as_of) (migration 029), raw_daily rows and complete fetches by completed_at, with the splits recorded by then
       - price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison
       - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id, and raw_daily rows by their fetch's completed_at (its raw datasets)
       - go-schwab-feed `feed raw-daily`, as pricereader, the newest stored bar of each symbol received before the session opened

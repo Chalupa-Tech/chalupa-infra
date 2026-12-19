@@ -32,7 +32,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [candles_1d](#timescaledb-market-public-candles-1d) | timescaledb | derived | - | - | 600 KiB | - | unlimited | - | - | 1 | **none** |
 | [candles_1h](#timescaledb-market-public-candles-1h) | timescaledb | derived | - | - | 7.9 MiB | - | unlimited | - | - | 1 | **none** |
 | [candles_from_quotes](#timescaledb-market-public-candles-from-quotes) | timescaledb | derived | - | - | 95 MiB | - | unlimited | - | - | 1 | **none** |
-| [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | derived | 15 | - | 48 KiB | - | unlimited | - | - | 1 | **none** |
+| [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | derived | 15 | - | 48 KiB | - | unlimited | - | - | 2 | **none** |
 | [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~1,090,403 | 158,495 | 887 MiB | ~960 KiB | unlimited | - | - | 3 | not alerted |
 | [events_current](#timescaledb-market-public-events-current) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
 | [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | **none** | alerted |
@@ -68,8 +68,8 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [paper_orders](#timescaledb-market-public-paper-orders) | timescaledb | derived | ~559,047 | 2,369 | 297 MiB | ~1.3 MiB | unlimited | - | - | 2 | **none** |
 | [paper_positions](#timescaledb-market-public-paper-positions) | timescaledb | derived | ~13,169,798 | 45,219 | 335 MiB | ~1.3 MiB | unlimited | - | - | 4 | **none** |
 | [position_snapshots](#timescaledb-market-public-position-snapshots) | timescaledb | irreplaceable | 44,304 | 2,548 | 13 MiB | ~8.5 KiB | unlimited | - | - | 2 | not alerted |
-| [price_daily](#timescaledb-market-public-price-daily) | timescaledb | irreplaceable | ~24,590,206 | not read | 1.9 GiB | not read | unlimited | - | - | 3 | alerted |
-| [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 18,846 | - | 6.3 MiB | - | unlimited | - | - | 3 | alerted |
+| [price_daily](#timescaledb-market-public-price-daily) | timescaledb | irreplaceable | ~24,590,206 | not read | 1.9 GiB | not read | unlimited | - | - | 4 | alerted |
+| [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 18,846 | - | 6.3 MiB | - | unlimited | - | - | 4 | alerted |
 | [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) | timescaledb | derived | - | - | - | - | unlimited | - | - | 2 | alerted |
 | [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | 186 | - | 104 KiB | - | unlimited | - | - | **none** | not alerted |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~4,011,444 | 58,758 | 213 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
@@ -1308,7 +1308,7 @@ Limitations: Only a window behind now is refreshed, so a quote that arrives or i
 <a id="timescaledb-market-public-corporate-actions"></a>`timescaledb.market.public.corporate_actions` · `data-contracts/timescaledb/corporate_actions.yaml` · active
 
 Corporate actions as known: for now splits and special dividends inferred when a symbol's new full fetch differs from its previous one before some date, by a ratio a split can have or by one constant amount (source inferred, vendor free). Later, a vendor's actions.
-Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). Written by go-market-store from prices.action, as price_writer; append-only.
+Information for rows delivered adjusted; the rig applies actions only to rows with adjustment = 'none' (data-estate design brief, section 4.2). price_levels (migration 029) reads splits by recorded_at, the database's clock (an insert that gives its own is refused); known_at is the producer's claim, and a read by it changes when an action is delivered late. effective_date alone does not say which bars hold a split: price_levels reads details, and serves no price from before a split of any source but inferred until it has a rule for that source. Written by go-market-store from prices.action, as price_writer; append-only.
 Limitations: Free sources give no regular dividends, delistings or mergers, and no spin-offs yet (spinoff is in the list for a vendor; the loader infers none). An inferred split or special dividend is known only once Schwab re-adjusts and the monthly job notices, so known_at is days to weeks after the effective date.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -1319,7 +1319,7 @@ Limitations: Free sources give no regular dividends, delistings or mergers, and 
 | Replaceability | derived |
 | Producer | go-market-store, prices consumer (internal/consumer/prices.go) from go-schwab-feed `feed prices` (internal/feed/splits.go) |
 | Transport | NATS stream PRICES, subject prices.action, durable market-store-prices |
-| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016) |
+| Readers | price_levels(symbol, as_of) (migration 029), splits by recorded_at; the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016) |
 | Clock | event: effective_date, receipt: known_at (when the loader inferred it); recorded_at (the database) |
 | Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -2729,8 +2729,8 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 <a id="timescaledb-market-public-price-daily"></a>`timescaledb.market.public.price_daily` · `data-contracts/timescaledb/price_daily.yaml` · active
 
 Daily bars as delivered, one row per delivered version: every common stock of the latest complete listing snapshot plus the watchlist, back to listing or 1985, from Schwab's price history; and, in raw_daily fetches, each session's unadjusted bar of every symbol, recorded the night after it (adjustment none).
-Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2); never read the base table for prices. The exception is raw_daily rows, which price_series never serves: read them by the session's complete raw_daily fetch (price_fetches_complete, kind raw_daily, first_date the session), visible from its completed_at. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only).
-Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read as of an earlier date is adjusted as of its first load (a stated bias). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch. A raw_daily fetch lacks a symbol whose bar could not be shown unadjusted that night (an adjustment applied since its newest stored bar, or nothing stored before the session) or that Schwab did not serve; a run records only the last session, so one no run recorded by midnight New York at the end of the next trading day is not recorded later.
+Read only through price_series(symbol, as_of), which chooses one complete fetch per symbol (the as-of rule of the data-estate design brief, section 4.2), or, where the level of a price matters (a price floor, a dollar volume), price_levels(symbol, as_of) (migration 029), which serves no level before it was known; never read the base table for prices. The exception is raw_daily rows, which price_series never serves: read them by the session's complete raw_daily fetch (price_fetches_complete, kind raw_daily, first_date the session), visible from its completed_at. Written by go-market-store from stream PRICES, as price_writer (INSERT and SELECT only).
+Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adjusted after a split, so a history read through price_series as of a time before its first load is adjusted as of that load (a stated bias: fit for returns, not for levels; price_levels gives no row there). Survivorship: only symbols listed when loaded are fetched. assumed_known_at is the trade date's close for rows of a full fetch and received_at otherwise; price_series reads it only before a symbol's first complete fetch. A raw_daily fetch lacks a symbol whose bar could not be shown unadjusted that night (an adjustment applied since its newest stored bar, or nothing stored before the session) or that Schwab did not serve; a run records only the last session, so one no run recorded by midnight New York at the end of the next trading day is not recorded later.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2740,7 +2740,7 @@ Limitations: Schwab's bars are split-adjusted, not dividend-adjusted, and re-adj
 | Replaceability | irreplaceable |
 | Producer | go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go) from go-schwab-feed `feed prices` (internal/feed/prices.go) and, for raw_daily, `feed raw-daily` (internal/feed/raw_daily.go) |
 | Transport | NATS stream PRICES, subject prices.rows, durable market-store-prices |
-| Readers | price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison; the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id, and raw_daily rows by their fetch's completed_at (its raw datasets); go-schwab-feed `feed raw-daily`, as pricereader, the newest stored bar of each symbol received before the session opened |
+| Readers | price_levels(symbol, as_of) (migration 029), raw_daily rows and complete fetches by completed_at, with the splits recorded by then; price_series(symbol, as_of), the ranking rig's database backend (data-estate design brief, section 4.1) and go-schwab-feed's monthly comparison; the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), reading pinned fetches back by id, and raw_daily rows by their fetch's completed_at (its raw datasets); go-schwab-feed `feed raw-daily`, as pricereader, the newest stored bar of each symbol received before the session opened |
 | Clock | event: trade_date, receipt: received_at; visibility is the fetch's completed_at (price_fetches) |
 | Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: (declared: 180 days, segmentby source and symbol, orderby trade_date and fetch_id (015_price_history.sql), live: 180 days, job 1033 Success 2026-12-10; segmentby source, symbol, orderby trade_date, fetch_id (job from the collection; segment and order columns from timescaledb_information.compression_settings, read 2026-12-11 in session 405, which the collection does not record)) |
 | Aging | tier: hot, until: 180 days; tier: compressed, until: forever |
@@ -2783,7 +2783,7 @@ Limitations: A fetch whose closing message never arrived stays loading for ever 
 | Replaceability | irreplaceable |
 | Producer | go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go); the declarations come from go-schwab-feed `feed prices` (internal/feed/prices.go) and `feed raw-daily` (internal/feed/raw_daily.go) |
 | Transport | NATS stream PRICES, subjects prices.rows (loading) and prices.fetch (complete or failed), durable market-store-prices |
-| Readers | go-schwab-feed `feed prices`, as pricereader; go-schwab-feed `feed raw-daily`, as pricereader, whether the session is stored and how the store closed its fetch; price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1), as rig_reader |
+| Readers | go-schwab-feed `feed prices`, as pricereader; go-schwab-feed `feed raw-daily`, as pricereader, whether the session is stored and how the store closed its fetch; price_levels(symbol, as_of) (migration 029), complete fetches by completed_at; price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1), as rig_reader |
 | Clock | event: first_date to last_date, trade dates, receipt: started_at (the loader), completed_at (the database, under the fetch's lock) |
 | Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
