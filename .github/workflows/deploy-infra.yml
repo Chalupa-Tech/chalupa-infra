@@ -16,6 +16,8 @@ on:
   # not drifted changes nothing; a gateway task on dpi3 can fail, never restart
   # wg0. GitHub emails a failure to whoever last changed this cron line.
   # CrossSiteRouteMissing pages for lost routes without waiting for this.
+  # It applies main, so it undoes a change run by hand from a branch, and on
+  # dpi3 it enables wg-quick@wg0 again if someone disabled it.
   schedule:
     - cron: '23 9 * * *'
 
@@ -47,8 +49,9 @@ on:
 
 # One deploy at a time: two runs both write MinIO users and seed OpenBao from
 # their own checkout, so an older run finishing last could restore old keys.
-# queue: max keeps every waiting run, first in, first out. By default only one
-# waits, and a nightly run would replace a push still waiting.
+# queue: max keeps every waiting run, started in the order they began to wait
+# (GitHub does not guarantee it). By default only one waits, and a nightly run
+# would replace a push still waiting.
 concurrency:
   group: deploy-infra
   cancel-in-progress: false

@@ -251,7 +251,10 @@
       fi
       awk '
         function emit(x) { printf "%s%s", (n++ ? ", " : ""), x }
-        function bad(x) { gsub(/,/, ";", x); gsub(/[ \t]+/, "_", x); emit("unrecognized:" x) }
+        function bad(x) { gsub(/,/, ";", x); gsub(/[ \t]+/, "_", x); gsub(/[\001-\037\177]/, "?", x); emit("unrecognized:" x) }
+        # The daemons do not split or trim on control characters as awk does.
+        { t = $0; gsub(/\t/, "", t) }
+        t ~ /[\001-\037\177]/ { bad($0); next }
         function metric(m) { return m ~ /^(0|[1-9][0-9]*)$/ && m + 0 <= 4294967295 }
         { line = $0; sub(/^[ \t]+/, "", line) }
         line == "" || line ~ /^#/ { next }
@@ -276,7 +279,10 @@
     else
       awk '
         function emit(x) { printf "%s%s", (n++ ? ", " : ""), x }
-        function bad(x) { gsub(/,/, ";", x); gsub(/[ \t]+/, "_", x); emit("unrecognized:" x) }
+        function bad(x) { gsub(/,/, ";", x); gsub(/[ \t]+/, "_", x); gsub(/[\001-\037\177]/, "?", x); emit("unrecognized:" x) }
+        # The daemons do not split or trim on control characters as awk does.
+        { t = $0; gsub(/\t/, "", t) }
+        t ~ /[\001-\037\177]/ { bad($0); next }
         function metric(m) { return m ~ /^(0|[1-9][0-9]*)$/ && m + 0 <= 4294967295 }
         function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
         function out() {

@@ -212,6 +212,10 @@ KEYFILE_CASES = {
     "keyfile, a line GLib rejects": (KEYFILE % (KEY3 + "\n; maintenance"), False),
     "keyfile, a broken group header": (KEYFILE % KEY3 + "[proxy] x\n", False),
     "keyfile, a key before any group": ("stray=1\n" + KEYFILE % KEY3, False),
+    "keyfile, a route behind a form feed": (
+        KEYFILE % (KEY3 + "\n\froute3=172.16.0.0/12,192.168.2.24"), False),
+    "keyfile, a route behind a carriage return": (
+        KEYFILE % (KEY3 + "\n\rroute3=172.16.0.0/12,192.168.2.24"), False),
 }
 
 DROPIN_CASES = {
@@ -225,6 +229,8 @@ DROPIN_CASES = {
     "drop-in, a continued line": (DROPIN + "Metric=100\\\n", False),
     "drop-in, invalid destination": (DROPIN.replace("10.100.0.0/24", "10.100.0.0"), False),
     "drop-in, leading-zero metric": (DROPIN + "Metric=08\n", False),
+    "drop-in, a gateway behind a carriage return in a comment": (
+        DROPIN + "# note\rGateway=192.168.2.1\n", False),
     "drop-in, empty (differs)": ("", False),
 }
 
@@ -257,24 +263,46 @@ def saved_route_cases(tasks, tmp, env):
     # The real script refuses a profile outside /etc; the samples need it to
     # accept the temporary directory instead.
     cases.append(("networkmanager", "keyfile outside /etc is refused", KEYFILE % KEY3, None))
-    cases.append(("networkmanager", "keyfile others can read is refused", KEYFILE % KEY3, "open"))
+    # NetworkManager's rule, one permission bit at a time, and no symlinks.
+    for mode in (0o640, 0o620, 0o610, 0o604, 0o602, 0o601, "symlink"):
+        name = mode if mode == "symlink" else f"mode {mode:o}"
+        cases.append(("networkmanager", f"keyfile, {name} is refused", KEYFILE % KEY3, mode))
+
+    # The real tasks must be able to fail the play.
+    for task in (read, stop):
+        assert not {"ignore_errors", "failed_when"} & set(task), f"{task['name']} cannot fail the play"
+    etc = "/etc/systemd/network/"
+    assert read["environment"]["DROPIN"].startswith(etc), "the drop-in path moved"
 
     play_tasks = []
     for i, (owner, name, content, accepted) in enumerate(cases):
-        path = tmp / f"saved{i}"
+        network_file = f"/run/systemd/network/case{i}.network"
+        if owner == "networkd":
+            path = tmp / "net" / f"case{i}.network.d" / "60-wg-routes.conf"
+            path.parent.mkdir(parents=True)
+        else:
+            path = tmp / f"saved{i}"
         if content is None:
             play_tasks.append({"name": f"render {i}", "ansible.builtin.template": {
                 "src": str(ROLE / "templates" / "wg-routes.network.conf.j2"), "dest": str(path)}})
+        elif accepted == "symlink":
+            target = tmp / f"target{i}"
+            target.write_text(content)
+            target.chmod(0o600)
+            path.symlink_to(target)
         else:
             path.write_text(content)
-            path.chmod(0o644 if accepted == "open" else 0o600)
+            path.chmod(accepted if type(accepted) is int else 0o600)
+        play_tasks.append({"name": f"facts {i}", "ansible.builtin.set_fact": {
+            "wireguard_tunnel_route_owner": owner, "wireguard_tunnel_nm_uuid": UUID,
+            "wireguard_tunnel_network_file": network_file}})
         run = dict(read, name=f"read {i}", ignore_errors=True)
         if accepted is not None:
             run["ansible.builtin.shell"] = owned.replace("/etc/*)", f"{tmp}/*)")
-        run["environment"] = {
-            "OWNER": owner, "UUID": UUID, "DROPIN": str(path),
-            "STUB_PROFILE": f"{UUID}:{path}", "PATH": f"{stub.parent}:{os.environ['PATH']}",
-        }
+        run["environment"] = dict(
+            read["environment"],
+            DROPIN=read["environment"]["DROPIN"].replace(etc, f"{tmp}/net/"),
+            STUB_PROFILE=f"{UUID}:{path}", PATH=f"{stub.parent}:{os.environ['PATH']}")
         clear = {"name": f"clear {i}", "ansible.builtin.set_fact": {"wireguard_tunnel_saved_routes": []}}
         norm = dict(normalize, name=f"normalize {i}",
                     when=[normalize["when"], "wireguard_tunnel_saved is succeeded"])
@@ -286,8 +314,7 @@ def saved_route_cases(tasks, tmp, env):
 
     play = [{
         "hosts": "localhost", "gather_facts": False, "connection": "local",
-        "vars": {"wireguard_tunnel_route_owner": "networkmanager",
-                 "wireguard_tunnel_wanted_routes": WANTED,
+        "vars": {"wireguard_tunnel_wanted_routes": WANTED,
                  "wg_local_gateway": GW, "wg_remote_subnets": SUBNETS},
         "tasks": play_tasks,
     }]
@@ -309,7 +336,7 @@ def saved_route_cases(tasks, tmp, env):
     for i, (_, name, _, accepted) in enumerate(cases):
         got = results[i]
         marked = any(r.startswith("unrecognized:") for r in got["saved"])
-        if accepted in (None, "open"):
+        if accepted is None or type(accepted) is int or accepted == "symlink":
             ok = not got["read"]
         elif accepted:
             ok = got["read"] and not got["stopped"] and sorted(got["saved"]) == WANTED
