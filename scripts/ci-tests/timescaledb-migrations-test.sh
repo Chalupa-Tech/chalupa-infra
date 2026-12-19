@@ -28,7 +28,7 @@ for f in files:
 # apply stores the whole object in one), 1 MiB of ConfigMap data.
 for d in docs:
     options = (d["metadata"].get("annotations") or {}).get("argocd.argoproj.io/sync-options", "")
-    if "ServerSideApply=true" not in options:
+    if "ServerSideApply=true" not in [o.strip() for o in options.split(",")]:
         size = len(json.dumps(d).encode())
         assert size < 250_000, f"{d['kind']} {d['metadata']['name']}: {size} bytes, too large for a client-side apply"
     if d["kind"] == "ConfigMap":
