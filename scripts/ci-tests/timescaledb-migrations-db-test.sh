@@ -2188,14 +2188,17 @@ refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": 
 # A run that lost a row since it completed is refused, the date before it kept; skipping it loses no other date.
 for day in 20 21; do listing031 "2090-02-$day" "${keep[@]}" "RB|Reb|common|41"; done
 for day in 22 23 24; do listing031 "2090-02-$day" "${keep[@]}"; done
-sql "SET listing.allow_delete = on; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-02-21' AND symbol = 'RB' AND source = 'nasdaqlisted'"
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-02-21' AND symbol = 'RB' AND source = 'nasdaqlisted' OR snapshot_date = '2090-02-22' AND symbol = 'NEA' AND source = 'nasdaqlisted'"
 refused031 "the skip of a date after a bad one" "2090-02-21 holds rows" "'{\"skip\": \"2090-02-23\"}'"
 [ -z "$(run031 2090-02-20)" ] || fail "031: a refused skip kept a date"
 assign031 2>/dev/null
 [ -n "$(run031 2090-02-20)" ] || fail "031: the date before a bad one was lost"
 refused031 "a run that lost a row" "holds rows"
-assign031 "'{\"skip\": \"2090-02-21\"}'"
-[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-24'")" = "2090-02-20 false, 2090-02-21 true, 2090-02-22 false, 2090-02-23 false, 2090-02-24 false" ] || fail "031: the skip"
+assign031 "'{\"skip\": \"2090-02-21\"}'"   # with the next date bad as well
+refused031 "the next run that lost a row" "2090-02-22 holds rows"
+assign031 "'{\"skip\": \"2090-02-22\"}'"
+assign031
+[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-24'")" = "2090-02-20 false, 2090-02-21 true, 2090-02-22 true, 2090-02-23 false, 2090-02-24 false" ] || fail "031: the skip"
 [ "$(sql "SELECT max(valid_to) FROM security_symbols WHERE source = 'listing' AND symbol = 'RB'")" = 2090-02-20 ] || fail "031: RB ends on a date that was not read"
 # The forward log takes only the id a symbol had on the entry's reference date, once that date's listing was read.
 # The writer before the column sends none, and is taken.
@@ -2232,6 +2235,7 @@ two031="INSERT INTO security_symbols (security_id, source, symbol, valid_from, v
 sql "BEGIN; $two031, '2090-01-01', '2090-01-09', 'acme', 'sub-1'); SELECT pg_sleep(6); COMMIT" >/dev/null & first031=$!
 for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")" = 0 ] || break; sleep 0.1; done
 rejected031 "an overlap written at the same time" "$two031, '2090-01-05', '2090-01-12', 'acme', 'sub-1')" "already names a security"
+rejected031 "a write that would not see another's" "BEGIN ISOLATION LEVEL REPEATABLE READ; $two031, '2090-02-01', '2090-02-02', 'acme', 'sub-1'); COMMIT" "written at read committed"
 wait "$first031" || fail "031: the first of two writers failed"
 sql "DELETE FROM security_symbols WHERE vendor = 'acme'"
 # A list without the numbers of 301 symbols, or cut short by 301, is refused whole until someone says it is real, and that
@@ -2265,13 +2269,18 @@ assign031
 [ "$(id031 KEEP 2090-02-28)" = "$keepid" ] || fail "031: KEEP has another id after a purge and its repair"
 [ "$(id031 "AGM\$G" 2090-02-28)" -gt "$pref" ] || fail "031: AGM\$G did not start a new id after a purge"
 # The names that list put back are no change of name: the next day's new company has KEEP. SLID's name changes twice, 27
-# days apart, and its number 9 days after that.
-listing031 2090-03-01 "${keep[@]:1}" "KEEP|Zeta Corp|common|999" "SLID|Alpha Works|common|96"
-listing031 2090-03-05 "${keep[@]:1}" "SLID|Beta Works|common|96"
-listing031 2090-04-01 "${keep[@]:1}" "SLID|Gamma Works|common|96"
+# days apart, and its number 9 days after that. BLNK has no name for a list, then another company's. HOLP's holder moves
+# to HOLQ under a name that tells no class.
+listing031 2090-03-01 "${keep[@]:1}" "KEEP|Zeta Corp|common|999" "SLID|Alpha Works|common|96" "BLNK|Blank One|common|98" "HOLP|Palace One|common|110"
+listing031 2090-03-05 "${keep[@]:1}" "SLID|Beta Works|common|96" "BLNK||other|98" "HOLP|Palace Two|common|111" "HOLQ|Palace One|other|110"
+listing031 2090-04-01 "${keep[@]:1}" "SLID|Gamma Works|common|96" "BLNK|Other Two|common|99"
 listing031 2090-04-10 "${keep[@]:1}" "SLID|Gamma Works|common|97"
 assign031
 other031 KEEP 2090-02-28 KEEP 2090-03-01 "another company the day after a purge's repair"
+same031 BLNK 2090-03-01 BLNK 2090-03-05 "a list without its name"
+other031 BLNK 2090-03-05 BLNK 2090-04-01 "another company after a list without the name"
+other031 HOLP 2090-03-01 HOLP 2090-03-05 "a symbol whose old number is on a new one of no told class"
+same031 HOLP 2090-03-01 HOLQ 2090-03-05 "the holder that moved, its class not told"
 same031 SLID 2090-03-01 SLID 2090-04-01 "two new names 27 days apart"
 other031 SLID 2090-04-01 SLID 2090-04-10 "a new number 9 days after the second"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.

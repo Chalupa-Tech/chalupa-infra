@@ -40,7 +40,7 @@
 -- SELECT public.assign_security_ids(NULL, '{"allow_gone": 5000, "run": "<the run the refusal names>"}'), for that run
 -- only: sent again, it allows nothing more. To pass over
 -- a bad date: SELECT public.assign_security_ids(NULL, '{"skip": "YYYY-MM-DD"}'), which reads the dates
--- before it and records it as skipped. A date whose run completes after a later date was read is never read:
+-- before it, records it as skipped and stops there. A date whose run completes after a later date was read is never read:
 -- what changed on it is dated to the later one.
 --
 -- When in doubt, two ids: a company split in two loses history, two companies under one id are joined prices.
@@ -60,7 +60,8 @@
 --   UPDATE public.securities SET name = NULL, former_name = NULL, is_etf = NULL, security_class = 'other';
 --   DELETE FROM public.security_symbols WHERE source = 'listing';
 --   COMMIT;
--- in one transaction (half of it would leave symbols to compare with and no names). Every id stays, and so do the
+-- in one transaction, the one that deletes the rows there or an earlier one (these are copies of them, and half of it
+-- would leave symbols to compare with and no names). Every id stays, and so do the
 -- symbols we ask the other sources for. The job then refuses to read another list, which it could only take for a
 -- first one. To go on, put back the listing symbols the other sources' rows give,
 -- read one list, and turn the job on again with alter_job. A symbol no other source uses (a preferred share, a
@@ -127,6 +128,9 @@ CREATE INDEX IF NOT EXISTS security_symbols_by_id ON public.security_symbols (se
 CREATE OR REPLACE FUNCTION public.security_symbols_no_overlap() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $function$
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'security_symbols is written at read committed: at % the check below would not see another writer''s rows', current_setting('transaction_isolation');
+  END IF;
   -- One writer at a time, or two transactions would not see each other's rows. The check below reads after the lock is held.
   PERFORM pg_advisory_xact_lock(hashtextextended('security_symbols', 0));
   IF EXISTS (SELECT 1 FROM public.security_symbols y
@@ -175,7 +179,6 @@ DECLARE
   n_unnumbered int;
   allowed int;
   skip_date date := (config ->> 'skip')::date;
-  did_skip boolean := false;
   n_listed int; n_minted int; n_renamed int; n_returned int; n_gone int; n_number int; n_handed int; n_ambiguous int;
 BEGIN
   IF (config ? 'allow_gone') <> (config ? 'run') THEN
@@ -196,14 +199,13 @@ BEGIN
     IF r.snapshot_date = skip_date THEN
       INSERT INTO public.security_id_runs (snapshot_date, run_id, listed, minted, renamed, returned, gone, new_number, handed_over, ambiguous, skipped)
         VALUES (r.snapshot_date, r.run_id, 0, 0, 0, 0, 0, 0, 0, 0, true);
-      did_skip := true;
-      CONTINUE;
+      RETURN;   -- the skip stands whatever the dates after it hold: the next call reads them
     END IF;
     SELECT max(d.snapshot_date) INTO prev FROM public.security_id_runs d WHERE NOT d.skipped;   -- the last date read
     TRUNCATE sid_now, sid_was, sid_pair, sid_want;
 
     INSERT INTO sid_now
-      SELECT DISTINCT ON (l.symbol) l.symbol, l.name, l.security_class, l.is_etf, s.cik, s.symbol, true
+      SELECT DISTINCT ON (l.symbol) l.symbol, nullif(btrim(l.name), ''), l.security_class, l.is_etf, s.cik, s.symbol, true
         FROM public.listing_snapshots l
         LEFT JOIN (SELECT replace(x.symbol, '-', '.') AS dotted, min(x.symbol) AS symbol, min(x.cik) AS cik
                      FROM public.listing_snapshots x
@@ -273,7 +275,7 @@ BEGIN
                 AND (f.new_word <> f.old_word OR length(f.new_word) < 3
                      OR f.new_word IN ('the', 'new', 'first', 'american', 'united', 'national', 'general', 'global', 'international'))), false)
        AND NOT (coalesce(n.cik <> w.cik, n.name IS DISTINCT FROM w.name)   -- NULL: a number is missing, and the name decides
-                AND EXISTS (SELECT 1 FROM sid_now m WHERE m.cik = w.cik AND m.cls = w.cls
+                AND EXISTS (SELECT 1 FROM sid_now m WHERE m.cik = w.cik AND (m.cls = w.cls OR 'other' IN (m.cls, w.cls))
                                                       AND NOT EXISTS (SELECT 1 FROM sid_was x WHERE x.symbol = m.symbol)));
     UPDATE sid_was w SET freed = false FROM sid_now n WHERE n.symbol = w.symbol AND NOT n.fresh;
     -- Where the new company's name came first, the old one gets back the name it was written over.
@@ -324,16 +326,16 @@ BEGIN
     UPDATE public.securities s SET matched_by_name_on = r.snapshot_date FROM sid_pair p WHERE p.security_id = s.security_id AND p.by_name;
 
     -- What the list says now of a security that kept its id. A number the SEC's file lacks today is kept, and so is a
-    -- class the name no longer tells. A name that was purged and is back has not changed.
+    -- class the name no longer tells, or a name the list leaves out. A name that was purged and is back has not changed.
     UPDATE public.securities s
-       SET name = n.name, security_class = CASE WHEN n.cls = 'other' THEN s.security_class ELSE n.cls END, is_etf = n.etf, cik = coalesce(n.cik, s.cik),
+       SET name = coalesce(n.name, s.name), security_class = CASE WHEN n.cls = 'other' THEN s.security_class ELSE n.cls END, is_etf = n.etf, cik = coalesce(n.cik, s.cik),
            -- a change within 30 days of another keeps the name that held before the first
            former_name = CASE WHEN s.name <> n.name AND NOT coalesce(s.name_changed_on >= r.snapshot_date - 30, false) THEN s.name ELSE s.former_name END,
            name_changed_on = CASE WHEN s.name <> n.name THEN r.snapshot_date ELSE s.name_changed_on END,
            matched_by_name_on = CASE WHEN n.cik IS NULL THEN s.matched_by_name_on END
       FROM sid_now n JOIN public.security_symbols y ON y.source = 'listing' AND y.symbol = n.symbol AND y.valid_to IS NULL
      WHERE s.security_id = y.security_id
-       AND ((s.name, s.is_etf, s.cik) IS DISTINCT FROM (n.name, n.etf, coalesce(n.cik, s.cik))
+       AND ((s.name, s.is_etf, s.cik) IS DISTINCT FROM (coalesce(n.name, s.name), n.etf, coalesce(n.cik, s.cik))
             OR (n.cls <> 'other' AND s.security_class <> n.cls)
             OR (n.cik IS NOT NULL AND s.matched_by_name_on IS NOT NULL));
 
@@ -382,7 +384,7 @@ BEGIN
       VALUES (r.snapshot_date, r.run_id, n_listed, n_minted, n_renamed, n_returned, n_gone, n_number, n_handed, n_ambiguous);
     n_read := n_read + 1;
   END LOOP;
-  IF skip_date IS NOT NULL AND NOT did_skip THEN
+  IF skip_date IS NOT NULL THEN
     RAISE EXCEPTION '% is not a listing date waiting to be read: nothing was skipped', skip_date;
   END IF;
 END;
