@@ -1304,13 +1304,13 @@
      "name": "former_name",
      "type": "text",
      "nullable": true,
-     "comment": "the name before it last changed, or before the first of several changes within 30 days; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word"
+     "comment": "the name before it last changed, or before the first of changes less than 30 days apart; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word"
     },
     {
      "name": "name_changed_on",
      "type": "date",
      "nullable": true,
-     "comment": "the snapshot date of that change"
+     "comment": "the snapshot date it last changed"
     },
     {
      "name": "matched_by_name_on",
@@ -1322,7 +1322,7 @@
      "name": "security_class",
      "type": "text",
      "nullable": false,
-     "comment": "common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots)"
+     "comment": "common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots); the last one told, when a new name tells none"
     },
     {
      "name": "is_etf",
@@ -1510,7 +1510,7 @@
     {
      "name": "security_symbols_free_sources",
      "type": "CHECK",
-     "def": "CHECK (((vendor = 'free'::text) OR (source <> ALL (ARRAY['listing'::text, 'schwab'::text, 'sec'::text, 'finra'::text]))))",
+     "def": "CHECK (((vendor = 'free'::text) = (source = ANY (ARRAY['listing'::text, 'schwab'::text, 'sec'::text, 'finra'::text]))))",
      "table": "public.security_symbols",
      "referenced_table": "",
      "columns": [

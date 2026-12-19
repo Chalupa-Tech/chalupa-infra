@@ -2170,11 +2170,14 @@ same031 OWN 2090-01-18 OWN 2090-01-21 "the first holder, back after the second"
 other031 ONE 2090-01-18 ONF 2090-01-19 "a number its company has on two securities"
 # KIND's ordinary share replaces its ADR, GUESS's class is only guessed anew. HOLD's number moves to a new symbol while
 # a company whose name starts the same takes HOLD. SOLE is back while its company lists a second common share.
-listing031 2090-01-22 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|adr|90" "GUESS|Guess Co|common|91" "HOLD|Holder One|common|92" "SOLE|Sole Co|common|93"
-listing031 2090-01-23 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|common|90" "GUESS|Guess Co|other|91" "HOLD|Holder Two|common|94" "HOLE|Holder One|common|92"
-listing031 2090-01-24 "${keep[@]}" "RB|Reb|common|41" "GUESS|Guess Co|common|91" "SOLE|Sole A|common|93" "SOLF|Sole B|common|93"
+listing031 2090-01-22 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|adr|90" "GUESS|Guess Co|common|91" "HOLD|Holder One|common|92" "SOLE|Sole Co|common|93" "TURN|Turn Co PLC|common|95"
+listing031 2090-01-23 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|common|90" "GUESS|Guess Co|other|91" "HOLD|Holder Two|common|94" "HOLE|Holder One|common|92" "TURN|Turn Co|other|95"
+listing031 2090-01-24 "${keep[@]}" "RB|Reb|common|41" "GUESS|Guess Co|common|91" "SOLE|Sole A|common|93" "SOLF|Sole B|common|93" "TURN|Turn Co ADS|adr|95" "HOLG|Holder One|other|92"
 assign031
 other031 KIND 2090-01-22 KIND 2090-01-23 "another class under one symbol"
+same031 TURN 2090-01-22 TURN 2090-01-23 "a class the name no longer tells, again"
+other031 TURN 2090-01-23 TURN 2090-01-24 "another class after one the name did not tell"
+same031 HOLE 2090-01-23 HOLG 2090-01-24 "renamed while its class is not told"
 same031 GUESS 2090-01-22 GUESS 2090-01-24 "a class the name no longer tells"
 other031 HOLD 2090-01-22 HOLD 2090-01-23 "a symbol whose old number is on a new one"
 same031 HOLD 2090-01-22 HOLE 2090-01-23 "the holder that moved"
@@ -2242,6 +2245,8 @@ refused031 "a list without 301 company numbers" "no company number for 301 symbo
 listing031 2090-02-27 "${keep[@]}"
 refused031 "an allowance for no run" "go together" "'{\"allow_gone\": 5000}'"
 allow031() { echo "'{\"allow_gone\": 5000, \"run\": \"$(sql "SELECT run_id FROM listing_snapshot_complete_runs WHERE snapshot_date = '$1'")\"}'"; }
+none031="$(allow031 2090-02-26)"
+refused031 "an allowance of nothing" "no company number for 301 symbols" "${none031/5000/null}"
 assign031 "$(allow031 2090-02-26)" 2>/dev/null
 [ -n "$(run031 2090-02-26)" ] || fail "031: the list was not taken when it was allowed"
 refused031 "a list without 301 of the symbols" "not taken as the market"
@@ -2259,11 +2264,21 @@ sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELE
 assign031
 [ "$(id031 KEEP 2090-02-28)" = "$keepid" ] || fail "031: KEEP has another id after a purge and its repair"
 [ "$(id031 "AGM\$G" 2090-02-28)" -gt "$pref" ] || fail "031: AGM\$G did not start a new id after a purge"
+# The names that list put back are no change of name: the next day's new company has KEEP. SLID's name changes twice, 27
+# days apart, and its number 9 days after that.
+listing031 2090-03-01 "${keep[@]:1}" "KEEP|Zeta Corp|common|999" "SLID|Alpha Works|common|96"
+listing031 2090-03-05 "${keep[@]:1}" "SLID|Beta Works|common|96"
+listing031 2090-04-01 "${keep[@]:1}" "SLID|Gamma Works|common|96"
+listing031 2090-04-10 "${keep[@]:1}" "SLID|Gamma Works|common|97"
+assign031
+other031 KEEP 2090-02-28 KEEP 2090-03-01 "another company the day after a purge's repair"
+same031 SLID 2090-03-01 SLID 2090-04-01 "two new names 27 days apart"
+other031 SLID 2090-04-01 SLID 2090-04-10 "a new number 9 days after the second"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 tagged="INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02'"
 sql "BEGIN; $tagged, 'acme', 'sub-1' FROM securities; ROLLBACK" || fail "031: a licensed row with its subscription was refused"
-for tag in "'acme', NULL" "'free', 'sub-1'"; do
-  rejected031 "a row tagged ($tag)" "$tagged, $tag FROM securities" security_symbols_tag
+for tag in "'acme', NULL" "'free', 'sub-1'" "'free', NULL"; do
+  rejected031 "a row tagged ($tag)" "$tagged, $tag FROM securities" "security_symbols_[tf]"
 done
 for role in marketstore rig_reader grafana; do
   if sql "SET ROLE $role; DELETE FROM security_symbols" >/dev/null 2>&1; then fail "031: $role deletes symbols"; fi

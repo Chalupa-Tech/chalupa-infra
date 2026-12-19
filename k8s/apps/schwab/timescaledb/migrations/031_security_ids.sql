@@ -60,8 +60,9 @@
 --   UPDATE public.securities SET name = NULL, former_name = NULL, is_etf = NULL, security_class = 'other';
 --   DELETE FROM public.security_symbols WHERE source = 'listing';
 --   COMMIT;
--- (one transaction: half of it would leave symbols to compare with and no names) which keeps every id and the symbols we ask the other sources for. The job then refuses to read another list,
--- which it could only take for a first one. To go on, put back the listing symbols the other sources' rows give,
+-- in one transaction (half of it would leave symbols to compare with and no names). Every id stays, and so do the
+-- symbols we ask the other sources for. The job then refuses to read another list, which it could only take for a
+-- first one. To go on, put back the listing symbols the other sources' rows give,
 -- read one list, and turn the job on again with alter_job. A symbol no other source uses (a preferred share, a
 -- warrant, a unit) starts a new id, and a rename or a change of company on the day of that list is not seen:
 --   INSERT INTO public.security_symbols (security_id, source, symbol, valid_from)
@@ -113,8 +114,9 @@ CREATE TABLE IF NOT EXISTS public.security_symbols (
   PRIMARY KEY (source, symbol, valid_from),
   CONSTRAINT security_symbols_dates CHECK (valid_to >= valid_from),
   CONSTRAINT security_symbols_tag CHECK ((vendor = 'free') = (subscription_id IS NULL)),
-  -- Ids and the forward log's are made from these four, and neither is ever deleted.
-  CONSTRAINT security_symbols_free_sources CHECK (vendor = 'free' OR source NOT IN ('listing', 'schwab', 'sec', 'finra'))
+  -- Ids and the forward log's are made from these four, and neither is ever deleted: no licensed row is one of them, and
+  -- a row of any other source names the licence it came under.
+  CONSTRAINT security_symbols_free_sources CHECK ((vendor = 'free') = (source IN ('listing', 'schwab', 'sec', 'finra')))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS security_symbols_one_open ON public.security_symbols (source, symbol) WHERE valid_to IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS security_symbols_one_listing ON public.security_symbols (security_id) WHERE source = 'listing' AND valid_to IS NULL;
@@ -222,7 +224,7 @@ BEGIN
     -- Without the numbers a rename found by its number, and a change of company, would pass unseen. An operator's
     -- allowance is for the run they looked at.
     SELECT count(*) INTO n_unnumbered FROM sid_now n JOIN sid_was w USING (symbol) WHERE n.cik IS NULL AND w.cik IS NOT NULL AND w.matched_by_name_on IS NULL;
-    allowed := CASE WHEN r.run_id = (config ->> 'run')::uuid THEN (config ->> 'allow_gone')::int ELSE 300 END;
+    allowed := CASE WHEN r.run_id = (config ->> 'run')::uuid THEN coalesce((config ->> 'allow_gone')::int, 300) ELSE 300 END;
     SELECT min(c.n) INTO n_least FROM (
       SELECT count(*) FILTER (WHERE l.source = u.source AND NOT coalesce(l.is_test_issue, false)) AS n
         FROM unnest(ARRAY['nasdaqlisted', 'otherlisted', 'sec_company_tickers']) u(source)
@@ -264,7 +266,7 @@ BEGIN
        AND (n.cls = w.cls OR 'other' IN (n.cls, w.cls))
        AND NOT coalesce(n.cik <> w.cik AND w.matched_by_name_on IS NOT NULL, false)
        AND NOT coalesce(n.cik <> w.cik AND EXISTS (
-             SELECT 1 FROM (SELECT CASE WHEN w.name_changed_on >= r.snapshot_date - 30 THEN w.former_name ELSE w.name END AS old_name) o
+             SELECT 1 FROM (SELECT CASE WHEN w.name_changed_on >= r.snapshot_date - 30 THEN coalesce(w.former_name, w.name) ELSE w.name END AS old_name) o
               CROSS JOIN LATERAL (SELECT regexp_replace(lower(split_part(n.name, ' ', 1)), '[^a-z0-9]', '', 'g') AS new_word,
                                          regexp_replace(lower(split_part(o.old_name, ' ', 1)), '[^a-z0-9]', '', 'g') AS old_word) f
               WHERE o.old_name <> n.name
@@ -277,7 +279,7 @@ BEGIN
     -- Where the new company's name came first, the old one gets back the name it was written over.
     UPDATE sid_was w SET name = w.former_name, former_name = NULL, name_changed_on = NULL FROM sid_now n
      WHERE n.symbol = w.symbol AND n.fresh AND n.cik <> w.cik AND n.name = w.name
-       AND w.name_changed_on >= r.snapshot_date - 30 AND w.matched_by_name_on IS NULL;
+       AND w.name_changed_on >= r.snapshot_date - 30 AND w.former_name IS NOT NULL AND w.matched_by_name_on IS NULL;
     UPDATE public.securities s SET name = w.name, former_name = NULL, name_changed_on = NULL FROM sid_was w
      WHERE s.security_id = w.security_id AND w.freed AND s.name IS DISTINCT FROM w.name;
     SELECT count(*) INTO n_handed FROM sid_now n JOIN sid_was w USING (symbol) WHERE n.fresh;
@@ -289,7 +291,8 @@ BEGIN
     INSERT INTO sid_pair
       SELECT c.symbol, c.security_id, bool_or(c.renamed), bool_and(c.by_name), NULL
         FROM (SELECT n.symbol, w.security_id, true AS renamed, n.cik IS NULL AND w.cik IS NOT NULL AS by_name
-                FROM sid_now n JOIN sid_was w ON w.cls = n.cls AND (w.name = n.name OR w.cik = n.cik)
+                FROM sid_now n JOIN sid_was w ON (w.cls = n.cls AND w.cik = n.cik)
+                                              OR (w.name = n.name AND (w.cls = n.cls OR 'other' IN (w.cls, n.cls)))
                WHERE n.fresh AND w.freed
                  AND NOT coalesce(w.cik <> n.cik, false)
                  AND (w.name = n.name OR ((SELECT count(*) FROM sid_was x WHERE x.cik = w.cik AND x.cls = w.cls) = 1
@@ -302,8 +305,9 @@ BEGIN
                 JOIN public.securities s ON s.security_id = b.security_id
                WHERE n.fresh
                  AND NOT EXISTS (SELECT 1 FROM sid_was w WHERE w.security_id = b.security_id AND NOT w.freed)
-                 AND s.security_class = n.cls AND NOT coalesce(s.cik <> n.cik, false)
-                 AND (s.name = n.name OR (s.cik = n.cik AND (SELECT count(*) FROM public.securities x
+                 AND NOT coalesce(s.cik <> n.cik, false)
+                 AND ((s.name = n.name AND (s.security_class = n.cls OR 'other' IN (s.security_class, n.cls)))
+                      OR (s.security_class = n.cls AND s.cik = n.cik AND (SELECT count(*) FROM public.securities x
                                                               WHERE x.cik = s.cik AND x.security_class = s.security_class) = 1
                                       AND (SELECT count(*) FROM sid_now x WHERE x.cik = s.cik AND x.cls = s.security_class) = 1))) c
        GROUP BY c.symbol, c.security_id;
@@ -319,16 +323,18 @@ BEGIN
       SELECT p.security_id, 'listing', p.symbol, r.snapshot_date FROM sid_pair p;
     UPDATE public.securities s SET matched_by_name_on = r.snapshot_date FROM sid_pair p WHERE p.security_id = s.security_id AND p.by_name;
 
-    -- What the list says now of a security that kept its id. A number the SEC's file lacks today is kept.
+    -- What the list says now of a security that kept its id. A number the SEC's file lacks today is kept, and so is a
+    -- class the name no longer tells. A name that was purged and is back has not changed.
     UPDATE public.securities s
-       SET name = n.name, security_class = n.cls, is_etf = n.etf, cik = coalesce(n.cik, s.cik),
-           -- a second change within the 30 days keeps the name that held before the first
-           former_name = CASE WHEN s.name IS DISTINCT FROM n.name AND NOT coalesce(s.name_changed_on >= r.snapshot_date - 30, false) THEN s.name ELSE s.former_name END,
-           name_changed_on = CASE WHEN s.name IS DISTINCT FROM n.name AND NOT coalesce(s.name_changed_on >= r.snapshot_date - 30, false) THEN r.snapshot_date ELSE s.name_changed_on END,
+       SET name = n.name, security_class = CASE WHEN n.cls = 'other' THEN s.security_class ELSE n.cls END, is_etf = n.etf, cik = coalesce(n.cik, s.cik),
+           -- a change within 30 days of another keeps the name that held before the first
+           former_name = CASE WHEN s.name <> n.name AND NOT coalesce(s.name_changed_on >= r.snapshot_date - 30, false) THEN s.name ELSE s.former_name END,
+           name_changed_on = CASE WHEN s.name <> n.name THEN r.snapshot_date ELSE s.name_changed_on END,
            matched_by_name_on = CASE WHEN n.cik IS NULL THEN s.matched_by_name_on END
       FROM sid_now n JOIN public.security_symbols y ON y.source = 'listing' AND y.symbol = n.symbol AND y.valid_to IS NULL
      WHERE s.security_id = y.security_id
-       AND ((s.name, s.security_class, s.is_etf, s.cik) IS DISTINCT FROM (n.name, n.cls, n.etf, coalesce(n.cik, s.cik))
+       AND ((s.name, s.is_etf, s.cik) IS DISTINCT FROM (n.name, n.etf, coalesce(n.cik, s.cik))
+            OR (n.cls <> 'other' AND s.security_class <> n.cls)
             OR (n.cik IS NOT NULL AND s.matched_by_name_on IS NOT NULL));
 
     -- The rest is new. One statement a symbol keeps the id and its symbol together.
@@ -438,10 +444,10 @@ COMMENT ON TABLE public.securities IS
 One row per security, with our own id, minted from the daily listing snapshot by assign_security_ids() and from nothing else. The attributes are the newest known, not as of a date.';
 COMMENT ON COLUMN public.securities.security_id IS 'our id: never reused and never changed; it starts on 2026-12-08, the first snapshot';
 COMMENT ON COLUMN public.securities.name IS 'the newest name in Nasdaq Trader''s lists; NULL after a purge of that source';
-COMMENT ON COLUMN public.securities.former_name IS 'the name before it last changed, or before the first of several changes within 30 days; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word';
-COMMENT ON COLUMN public.securities.name_changed_on IS 'the snapshot date of that change';
+COMMENT ON COLUMN public.securities.former_name IS 'the name before it last changed, or before the first of changes less than 30 days apart; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word';
+COMMENT ON COLUMN public.securities.name_changed_on IS 'the snapshot date it last changed';
 COMMENT ON COLUMN public.securities.matched_by_name_on IS 'the date the id took its symbol by name alone, its SEC number missing from that day''s file; NULL once the number agreed, and another number means another company';
-COMMENT ON COLUMN public.securities.security_class IS 'common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots)';
+COMMENT ON COLUMN public.securities.security_class IS 'common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots); the last one told, when a new name tells none';
 COMMENT ON COLUMN public.securities.is_etf IS 'the exchange list''s fund flag';
 COMMENT ON COLUMN public.securities.cik IS 'the SEC''s number of the company that issued it, the newest known; it can change under one id (a new holding company)';
 COMMENT ON COLUMN public.securities.first_seen IS 'the snapshot date the id was minted on';
