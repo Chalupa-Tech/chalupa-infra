@@ -1,0 +1,54 @@
+---
+# The Sharadar database (data-estate phase 3f; design: chalupa-brain
+# workstreams/data-estate/briefs/2026-12-sharadar-storage-design.md).
+# The cluster's name, and the prefix of everything this chart makes. The
+# deletion drill renders the chart again as sharadar-scratch
+# (scripts/sharadar/scratch-up.sh).
+name: sharadar
+
+# The market database's image (k8s/apps/schwab/timescaledb/values.yaml): the
+# CI database test fails when the two differ.
+image:
+  name: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-trixie@sha256:5f679ebe3d20c90ddd5a8b2b4f3076954a9e85d32b618a90bb0033b2d905b087
+
+database: sharadar
+
+# Decided by the operator, 2026-12-15 (design, open decision 3). The tables
+# are about 8 GB stored, and the first load peaks at about 15 GB.
+# longhorn-single is Retain: deleting the cluster leaves the volume, which
+# scripts/sharadar/delete.sh removes.
+storage:
+  size: 40Gi
+  storageClass: longhorn-single
+resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+
+# site-dpi holds the files volume's replicas, so the load does not cross sites.
+nodeSelector:
+  compute-class: pi5
+  topology.kubernetes.io/zone: site-dpi
+
+vault:
+  server: "http://openbao.openbao.svc.cluster.local:8200"
+  path: secret
+  role: sharadar-role
+
+# The logins, each with its own OpenBao path (secret/data/sharadar/<path>,
+# property password). What each may do: migrations/001 and 002.
+logins:
+  - role: sharadar_loader   # writes: the loader
+    path: db-loader
+    connectionLimit: 4
+  - role: sharadar_checks   # reads: the recurring checks
+    path: db-checks
+    connectionLimit: 4
+  - role: sharadar_derived  # reads: the build job that writes `derived` in the market database
+    path: db-derived
+    connectionLimit: 4
+
+migrations:
+  activeDeadlineSeconds: 900

@@ -1,5 +1,5 @@
-# Sharadar's own ApplicationSet (data-estate phase 3e, L5): its one
-# Application is in AppProject sharadar, the only project allowed to deploy
+# Sharadar's own ApplicationSet (data-estate phase 3e, L5): its
+# Applications are in AppProject sharadar, the only project allowed to deploy
 # to namespace sharadar (k8s/platform/argocd-projects). Kept apart from
 # user-apps so no template change there can reach the namespace.
 apiVersion: argoproj.io/v1alpha1
@@ -18,6 +18,10 @@ spec:
         elements:
           - name: sharadar
             path: k8s/apps/sharadar
+          # The database (data-estate phase 3f). Its own Application, so a
+          # login missing from OpenBao cannot hold up the canary's.
+          - name: sharadar-db
+            path: k8s/apps/sharadar/db
   template:
     metadata:
       name: "{{name}}"
