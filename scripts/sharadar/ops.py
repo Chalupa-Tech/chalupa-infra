@@ -322,6 +322,8 @@ def delete_data(mode: str) -> int:
         print("\n".join(bad))
         return 1
     delete("configmaps", ledger(mode), NS)
+    for handle, vol in known.items():
+        print(f"Look on {', '.join(vol.get('nodes', [])) or 'each node'}: sudo ls /var/lib/longhorn/replicas | grep {handle}   (nothing is right)")
     if mode == "all":
         print("Still to do by hand: ~/sharadar-data on the operator's laptop; secret/sharadar and secret/schwab-ddowell/sharadar\n"
               "in OpenBao; derived data, with py-ranking-rig's `rig delete-subscription sharadar <id>`.")
