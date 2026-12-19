@@ -24,6 +24,9 @@ include:
   - public.price_daily
   - public.price_fetches
   - public.price_fetches_complete
+  - public.securities
+  - public.security_id_runs
+  - public.security_symbols
 
 er:
   skip: true

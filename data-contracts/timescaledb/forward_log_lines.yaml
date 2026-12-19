@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.forward_log_lines
 name: forward_log_lines
-version: 1.0.1
+version: 1.1.0
 status: active
 domain: data-estate
 description:
@@ -29,6 +29,7 @@ schema:
       - { name: ref_close, physicalType: numeric, required: true }
       - { name: ref_close_date, physicalType: date, required: true }
       - { name: ref_fetch_id, physicalType: uuid, required: true }
+      - { name: security_id, physicalType: int8, description: "the id on the entry's date (security_symbols); NULL when the symbol had none; since migration 031" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
 customProperties:

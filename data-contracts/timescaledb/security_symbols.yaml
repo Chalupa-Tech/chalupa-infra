@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.security_symbols
+name: security_symbols
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The symbol each source uses for a security, with the dates it held."
+  usage: "Join on source, symbol and date: valid_from <= d and (valid_to is null or valid_to >= d). Sources: listing (Nasdaq Trader), schwab, sec, finra; a vendor's rows carry its vendor and subscription, and deleting a subscription deletes them and no id."
+  limitations: "Starts on 2026-12-08. The schwab and finra symbols are made by rule from the listing symbol, for plain symbols and class shares only; where two listed symbols give one FINRA symbol neither has a row. Dates are snapshot dates, so a change is seen on the evening it is listed."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: security_symbols
+    physicalName: public.security_symbols
+    physicalType: table # about 4 rows a security
+    properties:
+      - { name: security_id, physicalType: int8, required: true }
+      - { name: source, physicalType: text, required: true, primaryKey: true }
+      - { name: symbol, physicalType: text, required: true, primaryKey: true }
+      - { name: valid_from, physicalType: date, required: true, primaryKey: true }
+      - { name: valid_to, physicalType: date }
+      - { name: source_key, physicalType: text }
+      - { name: vendor, physicalType: text, required: true }
+      - { name: subscription_id, physicalType: text }
+      - { name: recorded_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # as securities
+  - property: producer
+    value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql)
+  - property: transport
+    value: direct # SQL inside the database, from listing_snapshots
+  - property: readers
+    value:
+      - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031)
+  - property: clock
+    value: { event: "valid_from and valid_to, snapshot dates", receipt: "recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/031_security_ids.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "one listing row per symbol of a run", timeliness: "within an hour of a complete run", uniqueness: "primary key (source, symbol, valid_from); one open row per source and symbol", validity: "a licensed row has a subscription and a free one has none (check constraint)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none of its own: a listing date without a row in security_id_runs; the rig reports a ranked name without an id", alert: "ListingDayMissing watches the snapshot it is made from" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data # names are Nasdaq Trader's, under its non-commercial-use terms
+  - property: measure
+    value: { kind: table, target: public.security_symbols }
