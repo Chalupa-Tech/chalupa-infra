@@ -95,7 +95,7 @@ customProperties:
       - { measure: stream.config.discard, equals: old }
       - { measure: stream.config.replicas, equals: 3 }
       - { measure: consumer.kind, subject: market-store, equals: durable }
-      - { measure: consumer.filters, subject: market-store, equals: ["market.history.>", "market.quote.>", "market.orders", "market.transactions", "market.movers.>"] }
+      - { measure: consumer.filters, subject: market-store, equals: ["market.history.>", "market.quote.>", "market.orders", "market.transactions", "market.movers.>", "market.fundamental.>"] }
       - { measure: consumer.kind, subject: market-store-options, equals: durable }
       - { measure: consumer.filters, subject: market-store-options, equals: ["market.options.>"] }
       - { measure: consumer.kind, subject: market-store-account, equals: durable }
