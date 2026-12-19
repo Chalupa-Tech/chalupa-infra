@@ -65,7 +65,8 @@ templates:
   - {name: check-x1, deadline: 43200, load: ["check --pull x1 --tickers-pull p1"]}
   - {name: check-p2, deadline: 43200, load: ["check --pull p2"]}
   - {name: load-first, deadline: 86400, load: ["load --pull p1", "load --pull x1 --tickers-pull p1"]}
-  - {name: load-p2, deadline: 86400, load: ["load --pull p2"]}
+  # The first pulls again before p2: a loaded one is skipped, and p2 can never go in ahead of x1.
+  - {name: load-p2, deadline: 86400, load: ["load --pull p1", "load --pull x1 --tickers-pull p1", "load --pull p2"]}
   # The rebuild proof: the first pulls and p2's diffs into the scratch database,
   # then both databases compared (exit 8 when they differ).
   - name: rebuild
