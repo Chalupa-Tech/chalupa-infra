@@ -239,6 +239,18 @@
       "name": "public.quotes"
     },
     {
+      "kind": "table",
+      "name": "public.securities"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_id_runs"
+    },
+    {
+      "kind": "table",
+      "name": "public.security_symbols"
+    },
+    {
       "kind": "hypertable",
       "name": "public.transactions"
     }
