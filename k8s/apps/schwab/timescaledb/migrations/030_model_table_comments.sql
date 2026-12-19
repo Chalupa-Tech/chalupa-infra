@@ -15,7 +15,7 @@ SET LOCAL lock_timeout = '10s';
 
 COMMENT ON TABLE public.price_daily IS
 'Used for: the model''s labels (next month''s return), its price and volume inputs, and the size rule of the free universe.
-Daily bars as delivered, one row per delivered version of a bar, from Schwab''s price history. Read adjusted prices through price_series(symbol, as_of), which chooses one complete fetch per symbol, never from this table; raw_daily rows (adjustment none) are read by their fetch.';
+Daily bars as delivered, one row per delivered version of a bar, from Schwab''s price history. Read adjusted prices through price_series(symbol, as_of), which chooses one complete fetch per symbol, and a price as it stood at a time (a price floor, dollar volume) through price_levels(symbol, as_of), never from this table; raw_daily rows (adjustment none) are read by their fetch.';
 COMMENT ON COLUMN public.price_daily.source IS 'who delivered the bar: schwab';
 COMMENT ON COLUMN public.price_daily.symbol IS 'the symbol as requested, in Nasdaq Trader''s form (BRK.B); a ticker can have belonged to another company earlier';
 COMMENT ON COLUMN public.price_daily.trade_date IS 'the trading day, a New York date';

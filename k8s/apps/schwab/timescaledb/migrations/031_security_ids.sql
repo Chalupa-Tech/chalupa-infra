@@ -46,7 +46,7 @@
 -- When in doubt, two ids: a company split in two loses history, two companies under one id are joined prices.
 -- The SEC's file can lag the lists, so a symbol's new name can arrive days before its new number. A number that
 -- changes within 30 days of the name is another company from the day the number arrives (until then its days are
--- dated to the old id), unless both names start with the same distinctive word: that is a company under a new
+-- dated to the old id), and so is a name that changes within 30 days of the number, unless both names start with the same distinctive word: that is a company under a new
 -- parent, as Sysco Corporation became Sysco Holdings Corporation on 2026-12-18, the one case in the first 11 days.
 -- A symbol matched to an id by its name alone, without the number that id has, is checked when the number comes:
 -- another number is another company from that day (matched_by_name_on).
@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS public.securities (
   former_name    text,
   name_changed_on date,
   matched_by_name_on date,
+  cik_changed_on date,
   security_class text        NOT NULL,
   is_etf         boolean,
   cik            bigint,
@@ -186,7 +187,7 @@ BEGIN
   END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('assign_security_ids', 0));
   CREATE TEMP TABLE IF NOT EXISTS sid_now (symbol text PRIMARY KEY, name text, cls text, etf boolean, cik bigint, sec_symbol text, fresh boolean) ON COMMIT DROP;
-  CREATE TEMP TABLE IF NOT EXISTS sid_was (symbol text PRIMARY KEY, security_id bigint, name text, cls text, cik bigint, former_name text, name_changed_on date, matched_by_name_on date, freed boolean) ON COMMIT DROP;
+  CREATE TEMP TABLE IF NOT EXISTS sid_was (symbol text PRIMARY KEY, security_id bigint, name text, cls text, cik bigint, former_name text, name_changed_on date, matched_by_name_on date, cik_changed_on date, freed boolean) ON COMMIT DROP;
   CREATE TEMP TABLE IF NOT EXISTS sid_pair (symbol text, security_id bigint, renamed boolean, by_name boolean, alone boolean) ON COMMIT DROP;
   CREATE TEMP TABLE IF NOT EXISTS sid_want (security_id bigint, source text, symbol text, PRIMARY KEY (source, symbol)) ON COMMIT DROP;
 
@@ -217,7 +218,7 @@ BEGIN
     SELECT count(*) INTO n_rows FROM public.listing_snapshots l
      WHERE l.run_id = r.run_id AND l.source IN ('nasdaqlisted', 'otherlisted') AND NOT coalesce(l.is_test_issue, false);
     INSERT INTO sid_was
-      SELECT y.symbol, y.security_id, s.name, s.security_class, s.cik, s.former_name, s.name_changed_on, s.matched_by_name_on, true
+      SELECT y.symbol, y.security_id, s.name, s.security_class, s.cik, s.former_name, s.name_changed_on, s.matched_by_name_on, s.cik_changed_on, true
         FROM public.security_symbols y JOIN public.securities s USING (security_id)
        WHERE y.source = 'listing' AND y.valid_to IS NULL;
 
@@ -260,21 +261,21 @@ BEGIN
     SELECT count(*) INTO n_number FROM sid_now n JOIN sid_was w USING (symbol) WHERE n.cik <> w.cik;
     -- `fresh`: a symbol in need of an id; `freed`: a security without its symbol.
     -- The same symbol keeps its id unless another company has it: its name and its number both changed (the name
-    -- up to 30 days before the number, and to one that starts otherwise), or its number did or is missing under a new name
+    -- up to 30 days before or after the number, and to one that starts otherwise), or its number did or is missing under a new name
     -- and the old number is on a symbol that is new today, or the id was matched by name alone and its number turns out
     -- to be another. A security of another kind is another security.
     UPDATE sid_now n SET fresh = false FROM sid_was w
      WHERE w.symbol = n.symbol
        AND (n.cls = w.cls OR 'other' IN (n.cls, w.cls))
        AND NOT coalesce(n.cik <> w.cik AND w.matched_by_name_on IS NOT NULL, false)
-       AND NOT coalesce(n.cik <> w.cik AND EXISTS (
+       AND NOT coalesce((n.cik <> w.cik OR (n.name <> w.name AND w.cik_changed_on >= r.snapshot_date - 30)) AND EXISTS (
              SELECT 1 FROM (SELECT CASE WHEN w.name_changed_on >= r.snapshot_date - 30 THEN coalesce(w.former_name, w.name) ELSE w.name END AS old_name) o
               CROSS JOIN LATERAL (SELECT regexp_replace(lower(split_part(n.name, ' ', 1)), '[^a-z0-9]', '', 'g') AS new_word,
                                          regexp_replace(lower(split_part(o.old_name, ' ', 1)), '[^a-z0-9]', '', 'g') AS old_word) f
               WHERE o.old_name <> n.name
                 AND (f.new_word <> f.old_word OR length(f.new_word) < 3
                      OR f.new_word IN ('the', 'new', 'first', 'american', 'united', 'national', 'general', 'global', 'international'))), false)
-       AND NOT (coalesce(n.cik <> w.cik, n.name IS DISTINCT FROM w.name)   -- NULL: a number is missing, and the name decides
+       AND NOT (coalesce(n.cik <> w.cik, n.name <> w.name, false)   -- a number is missing: the name decides, where both are known
                 AND EXISTS (SELECT 1 FROM sid_now m WHERE m.cik = w.cik AND (m.cls = w.cls OR 'other' IN (m.cls, w.cls))
                                                       AND NOT EXISTS (SELECT 1 FROM sid_was x WHERE x.symbol = m.symbol)));
     UPDATE sid_was w SET freed = false FROM sid_now n WHERE n.symbol = w.symbol AND NOT n.fresh;
@@ -332,6 +333,7 @@ BEGIN
            -- a change within 30 days of another keeps the name that held before the first
            former_name = CASE WHEN s.name <> n.name AND NOT coalesce(s.name_changed_on >= r.snapshot_date - 30, false) THEN s.name ELSE s.former_name END,
            name_changed_on = CASE WHEN s.name <> n.name THEN r.snapshot_date ELSE s.name_changed_on END,
+           cik_changed_on = CASE WHEN s.cik <> n.cik THEN r.snapshot_date ELSE s.cik_changed_on END,
            matched_by_name_on = CASE WHEN n.cik IS NULL THEN s.matched_by_name_on END
       FROM sid_now n JOIN public.security_symbols y ON y.source = 'listing' AND y.symbol = n.symbol AND y.valid_to IS NULL
      WHERE s.security_id = y.security_id
@@ -449,6 +451,7 @@ COMMENT ON COLUMN public.securities.name IS 'the newest name in Nasdaq Trader''s
 COMMENT ON COLUMN public.securities.former_name IS 'the name before it last changed, or before the first of changes less than 30 days apart; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word';
 COMMENT ON COLUMN public.securities.name_changed_on IS 'the snapshot date it last changed';
 COMMENT ON COLUMN public.securities.matched_by_name_on IS 'the date the id took its symbol by name alone, its SEC number missing from that day''s file; NULL once the number agreed, and another number means another company';
+COMMENT ON COLUMN public.securities.cik_changed_on IS 'the snapshot date cik last changed under this id; a new name within 30 days of it means another company, as a new number does after a new name';
 COMMENT ON COLUMN public.securities.security_class IS 'common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots); the last one told, when a new name tells none';
 COMMENT ON COLUMN public.securities.is_etf IS 'the exchange list''s fund flag';
 COMMENT ON COLUMN public.securities.cik IS 'the SEC''s number of the company that issued it, the newest known; it can change under one id (a new holding company)';

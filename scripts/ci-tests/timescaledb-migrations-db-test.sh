@@ -2484,8 +2484,11 @@ done
 two031="INSERT INTO security_symbols (security_id, source, symbol, valid_from, valid_to, vendor, subscription_id) VALUES ($keepid, 'acme', 'RACE'"
 sql "BEGIN; $two031, '2090-01-01', '2090-01-09', 'acme', 'sub-1'); SELECT pg_sleep(6); COMMIT" >/dev/null & first031=$!
 for _ in $(seq 50); do [ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")" = 0 ] || break; sleep 0.1; done
-rejected031 "an overlap written at the same time" "$two031, '2090-01-05', '2090-01-12', 'acme', 'sub-1')" "already names a security"
+rejected031 "an overlap written at the same time" "$two031, '2090-01-05', '2090-01-12', 'acme', 'sub-1')" "already names a security" & second031=$!
+waits=0; for _ in $(seq 30); do waits="$(sql "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")"; [ "$waits" = 0 ] || break; sleep 0.1; done
+[ "$waits" = 1 ] || fail "031: the second writer did not wait for the first"
 rejected031 "a write that would not see another's" "BEGIN ISOLATION LEVEL REPEATABLE READ; $two031, '2090-02-01', '2090-02-02', 'acme', 'sub-1'); COMMIT" "written at read committed"
+wait "$second031" || fail "031: the second of two writers"
 wait "$first031" || fail "031: the first of two writers failed"
 sql "DELETE FROM security_symbols WHERE vendor = 'acme'"
 # A list without the numbers of 301 symbols, or cut short by 301, is refused whole until someone says it is real, and that
@@ -2521,15 +2524,17 @@ assign031
 # The names that list put back are no change of name: the next day's new company has KEEP. SLID's name changes twice, 27
 # days apart, and its number 9 days after that. BLNK has no name for a list, then another company's. HOLP's holder moves
 # to HOLQ under a name that tells no class.
-listing031 2090-03-01 "${keep[@]:1}" "KEEP|Zeta Corp|common|999" "SLID|Alpha Works|common|96" "BLNK|Blank One|common|98" "HOLP|Palace One|common|110"
-listing031 2090-03-05 "${keep[@]:1}" "SLID|Beta Works|common|96" "BLNK||other|98" "HOLP|Palace Two|common|111" "HOLQ|Palace One|other|110"
-listing031 2090-04-01 "${keep[@]:1}" "SLID|Gamma Works|common|96" "BLNK|Other Two|common|99"
+listing031 2090-03-01 "${keep[@]:1}" "KEEP|Zeta Corp|common|999" "SLID|Alpha Works|common|96" "BLNK|Blank One|common|98" "HOLP|Palace One|common|110" "NUMB|Figure One|common|120"
+listing031 2090-03-05 "${keep[@]:1}" "SLID|Beta Works|common|96" "BLNK||other|98" "HOLP|Palace Two|common|111" "HOLQ|Palace One|other|110" "NUMB|Figure One|common|121"
+listing031 2090-04-01 "${keep[@]:1}" "SLID|Gamma Works|common|96" "BLNK|Other Two|common|99" "NUMB|Digit Two|common|121"
 listing031 2090-04-10 "${keep[@]:1}" "SLID|Gamma Works|common|97"
 assign031
 other031 KEEP 2090-02-28 KEEP 2090-03-01 "another company the day after a purge's repair"
 same031 BLNK 2090-03-01 BLNK 2090-03-05 "a list without its name"
 other031 BLNK 2090-03-05 BLNK 2090-04-01 "another company after a list without the name"
 other031 HOLP 2090-03-01 HOLP 2090-03-05 "a symbol whose old number is on a new one of no told class"
+same031 NUMB 2090-03-01 NUMB 2090-03-05 "a new number alone, once more"
+other031 NUMB 2090-03-05 NUMB 2090-04-01 "a new name 27 days after a new number"
 same031 HOLP 2090-03-01 HOLQ 2090-03-05 "the holder that moved, its class not told"
 same031 SLID 2090-03-01 SLID 2090-04-01 "two new names 27 days apart"
 other031 SLID 2090-04-01 SLID 2090-04-10 "a new number 9 days after the second"
