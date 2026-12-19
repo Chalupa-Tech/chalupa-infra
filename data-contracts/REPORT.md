@@ -32,7 +32,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [candles_1d](#timescaledb-market-public-candles-1d) | timescaledb | derived | - | - | 592 KiB | - | unlimited | - | - | 1 | **none** |
 | [candles_1h](#timescaledb-market-public-candles-1h) | timescaledb | derived | - | - | 7.7 MiB | - | unlimited | - | - | 1 | **none** |
 | [candles_from_quotes](#timescaledb-market-public-candles-from-quotes) | timescaledb | derived | - | - | 91 MiB | - | unlimited | - | - | 1 | **none** |
-| [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | derived | 0 | - | 24 KiB | - | unlimited | - | - | 1 | **none** |
+| [corporate_actions](#timescaledb-market-public-corporate-actions) | timescaledb | derived | 0 | - | 24 KiB | - | unlimited | - | - | 2 | **none** |
 | [events](#timescaledb-market-public-events) | timescaledb | irreplaceable | ~1,099,795 | 158,241 | 886 MiB | ~499 KiB | unlimited | - | - | 3 | not alerted |
 | [events_current](#timescaledb-market-public-events-current) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
 | [finra_short_interest](#timescaledb-market-public-finra-short-interest) | timescaledb | refetchable-until FINRA's rolling window ends | ~3,938,921 | - | 1.8 GiB | - | unlimited | - | - | **none** | alerted |
@@ -69,7 +69,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [paper_positions](#timescaledb-market-public-paper-positions) | timescaledb | derived | ~13,057,601 | 45,568 | 374 MiB | ~1.3 MiB | unlimited | - | - | 4 | **none** |
 | [position_snapshots](#timescaledb-market-public-position-snapshots) | timescaledb | irreplaceable | 37,544 | 2,541 | 11 MiB | ~8.5 KiB | unlimited | - | - | 2 | not alerted |
 | [price_daily](#timescaledb-market-public-price-daily) | timescaledb | irreplaceable | ~3,732,281 | 207 | 916 MiB | ~52 KiB | unlimited | - | - | 4 | alerted |
-| [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 2,052 | - | 776 KiB | - | unlimited | - | - | 3 | alerted |
+| [price_fetches](#timescaledb-market-public-price-fetches) | timescaledb | irreplaceable | 2,052 | - | 776 KiB | - | unlimited | - | - | 4 | alerted |
 | [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) | timescaledb | derived | - | - | - | - | unlimited | - | - | 2 | alerted |
 | [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | **none** | not alerted |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~3,840,386 | 58,900 | 242 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
@@ -1324,7 +1324,7 @@ Limitations: Free sources give no regular dividends, delistings or mergers, and 
 | Replaceability | derived |
 | Producer | go-market-store, prices consumer (internal/consumer/prices.go) from go-schwab-feed `feed prices` (internal/feed/splits.go) |
 | Transport | NATS stream PRICES, subject prices.action, durable market-store-prices |
-| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016) |
+| Readers | price_levels(symbol, as_of) (migration 029), splits by recorded_at; the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016) |
 | Clock | event: effective_date, receipt: known_at (when the loader inferred it); recorded_at (the database) |
 | Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -2788,7 +2788,7 @@ Limitations: A fetch whose closing message never arrived stays loading for ever 
 | Replaceability | irreplaceable |
 | Producer | go-market-store, prices consumer (internal/consumer/prices.go, internal/store/prices.go); the declarations come from go-schwab-feed `feed prices` (internal/feed/prices.go) and `feed raw-daily` (internal/feed/raw_daily.go) |
 | Transport | NATS stream PRICES, subjects prices.rows (loading) and prices.fetch (complete or failed), durable market-store-prices |
-| Readers | go-schwab-feed `feed prices`, as pricereader; go-schwab-feed `feed raw-daily`, as pricereader, whether the session is stored and how the store closed its fetch; price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1), as rig_reader |
+| Readers | go-schwab-feed `feed prices`, as pricereader; go-schwab-feed `feed raw-daily`, as pricereader, whether the session is stored and how the store closed its fetch; price_levels(symbol, as_of) (migration 029), complete fetches by completed_at; price_series(symbol, as_of), and so the ranking rig (data-estate design brief, section 4.1), as rig_reader |
 | Clock | event: first_date to last_date, trade dates, receipt: started_at (the loader), completed_at (the database, under the fetch's lock) |
 | Policy | retention: (declared: none (migrations/015_price_history.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |

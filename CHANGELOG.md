@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (market-data phase 36b: price levels as known at a time)
 
 - Migration 029 adds `price_levels(symbol, as_of)`: each date's raw bar if it was recorded by then, else the bar of the newest fetch complete by then, else no row.
-  Splits are applied only once recorded, so one learned later changes no earlier price, $5 floor or dollar volume.
-  A time less than 60 seconds old is refused, since a fetch completing then could still change the answer.
+  Splits are applied by when the database recorded them, so one learned later changes no earlier price, $5 floor or dollar volume.
+  A time less than 60 seconds old is refused, a margin for a fetch or a split still being committed.
   `price_series` and every stored row are unchanged.
 
 ### Changed (platform phase 144: the database operator before the replica)

@@ -18,11 +18,14 @@
 -- chosen between, when the split would be applied. Special dividends and spin-offs change no raw level.
 -- A fetch's bars stay on Schwab's basis, special dividends known by that fetch subtracted.
 --
--- The commit window. completed_at is read just before its transaction commits (015), so a read of a
--- time inside that gap would miss a fetch the same read finds later. as_of must be at least 60 seconds
--- before the reading transaction began, and anything later is refused: the gap is milliseconds. The
--- same margin covers recorded_at, its transaction's start; the longest one that completed a fetch
--- took 2.6 s to reach completed_at (7,395 fetches, the live store, 2026-12-19).
+-- The commit window. completed_at is read just before its transaction commits (015), and recorded_at is
+-- its transaction's start, so a read of a time inside that gap would miss a row the same read finds
+-- later. as_of must be at least 60 seconds before the reading transaction began, and anything later is
+-- refused. That is a margin, not a proof: a writer that commits more than 60 seconds after either clock
+-- would still change an answer. For a fetch the gap is the commit itself; go-market-store writes an
+-- action in a transaction of one insert (InsertCorporateAction). Neither delay is recorded, so neither
+-- is measured; transactions that completed a fetch ran at most 2.6 s up to completed_at (the live
+-- store, 2026-12-19).
 --
 -- No stored row is changed, and no other read changes. The function runs with its caller's
 -- rights, like price_series: rig_reader and pricereader hold SELECT on the tables it reads.
