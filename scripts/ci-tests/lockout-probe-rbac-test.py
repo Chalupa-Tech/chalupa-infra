@@ -5,6 +5,7 @@ one rule of rig-trial.yaml. No cluster is called."""
 import copy
 import os
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -45,7 +46,9 @@ class Rbac(unittest.TestCase):
         probe = load_probe()
 
         def call(url, body=None, api=True):
-            path = url.split("/rbac.authorization.k8s.io/v1/")[1].split("/")
+            # As the API server reads it: a '#' or '?' ends the path.
+            path = urllib.parse.urlsplit(url).path.split("/rbac.authorization.k8s.io/v1/")[1].split("/")
+            path[-1] = urllib.parse.unquote(path[-1])
             if path in (["rolebindings"], ["clusterrolebindings"]):
                 kind = {"rolebindings": "RoleBinding", "clusterrolebindings": "ClusterRoleBinding"}[path[0]]
                 return {"metadata": {}, "items": [d for d in docs if d["kind"] == kind]}
@@ -92,6 +95,19 @@ class Rbac(unittest.TestCase):
                 added = [role("Role", TRIAL, [RULE], ns), binding("RoleBinding", "Role", TRIAL, ns)]
                 self.assertIn(f"a rolebinding in {ns} lets the session write configmaps",
                               self.run_check(DOCS + added))
+
+    def test_a_second_binding_of_the_trial_role_fails(self):
+        added = [binding("RoleBinding", "Role", TRIAL, "ranking-rig")]
+        self.assertIn("a rolebinding in ranking-rig lets the session write configmaps", self.run_check(DOCS + added))
+
+    def test_a_role_name_is_not_read_as_part_of_the_url(self):
+        name = "claude-session-read-configmaps#x"
+        added = [role("ClusterRole", name, [RULE]), binding("RoleBinding", "ClusterRole", name, "nats")]
+        self.assertIn("a rolebinding in nats lets the session write configmaps", self.run_check(DOCS + added))
+
+    def test_a_role_with_no_rules_grants_nothing(self):
+        added = [role("Role", "empty", None, "nats"), binding("RoleBinding", "Role", "empty", "nats")]
+        self.assertEqual(self.run_check(DOCS + added), [])
 
     def test_an_expected_role_may_not_write_configmaps(self):
         for name in ("claude-session-write", "claude-session-read-configmaps", "claude-session-read"):

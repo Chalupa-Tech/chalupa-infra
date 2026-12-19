@@ -221,7 +221,8 @@ data:
                 "system:service-account-issuer-discovery"}
     # The one ConfigMap write sessions are given (rig-trial.yaml). Every other
     # binding that names them may only read ConfigMaps, expected roles included.
-    TRIAL_ROLE = ("ranking-rig", "Role", "claude-session-rig-trial")
+    # Namespace, binding, role kind and role name.
+    TRIAL = ("ranking-rig", "claude-session-rig-trial", "Role", "claude-session-rig-trial")
     TRIAL_RULE = {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]}
 
 
@@ -236,11 +237,14 @@ data:
 
     def rules_of(ref, ns):
         kind, name = ref.get("kind"), ref.get("name")
-        path = f"clusterroles/{name}" if kind == "ClusterRole" else f"namespaces/{ns}/roles/{name}"
+        # A role's name may hold '#' or '?', which unquoted would fetch another.
+        segment = urllib.parse.quote(str(name), safe=":")
+        path = f"clusterroles/{segment}" if kind == "ClusterRole" else f"namespaces/{ns}/roles/{segment}"
         role = call(f"{API}/apis/rbac.authorization.k8s.io/v1/{path}")
-        if not isinstance(role, dict) or role.get("kind") not in ("Role", "ClusterRole"):
+        if not isinstance(role, dict) or role.get("kind") != kind or (role.get("metadata") or {}).get("name") != name:
             raise Unusable(f"unreadable role {name}")
-        rules = role.get("rules", [])  # a role with no rules has no field
+        rules = role.get("rules")  # a role with no rules has null or no field
+        rules = [] if rules is None else rules
         if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
             raise Unusable(f"unreadable rules in {name}")
         return rules
@@ -301,7 +305,7 @@ data:
             if ns == "sharadar" or not ours(b):
                 continue
             rules = rules_of(ref, ns)
-            trial = (ns, ref.get("kind"), ref.get("name")) == TRIAL_ROLE \
+            trial = (ns, b["metadata"].get("name"), ref.get("kind"), ref.get("name")) == TRIAL \
                 and [(s.get("kind"), s.get("name")) for s in b.get("subjects") or []] == [("User", "claude-session")]
             if any(writes_configmaps(r) and not (trial and r == TRIAL_RULE) for r in rules):
                 bad.append(f"a rolebinding in {ns} lets the session write configmaps")
