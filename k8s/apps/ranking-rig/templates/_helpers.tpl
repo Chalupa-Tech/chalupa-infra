@@ -9,6 +9,15 @@ app.kubernetes.io/name: ranking-rig
 app.kubernetes.io/part-of: ranking-rig
 {{- end }}
 
+{{/* The chain in use. Empty is the first chain's directories, which are closed (values.yaml). */}}
+{{- define "ranking-rig.chainSuffix" -}}
+{{- $suffix := .Values.storage.chainSuffix | toString }}
+{{- if not (regexMatch "^-([2-9]|[1-9][0-9]+)$" $suffix) }}
+{{- fail (printf "storage.chainSuffix is -2, -3, ..., not %q: nothing else names a chain in use, and no suffix is the first one, which is closed" $suffix) }}
+{{- end }}
+{{- $suffix -}}
+{{- end }}
+
 {{- define "ranking-rig.jobSpec" -}}
 # One submission, one attempt: a retried pod would be a second run of the
 # same trial (or a second deletion) under a new run id.
@@ -57,13 +66,13 @@ template:
           - name: CHALUPA_RIG_LEDGER
             value: counted
           - name: CHALUPA_RIG_EVAL_DIR
-            value: "{{ .Values.storage.mountPath }}/eval"
+            value: "{{ .Values.storage.mountPath }}/eval{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_CACHE
-            value: "{{ .Values.storage.mountPath }}/cache"
+            value: "{{ .Values.storage.mountPath }}/cache{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_STATE
-            value: "{{ .Values.storage.mountPath }}/state"
+            value: "{{ .Values.storage.mountPath }}/state{{ include "ranking-rig.chainSuffix" . }}"
           - name: CHALUPA_RIG_FILES
-            value: "{{ .Values.storage.mountPath }}/files"
+            value: "{{ .Values.storage.mountPath }}/files{{ include "ranking-rig.chainSuffix" . }}"
           - name: TMPDIR
             value: /tmp
           # The database backend (rig/dbbackend.py) reads libpq's PG* variables,
