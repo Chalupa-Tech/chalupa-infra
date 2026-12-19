@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/schema/market`, one page per relation, written by `tbls` from the database the migrations build (`docs/schema/tbls.yml`).
   CI fails on a table or column the model reads without a comment, on a page that is not what the migrations give, and on a relation `rig_reader` may read that has no page.
 
+### Added (data-boundaries phase-5: a private Grafana organization for the live account)
+
+- The `grafana-private-org` Job creates the Grafana organization `schwab-ddowell` with its own datasource and the generated `schwab-account` dashboard, all from SQL.
+  The main organization's account panels stay until the new dashboard has been checked.
+- Database login `grafana_schwab_ddowell` (migration 028) reads the live account's six tables and nothing else.
+  Its password is at OpenBao `secret/schwab-ddowell/timescaledb/grafana_schwab_ddowell`; seed it before this is merged (`docs/runbooks/grafana-private-organization.md`).
+
 ### Changed (platform phase 144: the database operator before the replica)
 
 - CloudNativePG operator 1.30.2 to 1.30.3, by image tag: no chart release carries it yet.

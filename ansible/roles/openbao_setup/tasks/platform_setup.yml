@@ -273,6 +273,50 @@
   changed_when: true
   no_log: true
 
+# ----- Grafana's private organizations (data-boundaries phase 5) -----
+#
+# The observability chart's grafana-private-org Job creates the organization,
+# its datasource and its dashboard through Grafana's API, so it needs Grafana's
+# admin login and the organization's own database password. Two exact paths, no
+# write. The database password is seeded and rotated by hand
+# (docs/runbooks/grafana-private-organization.md), not here.
+
+- name: Write grafana-private-org policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/grafana-private-org-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # Grafana's admin login, to manage organizations through its API.
+        path "secret/data/platform/grafana/admin-password" {
+          capabilities = ["read"]
+        }
+        # The database password of schwab-ddowell's private organization.
+        path "secret/data/schwab-ddowell/timescaledb/grafana_schwab_ddowell" {
+          capabilities = ["read"]
+        }
+    status_code: [200, 204]
+    validate_certs: false
+  no_log: true
+
+- name: Write grafana-private-org K8s auth role
+  ansible.builtin.shell: |
+    kubectl exec -n openbao openbao-0 -- sh -c "
+      BAO_TOKEN={{ openbao_setup_root_token }} bao write auth/kubernetes/role/grafana-private-org-role \
+        bound_service_account_names=grafana-private-org \
+        bound_service_account_namespaces=observability \
+        policies=grafana-private-org-policy \
+        token_no_default_policy=true \
+        ttl=10m
+    "
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  changed_when: true
+  no_log: true
+
 # ----- Sharadar: the licensed data's credentials (data-estate phase 3e, L4) -----
 #
 # Sharadar's API key, and later its database logins, live under
