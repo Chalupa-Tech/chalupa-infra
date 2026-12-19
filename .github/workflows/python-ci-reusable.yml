@@ -74,7 +74,7 @@ on:
         type: string
         default: ''
       db_test_command:
-        description: 'The Database Tests job runs this, with TIMESCALEDB_URL (the database) and TIMESCALEDB_MIGRATIONS (chalupa-infra main''s migrations directory) set'
+        description: 'The Database Tests job runs this, with TIMESCALEDB_URL (the database) and TIMESCALEDB_MIGRATIONS and SHARADAR_MIGRATIONS (chalupa-infra main''s migrations directories for the market and the Sharadar database) set'
         required: false
         type: string
         default: ''
@@ -271,17 +271,23 @@ jobs:
           repository: Chalupa-Tech/chalupa-infra
           ref: main
           path: .infra-migrations
-          sparse-checkout: k8s/apps/schwab/timescaledb/migrations
+          sparse-checkout: |
+            k8s/apps/schwab/timescaledb/migrations
+            k8s/apps/sharadar/db/migrations
           persist-credentials: false
 
       - name: Move the migrations out of the workspace
         run: |
           # A directory left at the destination (a runner that keeps $RUNNER_TEMP)
           # would take the move inside it and keep its own files in place.
-          rm -rf "$RUNNER_TEMP/timescaledb-migrations"
+          rm -rf "$RUNNER_TEMP/timescaledb-migrations" "$RUNNER_TEMP/sharadar-migrations"
           mv .infra-migrations/k8s/apps/schwab/timescaledb/migrations "$RUNNER_TEMP/timescaledb-migrations"
+          mv .infra-migrations/k8s/apps/sharadar/db/migrations "$RUNNER_TEMP/sharadar-migrations"
           rm -rf .infra-migrations
-          echo "TIMESCALEDB_MIGRATIONS=$RUNNER_TEMP/timescaledb-migrations" >> "$GITHUB_ENV"
+          {
+            echo "TIMESCALEDB_MIGRATIONS=$RUNNER_TEMP/timescaledb-migrations"
+            echo "SHARADAR_MIGRATIONS=$RUNNER_TEMP/sharadar-migrations"
+          } >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v6
         with:

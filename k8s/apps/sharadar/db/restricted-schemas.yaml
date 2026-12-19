@@ -1,0 +1,8 @@
+# The restricted data sets of the sharadar database, read by the market chart's
+# checks/restricted-grants.sh (fields: k8s/apps/schwab/timescaledb/restricted-schemas.yaml).
+restricted_sets:
+  - schema: sharadar
+    owner: sharadar_owner
+    readers: [sharadar_checks, sharadar_derived]
+    writers: [sharadar_loader]
+    why: Licensed Sharadar tables; a breach of the licence means deleting every copy within 30 days

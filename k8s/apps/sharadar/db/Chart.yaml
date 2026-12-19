@@ -1,0 +1,7 @@
+---
+apiVersion: v2
+name: sharadar-db
+description: The licensed Sharadar data's own TimescaleDB, in namespace sharadar
+type: application
+version: 0.1.0
+appVersion: "2.32.3"
