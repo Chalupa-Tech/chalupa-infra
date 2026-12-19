@@ -1,0 +1,75 @@
+---
+# The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
+# moved here from k8s/apps/schwab/sharadar. Nothing runs on its own: each
+# CronJob is a suspended template, and the operator starts a run with
+#   kubectl -n sharadar create job --from=cronjob/<template> <name>
+# No session can start one, or read its log or its volume.
+image:
+  registry: gitea.tailbecff0.ts.net
+  repository: chalupa-tech/py-ranking-rig
+  # Moved by hand: a run needs a release that holds the scripts (the loader: v0.9.0).
+  tag: v0.9.0
+
+# The pulls cannot be downloaded again as they were, so the claim binds the
+# volume that already holds them (scripts/sharadar/ops.py move re-points it;
+# no byte is copied). Retain, two replicas, in no backup until those are
+# encrypted (platform phase 98a). Size: the operator, 2026-12-19; ops.py checks it.
+storage:
+  size: 40Gi
+  storageClassName: longhorn-single
+  volumeName: pvc-a375ebd7-b9b2-4885-9584-4194ff17ed91
+  mountPath: /sharadar
+
+# check 9's free-space margin: the volume holds only the pulls and the diffs.
+diskMarginGb: 2
+
+# The paid key, copied by the operator from secret/schwab-ddowell/sharadar.
+vault:
+  secretPath: secret/data/sharadar/api
+  property: api_key
+
+database:
+  host: sharadar-db-rw
+  scratchHost: sharadar-scratch-rw   # scripts/sharadar/ops.py scratch-up
+  name: sharadar
+  loginSecret: sharadar-db-loader
+  volumeGb: 40                       # db/values.yaml storage.size; the loader stops at 80% of it
+
+nodeSelector:
+  compute-class: pi5
+  topology.kubernetes.io/zone: site-dpi
+
+# check 4 and `load.py check` hold 8 bytes a row of the largest table's keys
+# and twice that while sorting; the loader itself needs under 100 MB.
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    memory: 4Gi
+
+tmpSizeLimit: 1Gi
+
+job:
+  ttlSecondsAfterFinished: 604800
+  historyLimit: 20
+
+# mode: an argument of scripts/sharadar_checks/run.sh. load: arguments of
+# scripts/sharadar_load/load.py, one run each, in order; the first failure ends
+# the Job. The first load is about four hours (storage design, section 13).
+templates:
+  - {name: digest-baselines, mode: digest-baselines, deadline: 43200}
+  - {name: day4, mode: day4, deadline: 43200, key: true}
+  # Every pull against its manifest, after the volume moved.
+  - {name: check-p1, deadline: 21600, load: ["check --pull p1"]}
+  - {name: check-x1, deadline: 43200, load: ["check --pull x1 --tickers-pull p1"]}
+  - {name: check-p2, deadline: 43200, load: ["check --pull p2"]}
+  - {name: load-first, deadline: 86400, load: ["load --pull p1", "load --pull x1 --tickers-pull p1"]}
+  # The first pulls again before p2: a loaded one is skipped, and p2 can never go in ahead of x1.
+  - {name: load-p2, deadline: 86400, load: ["load --pull p1", "load --pull x1 --tickers-pull p1", "load --pull p2"]}
+  # The rebuild proof: the first pulls and p2's diffs into the scratch database,
+  # then both databases compared (exit 8 when they differ).
+  - name: rebuild
+    deadline: 172800
+    scratch: true
+    load: ["load --pull p1", "load --pull x1 --tickers-pull p1", "replay --pull p2", "compare"]
