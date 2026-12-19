@@ -1106,7 +1106,7 @@ reads() {  # role privilege
 }
 fl="forward_log_entries forward_log_events forward_log_lines forward_log_message_lines forward_log_rankings kalshi_trade_log"
 # and the public ids its guard on each row compares (031)
-[ "$(reads forward_log_writer SELECT)" = "$fl security_symbols" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
+[ "$(reads forward_log_writer SELECT)" = "$fl security_id_runs security_symbols" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
 [ "$(reads monthly_report SELECT)" = "monthly_report_v" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
@@ -2123,28 +2123,60 @@ other031 OLDA 2090-01-07 OLDA 2090-01-10 "one id claimed by two symbols"
 other031 OLDA 2090-01-10 OLDB 2090-01-10 "two symbols back at once"
 other031 FB 2090-01-02 FB 2090-01-10 "another fund of one trust under a returning symbol"
 [ "$(sql "SELECT ambiguous FROM security_id_runs WHERE snapshot_date = '2090-01-10'")" = 2 ] || fail "031: two claims on an id were not counted"
-if out="$(sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from) VALUES ($(id031 RB 2090-01-10), 'listing', 'RBX', '2090-01-10')" 2>&1)"; then fail "031: an id took a second open listing symbol"; fi
+rejected031() {  # what, statement, the constraint or message that must refuse it
+  local out
+  if out="$(sql "$2" 2>&1)"; then fail "031: $1 was taken"; fi
+  grep -q "$3" <<<"$out" || fail "031: wrong refusal of $1: $out"
+}
+rb="$(id031 RB 2090-01-10)"; [ -n "$rb" ] || fail "031: RB has no id"
+rejected031 "a second open listing symbol of one id" "INSERT INTO security_symbols (security_id, source, symbol, valid_from) VALUES ($rb, 'listing', 'RBX', '2090-01-10')" security_symbols_one_listing
+rejected031 "a symbol that names two securities on a date" "INSERT INTO security_symbols (security_id, source, symbol, valid_from, valid_to) VALUES ($rb, 'listing', 'LATE', '2090-01-01', '2090-01-07')" "already names a security"
+# Matched by name alone, then another number: PROV renamed to PROW, BACK gone a day. SAME's number agrees, and a new one
+# later is SAME's own.
+listing031 2090-01-11 "${keep[@]}" "RB|Reb|common|41" "PROV|Pro Co|common|60" "BACK|Bac Co|common|61" "SAME|Sam Co|common|62"
+listing031 2090-01-12 "${keep[@]}" "RB|Reb|common|41" "PROW|Pro Co|common|" "SAMF|Sam Co|common|"
+listing031 2090-01-13 "${keep[@]}" "RB|Reb|common|41" "PROW|Pro Co|common|70" "BACK|Bac Co|common|" "SAMF|Sam Co|common|62"
+listing031 2090-01-14 "${keep[@]}" "RB|Reb|common|41" "PROW|Pro Co|common|70" "BACK|Bac Co|common|71" "SAMF|Sam Co|common|72"
+assign031
+same031 PROV 2090-01-11 PROW 2090-01-12 "renamed, by name alone"
+other031 PROW 2090-01-12 PROW 2090-01-13 "a name match whose number was another"
+same031 BACK 2090-01-11 BACK 2090-01-13 "back, by name alone"
+other031 BACK 2090-01-13 BACK 2090-01-14 "a return whose number was another"
+same031 SAME 2090-01-11 SAMF 2090-01-14 "a name match whose number agreed, and changed later"
+# Two securities claim CNF at once: CNF's own holder back, and CNI renamed to it on the same day.
+listing031 2090-01-15 "${keep[@]}" "RB|Reb|common|41" "CNF|Con Co|preferred|" "CNI|Con Two|common|"
+listing031 2090-01-16 "${keep[@]}" "RB|Reb|common|41" "CNI|Con Two|common|"
+assign031
+sql "UPDATE securities SET name = 'Con Both', security_class = 'common' WHERE security_id IN ($(id031 CNF 2090-01-15), $(id031 CNI 2090-01-16))"
+listing031 2090-01-17 "${keep[@]}" "RB|Reb|common|41" "CNF|Con Both|common|"
+assign031
+other031 CNF 2090-01-15 CNF 2090-01-17 "a symbol two securities claim: its own"
+other031 CNI 2090-01-16 CNF 2090-01-17 "a symbol two securities claim: the renamed one"
+[ "$(sql "SELECT ambiguous FROM security_id_runs WHERE snapshot_date = '2090-01-17'")" = 1 ] || fail "031: CNF's two claims were not counted"
+# A date that has no listing, or was read, is no date to skip.
+refused031 "the skip of a date that has no listing" "nothing was skipped" "'{\"skip\": \"2090-01-18\"}'"
+refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": \"2090-01-17\"}'"
 # A run that lost a row since it completed is refused, the date before it kept; skipping it loses no other date.
-listing031 2090-01-13 "${keep[@]}" "RB|Reb|common|41"
-listing031 2090-01-14 "${keep[@]}" "RB|Reb|common|41"
-sql "SET listing.allow_delete = on; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-01-14' AND symbol = 'RB' AND source = 'nasdaqlisted'"
-listing031 2090-01-15 "${keep[@]}"
+for day in 20 21; do listing031 "2090-01-$day" "${keep[@]}" "RB|Reb|common|41"; done
+for day in 22 23 24; do listing031 "2090-01-$day" "${keep[@]}"; done
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-01-21' AND symbol = 'RB' AND source = 'nasdaqlisted'"
+refused031 "the skip of a date after a bad one" "2090-01-21 holds rows" "'{\"skip\": \"2090-01-23\"}'"
+[ -z "$(run031 2090-01-20)" ] || fail "031: a refused skip kept a date"
 assign031 2>/dev/null
-[ -n "$(run031 2090-01-13)" ] || fail "031: the date before a bad one was lost"
+[ -n "$(run031 2090-01-20)" ] || fail "031: the date before a bad one was lost"
 refused031 "a run that lost a row" "holds rows"
-refused031 "the skip of a date that has no listing" "nothing was skipped\|holds rows" "'{\"skip\": \"2090-01-11\"}'"
-assign031 "'{\"skip\": \"2090-01-14\"}'"
-[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-10'")" = "2090-01-13 false, 2090-01-14 true, 2090-01-15 false" ] || fail "031: the skip"
-refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": \"2090-01-13\"}'"
-[ "$(sql "SELECT max(valid_to) FROM security_symbols WHERE source = 'listing' AND symbol = 'RB'")" = 2090-01-13 ] || fail "031: RB ends on a date that was not read"
-# The forward log takes only the id a symbol had on the entry's reference date, or none when it had none.
+assign031 "'{\"skip\": \"2090-01-21\"}'"
+[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-17'")" = "2090-01-20 false, 2090-01-21 true, 2090-01-22 false, 2090-01-23 false, 2090-01-24 false" ] || fail "031: the skip"
+[ "$(sql "SELECT max(valid_to) FROM security_symbols WHERE source = 'listing' AND symbol = 'RB'")" = 2090-01-20 ] || fail "031: RB ends on a date that was not read"
+# The forward log takes only the id a symbol had on the entry's reference date, once that date's listing was read.
+# The writer before the column sends none, and is taken.
 head031="decode('$(sql "SELECT encode(entry_hash, 'hex') FROM forward_log_entries e WHERE NOT EXISTS (SELECT 1 FROM forward_log_entries n WHERE n.prev_hash = e.entry_hash)")', 'hex')"
 E31=20000000-0000-0000-0000-000000000031
-log031() {  # symbol, line's id, ranking's id, date
+log031() {  # symbol, line's id, ranking's id, date, and what to add: the ranking is written first
   echo "BEGIN; $(entry "$E31" 2099-03 contribution "'m31'" 12 NULL "$head031" "$(hx 31)");
-    INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id, security_id)
-      VALUES ('$E31', 1, '$1', 0.5, 1, 10, '$4', '00000000-0000-0000-0000-0000000000ff', $2);
     INSERT INTO forward_log_rankings (entry_id, symbol, rank, score, security_id) VALUES ('$E31', '$1', 1, 0.5, $3);
+    INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id, security_id)
+      VALUES ('$E31', 1, '$1', 0.5, 1, 10, '$4', '00000000-0000-0000-0000-0000000000ff', $2); ${5:-}
     SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK"
 }
 was="$(id031 LATE 2090-01-08)" is="$(id031 LATE 2090-01-09)"
@@ -2152,18 +2184,37 @@ fw "$(log031 LATE "$is" "$is" 2090-01-09)" >/dev/null || fail "031: the log refu
 fw "$(log031 NOID NULL NULL 2090-01-09)" >/dev/null || fail "031: the log refused a name without an id"
 fw_refused "$(log031 LATE "$was" "$is" 2090-01-09)" "a pick with its symbol's old id" "forward_log_lines: LATE is written with security id $was"
 fw_refused "$(log031 LATE "$is" "$was" 2090-01-09)" "a ranked name with its symbol's old id" "forward_log_rankings: LATE is written with security id $was"
-fw_refused "$(log031 LATE NULL "$is" 2090-01-09)" "a pick without the id its symbol had" "security id none"
+fw "BEGIN; $(entry "$E31" 2099-03 contribution "'m31'" 12 NULL "$head031" "$(hx 31)");
+    INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
+      VALUES ('$E31', 1, 'LATE', 0.5, 1, 10, '2090-01-09', '00000000-0000-0000-0000-0000000000ff');
+    INSERT INTO forward_log_rankings (entry_id, symbol, rank, score) VALUES ('$E31', 'LATE', 1, 0.5);
+    SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null || fail "031: the log refused the writer before the column"
+keepid="$(id031 KEEP 2090-01-24)"
+fw "$(log031 KEEP "$keepid" "$keepid" 2090-01-24)" >/dev/null || fail "031: the log refused an id of the last date read"
+fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-01-25)" "an id on a date not read yet" "the listing of 2090-01-25 was not read"
+fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-01-21)" "an id on a date passed over" "the listing of 2090-01-21 was not read"
+fw_refused "$(log031 LATE "$is" "$is" 2090-01-09 "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
+      VALUES ('$E31', 2, 'KEEP', 0.4, 1, 10, '2090-01-08', '00000000-0000-0000-0000-0000000000ff');")" "picks of two dates" "closes of two dates"
 # A list cut short is refused whole, until someone says the drop is real.
 sql "INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) SELECT 'X' || g, 'common', DATE '2090-01-06', gen_random_uuid(), 'new_symbol' FROM generate_series(1, 301) g;
      INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT security_id, 'listing', name, first_seen FROM securities WHERE name ~ '^X[0-9]+$'"
-listing031 2090-01-20 "${keep[@]}"
+listing031 2090-01-27 "${keep[@]}"
 refused031 "a list without 301 of the symbols" "not taken as the market"
-[ -z "$(run031 2090-01-20)" ] || fail "031: the refused run was recorded"
+[ -z "$(run031 2090-01-27)" ] || fail "031: the refused run was recorded"
 assign031 "'{\"allow_gone\": 5000}'"
-[ -n "$(run031 2090-01-20)" ] || fail "031: the drop was not taken when it was allowed"
+[ -n "$(run031 2090-01-27)" ] || fail "031: the drop was not taken when it was allowed"
+# After a purge of the listing symbols no list is read until the ids have them back; then KEEP is the same id.
+sql "UPDATE securities SET name = NULL, former_name = NULL, is_etf = NULL, security_class = 'other'; DELETE FROM security_symbols WHERE source = 'listing'"
+listing031 2090-01-28 "${keep[@]}"
+refused031 "a list after a purge" "to compare with (a purge)"
+sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT security_id, 'listing', symbol, valid_from FROM security_symbols WHERE source = 'schwab' AND valid_to IS NULL"
+assign031
+[ "$(id031 KEEP 2090-01-28)" = "$keepid" ] || fail "031: KEEP has another id after a purge and its repair"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
+tagged="INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02'"
+sql "BEGIN; $tagged, 'acme', 'sub-1' FROM securities; ROLLBACK" || fail "031: a licensed row with its subscription was refused"
 for tag in "'acme', NULL" "'free', 'sub-1'"; do
-  if sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02', $tag FROM securities" >/dev/null 2>&1; then fail "031: a row tagged ($tag) was taken"; fi
+  rejected031 "a row tagged ($tag)" "$tagged, $tag FROM securities" security_symbols_tag
 done
 for role in marketstore rig_reader grafana; do
   if sql "SET ROLE $role; DELETE FROM security_symbols" >/dev/null 2>&1; then fail "031: $role deletes symbols"; fi

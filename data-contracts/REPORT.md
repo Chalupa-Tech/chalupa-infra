@@ -75,7 +75,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~4,011,444 | 58,758 | 213 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
 | [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 32 KiB | not read | unlimited | - | - | 3 | **none** |
 | [securities](#timescaledb-market-public-securities) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
-| [security_id_runs](#timescaledb-market-public-security-id-runs) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
+| [security_id_runs](#timescaledb-market-public-security-id-runs) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | not alerted |
 | [security_symbols](#timescaledb-market-public-security-symbols) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | not alerted |
 | [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | unlimited | - | - | 2 | not alerted |
 | [victorialogs](#victorialogs-victoria-logs-single-observability-logs) | observability | operational | - | 1,291,350 | 137 MiB | - | 14 d | 2% | 5804 | 3 | not alerted |
@@ -3029,7 +3029,7 @@ Limitations: A date is read once: a later complete run of the same date changes 
 | Replaceability | irreplaceable |
 | Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql) |
 | Transport | direct |
-| Readers | rig record, as rig_reader, for the listing dates not read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
+| Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); rig record, as rig_reader, for the listing dates not read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
 | Clock | event: snapshot_date, receipt: processed_at |
 | Policy | retention: (declared: none (migrations/031_security_ids.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |

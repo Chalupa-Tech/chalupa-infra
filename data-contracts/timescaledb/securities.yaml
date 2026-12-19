@@ -25,6 +25,7 @@ schema:
       - { name: name, physicalType: text }
       - { name: former_name, physicalType: text }
       - { name: name_changed_on, physicalType: date }
+      - { name: matched_by_name_on, physicalType: date }
       - { name: security_class, physicalType: text, required: true }
       - { name: is_etf, physicalType: bool }
       - { name: cik, physicalType: int8 }

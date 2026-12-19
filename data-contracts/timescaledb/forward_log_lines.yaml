@@ -29,7 +29,7 @@ schema:
       - { name: ref_close, physicalType: numeric, required: true }
       - { name: ref_close_date, physicalType: date, required: true }
       - { name: ref_fetch_id, physicalType: uuid, required: true }
-      - { name: security_id, physicalType: int8, description: "the id on the entry's date (security_symbols); NULL when the symbol had none; since migration 031" }
+      - { name: security_id, physicalType: int8, description: "the id on the entry's date (security_symbols); NULL when the symbol had none or that date's listing was not read; since migration 031" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
 customProperties:

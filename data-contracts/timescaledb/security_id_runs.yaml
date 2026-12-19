@@ -44,6 +44,7 @@ customProperties:
     value: direct # SQL inside the database, from listing_snapshots
   - property: readers
     value:
+      - the guard on the forward log's rows, as forward_log_writer (migration 031)
       - rig record, as rig_reader, for the listing dates not read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py)
   - property: clock
     value: { event: "snapshot_date", receipt: "processed_at" }
