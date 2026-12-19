@@ -43,7 +43,7 @@ customProperties:
     value: direct # SQL inside the database, from listing_snapshots
   - property: readers
     value:
-      - none: read by hand
+      - rig record, as rig_reader, for the listing dates not read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py)
   - property: clock
     value: { event: "snapshot_date", receipt: "processed_at" }
   - property: policy
@@ -57,7 +57,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "none of its own: a listing date without a row in security_id_runs; the rig reports a ranked name without an id", alert: "ListingDayMissing watches the snapshot it is made from" }
+    value: { signal: "a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report", alert: "none; ListingDayMissing watches the snapshot it is made from, not this job" }
   - property: alerts
     value: none
   - property: sensitivity

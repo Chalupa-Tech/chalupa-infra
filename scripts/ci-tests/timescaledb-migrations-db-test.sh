@@ -315,12 +315,17 @@ tbls_in() ( # tbls_in <docs dir> <tbls arguments>: the real configuration over t
   TBLS_DSN="$(cat "$work/dsn")" TBLS_DOC_PATH="$docs" tbls "$@" -c docs/schema/tbls.yml
 )
 # Everything rig_reader may read is in the configuration: a relation it gains later is documented too.
-undocumented="$(python3 -I -c '
+undocumented() {
+  python3 -I -c '
 import sys, yaml
-have = set(yaml.safe_load(open(sys.argv[1]))["include"])
-print(" ".join(sorted(set(sys.argv[2].split()) - have)))' "$root/docs/schema/tbls.yml" \
-  "$(sql "SELECT string_agg(table_schema || '.' || table_name, ' ') FROM information_schema.role_table_grants WHERE grantee = 'rig_reader' AND privilege_type = 'SELECT'")")"
-[ -z "$undocumented" ] || fail "rig_reader reads relations docs/schema/tbls.yml does not list: $undocumented"
+have, read = set(yaml.safe_load(open(sys.argv[1]))["include"]), set(sys.argv[2].split())
+print(" ".join(sorted(read - have)) if read else "(no grants were read)")' "$root/docs/schema/tbls.yml" \
+    "$(sql "SELECT string_agg(table_schema || '.' || table_name, ' ') FROM information_schema.role_table_grants WHERE grantee = 'rig_reader' AND privilege_type = 'SELECT'")"
+}
+[ -z "$(undocumented)" ] || fail "rig_reader reads relations docs/schema/tbls.yml does not list: $(undocumented)"
+sql "GRANT SELECT ON public.movers TO rig_reader"
+[ "$(undocumented)" = public.movers ] || fail "a relation rig_reader reads without a page is not seen: '$(undocumented)'"
+sql "REVOKE SELECT ON public.movers FROM rig_reader"
 out="$(tbls_in docs/schema/market lint 2>&1)" || fail "tbls lint: $out"
 tbls_in "$work/pages" doc >/dev/null || fail "tbls doc failed"
 # schema.json names the server's exact build, which a rebuilt image changes: left out, so only a schema change is drift.
@@ -720,15 +725,15 @@ if out="$(sql "UPDATE corporate_actions SET ratio = 3" 2>&1)"; then fail "a corp
 [ "$(sql "SET ROLE pricereader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "pricereader cannot read the series"
 if out="$(sql "SET ROLE pricereader; $(row "$H" "$d2" 1)" 2>&1)"; then fail "pricereader inserted a row"; fi
 if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then fail "pricereader can read orders"; fi
-# The rig's role (016, 031) reads exactly the rig's eight relations: every relation in the database,
+# The rig's role (016, 031) reads exactly the rig's nine relations: every relation in the database,
 # account and order tables included, is checked, so a later grant that widens it fails here.
 rig_reads="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c
   JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb\\_%'
     AND has_table_privilege('rig_reader', c.oid, 'SELECT')")"
-[ "$rig_reads" = "public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetches public.price_fetches_complete public.securities public.security_symbols" ] \
-  || fail "rig_reader reads other relations than the rig's eight: $rig_reads"
+[ "$rig_reads" = "public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetches public.price_fetches_complete public.securities public.security_id_runs public.security_symbols" ] \
+  || fail "rig_reader reads other relations than the rig's nine: $rig_reads"
 [ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_table_privilege('rig_reader', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')")" = 0 ] \
   || fail "rig_reader can write a relation"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
@@ -2066,18 +2071,33 @@ other031 OMEX 2090-01-02 OMEX 2090-01-06 "a retired symbol taken by another comp
 # Nothing new to read: nothing changes. Every open symbol has one id, and every id of a run one listing symbol.
 state031() { sql "SELECT md5(string_agg(t::text, '' ORDER BY t::text)) FROM (SELECT y::text FROM security_symbols y UNION ALL SELECT s::text FROM securities s UNION ALL SELECT r::text FROM security_id_runs r) t"; }
 before031="$(state031)"; assign031
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '031'"
-out="$(migrate 2>&1)" || fail "031 re-run: $out"
+job031() { sql "SELECT alter_job(job_id, scheduled => $1, schedule_interval => INTERVAL '$2') FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null; }
+again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '031'"; migrate 2>&1; }
+for odd in "false 1_hour" "true 1_day"; do   # a job someone paused or slowed is reported, not passed over
+  read -r on every <<<"$odd"; job031 "$on" "${every/_/ }"
+  if out="$(again031)"; then fail "031 ran over a job with scheduled $on, every $every"; fi
+  grep -q "another job than this file" <<<"$out" || fail "031: wrong refusal of a changed job: $out"
+done
+job031 true "1 hour"
+# A function of this name that an application role owns is refused: the job would run it as the owner of the database.
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore"
+if out="$(again031)"; then fail "031 adopted a function marketstore owns"; fi
+grep -q "refusing to adopt functions" <<<"$out" || fail "031: wrong refusal of marketstore's function: $out"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO CURRENT_USER"
+out="$(again031)" || fail "031 re-run: $out"
+job031 false "1 hour"
 [ "$(state031)" = "$before031" ] || fail "031: a second read of the same runs, or of the file, changed rows"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'")" = 1 ] || fail "031: the job is there more than once"
 [ "$(sql "SELECT count(*) FROM (SELECT security_id FROM security_symbols WHERE source = 'listing' AND valid_to IS NULL GROUP BY 1 HAVING count(*) > 1) x")" = 0 ] || fail "031: an id holds two symbols"
-# A list cut short is refused whole.
-sql "INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) SELECT 'X' || g, 'common', DATE '2090-01-06', gen_random_uuid(), 'new_symbol' FROM generate_series(1, 1001) g;
+# A list cut short is refused whole, until someone says the drop is real.
+sql "INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) SELECT 'X' || g, 'common', DATE '2090-01-06', gen_random_uuid(), 'new_symbol' FROM generate_series(1, 301) g;
      INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT security_id, 'listing', name, first_seen FROM securities WHERE name ~ '^X[0-9]+$'"
 listing031 2090-01-07 "${keep[@]}"
-if out="$(sql "SELECT assign_security_ids(NULL, NULL)" 2>&1)"; then fail "031: a list without 1,001 of the symbols was taken"; fi
+if out="$(sql "SELECT assign_security_ids(NULL, NULL)" 2>&1)"; then fail "031: a list without 301 of the symbols was taken"; fi
 grep -q "not taken as the market" <<<"$out" || fail "031: wrong refusal: $out"
 [ -z "$(run031 2090-01-07)" ] || fail "031: the refused run was recorded"
+sql "SELECT assign_security_ids(NULL, '{\"allow_gone\": 5000}')" >/dev/null
+[ -n "$(run031 2090-01-07)" ] || fail "031: the drop was not taken when it was allowed"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 for tag in "'acme', NULL" "'free', 'sub-1'"; do
   if sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02', $tag FROM securities" >/dev/null 2>&1; then fail "031: a row tagged ($tag) was taken"; fi

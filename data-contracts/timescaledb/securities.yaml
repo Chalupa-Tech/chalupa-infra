@@ -8,7 +8,7 @@ domain: data-estate
 description:
   purpose: "Our own id for each listed US security, one row each."
   usage: "Minted from the daily listing snapshot and nothing else. Find a security through security_symbols by source, symbol and date; the forward log records the id of every pick and ranked name."
-  limitations: "Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs UPDATE securities SET name = NULL."
+  limitations: "Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql."
 servers:
   - server: timescaledb
     type: postgresql
@@ -51,11 +51,11 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "every non-test symbol of a complete listing run has one, checked in scripts/ci-tests/timescaledb-migrations-db-test.sh", timeliness: "within an hour of a complete run", uniqueness: "primary key (security_id)", validity: "a run that drops more than 1,000 symbols is refused whole" }
+    value: { completeness: "every non-test symbol of a complete listing run has one, checked in scripts/ci-tests/timescaledb-migrations-db-test.sh", timeliness: "within an hour of a complete run", uniqueness: "primary key (security_id)", validity: "a run that drops more than 300 symbols is refused whole" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "none of its own: a listing date without a row in security_id_runs; the rig reports a ranked name without an id", alert: "ListingDayMissing watches the snapshot it is made from" }
+    value: { signal: "a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report", alert: "none; ListingDayMissing watches the snapshot it is made from, not this job" }
   - property: alerts
     value: none
   - property: sensitivity

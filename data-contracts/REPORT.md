@@ -74,9 +74,9 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | **none** | not alerted |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~3,840,386 | 58,900 | 242 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
 | [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 32 KiB | not read | unlimited | - | - | 3 | **none** |
-| [securities](#timescaledb-market-public-securities) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | **none** |
-| [security_id_runs](#timescaledb-market-public-security-id-runs) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | **none** |
-| [security_symbols](#timescaledb-market-public-security-symbols) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | **none** |
+| [securities](#timescaledb-market-public-securities) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
+| [security_id_runs](#timescaledb-market-public-security-id-runs) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
+| [security_symbols](#timescaledb-market-public-security-symbols) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
 | [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | 0 | 0 | 24 KiB | - | unlimited | - | - | 2 | not alerted |
 | [victorialogs](#victorialogs-victoria-logs-single-observability-logs) | observability | operational | - | 985,527 | 132 MiB | - | 14 d | 1% | 8512 | 3 | not alerted |
 | [victoriametrics](#victoriametrics-vmsingle-vmstack-observability-metrics) | observability | operational | 375,629 | 1,365,030,102 | 9.3 GiB | - | 14 d | 47% | - | 3 | alerted |
@@ -375,9 +375,6 @@ By its contract, nothing would show rows or messages lost; not checked against t
 - [paper_orders](#timescaledb-market-public-paper-orders) (timescaledb)
 - [paper_positions](#timescaledb-market-public-paper-positions) (timescaledb)
 - [schema_migrations](#timescaledb-market-migrations-schema-migrations) (timescaledb)
-- [securities](#timescaledb-market-public-securities) (timescaledb)
-- [security_id_runs](#timescaledb-market-public-security-id-runs) (timescaledb)
-- [security_symbols](#timescaledb-market-public-security-symbols) (timescaledb)
 - [grafana](#grafana-observability-grafana-observability-sqlite) (platform)
 - [openbao](#openbao-openbao-raft-secrets) (platform)
 
@@ -398,6 +395,9 @@ By its contract, something would show the loss, but only to someone who looks; n
 - [position_snapshots](#timescaledb-market-public-position-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) (timescaledb): the contract records the signal as: marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total
 - [quotes](#timescaledb-market-public-quotes) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
+- [securities](#timescaledb-market-public-securities) (timescaledb): the contract records its alerts as: none; ListingDayMissing watches the snapshot it is made from, not this job
+- [security_id_runs](#timescaledb-market-public-security-id-runs) (timescaledb): the contract records its alerts as: none; ListingDayMissing watches the snapshot it is made from, not this job
+- [security_symbols](#timescaledb-market-public-security-symbols) (timescaledb): the contract records its alerts as: none; ListingDayMissing watches the snapshot it is made from, not this job
 - [transactions](#timescaledb-market-public-transactions) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerBacklog only for a message redelivered for ever
 - [victorialogs](#victorialogs-victoria-logs-single-observability-logs) (observability): the contract records its alerts as: none: LogIngestSpike fires on too many lines, not on lost ones
 - [victoriatraces](#victoriatraces-vt-single-observability-traces) (observability): the contract records the signal as: vt_rows_dropped_total on the store's own /metrics, which VictoriaMetrics does not scrape
@@ -2985,7 +2985,7 @@ Limitations: Row-level security is on with no policy, so the application roles c
 
 Our own id for each listed US security, one row each.
 Minted from the daily listing snapshot and nothing else. Find a security through security_symbols by source, symbol and date; the forward log records the id of every pick and ranked name.
-Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs UPDATE securities SET name = NULL.
+Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2999,9 +2999,9 @@ Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about wh
 | Clock | event: first_seen, the snapshot date, receipt: recorded_at |
 | Policy | retention: (declared: none (migrations/031_security_ids.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: every non-test symbol of a complete listing run has one, checked in scripts/ci-tests/timescaledb-migrations-db-test.sh, timeliness: within an hour of a complete run, uniqueness: primary key (security_id), validity: a run that drops more than 1,000 symbols is refused whole |
+| Quality | completeness: every non-test symbol of a complete listing run has one, checked in scripts/ci-tests/timescaledb-migrations-db-test.sh, timeliness: within an hour of a complete run, uniqueness: primary key (security_id), validity: a run that drops more than 300 symbols is refused whole |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none of its own: a listing date without a row in security_id_runs; the rig reports a ranked name without an id, alert: ListingDayMissing watches the snapshot it is made from |
+| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -3031,13 +3031,13 @@ Limitations: A date is read once: a later complete run of the same date changes 
 | Replaceability | irreplaceable |
 | Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql) |
 | Transport | direct |
-| Readers | none: read by hand |
+| Readers | rig record, as rig_reader, for the listing dates not read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
 | Clock | event: snapshot_date, receipt: processed_at |
 | Policy | retention: (declared: none (migrations/031_security_ids.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: one row per complete listing date, timeliness: within an hour of a complete run, uniqueness: primary key (snapshot_date); run_id unique, validity: none |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none of its own: a listing date without a row in security_id_runs; the rig reports a ranked name without an id, alert: ListingDayMissing watches the snapshot it is made from |
+| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -3073,7 +3073,7 @@ Limitations: Starts on 2026-12-08. The schwab and finra symbols are made by rule
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: one listing row per symbol of a run, timeliness: within an hour of a complete run, uniqueness: primary key (source, symbol, valid_from); one open row per source and symbol, validity: a licensed row has a subscription and a free one has none (check constraint) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: none of its own: a listing date without a row in security_id_runs; the rig reports a ranked name without an id, alert: ListingDayMissing watches the snapshot it is made from |
+| Loss signal | signal: a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report, alert: none; ListingDayMissing watches the snapshot it is made from, not this job |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |

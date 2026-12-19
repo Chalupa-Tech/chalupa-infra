@@ -31,12 +31,35 @@
 -- it), sec (BRK-B), finra (no punctuation, BRKB). Only plain symbols and class shares get the last three
 -- by rule; where two listed symbols lose their punctuation to one (NE.A and NEA), neither gets a FINRA row.
 --
--- The names come from Nasdaq Trader (personal, non-commercial use; 014): a purge of its rows there also
--- needs UPDATE public.securities SET name = NULL.
+-- A list that drops more than 300 symbols (the most in a day so far is 31) or holds none is refused, and the
+-- job fails every hour until someone looks: nothing alerts on it, but `rig record` says when a listing date has
+-- not been read. When the drop is real: SELECT public.assign_security_ids(NULL, '{"allow_gone": 5000}'). To pass
+-- over a bad date, INSERT its row into security_id_runs by hand, with zeros. A date whose run completes
+-- after a later date was read is never read: what changed on it is dated to the later one.
+--
+-- Names, classes, fund flags and listing symbols come from Nasdaq Trader (personal, non-commercial use; 014).
+-- A purge of its rows there stops this job (no list to read), so pause it first with alter_job, then also run
+--   UPDATE public.securities SET name = NULL, is_etf = NULL, security_class = 'other';
+--   DELETE FROM public.security_symbols WHERE source = 'listing';
+-- which keeps every id and the symbols we ask the other sources for.
 --
 -- IF NOT EXISTS and OR REPLACE, ownership checked after the DDL, and names resolved in pg_catalog only, as 024.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
+
+-- The job runs this function as this session's role. CREATE OR REPLACE keeps an existing function's owner,
+-- who could then change what the job runs, so one another role made first is refused (as 015 and 018).
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(p.oid::regprocedure::text || ' owned by ' || r.rolname, ', ') INTO bad
+    FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+   WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'assign_security_ids' AND r.rolname <> current_user;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'refusing to adopt functions not owned by %: %', current_user, bad;
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.securities (
   security_id    bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -119,9 +142,9 @@ BEGIN
         FROM public.security_symbols y JOIN public.securities s USING (security_id)
        WHERE y.source = 'listing' AND y.valid_to IS NULL;
 
-    -- A list cut short would close thousands of symbols at once. The most that went in a day so far is 31.
+    -- A list cut short would close many symbols at once: about ten times the most that went in a day (31).
     SELECT count(*) INTO n_gone FROM sid_was w WHERE NOT EXISTS (SELECT 1 FROM sid_now n WHERE n.symbol = w.symbol);
-    IF n_gone > 1000 OR n_listed = 0 THEN
+    IF n_gone > coalesce((config ->> 'allow_gone')::int, 300) OR n_listed = 0 THEN
       RAISE EXCEPTION 'listing run % of % lists % symbols and drops % of the last run''s: not taken as the market', r.run_id, r.snapshot_date, n_listed, n_gone;
     END IF;
 
@@ -287,11 +310,12 @@ BEGIN
                            NULL::timestamptz, true, NULL::regproc, true, NULL::text);
   ELSIF n_jobs > 1 OR NOT EXISTS (SELECT 1 FROM timescaledb_information.jobs j
                                    WHERE j.proc_name = 'assign_security_ids' AND j.proc_schema = 'public'
-                                     AND j.owner::text = current_user AND j.config IS NULL) THEN
-    RAISE EXCEPTION 'assign_security_ids has another job than this file''s';
+                                     AND j.owner::text = current_user AND j.config IS NULL
+                                     AND j.scheduled AND j.schedule_interval = INTERVAL '1 hour') THEN
+    RAISE EXCEPTION 'assign_security_ids has another job than this file''s (one, every hour, scheduled, owned by %)', current_user;
   END IF;
 END $$;
 
 -- The function writes them, as the owner; 020's default privileges gave the store writes.
 REVOKE INSERT, UPDATE, DELETE ON public.securities, public.security_symbols, public.security_id_runs FROM marketstore;
-GRANT SELECT ON public.securities, public.security_symbols TO rig_reader;
+GRANT SELECT ON public.securities, public.security_symbols, public.security_id_runs TO rig_reader;

@@ -562,7 +562,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: schema-pages
+          name: schema-pages-${{ matrix.distro }}
           path: ${{ runner.temp }}/schema-pages
           if-no-files-found: ignore
           retention-days: 7

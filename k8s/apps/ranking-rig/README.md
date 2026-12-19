@@ -4,7 +4,7 @@ The chart for the ranking rig (`Chalupa-Tech/py-ranking-rig`): its namespace's s
 
 ## The database credential (news-signals phase 2s)
 
-Rig pods read the market database as `rig_reader` (migration 016 in the timescaledb chart: SELECT on the price and listing tables only), from `PGHOST` and the rest in the Job template and `PGPASSWORD` from the Secret `rig-reader-db`.
+Rig pods read the market database as `rig_reader` (migrations 016 and 031 in the timescaledb chart: SELECT on the price, listing and security id tables only), from `PGHOST` and the rest in the Job template and `PGPASSWORD` from the Secret `rig-reader-db`.
 That Secret comes from the SecretStore `openbao-rig`, which logs in to OpenBao as this namespace's `ranking-rig` service account through the Kubernetes auth role `ranking-rig-role`, whose policy `ranking-rig-reader-policy` reads one path, `secret/data/schwab-ddowell/timescaledb/rig_reader`; the timescaledb chart gives CloudNativePG the same value for the managed role.
 The policy and role are in `ansible/roles/openbao_setup/tasks/platform_setup.yml`.
 The password is seeded once, by hand, before the timescaledb chart first syncs the role (a managed role whose Secret is missing stalls CloudNativePG's role reconcile). The password is generated and checked first (48 hex characters, no newline), and `-cas=0` writes only if the path holds nothing, so a rerun cannot replace a password the database already uses:

@@ -5,7 +5,7 @@
 # scripts/ci-tests/timescaledb-migrations-db-test.sh: `tbls lint` fails on a table or column without a
 # comment, `tbls diff` on a page that is not what the migrations give.
 # To change a page: change or add the comment in a new migration, push, and commit the pages the failed
-# job uploads as the artifact `schema-pages`.
+# job uploads as the artifact `schema-pages-<distro>`.
 name: market
 desc: What the ranking model reads in the market database. Made by tbls from the migrations; do not edit by hand.
 docPath: docs/schema/market
