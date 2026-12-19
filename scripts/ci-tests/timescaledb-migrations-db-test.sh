@@ -2153,21 +2153,33 @@ assign031
 other031 CNF 2090-01-15 CNF 2090-01-17 "a symbol two securities claim: its own"
 other031 CNI 2090-01-16 CNF 2090-01-17 "a symbol two securities claim: the renamed one"
 [ "$(sql "SELECT ambiguous FROM security_id_runs WHERE snapshot_date = '2090-01-17'")" = 1 ] || fail "031: CNF's two claims were not counted"
+# A cosmetic change after COSM's new name does not hide that another company has the symbol. OWN's first holder is back
+# after a second one held it. ONE's company has two common shares today, so its number alone does not name ONF.
+listing031 2090-01-18 "${keep[@]}" "RB|Reb|common|41" "COSM|Elder Works|common|80" "OWN|Own Co|common|82" "ONE|One Co|common|84" "TWE|Two Co|common|"
+listing031 2090-01-19 "${keep[@]}" "RB|Reb|common|41" "COSM|Junior Works|common|80" "OWN|Pwn Co|common|83" "TWE|Two Co|common|84" "ONF|One Renamed|common|84"
+listing031 2090-01-20 "${keep[@]}" "RB|Reb|common|41" "COSM|Junior Works Inc|common|80"
+listing031 2090-01-21 "${keep[@]}" "RB|Reb|common|41" "COSM|Junior Works Inc|common|81" "OWN|Own Co|common|82"
+assign031
+same031 COSM 2090-01-18 COSM 2090-01-20 "two new names"
+other031 COSM 2090-01-20 COSM 2090-01-21 "a new number after two new names"
+other031 OWN 2090-01-18 OWN 2090-01-19 "a second holder"
+same031 OWN 2090-01-18 OWN 2090-01-21 "the first holder, back after the second"
+other031 ONE 2090-01-18 ONF 2090-01-19 "a number its company has on two securities"
 # A date that has no listing, or was read, is no date to skip.
-refused031 "the skip of a date that has no listing" "nothing was skipped" "'{\"skip\": \"2090-01-18\"}'"
-refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": \"2090-01-17\"}'"
+refused031 "the skip of a date that has no listing" "nothing was skipped" "'{\"skip\": \"2090-02-18\"}'"
+refused031 "the skip of a date already read" "nothing was skipped" "'{\"skip\": \"2090-01-21\"}'"
 # A run that lost a row since it completed is refused, the date before it kept; skipping it loses no other date.
-for day in 20 21; do listing031 "2090-01-$day" "${keep[@]}" "RB|Reb|common|41"; done
-for day in 22 23 24; do listing031 "2090-01-$day" "${keep[@]}"; done
-sql "SET listing.allow_delete = on; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-01-21' AND symbol = 'RB' AND source = 'nasdaqlisted'"
-refused031 "the skip of a date after a bad one" "2090-01-21 holds rows" "'{\"skip\": \"2090-01-23\"}'"
-[ -z "$(run031 2090-01-20)" ] || fail "031: a refused skip kept a date"
+for day in 20 21; do listing031 "2090-02-$day" "${keep[@]}" "RB|Reb|common|41"; done
+for day in 22 23 24; do listing031 "2090-02-$day" "${keep[@]}"; done
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-02-21' AND symbol = 'RB' AND source = 'nasdaqlisted'"
+refused031 "the skip of a date after a bad one" "2090-02-21 holds rows" "'{\"skip\": \"2090-02-23\"}'"
+[ -z "$(run031 2090-02-20)" ] || fail "031: a refused skip kept a date"
 assign031 2>/dev/null
-[ -n "$(run031 2090-01-20)" ] || fail "031: the date before a bad one was lost"
+[ -n "$(run031 2090-02-20)" ] || fail "031: the date before a bad one was lost"
 refused031 "a run that lost a row" "holds rows"
-assign031 "'{\"skip\": \"2090-01-21\"}'"
-[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-17'")" = "2090-01-20 false, 2090-01-21 true, 2090-01-22 false, 2090-01-23 false, 2090-01-24 false" ] || fail "031: the skip"
-[ "$(sql "SELECT max(valid_to) FROM security_symbols WHERE source = 'listing' AND symbol = 'RB'")" = 2090-01-20 ] || fail "031: RB ends on a date that was not read"
+assign031 "'{\"skip\": \"2090-02-21\"}'"
+[ "$(sql "SELECT string_agg(snapshot_date || ' ' || skipped, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-01-21'")" = "2090-02-20 false, 2090-02-21 true, 2090-02-22 false, 2090-02-23 false, 2090-02-24 false" ] || fail "031: the skip"
+[ "$(sql "SELECT max(valid_to) FROM security_symbols WHERE source = 'listing' AND symbol = 'RB'")" = 2090-02-20 ] || fail "031: RB ends on a date that was not read"
 # The forward log takes only the id a symbol had on the entry's reference date, once that date's listing was read.
 # The writer before the column sends none, and is taken.
 head031="decode('$(sql "SELECT encode(entry_hash, 'hex') FROM forward_log_entries e WHERE NOT EXISTS (SELECT 1 FROM forward_log_entries n WHERE n.prev_hash = e.entry_hash)")', 'hex')"
@@ -2189,27 +2201,37 @@ fw "BEGIN; $(entry "$E31" 2099-03 contribution "'m31'" 12 NULL "$head031" "$(hx 
       VALUES ('$E31', 1, 'LATE', 0.5, 1, 10, '2090-01-09', '00000000-0000-0000-0000-0000000000ff');
     INSERT INTO forward_log_rankings (entry_id, symbol, rank, score) VALUES ('$E31', 'LATE', 1, 0.5);
     SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null || fail "031: the log refused the writer before the column"
-keepid="$(id031 KEEP 2090-01-24)"
-fw "$(log031 KEEP "$keepid" "$keepid" 2090-01-24)" >/dev/null || fail "031: the log refused an id of the last date read"
-fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-01-25)" "an id on a date not read yet" "the listing of 2090-01-25 was not read"
-fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-01-21)" "an id on a date passed over" "the listing of 2090-01-21 was not read"
+keepid="$(id031 KEEP 2090-02-24)"
+fw "$(log031 KEEP "$keepid" "$keepid" 2090-02-24)" >/dev/null || fail "031: the log refused an id of the last date read"
+fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-02-25)" "an id on a date not read yet" "the listing of 2090-02-25 was not read"
+fw_refused "$(log031 KEEP "$keepid" "$keepid" 2090-02-21)" "an id on a date passed over" "the listing of 2090-02-21 was not read"
 fw_refused "$(log031 LATE "$is" "$is" 2090-01-09 "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
       VALUES ('$E31', 2, 'KEEP', 0.4, 1, 10, '2090-01-08', '00000000-0000-0000-0000-0000000000ff');")" "picks of two dates" "closes of two dates"
-# A list cut short is refused whole, until someone says the drop is real.
+# A list without the numbers of 301 symbols, or cut short by 301, is refused whole until someone says it is real, and that
+# counts for the first waiting date alone.
 sql "INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) SELECT 'X' || g, 'common', DATE '2090-01-06', gen_random_uuid(), 'new_symbol' FROM generate_series(1, 301) g;
      INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT security_id, 'listing', name, first_seen FROM securities WHERE name ~ '^X[0-9]+$'"
-listing031 2090-01-27 "${keep[@]}"
+sql "UPDATE securities SET cik = 1000000 + security_id WHERE name ~ '^X[0-9]+$'"
+xs=(); for g in $(seq 1 301); do xs+=("X$g|X$g|common|"); done
+listing031 2090-02-26 "${keep[@]}" "${xs[@]}"
+refused031 "a list without 301 company numbers" "no company number for 301 symbols"
+listing031 2090-02-27 "${keep[@]}"
+assign031 "'{\"allow_gone\": 5000}'" 2>/dev/null
+[ -n "$(run031 2090-02-26)" ] || fail "031: the list was not taken when it was allowed"
 refused031 "a list without 301 of the symbols" "not taken as the market"
-[ -z "$(run031 2090-01-27)" ] || fail "031: the refused run was recorded"
+[ -z "$(run031 2090-02-27)" ] || fail "031: the refused run was recorded"
 assign031 "'{\"allow_gone\": 5000}'"
-[ -n "$(run031 2090-01-27)" ] || fail "031: the drop was not taken when it was allowed"
-# After a purge of the listing symbols no list is read until the ids have them back; then KEEP is the same id.
+[ -n "$(run031 2090-02-27)" ] || fail "031: the drop was not taken when it was allowed"
+# After a purge of the listing symbols no list is read until the ids have them back; then KEEP is the same id. A preferred
+# share, whose symbol no other source's row holds, starts again.
+pref="$(id031 "AGM\$G" 2090-02-27)"; [ -n "$pref" ] || fail "031: AGM\$G has no id"
 sql "UPDATE securities SET name = NULL, former_name = NULL, is_etf = NULL, security_class = 'other'; DELETE FROM security_symbols WHERE source = 'listing'"
-listing031 2090-01-28 "${keep[@]}"
+listing031 2090-02-28 "${keep[@]}"
 refused031 "a list after a purge" "to compare with (a purge)"
 sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT security_id, 'listing', symbol, valid_from FROM security_symbols WHERE source = 'schwab' AND valid_to IS NULL"
 assign031
-[ "$(id031 KEEP 2090-01-28)" = "$keepid" ] || fail "031: KEEP has another id after a purge and its repair"
+[ "$(id031 KEEP 2090-02-28)" = "$keepid" ] || fail "031: KEEP has another id after a purge and its repair"
+[ "$(id031 "AGM\$G" 2090-02-28)" -gt "$pref" ] || fail "031: AGM\$G did not start a new id after a purge"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 tagged="INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02'"
 sql "BEGIN; $tagged, 'acme', 'sub-1' FROM securities; ROLLBACK" || fail "031: a licensed row with its subscription was refused"

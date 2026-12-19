@@ -32,10 +32,11 @@
 -- it), sec (BRK-B), finra (no punctuation, BRKB). Only plain symbols and class shares get the last three
 -- by rule; where two listed symbols lose their punctuation to one (NE.A and NEA), neither gets a FINRA row.
 --
--- A list that drops more than 300 symbols (the most in a day so far is 31) or holds none is refused, and the
--- job fails every hour until someone looks: nothing alerts on it, but `rig record` says when a listing date has
--- not been read. When the drop is real: SELECT public.assign_security_ids(NULL, '{"allow_gone": 5000}'). To pass
--- over a bad date: SELECT public.assign_security_ids(NULL, '{"skip": "YYYY-MM-DD"}'), which reads the dates
+-- A list that drops more than 300 symbols (the most in a day so far is 31), loses the SEC's number of more than 300
+-- (0 so far) or lacks a source is refused, and the job fails every hour until someone looks: nothing alerts on it, but
+-- `rig record` says when the listing of its entries' date was not read. When the drop is real:
+-- SELECT public.assign_security_ids(NULL, '{"allow_gone": 5000}'), for the first waiting date only. To pass over
+-- a bad date: SELECT public.assign_security_ids(NULL, '{"skip": "YYYY-MM-DD"}'), which reads the dates
 -- before it and records it as skipped. A date whose run completes after a later date was read is never read:
 -- what changed on it is dated to the later one.
 --
@@ -54,7 +55,9 @@
 --   UPDATE public.securities SET name = NULL, former_name = NULL, is_etf = NULL, security_class = 'other';
 --   DELETE FROM public.security_symbols WHERE source = 'listing';
 -- which keeps every id and the symbols we ask the other sources for. The job then refuses to read another list,
--- which it could only take for a first one, until the listing symbols are put back for the ids to go on from:
+-- which it could only take for a first one. To go on, put back the listing symbols the other sources' rows give,
+-- read one list, and turn the job on again with alter_job. A symbol no other source uses (a preferred share, a
+-- warrant, a unit) starts a new id, and a rename or a change of company on the day of that list is not seen:
 --   INSERT INTO public.security_symbols (security_id, source, symbol, valid_from)
 --     SELECT security_id, 'listing', symbol, valid_from FROM public.security_symbols WHERE source = 'schwab' AND valid_to IS NULL;
 --
@@ -155,6 +158,8 @@ DECLARE
   bad text;
   n_read int := 0;
   n_rows int;
+  n_unnumbered int;
+  allowed int;
   skip_date date := (config ->> 'skip')::date;
   did_skip boolean := false;
   n_listed int; n_minted int; n_renamed int; n_returned int; n_gone int; n_number int; n_handed int; n_ambiguous int;
@@ -199,17 +204,23 @@ BEGIN
 
     -- A list cut short would close many symbols at once: about ten times the most that went in a day (31).
     SELECT count(*) INTO n_gone FROM sid_was w WHERE NOT EXISTS (SELECT 1 FROM sid_now n WHERE n.symbol = w.symbol);
-    -- And the run's rows must still be the ones it declared when it completed, both exchange lists among them.
+    -- Without the numbers a rename found by its number, and a change of company, would pass unseen. An operator's
+    -- allowance is for the date they looked at, the first one waiting.
+    SELECT count(*) INTO n_unnumbered FROM sid_now n JOIN sid_was w USING (symbol) WHERE n.cik IS NULL AND w.cik IS NOT NULL AND w.matched_by_name_on IS NULL;
+    allowed := CASE WHEN n_read = 0 AND NOT did_skip THEN coalesce((config ->> 'allow_gone')::int, 300) ELSE 300 END;
+    -- And the run's rows must still be the ones it declared when it completed, both exchange lists and the SEC's file among them.
     SELECT coalesce(jsonb_object_agg(c.source, c.n), '{}'::jsonb) INTO held
       FROM (SELECT l.source, count(*) AS n FROM public.listing_snapshots l WHERE l.run_id = r.run_id GROUP BY l.source) c;
     bad := CASE
-      WHEN held IS DISTINCT FROM r.row_counts OR NOT held ?& ARRAY['nasdaqlisted', 'otherlisted']
+      WHEN held IS DISTINCT FROM r.row_counts OR NOT held ?& ARRAY['nasdaqlisted', 'otherlisted', 'sec_company_tickers']
         THEN format('holds rows %s and declared %s', held, r.row_counts)
+      WHEN n_unnumbered > allowed
+        THEN format('has no company number for %s symbols that had one', n_unnumbered)
       WHEN n_rows <> n_listed
         THEN format('lists %s symbols in %s rows', n_listed, n_rows)
       WHEN prev IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sid_was)
         THEN 'has no listing symbols before it to compare with (a purge)'
-      WHEN n_listed = 0 OR n_gone > coalesce((config ->> 'allow_gone')::int, 300)
+      WHEN n_listed = 0 OR n_gone > allowed
         THEN format('lists %s symbols and drops %s of the last run''s', n_listed, n_gone)
       WHEN prev IS NULL AND n_listed < coalesce((config ->> 'first_min')::int, 5000)
         THEN format('is the first and lists %s symbols', n_listed)
@@ -232,8 +243,7 @@ BEGIN
      WHERE w.symbol = n.symbol
        AND NOT coalesce(n.cik <> w.cik AND w.matched_by_name_on IS NOT NULL, false)
        AND NOT coalesce(n.cik <> w.cik AND EXISTS (
-             SELECT 1 FROM (SELECT CASE WHEN n.name IS DISTINCT FROM w.name THEN w.name
-                                        WHEN w.name_changed_on >= r.snapshot_date - 30 THEN w.former_name END AS old_name) o
+             SELECT 1 FROM (SELECT CASE WHEN w.name_changed_on >= r.snapshot_date - 30 THEN w.former_name ELSE w.name END AS old_name) o
               CROSS JOIN LATERAL (SELECT regexp_replace(lower(split_part(n.name, ' ', 1)), '[^a-z0-9]', '', 'g') AS new_word,
                                          regexp_replace(lower(split_part(o.old_name, ' ', 1)), '[^a-z0-9]', '', 'g') AS old_word) f
               WHERE o.old_name <> n.name
@@ -252,7 +262,7 @@ BEGIN
     SELECT count(*) INTO n_handed FROM sid_now n JOIN sid_was w USING (symbol) WHERE n.fresh;
 
     -- A fresh symbol's candidates: a security freed today (renamed; a company can take a symbol on the day its holder
-    -- moves to another, so a symbol handed over counts on both sides), and the last one that held the symbol, if its
+    -- moves to another, so a symbol handed over counts on both sides), and any that held the symbol before and whose
     -- id is free (back after an absence). A number alone says so only where the company has one such security.
     -- One candidate for the symbol and one symbol for the candidate, or no match at all.
     INSERT INTO sid_pair
@@ -261,14 +271,15 @@ BEGIN
                 FROM sid_now n JOIN sid_was w ON w.cls = n.cls AND (w.name = n.name OR w.cik = n.cik)
                WHERE n.fresh AND w.freed
                  AND NOT coalesce(w.cik <> n.cik, false)
-                 AND (w.name = n.name OR (SELECT count(*) FROM sid_was x WHERE x.cik = w.cik AND x.cls = w.cls) = 1)
+                 AND (w.name = n.name OR ((SELECT count(*) FROM sid_was x WHERE x.cik = w.cik AND x.cls = w.cls) = 1
+                                            AND (SELECT count(*) FROM sid_now x WHERE x.cik = w.cik AND x.cls = w.cls) = 1))
               UNION ALL
               SELECT n.symbol, b.security_id, false, n.cik IS NULL AND s.cik IS NOT NULL
                 FROM sid_now n
-                CROSS JOIN LATERAL (SELECT y.security_id, y.valid_to FROM public.security_symbols y
-                                     WHERE y.source = 'listing' AND y.symbol = n.symbol ORDER BY y.valid_from DESC LIMIT 1) b
+                JOIN (SELECT DISTINCT y.symbol, y.security_id FROM public.security_symbols y
+                       WHERE y.source = 'listing' AND y.valid_to IS NOT NULL) b ON b.symbol = n.symbol
                 JOIN public.securities s ON s.security_id = b.security_id
-               WHERE n.fresh AND b.valid_to IS NOT NULL
+               WHERE n.fresh
                  AND NOT EXISTS (SELECT 1 FROM sid_was w WHERE w.security_id = b.security_id AND NOT w.freed)
                  AND s.security_class = n.cls AND NOT coalesce(s.cik <> n.cik, false)
                  AND (s.name = n.name OR (s.cik = n.cik AND (SELECT count(*) FROM public.securities x
@@ -289,8 +300,9 @@ BEGIN
     -- What the list says now of a security that kept its id. A number the SEC's file lacks today is kept.
     UPDATE public.securities s
        SET name = n.name, security_class = n.cls, is_etf = n.etf, cik = coalesce(n.cik, s.cik),
-           former_name = CASE WHEN s.name IS DISTINCT FROM n.name THEN s.name ELSE s.former_name END,
-           name_changed_on = CASE WHEN s.name IS DISTINCT FROM n.name THEN r.snapshot_date ELSE s.name_changed_on END,
+           -- a second change within the 30 days keeps the name that held before the first
+           former_name = CASE WHEN s.name IS DISTINCT FROM n.name AND NOT coalesce(s.name_changed_on >= r.snapshot_date - 30, false) THEN s.name ELSE s.former_name END,
+           name_changed_on = CASE WHEN s.name IS DISTINCT FROM n.name AND NOT coalesce(s.name_changed_on >= r.snapshot_date - 30, false) THEN r.snapshot_date ELSE s.name_changed_on END,
            matched_by_name_on = CASE WHEN n.cik IS NULL THEN s.matched_by_name_on END
       FROM sid_now n JOIN public.security_symbols y ON y.source = 'listing' AND y.symbol = n.symbol AND y.valid_to IS NULL
      WHERE s.security_id = y.security_id
@@ -403,8 +415,8 @@ COMMENT ON TABLE public.securities IS
 One row per security, with our own id, minted from the daily listing snapshot by assign_security_ids() and from nothing else. The attributes are the newest known, not as of a date.';
 COMMENT ON COLUMN public.securities.security_id IS 'our id: never reused and never changed; it starts on 2026-12-08, the first snapshot';
 COMMENT ON COLUMN public.securities.name IS 'the newest name in Nasdaq Trader''s lists; NULL after a purge of that source';
-COMMENT ON COLUMN public.securities.former_name IS 'the name before this one, NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word';
-COMMENT ON COLUMN public.securities.name_changed_on IS 'the snapshot date the name last changed';
+COMMENT ON COLUMN public.securities.former_name IS 'the name before it last changed, or before the first of several changes within 30 days; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word';
+COMMENT ON COLUMN public.securities.name_changed_on IS 'the snapshot date of that change';
 COMMENT ON COLUMN public.securities.matched_by_name_on IS 'the date the id took its symbol by name alone, its SEC number missing from that day''s file; NULL once the number agreed, and another number means another company';
 COMMENT ON COLUMN public.securities.security_class IS 'common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots)';
 COMMENT ON COLUMN public.securities.is_etf IS 'the exchange list''s fund flag';

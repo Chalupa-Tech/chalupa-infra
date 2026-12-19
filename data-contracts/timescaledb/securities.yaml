@@ -58,7 +58,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record names such dates and every name without an id in its report", alert: "none; ListingDayMissing watches the snapshot it is made from, not this job" }
+    value: { signal: "a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record (from the release that writes ids) says when the listing of its entries' date was not read, and names every name without an id", alert: "none; ListingDayMissing watches the snapshot it is made from, not this job" }
   - property: alerts
     value: none
   - property: sensitivity
