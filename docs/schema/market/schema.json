@@ -1,0 +1,1732 @@
+{
+ "name": "market",
+ "desc": "What the ranking model reads in the market database. Made by tbls from the migrations; do not edit by hand.",
+ "tables": [
+  {
+   "name": "public.finra_short_interest",
+   "type": "BASE TABLE",
+   "comment": "Used for: short-interest inputs, the round after the price-only model; nothing reads it yet.\nFINRA's twice-monthly consolidated short interest per symbol, every version of every row kept. Read a point in time with received_at <= t and the newest version per settlement date and symbol.",
+   "columns": [
+    {
+     "name": "settlement_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the date the positions were held, published about two weeks later"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "symbolCode as FINRA writes it, without punctuation (BRKB)"
+    },
+    {
+     "name": "current_short_position",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "shares sold short on the settlement date"
+    },
+    {
+     "name": "previous_short_position",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "shares sold short on the settlement date before"
+    },
+    {
+     "name": "avg_daily_volume",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "average shares traded a day over the period, as FINRA computes it"
+    },
+    {
+     "name": "days_to_cover",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "the short position over the average daily volume, as FINRA computes it"
+    },
+    {
+     "name": "revision_flag",
+     "type": "text",
+     "nullable": true,
+     "comment": "FINRA's mark of a revised row; NULL when it sent none"
+    },
+    {
+     "name": "change_percent",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "change from the previous position, in percent, as FINRA computes it"
+    },
+    {
+     "name": "row_hash",
+     "type": "text",
+     "nullable": false,
+     "comment": "sha256 of the eight values, 64 hex characters; a revised row has another"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "comment": "when this version first reached us: the history was first pulled in December 2026, long after it was published"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "finra.otcMarket.consolidatedShortInterest"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "finra_short_interest_pkey",
+     "def": "CREATE UNIQUE INDEX finra_short_interest_pkey ON public.finra_short_interest USING btree (settlement_date, symbol, row_hash)",
+     "table": "public.finra_short_interest",
+     "columns": [
+      "settlement_date",
+      "symbol",
+      "row_hash"
+     ]
+    },
+    {
+     "name": "finra_short_interest_newest",
+     "def": "CREATE INDEX finra_short_interest_newest ON public.finra_short_interest USING btree (settlement_date, symbol, received_at DESC)",
+     "table": "public.finra_short_interest",
+     "columns": [
+      "settlement_date",
+      "symbol",
+      "received_at"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "finra_short_interest_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (settlement_date, symbol, row_hash)",
+     "table": "public.finra_short_interest",
+     "referenced_table": "",
+     "columns": [
+      "settlement_date",
+      "symbol",
+      "row_hash"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "public.finra_short_interest_latest",
+   "type": "VIEW",
+   "comment": "Used for: looking up short interest as it stands now; a model reads the table as of a time.\nThe newest version of each settlement date and symbol of finra_short_interest.",
+   "columns": [
+    {
+     "name": "settlement_date",
+     "type": "date",
+     "nullable": true,
+     "comment": "the date the positions were held"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": true,
+     "comment": "symbolCode as FINRA writes it, without punctuation"
+    },
+    {
+     "name": "current_short_position",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "shares sold short on the settlement date"
+    },
+    {
+     "name": "previous_short_position",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "shares sold short on the settlement date before"
+    },
+    {
+     "name": "avg_daily_volume",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "average shares traded a day over the period"
+    },
+    {
+     "name": "days_to_cover",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "the short position over the average daily volume"
+    },
+    {
+     "name": "revision_flag",
+     "type": "text",
+     "nullable": true,
+     "comment": "FINRA's mark of a revised row; NULL when it sent none"
+    },
+    {
+     "name": "change_percent",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "change from the previous position, in percent"
+    },
+    {
+     "name": "row_hash",
+     "type": "text",
+     "nullable": true,
+     "comment": "sha256 of the eight values, 64 hex characters"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "when this version first reached us"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": true,
+     "comment": "finra.otcMarket.consolidatedShortInterest"
+    }
+   ],
+   "def": "CREATE VIEW finra_short_interest_latest AS (\n SELECT DISTINCT ON (settlement_date, symbol) settlement_date,\n    symbol,\n    current_short_position,\n    previous_short_position,\n    avg_daily_volume,\n    days_to_cover,\n    revision_flag,\n    change_percent,\n    row_hash,\n    received_at,\n    source\n   FROM finra_short_interest\n  ORDER BY settlement_date, symbol, received_at DESC, row_hash\n)",
+   "referenced_tables": [
+    "public.finra_short_interest"
+   ]
+  },
+  {
+   "name": "public.listing_snapshots",
+   "type": "BASE TABLE",
+   "comment": "Used for: which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources.\nOur own daily record of listed US securities, one row per security, source and attempt. Each source shows only today, so a day not recorded is lost. Read a complete run only (listing_snapshot_complete_runs, or listing_snapshots_latest).",
+   "columns": [
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the attempt: one poll of all three sources; a retry has a new id"
+    },
+    {
+     "name": "snapshot_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the New York date of the poll"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "nasdaqlisted, otherlisted or sec_company_tickers"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the symbol as the source writes it: BRK.B in the exchange files, BRK-B in the SEC's"
+    },
+    {
+     "name": "name",
+     "type": "text",
+     "nullable": true,
+     "comment": "the security's name (exchange files) or the issuer's (SEC)"
+    },
+    {
+     "name": "exchange",
+     "type": "text",
+     "nullable": true,
+     "comment": "the listing exchange; the otherlisted code is spelled out, the SEC's is as delivered"
+    },
+    {
+     "name": "is_etf",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "the exchange file's fund flag; NULL from the SEC, which does not say"
+    },
+    {
+     "name": "is_test_issue",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "the exchange file's test-security flag; NULL from the SEC, which does not say"
+    },
+    {
+     "name": "cik",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "the SEC's company number; SEC rows only. One company can list several securities under one number"
+    },
+    {
+     "name": "security_class",
+     "type": "text",
+     "nullable": false,
+     "comment": "common, preferred, warrant, unit, right, adr or other, guessed from the name; other for every SEC row"
+    },
+    {
+     "name": "raw",
+     "type": "jsonb",
+     "nullable": false,
+     "comment": "every field of the source's row, as delivered"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "comment": "when the file the row came from was received"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "listing_snapshots_pkey",
+     "def": "CREATE UNIQUE INDEX listing_snapshots_pkey ON public.listing_snapshots USING btree (run_id, source, symbol)",
+     "table": "public.listing_snapshots",
+     "columns": [
+      "run_id",
+      "source",
+      "symbol"
+     ]
+    },
+    {
+     "name": "listing_snapshots_by_date",
+     "def": "CREATE INDEX listing_snapshots_by_date ON public.listing_snapshots USING btree (snapshot_date, source, symbol)",
+     "table": "public.listing_snapshots",
+     "columns": [
+      "snapshot_date",
+      "source",
+      "symbol"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "listing_snapshots_security_class_check",
+     "type": "CHECK",
+     "def": "CHECK ((security_class = ANY (ARRAY['common'::text, 'preferred'::text, 'warrant'::text, 'unit'::text, 'right'::text, 'adr'::text, 'other'::text])))",
+     "table": "public.listing_snapshots",
+     "referenced_table": "",
+     "columns": [
+      "security_class"
+     ]
+    },
+    {
+     "name": "listing_snapshots_source_check",
+     "type": "CHECK",
+     "def": "CHECK ((source = ANY (ARRAY['nasdaqlisted'::text, 'otherlisted'::text, 'sec_company_tickers'::text])))",
+     "table": "public.listing_snapshots",
+     "referenced_table": "",
+     "columns": [
+      "source"
+     ]
+    },
+    {
+     "name": "listing_snapshots_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (run_id, source, symbol)",
+     "table": "public.listing_snapshots",
+     "referenced_table": "",
+     "columns": [
+      "run_id",
+      "source",
+      "symbol"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "listing_snapshots_guard",
+     "def": "CREATE TRIGGER listing_snapshots_guard BEFORE INSERT ON public.listing_snapshots FOR EACH ROW EXECUTE FUNCTION listing_snapshots_guard()"
+    },
+    {
+     "name": "listing_snapshots_no_update",
+     "def": "CREATE TRIGGER listing_snapshots_no_update BEFORE UPDATE ON public.listing_snapshots FOR EACH ROW EXECUTE FUNCTION listing_snapshots_no_update()"
+    }
+   ]
+  },
+  {
+   "name": "public.listing_snapshot_runs",
+   "type": "BASE TABLE",
+   "comment": "Used for: saying which day's listing snapshot is whole and when it became known.\nThe status log of each listing attempt: loading, then complete or failed. One row per status change; nothing is updated. Read listing_snapshot_complete_runs.",
+   "columns": [
+    {
+     "name": "status_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "identity; orders the statuses of a run"
+    },
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the attempt; a retry is a new one"
+    },
+    {
+     "name": "snapshot_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the New York date of the poll"
+    },
+    {
+     "name": "row_counts",
+     "type": "jsonb",
+     "nullable": false,
+     "default": "'{}'::jsonb",
+     "comment": "rows per source as the poller declared them; {} on the loading row"
+    },
+    {
+     "name": "status",
+     "type": "text",
+     "nullable": false,
+     "comment": "loading, complete or failed"
+    },
+    {
+     "name": "completed_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "when the run completed, by the database's clock; set on the complete row only"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when this status row was written"
+    },
+    {
+     "name": "details",
+     "type": "jsonb",
+     "nullable": true,
+     "comment": "why a run failed, the stored counts, each source file's own time; keys are not a fixed schema"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "listing_snapshot_runs_pkey",
+     "def": "CREATE UNIQUE INDEX listing_snapshot_runs_pkey ON public.listing_snapshot_runs USING btree (status_id)",
+     "table": "public.listing_snapshot_runs",
+     "columns": [
+      "status_id"
+     ]
+    },
+    {
+     "name": "listing_snapshot_runs_by_run",
+     "def": "CREATE INDEX listing_snapshot_runs_by_run ON public.listing_snapshot_runs USING btree (run_id, status_id DESC)",
+     "table": "public.listing_snapshot_runs",
+     "columns": [
+      "run_id",
+      "status_id"
+     ]
+    },
+    {
+     "name": "listing_snapshot_runs_one_complete",
+     "def": "CREATE UNIQUE INDEX listing_snapshot_runs_one_complete ON public.listing_snapshot_runs USING btree (run_id) WHERE (status = 'complete'::text)",
+     "table": "public.listing_snapshot_runs",
+     "columns": [
+      "run_id"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "listing_snapshot_runs_completed_at",
+     "type": "CHECK",
+     "def": "CHECK (((status = 'complete'::text) = (completed_at IS NOT NULL)))",
+     "table": "public.listing_snapshot_runs",
+     "referenced_table": "",
+     "columns": [
+      "status",
+      "completed_at"
+     ]
+    },
+    {
+     "name": "listing_snapshot_runs_status_check",
+     "type": "CHECK",
+     "def": "CHECK ((status = ANY (ARRAY['loading'::text, 'complete'::text, 'failed'::text])))",
+     "table": "public.listing_snapshot_runs",
+     "referenced_table": "",
+     "columns": [
+      "status"
+     ]
+    },
+    {
+     "name": "listing_snapshot_runs_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (status_id)",
+     "table": "public.listing_snapshot_runs",
+     "referenced_table": "",
+     "columns": [
+      "status_id"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "listing_snapshot_runs_guard",
+     "def": "CREATE TRIGGER listing_snapshot_runs_guard BEFORE INSERT ON public.listing_snapshot_runs FOR EACH ROW EXECUTE FUNCTION listing_snapshot_runs_guard()"
+    },
+    {
+     "name": "listing_snapshot_runs_no_delete",
+     "def": "CREATE TRIGGER listing_snapshot_runs_no_delete BEFORE DELETE ON public.listing_snapshot_runs FOR EACH ROW EXECUTE FUNCTION listing_snapshot_runs_no_delete()"
+    },
+    {
+     "name": "listing_snapshot_runs_no_update",
+     "def": "CREATE TRIGGER listing_snapshot_runs_no_update BEFORE UPDATE ON public.listing_snapshot_runs FOR EACH ROW EXECUTE FUNCTION listing_snapshots_no_update()"
+    }
+   ]
+  },
+  {
+   "name": "public.listing_snapshot_complete_runs",
+   "type": "VIEW",
+   "comment": "Used for: choosing and pinning the listing snapshot a model run reads.\nThe complete attempts of listing_snapshot_runs. A date can have more than one; the newest by completed_at counts.",
+   "columns": [
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "nullable": true,
+     "comment": "the attempt; a pin names it"
+    },
+    {
+     "name": "snapshot_date",
+     "type": "date",
+     "nullable": true,
+     "comment": "the New York date of the poll"
+    },
+    {
+     "name": "row_counts",
+     "type": "jsonb",
+     "nullable": true,
+     "comment": "rows per source, as declared and counted at completion"
+    },
+    {
+     "name": "completed_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "when the run became whole: its rows are known from then"
+    },
+    {
+     "name": "details",
+     "type": "jsonb",
+     "nullable": true,
+     "comment": "the stored counts and each source file's own time; keys are not a fixed schema"
+    }
+   ],
+   "def": "CREATE VIEW listing_snapshot_complete_runs AS (\n SELECT run_id,\n    snapshot_date,\n    row_counts,\n    completed_at,\n    details\n   FROM listing_snapshot_runs\n  WHERE (status = 'complete'::text)\n)",
+   "referenced_tables": [
+    "public.listing_snapshot_runs"
+   ]
+  },
+  {
+   "name": "public.listing_snapshots_latest",
+   "type": "VIEW",
+   "comment": "Used for: looking up by hand which securities were listed on a recorded date; no model run reads it.\nThe rows of each date's newest complete run. A read as of an earlier time takes a run from listing_snapshot_complete_runs instead.",
+   "columns": [
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "nullable": true,
+     "comment": "the date's newest complete attempt"
+    },
+    {
+     "name": "snapshot_date",
+     "type": "date",
+     "nullable": true,
+     "comment": "the New York date of the poll"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": true,
+     "comment": "nasdaqlisted, otherlisted or sec_company_tickers"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": true,
+     "comment": "the symbol as the source writes it"
+    },
+    {
+     "name": "name",
+     "type": "text",
+     "nullable": true,
+     "comment": "the security's name (exchange files) or the issuer's (SEC)"
+    },
+    {
+     "name": "exchange",
+     "type": "text",
+     "nullable": true,
+     "comment": "the listing exchange"
+    },
+    {
+     "name": "is_etf",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "the exchange file's fund flag; NULL from the SEC"
+    },
+    {
+     "name": "is_test_issue",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "the exchange file's test-security flag; NULL from the SEC"
+    },
+    {
+     "name": "cik",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "the SEC's company number; SEC rows only"
+    },
+    {
+     "name": "security_class",
+     "type": "text",
+     "nullable": true,
+     "comment": "common, preferred, warrant, unit, right, adr or other, guessed from the name"
+    },
+    {
+     "name": "raw",
+     "type": "jsonb",
+     "nullable": true,
+     "comment": "every field of the source's row, as delivered"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "when the file the row came from was received"
+    }
+   ],
+   "def": "CREATE VIEW listing_snapshots_latest AS (\n SELECT s.run_id,\n    s.snapshot_date,\n    s.source,\n    s.symbol,\n    s.name,\n    s.exchange,\n    s.is_etf,\n    s.is_test_issue,\n    s.cik,\n    s.security_class,\n    s.raw,\n    s.received_at\n   FROM (listing_snapshots s\n     JOIN ( SELECT DISTINCT ON (listing_snapshot_complete_runs.snapshot_date) listing_snapshot_complete_runs.run_id,\n            listing_snapshot_complete_runs.snapshot_date\n           FROM listing_snapshot_complete_runs\n          ORDER BY listing_snapshot_complete_runs.snapshot_date, listing_snapshot_complete_runs.completed_at DESC, listing_snapshot_complete_runs.run_id) r ON (((r.run_id = s.run_id) AND (r.snapshot_date = s.snapshot_date))))\n)",
+   "referenced_tables": [
+    "public.listing_snapshots",
+    "public.listing_snapshot_complete_runs"
+   ]
+  },
+  {
+   "name": "public.price_fetches",
+   "type": "BASE TABLE",
+   "comment": "Used for: saying which delivered version of a symbol's prices is whole and when it became known.\nThe status log of each price fetch: one symbol's full history, an append of new days to one, or one session's unadjusted bars for the universe (raw_daily). One row per status change; nothing is updated. Read price_fetches_complete.",
+   "columns": [
+    {
+     "name": "status_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "identity; orders the statuses of a fetch"
+    },
+    {
+     "name": "fetch_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the fetch; a retry is a new one"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "who was asked: schwab"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": true,
+     "comment": "the symbol fetched; NULL exactly for raw_daily, which covers the universe"
+    },
+    {
+     "name": "kind",
+     "type": "text",
+     "nullable": false,
+     "comment": "full (a symbol's whole history), append (new days on a full fetch) or raw_daily (one session, unadjusted, every symbol)"
+    },
+    {
+     "name": "base_fetch_id",
+     "type": "uuid",
+     "nullable": true,
+     "comment": "the full fetch an append extends; set exactly for append"
+    },
+    {
+     "name": "first_date",
+     "type": "date",
+     "nullable": true,
+     "comment": "first trade date the loader declared; NULL for an empty full fetch; the session for raw_daily"
+    },
+    {
+     "name": "last_date",
+     "type": "date",
+     "nullable": true,
+     "comment": "last trade date the loader declared"
+    },
+    {
+     "name": "row_count",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "rows the loader declared; a fetch completes only when its stored rows equal it"
+    },
+    {
+     "name": "status",
+     "type": "text",
+     "nullable": false,
+     "comment": "loading, complete or failed; complete and failed are final"
+    },
+    {
+     "name": "started_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "comment": "when the loader began the fetch"
+    },
+    {
+     "name": "completed_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "when the fetch completed, by the database's clock: its rows are known from then; set on the complete row only"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when this status row was written"
+    },
+    {
+     "name": "details",
+     "type": "jsonb",
+     "nullable": true,
+     "comment": "why a fetch failed, the range requested, the stored counts; keys are not a fixed schema"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "price_fetches_pkey",
+     "def": "CREATE UNIQUE INDEX price_fetches_pkey ON public.price_fetches USING btree (status_id)",
+     "table": "public.price_fetches",
+     "columns": [
+      "status_id"
+     ]
+    },
+    {
+     "name": "price_fetches_by_fetch",
+     "def": "CREATE INDEX price_fetches_by_fetch ON public.price_fetches USING btree (fetch_id, status_id DESC)",
+     "table": "public.price_fetches",
+     "columns": [
+      "fetch_id",
+      "status_id"
+     ]
+    },
+    {
+     "name": "price_fetches_by_symbol",
+     "def": "CREATE INDEX price_fetches_by_symbol ON public.price_fetches USING btree (source, symbol, kind, completed_at DESC) WHERE (status = 'complete'::text)",
+     "table": "public.price_fetches",
+     "columns": [
+      "source",
+      "symbol",
+      "kind",
+      "completed_at"
+     ]
+    },
+    {
+     "name": "price_fetches_by_base",
+     "def": "CREATE INDEX price_fetches_by_base ON public.price_fetches USING btree (base_fetch_id) WHERE ((status = 'complete'::text) AND (kind = 'append'::text))",
+     "table": "public.price_fetches",
+     "columns": [
+      "base_fetch_id"
+     ]
+    },
+    {
+     "name": "price_fetches_one_complete",
+     "def": "CREATE UNIQUE INDEX price_fetches_one_complete ON public.price_fetches USING btree (fetch_id) WHERE (status = 'complete'::text)",
+     "table": "public.price_fetches",
+     "columns": [
+      "fetch_id"
+     ]
+    },
+    {
+     "name": "price_fetches_one_raw_daily",
+     "def": "CREATE UNIQUE INDEX price_fetches_one_raw_daily ON public.price_fetches USING btree (source, first_date) WHERE ((kind = 'raw_daily'::text) AND (status = 'complete'::text))",
+     "table": "public.price_fetches",
+     "columns": [
+      "source",
+      "first_date"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "price_fetches_append_base",
+     "type": "CHECK",
+     "def": "CHECK (((kind = 'append'::text) = (base_fetch_id IS NOT NULL)))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "kind",
+      "base_fetch_id"
+     ]
+    },
+    {
+     "name": "price_fetches_complete_declared",
+     "type": "CHECK",
+     "def": "CHECK (((status <> 'complete'::text) OR (row_count IS NOT NULL)))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "status",
+      "row_count"
+     ]
+    },
+    {
+     "name": "price_fetches_completed_at",
+     "type": "CHECK",
+     "def": "CHECK (((status = 'complete'::text) = (completed_at IS NOT NULL)))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "status",
+      "completed_at"
+     ]
+    },
+    {
+     "name": "price_fetches_date_order",
+     "type": "CHECK",
+     "def": "CHECK (((first_date IS NULL) OR (last_date IS NULL) OR (first_date <= last_date)))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "first_date",
+      "last_date"
+     ]
+    },
+    {
+     "name": "price_fetches_kind_check",
+     "type": "CHECK",
+     "def": "CHECK ((kind = ANY (ARRAY['full'::text, 'append'::text, 'raw_daily'::text])))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "kind"
+     ]
+    },
+    {
+     "name": "price_fetches_raw_daily_dates",
+     "type": "CHECK",
+     "def": "CHECK (((kind <> 'raw_daily'::text) OR ((first_date IS NOT NULL) AND (last_date IS NOT NULL) AND (first_date = last_date))))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "kind",
+      "first_date",
+      "last_date"
+     ]
+    },
+    {
+     "name": "price_fetches_raw_daily_symbol",
+     "type": "CHECK",
+     "def": "CHECK (((kind = 'raw_daily'::text) = (symbol IS NULL)))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "kind",
+      "symbol"
+     ]
+    },
+    {
+     "name": "price_fetches_row_count_check",
+     "type": "CHECK",
+     "def": "CHECK ((row_count >= 0))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "row_count"
+     ]
+    },
+    {
+     "name": "price_fetches_status_check",
+     "type": "CHECK",
+     "def": "CHECK ((status = ANY (ARRAY['loading'::text, 'complete'::text, 'failed'::text])))",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "status"
+     ]
+    },
+    {
+     "name": "price_fetches_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (status_id)",
+     "table": "public.price_fetches",
+     "referenced_table": "",
+     "columns": [
+      "status_id"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "price_fetches_guard",
+     "def": "CREATE TRIGGER price_fetches_guard BEFORE INSERT ON public.price_fetches FOR EACH ROW EXECUTE FUNCTION price_fetches_guard()"
+    },
+    {
+     "name": "price_fetches_no_delete",
+     "def": "CREATE TRIGGER price_fetches_no_delete BEFORE DELETE ON public.price_fetches FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete()"
+    },
+    {
+     "name": "price_fetches_no_update",
+     "def": "CREATE TRIGGER price_fetches_no_update BEFORE UPDATE ON public.price_fetches FOR EACH ROW EXECUTE FUNCTION price_no_update()"
+    }
+   ]
+  },
+  {
+   "name": "public.price_daily",
+   "type": "BASE TABLE",
+   "comment": "Used for: the model's labels (next month's return), its price and volume inputs, and the size rule of the free universe.\nDaily bars as delivered, one row per delivered version of a bar, from Schwab's price history. Read adjusted prices through price_series(symbol, as_of), which chooses one complete fetch per symbol, never from this table; raw_daily rows (adjustment none) are read by their fetch.",
+   "columns": [
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "who delivered the bar: schwab"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the symbol as requested, in Nasdaq Trader's form (BRK.B); a ticker can have belonged to another company earlier"
+    },
+    {
+     "name": "trade_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the trading day, a New York date"
+    },
+    {
+     "name": "open",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "opening price on the row's adjustment; NULL on some bars whose adjusted price is near zero"
+    },
+    {
+     "name": "high",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "highest price on the row's adjustment; NULL on some bars whose adjusted price is near zero"
+    },
+    {
+     "name": "low",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "lowest price on the row's adjustment; NULL on some bars whose adjusted price is near zero"
+    },
+    {
+     "name": "close",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "closing price on the row's adjustment; split_special subtracts later special dividends, so an old close can be zero or negative"
+    },
+    {
+     "name": "volume",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "shares traded, adjusted for splits in an adjusted row; 0 on some days without a trade"
+    },
+    {
+     "name": "adjustment",
+     "type": "text",
+     "nullable": false,
+     "comment": "what the source applied: none (raw_daily fetches only), split, split_dividend, or split_special (splits divided out, spin-offs by a ratio, special dividends subtracted, regular dividends not adjusted)"
+    },
+    {
+     "name": "fetch_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the fetch that delivered the row (price_fetches); rows of a fetch that is not complete are never read"
+    },
+    {
+     "name": "received_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "comment": "when the loader received the response the row came from"
+    },
+    {
+     "name": "assumed_known_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "comment": "when the bar is taken as known on the backdated path: the trade date's close in New York for a full fetch, received_at otherwise"
+    },
+    {
+     "name": "row_hash",
+     "type": "bytea",
+     "nullable": false,
+     "comment": "sha256 of the delivered values, 32 bytes"
+    },
+    {
+     "name": "vendor",
+     "type": "text",
+     "nullable": false,
+     "default": "'free'::text",
+     "comment": "whose terms govern the row: free, or a licensed vendor's name"
+    },
+    {
+     "name": "subscription_id",
+     "type": "text",
+     "nullable": true,
+     "comment": "the subscription a licensed row came under, the unit a deletion works by; NULL for free rows"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "price_daily_pkey",
+     "def": "CREATE UNIQUE INDEX price_daily_pkey ON public.price_daily USING btree (source, symbol, trade_date, fetch_id)",
+     "table": "public.price_daily",
+     "columns": [
+      "source",
+      "symbol",
+      "trade_date",
+      "fetch_id"
+     ]
+    },
+    {
+     "name": "price_daily_by_fetch",
+     "def": "CREATE INDEX price_daily_by_fetch ON public.price_daily USING btree (fetch_id, source, symbol)",
+     "table": "public.price_daily",
+     "columns": [
+      "fetch_id",
+      "source",
+      "symbol"
+     ]
+    },
+    {
+     "name": "price_daily_trade_date_idx",
+     "def": "CREATE INDEX price_daily_trade_date_idx ON public.price_daily USING btree (trade_date DESC)",
+     "table": "public.price_daily",
+     "columns": [
+      "trade_date"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "price_daily_adjustment_check",
+     "type": "CHECK",
+     "def": "CHECK ((adjustment = ANY (ARRAY['none'::text, 'split'::text, 'split_dividend'::text, 'split_special'::text])))",
+     "table": "public.price_daily",
+     "referenced_table": "",
+     "columns": [
+      "adjustment"
+     ]
+    },
+    {
+     "name": "price_daily_row_hash_check",
+     "type": "CHECK",
+     "def": "CHECK ((length(row_hash) = 32))",
+     "table": "public.price_daily",
+     "referenced_table": "",
+     "columns": [
+      "row_hash"
+     ]
+    },
+    {
+     "name": "price_daily_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (source, symbol, trade_date, fetch_id)",
+     "table": "public.price_daily",
+     "referenced_table": "",
+     "columns": [
+      "source",
+      "symbol",
+      "trade_date",
+      "fetch_id"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "price_daily_guard",
+     "def": "CREATE TRIGGER price_daily_guard BEFORE INSERT ON public.price_daily FOR EACH ROW EXECUTE FUNCTION price_daily_guard()"
+    },
+    {
+     "name": "price_daily_no_delete",
+     "def": "CREATE TRIGGER price_daily_no_delete BEFORE DELETE ON public.price_daily FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete()"
+    },
+    {
+     "name": "price_daily_no_update",
+     "def": "CREATE TRIGGER price_daily_no_update BEFORE UPDATE ON public.price_daily FOR EACH ROW EXECUTE FUNCTION price_no_update()"
+    },
+    {
+     "name": "price_daily_unadjusted_guard",
+     "def": "CREATE TRIGGER price_daily_unadjusted_guard BEFORE INSERT ON public.price_daily FOR EACH ROW WHEN ((new.adjustment = 'none'::text)) EXECUTE FUNCTION price_daily_unadjusted_guard()"
+    }
+   ]
+  },
+  {
+   "name": "public.corporate_actions",
+   "type": "BASE TABLE",
+   "comment": "Used for: adjusting unadjusted bars for splits, and valuing a delisted pick.\nCorporate actions as known, one row each. Inferred rows come from a symbol's new full fetch differing from its previous one; the operator enters a delisting's consideration by hand (record_manual_action). Adjusted bars are never adjusted again.",
+   "columns": [
+    {
+     "name": "action_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "identity"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "inferred (read off two fetches), manual (entered by the operator), later a vendor"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the symbol the action applies to, in Nasdaq Trader's form"
+    },
+    {
+     "name": "action",
+     "type": "text",
+     "nullable": false,
+     "comment": "split, dividend, delisting, symbol_change, merger, special_dividend or spinoff"
+    },
+    {
+     "name": "effective_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the first day the action is in the price"
+    },
+    {
+     "name": "ratio",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "a split: new shares per old share; a spin-off: the factor on earlier prices; NULL otherwise"
+    },
+    {
+     "name": "amount",
+     "type": "numeric",
+     "nullable": true,
+     "comment": "a dividend or special dividend: dollars per share; a delisting: the consideration per share"
+    },
+    {
+     "name": "details",
+     "type": "jsonb",
+     "nullable": true,
+     "comment": "what the row rests on: the two fetches and dates compared, or the filing"
+    },
+    {
+     "name": "known_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "comment": "when we first knew it; a read at an earlier time does not see it"
+    },
+    {
+     "name": "row_hash",
+     "type": "bytea",
+     "nullable": false,
+     "comment": "sha256 of the action's values, 32 bytes"
+    },
+    {
+     "name": "vendor",
+     "type": "text",
+     "nullable": false,
+     "default": "'free'::text",
+     "comment": "whose terms govern the row: free, or a licensed vendor's name"
+    },
+    {
+     "name": "subscription_id",
+     "type": "text",
+     "nullable": true,
+     "comment": "the subscription a licensed row came under; NULL for free rows"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when the row was written"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "corporate_actions_pkey",
+     "def": "CREATE UNIQUE INDEX corporate_actions_pkey ON public.corporate_actions USING btree (action_id)",
+     "table": "public.corporate_actions",
+     "columns": [
+      "action_id"
+     ]
+    },
+    {
+     "name": "corporate_actions_once",
+     "def": "CREATE UNIQUE INDEX corporate_actions_once ON public.corporate_actions USING btree (source, symbol, action, effective_date, row_hash)",
+     "table": "public.corporate_actions",
+     "columns": [
+      "source",
+      "symbol",
+      "action",
+      "effective_date",
+      "row_hash"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "corporate_actions_action_check",
+     "type": "CHECK",
+     "def": "CHECK ((action = ANY (ARRAY['split'::text, 'dividend'::text, 'delisting'::text, 'symbol_change'::text, 'merger'::text, 'special_dividend'::text, 'spinoff'::text])))",
+     "table": "public.corporate_actions",
+     "referenced_table": "",
+     "columns": [
+      "action"
+     ]
+    },
+    {
+     "name": "corporate_actions_row_hash_check",
+     "type": "CHECK",
+     "def": "CHECK ((length(row_hash) = 32))",
+     "table": "public.corporate_actions",
+     "referenced_table": "",
+     "columns": [
+      "row_hash"
+     ]
+    },
+    {
+     "name": "corporate_actions_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (action_id)",
+     "table": "public.corporate_actions",
+     "referenced_table": "",
+     "columns": [
+      "action_id"
+     ]
+    },
+    {
+     "name": "corporate_actions_once",
+     "type": "UNIQUE",
+     "def": "UNIQUE (source, symbol, action, effective_date, row_hash)",
+     "table": "public.corporate_actions",
+     "referenced_table": "",
+     "columns": [
+      "source",
+      "symbol",
+      "action",
+      "effective_date",
+      "row_hash"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "corporate_actions_no_delete",
+     "def": "CREATE TRIGGER corporate_actions_no_delete BEFORE DELETE ON public.corporate_actions FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete()"
+    },
+    {
+     "name": "corporate_actions_no_update",
+     "def": "CREATE TRIGGER corporate_actions_no_update BEFORE UPDATE ON public.corporate_actions FOR EACH ROW EXECUTE FUNCTION price_no_update()"
+    }
+   ]
+  },
+  {
+   "name": "public.price_fetches_complete",
+   "type": "VIEW",
+   "comment": "Used for: choosing and pinning the price versions a model run reads.\nThe complete fetches of price_fetches. A symbol has several complete full fetches once its history was re-adjusted; the newest by completed_at is current.",
+   "columns": [
+    {
+     "name": "fetch_id",
+     "type": "uuid",
+     "nullable": true,
+     "comment": "the fetch; a pin names these"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": true,
+     "comment": "who was asked: schwab"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": true,
+     "comment": "the symbol fetched; NULL exactly for raw_daily"
+    },
+    {
+     "name": "kind",
+     "type": "text",
+     "nullable": true,
+     "comment": "full, append or raw_daily"
+    },
+    {
+     "name": "base_fetch_id",
+     "type": "uuid",
+     "nullable": true,
+     "comment": "the full fetch an append extends"
+    },
+    {
+     "name": "first_date",
+     "type": "date",
+     "nullable": true,
+     "comment": "first trade date held; the session for raw_daily"
+    },
+    {
+     "name": "last_date",
+     "type": "date",
+     "nullable": true,
+     "comment": "last trade date held"
+    },
+    {
+     "name": "row_count",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "rows held, as declared and counted at completion"
+    },
+    {
+     "name": "started_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "when the loader began the fetch"
+    },
+    {
+     "name": "completed_at",
+     "type": "timestamp with time zone",
+     "nullable": true,
+     "comment": "when the fetch became whole: its rows are known from then"
+    },
+    {
+     "name": "details",
+     "type": "jsonb",
+     "nullable": true,
+     "comment": "the request and the stored counts; keys are not a fixed schema"
+    }
+   ],
+   "def": "CREATE VIEW price_fetches_complete AS (\n SELECT fetch_id,\n    source,\n    symbol,\n    kind,\n    base_fetch_id,\n    first_date,\n    last_date,\n    row_count,\n    started_at,\n    completed_at,\n    details\n   FROM price_fetches\n  WHERE (status = 'complete'::text)\n)",
+   "referenced_tables": [
+    "public.price_fetches"
+   ]
+  },
+  {
+   "name": "public.securities",
+   "type": "BASE TABLE",
+   "comment": "Used for: telling one stock from another across sources and through ticker changes; the id the forward log records.\nOne row per security, with our own id, minted from the daily listing snapshot by assign_security_ids() and from nothing else. The attributes are the newest known, not as of a date.",
+   "columns": [
+    {
+     "name": "security_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "our id: never reused and never changed; it starts on 2026-12-08, the first snapshot"
+    },
+    {
+     "name": "name",
+     "type": "text",
+     "nullable": true,
+     "comment": "the newest name in Nasdaq Trader's lists; NULL after a purge of that source"
+    },
+    {
+     "name": "former_name",
+     "type": "text",
+     "nullable": true,
+     "comment": "the name before it last changed, or before the first of changes less than 30 days apart; NULL if it never changed; a number that changes within 30 days of the name means another company has the symbol, unless both names start with the same distinctive word"
+    },
+    {
+     "name": "name_changed_on",
+     "type": "date",
+     "nullable": true,
+     "comment": "the snapshot date it last changed"
+    },
+    {
+     "name": "matched_by_name_on",
+     "type": "date",
+     "nullable": true,
+     "comment": "the date the id took its symbol by name alone, its SEC number missing from that day's file; NULL once the number agreed, and another number means another company"
+    },
+    {
+     "name": "security_class",
+     "type": "text",
+     "nullable": false,
+     "comment": "common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots); the last one told, when a new name tells none"
+    },
+    {
+     "name": "is_etf",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "the exchange list's fund flag"
+    },
+    {
+     "name": "cik",
+     "type": "bigint",
+     "nullable": true,
+     "comment": "the SEC's number of the company that issued it, the newest known; it can change under one id (a new holding company)"
+    },
+    {
+     "name": "first_seen",
+     "type": "date",
+     "nullable": false,
+     "comment": "the snapshot date the id was minted on"
+    },
+    {
+     "name": "first_run_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the listing run it was minted from"
+    },
+    {
+     "name": "minted_for",
+     "type": "text",
+     "nullable": false,
+     "comment": "first_run (listed on the first snapshot), new_symbol, or handed_over (its symbol was another company's the day before)"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when the row was written"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "securities_pkey",
+     "def": "CREATE UNIQUE INDEX securities_pkey ON public.securities USING btree (security_id)",
+     "table": "public.securities",
+     "columns": [
+      "security_id"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "securities_minted_for_check",
+     "type": "CHECK",
+     "def": "CHECK ((minted_for = ANY (ARRAY['first_run'::text, 'new_symbol'::text, 'handed_over'::text])))",
+     "table": "public.securities",
+     "referenced_table": "",
+     "columns": [
+      "minted_for"
+     ]
+    },
+    {
+     "name": "securities_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (security_id)",
+     "table": "public.securities",
+     "referenced_table": "",
+     "columns": [
+      "security_id"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "public.security_symbols",
+   "type": "BASE TABLE",
+   "comment": "Used for: joining one stock across prices, listings, the SEC and FINRA on a date.\nOne row per source, symbol and the dates it held, with the security it named. On date d: valid_from <= d and (valid_to is null or valid_to >= d).",
+   "columns": [
+    {
+     "name": "security_id",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "the security (securities)"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "who writes the symbol this way: listing (Nasdaq Trader), schwab, sec, finra, later a vendor"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the symbol as that source writes it"
+    },
+    {
+     "name": "valid_from",
+     "type": "date",
+     "nullable": false,
+     "comment": "the first snapshot date it named this security; the first snapshot of all is 2026-12-08"
+    },
+    {
+     "name": "valid_to",
+     "type": "date",
+     "nullable": true,
+     "comment": "the last snapshot date it did; NULL while it does"
+    },
+    {
+     "name": "source_key",
+     "type": "text",
+     "nullable": true,
+     "comment": "the source's own permanent id, where it has one (a vendor's rows only)"
+    },
+    {
+     "name": "vendor",
+     "type": "text",
+     "nullable": false,
+     "default": "'free'::text",
+     "comment": "whose terms govern the row: free, or a licensed vendor's name"
+    },
+    {
+     "name": "subscription_id",
+     "type": "text",
+     "nullable": true,
+     "comment": "the subscription a licensed row came under, the unit a deletion works by; NULL for free rows"
+    },
+    {
+     "name": "recorded_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when the row was written"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "security_symbols_pkey",
+     "def": "CREATE UNIQUE INDEX security_symbols_pkey ON public.security_symbols USING btree (source, symbol, valid_from)",
+     "table": "public.security_symbols",
+     "columns": [
+      "source",
+      "symbol",
+      "valid_from"
+     ]
+    },
+    {
+     "name": "security_symbols_one_open",
+     "def": "CREATE UNIQUE INDEX security_symbols_one_open ON public.security_symbols USING btree (source, symbol) WHERE (valid_to IS NULL)",
+     "table": "public.security_symbols",
+     "columns": [
+      "source",
+      "symbol"
+     ]
+    },
+    {
+     "name": "security_symbols_one_listing",
+     "def": "CREATE UNIQUE INDEX security_symbols_one_listing ON public.security_symbols USING btree (security_id) WHERE ((source = 'listing'::text) AND (valid_to IS NULL))",
+     "table": "public.security_symbols",
+     "columns": [
+      "security_id"
+     ]
+    },
+    {
+     "name": "security_symbols_by_id",
+     "def": "CREATE INDEX security_symbols_by_id ON public.security_symbols USING btree (security_id, source)",
+     "table": "public.security_symbols",
+     "columns": [
+      "security_id",
+      "source"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "security_symbols_dates",
+     "type": "CHECK",
+     "def": "CHECK ((valid_to >= valid_from))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "valid_to",
+      "valid_from"
+     ]
+    },
+    {
+     "name": "security_symbols_free_sources",
+     "type": "CHECK",
+     "def": "CHECK (((vendor = 'free'::text) = (source = ANY (ARRAY['listing'::text, 'schwab'::text, 'sec'::text, 'finra'::text]))))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "vendor",
+      "source"
+     ]
+    },
+    {
+     "name": "security_symbols_source_check",
+     "type": "CHECK",
+     "def": "CHECK ((source <> ''::text))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "source"
+     ]
+    },
+    {
+     "name": "security_symbols_symbol_check",
+     "type": "CHECK",
+     "def": "CHECK ((symbol <> ''::text))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "symbol"
+     ]
+    },
+    {
+     "name": "security_symbols_tag",
+     "type": "CHECK",
+     "def": "CHECK (((vendor = 'free'::text) = (subscription_id IS NULL)))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "vendor",
+      "subscription_id"
+     ]
+    },
+    {
+     "name": "security_symbols_vendor_check",
+     "type": "CHECK",
+     "def": "CHECK ((vendor <> ''::text))",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "vendor"
+     ]
+    },
+    {
+     "name": "security_symbols_security_id_fkey",
+     "type": "FOREIGN KEY",
+     "def": "FOREIGN KEY (security_id) REFERENCES securities(security_id)",
+     "table": "public.security_symbols",
+     "referenced_table": "public.securities",
+     "columns": [
+      "security_id"
+     ],
+     "referenced_columns": [
+      "security_id"
+     ]
+    },
+    {
+     "name": "security_symbols_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (source, symbol, valid_from)",
+     "table": "public.security_symbols",
+     "referenced_table": "",
+     "columns": [
+      "source",
+      "symbol",
+      "valid_from"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "security_symbols_one_at_a_time",
+     "def": "CREATE TRIGGER security_symbols_one_at_a_time AFTER INSERT OR UPDATE OF source, symbol, valid_from, valid_to ON public.security_symbols FOR EACH ROW EXECUTE FUNCTION security_symbols_no_overlap()"
+    }
+   ]
+  },
+  {
+   "name": "public.security_id_runs",
+   "type": "BASE TABLE",
+   "comment": "Used for: seeing what each day's listing changed in the security ids, the odd cases counted.\nOne row per listing date assign_security_ids() has read. A date is read once; a later run of the same date changes nothing.",
+   "columns": [
+    {
+     "name": "snapshot_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the listing date"
+    },
+    {
+     "name": "run_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the complete listing run read for it"
+    },
+    {
+     "name": "listed",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols in the run, test issues dropped"
+    },
+    {
+     "name": "minted",
+     "type": "integer",
+     "nullable": false,
+     "comment": "new ids"
+    },
+    {
+     "name": "renamed",
+     "type": "integer",
+     "nullable": false,
+     "comment": "ids that took a new symbol"
+    },
+    {
+     "name": "returned",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols that came back to the id they had"
+    },
+    {
+     "name": "gone",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols of the run before that are not in this one, renamed ones included"
+    },
+    {
+     "name": "new_number",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols in both runs whose SEC company number changed"
+    },
+    {
+     "name": "handed_over",
+     "type": "integer",
+     "nullable": false,
+     "comment": "symbols in both runs that another company has now"
+    },
+    {
+     "name": "ambiguous",
+     "type": "integer",
+     "nullable": false,
+     "comment": "new symbols that matched a gone one in more than one way: minted as new, to be looked at"
+    },
+    {
+     "name": "skipped",
+     "type": "boolean",
+     "nullable": false,
+     "default": "false",
+     "comment": "the date was passed over by hand: nothing was read, every count is 0"
+    },
+    {
+     "name": "processed_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "now()",
+     "comment": "when the date was read"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "security_id_runs_pkey",
+     "def": "CREATE UNIQUE INDEX security_id_runs_pkey ON public.security_id_runs USING btree (snapshot_date)",
+     "table": "public.security_id_runs",
+     "columns": [
+      "snapshot_date"
+     ]
+    },
+    {
+     "name": "security_id_runs_run_id_key",
+     "def": "CREATE UNIQUE INDEX security_id_runs_run_id_key ON public.security_id_runs USING btree (run_id)",
+     "table": "public.security_id_runs",
+     "columns": [
+      "run_id"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "security_id_runs_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (snapshot_date)",
+     "table": "public.security_id_runs",
+     "referenced_table": "",
+     "columns": [
+      "snapshot_date"
+     ]
+    },
+    {
+     "name": "security_id_runs_run_id_key",
+     "type": "UNIQUE",
+     "def": "UNIQUE (run_id)",
+     "table": "public.security_id_runs",
+     "referenced_table": "",
+     "columns": [
+      "run_id"
+     ]
+    }
+   ]
+  }
+ ],
+ "relations": [
+  {
+   "table": "public.security_symbols",
+   "columns": [
+    "security_id"
+   ],
+   "cardinality": "zero_or_more",
+   "parent_table": "public.securities",
+   "parent_columns": [
+    "security_id"
+   ],
+   "parent_cardinality": "exactly_one",
+   "def": "FOREIGN KEY (security_id) REFERENCES securities(security_id)"
+  }
+ ]
+}

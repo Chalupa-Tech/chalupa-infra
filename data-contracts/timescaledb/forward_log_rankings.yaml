@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.forward_log_rankings
 name: forward_log_rankings
-version: 1.0.1
+version: 1.1.0
 status: active
 domain: data-estate
 description:
@@ -25,6 +25,7 @@ schema:
       - { name: symbol, physicalType: text, required: true, primaryKey: true }
       - { name: rank, physicalType: int4, required: true }
       - { name: score, physicalType: numeric, required: true }
+      - { name: security_id, physicalType: int8, description: "the id on the entry's date (security_symbols); NULL when the symbol had none or that date's listing was not read; since migration 031" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
 customProperties:

@@ -1,0 +1,68 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.security_id_runs
+name: security_id_runs
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What each listing date changed in the security ids, counted."
+  usage: "One row per date assign_security_ids() has read; look here for renames, symbols handed to another company and ambiguous matches."
+  limitations: "A date is read once: a later complete run of the same date changes nothing."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: security_id_runs
+    physicalName: public.security_id_runs
+    physicalType: table # one row a day
+    properties:
+      - { name: snapshot_date, physicalType: date, required: true, primaryKey: true }
+      - { name: run_id, physicalType: uuid, required: true }
+      - { name: listed, physicalType: int4, required: true }
+      - { name: minted, physicalType: int4, required: true }
+      - { name: renamed, physicalType: int4, required: true }
+      - { name: returned, physicalType: int4, required: true }
+      - { name: gone, physicalType: int4, required: true }
+      - { name: new_number, physicalType: int4, required: true }
+      - { name: handed_over, physicalType: int4, required: true }
+      - { name: ambiguous, physicalType: int4, required: true }
+      - { name: skipped, physicalType: bool, required: true }
+      - { name: processed_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # says how the ids came to be
+  - property: producer
+    value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql)
+  - property: transport
+    value: direct # SQL inside the database, from listing_snapshots
+  - property: readers
+    value:
+      - the guard on the forward log's rows, as forward_log_writer (migration 031)
+      - rig record, as rig_reader, for whether the listing of its entries' date was read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py)
+  - property: clock
+    value: { event: "snapshot_date", receipt: "processed_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/031_security_ids.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "one row per complete listing date", timeliness: "within an hour of a complete run", uniqueness: "primary key (snapshot_date); run_id unique", validity: "none" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a complete listing date without a row in security_id_runs (the job failed, or refused the list); rig record (from the release that writes ids) says when the listing of its entries' date was not read, and names every name without an id", alert: "none; ListingDayMissing watches the snapshot it is made from, not this job" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data # names are Nasdaq Trader's, under its non-commercial-use terms
+  - property: measure
+    value: { kind: table, target: public.security_id_runs }
