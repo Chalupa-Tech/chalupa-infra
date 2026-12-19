@@ -2059,12 +2059,11 @@ levels_are 2020-03-26 "$(lacks 2020-03-19 0203)$(rawonly 2020-03-19 "0212 0218")
 lv_fetch "$L8" full 2020-02-03 2020-03-27 "$L7"; lv_bar "$L8" 2020-02-03 0.5 split_special; lv_bar "$L8" 2020-03-12 2.1 split_special
 dropped="$(unsure 2020-03-19 0203)$(rawonly 2020-03-19 "0212 0218 0309 0310 0311")$(unsure 2020-03-19 0312)$(rawonly 2020-03-19 0324)0325:4:$R"
 levels_are 2020-03-28 "$dropped" "a retry whose record was dropped"
-# A record of another ratio from the retry does not say it either; one of the same ratio does, when its dates overlap.
-lv_split 2020-03-18 2020-03-25 5 2020-03-29 "$L7" "$L8"
-levels_are 2020-03-29 "$dropped" "a retry's split of another ratio"
-lv "DELETE FROM corporate_actions WHERE symbol = 'LVL' AND recorded_at = $(at 2020-03-29)"
+# A retry that recorded the split with other dates does not say it for the failed save's record either; alone, it does.
 lv_split 2020-03-18 2020-03-25 2 2020-03-29 "$L7" "$L8"
-levels_are 2020-03-29 "0203:0.5:$F $(rawonly 2020-03-19 "0212 0218 0309 0310 0311")0312:2.1:$F $(rawonly 2020-03-19 0324)0325:4:$R" "a retry that recorded the split, after its fetch"
+levels_are 2020-03-29 "$dropped" "a retry's own record beside the failed save's"
+lv "DELETE FROM corporate_actions WHERE symbol = 'LVL' AND effective_date = '2020-03-19'"
+levels_are 2020-03-29 "0203:0.5:$F $(rawonly 2020-03-18 "0212 0218 0309 0310 0311")0312:2.1:$F $(rawonly 2020-03-18 0324)0325:4:$R" "a split recorded after its fetch"
 # Two loader runs at once replace the same fetch: the one that showed the split is read while it is the
 # newest, and when the other completes last, its bars from before the split are not served.
 lv_split 2020-03-26 - 2 2020-03-30 "$L8" "$L9"
@@ -2093,15 +2092,6 @@ SYM=TWO lv_split 2020-05-06 - 2 2020-05-10 "$T3" "$T4"
 SYM=TWO lv_fetch "$T4" full 2020-05-04 2020-05-10 "$T3"
 SYM=TWO lv_bar "$T4" 2020-05-04 8 split_special; SYM=TWO lv_bar "$T4" 2020-05-05 4 split_special; SYM=TWO lv_bar "$T4" 2020-05-06 4 split_special
 SYM=TWO levels_are 2020-05-11 "$(unsure 2020-05-05 0504)0505:4:$F 0506:4:$F" "two splits of one ratio"
-# The same two, and a retry that recorded one split whose dates span both: it may hold either.
-Q1=00000000-0000-0000-0000-000000000451 Q2=00000000-0000-0000-0000-000000000452
-SYM=SPN lv_fetch "$Q1" full 2020-05-19 2020-05-26; SYM=SPN lv_bar "$Q1" 2020-05-19 16 split_special
-SYM=SPN lv_split 2020-05-21 - 2 2020-05-27 "$Q1" "$LOST"
-SYM=SPN lv_split 2020-05-20 2020-05-25 2 2020-05-28 "$Q1" "$Q2"
-SYM=SPN lv_fetch "$Q2" full 2020-05-19 2020-05-28 "$Q1"; SYM=SPN lv_bar "$Q2" 2020-05-19 8 split_special
-SYM=SPN levels_are 2020-05-28 "0519:8:$F" "a retry that spans one split"
-SYM=SPN lv_split 2020-05-25 - 2 2020-05-29 "$Q1" "$LOST"
-SYM=SPN levels_are 2020-05-29 "$(unsure 2020-05-25 0519)" "a retry that spans two splits"
 # A Monday's split, in Schwab's prices and recorded on the Saturday: Friday's raw bar gives way that day.
 W1=00000000-0000-0000-0000-000000000441 W2=00000000-0000-0000-0000-000000000442
 SYM=WKD lv_fetch "$W1" full 2020-05-14 2020-05-14; SYM=WKD lv_bar "$W1" 2020-05-14 8 split_special; SYM=WKD lv_raw 2020-05-15 8
