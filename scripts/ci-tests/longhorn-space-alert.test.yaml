@@ -7,7 +7,7 @@ rule_files:
 evaluation_interval: 5m
 
 tests:
-  - name: the nodes as they were on 2026-12-19 are quiet, and dpi3 at 9 GiB fires
+  - name: dpi1 and dpi2 as on 2026-12-19 are quiet, and dpi3 at 9 GiB fires
     interval: 5m
     input_series:
       - series: 'longhorn_cr_disk_maximum_bytes{node="dpi1", disk="d1"}'
@@ -16,30 +16,42 @@ tests:
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="dpi1", disk="d1"}'
         values: '153612189696x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="dpi1", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="dpi1", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="dpi1"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="dpi1", instance="i-dpi1"}'
+        values: '251594313728x60'
       - series: 'longhorn_cr_disk_maximum_bytes{node="dpi2", disk="d1"}'
         values: '251594313728x60'
       - series: 'longhorn_cr_disk_reserved_bytes{node="dpi2", disk="d1"}'
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="dpi2", disk="d1"}'
         values: '148243480576x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="dpi2", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="dpi2", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="dpi2"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="dpi2", instance="i-dpi2"}'
+        values: '251594313728x60'
       - series: 'longhorn_cr_disk_maximum_bytes{node="dpi3", disk="d1"}'
         values: '251594313728x60'
       - series: 'longhorn_cr_disk_reserved_bytes{node="dpi3", disk="d1"}'
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="dpi3", disk="d1"}'
         values: '179032058880x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="dpi3", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="dpi3", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="dpi3"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="dpi3", instance="i-dpi3"}'
+        values: '251594313728x60'
     alert_rule_test:
       - eval_time: 20m
         alertname: LonghornRoomLow
@@ -47,7 +59,7 @@ tests:
       - eval_time: 35m
         alertname: LonghornRoomLow
         exp_alerts:
-          - exp_labels: {severity: warning, node: dpi3}
+          - exp_labels: {severity: warning, node: dpi3, cause: low-room}
 
   - name: the limit is 15 GiB
     interval: 5m
@@ -58,25 +70,33 @@ tests:
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
         values: '172696982119x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
       - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
         values: '251594313728x60'
       - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
         values: '172482233754x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
     alert_rule_test:
       - eval_time: 1h
         alertname: LonghornRoomLow
         exp_alerts:
-          - exp_labels: {severity: warning, node: a}
+          - exp_labels: {severity: warning, node: a, cause: low-room}
 
   - name: a disk promised past its limit fires
     interval: 5m
@@ -87,15 +107,19 @@ tests:
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
         values: '194064444416x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
     alert_rule_test:
       - eval_time: 1h
         alertname: LonghornRoomLow
         exp_alerts:
-          - exp_labels: {severity: warning, node: a}
+          - exp_labels: {severity: warning, node: a, cause: low-room}
 
   - name: a node or a disk closed to replicas is left out
     interval: 5m
@@ -106,26 +130,59 @@ tests:
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="tpi1", disk="d1"}'
         values: '187621993472x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="tpi1", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="tpi1", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="tpi1"}'
         values: '0x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="tpi1", instance="i-tpi1"}'
+        values: '251594313728x60'
       - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
         values: '251594313728x60'
       - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
         values: '187621993472x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
         values: '0x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
     alert_rule_test:
       - eval_time: 1h
         alertname: LonghornRoomLow
         exp_alerts: []
 
-  - name: a full disk beside one with room is quiet, and one beside a closed disk fires
+  - name: a disk that is not ready, so of size 0, raises neither alert
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '187621993472x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: LonghornRoomLow
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: LonghornDiskFilling
+        exp_alerts: []
+
+  - name: a full disk beside one with room is quiet, and beside a closed or unready one fires
     interval: 5m
     input_series:
       - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
@@ -134,16 +191,22 @@ tests:
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
         values: '187621993472x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
       - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d2"}'
         values: '251594313728x60'
       - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d2"}'
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d2"}'
         values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d2"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d2"}'
         values: '1x60'
       - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
@@ -152,23 +215,54 @@ tests:
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
         values: '187621993472x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
       - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d2"}'
         values: '251594313728x60'
       - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d2"}'
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d2"}'
         values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d2"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d2"}'
         values: '0x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="c", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="c", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="c", disk="d1"}'
+        values: '187621993472x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="c", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="c", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="c"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="c", instance="i-c"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="c", disk="d2"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="c", disk="d2"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="c", disk="d2"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="c", disk="d2"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="c", disk="d2"}'
+        values: '1x60'
     alert_rule_test:
       - eval_time: 1h
         alertname: LonghornRoomLow
         exp_alerts:
-          - exp_labels: {severity: warning, node: b}
+          - exp_labels: {severity: warning, node: b, cause: low-room}
+          - exp_labels: {severity: warning, node: c, cause: low-room}
 
   - name: a replica move of 25 minutes is quiet
     interval: 5m
@@ -179,10 +273,14 @@ tests:
         values: '62898578432x60'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
         values: '145746062336x3 183327026176x4 145746062336x50'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
       - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
         values: '1x60'
       - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
         values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
     alert_rule_test:
       - eval_time: 35m
         alertname: LonghornRoomLow
@@ -194,7 +292,7 @@ tests:
         alertname: LonghornRoomLow
         exp_alerts: []
 
-  - name: series that stop are reported
+  - name: the exporter gone is reported for every node
     interval: 5m
     input_series:
       - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
@@ -203,39 +301,370 @@ tests:
         values: '62898578432x6'
       - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
         values: '145746062336x6'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x6'
       - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
         values: '1x6'
       - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
         values: '1x6'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
+        values: '251594313728x6'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
+        values: '62898578432x6'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
+        values: '145746062336x6'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x6'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
+        values: '1x6'
+      - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
+        values: '1x6'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LonghornRoomLow
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a, cause: no-data}
+          - exp_labels: {severity: warning, node: b, cause: no-data}
+
+  - name: one node without its maximum_bytes series is reported, the other is quiet
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
     alert_rule_test:
       - eval_time: 1h
         alertname: LonghornRoomLow
-        exp_alerts: []
-      - eval_time: 2h30m
+        exp_alerts:
+          - exp_labels: {severity: warning, node: b, cause: no-data}
+
+  - name: one node without its reserved_bytes series is reported, the other is quiet
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
+    alert_rule_test:
+      - eval_time: 1h
         alertname: LonghornRoomLow
         exp_alerts:
-          - exp_labels: {severity: warning, node: not reported}
+          - exp_labels: {severity: warning, node: b, cause: no-data}
+
+  - name: one node without its scheduled_bytes series is reported, the other is quiet
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: b, cause: no-data}
+
+  - name: one node without its available_bytes series is reported, the other is quiet
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: b, cause: no-data}
+
+  - name: one node without its allow_scheduling series is reported, the other is quiet
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: b, cause: no-data}
+
+  - name: one node without its node series is reported, the other is quiet
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
+        values: '145746062336x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '125797156864x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
+        values: '251594313728x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: b, cause: no-data}
+
+  - name: a second exporter pod during a rollout does not break the rules
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '183327026176x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '75478294118x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1", instance="new"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1", instance="new"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1", instance="new"}'
+        values: '183327026176x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1", instance="new"}'
+        values: '75478294118x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1", instance="new"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a", instance="new"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: LonghornRoomLow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a, cause: low-room}
+      - eval_time: 1h
+        alertname: LonghornDiskFilling
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
 
   - name: a disk over 65% used fires after 30m, the 14-day high of 54% does not
     interval: 5m
     input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '85542066667x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
       - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
         values: '251594313728x60'
-      - series: 'longhorn_node_storage_usage_bytes{node="a", instance="i-a"}'
-        values: '166052247060x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="b", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="b", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="b", disk="d1"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="b", disk="d1"}'
+        values: '90573952942x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="b", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="b"}'
+        values: '1x60'
       - series: 'longhorn_node_storage_capacity_bytes{node="b", instance="i-b"}'
         values: '251594313728x60'
-      - series: 'longhorn_node_storage_usage_bytes{node="b", instance="i-b"}'
-        values: '161020360785x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="dpi3", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="dpi3", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="dpi3", disk="d1"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="dpi3", disk="d1"}'
+        values: '115733384314x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="dpi3", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="dpi3"}'
+        values: '1x60'
       - series: 'longhorn_node_storage_capacity_bytes{node="dpi3", instance="i-dpi3"}'
         values: '251594313728x60'
-      - series: 'longhorn_node_storage_usage_bytes{node="dpi3", instance="i-dpi3"}'
-        values: '135860929413x60'
     alert_rule_test:
       - eval_time: 20m
         alertname: LonghornDiskFilling
         exp_alerts: []
       - eval_time: 35m
+        alertname: LonghornDiskFilling
+        exp_alerts:
+          - exp_labels: {severity: warning, node: a}
+
+  - name: a full disk is not averaged away by an emptier one
+    interval: 5m
+    input_series:
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d1"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d1"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d1"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d1"}'
+        values: '50318862745x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d1"}'
+        values: '1x60'
+      - series: 'longhorn_cr_node_allow_scheduling{node="a"}'
+        values: '1x60'
+      - series: 'longhorn_node_storage_capacity_bytes{node="a", instance="i-a"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_maximum_bytes{node="a", disk="d2"}'
+        values: '251594313728x60'
+      - series: 'longhorn_cr_disk_reserved_bytes{node="a", disk="d2"}'
+        values: '62898578432x60'
+      - series: 'longhorn_cr_disk_scheduled_bytes{node="a", disk="d2"}'
+        values: '0x60'
+      - series: 'longhorn_cr_disk_available_bytes{node="a", disk="d2"}'
+        values: '150956588236x60'
+      - series: 'longhorn_cr_disk_allow_scheduling{node="a", disk="d2"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 1h
         alertname: LonghornDiskFilling
         exp_alerts:
           - exp_labels: {severity: warning, node: a}

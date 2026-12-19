@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Unit tests for LonghornRoomLow and LonghornDiskFilling (platform phase-155):
 # renders alert-rules.yaml, takes the two rules out, checks that every
-# longhorn_cr_* series they read is one the kube-state-metrics config makes and
-# may read, and runs them against longhorn-space-alert.test.yaml.
+# longhorn_cr_* series they read is one the rendered longhorn-state-metrics
+# makes, may read and is scraped for, and runs the rules against
+# longhorn-space-alert.test.yaml.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
 # No cluster, no network, no listening port.
 set -euo pipefail
@@ -20,9 +21,16 @@ printf 'apiVersion: v2\nname: rules\nversion: 0.0.0\n' >"$work/chart/Chart.yaml"
 cp "$root/k8s/platform/observability/templates/alert-rules.yaml" "$work/chart/templates/"
 helm template rules "$work/chart" >"$work/render.yaml"
 
-WORK="$work" ROOT="$root" python3 -I - <<'PY' || fail "extracting the rules"
+# The exporter: our own template and file, without the upstream Longhorn chart.
+mkdir -p "$work/exporter/templates" "$work/exporter/files"
+printf 'apiVersion: v2\nname: exporter\nversion: 0.0.0\n' >"$work/exporter/Chart.yaml"
+cp "$root/k8s/platform/longhorn/templates/state-metrics.yaml" "$work/exporter/templates/"
+cp "$root/k8s/platform/longhorn/files/state-metrics.yaml" "$work/exporter/files/"
+helm template longhorn "$work/exporter" >"$work/exporter.yaml"
+
+WORK="$work" python3 -I - <<'PY' || fail "extracting the rules"
 import os, re, yaml
-work, root = os.environ["WORK"], os.environ["ROOT"]
+work = os.environ["WORK"]
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
 names = ["LonghornDiskFilling", "LonghornRoomLow"]
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
@@ -31,11 +39,34 @@ for r in rules:
     assert r.pop("annotations")["summary"]
 read = {m for r in rules for m in re.findall(r"longhorn_cr_\w+", r["expr"])}
 
-values = yaml.safe_load(open(os.path.join(root, "k8s/platform/observability/values.yaml")))
-ksm = values["victoria-metrics-k8s-stack"]["kube-state-metrics"]
-crs = ksm["customResourceState"]
-assert crs["enabled"] is True
-(res,) = crs["config"]["spec"]["resources"]
+docs = [d for d in yaml.safe_load_all(open(os.path.join(work, "exporter.yaml"))) if d]
+kinds = {d["kind"]: d for d in docs}
+assert len(kinds) == len(docs), [d["kind"] for d in docs]
+name = "longhorn-state-metrics"
+for kind in ("Role", "ClusterRole"):
+    b = kinds[kind + "Binding"]
+    assert b["roleRef"]["kind"] == kind and b["roleRef"]["name"] == kinds[kind]["metadata"]["name"] == name
+    assert b["subjects"] == [{"kind": "ServiceAccount", "name": kinds["ServiceAccount"]["metadata"]["name"], "namespace": "longhorn-system"}]
+assert kinds["Role"]["metadata"]["namespace"] == "longhorn-system"
+assert kinds["Role"]["rules"] == [{"apiGroups": ["longhorn.io"], "resources": ["nodes"], "verbs": ["list", "watch"]}]
+assert kinds["ClusterRole"]["rules"] == [{"apiGroups": ["apiextensions.k8s.io"], "resources": ["customresourcedefinitions"], "verbs": ["list", "watch"]}]
+pod = kinds["Deployment"]["spec"]["template"]
+(box,) = pod["spec"]["containers"]
+assert pod["spec"]["serviceAccountName"] == name
+assert {"--custom-resource-state-only=true", "--namespaces=longhorn-system",
+        "--custom-resource-state-config-file=/etc/customresourcestate/config.yaml"} <= set(box["args"])
+assert box["volumeMounts"][0]["mountPath"] == "/etc/customresourcestate"
+assert pod["spec"]["volumes"][0]["configMap"]["name"] == kinds["ConfigMap"]["metadata"]["name"]
+# Scrape -> Service -> pod, with the series' own node label kept.
+(end,) = kinds["VMServiceScrape"]["spec"]["endpoints"]
+(port,) = kinds["Service"]["spec"]["ports"]
+assert end["honorLabels"] is True and end["port"] == port["name"]
+assert port["targetPort"] in [p["name"] for p in box["ports"]]
+assert kinds["VMServiceScrape"]["spec"]["selector"]["matchLabels"].items() <= kinds["Service"]["metadata"]["labels"].items()
+assert kinds["Service"]["spec"]["selector"].items() <= pod["metadata"]["labels"].items()
+
+crs = yaml.safe_load(kinds["ConfigMap"]["data"]["config.yaml"])
+(res,) = crs["spec"]["resources"]
 assert res["groupVersionKind"] == {"group": "longhorn.io", "version": "v1beta2", "kind": "Node"}
 assert res["labelsFromPath"] == {"node": ["metadata", "name"]}
 made = {}
@@ -48,15 +79,15 @@ want = {
     "longhorn_cr_disk_allow_scheduling": (["spec", "disks"], "disk", ["allowScheduling"]),
     "longhorn_cr_disk_reserved_bytes": (["spec", "disks"], "disk", ["storageReserved"]),
     "longhorn_cr_disk_maximum_bytes": (["status", "diskStatus"], "disk", ["storageMaximum"]),
+    "longhorn_cr_disk_available_bytes": (["status", "diskStatus"], "disk", ["storageAvailable"]),
     "longhorn_cr_disk_scheduled_bytes": (["status", "diskStatus"], "disk", ["storageScheduled"]),
 }
 assert made == want, made
 assert read == set(want), ("series read vs made", sorted(read ^ set(want)))
-assert {"apiGroups": ["longhorn.io"], "resources": ["nodes"], "verbs": ["list", "watch"]} in ksm["rbac"]["extraRules"]
 yaml.safe_dump({"groups": [{"name": "longhorn-space", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 
 cp "$root/scripts/ci-tests/longhorn-space-alert.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
-echo "PASS: LonghornRoomLow, LonghornDiskFilling, and the kube-state-metrics series they read"
+echo "PASS: LonghornRoomLow, LonghornDiskFilling, and the exporter behind them"

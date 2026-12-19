@@ -1,0 +1,58 @@
+# kube-state-metrics custom resource config; templates/state-metrics.yaml.
+kind: CustomResourceStateMetrics
+spec:
+  resources:
+    - groupVersionKind:
+        group: longhorn.io
+        version: v1beta2
+        kind: Node
+      metricNamePrefix: longhorn_cr
+      labelsFromPath:
+        node: [metadata, name]
+      metrics:
+        - name: node_allow_scheduling
+          help: "1 if Longhorn may place replicas on this node"
+          each:
+            type: Gauge
+            gauge:
+              path: [spec, allowScheduling]
+        - name: disk_allow_scheduling
+          help: "1 if Longhorn may place replicas on this disk"
+          each:
+            type: Gauge
+            gauge:
+              path: [spec, disks]
+              labelFromKey: disk
+              valueFrom: [allowScheduling]
+        - name: disk_reserved_bytes
+          help: "Bytes of the disk Longhorn never promises"
+          each:
+            type: Gauge
+            gauge:
+              path: [spec, disks]
+              labelFromKey: disk
+              valueFrom: [storageReserved]
+        - name: disk_maximum_bytes
+          help: "Size of the disk, 0 while it is not ready"
+          each:
+            type: Gauge
+            gauge:
+              path: [status, diskStatus]
+              labelFromKey: disk
+              valueFrom: [storageMaximum]
+        - name: disk_available_bytes
+          help: "Free bytes on the disk"
+          each:
+            type: Gauge
+            gauge:
+              path: [status, diskStatus]
+              labelFromKey: disk
+              valueFrom: [storageAvailable]
+        - name: disk_scheduled_bytes
+          help: "Full size of every replica promised to the disk"
+          each:
+            type: Gauge
+            gauge:
+              path: [status, diskStatus]
+              labelFromKey: disk
+              valueFrom: [storageScheduled]

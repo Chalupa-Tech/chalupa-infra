@@ -1208,47 +1208,61 @@ spec:
             summary: "Backups of {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.persistentvolumeclaim {{ "}}" }} are not being watched"
             description: "kube_persistentvolumeclaim_info has had no series for this claim for 2h, so LonghornBackupMissing cannot tell which volume to check; it drops the claim 6h after the series stops. Check that the claim exists under this name and that kube-state-metrics is scraped; if the claim was renamed, update both rules: docs/runbooks/longhorn-backups.md in chalupa-infra."
 
-        # Room left to promise on a node's best disk: its size, less the
-        # reserve, less the full size of every replica on it. Longhorn refuses
-        # a replica larger than this, and a trim does not change it. The
-        # longhorn_cr_* series come from kube-state-metrics reading Longhorn's
-        # node records (observability values, customResourceState). Nodes and
-        # disks closed to new replicas are left out (tpi1). Correct while
-        # storage-over-provisioning-percentage is 100.
+        # cause low-room: room left to promise on a node's best disk, which is
+        # its size, less the reserve, less the full size of every replica on
+        # it. Longhorn refuses a replica larger than this, and a trim does not
+        # change it. Nodes and disks closed to new replicas are left out
+        # (tpi1), and so is a disk that is not ready, whose size reads 0.
+        # Correct while storage-over-provisioning-percentage is 100.
         # 15 GiB: on 2026-12-19 dpi3 had 9 and could not take a volume; the
         # others had 32 and 37 at a 25% reserve, and the volumes other than
-        # the databases' and vmsingle's are 5 to 10. 30m rides out a replica move,
-        # which counts on both disks. The second half fires, as node "not reported",
-        # when the series are gone, so an upgrade that breaks them is seen.
+        # the databases' and vmsingle's are 5 to 10. 30m rides out a replica
+        # move, which counts on both disks.
+        # cause no-data: a node whose longhorn-manager reports a disk, but which
+        # lacks any of the longhorn_cr_* series this rule and the next one
+        # read (k8s/platform/longhorn/templates/state-metrics.yaml).
         - alert: LonghornRoomLow
           expr: |
-            (
+            label_replace(
               max by (node) (
                 (
-                  longhorn_cr_disk_maximum_bytes
-                  - on (node, disk) longhorn_cr_disk_reserved_bytes
-                  - on (node, disk) longhorn_cr_disk_scheduled_bytes
+                  max by (node, disk) (longhorn_cr_disk_maximum_bytes)
+                  - max by (node, disk) (longhorn_cr_disk_reserved_bytes)
+                  - max by (node, disk) (longhorn_cr_disk_scheduled_bytes)
                 )
-                and on (node, disk) longhorn_cr_disk_allow_scheduling == 1
+                and max by (node, disk) (longhorn_cr_disk_maximum_bytes) > 0
+                and max by (node, disk) (longhorn_cr_disk_allow_scheduling) == 1
                 and on (node) longhorn_cr_node_allow_scheduling == 1
-              ) / 1024 / 1024 / 1024 < 15
-            )
-            or label_replace(absent_over_time(longhorn_cr_disk_scheduled_bytes[1h]), "node", "not reported", "", "")
+              ) / 1024 / 1024 / 1024 < 15,
+              "cause", "low-room", "", "")
+            or label_replace(
+              max by (node) (longhorn_node_storage_capacity_bytes) > 0
+              unless on (node) (
+                max by (node, disk) (longhorn_cr_disk_maximum_bytes)
+                and max by (node, disk) (longhorn_cr_disk_reserved_bytes)
+                and max by (node, disk) (longhorn_cr_disk_scheduled_bytes)
+                and max by (node, disk) (longhorn_cr_disk_available_bytes)
+                and max by (node, disk) (longhorn_cr_disk_allow_scheduling)
+                and on (node) longhorn_cr_node_allow_scheduling
+              ),
+              "cause", "no-data", "", "")
           for: 30m
           labels:
             severity: warning
           annotations:
-            summary: "Longhorn has little room for new volumes on node {{ "{{" }} $labels.node {{ "}}" }}"
-            description: "Less than 15 GiB is left to promise to new volumes, or, for node \"not reported\", kube-state-metrics has exported no Longhorn disk series for an hour. Trimming does not help: move, remove or recreate a replica smaller. docs/runbooks/longhorn-backups.md, \"When a space alert fires\", in chalupa-infra."
+            summary: "Longhorn room for new volumes on {{ "{{" }} $labels.node {{ "}}" }}: {{ "{{" }} $labels.cause {{ "}}" }}"
+            description: "low-room: less than 15 GiB is left to promise to new volumes on this node. Trimming does not help: move, remove or recreate a replica smaller. no-data: longhorn-state-metrics is not exporting this node's disk figures, so neither space alert can see it. docs/runbooks/longhorn-backups.md, \"When a space alert fires\", in chalupa-infra."
 
-        # Real use of Longhorn's disk. Longhorn stops placing replicas when
-        # less than 25% of a disk would stay free
+        # Real use of each disk. Longhorn refuses a replica when less than 25%
+        # of the disk would stay free after it
         # (storage-minimal-available-percentage), which is 75% used; 65% leaves
         # about 23 GiB of a dpi disk before that. Highest in the 14 days to
         # 2026-12-19: 54% (dpi3). NodeDiskPressure, at 85%, is after the refusal.
         - alert: LonghornDiskFilling
           expr: |
-            max by (node) (longhorn_node_storage_usage_bytes / longhorn_node_storage_capacity_bytes) * 100 > 65
+            max by (node) (
+              100 * (1 - max by (node, disk) (longhorn_cr_disk_available_bytes) / (max by (node, disk) (longhorn_cr_disk_maximum_bytes) > 0))
+            ) > 65
           for: 30m
           labels:
             severity: warning
