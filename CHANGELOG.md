@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase 144: losing a node no longer takes the market database with it)
+
+- `timescaledb` runs two instances, one on `dpi2` and one on `dpi3`; CloudNativePG promotes the replica when the primary is lost.
+  A commit waits for the replica while there is one (`dataDurability: preferred`), and nothing is promoted that might lack an acknowledged write (`failoverQuorum`).
+  Adding the node rule restarts the primary once.
+- A replica that has not streamed for five minutes is not ready, so commits stop waiting for it.
+  Cut off while its node still probed it, the rehearsal's replica stalled every write for as long as the cut lasted.
+- A primary that loses the network closes its open sessions at once (`smartShutdownTimeout: 0`, was 180 s).
+- An absent replica keeps at most 10 GB of WAL on the primary (`max_slot_wal_keep_size`, was no limit); past that it is cloned again.
+- The CloudNativePG operator runs two replicas, both at site-dpi.
+  Its only one was on `tpi1`, so losing the link between the homes also lost the failover.
+- `vmsingle` follows, and Grafana avoids, the primary's node, not either instance's.
+
+### Added (platform phase 144)
+
+- `MarketDatabaseNoReplica` and `MarketDatabaseReplicaLagging`, with a rule test in CI.
+- `scripts/timescaledb/rehearse-replicas.sh`: restores the last backup into a namespace of its own and kills and cuts off each instance, counting acknowledged rows that went missing.
+- The data register may name the volume `schwab-ddowell/timescaledb-2`.
+
 ### Changed (fw-infra phase-13: losing dpi2 no longer takes the cluster's quorum with it)
 
 - `dpi3` has its own wg0 tunnels to `oracle1` and `tpi1` (10.100.0.4, UDP 51822 on the Dustin router), and `oracle1` and `tpi1` have a direct one.

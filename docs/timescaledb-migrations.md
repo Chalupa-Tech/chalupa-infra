@@ -37,7 +37,7 @@ Migration 006 replaced the three functions, so if the ledger is ever lost on a c
 A clean run leaves no Job behind (`HookSucceeded` deletes it), so read the table:
 
 ```bash
-kubectl exec -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market -c "SELECT name, left(checksum, 12), applied_at, baseline FROM migrations.schema_migrations ORDER BY name"
+kubectl exec -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market -c "SELECT name, left(checksum, 12), applied_at, baseline FROM migrations.schema_migrations ORDER BY name"
 ```
 
 A failed Job stays for its logs until the next sync: `kubectl logs -n schwab-ddowell job/timescaledb-migrate`.
@@ -64,7 +64,7 @@ PW="$(kubectl get secret -n schwab-ddowell timescaledb-superuser -o jsonpath='{.
 # printf is a shell builtin and the password travels on stdin, so it is in no process arguments
 # and not in the kubectl exec request. Generated passwords are alphanumeric (no quotes to escape).
 printf "SET log_statement = 'none';\n\\set pw '%s'\nALTER ROLE postgres PASSWORD :'pw';\n" "$PW" \
-  | kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market -v ON_ERROR_STOP=1
+  | kubectl exec -i -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market -v ON_ERROR_STOP=1
 unset PW
 # Only after the ALTER succeeded (a failed sync does not retry by itself):
 kubectl -n argocd patch application schwab-ddowell-timescaledb --type merge -p '{"operation":{"sync":{}}}'
@@ -114,7 +114,7 @@ CI runs it in `scripts/ci-tests/timescaledb-migrations-db-test.sh`, with one del
 Against the live database (read-only, rolled back):
 
 ```bash
-PSQL="kubectl exec -i -n schwab-ddowell timescaledb-1 -c postgres -- psql -U postgres -d market" \
+PSQL="kubectl exec -i -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market" \
   k8s/apps/schwab/timescaledb/checks/restricted-grants.sh
 ```
 
