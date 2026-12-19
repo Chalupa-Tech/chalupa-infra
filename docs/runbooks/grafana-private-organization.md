@@ -31,7 +31,12 @@ A change takes effect at the next login; sign out of Grafana to get it.
 To open the account's dashboard, switch organization in the menu at the top left.
 
 **If nobody can log in:** open `https://grafana.chalupatech.com/login?disableAutoLogin=true` and log in as Grafana's own admin, whose name and password are at OpenBao `secret/platform/grafana/admin-password`.
-Then revert the change to `auth.generic_oauth`.
+The Job below logs in with the same password on every sync, so a password that has drifted shows there as `HTTP 401`; then reset Grafana's copy to OpenBao's, which a restart does not do: `grafana cli admin reset-admin-password` in the Grafana pod.
+Then correct `org_mapping` or the groups.
+Do not go back to `role_attribute_path: grafana_role`: it made every OpenBao login an Admin of the main organization, and its claim is being removed.
+
+**To take someone's access away**, removing the group is not enough: a login that is refused changes nothing in Grafana, and open sessions go on.
+After `deploy-infra` has run, log in as Grafana's own admin, open the user under Administration, Users and access, Users, remove the organization there and choose "Force logout from all devices".
 
 ## Who can read the account's data
 
@@ -78,3 +83,4 @@ bash -c 'set -o pipefail; export BAO_ADDR=https://openbao.chalupatech.com; opens
 - `the OpenBao role ... not ready`: `deploy-infra` has not written the role yet; sync again when it has finished.
 - `HTTP 401`: the admin password in OpenBao is not the one in Grafana's database.
 - `has id N, but ORG_ID says M`: Grafana was rebuilt and numbered the organization differently; correct `grafanaPrivateOrg.id` and `org_mapping` together.
+  Do it before anyone logs in: until then `org_mapping` gives `grafana-schwab-ddowell` whatever organization has id M.
