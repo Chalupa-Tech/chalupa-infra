@@ -220,7 +220,11 @@ $function$;
 REVOKE ALL ON FUNCTION public.assign_security_ids(integer, jsonb) FROM PUBLIC;
 
 -- The id of each pick and ranked name, resolved on the entry's date. Null when the symbol has none, which the rig reports.
+-- The scan and the lock the lint warns of cost nothing here: both tables are empty (0 rows on 2026-12-19, before
+-- the first real entry) and `securities` is made above.
+-- squawk-ignore adding-foreign-key-constraint
 ALTER TABLE public.forward_log_lines    ADD COLUMN IF NOT EXISTS security_id bigint REFERENCES public.securities (security_id);
+-- squawk-ignore adding-foreign-key-constraint
 ALTER TABLE public.forward_log_rankings ADD COLUMN IF NOT EXISTS security_id bigint REFERENCES public.securities (security_id);
 
 COMMENT ON TABLE public.securities IS
