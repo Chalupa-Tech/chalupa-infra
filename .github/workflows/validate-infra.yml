@@ -61,6 +61,7 @@ jobs:
       changescope: ${{ steps.filter.outputs.changescope }}
       deploydetect: ${{ steps.filter.outputs.deploydetect }}
       tailscale: ${{ steps.filter.outputs.tailscale }}
+      sessioncert: ${{ steps.filter.outputs.sessioncert }}
       openbaorehearsal: ${{ steps.filter.outputs.openbaorehearsal }}
       sharadarscripts: ${{ steps.filter.outputs.sharadarscripts }}
       sessionaccess: ${{ steps.filter.outputs.sessionaccess }}
@@ -173,6 +174,11 @@ jobs:
               - 'ansible/roles/tailscale_install/**'
               - 'scripts/ci-tests/tailscale-tag-test.sh'
               - '.github/workflows/validate-infra.yml'
+            sessioncert:
+              - 'scripts/session-access/issue-session-cert.sh'
+              - 'scripts/ci-tests/issue-session-cert-test.sh'
+              - 'ansible/inventory/hosts.yml'
+              - '.github/workflows/validate-infra.yml'
             dataregister:
               - 'data-contracts/**'
               - 'scripts/data-register/**'
@@ -276,6 +282,18 @@ jobs:
 
       - name: Test the tailscale_install tag read and assert
         run: scripts/ci-tests/tailscale-tag-test.sh
+
+  session-cert-test:
+    name: Session Certificate Script Test
+    needs: changes
+    if: needs.changes.outputs.sessioncert == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test the kubeconfig issue-session-cert.sh writes
+        run: scripts/ci-tests/issue-session-cert-test.sh
 
   image-check-inputs-test:
     name: Image Check Inputs Test

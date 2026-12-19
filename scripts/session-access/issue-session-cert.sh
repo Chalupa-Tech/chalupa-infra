@@ -6,8 +6,13 @@
 #
 #   scripts/session-access/issue-session-cert.sh <output-kubeconfig> [days]
 #
+# The default context uses the admin context's server, with its
+# tls-server-name when it has one. Beside it goes one
+# context per control-plane server (chalupa-dpi2, ...), for when the default
+# address does not answer (platform phase 158).
+#
 # The output is built new in a 0600 temporary file beside it, checked (one
-# user, one context, the API answering to it as claude-session), and moved
+# user, the expected contexts, the API answering to it as claude-session), and moved
 # into place in one rename, so a failed run leaves the old file as it was
 # and no earlier user or context survives in it. The output may not be a
 # kubeconfig this script runs with: that would put admin credentials in
@@ -17,6 +22,9 @@ set -euo pipefail
 out=${1:?usage: issue-session-cert.sh <output-kubeconfig> [days]}
 days=${2:-180}
 user=claude-session
+# The control-plane servers: k3s_servers, k3s_ha_servers and k3s_oci_servers
+# in ansible/inventory/hosts.yml.
+servers=(dpi2 dpi3 oracle1)
 k() { kubectl --request-timeout=20s "$@"; }
 
 out_dir=$(cd "$(dirname "$out")" && pwd -P)
@@ -49,6 +57,9 @@ trap cleanup EXIT
 # The admin context's server and CA, flattened so a CA kept in a file is
 # inlined, read and checked before any CSR exists.
 server=$(kubectl config view --minify --flatten -o jsonpath='{.clusters[0].cluster.server}')
+# The name to check the server's certificate against, when it is not the
+# server's own (k8s.chalupatech.com needs one); empty otherwise.
+tls_name=$(kubectl config view --minify --flatten -o jsonpath='{.clusters[0].cluster.tls-server-name}')
 kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
   | base64 -d > "$work/ca.pem"
 # A server URL carrying user:password@ would copy that credential into
@@ -108,17 +119,25 @@ subject=${subject# }
 [ "$subject" = "CN=$user" ] || { echo "unexpected subject: $subject" >&2; exit 1; }
 
 kubectl --kubeconfig="$tmp_out" config set-cluster chalupa --server="$server" \
+  ${tls_name:+--tls-server-name="$tls_name"} \
   --certificate-authority="$work/ca-certs.pem" --embed-certs=true >/dev/null
 kubectl --kubeconfig="$tmp_out" config set-credentials "$user" \
   --client-certificate="$work/cert.pem" --client-key="$work/key.pem" --embed-certs=true >/dev/null
 kubectl --kubeconfig="$tmp_out" config set-context "$user" --cluster=chalupa --user="$user" >/dev/null
+want_contexts=$user
+for s in "${servers[@]}"; do
+  kubectl --kubeconfig="$tmp_out" config set-cluster "chalupa-$s" --server="https://$s.tailbecff0.ts.net:6443" \
+    --certificate-authority="$work/ca-certs.pem" --embed-certs=true >/dev/null
+  kubectl --kubeconfig="$tmp_out" config set-context "chalupa-$s" --cluster="chalupa-$s" --user="$user" >/dev/null
+  want_contexts+=$'\n'"chalupa-$s"
+done
 kubectl --kubeconfig="$tmp_out" config use-context "$user" >/dev/null
 
-# One user and one context, and the API answers to it as claude-session,
+# One user, only the contexts above, and the API answers to it as claude-session,
 # before it replaces anything.
 users=$(kubectl --kubeconfig="$tmp_out" config view -o jsonpath='{range .users[*]}{.name}{"\n"}{end}')
 contexts=$(kubectl --kubeconfig="$tmp_out" config view -o jsonpath='{range .contexts[*]}{.name}{"\n"}{end}')
-[ "$users" = "$user" ] && [ "$contexts" = "$user" ] \
+[ "$users" = "$user" ] && [ "$(sort <<< "$contexts")" = "$(sort <<< "$want_contexts")" ] \
   || { echo "the new kubeconfig holds other users or contexts" >&2; exit 1; }
 who=$(kubectl --kubeconfig="$tmp_out" --request-timeout=20s auth whoami -o jsonpath='{.status.userInfo.username}')
 [ "$who" = "$user" ] || { echo "the API does not see the new certificate as $user ($who)" >&2; exit 1; }
