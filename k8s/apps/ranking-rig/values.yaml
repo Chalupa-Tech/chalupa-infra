@@ -69,15 +69,16 @@ nodeSelector:
   compute-class: pi5
   topology.kubernetes.io/zone: site-dpi
 
-# For the first trial over the whole price universe (news-signals phase 2t), then
-# both set from its measured peak. The request keeps the Job off dpi1, which has
-# 8 GB.
+# From measured peaks over the whole price universe (rig v0.8.0, 2026-12-18): 928 MiB
+# for a trial with no fitted model, 1,247 MiB for a monthly LightGBM replay of 5,371
+# names. The limit leaves room for a real run's features and gate replays, which are
+# not measured; measure the first such run and set both again.
 resources:
   requests:
     cpu: 100m
-    memory: 6Gi
+    memory: 1536Mi
   limits:
-    memory: 8Gi
+    memory: 3Gi
 
 # /tmp, an emptyDir: the root filesystem is read-only.
 tmpSizeLimit: 2Gi
