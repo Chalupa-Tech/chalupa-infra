@@ -1,0 +1,84 @@
+# One instance, no backups and no WAL archive, on purpose (design section 11):
+# the pull files and the diffs beside them rebuild every row, and a backup
+# would be one more licensed copy to delete on a breach.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    app.kubernetes.io/name: {{ .Values.name }}
+    app.kubernetes.io/component: database
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  instances: 1
+  # The {{ .Values.name }}-superuser Secret is the migration Job's login. It
+  # exists only in this namespace.
+  enableSuperuserAccess: true
+  imageName: {{ .Values.image.name }}
+
+  storage:
+    size: {{ .Values.storage.size }}
+    storageClass: {{ .Values.storage.storageClass }}
+
+  affinity:
+    nodeSelector:
+      {{- toYaml .Values.nodeSelector | nindent 6 }}
+
+  postgresql:
+    shared_preload_libraries:
+      - timescaledb
+    parameters:
+      shared_buffers: 256MB
+      work_mem: 16MB
+      maintenance_work_mem: 128MB
+      max_wal_size: 2GB
+      wal_level: replica
+      wal_compression: lz4
+      timescaledb.telemetry_level: "off"
+      # An error's text can quote a row, and so can the statement that failed:
+      # no statement is logged, and an error is its first line only.
+      log_statement: none
+      log_min_error_statement: panic
+      log_error_verbosity: terse
+      log_min_duration_statement: "-1"
+
+  bootstrap:
+    initdb:
+      encoding: UTF8
+      database: {{ .Values.database }}
+      owner: postgres
+      # The owner is postgres, so its Secret is the superuser's (one Secret per
+      # role: platform phase 132).
+      secret:
+        name: {{ .Values.name }}-superuser
+      postInitSQL:
+        # PUBLIC may connect to these two by default; the logins have no business there.
+        - REVOKE ALL ON DATABASE postgres FROM PUBLIC
+        - REVOKE ALL ON DATABASE template1 FROM PUBLIC
+      postInitTemplateSQL:
+        - CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '2.32.3'
+      postInitApplicationSQL:
+        # Nothing for PUBLIC: each login is granted what it needs by name (migration 002).
+        - REVOKE ALL ON DATABASE {{ .Values.database }} FROM PUBLIC
+        - REVOKE ALL ON SCHEMA public FROM PUBLIC
+        # A large object is storage any login could otherwise write.
+        - REVOKE EXECUTE ON FUNCTION pg_catalog.lo_creat(integer), pg_catalog.lo_create(oid), pg_catalog.lo_from_bytea(oid, bytea) FROM PUBLIC
+
+  managed:
+    roles:
+      {{- range .Values.logins }}
+      - name: {{ .role }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .connectionLimit }}
+        passwordSecret:
+          name: {{ $.Values.name }}-{{ trimPrefix "db-" .path }}
+      {{- end }}
+
+  resources:
+    {{- toYaml .Values.resources | nindent 4 }}
+
+  monitoring:
+    enablePodMonitor: false

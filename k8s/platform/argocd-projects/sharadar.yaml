@@ -1,7 +1,8 @@
 # Licensed Sharadar data lives only in namespace sharadar, and only
 # Applications in this project may deploy there (data-estate phase 3e, L5).
-# Its one cluster-scoped kind is the namespace itself; phase 3f adds the
-# CloudNativePG kinds the database needs.
+# Its one cluster-scoped kind is the namespace itself. Phase 3f added the
+# database's Cluster and the External Secrets kinds that read its logins and
+# the API key from secret/data/sharadar/*.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -34,3 +35,9 @@ spec:
       kind: Role
     - group: rbac.authorization.k8s.io
       kind: RoleBinding
+    - group: postgresql.cnpg.io
+      kind: Cluster
+    - group: external-secrets.io
+      kind: SecretStore
+    - group: external-secrets.io
+      kind: ExternalSecret

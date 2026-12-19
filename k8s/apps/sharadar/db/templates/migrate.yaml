@@ -1,0 +1,105 @@
+# migrations/NNN_*.sql, applied once each by files/migrate.sh (a copy of the
+# market database's, which CI keeps identical). Add a file; never edit one
+# that has been applied.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.name }}-migrations
+data:
+{{ (.Files.Glob "migrations/*.sql").AsConfig | indent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.name }}-migrate-script
+data:
+  migrate.sh: |
+{{ .Files.Get "files/migrate.sh" | indent 4 }}
+---
+# PostSync, which does not wait for the database to accept logins (this Argo CD
+# has no health check for a CloudNativePG Cluster): the Job tries again instead.
+# A failed migration rolls back and changes nothing, so a retry is safe.
+# The Job carries the hash of every file it must apply, so one that sees an
+# older or partial ConfigMap fails and retries, and never reports success.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Values.name }}-migrate
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrations.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Values.name }}-migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 26
+        runAsGroup: 26
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: {{ .Values.image.name }}
+          command: ["bash", "-euc"]
+          args:
+            - |
+              # A copy, checked and then applied: the mount can change between the two.
+              checked=$(mktemp -d)
+              cp -L "$MIGRATIONS_DIR"/*.sql /scripts/migrate.sh "$checked"/
+              export MIGRATIONS_DIR="$checked"
+              cd "$checked"
+              sha256sum --check --strict --quiet <<< "$MIGRATIONS_SHA256"
+              ls | diff - <(sed 's/^[0-9a-f]*  //' <<< "$MIGRATIONS_SHA256")
+              exec bash "$checked/migrate.sh"
+          env:
+            - name: MIGRATIONS_SHA256
+              value: |-
+                {{- range $path, $_ := .Files.Glob "migrations/*.sql" }}
+                {{ $.Files.Get $path | sha256sum }}  {{ base $path }}
+                {{- end }}
+                {{ .Files.Get "files/migrate.sh" | sha256sum }}  migrate.sh
+            - name: PGHOST
+              value: {{ .Values.name }}-rw
+            - name: PGDATABASE
+              value: {{ .Values.database | quote }}
+            - name: PGUSER
+              value: postgres
+            - name: PGSSLMODE
+              value: require
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.name }}-superuser
+                  key: password
+            - name: MIGRATIONS_DIR
+              value: /migrations
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+            - name: migrations
+              mountPath: /migrations
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ .Values.name }}-migrate-script
+        - name: migrations
+          configMap:
+            name: {{ .Values.name }}-migrations

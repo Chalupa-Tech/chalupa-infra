@@ -135,3 +135,10 @@ The script exits 0 when nothing is found, 1 with the list of problems, and 2 whe
 Tables, hypertables, continuous aggregates, retention and refresh policies, and grants stay in `configmap-init-sql.yaml` and run only at cluster creation.
 A grant on a table that a migration creates goes in a migration, after it: at initdb the table does not exist yet. Migration 010 grants the `notify` role SELECT on five tables, two of them from migration 009.
 The `candle_*` views (migration 001) and the `merge_quote_candles*` functions with their `add_job` schedules (migration 002) moved out, so a fresh cluster gets them from the Job after the cluster is healthy.
+
+## The Sharadar database
+
+The licensed data has its own cluster in namespace `sharadar` (`k8s/apps/sharadar/db/`, data-estate phase 3f), with its own `migrations/` applied by a copy of the same script.
+`scripts/ci-tests/sharadar-db-test.sh` fails when the copied script or the restricted-schema function differs from this chart's, so change both together.
+Its tables are the ones py-ranking-rig's loader expects: a new column is a migration here and a change to `scripts/sharadar_load/tables.py` there, and the loader refuses a database whose columns are not its own.
+That database has no backups, by design: the loader rebuilds it from the pull files.

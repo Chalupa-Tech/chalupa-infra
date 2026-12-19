@@ -112,6 +112,8 @@ jobs:
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/timescaledb-migrations-test.sh'
               - 'scripts/ci-tests/timescaledb-migrations-db-test.sh'
+              - 'k8s/apps/sharadar/db/**'
+              - 'scripts/ci-tests/sharadar-db-test.sh'
               - 'base-images/cnpg-timescaledb/**'
               - 'data-contracts/schema-catalog.json'
               - 'k8s/bootstrap/user-apps-appset.yaml'
@@ -499,6 +501,10 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/timescaledb-migrations-db-test.sh
+
+      # The licensed data's own database (data-estate phase 3f), on the same image.
+      - name: Run the Sharadar database's migrations and grants check
+        run: scripts/ci-tests/sharadar-db-test.sh
 
       - name: Server log
         if: failure()
