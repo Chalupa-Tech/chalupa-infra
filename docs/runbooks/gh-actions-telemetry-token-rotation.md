@@ -3,6 +3,7 @@
 Rotates the bearer token that GitHub Actions uses to push metrics and
 logs into the cluster via `vm-write.chalupatech.com` and
 `vlogs-write.chalupatech.com`.
+No workflow that still runs pushes with it (Gemini Dispatch is disabled).
 
 ## When to rotate
 
@@ -68,22 +69,24 @@ logs into the cluster via `vm-write.chalupatech.com` and
    `TELEMETRY_TOKEN` org secret at
    <https://github.com/organizations/Chalupa-Tech/settings/secrets/actions>.
    Scope: repos that call `gemini-review.yml` (chalupa-infra plus
-   anything whitelisted per the Gemini coverage map).
+   anything whitelisted per the Gemini coverage map), none of which
+   run it today.
 
-5. **Verify from a canary workflow run.** After the secret is updated,
-   re-run any gemini-review job and confirm the telemetry emit step
-   (phase-39c) pushes without a 401.
+5. **Verify the new token.** Run the smoke test below.
+   No workflow that still runs pushes with `TELEMETRY_TOKEN`, so nothing checks the value pasted into GitHub in step 4.
 
 ## Verifying end-to-end
 
-Once phase-39c is wired, a freshly rotated token should:
+A freshly rotated token should:
 
 - Reject requests without `Authorization: Basic …` → 401.
 - Reject `GET` / non-write paths → 404 (Traefik path match miss).
 - Accept `POST /api/v1/write` and `POST /insert/jsonline` with the
-  correct bearer → 204.
+  token as the Basic auth password → 204.
 
-Until 39c lands, smoke-test manually from a Tailscale-joined host:
+Smoke-test from a Tailscale-joined host.
+It checks authentication on `vm-write` only: nothing is written, and
+`vlogs-write` is not exercised.
 
 ```bash
 TOKEN=$(bao kv get -field=token secret/platform/telemetry/gh-actions)

@@ -305,3 +305,16 @@ func (c *Collector) missingContracted() []string {
 	sort.Strings(out)
 	return out
 }
+
+// Primary is the market database's primary pod, found as Collect finds it,
+// for a command that only runs queries (internal/checks).
+func Primary(r source.Runner, cfg Config, log io.Writer) (source.SQL, error) {
+	c := &Collector{R: r, Cfg: cfg, Log: log, src: &source.Fetcher{R: r, Log: log}}
+	id, err := c.dbPod()
+	if err != nil {
+		return source.SQL{}, err
+	}
+	db := cfg.DB
+	db.Pod = id.pod
+	return db, nil
+}

@@ -68,7 +68,7 @@ customProperties:
   - property: alerts
     value:
       - "PriceFetchFailed, PriceRowsSkipped: the store's counters, a first count of any size included (alert-rules.yaml)"
-      - "PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices; RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml)"
+      - "PriceLoadFailed, PriceLoadMissed: the weekly CronJob go-schwab-feed-prices (PriceLoadFailed also the month-end one, go-schwab-feed-prices-month-end); RawDailyPricesMissed: the nightly go-schwab-feed-raw-daily (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Schwab's data for personal, non-business use (licences brief, 2026-12-09 addendum); purge is DELETE ... WHERE source = 'schwab' by the owner (corporate_actions also source = 'inferred', derived from Schwab bars), with SET price.allow_delete = on
   - property: measure

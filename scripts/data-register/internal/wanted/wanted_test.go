@@ -99,6 +99,8 @@ func TestValidateRejects(t *testing.T) {
 		{"a measure label", func(e *Entry) { set(e, "measure", map[string]any{"kind": "table"}) }, "label measure is not a wanted label"},
 		{"a readers label", func(e *Entry) { set(e, "readers", "none") }, "label readers is not a wanted label"},
 		{"priced cost on a wanted status", func(e *Entry) { set(e, "cost", "priced, not bought: $1") }, "status must be priced"},
+		{"bought cost on a wanted status", func(e *Entry) { set(e, "cost", "bought: $1 a year") }, "go together"},
+		{"bought status on a free cost", func(e *Entry) { e.Status = StatusBought }, "go together"},
 		{"priced status on a free cost", func(e *Entry) { e.Status = StatusPriced }, "needs a cost that starts with"},
 		{"cost that is neither", func(e *Entry) { set(e, "cost", "cheap") }, "must be free, unknown"},
 		{"backfillable answer", func(e *Entry) { set(e, "backfillable", map[string]any{"answer": "maybe", "reason": "x"}) }, "backfillable must be"},

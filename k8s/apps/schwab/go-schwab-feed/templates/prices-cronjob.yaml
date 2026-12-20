@@ -8,6 +8,32 @@ unknown argument. Starting the job on an older feed tag fails the render. */}}
 {{- if and (not .Values.prices.suspend) (semverCompare "<0.14.0-0" .Values.image.tag) }}
 {{- fail (printf "prices.suspend is false but image.tag %s has no `feed prices` (needs v0.14.0 or later, and go-market-store v0.15.0 or later deployed to drain PRICES)" .Values.image.tag) }}
 {{- end }}
+{{- $monthEnd := .Values.prices.monthEnd }}
+{{- if not (kindIs "bool" $monthEnd.suspend) }}
+{{- fail (printf "prices.monthEnd.suspend must be true or false, not %q: a string is always truthy in a template" (toString $monthEnd.suspend)) }}
+{{- end }}
+{{- if and (not $monthEnd.suspend) (semverCompare "<0.26.0-0" .Values.image.tag) }}
+{{- fail (printf "prices.monthEnd.suspend is false but image.tag %s does not know PRICES_MONTH_END (needs v0.26.0 or later): it would run the ordinary load every night" .Values.image.tag) }}
+{{- end }}
+{{- $weekly := dict "name" "go-schwab-feed-prices" "schedule" .Values.prices.schedule "suspend" .Values.prices.suspend "start" 3600 "deadline" .Values.prices.activeDeadlineSeconds "monthEnd" false }}
+{{- $last := dict "name" "go-schwab-feed-prices-month-end" "schedule" $monthEnd.schedule "suspend" $monthEnd.suspend "start" $monthEnd.startingDeadlineSeconds "deadline" $monthEnd.activeDeadlineSeconds "monthEnd" true }}
+{{- $jobs := list $weekly }}
+{{- /* Suspended or not, the month-end CronJob exists only beside a feed that
+knows it: a Job made from a suspended one by hand would run the ordinary load
+on an older image, and succeed. */}}
+{{- if semverCompare ">=0.26.0-0" .Values.image.tag }}
+{{- $jobs = append $jobs $last }}
+{{- end }}
+{{- range $job := $jobs }}
+{{- with $ }}
+---
+{{- if $job.monthEnd }}
+# The same load around each month's last session, for the monthly ranking
+# (market-data phase 45): the night before it, every series is brought up to the
+# session before; the night after, the session's bar is added from batched
+# quotes, or price history where a quote cannot stand for it. On any other night
+# the run does nothing. The second slot asks for what the first did not take.
+{{- else }}
 # Daily price history for the free universe: runs the feed image in its
 # one-shot `feed prices` mode, which reads the universe and each symbol's
 # series from TimescaleDB as the read-only role pricereader, fetches Schwab's
@@ -20,19 +46,20 @@ unknown argument. Starting the job on an older feed tag fails the render. */}}
 # later (checked at render) and go-market-store v0.23.0 or later: an older
 # store discards the rows of feed v0.22.0 and later, so suspend before rolling
 # it back.
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: go-schwab-feed-prices
+  name: {{ $job.name }}
   labels:
-    app: go-schwab-feed-prices
+    app: {{ $job.name }}
 spec:
-  schedule: {{ .Values.prices.schedule | quote }}
+  schedule: {{ $job.schedule | quote }}
   timeZone: {{ .Values.prices.timeZone | quote }}
-  suspend: {{ .Values.prices.suspend }}
-  # A slot missed by more than an hour is skipped: without this, setting
+  suspend: {{ $job.suspend }}
+  # A slot missed by more than this is skipped: without it, setting
   # suspend to false starts last Saturday's run at once, on any day.
-  startingDeadlineSeconds: 3600
+  startingDeadlineSeconds: {{ $job.start }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -42,11 +69,11 @@ spec:
       # A run resumes from price_fetches, so a failed run is not retried at
       # once; the next week's run carries on.
       backoffLimit: 0
-      activeDeadlineSeconds: {{ .Values.prices.activeDeadlineSeconds }}
+      activeDeadlineSeconds: {{ $job.deadline }}
       template:
         metadata:
           labels:
-            app: go-schwab-feed-prices
+            app: {{ $job.name }}
         spec:
           restartPolicy: Never
           containers:
@@ -84,6 +111,14 @@ spec:
                   value: {{ .Values.feed.watchlist | quote }}
                 - name: PRICES_MAX_FULL_REFETCH
                   value: {{ .Values.prices.maxFullRefetch | quote }}
+                {{- if $job.monthEnd }}
+                - name: PRICES_MONTH_END
+                  value: "true"
+                # A run that died leaves its last fetches loading: the next slot
+                # must not leave their symbols alone for the default 6 hours.
+                - name: PRICES_IN_FLIGHT_FOR
+                  value: {{ $.Values.prices.monthEnd.inFlightFor | quote }}
+                {{- end }}
                 # pgx reads the PG* variables, so the password is never part of a URL.
                 - name: PGHOST
                   value: {{ .Values.prices.database.host | quote }}
@@ -105,6 +140,8 @@ spec:
                     name: schwab-secrets
               resources:
                 {{- toYaml .Values.prices.resources | nindent 16 }}
+{{- end }}
+{{- end }}
 ---
 # The pricereader role's database password for the prices CronJob. The
 # timescaledb chart reads the same OpenBao value for CloudNativePG's managed
