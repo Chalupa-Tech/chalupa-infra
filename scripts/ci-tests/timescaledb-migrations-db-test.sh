@@ -949,10 +949,11 @@ fw_refused() {  # statement, what, expected error text
   grep -q "$3" <<<"$out" || fail "$2: wrong failure: $out"
 }
 entry() {  # id period book model horizon comparator prev hash [tags] [model, counted, price_basis, place (035)]
-  local said="NULL, NULL, NULL, NULL"
-  [ "$3" = comparator ] || said="'elastic_net', false, ARRAY['split_special'], 1"
-  echo "INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, comparator, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash, model, counted, price_basis, place)
-        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '${panels:-[]}', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8, ${10:-$said})"
+  local said="NULL, NULL, NULL, NULL" sha="${criteria:-repeat('a', 40)}"
+  if [ "$3" = comparator ]; then sha=NULL; else said="'elastic_net', false, ARRAY['split_special'], 1"; fi
+  if [[ "${10:-}" == "'equal_weight_mix'"* ]]; then sha=NULL; fi
+  echo "INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, comparator, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash, model, counted, price_basis, place, criteria_sha)
+        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '${panels:-[]}', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8, ${10:-$said}, $sha)"
 }
 line() {  # entry rank symbol ref_close ref_date
   echo "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
@@ -1137,6 +1138,10 @@ fw_refused "$(entry "$E8" 2099-04 contribution "$mix" 12 NULL "$(hx 77)" "$(hx 8
   "035: a mix's id on a model" "forward_log_entries_kind"
 fw_refused "$(entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
   "035: a mix without its definition" "forward_log_entries_kind"
+fw_refused "$(panels='[{"mix": {"inputs": {}}}]' entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix of no inputs" "forward_log_entries_kind"
+fw_refused "$(criteria=NULL entry "$E8" 2099-04 contribution "'m4'" 12 NULL "$(hx 77)" "$(hx 88)"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a model without its criteria file's hash" "forward_log_entries_kind"
 fw_refused "$(panels="$mixdef" entry "$E8" 2099-04 contribution "'equal_weight_mix:'" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
   "035: a mix with a bare id" "forward_log_entries_kind"
 # The mix alone is no ranking: the exporter's count stays 0, and the alert fires.

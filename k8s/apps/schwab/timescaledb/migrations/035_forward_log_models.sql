@@ -9,7 +9,7 @@
 --   place        its place among the book's entries in rig/production.yaml, 1 first; the rig puts a mix after the models
 -- The equal-weighted mix is what a model must beat (brief section 5.6). It is an entry of the book it is
 -- compared in, with its lines and its ranking, and its model_id is equal_weight_mix:<hash of its definition>.
--- It fits nothing, so it has no horizon, and it is never counted. No other entry's model_id starts so.
+-- It fits nothing, so it has no horizon and no criteria file, and it is never counted. No other entry's model_id starts so.
 -- The definition is in its panels; that the id is the definition's hash is the rig's to keep, as entry_hash is.
 -- place is not unique: were the production file reordered between two runs of one month, a unique place would
 -- refuse an entry that can never be recorded later. The message breaks a tie by model id.
@@ -55,8 +55,9 @@ ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_kind C
      AND num_nonnulls(model, counted, price_basis, place) = 4
      AND (horizon_months IS NULL) = (model = 'equal_weight_mix')
      AND starts_with(model_id, 'equal_weight_mix:') = (model = 'equal_weight_mix')
+     AND (criteria_sha IS NULL) = (model = 'equal_weight_mix')
      AND (model <> 'equal_weight_mix' OR (model_id ~ '^equal_weight_mix:[0-9a-f]{16}$'
-          AND jsonb_path_exists(panels, '$[*].mix.inputs')))));
+          AND jsonb_path_exists(panels, '$[*].mix.inputs.keyvalue()')))));
 -- squawk-ignore ban-drop-constraint
 ALTER TABLE public.forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_counted;
 -- squawk-ignore constraint-missing-not-valid
