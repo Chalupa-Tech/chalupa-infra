@@ -75,7 +75,9 @@ spec:
       # Puts each query's share spent reading the disk beside its time.
       track_io_timing: "on"
       # The text of a statement slower than this goes to the log, without its
-      # parameter values: they can be rows of the live account.
+      # bound parameters: they can be rows of the live account. A value written
+      # into the SQL itself is logged, so a hand-run ALTER ROLE ... PASSWORD has
+      # to turn this off first, as CloudNativePG's own do.
       log_min_duration_statement: {{ .Values.slowQueryLog }}
       log_parameter_max_length: "0"
     # A commit returns once the replica has its WAL on disk too. `preferred`:
