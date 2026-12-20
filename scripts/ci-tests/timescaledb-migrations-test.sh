@@ -57,6 +57,9 @@ for guard in ("SET log_min_duration_statement = -1;", "SET log_min_error_stateme
     assert guard in before, f"a slow or failed bootstrap would log the roles' passwords: {guard}"
 assert params.get("log_min_duration_statement") == "5s", "statements over 5 s are not logged, or faster ones are"
 assert params.get("log_parameter_max_length") == "0", "the slow-query log would carry bound parameters"
+# Any other logging setting (log_statement, log_parameter_max_length_on_error) can put a password or a row in the log.
+logging = {k for k in params if k.startswith("log_")}
+assert logging == {"log_min_duration_statement", "log_parameter_max_length"}, f"a logging setting nobody reviewed: {logging}"
 assert all(isinstance(v, str) for v in params.values()), "CloudNativePG takes parameters as strings"
 assert all(r["name"] != "migrator" for r in cluster["spec"]["managed"]["roles"])
 assert not any(d["kind"] == "ExternalSecret" and "migrator" in d["metadata"]["name"] for d in docs), "superuser cred must not go through OpenBao"
