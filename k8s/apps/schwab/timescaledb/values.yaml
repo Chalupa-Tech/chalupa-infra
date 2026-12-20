@@ -17,6 +17,9 @@ replication:
   # Longer than rig_reader's statement_timeout (300s, migration 016).
   maxStandbyDelay: 360s
 
+# A statement that runs longer is logged (log_min_duration_statement).
+slowQueryLog: 5s
+
 database:
   name: market
   appUser: marketstore
