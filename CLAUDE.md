@@ -37,7 +37,7 @@ k8s/
     observability/              # Kube Prometheus Stack
     openbao/                    # OpenBao HA Helm chart
     management-proxy/           # Nginx reverse proxy
-    tailscale-operator/         # Tailscale ingress
+    tailscale-operator/         # Unused leftovers: the operator was removed in PR #162
   apps/                         # End-user application manifests
     schwab/                     # Schwab service group (base + per-service charts)
 scripts/                        # Deploy scripts, local utilities
@@ -53,6 +53,9 @@ cd ansible && ansible-playbook playbooks/bootstrap.yml --ask-vault-pass
 
 # Deploy only Docker node (Gitea)
 cd ansible && ansible-playbook playbooks/docker-node.yml --ask-vault-pass
+
+# Point a kubeconfig at the API's shared name (k8s.chalupatech.com), or add a context per server
+bash scripts/kubeconfig-api-address.sh switch   # or: add
 
 # Fetch local kubeconfig
 bash scripts/raspberrypi-k3s/local/kube-config/fetch-kubeconfig.sh

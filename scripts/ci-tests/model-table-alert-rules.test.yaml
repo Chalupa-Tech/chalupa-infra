@@ -1534,3 +1534,152 @@ tests:
       - eval_time: 4h5m
         alertname: ListingDayMissing
         exp_alerts: []
+
+  - name: 'MonthlyRankingNotRecorded: from 7:05 AM on the 1st, with no ranking, until a day after the first open'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_forward_log_month_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202702x1200'
+      - series: 'cnpg_forward_log_month_month_start{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_forward_log_month_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+    alert_rule_test:
+      - eval_time: 6h55m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+      - eval_time: 7h10m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: error
+      - eval_time: 9h25m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: error
+      - eval_time: 33h
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: error
+      - eval_time: 33h40m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+
+  - name: 'MonthlyRankingNotRecorded: a month that begins on a Saturday has the weekend'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_forward_log_month_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202705x1200'
+      - series: 'cnpg_forward_log_month_month_start{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_forward_log_month_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '207000x1200'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+    alert_rule_test:
+      - eval_time: 6h55m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+      - eval_time: 7h10m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: error
+      - eval_time: 57h
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: error
+
+  - name: 'MonthlyRankingNotRecorded: quiet for 2027-01, before the first month to be ranked'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_forward_log_month_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202701x1200'
+      - series: 'cnpg_forward_log_month_month_start{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_forward_log_month_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+    alert_rule_test:
+      - eval_time: 9h
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+
+  - name: 'MonthlyRankingNotRecorded: quiet once a ranking is recorded, and stops when a late one is'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_forward_log_month_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202702x1200'
+      - series: 'cnpg_forward_log_month_month_start{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_forward_log_month_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x95 1x1100'
+    alert_rule_test:
+      - eval_time: 7h30m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              period: 2027-XX
+              severity: error
+      - eval_time: 8h10m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+
+  - name: 'MonthlyRankingNotRecorded: quiet with a ranking from the first run'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_forward_log_month_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '202712x1200'
+      - series: 'cnpg_forward_log_month_month_start{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x1200'
+      - series: 'cnpg_forward_log_month_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '34200x1200'
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x12 2x1180'
+    alert_rule_test:
+      - eval_time: 7h10m
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+      - eval_time: 12h
+        alertname: MonthlyRankingNotRecorded
+        exp_alerts: []
+
+  - name: 'MonthlyRankingCheckMissing: the metric is gone for an hour'
+    interval: 5m
+    input_series:
+      - series: 'cnpg_forward_log_month_model_entries{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
+        values: '0x12 _x100'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: MonthlyRankingCheckMissing
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: MonthlyRankingCheckMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning

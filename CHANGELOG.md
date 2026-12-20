@@ -13,6 +13,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default disk of a new Longhorn node reserves 25%, as dpi1, dpi2 and dpi3 do since 2026-12-19, in place of 30%.
 - Two Longhorn settings that were live but set by hand are in the chart: `remove-snapshots-during-filesystem-trim` and `snapshot-max-count`.
 
+### Changed (data-estate phase 3c: the forward log records every model of a month)
+
+- Migration 035: a model's entry in `forward_log_entries` says what kind of model it is, whether it is counted, the price basis it ranked on and its place in the book.
+  All four are required on a model's entry and absent on a fund's, and a counted entry on `split_special` or unlabelled prices is refused.
+- The equal-weighted mix of the models' inputs is an entry of its book (`model` `equal_weight_mix`, no horizon).
+- `monthly_report_v` gives one record per book and model, where it averaged every model of a book together, and each entry's place and kind of model.
+  It joins each close on its day in place of searching every price again for each line and horizon.
+- `MonthlyRankingNotRecorded` still fires for a month in which only the mix was recorded: the exporter's count leaves it out.
+- The log was empty when this was written, so no recorded entry changes; the migration stops if it finds a model entry without these columns.
+  The rig release that writes the columns must be deployed before `rig-monthly` is switched on: an older one is refused.
+
+### Added (market-data phase 46: a lost 3:45 PM option run alerts)
+
+- `OptionRunMissingOrShort` (error) fires from about 4:15 PM to midnight New York on a weekday when no 3:45 PM run of that day published 480 chains, unless go-schwab-feed said the day has no run (holiday or early close).
+  A feed that is down therefore fires too.
+  It reads three gauges from go-schwab-feed v0.27.0, and CI fails on an older pin.
+
+### Removed (platform phase 100: Gemini review cost observability)
+
+- The Gemini pricing recording rules, the three spend-cap alerts, the Gemini Review Spend dashboard, its runbook and `scripts/ingest-gemini-telemetry.py`.
+  Gemini reviews no longer run, so `gen_ai_review_cost_usd:monthly` had no input: `RecordingRulesNoData` fired for it and the alerts built on it could not fire.
+
 ### Changed (platform phase 155: the Sharadar database moves off dpi3)
 
 - `sharadar-db`'s pod is placed on dpi2 by preference, with dpi1 also allowed, and never on dpi3, where the market database's primary normally runs, so a load does not compete with it there.
@@ -27,6 +49,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Schwab Trading dashboard's Backfill Gaps panel reads only the days it shows, so it answers in under a second in place of running past its 30-second limit.
   It read the `candle_backfill_gaps` views, whose lookups have no date limit and scan every stored bar; the views stay as the definition of a gap, and the migrations DB test checks that the panel finds the same bars.
 
+### Added (data-estate phase 3f: the licensed Sharadar data in its own namespace)
+
+- `sharadar-db`: a one-instance PostgreSQL for the licensed data, with no backups by design, its restricted schema, three logins and a migration Job that checks what it applies.
+- `sharadar-jobs`: the pull files' volume, the paid key and the suspended Job templates (checks, first load, update, rebuild proof), moved from `schwab-ddowell`.
+- `scripts/sharadar/ops.py`: the operator's move of the volume, scratch database and deletion of every copy.
+  The scratch database's volume is `database.scratchVolumeGb` of the Jobs chart, which the rebuild Job's loader also counts on.
+
+### Removed (data-estate phase 3f)
+
+- Chart `k8s/apps/schwab/sharadar` (app `schwab-ddowell-sharadar`).
+
 ### Added (data-estate phase 1zj: the model's tables document themselves)
 
 - TimescaleDB migration 030 comments every table, view and column the ranking model reads; a table comment's first line says what the dataset is used for.
@@ -34,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CI fails on a table or column the model reads without a comment, on a page that is not what the migrations give, and on a relation `rig_reader` may read that has no page.
 - Argo CD applies the `timescaledb-migrations` ConfigMap server-side: with migration 031 the files passed the 256 KiB an annotation may hold, and the timescaledb sync failed before it ran any migration.
   CI now fails on a resource of that chart too large for the way it is applied.
+- `data-register checks` runs the model's data checks on the market database, read-only: each common stock joined across the listing, Schwab prices, FINRA short interest and the SEC's company numbers, stale and short price histories, and missing days.
+  The results are in `data-contracts/checks.json`.
+- `data-contracts/INVENTORY.md`, generated: what each dataset the model reads is used for, what it holds, and what the checks found.
+- The contracts of `securities`, `security_symbols` and `security_id_runs` are active; the Sharadar bundle is recorded as bought.
 - TimescaleDB migration 031: `securities` and `security_symbols`, our own id for a security and the symbol each source uses for it, minted from the daily listing snapshot by an hourly job.
   `forward_log_lines` and `forward_log_rankings` gain a nullable `security_id`; an id is checked when the entry commits, and an entry without any is taken, so the writer deployed today keeps working.
 

@@ -1,9 +1,11 @@
-# Two more metrics from CloudNativePG's exporter (platform phase 144), each from
+# More metrics from CloudNativePG's exporter (platform phase 144), each from
 # the primary only: the replica would answer 0 and hide that the primary's is gone.
 # sync_commit_wait: commits waiting for the replica. The stock metrics count
 #   replicas that are connected, not ones that answer (MarketDatabaseWritesStalled).
 # replica_slot: the replica's slot was dropped for keeping too much WAL. The stock
 #   slot metric, a distance in bytes, has no value then (MarketDatabaseReplicaSlotLost).
+# forward_log_month: the rankings recorded for New York's current month, comparator funds and the
+#   equal-weighted mix left out (MonthlyRankingNotRecorded). Read as pg_monitor, by the grants of migrations 034 and 035.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -32,3 +34,23 @@ data:
         - lost:
             usage: "GAUGE"
             description: "1 when the WAL it needs is gone: the replica has to be rebuilt"
+    forward_log_month:
+      primary: true
+      target_databases: [{{ .Values.database.name | quote }}]
+      query: "SELECT p.period, p.period_number, EXTRACT(EPOCH FROM p.month_start)::float AS month_start, EXTRACT(EPOCH FROM public.forward_log_first_open(p.period))::float AS first_open, (SELECT count(*) FROM public.forward_log_entries e WHERE e.period = p.period AND e.book <> 'comparator' AND e.model <> 'equal_weight_mix') AS model_entries FROM (SELECT to_char(m, 'YYYY-MM') AS period, to_char(m, 'YYYYMM')::int AS period_number, m AT TIME ZONE 'America/New_York' AS month_start FROM date_trunc('month', now() AT TIME ZONE 'America/New_York') m) p"
+      metrics:
+        - period:
+            usage: "LABEL"
+            description: "New York's current month, YYYY-MM"
+        - period_number:
+            usage: "GAUGE"
+            description: "The same month as a number, YYYYMM"
+        - month_start:
+            usage: "GAUGE"
+            description: "When the month began in New York, Unix time"
+        - first_open:
+            usage: "GAUGE"
+            description: "The month's first open, after which the database takes no ranking for it, Unix time"
+        - model_entries:
+            usage: "GAUGE"
+            description: "Model rankings recorded for the month; comparator funds and the equal-weighted mix are not counted"
