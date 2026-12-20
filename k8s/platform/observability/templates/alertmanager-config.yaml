@@ -73,7 +73,7 @@ stringData:
           - alertname = MetricsPipelineStale
           - cause = no-current-samples
         target_matchers:
-          - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied|NatsConsumerNotPulling|CrossSiteRouteMissing|ListingDayMissing|PriceLoadMissed|ForwardLogCheckMissed|MonthlyRankingCheckMissing"
+          - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied|NatsConsumerNotPulling|CrossSiteRouteMissing|ListingDayMissing|PriceLoadMissed|ForwardLogCheckMissed|MonthlyRankingCheckMissing|OptionRunMissingOrShort"
       - source_matchers:
           - severity = critical
         target_matchers:

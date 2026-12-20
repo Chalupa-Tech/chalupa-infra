@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 46: a lost 3:45 PM option run alerts)
+
+- `OptionRunMissingOrShort` (error) fires from about 4:15 PM to midnight New York on a weekday when no 3:45 PM run of that day published 480 chains, unless go-schwab-feed said the day has no run (holiday or early close).
+  A feed that is down therefore fires too.
+  It reads three gauges from go-schwab-feed v0.27.0, and CI fails on an older pin.
+
 ### Removed (platform phase 100: Gemini review cost observability)
 
 - The Gemini pricing recording rules, the three spend-cap alerts, the Gemini Review Spend dashboard, its runbook and `scripts/ingest-gemini-telemetry.py`.

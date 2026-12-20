@@ -139,6 +139,7 @@ jobs:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
               - 'scripts/ci-tests/model-table-alert-rules*'
+              - 'scripts/ci-tests/option-run-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/argocd-pause-alert*'
@@ -495,6 +496,12 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/model-table-alert-rules-test.sh
+
+      # Same job (its name is a status check): market-data phase 46.
+      - name: Test the option run alert rule
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/option-run-alert-rules-test.sh
 
       # Same job (its name is a status check): paper-trading-realism phase-20.
       - name: Test the paper-trader-reconcile alert rules
