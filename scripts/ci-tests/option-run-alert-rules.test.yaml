@@ -279,6 +279,29 @@ tests:
               severity: error
               namespace: schwab-ddowell
 
+  - name: "one scrape between the two writes does not pair today's slot with yesterday's count"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '516x1260 100x539'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '-11700x1259 74700x540'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 28h
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+
   - name: "a weekend is quiet"
     interval: 1m
     start_timestamp: 172800
