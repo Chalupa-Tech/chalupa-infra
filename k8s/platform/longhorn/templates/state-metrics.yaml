@@ -1,0 +1,178 @@
+# Longhorn's disk bookkeeping as metrics (platform phase-155).
+# Longhorn 1.7.2 exports no metric for the space it has promised, which is
+# what makes it refuse a volume, so a kube-state-metrics that does nothing else
+# reads it from the nodes.longhorn.io records. The alerts LonghornRoomLow and
+# LonghornDiskFilling (observability alert-rules.yaml) read these series.
+#
+# Its own instance, not a setting on the cluster's kube-state-metrics: with
+# custom resources on, v2.18.0 rebuilds every store it has each time any CRD
+# changes, and the cluster's pod, node and claim series would drop out for a
+# moment (internal/discovery/discovery.go, PollForCacheUpdates).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: longhorn-state-metrics
+  namespace: longhorn-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-state-metrics
+  namespace: longhorn-system
+rules:
+  - apiGroups: ["longhorn.io"]
+    resources: ["nodes"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-state-metrics
+  namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-state-metrics
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-state-metrics
+    namespace: longhorn-system
+---
+# It finds a custom resource through its CRD, and lists them all to do so.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: longhorn-state-metrics
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: longhorn-state-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: longhorn-state-metrics
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-state-metrics
+    namespace: longhorn-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: longhorn-state-metrics
+  namespace: longhorn-system
+data:
+  config.yaml: |
+    {{- .Files.Get "files/state-metrics.yaml" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: longhorn-state-metrics
+  namespace: longhorn-system
+  labels:
+    app: longhorn-state-metrics
+spec:
+  replicas: 1
+  # Never two at once: the alerts join gauges that must be from one pod.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: longhorn-state-metrics
+  template:
+    metadata:
+      labels:
+        app: longhorn-state-metrics
+      annotations:
+        checksum/config: {{ .Files.Get "files/state-metrics.yaml" | sha256sum }}
+    spec:
+      serviceAccountName: longhorn-state-metrics
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kube-state-metrics
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.18.0
+          args:
+            - --port=8080
+            - --telemetry-port=8081
+            - --namespaces=longhorn-system
+            - --custom-resource-state-only=true
+            - --custom-resource-state-config-file=/etc/customresourcestate/config.yaml
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: telemetry
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: telemetry
+            initialDelaySeconds: 5
+            timeoutSeconds: 5
+          # It caches every CRD: 134 of them, 5.4 MB as JSON, on 2026-12-19.
+          resources:
+            requests:
+              cpu: 10m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/customresourcestate
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: longhorn-state-metrics
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: longhorn-state-metrics
+  namespace: longhorn-system
+  labels:
+    app: longhorn-state-metrics
+spec:
+  selector:
+    app: longhorn-state-metrics
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: longhorn-state-metrics
+  namespace: longhorn-system
+spec:
+  selector:
+    matchLabels:
+      app: longhorn-state-metrics
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      # `node` is the Longhorn node a series is about, not this pod's.
+      honorLabels: true

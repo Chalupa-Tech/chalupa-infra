@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Longhorn job `trim-weekly` trims the volumes of the two backup groups on Sundays at 10:00 UTC, after the day's backups; it also removes their local snapshots, not their backups. The market database is not in it.
 - The default disk of a new Longhorn node reserves 25%, as dpi1, dpi2 and dpi3 do since 2026-12-19, in place of 30%.
 - Two Longhorn settings that were live but set by hand are in the chart: `remove-snapshots-during-filesystem-trim` and `snapshot-max-count`.
+- Alert `LonghornRoomLow`: a node has under 15 GiB left to promise to new volumes, or its disk figures are missing. They come from Longhorn's node records through a new small exporter, `longhorn-state-metrics`.
+- Alert `LonghornDiskFilling`: a Longhorn disk is over 65% used, before the 75% at which Longhorn stops placing replicas.
 
 ### Added (market-data phase 51: the market database records its slow queries)
 

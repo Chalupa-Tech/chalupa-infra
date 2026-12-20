@@ -54,6 +54,19 @@ The filesystem may also remember the skipped blocks as trimmed; then they go onl
 The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`).
 `storageReservedPercentageForDefaultDisk` covers only the default disk of a new node: set `storageReserved` yourself on a disk added to a node that exists.
 
+### When a space alert fires
+
+- **`LonghornRoomLow`, cause `low-room`**: under 15 GiB left to promise on the node's disk.
+  Read the headroom command above, then move a replica to a node with room, remove one, or recreate a volume at a smaller size.
+  A trim changes nothing here.
+- **`LonghornRoomLow`, cause `no-data`**: the node's `longhorn_cr_*` series are missing, so neither alert can see it.
+  Look at the `longhorn-state-metrics` pod's log in `longhorn-system`, first of all after a Longhorn upgrade.
+- **`LonghornDiskFilling`**: a disk is over 65% used; Longhorn refuses a replica that would take it past 75%.
+  Compare allocated size with the files in each volume, and trim the ones that hold much more than their files.
+
+Both are early warnings for the usual 5 to 10 GiB volume.
+A large one can be refused while they are quiet (a 50 GiB database volume does not fit a disk with 32 GiB to promise), so read the headroom before you create one.
+
 ## Which volumes, and how they join
 
 A volume joins a group through two labels on its **PVC**; Longhorn copies them to the volume:
