@@ -5,6 +5,9 @@
 Every non-draft PR with substantive changes gets an automated review
 from `gemini-cli` via `.github/workflows/gemini-review.yml`.
 
+**Gemini review is currently disabled** (the `Gemini Dispatch` workflow is
+turned off), so nothing below fires. No alert or dashboard tracks its cost.
+
 ### When review fires automatically
 
 On `pull_request.opened` and `pull_request.synchronize` events, the
