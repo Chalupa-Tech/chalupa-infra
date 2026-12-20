@@ -52,7 +52,9 @@ assert params.get("pg_stat_statements.track") == "top", "pg_stat_statements is n
 assert params.get("pg_stat_statements.track_utility") == "off", "pg_stat_statements would keep an ALTER ROLE's password"
 roles = next(d for d in docs if d["kind"] == "ExternalSecret" and d["metadata"]["name"] == "timescaledb-init-roles")
 roles = roles["spec"]["target"]["template"]["data"]["init-roles.sql"]
-assert 0 <= roles.find("SET log_min_duration_statement = -1;") < roles.find("PASSWORD '"), "a slow bootstrap would log the roles' passwords"
+before = roles[:roles.index("PASSWORD '")].splitlines()
+for guard in ("SET log_min_duration_statement = -1;", "SET log_min_error_statement = 'panic';"):
+    assert guard in before, f"a slow or failed bootstrap would log the roles' passwords: {guard}"
 assert params.get("log_min_duration_statement") == "5s", "statements over 5 s are not logged, or faster ones are"
 assert params.get("log_parameter_max_length") == "0", "the slow-query log would carry bound parameters"
 assert all(isinstance(v, str) for v in params.values()), "CloudNativePG takes parameters as strings"

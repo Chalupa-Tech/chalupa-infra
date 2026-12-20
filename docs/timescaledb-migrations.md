@@ -65,7 +65,7 @@ PW="$(kubectl get secret -n schwab-ddowell timescaledb-superuser -o jsonpath='{.
 [ -n "$PW" ] || { echo "empty password: not changing anything" >&2; exit 1; }
 # printf is a shell builtin and the password travels on stdin, so it is in no process arguments
 # and not in the kubectl exec request. Generated passwords are alphanumeric (no quotes to escape).
-printf "SET log_statement = 'none';\nSET log_min_duration_statement = -1;\n\\set pw '%s'\nALTER ROLE postgres PASSWORD :'pw';\n" "$PW" \
+printf "SET log_statement = 'none';\nSET log_min_duration_statement = -1;\nSET log_min_error_statement = 'panic';\n\\set pw '%s'\nALTER ROLE postgres PASSWORD :'pw';\n" "$PW" \
   | kubectl exec -i -n schwab-ddowell svc/timescaledb-rw -c postgres -- psql -U postgres -d market -v ON_ERROR_STOP=1
 unset PW
 # Only after the ALTER succeeded (a failed sync does not retry by itself):

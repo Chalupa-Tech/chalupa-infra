@@ -65,7 +65,7 @@ spec:
       hot_standby_feedback: "on"
       max_standby_streaming_delay: {{ .Values.replication.maxStandbyDelay }}
       max_standby_archive_delay: {{ .Values.replication.maxStandbyDelay }}
-      shared_buffers: {{ .Values.sharedBuffers }}
+      shared_buffers: {{ .Values.sharedBuffers | quote }}
       # Which queries take the time (market-data phase 51). Naming any
       # pg_stat_statements setting makes CloudNativePG preload the library after
       # timescaledb and create the extension; removing them all drops it. The
@@ -81,7 +81,7 @@ spec:
       # bound parameters: they can be rows of the live account. A value written
       # into the SQL itself is logged, so a hand-run ALTER ROLE ... PASSWORD has
       # to turn this off first, as CloudNativePG's own do.
-      log_min_duration_statement: {{ .Values.slowQueryLog }}
+      log_min_duration_statement: {{ .Values.slowQueryLog | quote }}
       log_parameter_max_length: "0"
     # A commit returns once the replica has its WAL on disk too. `preferred`:
     # with no healthy replica, writes go on with one copy (alert
