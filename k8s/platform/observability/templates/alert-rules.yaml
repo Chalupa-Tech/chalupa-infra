@@ -1147,7 +1147,7 @@ spec:
               max(max_over_time((
                 schwab_feed_option_fixed_run_slot_timestamp_seconds{trigger="1545"}
                 and on (pod, registration) (schwab_feed_option_fixed_run_published_chains{trigger="1545"} >= 480)
-              )[9h:15s])) > time() - 9 * 3600
+              )[9h:20s])) > time() - 9 * 3600
             )
             unless on () (
               max(max_over_time(schwab_feed_option_slot_not_due_timestamp_seconds{trigger="1545"}[9h])) > time() - 9 * 3600
