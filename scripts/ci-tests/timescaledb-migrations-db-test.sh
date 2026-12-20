@@ -952,7 +952,7 @@ entry() {  # id period book model horizon comparator prev hash [tags] [model, co
   local said="NULL, NULL, NULL, NULL"
   [ "$3" = comparator ] || said="'elastic_net', false, ARRAY['split_special'], 1"
   echo "INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, comparator, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash, model, counted, price_basis, place)
-        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '[]', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8, ${10:-$said})"
+        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '${panels:-[]}', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8, ${10:-$said})"
 }
 line() {  # entry rank symbol ref_close ref_date
   echo "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
@@ -1114,7 +1114,7 @@ fw "$(entry "$E6" 2099-03 contribution "'m3'" 12 NULL "$(hx 33)" "$(hx 66)"); $(
 [ "$(score m3 1)" = "incomplete" ] || fail "a series resumed after the horizon was scored: $(score m3 1)"
 # 035: a book holds several models and the equal-weighted mix, each with its own record.
 [ "$(score m1 1)" = "12.89" ] || fail "035: another model of the book changed m1's record: $(score m1 1)"
-mix="'equal_weight_mix:00ff'" basis="ARRAY['split_special']"
+mix="'equal_weight_mix:00ff00ff00ff00ff'" mixdef='[{"mix": {"inputs": {"reversal": "daily_bars.return_1m"}}}]' basis="ARRAY['split_special']"
 E8=20000000-0000-0000-0000-000000000008 EA=20000000-0000-0000-0000-00000000000a
 for bad in "a model entry that says nothing of its model|12|NULL, NULL, NULL, NULL|kind" \
            "a model entry without its price basis|12|'elastic_net', false, NULL, 1|kind" \
@@ -1135,15 +1135,21 @@ fw_refused "$(entry "$E8" 2099-04 comparator NULL NULL "'aieq'" "$(hx 77)" "$(hx
   "035: a fund that names a model" "forward_log_entries_kind"
 fw_refused "$(entry "$E8" 2099-04 contribution "$mix" 12 NULL "$(hx 77)" "$(hx 88)"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
   "035: a mix's id on a model" "forward_log_entries_kind"
+fw_refused "$(entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix without its definition" "forward_log_entries_kind"
+fw_refused "$(panels="$mixdef" entry "$E8" 2099-04 contribution "'equal_weight_mix:'" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix with a bare id" "forward_log_entries_kind"
 # The mix alone is no ranking: the exporter's count stays 0, and the alert fires.
-fw "$(entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 BBB 10 "$r0"); $(ranking "$E8" BBB 1)"
+fw "$(panels="$mixdef" entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 BBB 10 "$r0"); $(ranking "$E8" BBB 1)"
 [ "$(month_at '2099-04-15 12:00-04' | cut -d'|' -f5)" = 0 ] || fail "035: the mix counts as a ranking"
 fw "$(entry "$EA" 2099-04 contribution "'m4'" 1 NULL "$(hx 88)" "$(hx 99)" "" "'lightgbm', true, ARRAY['split'], 1"); $(line "$EA" 1 AAA 5 "$r0"); $(ranking "$EA" AAA 1)"
+fw "BEGIN; $(entry "$E5" 2099-04 contribution "'m5'" 1 NULL "$(hx 99)" "$(hx aa)" "" "'average', true, ARRAY['not_named'], 3"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1); SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null \
+  || fail "035: a counted entry whose panels have no basis to name was refused"
 [ "$(month_at '2099-04-15 12:00-04' | cut -d'|' -f5)" = 1 ] || fail "035: the model beside the mix is not counted"
 [ "$(rep "string_agg(concat_ws(':', position, note, horizon_months, label), ',' ORDER BY position)" "section = 'entry' AND period = '2099-04'")" \
-  = "1:lightgbm:1:m4,2:equal_weight_mix:equal_weight_mix:00ff" ] || fail "035: entry rows: $(rep "string_agg(concat_ws(':', position, note, horizon_months, label), ',')" "section = 'entry' AND period = '2099-04'")"
+  = "1:lightgbm:1:m4,2:equal_weight_mix:equal_weight_mix:00ff00ff00ff00ff" ] || fail "035: entry rows: $(rep "string_agg(concat_ws(':', position, note, horizon_months, label), ',')" "section = 'entry' AND period = '2099-04'")"
 [ "$(rep "string_agg(DISTINCT book || ':' || label, ',' ORDER BY book || ':' || label)" "section = 'record'")" \
-  = "contribution:equal_weight_mix:00ff,contribution:m1,contribution:m3,contribution:m4,operator:operator,roth_monthly:m2" ] \
+  = "contribution:equal_weight_mix:00ff00ff00ff00ff,contribution:m1,contribution:m3,contribution:m4,operator:operator,roth_monthly:m2" ] \
   || fail "035: the records: $(rep "string_agg(DISTINCT book || ':' || label, ',')" "section = 'record'")"
 # T12: each login reaches exactly its own relations; none reaches the account or operator-pick tables.
 reads() {  # role privilege

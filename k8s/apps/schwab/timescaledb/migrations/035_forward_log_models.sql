@@ -4,23 +4,25 @@
 -- New columns of forward_log_entries, all null on a comparator fund's entry and all set on a model's:
 --   model        the kind of model: a criteria file's `model`, or equal_weight_mix
 --   counted      whether its criteria file is a counted trial; the first rankings are uncounted
---   price_basis  the adjustments its price panels carried (prices.bases in the rig), `unlabelled` when none is named
+--   price_basis  the adjustments its price panels carried (prices.bases in the rig), `unlabelled` for
+--                prices that say none, `not_named` where no panel has one to name (the rig's prices.price_basis)
 --   place        its place among the book's entries in rig/production.yaml, 1 first; the rig puts a mix after the models
 -- The equal-weighted mix is what a model must beat (brief section 5.6). It is an entry of the book it is
 -- compared in, with its lines and its ranking, and its model_id is equal_weight_mix:<hash of its definition>.
 -- It fits nothing, so it has no horizon, and it is never counted. No other entry's model_id starts so.
+-- The definition is in its panels; that the id is the definition's hash is the rig's to keep, as entry_hash is.
 -- place is not unique: were the production file reordered between two runs of one month, a unique place would
 -- refuse an entry that can never be recorded later. The message breaks a tie by model id.
 -- A counted entry ranks on no basis that may not be judged (the rig's prices.COUNTED): the rig refuses it, and so
--- does this table.
+-- does this table, by the summary in price_basis: the panels themselves are the rig's to judge.
 --
 -- forward_log_report() gives the same columns as before (018), with three changes:
 --   section record  one line per book and model (label: the model id) in place of one per book, which averaged
 --                   every model of a book together; funds and the operator's picks as before
 --   section entry   position: the entry's place; note: its model
 --   the scores      each close is joined on (symbol, day) and the series start at the first reference date.
---                   018 searched the whole series again for every line and horizon, which two entries a month
---                   could carry inside the login's 60 seconds and ten could not.
+--                   018 searched the whole series again for every line and horizon, a cost that grows with
+--                   every entry, under a login limited to 60 seconds.
 -- What a score is has not changed; costs and tax by book are data-estate phase 3i's.
 
 SET LOCAL search_path = pg_catalog, pg_temp;
@@ -52,16 +54,18 @@ ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_kind C
   OR (book <> 'comparator' AND comparator IS NULL AND model_id IS NOT NULL
      AND num_nonnulls(model, counted, price_basis, place) = 4
      AND (horizon_months IS NULL) = (model = 'equal_weight_mix')
-     AND starts_with(model_id, 'equal_weight_mix:') = (model = 'equal_weight_mix')));
+     AND starts_with(model_id, 'equal_weight_mix:') = (model = 'equal_weight_mix')
+     AND (model <> 'equal_weight_mix' OR (model_id ~ '^equal_weight_mix:[0-9a-f]{16}$'
+          AND jsonb_path_exists(panels, '$[*].mix.inputs')))));
 -- squawk-ignore ban-drop-constraint
 ALTER TABLE public.forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_counted;
 -- squawk-ignore constraint-missing-not-valid
 ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_counted CHECK (
-  counted IS NOT TRUE OR (model <> 'equal_weight_mix' AND price_basis <@ ARRAY['none', 'split', 'split_dividend']));
+  counted IS NOT TRUE OR (model <> 'equal_weight_mix' AND price_basis <@ ARRAY['none', 'split', 'split_dividend', 'not_named']));
 
 COMMENT ON COLUMN public.forward_log_entries.model IS 'the kind of model (its criteria file''s `model`), or equal_weight_mix: the equal-weighted mix of the inputs, which a model must beat; NULL for a fund';
 COMMENT ON COLUMN public.forward_log_entries.counted IS 'whether the model is a counted trial: an uncounted one shows nothing about an edge and is never averaged with a counted one; NULL for a fund';
-COMMENT ON COLUMN public.forward_log_entries.price_basis IS 'the price adjustments the ranking read (none, split, split_dividend, split_special), or unlabelled when its panels name none; NULL for a fund';
+COMMENT ON COLUMN public.forward_log_entries.price_basis IS 'the price adjustments the ranking read (none, split, split_dividend, split_special, unlabelled for prices that say none), or not_named where no panel has one to name; NULL for a fund';
 COMMENT ON COLUMN public.forward_log_entries.place IS 'its place among the book''s entries in the rig''s production file, 1 first: the first recorded is the one whose names the monthly message lists; NULL for a fund';
 
 -- The exporter's count of a month's rankings (034) leaves the mix out: a month in which only the mix was

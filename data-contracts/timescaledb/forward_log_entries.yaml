@@ -38,7 +38,7 @@ schema:
       - { name: entry_hash, physicalType: bytea, required: true }
       - { name: model, physicalType: text, description: "the kind of model (elastic_net, lightgbm, average, single_input) or equal_weight_mix; null for a comparator; since migration 035, as the next three" }
       - { name: counted, physicalType: bool, description: "whether the model is a counted trial; the first rankings are not" }
-      - { name: price_basis, physicalType: _text, description: "the price adjustments the ranking read: none, split, split_dividend, split_special, or unlabelled" }
+      - { name: price_basis, physicalType: _text, description: "the price adjustments the ranking read: none, split, split_dividend, split_special, unlabelled (prices that say none) or not_named (no panel has one to name)" }
       - { name: place, physicalType: int4, description: "its place among the book's entries in the rig's production file, 1 first" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
@@ -63,7 +63,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a model entry has its lines and ranking at commit (deferred trigger)", timeliness: "a model entry after its first open is refused", uniqueness: "(period, book, model_id, comparator); prev_hash unique", validity: "an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers); a model entry says its model, whether it is counted, its price basis and its place, and a counted one ranks on split, split_dividend or none only (check constraints)" }
+    value: { completeness: "a model entry has its lines and ranking at commit (deferred trigger)", timeliness: "a model entry after its first open is refused", uniqueness: "(period, book, model_id, comparator); prev_hash unique", validity: "an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers); a model entry says its model, whether it is counted, its price basis and its place, and a counted one ranks on split, split_dividend, none or not_named only (check constraints)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
