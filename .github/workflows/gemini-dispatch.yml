@@ -7,7 +7,8 @@ name: '🔀 Gemini Dispatch'
 #      in-flight review and only the latest completes.
 #   2. `vars.GEMINI_DISPATCH_ENABLED` (org var) is a hard kill switch —
 #      the `dispatch` job gates on it (see the `if:` below). Flip to
-#      `false` to halt all Gemini activity instantly.
+#      `false` to stop new dispatches. It does not cancel runs in flight or
+#      gate `gemini-scheduled-triage.yml`; disable that workflow itself.
 # No alert watches Gemini spend.
 # Removing `synchronize` below without weighing these guardrails would
 # force reviewer-iteration PRs back into the close+reopen workaround.
@@ -56,7 +57,7 @@ jobs:
 
   dispatch:
     # Gated by GEMINI_DISPATCH_ENABLED org var (default: undefined → enabled).
-    # Set it to 'false' to halt all Gemini activity across the org.
+    # Set it to 'false' to stop new dispatches (see the header comment).
     #
     # For PRs: only if not from a fork
     # For issues: only on open/reopen
