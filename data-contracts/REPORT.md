@@ -1582,7 +1582,7 @@ Limitations: Two rows of one key that arrive in one pull share received_at, and 
 
 <a id="timescaledb-market-public-forward-log-entries"></a>`timescaledb.market.public.forward_log_entries` · `data-contracts/timescaledb/forward_log_entries.yaml` · active
 
-One entry per period, book and model (or comparator fund): the month's recorded ranking, written before the period's first open, chained by hash.
+One entry per period, book and model (or comparator fund), and one per book for the equal-weighted mix of the models' inputs: the month's recorded ranking, written before the period's first open, chained by hash.
 The record no later edit can change (data-estate recommendation-system design, section 4.5). rig verify-log recomputes the chain; the holding scores and the monthly message read it.
 Limitations: entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York (by the wall clock). Free data only: an entry with a licensed tag or a subscription is refused (check constraint), so no vendor purge is ever owed.
 
@@ -1594,11 +1594,11 @@ Limitations: entry_hash is computed and checked by the rig, not the database; th
 | Replaceability | irreplaceable |
 | Producer | Chalupa-Tech/py-ranking-rig rig/forwardlog.py (rig record, rig verify-log), as forward_log_writer |
 | Transport | direct |
-| Readers | the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql); go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go); rig verify-log and rig record (the chain head), as forward_log_writer |
+| Readers | the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql, 035_forward_log_models.sql); go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go); rig verify-log and rig record (the chain head), as forward_log_writer |
 | Clock | event: period, receipt: recorded_at (the inserting transaction's time, enforced) |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a model entry has its lines and ranking at commit (deferred trigger), timeliness: a model entry after its first open is refused, uniqueness: (period, book, model_id, comparator); prev_hash unique, validity: an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers) |
+| Quality | completeness: a model entry has its lines and ranking at commit (deferred trigger), timeliness: a model entry after its first open is refused, uniqueness: (period, book, model_id, comparator); prev_hash unique, validity: an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers); a model entry says its model, whether it is counted, its price basis and its place, and a counted one ranks on split, split_dividend or none only (check constraints) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log), alert: ForwardLogCheckFailed, ForwardLogCheckMissed; a month with no model ranking: MonthlyRankingNotRecorded |
 | Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml); MonthlyRankingNotRecorded, MonthlyRankingCheckMissing: the database exporter's forward_log_month count, from 2027-02 (alert-rules.yaml) |
@@ -2112,9 +2112,9 @@ Limitations: It shows only the newest complete run of a date, so an earlier comp
 
 <a id="timescaledb-market-public-monthly-report-v"></a>`timescaledb.market.public.monthly_report_v` · `data-contracts/timescaledb/monthly_report_v.yaml` · active
 
-Exactly what the monthly message shows: free entries' gate-passed lines, the holding scores in points after tax against the S&P 500 fund, and the chain head.
+Exactly what the monthly message shows: free entries' gate-passed lines, the holding scores of each model, mix and fund in points after tax against the S&P 500 fund, and the chain head.
 Read by go-notify's monthly CronJob as monthly_report, the one login granted it (design section 4.7).
-Limitations: Computes every holding score on each read (price_series per symbol); the account lines wait for market-data phase 26.
+Limitations: Computes every holding score on each read (price_series once per symbol, from the first reference date); the account lines wait for market-data phase 26.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

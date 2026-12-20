@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.monthly_report_v
 name: monthly_report_v
-version: 1.0.0
+version: 1.1.0
 status: active
 domain: data-estate
 description:
-  purpose: "Exactly what the monthly message shows: free entries' gate-passed lines, the holding scores in points after tax against the S&P 500 fund, and the chain head."
+  purpose: "Exactly what the monthly message shows: free entries' gate-passed lines, the holding scores of each model, mix and fund in points after tax against the S&P 500 fund, and the chain head."
   usage: "Read by go-notify's monthly CronJob as monthly_report, the one login granted it (design section 4.7)."
-  limitations: "Computes every holding score on each read (price_series per symbol); the account lines wait for market-data phase 26."
+  limitations: "Computes every holding score on each read (price_series once per symbol, from the first reference date); the account lines wait for market-data phase 26."
 servers:
   - server: timescaledb
     type: postgresql
