@@ -54,6 +54,7 @@ for kind in ("Role", "ClusterRole"):
 assert kinds["Role"]["metadata"]["namespace"] == "longhorn-system"
 assert kinds["Role"]["rules"] == [{"apiGroups": ["longhorn.io"], "resources": ["nodes"], "verbs": ["list", "watch"]}]
 assert kinds["ClusterRole"]["rules"] == [{"apiGroups": ["apiextensions.k8s.io"], "resources": ["customresourcedefinitions"], "verbs": ["list", "watch"]}]
+assert kinds["Deployment"]["spec"]["strategy"] == {"type": "Recreate"} and kinds["Deployment"]["spec"]["replicas"] == 1
 pod = kinds["Deployment"]["spec"]["template"]
 (box,) = pod["spec"]["containers"]
 assert pod["spec"]["serviceAccountName"] == name

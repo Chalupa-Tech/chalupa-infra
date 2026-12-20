@@ -79,6 +79,9 @@ metadata:
     app: longhorn-state-metrics
 spec:
   replicas: 1
+  # Never two at once: the alerts join gauges that must be from one pod.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: longhorn-state-metrics
