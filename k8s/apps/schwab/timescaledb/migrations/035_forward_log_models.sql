@@ -64,7 +64,7 @@ ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_counte
   counted IS NOT TRUE OR (model <> 'equal_weight_mix' AND price_basis <@ ARRAY['none', 'split', 'split_dividend', 'not_named']));
 
 COMMENT ON COLUMN public.forward_log_entries.model IS 'the kind of model (its criteria file''s `model`), or equal_weight_mix: the equal-weighted mix of the inputs, which a model must beat; NULL for a fund';
-COMMENT ON COLUMN public.forward_log_entries.counted IS 'whether the model is a counted trial: an uncounted one shows nothing about an edge and is never averaged with a counted one; NULL for a fund';
+COMMENT ON COLUMN public.forward_log_entries.counted IS 'whether the model is a counted trial: an uncounted one shows nothing about an edge; NULL for a fund';
 COMMENT ON COLUMN public.forward_log_entries.price_basis IS 'the price adjustments the ranking read (none, split, split_dividend, split_special, unlabelled for prices that say none), or not_named where no panel has one to name; NULL for a fund';
 COMMENT ON COLUMN public.forward_log_entries.place IS 'its place among the book''s entries in the rig''s production file, 1 first: the first recorded is the one whose names the monthly message lists; NULL for a fund';
 
