@@ -279,6 +279,26 @@ tests:
               severity: error
               namespace: schwab-ddowell
 
+  - name: "a shorter run after a restart in the same pod does not undo the full one"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1252 516x3 _ _ 300x500'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1252 74700x3 _ _ 74700x500'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
   - name: "a weekend is quiet"
     interval: 1m
     start_timestamp: 172800

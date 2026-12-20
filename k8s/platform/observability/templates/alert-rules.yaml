@@ -1131,8 +1131,9 @@ spec:
     # published 480 or go-schwab-feed (v0.27.0 on) said today's slot had no run
     # (holiday or early close). Nothing else excuses it: a feed that is down or
     # hung reports neither, and fires. The gauges hold the slot's time, so a
-    # value left from yesterday is older than 9 hours. last_over_time keeps each
-    # pod's across a restart; the feed emits a run's slot and count in one
+    # value left from yesterday is older than 9 hours. Any full result seen for
+    # the slot counts, so a restart that runs the slot again, shorter, in the
+    # same pod does not undo it. The feed emits a run's slot and count in one
     # collection, so a scrape never pairs one run's slot with another's count.
     - name: option-runs
       rules:
@@ -1143,10 +1144,10 @@ spec:
               and on () (day_of_week({{- include "optionRun.newYork" . | nindent 14 }}) > 0 < 6)
             )
             unless on () (
-              max(
-                last_over_time(schwab_feed_option_fixed_run_slot_timestamp_seconds{trigger="1545"}[9h])
-                and on (pod, registration) (last_over_time(schwab_feed_option_fixed_run_published_chains{trigger="1545"}[9h]) >= 480)
-              ) > time() - 9 * 3600
+              max(max_over_time((
+                schwab_feed_option_fixed_run_slot_timestamp_seconds{trigger="1545"}
+                and on (pod, registration) (schwab_feed_option_fixed_run_published_chains{trigger="1545"} >= 480)
+              )[9h:1m])) > time() - 9 * 3600
             )
             unless on () (
               max(max_over_time(schwab_feed_option_slot_not_due_timestamp_seconds{trigger="1545"}[9h])) > time() - 9 * 3600
