@@ -2114,7 +2114,7 @@ Limitations: It shows only the newest complete run of a date, so an earlier comp
 
 Exactly what the monthly message shows: free entries' gate-passed lines, the holding scores of each model, mix and fund in points after tax against the S&P 500 fund, and the chain head.
 Read by go-notify's monthly CronJob as monthly_report, the one login granted it (design section 4.7).
-Limitations: Computes every holding score on each read (price_series once per symbol, from the first reference date); the account lines wait for market-data phase 26.
+Limitations: Computes every holding score on each read (price_series once per symbol, its whole history read and then cut to the first reference date on); the account lines wait for market-data phase 26.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

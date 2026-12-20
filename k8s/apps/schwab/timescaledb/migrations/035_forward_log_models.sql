@@ -5,10 +5,12 @@
 --   model        the kind of model: a criteria file's `model`, or equal_weight_mix
 --   counted      whether its criteria file is a counted trial; the first rankings are uncounted
 --   price_basis  the adjustments its price panels carried (prices.bases in the rig), `unlabelled` when none is named
---   place        its place among the book's entries in rig/production.yaml, 1 first; a mix comes after the models
+--   place        its place among the book's entries in rig/production.yaml, 1 first; the rig puts a mix after the models
 -- The equal-weighted mix is what a model must beat (brief section 5.6). It is an entry of the book it is
 -- compared in, with its lines and its ranking, and its model_id is equal_weight_mix:<hash of its definition>.
--- It fits nothing, so it has no horizon, and it is never counted.
+-- It fits nothing, so it has no horizon, and it is never counted. No other entry's model_id starts so.
+-- place is not unique: were the production file reordered between two runs of one month, a unique place would
+-- refuse an entry that can never be recorded later. The message breaks a tie by model id.
 -- A counted entry ranks on no basis that may not be judged (the rig's prices.COUNTED): the rig refuses it, and so
 -- does this table.
 --
@@ -49,7 +51,8 @@ ALTER TABLE public.forward_log_entries ADD CONSTRAINT forward_log_entries_kind C
      AND num_nonnulls(model, counted, price_basis, place) = 0)
   OR (book <> 'comparator' AND comparator IS NULL AND model_id IS NOT NULL
      AND num_nonnulls(model, counted, price_basis, place) = 4
-     AND (horizon_months IS NULL) = (model = 'equal_weight_mix')));
+     AND (horizon_months IS NULL) = (model = 'equal_weight_mix')
+     AND starts_with(model_id, 'equal_weight_mix:') = (model = 'equal_weight_mix')));
 -- squawk-ignore ban-drop-constraint
 ALTER TABLE public.forward_log_entries DROP CONSTRAINT IF EXISTS forward_log_entries_counted;
 -- squawk-ignore constraint-missing-not-valid

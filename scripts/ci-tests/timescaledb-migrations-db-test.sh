@@ -1125,6 +1125,7 @@ for bad in "a model entry that says nothing of its model|12|NULL, NULL, NULL, NU
            "a counted mix|NULL|'equal_weight_mix', true, ARRAY['split'], 2|counted" \
            "an empty price basis|12|'elastic_net', false, ARRAY[]::text[], 1|price_basis" \
            "a kind of model that is a sentence|12|'buy now', false, $basis, 1|model" \
+           "a model that calls itself the mix|NULL|'equal_weight_mix', false, $basis, 1|kind" \
            "a place of 0|12|'elastic_net', false, $basis, 0|place"; do
   IFS='|' read -r what months said constraint <<<"$bad"
   fw_refused "$(entry "$E8" 2099-04 contribution "'m4'" "$months" NULL "$(hx 77)" "$(hx 88)" "" "$said"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
@@ -1132,6 +1133,8 @@ for bad in "a model entry that says nothing of its model|12|NULL, NULL, NULL, NU
 done
 fw_refused "$(entry "$E8" 2099-04 comparator NULL NULL "'aieq'" "$(hx 77)" "$(hx 88)" "" "'elastic_net', false, $basis, 1"); $(line "$E8" 1 AIEQ 10 "$r0")" \
   "035: a fund that names a model" "forward_log_entries_kind"
+fw_refused "$(entry "$E8" 2099-04 contribution "$mix" 12 NULL "$(hx 77)" "$(hx 88)"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix's id on a model" "forward_log_entries_kind"
 # The mix alone is no ranking: the exporter's count stays 0, and the alert fires.
 fw "$(entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 BBB 10 "$r0"); $(ranking "$E8" BBB 1)"
 [ "$(month_at '2099-04-15 12:00-04' | cut -d'|' -f5)" = 0 ] || fail "035: the mix counts as a ranking"
