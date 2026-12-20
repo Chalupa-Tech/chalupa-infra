@@ -65,6 +65,24 @@ spec:
       hot_standby_feedback: "on"
       max_standby_streaming_delay: {{ .Values.replication.maxStandbyDelay }}
       max_standby_archive_delay: {{ .Values.replication.maxStandbyDelay }}
+      shared_buffers: {{ .Values.sharedBuffers | quote }}
+      # Which queries take the time (market-data phase 51). Naming any
+      # pg_stat_statements setting makes CloudNativePG preload the library after
+      # timescaledb and create the extension; removing them all drops it. The
+      # counts are per instance and start again at a crash, not at a restart.
+      pg_stat_statements.max: "5000"
+      pg_stat_statements.track: top
+      # Utility statements are kept with their literals, so an ALTER ROLE would
+      # leave its password in the view. COPY and CALL are not counted either.
+      pg_stat_statements.track_utility: "off"
+      # Puts each query's share spent reading the disk beside its time.
+      track_io_timing: "on"
+      # The text of a statement slower than this goes to the log, without its
+      # bound parameters: they can be rows of the live account. A value written
+      # into the SQL itself is logged, so a hand-run ALTER ROLE ... PASSWORD has
+      # to turn this off first, as CloudNativePG's own do.
+      log_min_duration_statement: {{ .Values.slowQueryLog | quote }}
+      log_parameter_max_length: "0"
     # A commit returns once the replica has its WAL on disk too. `preferred`:
     # with no healthy replica, writes go on with one copy (alert
     # MarketDatabaseNoReplica). `failoverQuorum`: a replica is promoted only if

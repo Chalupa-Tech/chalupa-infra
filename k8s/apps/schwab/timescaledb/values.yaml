@@ -17,6 +17,16 @@ replication:
   # Longer than rig_reader's statement_timeout (300s, migration 016).
   maxStandbyDelay: 360s
 
+# PostgreSQL's own cache, a quarter of the memory limit below. It is memory a
+# query cannot use: the two together have to stay under that limit. The planner
+# settings stay at their defaults, timed on 2026-12-20 (market-data phase 51):
+# effective_io_concurrency 100 and work_mem 16MB gained nothing, and
+# random_page_cost 1.1 made the paper trader's event read many times slower.
+sharedBuffers: 512MB
+
+# A statement that runs longer is logged (log_min_duration_statement).
+slowQueryLog: 5s
+
 database:
   name: market
   appUser: marketstore
