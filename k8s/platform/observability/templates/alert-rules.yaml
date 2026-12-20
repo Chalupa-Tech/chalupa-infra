@@ -33,6 +33,13 @@ daylight time, by its evening. */}}
   or (month{{ $at }} == 11 and day_of_month{{ $at }} - day_of_week{{ $at }} <= 0)
 )
 {{- end }}
+{{- /* New York's clock: the time of day there is this value modulo 86400. */}}
+{{- define "optionRun.newYork" -}}
+(
+  (vector(time() - 4 * 3600) and on () {{- include "modelTables.newYorkDaylight" . | nindent 4 }})
+  or (vector(time() - 5 * 3600) unless on () {{- include "modelTables.newYorkDaylight" . | nindent 4 }})
+)
+{{- end }}
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMRule
 metadata:
@@ -1117,6 +1124,39 @@ spec:
           annotations:
             summary: "Nothing says whether the month's ranking is recorded"
             description: "The market database exports no cnpg_forward_log_month_model_entries, so MonthlyRankingNotRecorded cannot fire. The query is in ConfigMap timescaledb-metrics (schwab-ddowell) and reads as pg_monitor, by the grants of migration 034; the postgres container's log names its error."
+
+    # The 3:45 PM New York option run (market-data phase 46): about 500 chains
+    # that cannot be fetched again for that time. It fires from 4:10 PM to
+    # midnight New York, Monday to Friday, unless a run of today's slot
+    # published 480 or go-schwab-feed (v0.27.0 on) said today's slot had no run
+    # (holiday or early close). Nothing else excuses it: a feed that is down or
+    # hung reports neither, and fires. The gauges hold the slot's time, so a
+    # value left from yesterday is older than 9 hours, and max_over_time keeps
+    # them across a restart.
+    - name: option-runs
+      rules:
+        - alert: OptionRunMissingOrShort
+          expr: |
+            (
+              {{- include "optionRun.newYork" . | nindent 14 }} % 86400 >= 16 * 3600 + 600
+              and on () (day_of_week({{- include "optionRun.newYork" . | nindent 14 }}) > 0 < 6)
+            )
+            unless on () (
+              max(max_over_time((
+                schwab_feed_option_fixed_run_slot_timestamp_seconds{trigger="1545"}
+                and on (pod, registration) (schwab_feed_option_fixed_run_published_chains{trigger="1545"} >= 480)
+              )[9h:1m])) > time() - 9 * 3600
+            )
+            unless on () (
+              max(max_over_time(schwab_feed_option_slot_not_due_timestamp_seconds{trigger="1545"}[9h])) > time() - 9 * 3600
+            )
+          for: 5m
+          labels:
+            severity: error
+            namespace: schwab-ddowell
+          annotations:
+            summary: "The 3:45 PM option run is missing or short"
+            description: "No finished 3:45 PM New York option run published 480 chains today, and go-schwab-feed did not say none was due. The chains of that time cannot be fetched again. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger 1545), schwab_feed_option_chains_failed_total by reason, and whether the pod is up or restarted during the run. It clears at midnight New York whether or not anything was done."
 
     # ── Info ─────────────────────────────────────────────────────────
     - name: info

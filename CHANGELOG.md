@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 46: a lost 3:45 PM option run alerts)
+
+- `OptionRunMissingOrShort` (error) fires from about 4:15 PM to midnight New York on a weekday when no 3:45 PM run of that day published 480 chains, unless go-schwab-feed said the day has no run (holiday or early close).
+  A feed that is down therefore fires too.
+  It reads three gauges from go-schwab-feed v0.27.0: merge after that release is deployed, or it fires every weekday.
+
 ### Changed (platform phase 155: the Sharadar database moves off dpi3)
 
 - `sharadar-db`'s pod is placed on dpi2 by preference, with dpi1 also allowed, and never on dpi3, where the market database's primary normally runs, so a load does not compete with it there.
