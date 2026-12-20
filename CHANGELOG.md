@@ -11,7 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `OptionRunMissingOrShort` (error) fires from about 4:15 PM to midnight New York on a weekday when no 3:45 PM run of that day published 480 chains, unless go-schwab-feed said the day has no run (holiday or early close).
   A feed that is down therefore fires too.
-  It reads three gauges from go-schwab-feed v0.27.0: CI fails until the chart pins it. Merge on a weekend or before 3:45 PM New York: merged the evening the release went out after that day's run, it fires once.
+  It reads three gauges from go-schwab-feed v0.27.0, and CI fails on an older pin.
+
+### Removed (platform phase 100: Gemini review cost observability)
+
+- The Gemini pricing recording rules, the three spend-cap alerts, the Gemini Review Spend dashboard, its runbook and `scripts/ingest-gemini-telemetry.py`.
+  Gemini reviews no longer run, so `gen_ai_review_cost_usd:monthly` had no input: `RecordingRulesNoData` fired for it and the alerts built on it could not fire.
 
 ### Changed (platform phase 155: the Sharadar database moves off dpi3)
 
