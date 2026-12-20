@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 51: the market database records its slow queries)
+
+- The market database counts the statements its clients send in `pg_stat_statements` (the 5,000 most used, with their disk time; not `COPY`, `CALL` or other utility statements, whose text could hold a password), and logs one that runs over 5 seconds, without its bound parameters.
+- `shared_buffers` is 512 MB in place of PostgreSQL's 128 MB default.
+  The merge restarts both instances, the replica first.
+
 ### Changed (data-estate phase 3c: the forward log records every model of a month)
 
 - Migration 035: a model's entry in `forward_log_entries` says what kind of model it is, whether it is counted, the price basis it ranked on and its place in the book.
