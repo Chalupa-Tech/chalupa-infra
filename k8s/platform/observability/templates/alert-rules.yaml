@@ -1132,8 +1132,8 @@ spec:
     # (holiday or early close). Nothing else excuses it: a feed that is down or
     # hung reports neither, and fires. The gauges hold the slot's time, so a
     # value left from yesterday is older than 9 hours. last_over_time keeps each
-    # pod's across a restart, and reads slot and count as the feed left them: a
-    # scrape between the two writes could pair today's slot with an old count.
+    # pod's across a restart; the feed emits a run's slot and count in one
+    # collection, so a scrape never pairs one run's slot with another's count.
     - name: option-runs
       rules:
         - alert: OptionRunMissingOrShort

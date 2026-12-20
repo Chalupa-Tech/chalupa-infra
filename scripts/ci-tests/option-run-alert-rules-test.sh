@@ -35,11 +35,16 @@ yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), 
 # The rule is for the run that takes the wide set, and 480 is short of it.
 values = yaml.safe_load(open(os.path.join(root, "k8s/apps/schwab/go-schwab-feed/values.yaml")))
 assert values["feed"]["optionsWideSnapshot"] == "15:45", "the alert watches trigger 1545"
+# An older feed exports none of the gauges, so the rule would fire every weekday.
+tag = values["image"]["tag"]
+assert tuple(int(n) for n in tag.lstrip("v").split(".")) >= (0, 27, 0), "go-schwab-feed " + tag + " is older than v0.27.0"
 
 # It fires on absent series, so a stale metrics pipeline must mute it.
 am = yaml.safe_load(open(os.path.join(root, "k8s/platform/observability/templates/alertmanager-config.yaml")))
 cfg = yaml.safe_load(am["stringData"]["alertmanager.yaml"])
-muted = [m for i in cfg["inhibit_rules"] if "alertname = MetricsPipelineStale" in i["source_matchers"] for m in i["target_matchers"]]
+stale = [i for i in cfg["inhibit_rules"] if "alertname = MetricsPipelineStale" in i["source_matchers"]]
+assert [i["source_matchers"][1:] for i in stale] == [["cause = no-current-samples"]], "only that cause may mute"
+muted = [m for i in stale for m in i["target_matchers"] if m.startswith("alertname =~ ")]
 assert any(re.search(r"\bOptionRunMissingOrShort\b", m) for m in muted), "not muted by MetricsPipelineStale"
 PY
 

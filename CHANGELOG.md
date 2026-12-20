@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `OptionRunMissingOrShort` (error) fires from about 4:15 PM to midnight New York on a weekday when no 3:45 PM run of that day published 480 chains, unless go-schwab-feed said the day has no run (holiday or early close).
   A feed that is down therefore fires too.
-  It reads three gauges from go-schwab-feed v0.27.0: merge after that release is deployed, on a weekend or before 3:45 PM New York: merged earlier than the release it fires every weekday, and merged the evening the release went out after that day's run it fires once.
+  It reads three gauges from go-schwab-feed v0.27.0: CI fails until the chart pins it. Merge on a weekend or before 3:45 PM New York: merged the evening the release went out after that day's run, it fires once.
 
 ### Changed (platform phase 155: the Sharadar database moves off dpi3)
 
