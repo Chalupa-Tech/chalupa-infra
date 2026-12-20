@@ -299,6 +299,26 @@ tests:
         alertname: OptionRunMissingOrShort
         exp_alerts: []
 
+  - name: "one scrape between two minutes is enough, though the pod goes at once"
+    interval: 30s
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x2521 516 stale'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x2521 74700 stale'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
   - name: "a weekend is quiet"
     interval: 1m
     start_timestamp: 172800
