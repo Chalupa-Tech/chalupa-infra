@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (platform phase 155: deleted files' space goes back to the disks)
+
+- Longhorn job `trim-weekly` trims the volumes of the two backup groups on Sundays at 10:00 UTC, after the day's backups; it also removes their local snapshots, not their backups. The market database is not in it.
+- The default disk of a new Longhorn node reserves 25%, as dpi1, dpi2 and dpi3 do since 2026-12-19, in place of 30%.
+- Two Longhorn settings that were live but set by hand are in the chart: `remove-snapshots-during-filesystem-trim` and `snapshot-max-count`.
+
 ### Added (market-data phase 51: the market database records its slow queries)
 
 - The market database counts the statements its clients send in `pg_stat_statements` (the 5,000 most used, with their disk time; not `COPY`, `CALL` or other utility statements, whose text could hold a password), and logs one that runs over 5 seconds, without its bound parameters.

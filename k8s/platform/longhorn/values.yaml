@@ -8,6 +8,15 @@ longhorn:
     # Storage reservation: 25% of 234G NVMe (~58G) for OS/K3s/images (actual usage ~15G)
     storageOverProvisioningPercentage: 100
     storageMinimalAvailablePercentage: 25
+    # For the default disk Longhorn makes on a new node only. dpi1-3 were lowered
+    # from 30% by hand on 2026-12-19 (storageReserved on nodes.longhorn.io, which
+    # no chart sets); so is any disk added to a node that exists.
+    storageReservedPercentageForDefaultDisk: 25
+    # Both were set by hand and live before they were written here (2026-12-19).
+    # A trim frees little without the first: blocks a snapshot holds stay. It
+    # removes the local snapshots; the backups in MinIO are not touched.
+    removeSnapshotsDuringFilesystemTrim: true
+    snapshotMaxCount: 5
     # 2 replicas within same site (intra-site HA, avoids cross-site MTU issues)
     defaultReplicaCount: 2
     # Soft zone anti-affinity: both replicas may sit in one zone (site-dpi).
@@ -109,3 +118,17 @@ recurringJobs:
     cron: "30 7 * * *"
     retain: 14
     groups: [backup-14d]
+  # Gives the space of deleted files back to the disks (platform phase 155).
+  # A trim also removes the volume's local snapshots, so it can break off a
+  # backup that still reads one. Nothing locks the two against each other: the
+  # time is the guard. Sunday's backups start at 06:30 and 07:30 UTC and took
+  # under 3 minutes each on 2026-12-19; 10:00 leaves over two hours. A backup
+  # broken off fires LonghornBackupMissing. A trim during a replica rebuild
+  # frees nothing, and the Job still succeeds: check the size (the runbook,
+  # docs/runbooks/longhorn-backups.md). The market database is in neither group.
+  # A trim keeps nothing, so retain is 0.
+  - name: trim-weekly
+    task: filesystem-trim
+    cron: "0 10 * * 0"
+    retain: 0
+    groups: [backup-7d, backup-14d]
