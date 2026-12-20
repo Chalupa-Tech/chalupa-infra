@@ -65,6 +65,7 @@ spec:
       hot_standby_feedback: "on"
       max_standby_streaming_delay: {{ .Values.replication.maxStandbyDelay }}
       max_standby_archive_delay: {{ .Values.replication.maxStandbyDelay }}
+      shared_buffers: {{ .Values.sharedBuffers }}
       # Which queries take the time (market-data phase 51). Naming any
       # pg_stat_statements setting makes CloudNativePG preload the library after
       # timescaledb and create the extension; removing them all drops it. The

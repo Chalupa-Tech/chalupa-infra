@@ -45,6 +45,13 @@ c = job["spec"]["template"]["spec"]["containers"][0]
 assert c["resources"]["limits"]["memory"], "no memory limit"
 cluster = next(d for d in docs if d["kind"] == "Cluster")
 assert cluster["spec"]["enableSuperuserAccess"] is True
+# Slow statements are counted and logged, and the log never gets their parameter
+# values, which can be rows of the live account (market-data phase 51).
+params = cluster["spec"]["postgresql"]["parameters"]
+assert any(k.startswith("pg_stat_statements.") for k in params), "pg_stat_statements is not loaded"
+assert params.get("log_min_duration_statement") not in (None, "-1"), "slow statements are not logged"
+assert params.get("log_parameter_max_length") == "0", "the slow-query log would carry parameter values"
+assert all(isinstance(v, str) for v in params.values()), "CloudNativePG takes parameters as strings"
 assert all(r["name"] != "migrator" for r in cluster["spec"]["managed"]["roles"])
 assert not any(d["kind"] == "ExternalSecret" and "migrator" in d["metadata"]["name"] for d in docs), "superuser cred must not go through OpenBao"
 env = {e["name"]: e for e in c["env"]}
