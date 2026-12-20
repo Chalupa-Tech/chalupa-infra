@@ -948,9 +948,12 @@ fw_refused() {  # statement, what, expected error text
   if out="$(fw "$1" 2>&1)"; then fail "$2 was accepted"; fi
   grep -q "$3" <<<"$out" || fail "$2: wrong failure: $out"
 }
-entry() {  # id period book model horizon comparator prev hash [tags]
-  echo "INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, comparator, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash)
-        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '[]', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8)"
+entry() {  # id period book model horizon comparator prev hash [tags] [model, counted, price_basis, place (035)]
+  local said="NULL, NULL, NULL, NULL" sha="${criteria:-repeat('a', 40)}"
+  if [ "$3" = comparator ]; then sha=NULL; else said="'elastic_net', false, ARRAY['split_special'], 1"; fi
+  if [[ "${10:-}" == "'equal_weight_mix'"* ]]; then sha=NULL; fi
+  echo "INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, comparator, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash, model, counted, price_basis, place, criteria_sha)
+        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '${panels:-[]}', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8, ${10:-$said}, $sha)"
 }
 line() {  # entry rank symbol ref_close ref_date
   echo "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
@@ -1043,8 +1046,8 @@ rep() { sql "SET ROLE monthly_report; SELECT $1 FROM monthly_report_v WHERE $2";
 [ "$(rep "note" "section = 'head'")" = "$(printf '33%.0s' $(seq 32))" ] || fail "the head row: $(rep "note" "section = 'head'")"
 # Holding scores (T3): AAA +10% against SPY +2% over one month, both after 28.4%: (7.16 - 1.432) = 5.73 points.
 score() { rep "coalesce(points::text, status)" "section = 'record' AND label = '$1' AND horizon_months = $2"; }
-[ "$(score contribution 1)" = "5.73" ] || fail "the one-month holding score: $(score contribution 1)"
-[ "$(score contribution 3)" = "pending" ] || fail "an unreached horizon: $(score contribution 3)"
+[ "$(score m1 1)" = "5.73" ] || fail "the one-month holding score: $(score m1 1)"
+[ "$(score m1 3)" = "pending" ] || fail "an unreached horizon: $(score m1 3)"
 # A revised full fetch that re-adjusts AAA for a split, and the split itself: the stored entry and the
 # chain do not change, and the score does not move.
 snapshot() { sql "SELECT md5(string_agg(e::text, '|' ORDER BY e::text)) FROM (SELECT x::text AS e FROM forward_log_entries x UNION ALL SELECT l::text FROM forward_log_lines l UNION ALL SELECT r::text FROM forward_log_rankings r) s"; }
@@ -1052,16 +1055,16 @@ before="$(snapshot)"
 load 10000000-0000-0000-0000-000000000004 AAA "$r0" "$r1" 2 "($r0, 5::numeric), ($r1, 5.5)"
 pw "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, row_hash) VALUES ('inferred', 'AAA', 'split', $r5, 2, now(), decode(repeat('00', 32), 'hex'))"
 [ "$(snapshot)" = "$before" ] || fail "a revision changed a stored entry"
-[ "$(score contribution 1)" = "5.73" ] || fail "a pure split moved the holding score: $(score contribution 1)"
+[ "$(score m1 1)" = "5.73" ] || fail "a pure split moved the holding score: $(score m1 1)"
 # A real price change moves it: +20% gives (14.32 - 1.432) = 12.89.
 load 10000000-0000-0000-0000-000000000005 AAA "$r0" "$r1" 2 "($r0, 5::numeric), ($r1, 6)"
-[ "$(score contribution 1)" = "12.89" ] || fail "a real price change did not move the score: $(score contribution 1)"
+[ "$(score m1 1)" = "12.89" ] || fail "a real price change did not move the score: $(score m1 1)"
 # BBB's quotes stop: incomplete until its consideration is entered as source manual, with its filing.
-[ "$(score roth_monthly 1)" = "incomplete" ] || fail "stopped quotes without a consideration: $(score roth_monthly 1)"
+[ "$(score m2 1)" = "incomplete" ] || fail "stopped quotes without a consideration: $(score m2 1)"
 fw_refused "SELECT record_manual_action('BBB', 'delisting', $r5, 12, '', 'x')" "a manual action without its filing" "names the filing"
 fw "SELECT record_manual_action('BBB', 'delisting', $r5, 12, 'https://www.sec.gov/example-8-k', 'test consideration')" >/dev/null
 [ "$(sql "SELECT source || ':' || amount FROM corporate_actions WHERE symbol = 'BBB'")" = "manual:12" ] || fail "the manual action"
-[ "$(score roth_monthly 1)" = "12.89" ] || fail "the delisted pick at its consideration: $(score roth_monthly 1)"
+[ "$(score m2 1)" = "12.89" ] || fail "the delisted pick at its consideration: $(score m2 1)"
 # Operator picks: written with their entry only.
 sql "SET ROLE pick_recorder; INSERT INTO operator_pick_entries (entry_id, period) VALUES ('$E9', '2099-01'); INSERT INTO operator_pick_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date) VALUES ('$E9', 1, 'AAA', 1, 5, $r0)"
 if out="$(sql "SET ROLE pick_recorder; INSERT INTO operator_pick_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date) VALUES ('$E9', 2, 'BBB', 1, 10, $r0)" 2>&1)"; then
@@ -1109,7 +1112,50 @@ load 10000000-0000-0000-0000-000000000006 CCC "$r0" "($r1 + 40)" 2 "($r0, 10::nu
 E6=20000000-0000-0000-0000-000000000006 E7=20000000-0000-0000-0000-000000000007
 fw "$(entry "$E6" 2099-03 contribution "'m3'" 12 NULL "$(hx 33)" "$(hx 66)"); $(line "$E6" 1 CCC 10 "$r0"); $(ranking "$E6" CCC 1);
     $(entry "$E7" 2099-03 comparator NULL NULL "'sp500_fund'" "$(hx 66)" "$(hx 77)"); $(line "$E7" 1 SPY 100 "$r0")"
-[ "$(score contribution 1)" = "incomplete" ] || fail "a series resumed after the horizon was scored: $(score contribution 1)"
+[ "$(score m3 1)" = "incomplete" ] || fail "a series resumed after the horizon was scored: $(score m3 1)"
+# 035: a book holds several models and the equal-weighted mix, each with its own record.
+[ "$(score m1 1)" = "12.89" ] || fail "035: another model of the book changed m1's record: $(score m1 1)"
+mix="'equal_weight_mix:00ff00ff00ff00ff'" mixdef='[{"mix": {"inputs": {"reversal": "daily_bars.return_1m"}}}]' basis="ARRAY['split_special']"
+E8=20000000-0000-0000-0000-000000000008 EA=20000000-0000-0000-0000-00000000000a
+for bad in "a model entry that says nothing of its model|12|NULL, NULL, NULL, NULL|kind" \
+           "a model entry without its price basis|12|'elastic_net', false, NULL, 1|kind" \
+           "a model without a horizon|NULL|'elastic_net', false, $basis, 1|kind" \
+           "a mix with a horizon|12|'equal_weight_mix', false, $basis, 2|kind" \
+           "a counted entry on split_special|12|'elastic_net', true, $basis, 1|counted" \
+           "a counted entry on unlabelled prices|12|'elastic_net', true, ARRAY['split', 'unlabelled'], 1|counted" \
+           "a counted mix|NULL|'equal_weight_mix', true, ARRAY['split'], 2|counted" \
+           "an empty price basis|12|'elastic_net', false, ARRAY[]::text[], 1|price_basis" \
+           "a kind of model that is a sentence|12|'buy now', false, $basis, 1|model" \
+           "a model that calls itself the mix|NULL|'equal_weight_mix', false, $basis, 1|kind" \
+           "a place of 0|12|'elastic_net', false, $basis, 0|place"; do
+  IFS='|' read -r what months said constraint <<<"$bad"
+  fw_refused "$(entry "$E8" 2099-04 contribution "'m4'" "$months" NULL "$(hx 77)" "$(hx 88)" "" "$said"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+    "035: $what" "forward_log_entries_${constraint}"
+done
+fw_refused "$(entry "$E8" 2099-04 comparator NULL NULL "'aieq'" "$(hx 77)" "$(hx 88)" "" "'elastic_net', false, $basis, 1"); $(line "$E8" 1 AIEQ 10 "$r0")" \
+  "035: a fund that names a model" "forward_log_entries_kind"
+fw_refused "$(entry "$E8" 2099-04 contribution "$mix" 12 NULL "$(hx 77)" "$(hx 88)"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix's id on a model" "forward_log_entries_kind"
+fw_refused "$(entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix without its definition" "forward_log_entries_kind"
+fw_refused "$(panels='[{"mix": {"inputs": {}}}]' entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix of no inputs" "forward_log_entries_kind"
+fw_refused "$(criteria=NULL entry "$E8" 2099-04 contribution "'m4'" 12 NULL "$(hx 77)" "$(hx 88)"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a model without its criteria file's hash" "forward_log_entries_kind"
+fw_refused "$(panels="$mixdef" entry "$E8" 2099-04 contribution "'equal_weight_mix:'" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix with a bare id" "forward_log_entries_kind"
+# The mix alone is no ranking: the exporter's count stays 0, and the alert fires.
+fw "$(panels="$mixdef" entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 BBB 10 "$r0"); $(ranking "$E8" BBB 1)"
+[ "$(month_at '2099-04-15 12:00-04' | cut -d'|' -f5)" = 0 ] || fail "035: the mix counts as a ranking"
+fw "$(entry "$EA" 2099-04 contribution "'m4'" 1 NULL "$(hx 88)" "$(hx 99)" "" "'lightgbm', true, ARRAY['split'], 1"); $(line "$EA" 1 AAA 5 "$r0"); $(ranking "$EA" AAA 1)"
+fw "BEGIN; $(entry "$E5" 2099-04 contribution "'m5'" 1 NULL "$(hx 99)" "$(hx aa)" "" "'average', true, ARRAY['not_named'], 3"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1); SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null \
+  || fail "035: a counted entry whose panels have no basis to name was refused"
+[ "$(month_at '2099-04-15 12:00-04' | cut -d'|' -f5)" = 1 ] || fail "035: the model beside the mix is not counted"
+[ "$(rep "string_agg(concat_ws(':', position, note, horizon_months, label), ',' ORDER BY position)" "section = 'entry' AND period = '2099-04'")" \
+  = "1:lightgbm:1:m4,2:equal_weight_mix:equal_weight_mix:00ff00ff00ff00ff" ] || fail "035: entry rows: $(rep "string_agg(concat_ws(':', position, note, horizon_months, label), ',')" "section = 'entry' AND period = '2099-04'")"
+[ "$(rep "string_agg(DISTINCT book || ':' || label, ',' ORDER BY book || ':' || label)" "section = 'record'")" \
+  = "contribution:equal_weight_mix:00ff00ff00ff00ff,contribution:m1,contribution:m3,contribution:m4,operator:operator,roth_monthly:m2" ] \
+  || fail "035: the records: $(rep "string_agg(DISTINCT book || ':' || label, ',')" "section = 'record'")"
 # T12: each login reaches exactly its own relations; none reaches the account or operator-pick tables.
 reads() {  # role privilege
   sql "SELECT coalesce(string_agg(c.relname, ' ' ORDER BY c.relname), '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -1144,10 +1190,11 @@ done
 # The function behind the view returns exactly the view's rows.
 [ "$(sql "SET ROLE monthly_report; SELECT count(*) FROM (SELECT * FROM forward_log_report() EXCEPT ALL SELECT * FROM monthly_report_v) d")" = 0 ] \
   || fail "the report function returns more than the view"
-# A lost ledger re-runs 018 and changes nothing recorded.
+# A lost ledger re-runs 018 and 035, which replaces 018's report function, and changes nothing recorded.
 before="$(snapshot)"
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '018'"
-out="$(migrate)" || fail "018 re-run: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('018', '035')"
+out="$(migrate)" || fail "018 and 035 re-run: $out"
+[ "$(score m1 1)" = "12.89" ] || fail "the re-run left 018's report: $(score m1 1)"
 [ "$(snapshot)" = "$before" ] || fail "the re-run changed the forward log"
 [ "$(sql "SELECT count(*) FROM forward_log_events")" = 2 ] || fail "the re-run seeded the events twice"
 
