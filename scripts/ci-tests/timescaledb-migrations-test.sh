@@ -48,7 +48,11 @@ assert cluster["spec"]["enableSuperuserAccess"] is True
 # Slow statements are counted and logged, and the log gets no bound parameters,
 # which can be rows of the live account (market-data phase 51).
 params = cluster["spec"]["postgresql"]["parameters"]
-assert any(k.startswith("pg_stat_statements.") for k in params), "pg_stat_statements is not loaded"
+assert params.get("pg_stat_statements.track") == "top", "pg_stat_statements is not loaded, or counts nothing"
+assert params.get("pg_stat_statements.track_utility") == "off", "pg_stat_statements would keep an ALTER ROLE's password"
+roles = next(d for d in docs if d["kind"] == "ExternalSecret" and d["metadata"]["name"] == "timescaledb-init-roles")
+roles = roles["spec"]["target"]["template"]["data"]["init-roles.sql"]
+assert 0 <= roles.find("SET log_min_duration_statement = -1;") < roles.find("PASSWORD '"), "a slow bootstrap would log the roles' passwords"
 assert params.get("log_min_duration_statement") == "5s", "statements over 5 s are not logged, or faster ones are"
 assert params.get("log_parameter_max_length") == "0", "the slow-query log would carry bound parameters"
 assert all(isinstance(v, str) for v in params.values()), "CloudNativePG takes parameters as strings"

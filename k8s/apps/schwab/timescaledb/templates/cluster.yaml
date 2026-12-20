@@ -72,6 +72,9 @@ spec:
       # counts are per instance and start again at a crash, not at a restart.
       pg_stat_statements.max: "5000"
       pg_stat_statements.track: top
+      # Utility statements are kept with their literals, so an ALTER ROLE would
+      # leave its password in the view. COPY and CALL are not counted either.
+      pg_stat_statements.track_utility: "off"
       # Puts each query's share spent reading the disk beside its time.
       track_io_timing: "on"
       # The text of a statement slower than this goes to the log, without its
