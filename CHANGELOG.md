@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (data-estate phase 3c: the forward log records every model of a month)
+
+- Migration 035: a model's entry in `forward_log_entries` says what kind of model it is, whether it is counted, the price basis it ranked on and its place in the book.
+  All four are required on a model's entry and absent on a fund's, and a counted entry on `split_special` or unlabelled prices is refused.
+- The equal-weighted mix of the models' inputs is an entry of its book (`model` `equal_weight_mix`, no horizon).
+- `monthly_report_v` gives one record per book and model, where it averaged every model of a book together, and each entry's place and kind of model.
+  It joins each close on its day in place of searching every price again for each line and horizon.
+- `MonthlyRankingNotRecorded` still fires for a month in which only the mix was recorded: the exporter's count leaves it out.
+- The log was empty when this was written, so no recorded entry changes; the migration stops if it finds a model entry without these columns.
+  The rig release that writes the columns must be deployed before `rig-monthly` is switched on: an older one is refused.
+
 ### Added (market-data phase 46: a lost 3:45 PM option run alerts)
 
 - `OptionRunMissingOrShort` (error) fires from about 4:15 PM to midnight New York on a weekday when no 3:45 PM run of that day published 480 chains, unless go-schwab-feed said the day has no run (holiday or early close).

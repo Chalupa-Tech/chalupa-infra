@@ -2,11 +2,11 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.forward_log_entries
 name: forward_log_entries
-version: 1.0.1
+version: 1.1.0
 status: active
 domain: data-estate
 description:
-  purpose: "One entry per period, book and model (or comparator fund): the month's recorded ranking, written before the period's first open, chained by hash."
+  purpose: "One entry per period, book and model (or comparator fund), and one per book for the equal-weighted mix of the models' inputs: the month's recorded ranking, written before the period's first open, chained by hash."
   usage: "The record no later edit can change (data-estate recommendation-system design, section 4.5). rig verify-log recomputes the chain; the holding scores and the monthly message read it."
   limitations: "entry_hash is computed and checked by the rig, not the database; the database checks the chain's links and that a model entry is recorded before the month's first weekday 09:30 New York (by the wall clock). Free data only: an entry with a licensed tag or a subscription is refused (check constraint), so no vendor purge is ever owed."
 servers:
@@ -24,18 +24,22 @@ schema:
       - { name: entry_id, physicalType: uuid, required: true, primaryKey: true }
       - { name: period, physicalType: text, required: true, description: YYYY-MM }
       - { name: book, physicalType: text, required: true, description: "contribution, roth_monthly or comparator" }
-      - { name: model_id, physicalType: text, description: the trial id; null for a comparator }
-      - { name: horizon_months, physicalType: int4, description: "1 or 12; null for a comparator" }
+      - { name: model_id, physicalType: text, description: "the trial id, or equal_weight_mix:<hash of its definition>; null for a comparator" }
+      - { name: horizon_months, physicalType: int4, description: "1 or 12; null for a comparator and for the mix, which fits nothing" }
       - { name: comparator, physicalType: text, description: "sp500_fund, momentum_fund, aieq or aied" }
       - { name: code_sha, physicalType: text, required: true }
-      - { name: criteria_sha, physicalType: text }
-      - { name: panels, physicalType: jsonb, required: true, description: the PanelRefs read }
+      - { name: criteria_sha, physicalType: text, description: "null for a comparator and for the mix, whose definition is in panels" }
+      - { name: panels, physicalType: jsonb, required: true, description: "the PanelRefs read, the book rule (names, per-name cap as a share of the whole book) and, on a mix, its definition" }
       - { name: stage, physicalType: text, required: true, description: "untested or paper" }
       - { name: recorded_at, physicalType: timestamptz, required: true }
       - { name: vendor_tags, physicalType: _text, required: true }
       - { name: subscription_ids, physicalType: _text, required: true }
       - { name: prev_hash, physicalType: bytea, required: true }
       - { name: entry_hash, physicalType: bytea, required: true }
+      - { name: model, physicalType: text, description: "the kind of model (elastic_net, lightgbm, average, single_input) or equal_weight_mix; null for a comparator; since migration 035, as the next three" }
+      - { name: counted, physicalType: bool, description: "whether the model is a counted trial; the first rankings are not" }
+      - { name: price_basis, physicalType: _text, description: "the price adjustments the ranking read: none, split, split_dividend, split_special, unlabelled (prices that say none) or not_named (no panel has one to name)" }
+      - { name: place, physicalType: int4, description: "its place among the book's entries in the rig's production file, 1 first" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; insert-only }
 customProperties:
@@ -47,7 +51,7 @@ customProperties:
     value: direct # SQL insert by the writer role
   - property: readers
     value:
-      - the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql)
+      - the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql, 035_forward_log_models.sql)
       - go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go)
       - rig verify-log and rig record (the chain head), as forward_log_writer
   - property: clock
@@ -59,7 +63,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a model entry has its lines and ranking at commit (deferred trigger)", timeliness: "a model entry after its first open is refused", uniqueness: "(period, book, model_id, comparator); prev_hash unique", validity: "an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers)" }
+    value: { completeness: "a model entry has its lines and ranking at commit (deferred trigger)", timeliness: "a model entry after its first open is refused", uniqueness: "(period, book, model_id, comparator); prev_hash unique", validity: "an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers); a model entry says its model, whether it is counted, its price basis and its place, and a counted one ranks on split, split_dividend, none or not_named only (check constraints)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
