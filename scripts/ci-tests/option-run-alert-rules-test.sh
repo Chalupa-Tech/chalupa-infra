@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Unit tests for the option-runs alert group (market-data phase 46): renders
+# alert-rules.yaml, takes that group out and runs it against the simulated
+# series in option-run-alert-rules.test.yaml; then checks what the rule takes
+# from the rest of the repo.
+# Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
+# No cluster, no network, no listening port.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+promtool="${PROMTOOL:-promtool}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/option-run-rules.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
+
+# Only this template: the whole chart needs its subcharts downloaded.
+mkdir -p "$work/chart/templates"
+printf 'apiVersion: v2\nname: rules\nversion: 0.0.0\n' >"$work/chart/Chart.yaml"
+cp "$root/k8s/platform/observability/templates/alert-rules.yaml" "$work/chart/templates/"
+helm template rules "$work/chart" >"$work/render.yaml"
+
+ROOT="$root" WORK="$work" python3 -I - <<'PY' || fail "the rendered rules"
+import os, re, yaml
+root, work = os.environ["ROOT"], os.environ["WORK"]
+rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
+groups = [g for g in rule["spec"]["groups"] if g["name"] == "option-runs"]
+assert len(groups) == 1, "option-runs group missing"
+assert [r["alert"] for r in groups[0]["rules"]] == ["OptionRunMissingOrShort"]
+for r in groups[0]["rules"]:
+    assert r.pop("annotations")["summary"], r["alert"]
+yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
+
+# The rule is for the run that takes the wide set, and 480 is short of it.
+values = yaml.safe_load(open(os.path.join(root, "k8s/apps/schwab/go-schwab-feed/values.yaml")))
+assert values["feed"]["optionsWideSnapshot"] == "15:45", "the alert watches trigger 1545"
+# An older feed exports none of the gauges, so the rule would fire every weekday.
+tag = values["image"]["tag"]
+assert tuple(int(n) for n in tag.lstrip("v").split(".")) >= (0, 27, 0), "go-schwab-feed " + tag + " is older than v0.27.0"
+
+# It fires on absent series, so a stale metrics pipeline must mute it.
+am = yaml.safe_load(open(os.path.join(root, "k8s/platform/observability/templates/alertmanager-config.yaml")))
+cfg = yaml.safe_load(am["stringData"]["alertmanager.yaml"])
+stale = [i for i in cfg["inhibit_rules"] if "alertname = MetricsPipelineStale" in i["source_matchers"]]
+assert [i["source_matchers"][1:] for i in stale] == [["cause = no-current-samples"]], "only that cause may mute"
+muted = [m for i in stale for m in i["target_matchers"] if m.startswith("alertname =~ ")]
+assert any(re.search(r"\bOptionRunMissingOrShort\b", m) for m in muted), "not muted by MetricsPipelineStale"
+PY
+
+cp "$root/scripts/ci-tests/option-run-alert-rules.test.yaml" "$work/test.yaml"
+"$promtool" check rules "$work/rules.yaml"
+"$promtool" test rules "$work/test.yaml"
+echo "PASS: option-runs alert rules"
