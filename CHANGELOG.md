@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed (platform phase 100: Gemini review cost observability)
+
+- The Gemini pricing recording rules, the three spend-cap alerts, the Gemini Review Spend dashboard, its runbook and `scripts/ingest-gemini-telemetry.py`.
+  Gemini reviews no longer run, so `gen_ai_review_cost_usd:monthly` had no input: `RecordingRulesNoData` fired for it and the alerts built on it could not fire.
+
 ### Changed (platform phase 155: the Sharadar database moves off dpi3)
 
 - `sharadar-db`'s pod is placed on dpi2 by preference, with dpi1 also allowed, and never on dpi3, where the market database's primary normally runs, so a load does not compete with it there.

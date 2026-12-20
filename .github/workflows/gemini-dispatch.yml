@@ -8,9 +8,7 @@ name: '🔀 Gemini Dispatch'
 #   2. `vars.GEMINI_DISPATCH_ENABLED` (org var) is a hard kill switch —
 #      the `dispatch` job gates on it (see the `if:` below). Flip to
 #      `false` to halt all Gemini activity instantly.
-#   3. `GeminiSpendHardCap` VMRule (k8s/platform/observability/templates/
-#      gen-ai-alert-rules.yaml) pages when monthly spend exceeds the
-#      configured dollar cap; the page playbook flips #2.
+# No alert watches Gemini spend.
 # Removing `synchronize` below without weighing these guardrails would
 # force reviewer-iteration PRs back into the close+reopen workaround.
 on:
@@ -58,8 +56,7 @@ jobs:
 
   dispatch:
     # Gated by GEMINI_DISPATCH_ENABLED org var (default: undefined → enabled).
-    # The GeminiSpendHardCap alert flips this to 'false' via repository-dispatch
-    # to halt all Gemini activity across the org.
+    # Set it to 'false' to halt all Gemini activity across the org.
     #
     # For PRs: only if not from a fork
     # For issues: only on open/reopen

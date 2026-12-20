@@ -9,11 +9,8 @@
 #                                 Used by the Alloy sidecar in
 #                                 .github/actions/telemetry-sidecar.
 #   - /api/v1/import/prometheus   Prometheus text format with explicit
-#                                 timestamps. Used by
-#                                 scripts/ingest-gemini-telemetry.py
-#                                 for post-review artifact ingest
-#                                 (phase-51c). Simpler to emit from
-#                                 shell/Python than protobuf.
+#                                 timestamps, for emitting from
+#                                 shell or Python without protobuf.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
