@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.listing_snapshot_complete_runs
 name: listing_snapshot_complete_runs
-version: 1.0.2
+version: 1.0.3
 status: active
 domain: market-data
 description:
@@ -32,8 +32,10 @@ customProperties:
   - property: readers
     value:
       - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016)
-      - "go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms in the latest complete run before a new run's date that holds all three sources, to type the new run's exchange rows (market-data phase 54)"
-      - "public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql): each complete run once, in date order"
+      - "go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms in the run with the latest snapshot_date before a new run's date, completed by the new row's received_at, whose declared row_counts name all three sources (the latest completed_at on that date), to type the new run's exchange rows (market-data phase 54)"
+      - "public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql): the newest complete run of each date not yet processed, once, in date order (a later complete run of a processed date is not read)"
+      - "go-schwab-feed's price universe and asset-type symbols (internal/feed/prices_db.go), as pricereader: the latest complete run"
+      - "go-event-feed's wide headline list (internal/widelist/widelist.go), as pricereader: the latest complete run's common stocks"
       - the view listing_snapshots_latest
   - property: clock
     value: { event: "snapshot_date, inherited", receipt: "completed_at, inherited" }

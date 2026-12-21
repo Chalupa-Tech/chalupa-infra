@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.schwab_asset_types
 name: schwab_asset_types
-version: 1.0.0
+version: 1.0.1
 status: proposed
 domain: market-data
 description:
   purpose: Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row per observation, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54).
   usage: Written by go-market-store from market.asset_types, which go-schwab-feed's `feed asset-types` publishes every evening at 20:15 New York for every symbol of the latest complete listing snapshot's exchange files (not ETFs or test issues). Read by go-market-store's listings consumer (Store.ListingTypeFacts) for each exchange row of the next snapshot, the newest row observed and stored by the row's received_at and within 7 days of it, so a retry reads what the first try read; what was known at a time t is the newest row with observed_at <= t and received_at <= t.
-  limitations: "Created by migration 036_security_types_from_sources.sql. Schwab's type, not the issuer's: Schwab calls 275 closed-end funds named \"common shares\" CEF and most ADRs ADR, and REITs and royalty trusts EQUITY with no sub type (measured 2026-12-20 on 7,391 symbols). Schwab's own symbol format is asked for (BRK/B for BRK.B); a symbol Schwab gives no quote for has no row and keeps the class it had. Every observation is a row (a night delivered late cannot hide a later one), so a symbol missing from a run shows as no row that night; a row without a main type is refused and a blank sub type is NULL. Symbols are the listing snapshot's of the evening before, so a security listed today is asked about tomorrow."
+  limitations: "Created by migration 036_security_types_from_sources.sql. Schwab's type, not the issuer's: Schwab calls 275 closed-end funds named \"common shares\" CEF and most ADRs ADR, and REITs and royalty trusts EQUITY with no sub type (measured 2026-12-20 on 7,391 symbols). Schwab's own symbol format is asked for (BRK/B for BRK.B); a symbol Schwab gives no quote for has no row that night, and the listing typing reads its last row of the 7 days before or, with none, keeps the class it had; a request of 20 or more symbols answered with types for under half is published not at all. Every observation is a row (a night delivered late cannot hide a later one), so a symbol missing from a run shows as no row that night; a row without a main type is refused and a blank sub type is NULL. Symbols are the listing snapshot's of the evening before, so a security listed today is asked about tomorrow."
 servers:
   - server: timescaledb
     type: postgresql
@@ -48,7 +48,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "every symbol of the snapshot's exchange files Schwab answers for, each evening; a failed quote request fails the Job, and the store keeps the class a symbol had without an answer", timeliness: "none; the CronJob runs daily and its failure fires CronJobFailed", uniqueness: "primary key (symbol, observed_at); a redelivery inserts nothing, and every other observation is a row, a type equal to the last one included", validity: "an undecodable message or one of another version is kept in account_message_rejects and acked; a row without a symbol is refused" }
+    value: { completeness: "every symbol of the snapshot's exchange files Schwab answers for, each evening, except the requests answered for under half their symbols (20 or more), which publish nothing; a failed or short request, or more than a quarter of the answered requests' symbols without a type, fails the Job after the rest, and the store reads a symbol's last row of the 7 days before or keeps its class", timeliness: "none; the CronJob runs daily and its failure fires CronJobFailed", uniqueness: "primary key (symbol, observed_at); a redelivery inserts nothing, and every other observation is a row, a type equal to the last one included", validity: "an undecodable message or one of another version is kept in account_message_rejects and acked; a row without a symbol is refused" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal

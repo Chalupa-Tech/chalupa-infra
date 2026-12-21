@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.listing_snapshots
 name: listing_snapshots
-version: 1.1.0
+version: 1.1.1
 status: active
 domain: market-data
 description:
@@ -46,8 +46,8 @@ customProperties:
   - property: readers
     value:
       - the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), one complete run per date
-      - "go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms in the latest complete run before a new run's date that holds all three sources, to type the new run's exchange rows (market-data phase 54)"
-      - "public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql): each complete run once, in date order"
+      - "go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms in the run with the latest snapshot_date before a new run's date, completed by the new row's received_at, whose declared row_counts name all three sources (the latest completed_at on that date), to type the new run's exchange rows (market-data phase 54)"
+      - "public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql): the newest complete run of each date not yet processed, once, in date order (a later complete run of a processed date is not read)"
       - "the views listing_snapshots_latest (and through it headline_tagger_names) and listing_snapshot_complete_runs"
   - property: clock
     value: { event: "snapshot_date, the New York date of the poll", receipt: "received_at, the time go-event-feed received the file; each source file's own creation time is in listing_snapshot_runs.details" }

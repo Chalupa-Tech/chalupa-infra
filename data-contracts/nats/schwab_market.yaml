@@ -39,7 +39,7 @@ schema:
   - name: market.asset_types
     physicalName: market.asset_types
     physicalType: subject
-    description: "The Schwab asset type of every symbol of the latest listing snapshot's exchange files, at most 500 a message, every evening at 20:15 New York (market-data phase 54); published by go-schwab-feed's `feed asset-types`, Publisher.PublishAssetTypes (internal/feed/publisher.go), stored in schwab_asset_types."
+    description: "The Schwab asset type of every symbol of the latest listing snapshot's exchange files, at most 500 a message (a request of 20 or more symbols answered with types for under half publishes nothing), every evening at 20:15 New York (market-data phase 54); published by go-schwab-feed's `feed asset-types`, Publisher.PublishAssetTypes (internal/feed/publisher.go), stored in schwab_asset_types."
   - name: market.account
     physicalName: market.account
     physicalType: subject
