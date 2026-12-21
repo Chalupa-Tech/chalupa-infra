@@ -14,7 +14,8 @@
 -- what is current does not depend on the order the nights' messages arrive in.
 --
 -- The new table comes first; the change to listing_snapshots, which takes its ACCESS EXCLUSIVE lock until
--- this file commits, comes last, so the lock is held only for that ALTER, the view and their comments. The
+-- this file commits, comes last, so the lock is held only for that ALTER, the view and their comments
+-- (taken through the view, in the order readers take them). The
 -- column is nullable with no default, so the ALTER rewrites nothing; a reader holding the table past
 -- lock_timeout fails this file, which the next sync runs again.
 --
@@ -51,7 +52,7 @@ REVOKE UPDATE, DELETE ON public.schwab_asset_types FROM marketstore;
 
 COMMENT ON TABLE public.schwab_asset_types IS
 'Used for: typing a listed security whose name says nothing about what it is (go-market-store models.DecideClass).
-A symbol''s asset type as Schwab''s quote gives it, one row per observation (every night); append-only. What Schwab said by t: the newest row with observed_at <= t.';
+A symbol''s asset type as Schwab''s quote gives it, one row per observation (every night); append-only. What was known at t: the newest row with observed_at <= t and received_at <= t.';
 COMMENT ON COLUMN public.schwab_asset_types.symbol IS 'the symbol as the listing snapshot writes it (BRK.B)';
 COMMENT ON COLUMN public.schwab_asset_types.asset_main_type IS 'Schwab''s assetMainType (EQUITY); NULL when not sent';
 COMMENT ON COLUMN public.schwab_asset_types.asset_sub_type IS 'Schwab''s assetSubType: COE common, ADR, GDR, CEF closed-end fund, ETF, ETN, PRF preferred, UIT, WAR, RGT; NULL when not sent (a REIT''s EQUITY has none)';
@@ -59,6 +60,10 @@ COMMENT ON COLUMN public.schwab_asset_types.observed_at IS 'when go-schwab-feed 
 COMMENT ON COLUMN public.schwab_asset_types.received_at IS 'when go-market-store handled the message, before its insert committed';
 COMMENT ON COLUMN public.schwab_asset_types.source IS 'the Schwab registration';
 
+-- A reader takes the view's lock before the table's; taking the table's first and the view's after
+-- (the ALTER, then CREATE OR REPLACE VIEW) could deadlock with one. LOCK on a view locks it and then the
+-- relations its query reads, in that order.
+LOCK TABLE public.listing_snapshots_latest IN ACCESS EXCLUSIVE MODE;
 ALTER TABLE public.listing_snapshots ADD COLUMN IF NOT EXISTS files_fund_forms boolean;
 
 CREATE OR REPLACE VIEW public.listing_snapshots_latest AS
