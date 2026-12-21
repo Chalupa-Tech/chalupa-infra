@@ -367,9 +367,9 @@ env | grep -E '^(CI_WF_|DATABASE=)'
 [ "$1" != build ] || python3 -I -c 'import os; print("TIMES", *(os.stat(p).st_mtime_ns for p in (".", "README.md", "CHANGELOG.md")))'
 EOF
 chmod +x "$WORK/bin/go"
-go_job() {  # <repository> <timescaledb_image> <race>
+go_job() {  # <repository> <timescaledb_image> <race> [test_env]
   cat > "$WORK/go-ctx.json" <<EOF
-{"inputs": {"run_build": true, "go_version": "1.26.5", "timescaledb_image": $(json "$2"), "race": $3, "test_env": "X_TEST_URL=1", "runner": ""},
+{"inputs": {"run_build": true, "go_version": "1.26.5", "timescaledb_image": $(json "$2"), "race": $3, "test_env": $(json "${4:-}"), "runner": ""},
  "needs": {"scope": {"result": "success", "outputs": {"build": "run", "config": "c"}}}, "steps": {},
  "github": {"event_name": "pull_request", "run_attempt": "1"}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
 EOF
@@ -382,6 +382,9 @@ EOF
 go_job "$REPO" "" false
 if [ "$RC" = 0 ] && grep -qx 'GO test -v ./...' <<< "$LOG" && ! grep -q '^CI_WF_' <<< "$LOG"; then ok "go: without a database, results may be reused"
 else bad "go: without a database"; echo "$LOG"; fi
+go_job "$REPO" "" false X_TEST_URL=1
+if [ "$RC" = 0 ] && grep -qx 'GO test -v -count=1 ./...' <<< "$LOG"; then ok "go: with variables for the tests, every test runs"
+else bad "go: with variables for the tests"; echo "$LOG"; fi
 go_job "$REPO" "timescale/x" true
 if [ "$RC" = 0 ] && grep -qx 'GO test -v -race -count=1 ./...' <<< "$LOG"; then ok "go: with a database, every test runs"
 else bad "go: with a database"; echo "$LOG"; fi

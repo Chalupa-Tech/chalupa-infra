@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `go-ci-reusable.yml`: Build & Test keeps a Go cache of its own. It shared a key with Lint, whose cache has no test results and was nearly always the one saved.
 - Each file is given a time made from its content, so a package whose tests read files can be cached too; a checkout gave them all a new time.
-  A caller with `timescaledb_image` runs every test, since its database is new in each run.
+  A caller with `timescaledb_image` or `test_env` runs every test: Go does not know that a test read the database.
 
 ### Added (market-data phase 54: Schwab's asset types every evening)
 

@@ -56,7 +56,7 @@ name: Reusable Go CI
 # has a Go cache of its own for that, kept after each green run. Under
 # setup-go's key it shared one with Lint, which ends first and saved a cache
 # with no test results in it, so every later push tested everything again.
-# A caller with timescaledb_image reuses no result, only compiled code.
+# A caller with timescaledb_image or test_env reuses no result, only compiled code.
 
 on:
   workflow_call:
@@ -256,7 +256,7 @@ jobs:
               # time would be its target's.
               if mode in (b"100644", b"100755"):
                   with open(path, "rb") as f:
-                      stamp(path, hashlib.file_digest(f, "sha256").hexdigest())
+                      stamp(path, hashlib.sha256(f.read()).hexdigest())
               elif mode == b"040000":
                   stamp(path, sha)
           root = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True)
@@ -268,13 +268,19 @@ jobs:
       # and other values of the variables a test read apart.
       # Off on our own runner (label chalupa-fw): its Go caches stay on its
       # disk, and saving them to GitHub from there held a job for 17 minutes.
+      - name: Where Go keeps its caches
+        id: caches
+        run: |
+          echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
       - name: Keep the Go build and test cache
         if: (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw'
         uses: actions/cache@v4
         with:
           path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
+            ${{ steps.caches.outputs.modules }}
+            ${{ steps.caches.outputs.build }}
           key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-
 
@@ -331,9 +337,10 @@ jobs:
           done <<< "$TEST_ENV"
           ARGS=(-v)
           if [ "$RACE_FLAG" = "true" ]; then ARGS+=(-race); fi
-          # The database is new in every run and Go does not know a test read it: no
-          # result is reused for a caller that has one, only what was compiled.
-          if [ -n "$DB_IMAGE" ]; then ARGS+=(-count=1); fi
+          # The database is new in every run and Go does not know a test read it, nor a
+          # variable read before the tests start: a caller with either reuses no result,
+          # only what was compiled.
+          if [ -n "$DB_IMAGE$TEST_ENV" ]; then ARGS+=(-count=1); fi
           go test "${ARGS[@]}" ./...
 
   lint:

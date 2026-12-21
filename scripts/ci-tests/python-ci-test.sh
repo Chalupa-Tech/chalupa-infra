@@ -159,6 +159,11 @@ check "  and the checks still run" has "checks-ran"
 check "  is not recorded" lacks "::notice title=ci-tested-tree"
 TEST_MAP=true tests_case map-shouts "echo FULL > \"\$CI_TEST_RAN\"" ''
 check "a word that is not exactly full is not recorded" lacks "::notice title=ci-tested-tree"
+TEST_MAP=true tests_case map-two-words "printf 'full\\nselected 3 of 9 tests\\n' > \"\$CI_TEST_RAN\"" ''
+check "nor is full with anything after it" lacks "::notice title=ci-tested-tree"
+TEST_MAP=true tests_case map-own-output "echo full=true >> \"\$GITHUB_OUTPUT\"; echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" ''
+check "a command's own output is not the verdict" lacks "::notice title=ci-tested-tree"
+check "  and it may write one" rc_is 0
 TEST_MAP=true CONFIG= tests_case map-no-config "$SAY" ''
 check "without Change Scope's configuration everything runs" has "select=0"
 MOVES='git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m second; echo x > f; git add f; git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm third'
