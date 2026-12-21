@@ -263,9 +263,9 @@ jobs:
           stamp(".", root.stdout)
           PY
 
-      # Newest first: the last green run of this pull request with this
-      # configuration (another database image tests again), or the base
-      # branch's when the pull request has none yet.
+      # Newest first: the last green run of this pull request, or the base
+      # branch's when it has none yet. Go itself keeps results of other flags
+      # and other values of the variables a test read apart.
       # Off on our own runner (label chalupa-fw): its Go caches stay on its
       # disk, and saving them to GitHub from there held a job for 17 minutes.
       - name: Keep the Go build and test cache
@@ -275,8 +275,8 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-${{ needs.scope.outputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-${{ needs.scope.outputs.config }}-
+          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
