@@ -802,19 +802,32 @@ spec:
         # movers, orders, transactions) keeps a refused message in
         # account_message_rejects and acknowledges it as outcome="skipped"
         # (reason rejected or decode), so a refusal there raises nothing here.
+        # The second clause is for a pod that starts, terminates a queued
+        # message and is first scraped after it (a refused message waiting
+        # while the pod was down): that series starts above 0, and increase()
+        # may take its first sample as the baseline. A count above 0 in a pod
+        # that started under 15 minutes ago is a termination of this pod's
+        # own, since a counter starts at 0.
         # Limits: the counter counts a termination when it is sent, not when
         # JetStream confirms it; a container that restarts between two scrapes
         # with the same pod labels, after a termination and before the next
         # one, can hide the second; and a series that first appears above 0
-        # (a relabel of a running process) may read as one rise.
+        # on a pod older than 15 minutes (a relabel of a running process) may
+        # read as one rise.
         # Tests: scripts/ci-tests/nats-alert-rules-test.sh.
         - alert: NatsConsumerTerminatedMessage
-          expr: sum by (namespace, consumer) (increase(natsconn_messages_settled_total{outcome="terminated"}[15m])) > 0
+          expr: |
+            sum by (namespace, consumer) (increase(natsconn_messages_settled_total{outcome="terminated"}[15m])) > 0
+            or
+            sum by (namespace, consumer) (
+              natsconn_messages_settled_total{outcome="terminated"}
+              and on (namespace, pod) (time() - process_start_time_seconds < 900)
+            ) > 0
           labels:
             severity: warning
           annotations:
-            summary: "NATS consumer {{ "{{" }} $labels.consumer {{ "}}" }} terminated a message"
-            description: "In the last 15 minutes the consumer counted a message it sent for termination: it should not be retried, but the counter is bumped when the termination is sent, so confirm it with the MSG_TERMINATED advisory. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). A message refused for its data is usually kept byte for byte in account_message_rejects (a chain with no usable contracts, reason bad_contract, is not). A refused row in a batch consumer terminates that one message and fires this too, as intended."
+            summary: "NATS consumer {{ "{{" }} $labels.consumer {{ "}}" }} sent a message for termination"
+            description: "In the last 15 minutes the consumer sent a message for termination (the counter is bumped when it is sent, before the broker confirms it): it should not be retried, but confirm it with the MSG_TERMINATED advisory before replaying anything. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). A message refused for its data is usually kept byte for byte in account_message_rejects (a chain with no usable contracts, reason bad_contract, is not). A refused row in a batch consumer terminates that one message and fires this too, as intended."
 
 
         # JetStream reserves each stream's max_bytes out of max_file_store when

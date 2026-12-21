@@ -758,3 +758,57 @@ tests:
               namespace: schwab
               consumer: market-store-events
               severity: warning
+
+  # A pod starts, terminates a queued message before its first scrape and goes
+  # quiet: its series starts at 10 and stays there, so increase() has no rise
+  # to see. The pod started 0s in, so the count above 0 in a pod under 15
+  # minutes old fires, and stops once the pod is older than that.
+  - name: a fresh pod's first scrape already above 0 fires
+    interval: 30s
+    input_series:
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-9", consumer="market-store-options", outcome="terminated"}'
+        values: '10x90'
+      - series: 'process_start_time_seconds{namespace="schwab", pod="svc-9"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              consumer: market-store-options
+              severity: warning
+      - eval_time: 10m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              consumer: market-store-options
+              severity: warning
+      - eval_time: 25m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+
+  # An old pod holding a count from weeks ago stays quiet, and so does a fresh
+  # pod whose counter is 0.
+  - name: an old count and a fresh zero stay quiet
+    interval: 30s
+    input_series:
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-1", consumer="market-store-events", outcome="terminated"}'
+        values: '3x90'
+      - series: 'process_start_time_seconds{namespace="schwab", pod="svc-1"}'
+        values: '-100000x90'
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-2", consumer="market-store-account", outcome="terminated"}'
+        values: '0x90'
+      - series: 'process_start_time_seconds{namespace="schwab", pod="svc-2"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
