@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS derived.sharadar_checks (
   CONSTRAINT sharadar_checks_value CHECK (value BETWEEN 0 AND population),
   -- Every text here but the commit is one of these words, so no ticker or name can be written, by a fault of the program or by hand.
   -- They are py-ranking-rig scripts/sharadar_reconcile/compare.py's VOCABULARY and measures: a new word is a migration.
+  -- `fund` and `bdc` are market-data phase 54b's types, not live yet; a type of ours not listed is counted as `unknown`.
   CONSTRAINT sharadar_checks_words CHECK (
     check_name IN ('types', 'sp500')
     AND measure IN ('listed', 'joined', 'ambiguous', 'pair', 'type_differs', 'ours_only', 'sharadar_only', 'on_both',
@@ -49,7 +50,7 @@ CREATE TABLE IF NOT EXISTS derived.sharadar_checks (
     AND jsonb_typeof(grouping) = 'object' AND grouping - ARRAY['types', 'ours', 'category', 'exchange', 'withheld'] = '{}'
     AND coalesce(grouping -> 'withheld' = 'true', true)
     AND coalesce(grouping ->> 'types' IN ('live', 'proposed'), NOT grouping ? 'types')
-    AND coalesce(grouping ->> 'ours' IN ('common', 'preferred', 'warrant', 'unit', 'right', 'adr', 'etf', 'other'), NOT grouping ? 'ours')
+    AND coalesce(grouping ->> 'ours' IN ('common', 'preferred', 'warrant', 'unit', 'right', 'adr', 'etf', 'fund', 'bdc', 'other', 'unknown'), NOT grouping ? 'ours')
     AND coalesce(grouping ->> 'exchange' IN ('NYSE', 'NASDAQ', 'NYSEMKT', 'NYSEARCA', 'BATS', 'OTC', 'unknown'), NOT grouping ? 'exchange')
     AND coalesce(grouping ->> 'category' IN (
                                'Domestic Common Stock', 'Domestic Common Stock Primary Class',
