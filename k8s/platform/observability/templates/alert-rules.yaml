@@ -788,21 +788,24 @@ spec:
         # carries no reason. Measured 2026-12-21: each of the ten consumers has
         # its terminated series present at 0, so a termination after the first
         # scrape is an increase from 0.
-        # Basis (our measurement, VictoriaMetrics, 2026-12-21): over 30 days
-        # the counter's terminated outcome was 0 for all ten consumers (the
-        # eight go-market-store ones, go-notify and headline-tagger), and its
-        # maximum was 0, so one termination is the signal: no `for:`, and no
-        # consumer excluded. A restart that resets the counter is not a rise
+        # Basis (our measurement, VictoriaMetrics, 2026-12-21): the counter's
+        # terminated outcome was 0 for all ten consumers (the eight
+        # go-market-store ones, go-notify and headline-tagger), and its maximum
+        # was 0, over as long as each series has existed: 2.2 days for
+        # market-store, -account, -events and -options, 5 to 9 days for the
+        # other six. That is short, so a termination in normal running that
+        # these days did not have would make the rule noisy: one termination
+        # is the signal, no `for:`, and no consumer excluded. A restart that resets the counter is not a rise
         # (increase() handles a reset). The 15m window keeps it firing for
         # about 15 minutes after the last termination, long enough for
         # the next evaluation to see it. Not a rate of
         # skips: marketstore_*_messages_skipped_total counts messages that
-        # are acked (prices fetch_closed 30,169 and events same_received_at 15
-        # in 30 days), so an alert on it would be noisy.
-        # What it does not read: the shared market-store consumer (quotes,
-        # movers, orders, transactions) keeps a refused message in
-        # account_message_rejects and acknowledges it as outcome="skipped"
-        # (reason rejected or decode), so a refusal there raises nothing here.
+        # are acked (prices fetch_closed 30,169 in the 4.4 days that series
+        # has existed, events same_received_at 15 in 14.8), so an alert on it
+        # would be noisy.
+        # What it does not read: the shared market-store consumer does not
+        # terminate a refused message, it acknowledges it as outcome="skipped";
+        # NatsMarketStoreSkippedMessage below reads that.
         # The second clause is for a pod that starts, terminates a queued
         # message and is first scraped after it (a refused message waiting
         # while the pod was down): that series starts above 0, and increase()
@@ -831,6 +834,45 @@ spec:
           annotations:
             summary: "NATS consumer {{ "{{" }} $labels.consumer {{ "}}" }} sent a message for termination"
             description: "In the last 15 minutes the consumer sent a message for termination (the counter is bumped when it is sent, before the broker confirms it): confirm it with the MSG_TERMINATED advisory, and check for a settlement error, before replaying anything or treating the message as gone. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). A message refused for its data is usually kept byte for byte in account_message_rejects (a chain with no usable contracts, reason bad_contract, is not). A refused row in a batch consumer terminates that one message and fires this too, as intended."
+
+        # The shared market-store consumer (history, quote, orders,
+        # transactions, movers, fundamental and asset_types events) does not
+        # terminate a message it refuses: it acknowledges it as
+        # outcome="skipped", so NatsConsumerTerminatedMessage cannot see it,
+        # and the queue drains. At go-market-store v0.26.0
+        # (internal/consumer/consumer.go) it returns skipped for exactly these
+        # reasons, each a message refused or unreadable: unidentified (the
+        # envelope lacks what files its rows: a source, a quote's symbol, a
+        # movers snapshot's index), unhandled_type (the body's type is none of
+        # the seven, though the consumer's subject filter admits only those),
+        # rejected (the database refuses a value, SQLSTATE 22, 23 or 54) and
+        # decode (bytes that cannot be decoded; a message of either of these
+        # two reasons is first kept byte for byte in account_message_rejects).
+        # There is no skip for a message that is merely not wanted, which is
+        # why this rule reads that one consumer, not outcome="skipped"
+        # everywhere: other consumers skip in normal running (headline-tagger
+        # 2,072 in the 5.2 days its series have existed). Revisit it when
+        # go-market-store adds a skip reason that is not a refusal: the rule
+        # would then fire in normal running.
+        # Basis (our measurement, VictoriaMetrics, 2026-12-21): skipped was 0,
+        # and its maximum 0, for consumer="market-store" over the 2.2 days
+        # that series has existed, while written was 44,682; so one skip is
+        # the signal: no `for:`. The window, the second clause and the limits
+        # are NatsConsumerTerminatedMessage's.
+        # Tests: scripts/ci-tests/nats-alert-rules-test.sh.
+        - alert: NatsMarketStoreSkippedMessage
+          expr: |
+            sum by (namespace, consumer) (increase(natsconn_messages_settled_total{consumer="market-store",outcome="skipped"}[15m])) > 0
+            or
+            sum by (namespace, consumer) (
+              natsconn_messages_settled_total{consumer="market-store",outcome="skipped"}
+              and on (namespace, pod) (time() - process_start_time_seconds < 900)
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-market-store's shared consumer skipped a message it refused or could not read"
+            description: "In the last 15 minutes the market-store consumer acknowledged a message as skipped, which it does only for a refused or unreadable one (reasons unidentified, unhandled_type, rejected, decode). The counter has no reason: for unidentified read marketstore_rows_refused_total by table and missing, and the store's error log ('not stored'); for rejected and decode read account_message_rejects by reason, where the message is kept byte for byte and can be replayed once the cause is fixed; unhandled_type is only in the store's debug log. An unidentified or unhandled_type message is kept only in the stream, which holds it for 48 hours (SCHWAB_MARKET max_age)."
 
 
         # JetStream reserves each stream's max_bytes out of max_file_store when
