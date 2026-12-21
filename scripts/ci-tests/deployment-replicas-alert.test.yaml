@@ -1,0 +1,56 @@
+# promtool unit tests for DeploymentReplicasUnavailable and
+# RolloutReplicasUnavailable, run by deployment-replicas-alert-test.sh.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+
+  - name: a deployment with no available replica fires after 5 minutes; a healthy one and one scaled to zero do not
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="schwab-ddowell", deployment="go-event-feed"}'
+        values: '1x5 0x20'
+      - series: 'kube_deployment_spec_replicas{namespace="schwab-ddowell", deployment="go-event-feed"}'
+        values: '1x25'
+      - series: 'kube_deployment_status_replicas_available{namespace="schwab-ddowell", deployment="go-market-store"}'
+        values: '1x25'
+      - series: 'kube_deployment_spec_replicas{namespace="schwab-ddowell", deployment="go-market-store"}'
+        values: '1x25'
+      - series: 'kube_deployment_status_replicas_available{namespace="schwab-ddowell", deployment="parked"}'
+        values: '0x25'
+      - series: 'kube_deployment_spec_replicas{namespace="schwab-ddowell", deployment="parked"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: DeploymentReplicasUnavailable
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: DeploymentReplicasUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: schwab-ddowell, deployment: go-event-feed}
+
+  - name: a rollout with no available replica fires after 5 minutes; a healthy one and one scaled to zero do not
+    interval: 1m
+    input_series:
+      - series: 'rollout_info_replicas_available{exported_namespace="schwab-ddowell", name="go-schwab-feed", namespace="argo-rollouts"}'
+        values: '1x5 0x20'
+      - series: 'rollout_info_replicas_desired{exported_namespace="schwab-ddowell", name="go-schwab-feed", namespace="argo-rollouts"}'
+        values: '1x25'
+      - series: 'rollout_info_replicas_available{exported_namespace="schwab-ddowell", name="go-notify-subscriber", namespace="argo-rollouts"}'
+        values: '1x25'
+      - series: 'rollout_info_replicas_desired{exported_namespace="schwab-ddowell", name="go-notify-subscriber", namespace="argo-rollouts"}'
+        values: '1x25'
+      - series: 'rollout_info_replicas_available{exported_namespace="schwab-ddowell", name="parked", namespace="argo-rollouts"}'
+        values: '0x25'
+      - series: 'rollout_info_replicas_desired{exported_namespace="schwab-ddowell", name="parked", namespace="argo-rollouts"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: RolloutReplicasUnavailable
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: RolloutReplicasUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, exported_namespace: schwab-ddowell, name: go-schwab-feed, namespace: argo-rollouts}

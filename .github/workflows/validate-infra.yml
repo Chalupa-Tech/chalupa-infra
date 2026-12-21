@@ -146,6 +146,7 @@ jobs:
               - 'k8s/platform/longhorn/**'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
+              - 'scripts/ci-tests/deployment-replicas-alert*'
               - 'scripts/ci-tests/market-database-alert*'
               - 'scripts/ci-tests/replace-replica-test.sh'
               - 'scripts/timescaledb/replace-replica.sh'
@@ -518,6 +519,12 @@ jobs:
       # Same job (its name is a status check): platform phase-155.
       - name: Test the Longhorn space rules
         run: scripts/ci-tests/longhorn-space-alert-test.sh
+
+      # Same job (its name is a status check): alert-triage phase-26.
+      - name: Test the replicas-unavailable rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/deployment-replicas-alert-test.sh
 
       # Same job (its name is a status check): fw-infra phase-13.
       - name: Test the MeshPathDown rule
