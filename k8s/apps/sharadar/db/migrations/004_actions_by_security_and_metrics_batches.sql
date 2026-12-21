@@ -1,0 +1,27 @@
+-- Two layout flaws measured on the loaded database (data-estate phase 3w; chalupa-brain
+-- workstreams/data-estate/briefs/2026-12-sharadar-database-audit.md). No row changes.
+
+-- The rig reads `actions` for 50 securities at a time, and the key starts with the date: each read scanned the whole table.
+CREATE INDEX actions_sec_id_date_idx ON sharadar.actions (sec_id, date);
+
+-- `metrics` has one row a security a pull, so batches by security held one row each and made the table four
+-- times larger. Batches now run across securities, as those of `fundamentals` do.
+ALTER TABLE sharadar.metrics SET (timescaledb.compress, timescaledb.compress_segmentby = '',
+  timescaledb.compress_orderby = 'sec_id, date');
+-- A chunk keeps the settings it was compressed with until it is compressed again.
+DO $$
+DECLARE
+  chunks regclass[] := ARRAY(
+    SELECT format('%I.%I', chunk_schema, chunk_name)::regclass FROM timescaledb_information.chunks
+    WHERE hypertable_schema = 'sharadar' AND hypertable_name = 'metrics' AND is_compressed ORDER BY range_start);
+  c regclass;
+  before bigint := (SELECT count(*) FROM sharadar.metrics);
+BEGIN
+  FOREACH c IN ARRAY chunks LOOP
+    PERFORM public.decompress_chunk(c);
+    PERFORM public.compress_chunk(c);
+  END LOOP;
+  IF (SELECT count(*) FROM sharadar.metrics) <> before THEN
+    RAISE EXCEPTION 'metrics: the row count changed';
+  END IF;
+END $$;
