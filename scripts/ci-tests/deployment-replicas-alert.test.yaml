@@ -82,7 +82,7 @@ tests:
       - eval_time: 11m
         alertname: RolloutReplicasUnavailable
         exp_alerts:
-          - exp_labels: {severity: critical, exported_namespace: schwab-ddowell, name: go-schwab-feed}
+          - exp_labels: {severity: critical, exported_namespace: schwab-ddowell, namespace: schwab-ddowell, name: go-schwab-feed}
             exp_annotations:
               summary: "schwab-ddowell/go-schwab-feed (Rollout) has zero available replicas"
               description: "All replicas are down for 5 minutes."

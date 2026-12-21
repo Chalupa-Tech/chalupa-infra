@@ -199,10 +199,14 @@ spec:
         # Argo Rollouts are not Deployments, so kube-state-metrics has no
         # deployment series for them; the Argo Rollouts controller exports these.
         - alert: RolloutReplicasUnavailable
+          # namespace is the workload's, so Alertmanager groups by it like the other rules.
           expr: >-
-            max by (exported_namespace, name) (rollout_info_replicas_available) == 0
-            and on (exported_namespace, name)
-            max by (exported_namespace, name) (rollout_info_replicas_desired) > 0
+            label_replace(
+              max by (exported_namespace, name) (rollout_info_replicas_available) == 0
+              and on (exported_namespace, name)
+              max by (exported_namespace, name) (rollout_info_replicas_desired) > 0,
+              "namespace", "$1", "exported_namespace", "(.+)"
+            )
           for: 5m
           labels:
             severity: critical
