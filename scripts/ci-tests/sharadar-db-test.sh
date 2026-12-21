@@ -190,6 +190,8 @@ sql "DROP INDEX sharadar.actions_sec_id_date_idx; DELETE FROM migrations.schema_
 as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, price, received_at, first_pull)
   SELECT s, s, 'T' || s, '2022-01-03'::date + 365 * (s % 3), s, now(), 1 FROM generate_series(1, 3000) s"
 [ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')" 2>/dev/null)" = 3 ] || fail "the rows were not compressed the old way first"
+as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull)
+  SELECT s, s, 'T' || s, '2020-01-03'::date + s % 9, now(), 1 FROM generate_series(1, 90) s"    # a chunk not compressed yet
 rows() { sql "SELECT count(*), sum(hashtextextended(m::text, 0)::numeric) FROM sharadar.metrics m"; }
 size() { sql "SELECT hypertable_size('sharadar.metrics')"; }
 before="$(rows)"; big="$(size)"
@@ -197,10 +199,13 @@ out="$(job)" || fail "004 over compressed rows: $out"
 [ "$(grep -c '^applied$' <<<"$out")" = 1 ] || fail "004 was not run again: $out"
 [ "$(rows)" = "$before" ] || fail "004 changed the rows of metrics"
 [ "$(size)" -lt "$((big / 2))" ] || fail "metrics did not shrink: $big to $(size)"
-[ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'metrics' AND NOT is_compressed")" = 0 ] || fail "004 left a chunk uncompressed"
+got="$(sql "SELECT count(*), string_agg(DISTINCT coalesce(nullif(s.segmentby, ''), '-') || ':' || s.orderby, ' ') FROM timescaledb_information.chunks c
+  LEFT JOIN timescaledb_information.chunk_compression_settings s ON s.chunk = format('%I.%I', c.chunk_schema, c.chunk_name)::regclass
+  WHERE c.hypertable_name = 'metrics' AND c.is_compressed")"
+[ "$got" = "4|-:sec_id,date" ] || fail "metrics chunks compressed, and how: $got"
 as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull) VALUES (1, 1, 'T1', '2022-01-03', now(), 2)"
 [ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')")" = 1 ] || fail "the loader cannot compress metrics after 004"
-[ "$(sql "SELECT count(*) FROM pg_indexes WHERE indexname = 'actions_sec_id_date_idx' AND tablename = 'actions'")" = 1 ] || fail "no index on actions"
+[ "$(sql "SELECT count(*) FROM pg_indexes WHERE schemaname = 'sharadar' AND tablename = 'actions' AND indexdef LIKE '%USING btree (sec_id, date)'")" = 1 ] || fail "no index on actions by security, then date"
 
 echo "== the checks add findings, change none, and nobody else sees them"
 finding="INSERT INTO sharadar_findings.check_findings (run_id, check_name, finding, symbol, details) VALUES (gen_random_uuid(), 'types', 'x', 'T1', '{}')"

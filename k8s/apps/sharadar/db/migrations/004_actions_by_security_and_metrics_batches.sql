@@ -15,12 +15,12 @@ DO $$
 DECLARE
   chunks regclass[] := ARRAY(
     SELECT format('%I.%I', chunk_schema, chunk_name)::regclass FROM timescaledb_information.chunks
-    WHERE hypertable_schema = 'sharadar' AND hypertable_name = 'metrics' AND is_compressed ORDER BY range_start);
+    WHERE hypertable_schema = 'sharadar' AND hypertable_name = 'metrics' ORDER BY range_start);
   c regclass;
   before text := (SELECT count(*) || ':' || coalesce(sum(hashtextextended(m::text, 0)::numeric), 0) FROM sharadar.metrics m);
 BEGIN
   FOREACH c IN ARRAY chunks LOOP
-    PERFORM public.decompress_chunk(c);
+    PERFORM public.decompress_chunk(c, if_compressed => true);
     PERFORM public.compress_chunk(c);
   END LOOP;
   IF (SELECT count(*) || ':' || coalesce(sum(hashtextextended(m::text, 0)::numeric), 0) FROM sharadar.metrics m) <> before THEN
