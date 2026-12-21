@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (platform phase 169: a push runs the tests its change reaches)
+
+- `python-ci-reusable.yml` takes `test_map: true`: the caller's test command gets the map its last green run on the pull request left, and may run only the tests the change since then reaches.
+  The new check "Full Test Suite" fails until everything has run on the last commit, which the label `full-tests` or a re-run of the workflow does. Only a full run is recorded for Change Scope.
+
+### Fixed (platform phase 169: Go tests that had passed ran again on every push)
+
+- `go-ci-reusable.yml`: Build & Test keeps a Go cache of its own. It shared a key with Lint, whose cache has no test results and was nearly always the one saved.
+- Each file is given a time made from its content, so a package whose tests read files can be cached too; a checkout gave them all a new time.
+  A caller with `timescaledb_image` or `test_env` runs every test: Go does not know that a test read the database.
+
 ### Added (market-data phase 54: Schwab's asset types every evening)
 
 - CronJob `go-schwab-feed-asset-types` runs `feed asset-types` at 20:15 New York every evening, before the 21:00 listing snapshot, with one retry and a 15-minute limit; a failed run fires `CronJobFailed`. The chart leaves it out beside a feed image older than v0.28.0, so a rollback of the feed still renders.
