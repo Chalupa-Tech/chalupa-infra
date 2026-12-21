@@ -676,7 +676,7 @@ tests:
               severity: warning
 
   # One consumer's terminated count rises from 0 to 1 at minute 5; another's
-  # stays 0, and a third rises under another outcome (written), as every
+  # stays 0, and a third rises under another outcome (written), as a
   # working consumer does. Only the first fires, and it stops 15 minutes
   # after its last rise, with no `for:` delay.
   - name: a terminated message fires for that consumer only
@@ -716,7 +716,8 @@ tests:
   # A consumer that terminated messages weeks ago holds a count of 3; the pod
   # restarts at minute 5 and the counter starts over at 0. The reset is not a
   # rise, whether the same series drops (a container restart) or the new pod
-  # is a new series (a roll): increase() handles the reset.
+  # is a new series (a roll) that starts at 0, which is not a rise; for the
+  # reset, increase() handles it.
   - name: a restart that resets the counter stays quiet
     interval: 30s
     input_series:
