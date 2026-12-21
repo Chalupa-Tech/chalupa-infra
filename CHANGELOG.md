@@ -9,13 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (data-estate phase 3m: a weekly comparison of our data with Sharadar's)
 
-- CronJob `reconcile` in namespace `sharadar` compares our security types and our S&P 500 option list with Sharadar's, on Sundays at 10:00 AM New York. It starts suspended, until the operator's first run by hand has been read.
+- CronJob `reconcile` in namespace `sharadar` compares our security types and our S&P 500 option list with Sharadar's, on Sundays at 10:00 AM New York.
 - Market migration 038: schema `derived`, for what has been released from a licensed set, and its table `sharadar_checks`. It holds counts over at least ten securities, and takes no text but a fixed list of words, so a stock cannot be named in it.
 - Market login `sharadar_compare`, which the Job uses: it reads `listing_snapshots_latest` and `option_snapshots`, and inserts into that one table. The database's log leaves out the values of a row it had refused.
   Its password is at `secret/data/schwab-ddowell/timescaledb/sharadar_compare` in OpenBao and must be there before the merge. Namespace `sharadar` may read that one path of the market namespace's.
 - No login of the market database but its superuser can make a large object any more (038); there were none.
 - Sharadar migration 003: a second restricted schema, `sharadar_findings`, with the stocks behind each count. The operator reads it as its owner; no session can.
-- `reconcile` runs py-ranking-rig v0.14.0, the first release that holds the program. It stays suspended until its first run by hand has been read.
+- `reconcile` runs py-ranking-rig v0.15.0 and its third check, `prices`, which compares every day of our price history with Sharadar's. It may take three hours.
+- `reconcile` is no longer suspended: the first run by hand of its first two checks has been read. Its first Sunday is 2026-12-27; `prices` is run by hand before it.
 - Market migration 039: `derived.sharadar_checks` also takes counts of stock-days, each with the number of stocks they are of (10 or more), for the day-by-day price comparison. `sharadar_compare` may read `price_daily`, `price_fetches` and `price_fetches_complete`.
 
 ### Added (platform phase 169: a push runs the tests its change reaches)
