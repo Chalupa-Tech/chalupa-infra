@@ -46,16 +46,17 @@ database:
 # derived.sharadar_checks, names to this namespace's database. It reads the
 # databases and not the pull files, so it takes no lock and may run beside a load.
 reconcile:
-  # v0.14.0 is the first release with the script. Apart from image.tag: the loader's
+  # v0.15.1 is the first release whose check `prices` can finish. Apart from image.tag: the loader's
   # release is moved when a load needs it, and this one when a check is added.
-  tag: v0.14.0
-  checks: [types, sp500]
+  tag: v0.15.1
+  checks: [types, sp500, prices]
   # Sunday morning: the market is closed and Saturday's price load is done.
   schedule: "0 10 * * 0"
   timeZone: America/New_York
-  # Off until the operator's first run by hand has been read.
-  suspend: true
-  deadline: 3600
+  suspend: false
+  # `prices` reads the days since 1998 of about 5,400 symbols from both databases: an hour or so
+  # by estimate (the comparing alone is 4 minutes on a laptop). Three times that.
+  deadline: 10800
   checksSecret: sharadar-db-checks
   market:
     host: timescaledb-rw.schwab-ddowell.svc
