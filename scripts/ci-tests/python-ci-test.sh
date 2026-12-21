@@ -43,7 +43,7 @@ run_job() {
   local job="$1" inputs="$2"; shift 2
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
- "github": {"event_name": "pull_request", "run_attempt": "${ATTEMPT:-1}", "event": {"pull_request": {"labels": ${LABELS:-[]}}}},
+ "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"pull_request": {"labels": ${LABELS:-[]}}}},
  "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": ""}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"ran": "${RAN:-}"}}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
@@ -164,6 +164,15 @@ TEST_MAP=true LABELS='[{"name": "other"}, {"name": "full-tests"}]' tests_case ma
 check "the label full-tests runs everything" has "select=0"
 TEST_MAP=true ATTEMPT=2 tests_case map-rerun "$SAY" ''
 check "a re-run runs everything" has "select=0"
+TEST_MAP=true EVENT=push tests_case map-push "$SAY" ''
+check "a run that is no pull request's runs everything" has "select=0"
+TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 tests_case map-promote "$SAY" ''
+check "a release pull request runs everything" has "select=0"
+TEST_MAP=true HEAD_REF=feat/ci/promote-v1 tests_case map-not-promote "$SAY" ''
+check "  another branch that names one selects" has "select=1"
+mkdir -p "$WORK/runner"; echo '{}' > "$WORK/runner/test-map.json"
+TEST_MAP=true tests_case map-stale '[ -e "$CI_TEST_MAP" ] && echo stale-map || echo no-map' ''
+check "a map another run left on the runner is not read" has "no-map"
 
 # full_case <name> <tests result> <what ran>: the check a merge waits for.
 full_case() {
@@ -177,6 +186,7 @@ check "Full Test Suite fails on a selected run" rc_is 1
 check "  and names the label" has "add the label full-tests"
 full_case full-suite-unknown success unknown
 check "Full Test Suite fails when the command did not say" rc_is 1
+check "  and does not claim a selection" has "did not say what it ran"
 full_case full-suite-failed failure full
 check "Full Test Suite fails with the Tests job" rc_is 1
 

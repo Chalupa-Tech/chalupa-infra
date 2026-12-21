@@ -251,11 +251,14 @@ jobs:
               if mode in (b"100644", b"100755", b"040000"):   # no link: its time would be its target's
                   t = 946684800 + int(sha[:7], 16)   # from 2000 to 2008
                   os.utime(path, (t, t))
-          os.utime(".", (946684800, 946684800))
+          root = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True)
+          t = 946684800 + int(root.stdout[:7], 16)
+          os.utime(".", (t, t))
           PY
 
-      # Newest first: the cache of this pull request's last green run with this
-      # configuration (another database image tests again).
+      # Newest first: the last green run of this pull request with this
+      # configuration (another database image tests again), or the base
+      # branch's when the pull request has none yet.
       # Off on our own runner (label chalupa-fw): its Go caches stay on its
       # disk, and saving them to GitHub from there held a job for 17 minutes.
       - name: Keep the Go build and test cache

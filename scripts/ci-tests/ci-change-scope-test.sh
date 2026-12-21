@@ -319,7 +319,7 @@ tests_job() {
   cat > "$WORK/ctx.json" <<EOF
 {"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN", "test_map": false},
  "needs": {"scope": {"result": $(json "$2"), "outputs": {"tests": $(json "$1"), "config": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
- "github": {"event_name": "pull_request", "run_attempt": $(json "${3:-1}"), "event": {"pull_request": {"labels": []}}}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
+ "github": {"event_name": "pull_request", "head_ref": "feat/x", "run_attempt": $(json "${3:-1}"), "event": {"pull_request": {"labels": []}}}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
 EOF
   set +e
   LOG=$(cd "$REPO" && python3 "$RUNNER" "$ROOT/.github/workflows/python-ci-reusable.yml" tests "$WORK/ctx.json" 2>&1)

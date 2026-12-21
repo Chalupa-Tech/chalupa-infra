@@ -58,10 +58,12 @@ name: Reusable Python CI
 #   CI_TEST_MAP     the map's file: read it if it is there, write it when green
 #   CI_TEST_SELECT  1 when it may select, else everything runs
 #   CI_TEST_RAN     the file it writes `full` to, or what it selected
-# No map (the first push) means everything runs. A selected run is not enough
-# to merge: "Full Test Suite" fails until everything has run on the pull
-# request's last commit, which the label `full-tests` (it stays on: every later
-# push runs everything too) or a re-run of the workflow does. A caller that
+# No map (the first push) means everything runs, and so does any run that is
+# not a pull request's, and a release pull request (ci/promote-*), which nobody
+# labels. A selected run is not enough to merge: "Full Test Suite" fails until
+# everything has run on the pull request's last commit, which the label
+# `full-tests` (it stays on: every later push runs everything too) or a re-run
+# of all the jobs (not "failed jobs", which skips Tests) does. A caller that
 # sets test_map triggers on `labeled` too. Only a full run is recorded for
 # Change Scope, so a selected pass never lets a later full run be skipped.
 
@@ -224,8 +226,12 @@ jobs:
 
       # The map the last green run of this pull request left: a cache is scoped
       # to the pull request that saved it, and the newest match is restored.
-      - name: Restore the test map
+      - name: Clear an earlier test map
         if: inputs.test_map
+        run: rm -f "$RUNNER_TEMP/test-map.json"   # a runner may keep its temp directory
+
+      - name: Restore the test map
+        if: inputs.test_map && github.event_name == 'pull_request'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/test-map.json
@@ -240,6 +246,8 @@ jobs:
           TEST_MAP: ${{ inputs.test_map }}
           LABELS: ${{ toJSON(github.event.pull_request.labels) }}
           ATTEMPT: ${{ github.run_attempt }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           # A line that is neither blank nor a comment: something runs.
           if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$TEST_COMMAND"; then
@@ -253,7 +261,7 @@ jobs:
           fi
           export CI_TEST_MAP="$RUNNER_TEMP/test-map.json" CI_TEST_RAN="$RUNNER_TEMP/test-ran" CI_TEST_SELECT=1
           rm -f "$CI_TEST_RAN"
-          if [ "$ATTEMPT" != 1 ] || python3 -I -c '
+          if [ "$ATTEMPT" != 1 ] || [ "$EVENT" != pull_request ] || [[ "$HEAD_REF" == ci/promote-* ]] || python3 -I -c '
           import json, sys
           sys.exit("full-tests" not in [label["name"] for label in json.loads(sys.argv[1]) or []])' "$LABELS"; then
             CI_TEST_SELECT=0
@@ -273,7 +281,7 @@ jobs:
         run: echo "::notice title=ci-tested-tree::tests tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Keep the test map
-        if: inputs.test_map && steps.tests.outcome == 'success'
+        if: inputs.test_map && github.event_name == 'pull_request' && steps.tests.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/test-map.json
@@ -306,6 +314,10 @@ jobs:
         run: |
           if [ "$RESULT" != success ]; then
             echo "::error::The Tests job ended $RESULT."
+            exit 1
+          fi
+          if [ "$RAN" = unknown ]; then
+            echo "::error::test_command did not say what it ran (CI_TEST_RAN), so this is not taken for a full run."
             exit 1
           fi
           if [ "$RAN" != full ]; then
