@@ -4,7 +4,8 @@ The Jobs over the licensed Sharadar data. Nothing here starts by itself except `
 
 ## reconcile: the weekly comparison with our own data
 
-py-ranking-rig `scripts/sharadar_reconcile` compares our security types, our S&P 500 option list and every day of our price history with Sharadar's (data-estate phase 3m), on Sundays at 10:00 AM New York.
+py-ranking-rig `scripts/sharadar_reconcile` compares our security types, our S&P 500 option list and our daily prices with Sharadar's (data-estate phase 3m), on Sundays at 10:00 AM New York.
+Prices are compared from Sharadar's first full month to the day of its newest pull.
 Its own README says what each count means.
 Counts go to `derived.sharadar_checks` in the market database, which names no stock. Names go to `sharadar_findings.check_findings` in this namespace's database, which the operator reads as its owner; no session can.
 
