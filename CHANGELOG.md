@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `go-ci-reusable.yml`: Build & Test keeps a Go cache of its own. It shared a key with Lint, whose cache has no test results and was nearly always the one saved.
 - Each file is given a time made from its content, so a package whose tests read files can be cached too; a checkout gave them all a new time.
+  A caller with `timescaledb_image` runs every test, since its database is new in each run.
+
+### Added (market-data phase 54: Schwab's asset types every evening)
+
+- CronJob `go-schwab-feed-asset-types` runs `feed asset-types` at 20:15 New York every evening, before the 21:00 listing snapshot, with one retry and a 15-minute limit; a failed run fires `CronJobFailed`. The chart leaves it out beside a feed image older than v0.28.0, so a rollback of the feed still renders.
 
 ### Added (platform phase 155: deleted files' space goes back to the disks)
 
