@@ -805,7 +805,7 @@ spec:
             severity: warning
           annotations:
             summary: "NATS consumer {{ "{{" }} $labels.consumer {{ "}}" }} terminated a message"
-            description: "In the last 15 minutes the consumer terminated a message: it left the queue and will not be retried. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). A refused options chain or account message is also kept byte for byte in account_message_rejects. A refused row in a batch consumer terminates that one message and fires this too, as intended."
+            description: "In the last 15 minutes the consumer sent a message for termination: it should not be retried. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). A refused options chain or account message is also kept byte for byte in account_message_rejects. A refused row in a batch consumer terminates that one message and fires this too, as intended."
 
 
         # JetStream reserves each stream's max_bytes out of max_file_store when
