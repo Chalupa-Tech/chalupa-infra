@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Its password is at `secret/data/schwab-ddowell/timescaledb/sharadar_compare` in OpenBao and must be there before the merge. Namespace `sharadar` may read that one path of the market namespace's.
 - No login of the market database but its superuser can make a large object any more (038); there were none.
 - Sharadar migration 003: a second restricted schema, `sharadar_findings`, with the stocks behind each count. The operator reads it as its owner; no session can.
-- `reconcile` runs py-ranking-rig v0.15.1 and its third check, `prices`, which compares our daily prices with Sharadar's, from Sharadar's first full month to its newest pull's day. It may take three hours.
+- `reconcile` runs py-ranking-rig v0.15.1 and its third check, `prices`, which compares our daily prices with Sharadar's, from Sharadar's first full month to the day of its newest pull that holds them. It may take three hours.
 - `reconcile` is no longer suspended: the first run by hand of its first two checks has been read. Its first Sunday is 2026-12-27; `prices` is run by hand before it.
 - Market migration 039: `derived.sharadar_checks` also takes counts of stock-days, each with the number of stocks they are of (10 or more), for the day-by-day price comparison. `sharadar_compare` may read `price_daily`, `price_fetches` and `price_fetches_complete`.
 
