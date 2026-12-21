@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.schwab_asset_types
+name: schwab_asset_types
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row when it is new or changed, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54).
+  usage: Written by go-market-store from market.asset_types, which go-schwab-feed's `feed asset-types` publishes every evening at 20:15 New York for every symbol of the latest complete listing snapshot's exchange files (not ETFs or test issues). Read by go-market-store's listings consumer (Store.ListingTypeFacts) for each exchange row of the next snapshot, the symbol's newest row; as of a time t, the newest row with observed_at <= t.
+  limitations: "Created by migration 036_security_types_from_sources.sql. Schwab's type, not the issuer's: Schwab calls 275 closed-end funds named \"common shares\" CEF and most ADRs ADR, and REITs and royalty trusts EQUITY with no sub type (measured 2026-12-20 on 7,391 symbols). Schwab's own symbol format is asked for (BRK/B for BRK.B); a symbol Schwab gives no quote for has no row and keeps the class it had. A type is recorded only when it differs from the symbol's latest row, so a run that answers like the last adds nothing; a symbol missing from a run is not recorded as missing. Symbols are the listing snapshot's of the evening before, so a security listed today is asked about tomorrow."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: schwab_asset_types
+    physicalName: public.schwab_asset_types
+    physicalType: table # plain table: about 7,400 rows at the first run, a few a day after
+    properties:
+      - { name: symbol, physicalType: text, required: true, primaryKey: true, description: "as the listing snapshot writes it (BRK.B)" }
+      - { name: asset_main_type, physicalType: text, description: "Schwab's assetMainType; NULL when not sent" }
+      - { name: asset_sub_type, physicalType: text, description: "Schwab's assetSubType; NULL when not sent" }
+      - { name: observed_at, physicalType: timestamptz, required: true, primaryKey: true, description: "the feed's envelope time, when it published the message" }
+      - { name: received_at, physicalType: timestamptz, required: true, description: when go-market-store handled the message }
+      - { name: source, physicalType: text, required: true, description: the Schwab registration }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention job; migration 036 declares none }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # Schwab serves the current type only
+  - property: producer
+    value: go-market-store, Store.AppendAssetTypes (internal/store/security_types.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's `feed asset-types` (internal/feed/asset_types.go)
+  - property: transport
+    value: NATS stream SCHWAB_MARKET, subject market.asset_types, durable market-store; published by go-schwab-feed's asset-types CronJob, at most 500 symbols a message
+  - property: readers
+    value:
+      - "go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go), with LISTING_TYPES_FROM_SOURCES on"
+  - property: clock
+    value: { event: "observed_at, the feed's envelope time of the message, set when it published it, after reading the quotes", receipt: "received_at, when go-market-store handled the message, taken before the insert commits" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/036_security_types_from_sources.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "every symbol of the snapshot's exchange files Schwab answers for, each evening; a failed quote request fails the Job, and the store keeps the class a symbol had without an answer", timeliness: "none; the CronJob runs daily and its failure fires CronJobFailed", uniqueness: "primary key (symbol, observed_at); a redelivery inserts nothing, and a type equal to the symbol's latest row inserts nothing", validity: "an undecodable message or one of another version is kept in account_message_rejects and acked; a row without a symbol is refused" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
+  - property: lossSignal
+    value: { signal: "marketstore_asset_type_rows_written_total; a failed go-schwab-feed-asset-types Job", alert: "CronJobFailed" }
+  - property: alerts
+    value:
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml)"
+  - property: sensitivity
+    value: public market data # Schwab's market data, held for the operator's personal use
+  - property: measure
+    value: { kind: table, target: public.schwab_asset_types }

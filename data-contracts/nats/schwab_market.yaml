@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.schwab_market
 name: SCHWAB_MARKET
-version: 1.0.0
+version: 1.1.0
 status: active
 domain: market-data
 description:
@@ -36,6 +36,10 @@ schema:
     physicalName: market.fundamental.>
     physicalType: subject
     description: A quote's fundamental block, on change and once a New York day per symbol, from the quote poll (market-data phase 20); published by go-schwab-feed, Publisher.PublishFundamental (internal/feed/publisher.go), gated by internal/feed/fundamentals.go.
+  - name: market.asset_types
+    physicalName: market.asset_types
+    physicalType: subject
+    description: "The Schwab asset type of every symbol of the latest listing snapshot's exchange files, at most 500 a message, every evening at 20:15 New York (market-data phase 54); published by go-schwab-feed's `feed asset-types`, Publisher.PublishAssetTypes (internal/feed/publisher.go), stored in schwab_asset_types."
   - name: market.account
     physicalName: market.account
     physicalType: subject
@@ -56,7 +60,7 @@ customProperties:
   - property: producer
     value: go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35)
   - property: transport
-    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18), market-store-options (market.options.>), market-store-account (market.account, market.orders)
+    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types from its phase-54 release, when the claim below gains it), market-store-options (market.options.>), market-store-account (market.account, market.orders)
   - property: readers
     value:
       - "go-market-store durable market-store (internal/consumer/consumer.go:63)"
