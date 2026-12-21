@@ -9,19 +9,23 @@ SET LOCAL lock_timeout = '10s';
 ALTER TABLE derived.sharadar_checks ADD COLUMN IF NOT EXISTS unit text NOT NULL DEFAULT 'securities';
 ALTER TABLE derived.sharadar_checks ADD COLUMN IF NOT EXISTS securities bigint;
 
--- Every rule is dropped and made again under its name, so a second run ends the same. Rows already there are checked.
-ALTER TABLE derived.sharadar_checks
-  DROP CONSTRAINT IF EXISTS sharadar_checks_population,
-  DROP CONSTRAINT IF EXISTS sharadar_checks_words,
-  ADD CONSTRAINT sharadar_checks_population CHECK (
+-- Every rule is dropped and made again under its name, in this one transaction, so a second run ends the same. The rows already
+-- there are checked: 161 of them (2026-12-21), so the scan and the lock the lint warns of cost nothing.
+-- squawk-ignore ban-drop-constraint
+ALTER TABLE derived.sharadar_checks DROP CONSTRAINT IF EXISTS sharadar_checks_population;
+-- squawk-ignore constraint-missing-not-valid
+ALTER TABLE derived.sharadar_checks ADD CONSTRAINT sharadar_checks_population CHECK (
     CASE unit
       WHEN 'securities' THEN population BETWEEN 10 AND 99999 AND securities IS NULL
       -- Every stock has a day or more. About 40 million is all we hold (2026-12).
       WHEN 'days' THEN securities IS NOT NULL AND securities BETWEEN 10 AND 99999 AND population BETWEEN securities AND 1000000000
-      ELSE false END),
-  -- Every text but the commit is one of these words or a month: no ticker or name can be written. They are py-ranking-rig
-  -- scripts/sharadar_reconcile/compare.py's VOCABULARY, DAY_VOCABULARY and measures: a new word is a migration.
-  ADD CONSTRAINT sharadar_checks_words CHECK (
+      ELSE false END);
+-- Every text but the commit is one of these words, a month or a year: no ticker or name can be written. They are py-ranking-rig
+-- scripts/sharadar_reconcile/compare.py's VOCABULARY, DAY_VOCABULARY and measures: a new word is a migration.
+-- squawk-ignore ban-drop-constraint
+ALTER TABLE derived.sharadar_checks DROP CONSTRAINT IF EXISTS sharadar_checks_words;
+-- squawk-ignore constraint-missing-not-valid
+ALTER TABLE derived.sharadar_checks ADD CONSTRAINT sharadar_checks_words CHECK (
     check_name IN ('types', 'sp500', 'prices') AND jsonb_typeof(grouping) = 'object'
     AND CASE unit
       WHEN 'securities' THEN
