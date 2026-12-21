@@ -84,6 +84,8 @@ assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] f
 monthly = rig["rig-monthly"]
 assert (monthly["schedule"], monthly["timeZone"]) == ("30 1,6,8 1-3 * *", "America/New_York"), monthly["schedule"]
 assert "go-schwab-feed-prices-month-end" not in cronjobs("feed-old.yaml"), "a feed that does not know PRICES_MONTH_END has the month-end CronJob"
+assert "go-schwab-feed-asset-types" not in cronjobs("feed-new.yaml"), "a feed that does not know asset-types has its CronJob"
+assert not feed["go-schwab-feed-asset-types"].get("suspend"), "go-schwab-feed-asset-types is suspended"
 load = cronjobs("feed-new.yaml")["go-schwab-feed-prices-month-end"]
 # A run that starts as late as it may and then hangs must be gone, with its
 # pod, before the next slot: a blocked one is the last before the first open.
