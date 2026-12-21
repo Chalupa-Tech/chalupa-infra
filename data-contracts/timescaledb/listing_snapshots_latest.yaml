@@ -33,6 +33,7 @@ customProperties:
     value:
       - "go-schwab-feed as pricereader: the price universe (internal/feed/prices_db.go universeSQL) and the symbols `feed asset-types` asks Schwab about (listedSQL)"
       - "go-event-feed as pricereader: the wide headline list (internal/widelist)"
+      - "go-event-feed headline-tagger: the company names it matches, through the view headline_tagger_names (migration 023)"
   - property: clock
     value: { event: "snapshot_date, inherited", receipt: "received_at, inherited" }
   - property: policy

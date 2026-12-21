@@ -2,7 +2,7 @@
 
 ## Description
 
-Used for: looking up by hand which securities were listed on a recorded date; no model run reads it.  
+Used for: the price universe and the symbols asked for asset types (go-schwab-feed), the wide headline list and, through headline_tagger_names, the headline tagger's company names (go-event-feed), and looking up by hand which securities were listed on a recorded date.  
 The rows of each date's newest complete run. A read as of an earlier time takes a run from listing_snapshot_complete_runs instead.
 
 <details>

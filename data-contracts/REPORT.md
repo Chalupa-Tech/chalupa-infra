@@ -53,7 +53,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [listing_snapshot_complete_runs](#timescaledb-market-public-listing-snapshot-complete-runs) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | alerted |
 | [listing_snapshot_runs](#timescaledb-market-public-listing-snapshot-runs) | timescaledb | derived | 22 | - | 96 KiB | - | unlimited | - | - | **none** | alerted |
 | [listing_snapshots](#timescaledb-market-public-listing-snapshots) | timescaledb | irreplaceable | ~236,623 | - | 113 MiB | - | unlimited | - | - | 1 | alerted |
-| [listing_snapshots_latest](#timescaledb-market-public-listing-snapshots-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | 2 | alerted |
+| [listing_snapshots_latest](#timescaledb-market-public-listing-snapshots-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | 3 | alerted |
 | [monthly_report_v](#timescaledb-market-public-monthly-report-v) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
 | [movers](#timescaledb-market-public-movers) | timescaledb | irreplaceable | 10,310 | 279 | 1.9 MiB | ~53 KiB | unlimited | - | - | 2 | not alerted |
 | [operator_pick_entries](#timescaledb-market-public-operator-pick-entries) | timescaledb | derived | not read | not read | 16 KiB | not read | unlimited | - | - | 1 | **none** |
@@ -717,8 +717,8 @@ Limitations: After a restore of the TimescaleDB database from backup, delete the
 <a id="nats-nats-nats-kv-listings-filers"></a>`nats.nats.nats.kv_listings_filers` · `data-contracts/nats/kv_listings_filers.yaml` · proposed
 
 The key-value bucket LISTINGS_FILERS (JetStream stream KV_LISTINGS_FILERS) in which go-event-feed keeps, per SEC company, whether its recent filings hold a form only a fund files, so the listing snapshot's SEC rows carry it without reading every company's submissions every night (market-data phase 54).
-Read and written only by go-event-feed's listing snapshot (key cik.<n>, value {"fund_forms", "checked_at"}). A value younger than 30 days is sent on the company's SEC rows as filer; at most LISTINGS_FILER_LOOKUPS companies with none or an older one are read from SEC's submissions each run, never-read first.
-Limitations: A value is SEC's recent filings as of checked_at: a company that starts filing a fund's form is seen within 30 days. Losing the bucket sends SEC rows without filer until the companies are read again, about 1,500 a night, and go-market-store keeps each symbol's class meanwhile; no data is lost with it. A key nobody can read is read again. History 1, file storage, no age limit; keys of companies that left the SEC's file stay (about 8,000 keys of about 80 bytes).
+Read and written only by go-event-feed's listing snapshot (key cik.<n>, value {"fund_forms", "checked_at"}). A value is sent on the company's SEC rows as filer; one 30 days old or more is read again, and sent as it is until a read replaces it; at most LISTINGS_FILER_LOOKUPS companies with none or an older one are read from SEC's submissions each run, never-read first.
+Limitations: A value is SEC's recent filings as of checked_at: a company that starts filing a fund's form is seen when it is next read, 30 days after the last read at the earliest and later when the lookup budget, SEC's pause or a failed read puts it off (eventfeed_listing_filers{state="stale"} counts the companies sent on a value 30 days old or more). Losing the bucket sends SEC rows without filer until the companies are read again, about 1,500 a night, and go-market-store keeps each symbol's class meanwhile; no data is lost with it. A key nobody can read is read again. History 1, file storage, no age limit; keys of companies that left the SEC's file stay (about 8,000 keys of about 80 bytes).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -732,7 +732,7 @@ Limitations: A value is SEC's recent filings as of checked_at: a company that st
 | Clock | event: checked_at in the value, when the submissions file was read, receipt: checked_at |
 | Policy | retention: (declared: history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/listings.go), live: not yet read), compression: none |
 | Aging | tier: hot, until: forever |
-| Quality | completeness: eventfeed_listing_filers{state="missing"}: the companies of the last SEC file sent without filer, timeliness: a value is used for 30 days; eventfeed_listing_filer_lookups_total{outcome}, uniqueness: one value per key, validity: a value without fund_forms, or nobody can read, counts as none |
+| Quality | completeness: eventfeed_listing_filers{state="missing"}: the companies of the last SEC file sent without filer, timeliness: a value is read again after 30 days and sent until then (state="stale"); eventfeed_listing_filer_lookups_total{outcome}, uniqueness: one value per key, validity: a value without fund_forms, or nobody can read, counts as none |
 | Backup | none |
 | Loss signal | signal: none: a cache of what SEC serves; a lost key is read again, alert: none |
 | Alerts | none |
@@ -2125,7 +2125,7 @@ Limitations: It shows only the newest complete run of a date, so an earlier comp
 | Replaceability | derived |
 | Producer | none |
 | Transport | direct |
-| Readers | go-schwab-feed as pricereader: the price universe (internal/feed/prices_db.go universeSQL) and the symbols `feed asset-types` asks Schwab about (listedSQL); go-event-feed as pricereader: the wide headline list (internal/widelist) |
+| Readers | go-schwab-feed as pricereader: the price universe (internal/feed/prices_db.go universeSQL) and the symbols `feed asset-types` asks Schwab about (listedSQL); go-event-feed as pricereader: the wide headline list (internal/widelist); go-event-feed headline-tagger: the company names it matches, through the view headline_tagger_names (migration 023) |
 | Clock | event: snapshot_date, inherited, receipt: received_at, inherited |
 | Policy | retention: (declared: none, live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |
@@ -3019,9 +3019,9 @@ Limitations: Row-level security is on with no policy, so the application roles c
 
 <a id="timescaledb-market-public-schwab-asset-types"></a>`timescaledb.market.public.schwab_asset_types` · `data-contracts/timescaledb/schwab_asset_types.yaml` · proposed
 
-Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row when it is new or changed, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54).
-Written by go-market-store from market.asset_types, which go-schwab-feed's `feed asset-types` publishes every evening at 20:15 New York for every symbol of the latest complete listing snapshot's exchange files (not ETFs or test issues). Read by go-market-store's listings consumer (Store.ListingTypeFacts) for each exchange row of the next snapshot, the symbol's newest row; as of a time t, the newest row with observed_at <= t.
-Limitations: Created by migration 036_security_types_from_sources.sql. Schwab's type, not the issuer's: Schwab calls 275 closed-end funds named "common shares" CEF and most ADRs ADR, and REITs and royalty trusts EQUITY with no sub type (measured 2026-12-20 on 7,391 symbols). Schwab's own symbol format is asked for (BRK/B for BRK.B); a symbol Schwab gives no quote for has no row and keeps the class it had. A type is recorded only when it differs from the symbol's latest row, so a run that answers like the last adds nothing; a symbol missing from a run is not recorded as missing. Symbols are the listing snapshot's of the evening before, so a security listed today is asked about tomorrow.
+Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row per observation, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54).
+Written by go-market-store from market.asset_types, which go-schwab-feed's `feed asset-types` publishes every evening at 20:15 New York for every symbol of the latest complete listing snapshot's exchange files (not ETFs or test issues). Read by go-market-store's listings consumer (Store.ListingTypeFacts) for each exchange row of the next snapshot, the newest row observed by the row's received_at and within 7 days of it; as of a time t, the newest row with observed_at <= t.
+Limitations: Created by migration 036_security_types_from_sources.sql. Schwab's type, not the issuer's: Schwab calls 275 closed-end funds named "common shares" CEF and most ADRs ADR, and REITs and royalty trusts EQUITY with no sub type (measured 2026-12-20 on 7,391 symbols). Schwab's own symbol format is asked for (BRK/B for BRK.B); a symbol Schwab gives no quote for has no row and keeps the class it had. Every observation is a row (a night delivered late cannot hide a later one), so a symbol missing from a run shows as no row that night; a row without a main type is refused and a blank sub type is NULL. Symbols are the listing snapshot's of the evening before, so a security listed today is asked about tomorrow.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

@@ -6,9 +6,9 @@ version: 1.0.0
 status: proposed
 domain: market-data
 description:
-  purpose: Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row when it is new or changed, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54).
-  usage: Written by go-market-store from market.asset_types, which go-schwab-feed's `feed asset-types` publishes every evening at 20:15 New York for every symbol of the latest complete listing snapshot's exchange files (not ETFs or test issues). Read by go-market-store's listings consumer (Store.ListingTypeFacts) for each exchange row of the next snapshot, the symbol's newest row; as of a time t, the newest row with observed_at <= t.
-  limitations: "Created by migration 036_security_types_from_sources.sql. Schwab's type, not the issuer's: Schwab calls 275 closed-end funds named \"common shares\" CEF and most ADRs ADR, and REITs and royalty trusts EQUITY with no sub type (measured 2026-12-20 on 7,391 symbols). Schwab's own symbol format is asked for (BRK/B for BRK.B); a symbol Schwab gives no quote for has no row and keeps the class it had. A type is recorded only when it differs from the symbol's latest row, so a run that answers like the last adds nothing; a symbol missing from a run is not recorded as missing. Symbols are the listing snapshot's of the evening before, so a security listed today is asked about tomorrow."
+  purpose: Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row per observation, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54).
+  usage: Written by go-market-store from market.asset_types, which go-schwab-feed's `feed asset-types` publishes every evening at 20:15 New York for every symbol of the latest complete listing snapshot's exchange files (not ETFs or test issues). Read by go-market-store's listings consumer (Store.ListingTypeFacts) for each exchange row of the next snapshot, the newest row observed by the row's received_at and within 7 days of it; as of a time t, the newest row with observed_at <= t.
+  limitations: "Created by migration 036_security_types_from_sources.sql. Schwab's type, not the issuer's: Schwab calls 275 closed-end funds named \"common shares\" CEF and most ADRs ADR, and REITs and royalty trusts EQUITY with no sub type (measured 2026-12-20 on 7,391 symbols). Schwab's own symbol format is asked for (BRK/B for BRK.B); a symbol Schwab gives no quote for has no row and keeps the class it had. Every observation is a row (a night delivered late cannot hide a later one), so a symbol missing from a run shows as no row that night; a row without a main type is refused and a blank sub type is NULL. Symbols are the listing snapshot's of the evening before, so a security listed today is asked about tomorrow."
 servers:
   - server: timescaledb
     type: postgresql
@@ -19,7 +19,7 @@ servers:
 schema:
   - name: schwab_asset_types
     physicalName: public.schwab_asset_types
-    physicalType: table # plain table: about 7,400 rows at the first run, a few a day after
+    physicalType: table # plain table: about 7,400 rows a night, about 2.7 million a year
     properties:
       - { name: symbol, physicalType: text, required: true, primaryKey: true, description: "as the listing snapshot writes it (BRK.B)" }
       - { name: asset_main_type, physicalType: text, description: "Schwab's assetMainType; NULL when not sent" }
