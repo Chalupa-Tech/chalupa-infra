@@ -2740,8 +2740,8 @@ row039() {  # value population securities grouping [measure] [unit] [check]
     VALUES ('00000000-0000-0000-0000-000000000039', '${7:-prices}', '${5:-stock_days}', '$4', $1, $2, '${6:-days}', $3, 3, '2026-12-14', 'unknown')"; }
 bad039() { bad038 "$1 (039)" "$2" "$3"; }
 sql "$(row039 5 220000 5409 '{"month": "2024-02", "class": "unexplained_day"}')"
-sql "$(row039 0 10 10 '{"band": "under_1", "class": "equal"}'); $(row039 7 900 300 '{"cause": "dividend", "explained": true}' price_changes); $(row039 7 900 300 '{"withheld": true, "class": "equal"}' volume_days)"
-sql "$(row039 7 20 NULL '{"ended": "2008"}' covered securities); $(row039 7 20 NULL '{"ended": "listed"}' covered securities)"
+sql "$(row039 0 10 10 '{"band": "under_1", "class": "equal"}'); $(row039 7 900 300 '{"cause": "dividend", "explained": true}' price_changes); $(row039 7 900 300 '{"withheld": "volume", "class": "equal"}' volume_days)"
+sql "$(row039 7 20 NULL '{"year": "2008"}' covered securities); $(row039 7 20 NULL '{"withheld": "status"}' covered securities)"
 bad039 "days of nine stocks" "sharadar_checks_population" "$(row039 1 5000 9 '{}')"
 bad039 "days without their stocks" "sharadar_checks_population" "$(row039 1 5000 NULL '{}')"
 bad039 "fewer days than stocks" "sharadar_checks_population" "$(row039 1 11 12 '{}')"
@@ -2751,10 +2751,10 @@ bad039 "days as securities" "sharadar_checks_words" "$(row039 1 20 NULL '{"month
 bad039 "a measure of days as securities" "sharadar_checks_words" "$(row039 1 20 NULL '{}' stock_days securities)"
 bad039 "a ticker as the check" "sharadar_checks_words" "$(row039 1 5000 10 '{}' stock_days days AAPL)"
 for g in '{"month": "AAPL"}' '{"month": "2024-13"}' '{"month": "2024-02 AAPL"}' '{"month": 202402}' '{"class": "AAPL"}' '{"class": null}' '{"band": "AAPL"}' '{"volume": "AAPL"}' \
-         '{"cause": "AAPL"}' '{"explained": "AAPL"}' '{"explained": 1}' '{"withheld": "AAPL"}' '{"ours": "common"}' '{"ticker": "AAPL"}' '["AAPL"]'; do
+         '{"cause": "AAPL"}' '{"explained": "AAPL"}' '{"explained": 1}' '{"withheld": "AAPL"}' '{"withheld": true}' '{"ours": "common"}' '{"ticker": "AAPL"}' '["AAPL"]'; do
   bad039 "the group $g" "sharadar_checks_words" "$(row039 1 5000 10 "$g")"
 done
-for g in '{"ended": "AAPL"}' '{"ended": "20081"}' '{"ended": null}'; do
+for g in '{"year": "AAPL"}' '{"year": "20081"}' '{"year": null}' '{"status": "AAPL"}' '{"withheld": "AAPL"}' '{"withheld": "month"}'; do
   bad039 "the group $g" "sharadar_checks_words" "$(row039 1 20 NULL "$g" covered securities)"
 done
 sql "SET ROLE sharadar_compare; SELECT count(*) FROM public.price_series('AAPL', now()); SELECT count(*) FROM public.price_fetches_complete" >/dev/null || fail "039: sharadar_compare cannot read the prices"
