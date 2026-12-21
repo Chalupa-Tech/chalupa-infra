@@ -43,8 +43,8 @@ run_job() {
   local job="$1" inputs="$2"; shift 2
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
- "github": {"event_name": "pull_request", "run_attempt": "1"},
- "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": ""}}},
+ "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"pull_request": {"labels": ${LABELS:-[]}}}},
+ "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": "${CONFIG-c0nf1g}"}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"full": "${FULL:-}", "ran": "${RAN:-}"}}, "db-tests": {"result": "${DB_RESULT:-skipped}"}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
 EOF
@@ -58,7 +58,10 @@ EOF
 # tests_case <name> <test_command> <check_command>
 tests_case() {
   new_case "$1"
-  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3")}"
+  git init -q "$CASE_DIR/repo"
+  git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
+  if [ -n "${SEED_MAP:-}" ]; then echo '{}' > "$CASE_DIR/runner/test-map.json"; fi
+  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}}"
 }
 
 # lint_case <name> <python_version>: the case's
@@ -134,6 +137,84 @@ check "  and it ran" has "quoted-ok"
 tests_case no-checks 'echo tests-ran' ''
 check "no check command: the job passes" rc_is 0
 check "  and the checks step is not run" has "--- not run (if): Repository checks"
+
+# Tests a change reaches (test_map): what the command is told, and what of its
+# answer is recorded. A tree is recorded only when everything ran on it.
+SAY='echo "select=$CI_TEST_SELECT map=$(basename "$CI_TEST_MAP")"'
+tests_case no-map-input 'echo "map=${CI_TEST_MAP:-none}"' ''
+check "without test_map the command is told of no map" has "map=none"
+check "  and its tree is recorded" has "ci-tested-tree::tests tree="
+tests_case own-env 'echo "own=$(env | grep -cE "^(CI_WF_|CONFIG=|LABELS=|EVENT=|HEAD_REF=|ATTEMPT=|TEST_MAP=)")"' ''
+check "without test_map the command sees none of the workflow's own variables" has "own=0"
+TEST_MAP=true tests_case own-env-map 'echo "own=$(env | grep -cE "^(CI_WF_|CONFIG=|LABELS=)")"' ''
+check "  nor with test_map" has "own=0"
+
+TEST_MAP=true tests_case map-full "$SAY; echo full > \"\$CI_TEST_RAN\"" ''
+check "with test_map the command may select" has "select=1 map=test-map.json"
+check "  and a run that says full is recorded" has "ci-tested-tree::tests tree="
+
+TEST_MAP=true tests_case map-selected "$SAY; echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" 'echo checks-ran'
+check "a selected run passes the job" rc_is 0
+check "  and the checks still run" has "checks-ran"
+check "  is not recorded" lacks "::notice title=ci-tested-tree"
+TEST_MAP=true tests_case map-shouts "echo FULL > \"\$CI_TEST_RAN\"" ''
+check "a word that is not exactly full is not recorded" lacks "::notice title=ci-tested-tree"
+TEST_MAP=true tests_case map-two-words "printf 'full\\nselected 3 of 9 tests\\n' > \"\$CI_TEST_RAN\"" ''
+check "nor is full with anything after it" lacks "::notice title=ci-tested-tree"
+TEST_MAP=true tests_case map-own-output "echo full=true >> \"\$GITHUB_OUTPUT\"; echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" ''
+check "a command's own output is not the verdict" lacks "::notice title=ci-tested-tree"
+check "  and it may write one" rc_is 0
+TEST_MAP=true CONFIG= tests_case map-no-config "$SAY" ''
+check "without Change Scope's configuration everything runs" has "select=0"
+MOVES='git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m second; echo x > f; git add f; git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm third'
+tests_case tree-before "$MOVES" ''
+check "the tree recorded is the one checked out, not one the command made" \
+  has "ci-tested-tree::tests tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 "
+
+TEST_MAP=true tests_case map-silent "$SAY" ''
+check "a command that does not say what ran is not recorded" lacks "::notice title=ci-tested-tree"
+
+TEST_MAP=true tests_case map-full-fails "echo full > \"\$CI_TEST_RAN\"; false" ''
+check "a failing command fails the job" rc_is 1
+check "  and is not recorded" lacks "::notice title=ci-tested-tree"
+
+TEST_MAP=true LABELS='[{"name": "other"}]' tests_case map-other-label "$SAY" ''
+check "another label still selects" has "select=1"
+TEST_MAP=true LABELS='[{"name": "other"}, {"name": "full-tests"}]' tests_case map-label "$SAY" ''
+check "the label full-tests runs everything" has "select=0"
+TEST_MAP=true ATTEMPT=2 tests_case map-rerun "$SAY" ''
+check "a re-run runs everything" has "select=0"
+TEST_MAP=true EVENT=push tests_case map-push "$SAY" ''
+check "a run that is no pull request's runs everything" has "select=0"
+TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 tests_case map-promote "$SAY" ''
+check "a release pull request runs everything" has "select=0"
+TEST_MAP=true HEAD_REF=feat/ci/promote-v1 tests_case map-not-promote "$SAY" ''
+check "  another branch that names one selects" has "select=1"
+TEST_MAP=true SEED_MAP=1 tests_case map-stale '[ -e "$CI_TEST_MAP" ] && echo stale-map || echo no-map' ''
+check "a map another run left on the runner is not read" has "no-map"
+
+# full_case <name> <tests result> <what ran>: the check a merge waits for.
+full_case() {
+  new_case "$1"
+  TESTS_RESULT="$2" FULL="$([ "$3" != full ] || echo true)" RAN="$3" run_job full-suite \
+    "{\"test_map\": true, \"timescaledb_image\": \"${DB:-}\", \"db_test_command\": \"${DB:-}\"}"
+}
+full_case full-suite-no-db success full
+check "Full Test Suite needs no Database Tests from a caller without them" rc_is 0
+DB=x DB_RESULT=failure full_case full-suite-db-failed success full
+check "Full Test Suite fails with the Database Tests job" rc_is 1
+DB=x DB_RESULT=skipped full_case full-suite-db-skipped success full
+check "  and when it was wanted and did not run" rc_is 1
+DB=x DB_RESULT=success full_case full-suite success full
+check "Full Test Suite passes when everything ran" rc_is 0
+full_case full-suite-selected success 'selected 3 of 9 tests'
+check "Full Test Suite fails on a selected run" rc_is 1
+check "  and names the label" has "add the label full-tests"
+full_case full-suite-unknown success unknown
+check "Full Test Suite fails when the command did not say" rc_is 1
+check "  and does not claim a selection" has "did not say what it ran"
+full_case full-suite-failed failure full
+check "Full Test Suite fails with the Tests job" rc_is 1
 
 tests_case empty-tests '' 'echo checks-ran'
 check "an empty test command fails the job" rc_is 1
@@ -261,13 +342,14 @@ check "  tests/ is not" lacks "tests/t.py"
 # Every input is one a caller may set without weakening a check; a new one
 # is argued for here. (Removed: lint, which skipped a job; ruff_extend_exclude,
 # which narrowed the scan; ruff_version, which pip could resolve to a project
-# in the caller's checkout.)
+# in the caller's checkout. test_map lets a run test less, and adds the check
+# Full Test Suite, which fails until everything has run on the commit.)
 new_case inputs-exact
-check "the workflow's inputs are exactly the known six" python3 -I - "$WF" <<'PY'
+check "the workflow's inputs are exactly the known seven" python3 -I - "$WF" <<'PY'
 import sys, yaml
 inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
 sys.exit(0 if set(inputs) == {"python_version", "test_command", "check_command", "timescaledb_image",
-                             "db_test_command", "changelog_release_gate"} else 1)
+                             "db_test_command", "changelog_release_gate", "test_map"} else 1)
 PY
 
 new_case no-exclude-input
