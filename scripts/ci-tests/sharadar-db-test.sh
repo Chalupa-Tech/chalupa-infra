@@ -191,7 +191,11 @@ as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, d
   SELECT s, s, 'T' || s, '2022-01-03'::date + 365 * (s % 3), s, now(), 1 FROM generate_series(1, 3000) s"
 [ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')" 2>/dev/null)" = 3 ] || fail "the rows were not compressed the old way first"
 as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull)
-  SELECT s, s, 'T' || s, '2020-01-03'::date + s % 9, now(), 1 FROM generate_series(1, 90) s"    # a chunk not compressed yet
+  SELECT s, s, 'T' || s, '2020-01-03'::date + s % 9, now(), 1 FROM generate_series(1, 90) s;
+  INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull) VALUES (5000, 5000, 'T5000', '2022-01-03', now(), 1)"
+states() { sql "SELECT string_agg(c.status::text, ',' ORDER BY c.status) FROM _timescaledb_catalog.chunk c
+  JOIN _timescaledb_catalog.hypertable h ON h.id = c.hypertable_id WHERE h.schema_name = 'sharadar' AND h.table_name = 'metrics'"; }
+[ "$(states)" = "0,1,1,9" ] || fail "not one plain, two compressed and one partly compressed chunk: $(states)"
 rows() { sql "SELECT count(*), sum(hashtextextended(m::text, 0)::numeric) FROM sharadar.metrics m"; }
 size() { sql "SELECT hypertable_size('sharadar.metrics')"; }
 before="$(rows)"; big="$(size)"
@@ -203,6 +207,7 @@ got="$(sql "SELECT count(*), string_agg(DISTINCT coalesce(nullif(s.segmentby, ''
   LEFT JOIN timescaledb_information.chunk_compression_settings s ON s.chunk = format('%I.%I', c.chunk_schema, c.chunk_name)::regclass
   WHERE c.hypertable_name = 'metrics' AND c.is_compressed")"
 [ "$got" = "4|-:sec_id,date" ] || fail "metrics chunks compressed, and how: $got"
+[ "$(states)" = "1,1,1,1" ] || fail "004 left a chunk plain or partly compressed: $(states)"
 as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull) VALUES (1, 1, 'T1', '2022-01-03', now(), 2)"
 [ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')")" = 1 ] || fail "the loader cannot compress metrics after 004"
 [ "$(sql "SELECT count(*) FROM pg_indexes WHERE schemaname = 'sharadar' AND tablename = 'actions' AND indexdef LIKE '%USING btree (sec_id, date)'")" = 1 ] || fail "no index on actions by security, then date"
