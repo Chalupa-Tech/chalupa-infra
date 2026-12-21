@@ -150,3 +150,23 @@ backfill:
       memory: 64Mi
     limits:
       memory: 256Mi
+
+# Asset types CronJob (templates/asset-types-cronjob.yaml), market-data phase 54.
+assetTypes:
+  enabled: true
+  suspend: false
+  # Every evening, 45 minutes before the listing snapshot reads the answers
+  # (go-event-feed LISTINGS_AT, 21:00): a start up to 20 minutes late and the
+  # time limit below still end by 20:50.
+  schedule: "15 20 * * *"
+  timeZone: "America/New_York"
+  # Requests per minute; a run makes about 15.
+  rateLimit: "30"
+  # Both tries together.
+  activeDeadlineSeconds: 900
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
