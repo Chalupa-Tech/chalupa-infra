@@ -44,7 +44,7 @@ run_job() {
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
  "github": {"event_name": "${EVENT:-pull_request}", "head_ref": "${HEAD_REF:-feat/x}", "run_attempt": "${ATTEMPT:-1}", "event": {"pull_request": {"labels": ${LABELS:-[]}}}},
- "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": ""}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"ran": "${RAN:-}"}}},
+ "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": "${CONFIG-c0nf1g}"}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"full": "${FULL:-}", "ran": "${RAN:-}"}}, "db-tests": {"result": "${DB_RESULT:-skipped}"}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
 EOF
@@ -58,6 +58,9 @@ EOF
 # tests_case <name> <test_command> <check_command>
 tests_case() {
   new_case "$1"
+  git init -q "$CASE_DIR/repo"
+  git -C "$CASE_DIR/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
+  if [ -n "${SEED_MAP:-}" ]; then echo '{}' > "$CASE_DIR/runner/test-map.json"; fi
   run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}}"
 }
 
@@ -148,8 +151,16 @@ check "  and a run that says full is recorded" has "ci-tested-tree::tests tree="
 
 TEST_MAP=true tests_case map-selected "$SAY; echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" 'echo checks-ran'
 check "a selected run passes the job" rc_is 0
-check "  is not recorded" lacks "::notice title=ci-tested-tree"
 check "  and the checks still run" has "checks-ran"
+check "  is not recorded" lacks "::notice title=ci-tested-tree"
+TEST_MAP=true tests_case map-shouts "echo FULL > \"\$CI_TEST_RAN\"" ''
+check "a word that is not exactly full is not recorded" lacks "::notice title=ci-tested-tree"
+TEST_MAP=true CONFIG= tests_case map-no-config "$SAY" ''
+check "without Change Scope's configuration everything runs" has "select=0"
+MOVES='git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m second; echo x > f; git add f; git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm third'
+tests_case tree-before "$MOVES" ''
+check "the tree recorded is the one checked out, not one the command made" \
+  has "ci-tested-tree::tests tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 "
 
 TEST_MAP=true tests_case map-silent "$SAY" ''
 check "a command that does not say what ran is not recorded" lacks "::notice title=ci-tested-tree"
@@ -170,16 +181,22 @@ TEST_MAP=true HEAD_REF=ci/promote-v1.2.3 tests_case map-promote "$SAY" ''
 check "a release pull request runs everything" has "select=0"
 TEST_MAP=true HEAD_REF=feat/ci/promote-v1 tests_case map-not-promote "$SAY" ''
 check "  another branch that names one selects" has "select=1"
-mkdir -p "$WORK/runner"; echo '{}' > "$WORK/runner/test-map.json"
-TEST_MAP=true tests_case map-stale '[ -e "$CI_TEST_MAP" ] && echo stale-map || echo no-map' ''
+TEST_MAP=true SEED_MAP=1 tests_case map-stale '[ -e "$CI_TEST_MAP" ] && echo stale-map || echo no-map' ''
 check "a map another run left on the runner is not read" has "no-map"
 
 # full_case <name> <tests result> <what ran>: the check a merge waits for.
 full_case() {
   new_case "$1"
-  TESTS_RESULT="$2" RAN="$3" run_job full-suite '{"test_map": true}'
+  TESTS_RESULT="$2" FULL="$([ "$3" != full ] || echo true)" RAN="$3" run_job full-suite \
+    "{\"test_map\": true, \"timescaledb_image\": \"${DB:-}\", \"db_test_command\": \"${DB:-}\"}"
 }
-full_case full-suite success full
+full_case full-suite-no-db success full
+check "Full Test Suite needs no Database Tests from a caller without them" rc_is 0
+DB=x DB_RESULT=failure full_case full-suite-db-failed success full
+check "Full Test Suite fails with the Database Tests job" rc_is 1
+DB=x DB_RESULT=skipped full_case full-suite-db-skipped success full
+check "  and when it was wanted and did not run" rc_is 1
+DB=x DB_RESULT=success full_case full-suite success full
 check "Full Test Suite passes when everything ran" rc_is 0
 full_case full-suite-selected success 'selected 3 of 9 tests'
 check "Full Test Suite fails on a selected run" rc_is 1

@@ -83,7 +83,7 @@ WORKFLOWS = {
 }
 # Jobs whose command can run less than everything (test_map): only they know
 # after it whether the whole suite ran, so their record comes after it.
-SAYS_WHAT_RAN = {("python-ci-reusable.yml", "tests"): "steps.tests.outputs.ran == 'full'"}
+SAYS_WHAT_RAN = {("python-ci-reusable.yml", "tests"): "steps.tests.outputs.full == 'true'"}
 errors = []
 def err(wf, msg): errors.append(f"{wf}: {msg}")
 
@@ -202,7 +202,9 @@ for wf, (keys, always) in WORKFLOWS.items():
         if len(records) != 1:
             err(wf, f"{jid} has {len(records)} record steps, not 1"); continue
         rec = records[0]
-        if rec["run"].strip() != f"echo \"::notice title=ci-tested-tree::{key} tree=$(git rev-parse 'HEAD^{{tree}}') config=${{CONFIG:-none}}\"":
+        # A record made after the work names the tree read before it.
+        tree = "$TREE" if (wf, key) in SAYS_WHAT_RAN else "$(git rev-parse 'HEAD^{tree}')"
+        if rec["run"].strip() != f"echo \"::notice title=ci-tested-tree::{key} tree={tree} config=${{CONFIG:-none}}\"":
             err(wf, f"{jid} records under another key or format: {rec['run']}")
         if rec.get("env", {}).get("CONFIG") != "${{ needs.scope.outputs.config }}":
             err(wf, f"{jid}'s record does not carry Change Scope's config")
@@ -229,15 +231,22 @@ for wf, (keys, always) in WORKFLOWS.items():
             err(wf, f"{jid} reads more than the change and must not depend on Change Scope")
     if wf == "python-ci-reusable.yml":
         full = jobs.get("full-suite", {})
-        if full.get("name") != "Full Test Suite" or full.get("needs") != "tests" \
+        if full.get("name") != "Full Test Suite" or full.get("needs") != ["tests", "db-tests"] \
                 or full.get("if") != "${{ !cancelled() && inputs.test_map }}":
             err(wf, "Full Test Suite does not follow the Tests job whatever its result")
-        if jobs["tests"].get("outputs", {}).get("ran") != \
-                "${{ steps.tests.outcome == 'skipped' && 'full' || steps.tests.outputs.ran }}":
+        if jobs["tests"].get("outputs", {}).get("full") != \
+                "${{ steps.tests.outcome == 'skipped' && 'true' || steps.tests.outputs.full }}":
             err(wf, "the Tests job does not say what ran")
         checks = next(s for s in jobs["tests"]["steps"] if s.get("name") == "Repository checks")
         if "scope" in str(checks.get("if", "")):
             err(wf, "check_command must run whatever Change Scope decides")
+        last = jobs["tests"]["steps"][-1]
+        if last.get("name") != "Keep the test map" or "cancelled()" in str(last["if"]) or "always()" in str(last["if"]):
+            err(wf, "the test map is kept before the job is known to be green")
+        maps = [s["with"] for s in jobs["tests"]["steps"] if "actions/cache" in str(s.get("uses", ""))]
+        if len(maps) != 2 or any("needs.scope.outputs.config" not in w["key"] for w in maps) \
+                or any(not w["restore-keys"].endswith("config }}-") for w in maps if "restore-keys" in w):
+            err(wf, "a test map is not bound to the configuration it was made with")
 for e in errors:
     print(e)
 sys.exit(1 if errors else 0)
@@ -346,6 +355,50 @@ for answer in "run success 1" " success 1" "skip failure 1" "skip skipped 1" " f
     bad "python Tests on '${decision}' from a Change Scope that ended ${result}, attempt ${attempt}"; echo "$LOG"
   fi
 done
+
+# The Go job: a database the tests read is new in every run, so no result is
+# reused; and a file's time says its content, which is how Go knows a file.
+mkdir -p "$WORK/bin"
+# The stand-in go prints its arguments, and at the build the times the repository has.
+cat > "$WORK/bin/go" <<'EOF'
+#!/bin/sh
+echo "GO $*"
+[ "$1" != build ] || python3 -I -c 'import os; print("TIMES", *(os.stat(p).st_mtime_ns for p in (".", "README.md", "CHANGELOG.md")))'
+EOF
+chmod +x "$WORK/bin/go"
+go_job() {  # <repository> <timescaledb_image> <race>
+  cat > "$WORK/go-ctx.json" <<EOF
+{"inputs": {"run_build": true, "go_version": "1.26.5", "timescaledb_image": $(json "$2"), "race": $3, "test_env": "X_TEST_URL=1", "runner": ""},
+ "needs": {"scope": {"result": "success", "outputs": {"build": "run", "config": "c"}}}, "steps": {},
+ "github": {"event_name": "pull_request", "run_attempt": "1"}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
+EOF
+  set +e
+  LOG=$(cd "$1" && PATH="$WORK/bin:$PATH" GITHUB_ENV=/dev/null python3 "$RUNNER" \
+    "$ROOT/.github/workflows/go-ci-reusable.yml" build-and-test "$WORK/go-ctx.json" --skip "Start TimescaleDB" 2>&1)
+  RC=$?
+  set -e
+}
+go_job "$REPO" "" false
+if [ "$RC" = 0 ] && grep -qx 'GO test -v ./...' <<< "$LOG"; then ok "go: without a database, results may be reused"
+else bad "go: without a database"; echo "$LOG"; fi
+go_job "$REPO" "timescale/x" true
+if [ "$RC" = 0 ] && grep -qx 'GO test -v -race -count=1 ./...' <<< "$LOG"; then ok "go: with a database, every test runs"
+else bad "go: with a database"; echo "$LOG"; fi
+
+A="$WORK/go-a"; B="$WORK/go-b"
+git clone -q "$REPO" "$A" 2>/dev/null; git clone -q "$REPO" "$B" 2>/dev/null
+touch -t 202001010000 "$B/README.md"
+go_job "$A" "" false; A_TIMES=$(grep '^TIMES ' <<< "$LOG" || true)
+go_job "$B" "" false; B_TIMES=$(grep '^TIMES ' <<< "$LOG" || true)
+if [ -n "$A_TIMES" ] && [ "$A_TIMES" = "$B_TIMES" ]; then ok "go: two checkouts of one tree have the same times"
+else bad "go: two checkouts of one tree differ in their times: $A_TIMES, $B_TIMES"; fi
+echo "y" > "$B/README.md"; git -C "$B" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam "docs: y"
+go_job "$B" "" false
+read -r _ root readme changelog <<< "$B_TIMES"
+read -r _ root2 readme2 changelog2 <<< "$(grep '^TIMES ' <<< "$LOG" || true)"
+if [ "$root" != "$root2" ] && [ "$readme" != "$readme2" ] && [ "$changelog" = "$changelog2" ]; then
+  ok "go: other content of the same size has another time, and the rest keeps its own"
+else bad "go: a changed file's time: $B_TIMES, then $LOG"; fi
 
 echo
 echo "passed: $PASS, failed: $FAIL"

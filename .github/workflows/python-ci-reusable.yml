@@ -211,7 +211,8 @@ jobs:
       contents: read
     outputs:
       # Skipped by Change Scope: everything passed on this tree before.
-      ran: ${{ steps.tests.outcome == 'skipped' && 'full' || steps.tests.outputs.ran }}
+      full: ${{ steps.tests.outcome == 'skipped' && 'true' || steps.tests.outputs.full }}
+      ran: ${{ steps.tests.outputs.ran }}
     steps:
       # Full depth: a check_command may read main's history (the rig's
       # criteria check walks origin/main's first-parent line).
@@ -224,8 +225,10 @@ jobs:
         with:
           python-version: ${{ inputs.python_version }}
 
-      # The map the last green run of this pull request left: a cache is scoped
-      # to the pull request that saved it, and the newest match is restored.
+      # The map the last green run of this pull request left, with the same
+      # configuration (Change Scope's id: this file, the inputs, the runner): a
+      # cache is scoped to the pull request that saved it, and the newest match
+      # is restored.
       - name: Clear an earlier test map
         if: inputs.test_map
         run: rm -f "$RUNNER_TEMP/test-map.json"   # a runner may keep its temp directory
@@ -235,8 +238,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/test-map.json
-          key: test-map-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: test-map-${{ github.event.pull_request.number }}-
+          key: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-
 
       - name: Tests
         id: tests
@@ -248,44 +251,43 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
+          CONFIG: ${{ needs.scope.outputs.config }}
         run: |
           # A line that is neither blank nor a comment: something runs.
           if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$TEST_COMMAND"; then
             echo "::error::test_command is empty: give the command that runs the tests."
             exit 1
           fi
+          # Before the caller's code runs: what it is about to test.
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
           if [ "$TEST_MAP" != true ]; then
             bash -euo pipefail -c "$TEST_COMMAND"
-            echo "ran=full" >> "$GITHUB_OUTPUT"
+            echo "full=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           export CI_TEST_MAP="$RUNNER_TEMP/test-map.json" CI_TEST_RAN="$RUNNER_TEMP/test-ran" CI_TEST_SELECT=1
           rm -f "$CI_TEST_RAN"
-          if [ "$ATTEMPT" != 1 ] || [ "$EVENT" != pull_request ] || [[ "$HEAD_REF" == ci/promote-* ]] || python3 -I -c '
+          if [ "$ATTEMPT" != 1 ] || [ -z "$CONFIG" ] || [ "$EVENT" != pull_request ] || [[ "$HEAD_REF" == ci/promote-* ]] || python3 -I -c '
           import json, sys
           sys.exit("full-tests" not in [label["name"] for label in json.loads(sys.argv[1]) or []])' "$LABELS"; then
             CI_TEST_SELECT=0
           fi
           bash -euo pipefail -c "$TEST_COMMAND"
           # Anything but the word `full` is not a full run, a command that said nothing included.
+          # Decided here once: an expression compares without regard to case.
           RAN=$(head -n 1 "$CI_TEST_RAN" 2>/dev/null || true)
+          if [ "$RAN" = full ]; then echo "full=true" >> "$GITHUB_OUTPUT"; fi
           echo "ran=${RAN:-unknown}" >> "$GITHUB_OUTPUT"
           echo "Tests ran: ${RAN:-unknown}" >> "$GITHUB_STEP_SUMMARY"
 
       # Read by Change Scope on later runs: this job, this tree, these rules.
       # After the tests, because only they know whether everything ran.
       - name: Record the tree under test
-        if: steps.tests.outputs.ran == 'full'
+        if: steps.tests.outputs.full == 'true'
         env:
+          TREE: ${{ steps.tests.outputs.tree }}
           CONFIG: ${{ needs.scope.outputs.config }}
-        run: echo "::notice title=ci-tested-tree::tests tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
-
-      - name: Keep the test map
-        if: inputs.test_map && github.event_name == 'pull_request' && steps.tests.outcome == 'success'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/test-map.json
-          key: test-map-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: echo "::notice title=ci-tested-tree::tests tree=$TREE config=${CONFIG:-none}"
 
       - name: Repository checks
         if: ${{ !cancelled() && inputs.check_command != '' }}
@@ -298,10 +300,18 @@ jobs:
           fi
           bash -euo pipefail -c "$CHECK_COMMAND"
 
+      # Last: a run that failed anywhere leaves no map.
+      - name: Keep the test map
+        if: inputs.test_map && github.event_name == 'pull_request' && steps.tests.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/test-map.json
+          key: test-map-${{ github.event.pull_request.number }}-${{ needs.scope.outputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+
   # What a merge waits for when the Tests job may select (header comment).
   full-suite:
     name: Full Test Suite
-    needs: tests
+    needs: [tests, db-tests]
     if: ${{ !cancelled() && inputs.test_map }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
@@ -310,21 +320,28 @@ jobs:
       - name: Everything ran on this commit
         env:
           RESULT: ${{ needs.tests.result }}
+          FULL: ${{ needs.tests.outputs.full }}
           RAN: ${{ needs.tests.outputs.ran }}
+          DB_RESULT: ${{ needs.db-tests.result }}
+          DB_WANTED: ${{ inputs.timescaledb_image != '' || inputs.db_test_command != '' }}
         run: |
           if [ "$RESULT" != success ]; then
             echo "::error::The Tests job ended $RESULT."
             exit 1
           fi
-          if [ "$RAN" = unknown ]; then
+          if [ "$DB_WANTED" = true ] && [ "$DB_RESULT" != success ]; then
+            echo "::error::The Database Tests job ended $DB_RESULT."
+            exit 1
+          fi
+          if [ "$FULL" != true ] && [ "$RAN" = unknown ]; then
             echo "::error::test_command did not say what it ran (CI_TEST_RAN), so this is not taken for a full run."
             exit 1
           fi
-          if [ "$RAN" != full ]; then
+          if [ "$FULL" != true ]; then
             echo "::error title=Not ready to merge::The tests this change reaches passed ($RAN). Before the merge, run the full suite on this commit: add the label full-tests to the pull request."
             exit 1
           fi
-          echo "Every test passed on this commit."
+          echo "Every test passed on this code."
 
   db-tests:
     name: Database Tests
