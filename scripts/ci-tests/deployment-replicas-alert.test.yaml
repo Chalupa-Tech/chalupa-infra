@@ -1,5 +1,6 @@
 # promtool unit tests for DeploymentReplicasUnavailable and
 # RolloutReplicasUnavailable, run by deployment-replicas-alert-test.sh.
+# The outage starts at 5m, so `for: 5m` fires at 11m and not at 10m.
 rule_files:
   - rules.yaml
 
@@ -10,9 +11,9 @@ tests:
   - name: a deployment with no available replica fires after 5 minutes; a healthy one and one scaled to zero do not
     interval: 1m
     input_series:
-      - series: 'kube_deployment_status_replicas_available{namespace="schwab-ddowell", deployment="go-event-feed"}'
+      - series: 'kube_deployment_status_replicas_available{namespace="schwab-ddowell", deployment="go-event-feed", pod="ksm-a"}'
         values: '1x5 0x20'
-      - series: 'kube_deployment_spec_replicas{namespace="schwab-ddowell", deployment="go-event-feed"}'
+      - series: 'kube_deployment_spec_replicas{namespace="schwab-ddowell", deployment="go-event-feed", pod="ksm-a"}'
         values: '1x25'
       - series: 'kube_deployment_status_replicas_available{namespace="schwab-ddowell", deployment="go-market-store"}'
         values: '1x25'
@@ -23,15 +24,38 @@ tests:
       - series: 'kube_deployment_spec_replicas{namespace="schwab-ddowell", deployment="parked"}'
         values: '0x25'
     alert_rule_test:
-      - eval_time: 9m
+      - eval_time: 10m
         alertname: DeploymentReplicasUnavailable
         exp_alerts: []
-      - eval_time: 15m
+      - eval_time: 11m
         alertname: DeploymentReplicasUnavailable
         exp_alerts:
           - exp_labels: {severity: critical, namespace: schwab-ddowell, deployment: go-event-feed}
+            exp_annotations:
+              summary: "schwab-ddowell/go-event-feed has zero available replicas"
+              description: "All replicas are down for 5 minutes."
 
-  - name: a rollout with no available replica fires after 5 minutes; a healthy one and one scaled to zero do not
+  - name: an exporter pod replaced mid-outage does not restart the timer
+    interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="schwab-ddowell", deployment="go-event-feed", pod="ksm-a"}'
+        values: '1x5 0x3 stale'
+      - series: 'kube_deployment_status_replicas_available{namespace="schwab-ddowell", deployment="go-event-feed", pod="ksm-b"}'
+        values: '_x8 0x17'
+      - series: 'kube_deployment_spec_replicas{namespace="schwab-ddowell", deployment="go-event-feed", pod="ksm-a"}'
+        values: '1x8 stale'
+      - series: 'kube_deployment_spec_replicas{namespace="schwab-ddowell", deployment="go-event-feed", pod="ksm-b"}'
+        values: '_x8 1x17'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DeploymentReplicasUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: schwab-ddowell, deployment: go-event-feed}
+            exp_annotations:
+              summary: "schwab-ddowell/go-event-feed has zero available replicas"
+              description: "All replicas are down for 5 minutes."
+
+  - name: a rollout with no available replica fires after 5 minutes; a healthy one, one scaled to zero and a same-named one in another namespace do not
     interval: 1m
     input_series:
       - series: 'rollout_info_replicas_available{exported_namespace="schwab-ddowell", name="go-schwab-feed", namespace="argo-rollouts"}'
@@ -46,11 +70,19 @@ tests:
         values: '0x25'
       - series: 'rollout_info_replicas_desired{exported_namespace="schwab-ddowell", name="parked", namespace="argo-rollouts"}'
         values: '0x25'
+      # Same name in another namespace: scaled to zero there, so it must not borrow go-schwab-feed's desired count.
+      - series: 'rollout_info_replicas_available{exported_namespace="other-ns", name="go-schwab-feed", namespace="argo-rollouts"}'
+        values: '0x25'
+      - series: 'rollout_info_replicas_desired{exported_namespace="other-ns", name="go-schwab-feed", namespace="argo-rollouts"}'
+        values: '0x25'
     alert_rule_test:
-      - eval_time: 9m
+      - eval_time: 10m
         alertname: RolloutReplicasUnavailable
         exp_alerts: []
-      - eval_time: 15m
+      - eval_time: 11m
         alertname: RolloutReplicasUnavailable
         exp_alerts:
-          - exp_labels: {severity: critical, exported_namespace: schwab-ddowell, name: go-schwab-feed, namespace: argo-rollouts}
+          - exp_labels: {severity: critical, exported_namespace: schwab-ddowell, name: go-schwab-feed}
+            exp_annotations:
+              summary: "schwab-ddowell/go-schwab-feed (Rollout) has zero available replicas"
+              description: "All replicas are down for 5 minutes."

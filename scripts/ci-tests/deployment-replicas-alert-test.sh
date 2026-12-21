@@ -27,7 +27,7 @@ want = ["DeploymentReplicasUnavailable", "RolloutReplicasUnavailable"]
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in want]
 assert sorted(r["alert"] for r in rules) == sorted(want), [r.get("alert") for r in rules]
 for r in rules:
-    assert r.pop("annotations")["summary"], r["alert"]
+    assert r["annotations"]["summary"], r["alert"]  # kept: the tests assert the rendered text
 yaml.safe_dump({"groups": [{"name": "replicas", "rules": rules}]}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 
