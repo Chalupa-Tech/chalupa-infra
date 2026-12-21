@@ -52,7 +52,7 @@ REVOKE UPDATE, DELETE ON public.schwab_asset_types FROM marketstore;
 
 COMMENT ON TABLE public.schwab_asset_types IS
 'Used for: typing a listed security whose name says nothing about what it is (go-market-store models.DecideClass).
-A symbol''s asset type as Schwab''s quote gives it, one row per observation (every night); append-only. What was known at t: the newest row with observed_at <= t and received_at <= t.';
+A symbol''s asset type as Schwab''s quote gives it, one row per observation (every night); append-only. What was known at t: the newest row with observed_at <= t and received_at <= t; the listing typing reads it only if observed within 7 days of t.';
 COMMENT ON COLUMN public.schwab_asset_types.symbol IS 'the symbol as the listing snapshot writes it (BRK.B)';
 COMMENT ON COLUMN public.schwab_asset_types.asset_main_type IS 'Schwab''s assetMainType (EQUITY); NULL when not sent';
 COMMENT ON COLUMN public.schwab_asset_types.asset_sub_type IS 'Schwab''s assetSubType: COE common, ADR, GDR, CEF closed-end fund, ETF, ETN, PRF preferred, UIT, WAR, RGT; NULL when not sent (a REIT''s EQUITY has none)';
