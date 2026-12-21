@@ -37,7 +37,7 @@ ALTER TABLE derived.sharadar_checks ADD CONSTRAINT sharadar_checks_words CHECK (
         AND coalesce(grouping ->> 'ours' IN ('common', 'preferred', 'warrant', 'unit', 'right', 'adr', 'etf', 'fund', 'bdc', 'other', 'unknown'), NOT grouping ? 'ours')
         AND coalesce(grouping ->> 'exchange' IN ('NYSE', 'NASDAQ', 'NYSEMKT', 'NYSEARCA', 'BATS', 'OTC', 'unknown'), NOT grouping ? 'exchange')
         AND coalesce(grouping ->> 'status' IN ('listed', 'delisted', 'unknown'), NOT grouping ? 'status')
-        AND coalesce(grouping ->> 'year' ~ '^(199[89]|20[0-9][0-9])$', NOT grouping ? 'year')
+        AND coalesce(jsonb_typeof(grouping -> 'year') = 'string' AND grouping ->> 'year' ~ '^(199[89]|20[0-9][0-9])$', NOT grouping ? 'year')
         AND coalesce(grouping ->> 'category' IN (
                                'Domestic Common Stock', 'Domestic Common Stock Primary Class',
                                'Domestic Common Stock Secondary Class', 'Domestic Common Stock Warrant',

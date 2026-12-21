@@ -2754,7 +2754,7 @@ for g in '{"month": "AAPL"}' '{"month": "2024-13"}' '{"month": "2024-02 AAPL"}' 
          '{"cause": "AAPL"}' '{"explained": "AAPL"}' '{"explained": 1}' '{"withheld": "AAPL"}' '{"withheld": true}' '{"ours": "common"}' '{"ticker": "AAPL"}' '["AAPL"]'; do
   bad039 "the group $g" "sharadar_checks_words" "$(row039 1 5000 10 "$g")"
 done
-for g in '{"year": "AAPL"}' '{"year": "20081"}' '{"year": null}' '{"status": "AAPL"}' '{"withheld": "AAPL"}' '{"withheld": "month"}'; do
+for g in '{"year": "AAPL"}' '{"year": 2008}' '{"year": "20081"}' '{"year": null}' '{"status": "AAPL"}' '{"withheld": "AAPL"}' '{"withheld": "month"}'; do
   bad039 "the group $g" "sharadar_checks_words" "$(row039 1 20 NULL "$g" covered securities)"
 done
 sql "SET ROLE sharadar_compare; SELECT count(*) FROM public.price_series('AAPL', now()); SELECT count(*) FROM public.price_fetches_complete" >/dev/null || fail "039: sharadar_compare cannot read the prices"
