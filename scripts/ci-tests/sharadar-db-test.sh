@@ -114,7 +114,7 @@ echo "== the set: 14 tables, the hypertables compress as designed"
 got="$(sql "SELECT string_agg(hypertable_name || ':' || coalesce(seg, '-'), ' ' ORDER BY hypertable_name) FROM
   (SELECT hypertable_name, string_agg(attname, ',') FILTER (WHERE segmentby_column_index IS NOT NULL) AS seg
    FROM timescaledb_information.compression_settings WHERE hypertable_schema = 'sharadar' GROUP BY 1) s")"
-[ "$got" = "daily:sec_id fundamentals:- funds:sec_id holdings:sec_id insiders:sec_id metrics:sec_id stocks:sec_id" ] || fail "compression: $got"
+[ "$got" = "daily:sec_id fundamentals:- funds:sec_id holdings:sec_id insiders:sec_id metrics:- stocks:sec_id" ] || fail "compression: $got"
 
 echo "== the loader writes and compresses; it changes and removes nothing"
 as sharadar_loader "INSERT INTO sharadar.pulls VALUES (1, 'p1', now(), 'p1', 'x', 'x', '{\"stocks\": \"x\", \"funds\": \"x\"}');
@@ -183,6 +183,24 @@ done
 sql "CREATE ROLE st_outsider LOGIN"
 refused st_outsider "SELECT * FROM sharadar.stocks"
 [ "$(sql "SELECT has_database_privilege('st_outsider', current_database(), 'CONNECT')")" = f ] || fail "PUBLIC can connect"
+
+echo "== 004 compresses again what was compressed by security, and changes no row"
+sql "DROP INDEX sharadar.actions_sec_id_date_idx; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '004';
+  ALTER TABLE sharadar.metrics SET (timescaledb.compress, timescaledb.compress_segmentby = 'sec_id', timescaledb.compress_orderby = 'date')"
+as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, price, received_at, first_pull)
+  SELECT s, s, 'T' || s, '2022-01-03'::date + 365 * (s % 3), s, now(), 1 FROM generate_series(1, 3000) s;
+  SELECT sharadar.compress_before('metrics', 'infinity')" >/dev/null 2>&1
+rows() { sql "SELECT count(*), sum(hashtextextended(m::text, 0)::numeric) FROM sharadar.metrics m"; }
+size() { sql "SELECT hypertable_size('sharadar.metrics')"; }
+before="$(rows)"; big="$(size)"
+out="$(job)" || fail "004 over compressed rows: $out"
+[ "$(grep -c '^applied$' <<<"$out")" = 1 ] || fail "004 was not run again: $out"
+[ "$(rows)" = "$before" ] || fail "004 changed the rows of metrics"
+[ "$(size)" -lt "$((big / 2))" ] || fail "metrics did not shrink: $big to $(size)"
+[ "$(sql "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_name = 'metrics' AND NOT is_compressed")" = 0 ] || fail "004 left a chunk uncompressed"
+as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull) VALUES (1, 1, 'T1', '2022-01-03', now(), 2)"
+[ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')")" = 1 ] || fail "the loader cannot compress metrics after 004"
+[ "$(sql "SELECT count(*) FROM pg_indexes WHERE indexname = 'actions_sec_id_date_idx' AND tablename = 'actions'")" = 1 ] || fail "no index on actions"
 
 echo "== the checks add findings, change none, and nobody else sees them"
 finding="INSERT INTO sharadar_findings.check_findings (run_id, check_name, finding, symbol, details) VALUES (gen_random_uuid(), 'types', 'x', 'T1', '{}')"
