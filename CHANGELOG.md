@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-estate phase 3m: a weekly comparison of our data with Sharadar's)
+
+- CronJob `reconcile` in namespace `sharadar` compares our security types and our S&P 500 option list with Sharadar's, on Sundays at 10:00 AM New York. It starts suspended, until the operator's first run by hand has been read.
+- Market migration 038: schema `derived`, for what has been released from a licensed set, and its table `sharadar_checks`. It holds counts over at least ten securities, and takes no text but a fixed list of words, so a stock cannot be named in it.
+- Market login `sharadar_compare`, which the Job uses: it reads `listing_snapshots_latest` and `option_snapshots`, and inserts into that one table. The database's log leaves out the values of a row it had refused.
+  Its password is at `secret/data/schwab-ddowell/timescaledb/sharadar_compare` in OpenBao and must be there before the merge. Namespace `sharadar` may read that one path of the market namespace's.
+- No login of the market database but its superuser can make a large object any more (038); there were none.
+- Sharadar migration 003: a second restricted schema, `sharadar_findings`, with the stocks behind each count. The operator reads it as its owner; no session can.
+
 ### Added (platform phase 169: a push runs the tests its change reaches)
 
 - `python-ci-reusable.yml` takes `test_map: true`: the caller's test command gets the map its last green run on the pull request left, and may run only the tests the change since then reaches.

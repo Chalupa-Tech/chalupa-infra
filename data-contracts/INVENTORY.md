@@ -59,6 +59,7 @@ Views are left out, and so are the streams, which hold a message only until it i
 | Table | Used for | Rows |
 |---|---|---:|
 | [schwab_asset_types](timescaledb/schwab_asset_types.yaml) | Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row per observation, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54). | - |
+| [sharadar_checks](timescaledb/sharadar_checks.yaml) | What the weekly comparison of our data with Sharadar's counts (security types and S&P 500 members; coverage and prices to follow), so a rise in what the two disagree on is seen without reading a licensed row (data-estate phase 3m). | - |
 
 ## Bought, and not in a database this register reads
 

@@ -13,7 +13,7 @@ market="$root/k8s/apps/schwab/timescaledb"
 work="$(mktemp -d "${TMPDIR:-/tmp}/sharadar-db-test.XXXXXX")"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 db="sharadartest_$$_$(date +%s)"
-roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_owner, st_outsider"
+roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_owner, sharadar_findings_owner, st_outsider"
 roles_made=0
 cleanup() {
   psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
@@ -184,10 +184,35 @@ sql "CREATE ROLE st_outsider LOGIN"
 refused st_outsider "SELECT * FROM sharadar.stocks"
 [ "$(sql "SELECT has_database_privilege('st_outsider', current_database(), 'CONNECT')")" = f ] || fail "PUBLIC can connect"
 
+echo "== the checks add findings, change none, and nobody else sees them"
+finding="INSERT INTO sharadar_findings.check_findings (run_id, check_name, finding, symbol, details) VALUES (gen_random_uuid(), 'types', 'x', 'T1', '{}')"
+as sharadar_checks "$finding"
+[ "$(as sharadar_checks "SELECT count(*) FROM sharadar_findings.check_findings")" = 1 ] || fail "sharadar_checks cannot read its findings"
+for s in "UPDATE sharadar_findings.check_findings SET symbol = 'T2'" "DELETE FROM sharadar_findings.check_findings" \
+         "TRUNCATE sharadar_findings.check_findings" "CREATE TABLE sharadar_findings.copy (x int)" \
+         "INSERT INTO sharadar.tickers SELECT * FROM sharadar.tickers"; do
+  refused sharadar_checks "$s"
+done
+for r in sharadar_loader sharadar_derived st_outsider; do
+  refused "$r" "SELECT * FROM sharadar_findings.check_findings"
+  refused "$r" "$finding"
+done
+
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '003'"
+out="$(job)" || fail "003 run again over its own table: $out"
+[ "$(grep -c '^applied$' <<<"$out")" = 1 ] || fail "003 was not run again: $out"
+[ "$(as sharadar_checks "SELECT count(*) FROM sharadar_findings.check_findings")" = 1 ] || fail "003 run again changed the findings"
+refused sharadar_checks "UPDATE sharadar_findings.check_findings SET symbol = 'T2'"
+refused sharadar_checks "DELETE FROM sharadar_findings.check_findings"
+
 echo "== the grants check passes, and finds a breach"
 check() { PGDATABASE="$db" EXPECT_DB="$db" "$market/checks/restricted-grants.sh" "$chart/restricted-schemas.yaml" 2>&1; }
 out="$(check)" || fail "the grants check: $out"
 sql "GRANT USAGE ON SCHEMA sharadar TO st_outsider; GRANT SELECT ON sharadar.stocks TO st_outsider"
 if out="$(check)"; then fail "the grants check missed an undeclared reader"; fi
 grep -q "st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
+sql "REVOKE SELECT ON sharadar.stocks FROM st_outsider; REVOKE USAGE ON SCHEMA sharadar FROM st_outsider"
+sql "GRANT USAGE ON SCHEMA sharadar_findings TO st_outsider; GRANT SELECT ON sharadar_findings.check_findings TO st_outsider"
+if out="$(check)"; then fail "the grants check does not watch the findings"; fi
+grep -q "sharadar_findings.check_findings.*st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
 echo "sharadar db: ok"

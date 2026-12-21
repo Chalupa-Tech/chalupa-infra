@@ -1,0 +1,117 @@
+{{- /*
+The weekly comparison with our own data. One attempt: a check that could not run
+says why in its log, and the next week's run is a new comparison. A disagreement
+is a result and never fails the Job.
+*/}}
+{{- $v := .Values }}
+{{- $r := .Values.reconcile }}
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: sharadar-compare-db
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: sharadar-compare-db
+    creationPolicy: Owner
+  data:
+    - secretKey: password
+      remoteRef:
+        key: {{ $r.market.secretPath }}
+        property: password
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: reconcile
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: {{ $r.suspend }}
+  schedule: {{ $r.schedule | quote }}
+  timeZone: {{ $r.timeZone }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ $r.deadline }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sharadar
+            sharadar/template: reconcile
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sharadar-jobs
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml $v.nodeSelector | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: reconcile
+              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $r.tag }}"
+              imagePullPolicy: IfNotPresent
+              command: ["python", "/app/scripts/sharadar_reconcile/reconcile.py"]
+              args: {{ toJson $r.checks }}
+              env:
+                - name: TMPDIR
+                  value: /tmp
+                - name: SHARADAR_PGHOST
+                  value: {{ $v.database.host }}
+                - name: SHARADAR_PGPORT
+                  value: "5432"
+                - name: SHARADAR_PGDATABASE
+                  value: {{ $v.database.name }}
+                - name: SHARADAR_PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $r.checksSecret }}
+                      key: username
+                - name: SHARADAR_PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $r.checksSecret }}
+                      key: password
+                - name: PGHOST
+                  value: {{ $r.market.host }}
+                - name: PGDATABASE
+                  value: {{ $r.market.database }}
+                - name: PGSSLMODE
+                  value: require
+                - name: PGUSER
+                  value: {{ $r.market.user }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: sharadar-compare-db
+                      key: password
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml $r.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

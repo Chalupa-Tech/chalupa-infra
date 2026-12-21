@@ -41,6 +41,35 @@ database:
   # load prints the real figure as database_bytes.
   scratchVolumeGb: 30
 
+# The weekly comparison with our own data (data-estate phase 3m; py-ranking-rig
+# scripts/sharadar_reconcile). Counts go to the market database's
+# derived.sharadar_checks, names to this namespace's database. It reads the
+# databases and not the pull files, so it takes no lock and may run beside a load.
+reconcile:
+  # v0.13.0 does NOT hold the script (py-ranking-rig #65 merges after it): set the first
+  # release that does before the first run. Apart from image.tag: the loader's release is
+  # moved when a load needs it, and this one when a check is added.
+  tag: v0.13.0
+  checks: [types, sp500]
+  # Sunday morning: the market is closed and Saturday's price load is done.
+  schedule: "0 10 * * 0"
+  timeZone: America/New_York
+  # Off until the operator's first run by hand has been read.
+  suspend: true
+  deadline: 3600
+  checksSecret: sharadar-db-checks
+  market:
+    host: timescaledb-rw.schwab-ddowell.svc
+    database: market
+    user: sharadar_compare
+    secretPath: secret/data/schwab-ddowell/timescaledb/sharadar_compare
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
 nodeSelector:
   compute-class: pi5
   topology.kubernetes.io/zone: site-dpi
