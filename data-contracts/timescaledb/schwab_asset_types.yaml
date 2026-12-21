@@ -48,7 +48,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "every symbol of the snapshot's exchange files Schwab answers for, each evening; a failed quote request fails the Job, and the store keeps the class a symbol had without an answer", timeliness: "none; the CronJob runs daily and its failure fires CronJobFailed", uniqueness: "primary key (symbol, observed_at); a redelivery inserts nothing, and a type equal to the symbol's latest row inserts nothing", validity: "an undecodable message or one of another version is kept in account_message_rejects and acked; a row without a symbol is refused" }
+    value: { completeness: "every symbol of the snapshot's exchange files Schwab answers for, each evening; a failed quote request fails the Job, and the store keeps the class a symbol had without an answer", timeliness: "none; the CronJob runs daily and its failure fires CronJobFailed", uniqueness: "primary key (symbol, observed_at); a redelivery inserts nothing, and every other observation is a row, a type equal to the last one included", validity: "an undecodable message or one of another version is kept in account_message_rejects and acked; a row without a symbol is refused" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal
