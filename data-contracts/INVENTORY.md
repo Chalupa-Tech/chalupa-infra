@@ -56,7 +56,9 @@ Views are left out, and so are the streams, which hold a message only until it i
 
 ## Built, not live yet
 
-None.
+| Table | Used for | Rows |
+|---|---|---:|
+| [schwab_asset_types](timescaledb/schwab_asset_types.yaml) | Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row per observation, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54). | - |
 
 ## Bought, and not in a database this register reads
 

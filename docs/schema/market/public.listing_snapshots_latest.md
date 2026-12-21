@@ -2,7 +2,7 @@
 
 ## Description
 
-Used for: looking up by hand which securities were listed on a recorded date; no model run reads it.  
+Used for: the price universe and the symbols asked for asset types (go-schwab-feed), the wide headline list and, through headline_tagger_names, the headline tagger's company names (go-event-feed), and looking up by hand which securities were listed on a recorded date.  
 The rows of each date's newest complete run. A read as of an earlier time takes a run from listing_snapshot_complete_runs instead.
 
 <details>
@@ -21,7 +21,8 @@ CREATE VIEW listing_snapshots_latest AS (
     s.cik,
     s.security_class,
     s.raw,
-    s.received_at
+    s.received_at,
+    s.files_fund_forms
    FROM (listing_snapshots s
      JOIN ( SELECT DISTINCT ON (listing_snapshot_complete_runs.snapshot_date) listing_snapshot_complete_runs.run_id,
             listing_snapshot_complete_runs.snapshot_date
@@ -45,15 +46,16 @@ CREATE VIEW listing_snapshots_latest AS (
 | is_etf | boolean |  | true |  |  | the exchange file's fund flag; NULL from the SEC |
 | is_test_issue | boolean |  | true |  |  | the exchange file's test-security flag; NULL from the SEC |
 | cik | bigint |  | true |  |  | the SEC's company number; SEC rows only |
-| security_class | text |  | true |  |  | common, preferred, warrant, unit, right, adr or other, guessed from the name |
+| security_class | text |  | true |  |  | common, preferred, warrant, unit, right, adr or other: from the name, and, where it says nothing, from Schwab's asset type and the SEC's fund forms |
 | raw | jsonb |  | true |  |  | every field of the source's row, as delivered |
 | received_at | timestamp with time zone |  | true |  |  | when the file the row came from was received |
+| files_fund_forms | boolean |  | true |  |  | SEC rows: whether the company's recent filings hold a fund's form; NULL on exchange rows and before the company was read |
 
 ## Referenced Tables
 
 | Name | Columns | Comment | Type |
 | ---- | ------- | ------- | ---- |
-| [public.listing_snapshots](public.listing_snapshots.md) | 12 | Used for: which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources.<br />Our own daily record of listed US securities, one row per security, source and attempt. Each source shows only today, so a day not recorded is lost. Read a complete run only (listing_snapshot_complete_runs, or listing_snapshots_latest). | BASE TABLE |
+| [public.listing_snapshots](public.listing_snapshots.md) | 13 | Used for: which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources.<br />Our own daily record of listed US securities, one row per security, source and attempt. Each source shows only today, so a day not recorded is lost. Read a complete run only (listing_snapshot_complete_runs, or listing_snapshots_latest). | BASE TABLE |
 | [public.listing_snapshot_complete_runs](public.listing_snapshot_complete_runs.md) | 5 | Used for: choosing and pinning the listing snapshot a model run reads.<br />The complete attempts of listing_snapshot_runs. A date can have more than one; the newest by completed_at counts. | VIEW |
 
 ---
