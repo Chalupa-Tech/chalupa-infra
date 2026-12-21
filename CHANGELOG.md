@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (market-data phase 39a: an alert for a message a consumer terminates)
 
-- Alert `NatsConsumerTerminatedMessage` (warning) in the `nats-consumers` group: it fires when `natsconn_messages_settled_total{outcome="terminated"}` rises in 15 minutes, per consumer. A consumer that terminates a message takes it out of the queue, so `NatsConsumerBacklog` never saw it; since go-market-store v0.25.0 a message the database refuses is terminated.
+- Alert `NatsConsumerTerminatedMessage` (warning) in the `nats-consumers` group: it fires when `natsconn_messages_settled_total{outcome="terminated"}` rises in 15 minutes, per consumer. A consumer that terminates a message takes it out of the queue, so `NatsConsumerBacklog` never saw it; since go-market-store v0.25.0 the options, account and events consumers terminate a message the database refuses.
+  It does not read the shared `market-store` consumer (quotes, movers, orders, transactions), which keeps a refused message in `account_message_rejects` and acknowledges it as `skipped`.
   The counter was 0 for all ten consumers over the 30 days to 2026-12-21, so the rule has no `for:` and excludes no consumer. A refused row in a batch consumer terminates that one message and fires it too.
 
 ### Added (data-estate phase 3m: a weekly comparison of our data with Sharadar's)

@@ -798,6 +798,15 @@ spec:
         # skips: marketstore_*_messages_skipped_total counts messages that
         # are acked (prices fetch_closed 30,169 and events same_received_at 15
         # in 30 days), so an alert on it would be noisy.
+        # What it does not read: the shared market-store consumer (quotes,
+        # movers, orders, transactions) keeps a refused message in
+        # account_message_rejects and acknowledges it as outcome="skipped"
+        # (reason rejected or decode), so a refusal there raises nothing here.
+        # Limits: the counter counts a termination when it is sent, not when
+        # JetStream confirms it; a container that restarts between two scrapes
+        # with the same pod labels, after a termination and before the next
+        # one, can hide the second; and a series that first appears above 0
+        # (a relabel of a running process) may read as one rise.
         # Tests: scripts/ci-tests/nats-alert-rules-test.sh.
         - alert: NatsConsumerTerminatedMessage
           expr: sum by (namespace, consumer) (increase(natsconn_messages_settled_total{outcome="terminated"}[15m])) > 0
@@ -805,7 +814,7 @@ spec:
             severity: warning
           annotations:
             summary: "NATS consumer {{ "{{" }} $labels.consumer {{ "}}" }} terminated a message"
-            description: "In the last 15 minutes the consumer sent a message for termination: it should not be retried. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). A refused options chain or account message is also kept byte for byte in account_message_rejects. A refused row in a batch consumer terminates that one message and fires this too, as intended."
+            description: "In the last 15 minutes the consumer counted a message it sent for termination: it should not be retried, but the counter is bumped when the termination is sent, so confirm it with the MSG_TERMINATED advisory. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). A message refused for its data is usually kept byte for byte in account_message_rejects (a chain with no usable contracts, reason bad_contract, is not). A refused row in a batch consumer terminates that one message and fires this too, as intended."
 
 
         # JetStream reserves each stream's max_bytes out of max_file_store when

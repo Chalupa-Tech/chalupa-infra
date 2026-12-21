@@ -60,7 +60,7 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
-    value: { signal: "marketstore_events_failed_total{type=\"orders\"} (go-market-store internal/consumer/consumer.go)", alert: "none on the counters; NatsConsumerTerminatedMessage for a message its consumer terminates; NatsConsumerBacklog for a message redelivered for ever" }
+    value: { signal: "marketstore_events_failed_total{type=\"orders\"} (go-market-store internal/consumer/consumer.go)", alert: "none on the counters; NatsConsumerTerminatedMessage for a message market-store-account terminates; NatsConsumerBacklog for a message redelivered for ever" }
   - property: alerts
     value:
       - none on the table
