@@ -81,6 +81,9 @@ WORKFLOWS = {
     "python-ci-reusable.yml": ({"tests": "tests", "lint": "lint"}, ["pr-title", "check-changelog", "db-tests"]),
     "image-check-reusable.yml": ({"image": "image-check"}, []),
 }
+# Jobs whose command can run less than everything (test_map): only they know
+# after it whether the whole suite ran, so their record comes after it.
+SAYS_WHAT_RAN = {("python-ci-reusable.yml", "tests"): "steps.tests.outputs.ran == 'full'"}
 errors = []
 def err(wf, msg): errors.append(f"{wf}: {msg}")
 
@@ -207,7 +210,15 @@ for wf, (keys, always) in WORKFLOWS.items():
         i = steps.index(rec)
         if not any("actions/checkout" in str(s.get("uses", "")) for s in steps[:i]):
             err(wf, f"{jid} records before its checkout")
-        if step_gated:
+        if (wf, key) in SAYS_WHAT_RAN:
+            # A selected run recorded here would let Change Scope skip the full one.
+            if str(rec.get("if", "")) != SAYS_WHAT_RAN[wf, key]:
+                err(wf, f"{jid} records a tree without knowing that everything ran on it")
+            if not step_gated or steps.index(step_gated[-1]) > i:
+                err(wf, f"{jid} records before the work that says what ran")
+            if step_gated and step_gated[-1].get("id") != "tests":
+                err(wf, f"{jid}'s gated step is not the one its record reads")
+        elif step_gated:
             # The record is made only when the gated work runs.
             if str(rec.get("if", "")) != step_gate:
                 err(wf, f"{jid} records the tree when its tests are skipped")
@@ -217,6 +228,13 @@ for wf, (keys, always) in WORKFLOWS.items():
         if "scope" in str(jobs[jid].get("needs", "")) or "needs.scope" in yaml.safe_dump(jobs[jid]):
             err(wf, f"{jid} reads more than the change and must not depend on Change Scope")
     if wf == "python-ci-reusable.yml":
+        full = jobs.get("full-suite", {})
+        if full.get("name") != "Full Test Suite" or full.get("needs") != "tests" \
+                or full.get("if") != "${{ !cancelled() && inputs.test_map }}":
+            err(wf, "Full Test Suite does not follow the Tests job whatever its result")
+        if jobs["tests"].get("outputs", {}).get("ran") != \
+                "${{ steps.tests.outcome == 'skipped' && 'full' || steps.tests.outputs.ran }}":
+            err(wf, "the Tests job does not say what ran")
         checks = next(s for s in jobs["tests"]["steps"] if s.get("name") == "Repository checks")
         if "scope" in str(checks.get("if", "")):
             err(wf, "check_command must run whatever Change Scope decides")
@@ -299,9 +317,9 @@ fi
 # answer for tests and its own result; sets LOG and RC.
 tests_job() {
   cat > "$WORK/ctx.json" <<EOF
-{"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN"},
+{"inputs": {"python_version": "3.13", "test_command": "echo TESTS-RAN", "check_command": "echo CHECKS-RAN", "test_map": false},
  "needs": {"scope": {"result": $(json "$2"), "outputs": {"tests": $(json "$1"), "config": "$(printf 'a%.0s' {1..64})", "lint": ""}}},
- "github": {"event_name": "pull_request", "run_attempt": $(json "${3:-1}")}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
+ "github": {"event_name": "pull_request", "run_attempt": $(json "${3:-1}"), "event": {"pull_request": {"labels": []}}}, "runner": {"temp": $(json "$WORK/runner")}, "vars": {}}
 EOF
   set +e
   LOG=$(cd "$REPO" && python3 "$RUNNER" "$ROOT/.github/workflows/python-ci-reusable.yml" tests "$WORK/ctx.json" 2>&1)

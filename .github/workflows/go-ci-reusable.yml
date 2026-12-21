@@ -50,6 +50,12 @@ name: Reusable Go CI
 # `skip`. It reads check runs, so the caller grants `checks: read` (with
 # `contents: read`); without it everything runs. A skipped job reports
 # "skipped", which a required check accepts.
+#
+# Test results from one push to the next (platform phase-169): `go test` skips
+# a package whose code and files have not changed ("(cached)"). Build & Test
+# has a Go cache of its own for that, kept after each green run. Under
+# setup-go's key it shared one with Lint, which ends first and saved a cache
+# with no test results in it, so every later push tested everything again.
 
 on:
   workflow_call:
@@ -224,12 +230,43 @@ jobs:
         run: echo "::notice title=ci-tested-tree::build tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Set up Go
+        id: go
         uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
-          # Off on our own runner (label chalupa-fw): its Go caches stay on its
-          # disk, and saving them to GitHub from there held a job for 17 minutes.
-          cache: ${{ (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw' }}
+          cache: false   # its key is Lint's too (header comment)
+
+      # `go test` knows a file a test read by its size and time, and a checkout
+      # gives every file the time it ran, so no package that reads a file was
+      # ever cached. Each file and directory gets a time made from its Git
+      # hash: the same content the same time, other content another.
+      - name: Give each file a time made from its content
+        run: |
+          python3 -I - <<'PY'
+          import os, subprocess
+          out = subprocess.run(["git", "ls-tree", "-r", "-t", "-z", "HEAD"], check=True, capture_output=True).stdout
+          for entry in filter(None, out.split(b"\0")):
+              meta, path = entry.split(b"\t", 1)
+              mode, _, sha = meta.split()
+              if mode in (b"100644", b"100755", b"040000"):   # no link: its time would be its target's
+                  t = 946684800 + int(sha[:7], 16)   # from 2000 to 2008
+                  os.utime(path, (t, t))
+          os.utime(".", (946684800, 946684800))
+          PY
+
+      # Newest first: the cache of this pull request's last green run with this
+      # configuration (another database image tests again).
+      # Off on our own runner (label chalupa-fw): its Go caches stay on its
+      # disk, and saving them to GitHub from there held a job for 17 minutes.
+      - name: Keep the Go build and test cache
+        if: (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-${{ needs.scope.outputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-${{ needs.scope.outputs.config }}-
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.

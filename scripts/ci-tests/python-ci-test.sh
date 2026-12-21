@@ -43,8 +43,8 @@ run_job() {
   local job="$1" inputs="$2"; shift 2
   cat > "$CASE_DIR/ctx.json" <<EOF
 {"inputs": $inputs,
- "github": {"event_name": "pull_request", "run_attempt": "1"},
- "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": ""}}},
+ "github": {"event_name": "pull_request", "run_attempt": "${ATTEMPT:-1}", "event": {"pull_request": {"labels": ${LABELS:-[]}}}},
+ "needs": {"scope": {"result": "success", "outputs": {"tests": "", "lint": "", "config": ""}}, "tests": {"result": "${TESTS_RESULT:-success}", "outputs": {"ran": "${RAN:-}"}}},
  "runner": {"temp": $(json "$CASE_DIR/runner")},
  "job": {"workflow_repository": "Chalupa-Tech/chalupa-infra", "workflow_sha": "0000000000000000000000000000000000000000"}}
 EOF
@@ -58,7 +58,7 @@ EOF
 # tests_case <name> <test_command> <check_command>
 tests_case() {
   new_case "$1"
-  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3")}"
+  run_job tests "{\"python_version\": \"3.13\", \"test_command\": $(json "$2"), \"check_command\": $(json "$3"), \"test_map\": ${TEST_MAP:-false}}"
 }
 
 # lint_case <name> <python_version>: the case's
@@ -134,6 +134,51 @@ check "  and it ran" has "quoted-ok"
 tests_case no-checks 'echo tests-ran' ''
 check "no check command: the job passes" rc_is 0
 check "  and the checks step is not run" has "--- not run (if): Repository checks"
+
+# Tests a change reaches (test_map): what the command is told, and what of its
+# answer is recorded. A tree is recorded only when everything ran on it.
+SAY='echo "select=$CI_TEST_SELECT map=$(basename "$CI_TEST_MAP")"'
+tests_case no-map-input 'echo "map=${CI_TEST_MAP:-none}"' ''
+check "without test_map the command is told of no map" has "map=none"
+check "  and its tree is recorded" has "ci-tested-tree::tests tree="
+
+TEST_MAP=true tests_case map-full "$SAY; echo full > \"\$CI_TEST_RAN\"" ''
+check "with test_map the command may select" has "select=1 map=test-map.json"
+check "  and a run that says full is recorded" has "ci-tested-tree::tests tree="
+
+TEST_MAP=true tests_case map-selected "$SAY; echo 'selected 3 of 9 tests' > \"\$CI_TEST_RAN\"" 'echo checks-ran'
+check "a selected run passes the job" rc_is 0
+check "  is not recorded" lacks "::notice title=ci-tested-tree"
+check "  and the checks still run" has "checks-ran"
+
+TEST_MAP=true tests_case map-silent "$SAY" ''
+check "a command that does not say what ran is not recorded" lacks "::notice title=ci-tested-tree"
+
+TEST_MAP=true tests_case map-full-fails "echo full > \"\$CI_TEST_RAN\"; false" ''
+check "a failing command fails the job" rc_is 1
+check "  and is not recorded" lacks "::notice title=ci-tested-tree"
+
+TEST_MAP=true LABELS='[{"name": "other"}]' tests_case map-other-label "$SAY" ''
+check "another label still selects" has "select=1"
+TEST_MAP=true LABELS='[{"name": "other"}, {"name": "full-tests"}]' tests_case map-label "$SAY" ''
+check "the label full-tests runs everything" has "select=0"
+TEST_MAP=true ATTEMPT=2 tests_case map-rerun "$SAY" ''
+check "a re-run runs everything" has "select=0"
+
+# full_case <name> <tests result> <what ran>: the check a merge waits for.
+full_case() {
+  new_case "$1"
+  TESTS_RESULT="$2" RAN="$3" run_job full-suite '{"test_map": true}'
+}
+full_case full-suite success full
+check "Full Test Suite passes when everything ran" rc_is 0
+full_case full-suite-selected success 'selected 3 of 9 tests'
+check "Full Test Suite fails on a selected run" rc_is 1
+check "  and names the label" has "add the label full-tests"
+full_case full-suite-unknown success unknown
+check "Full Test Suite fails when the command did not say" rc_is 1
+full_case full-suite-failed failure full
+check "Full Test Suite fails with the Tests job" rc_is 1
 
 tests_case empty-tests '' 'echo checks-ran'
 check "an empty test command fails the job" rc_is 1
@@ -261,13 +306,14 @@ check "  tests/ is not" lacks "tests/t.py"
 # Every input is one a caller may set without weakening a check; a new one
 # is argued for here. (Removed: lint, which skipped a job; ruff_extend_exclude,
 # which narrowed the scan; ruff_version, which pip could resolve to a project
-# in the caller's checkout.)
+# in the caller's checkout. test_map lets a run test less, and adds the check
+# Full Test Suite, which fails until everything has run on the commit.)
 new_case inputs-exact
-check "the workflow's inputs are exactly the known six" python3 -I - "$WF" <<'PY'
+check "the workflow's inputs are exactly the known seven" python3 -I - "$WF" <<'PY'
 import sys, yaml
 inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
 sys.exit(0 if set(inputs) == {"python_version", "test_command", "check_command", "timescaledb_image",
-                             "db_test_command", "changelog_release_gate"} else 1)
+                             "db_test_command", "changelog_release_gate", "test_map"} else 1)
 PY
 
 new_case no-exclude-input
