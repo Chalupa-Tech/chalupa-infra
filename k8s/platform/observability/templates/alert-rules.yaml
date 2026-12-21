@@ -778,15 +778,16 @@ spec:
             summary: "NATS consumer {{ "{{" }} $labels.consumer_name {{ "}}" }} is not keeping up"
             description: "For 30 minutes the durable on stream {{ "{{" }} $labels.stream_name {{ "}}" }} has either held more than 1,000 pending messages without draining, or had unacknowledged messages while its ack floor did not move (a message being redelivered for ever). Check the owning service's logs for handler errors and nats_consumer_num_pending, nats_consumer_num_ack_pending and nats_consumer_num_redelivered; for market-store-events also marketstore_event_messages_skipped_total."
 
-        # A consumer that terminates a message takes it out of the queue for
-        # good: the queue drains, so NatsConsumerBacklog stays quiet, and
-        # nothing else reads it. Since go-market-store v0.25.0 (market-data
+        # A consumer that sends a termination for a message takes it out of
+        # the queue: the queue drains, so NatsConsumerBacklog stays quiet, and
+        # no other alert reads it. Since go-market-store v0.25.0 (market-data
         # phase-39) a message the database refuses is terminated, not retried
-        # for ever, so this is the only signal a person gets. Any consumer on
+        # for ever, so this is the only alert that tells a person. Any consumer on
         # go-platform's natsconn counts it in
         # natsconn_messages_settled_total{outcome="terminated"}; the counter
-        # carries no reason. The series are registered at 0 when the consumer
-        # starts, so the first termination is an increase from 0.
+        # carries no reason. Measured 2026-12-21: each of the ten consumers has
+        # its terminated series present at 0, so a termination after the first
+        # scrape is an increase from 0.
         # Basis (our measurement, VictoriaMetrics, 2026-12-21): over 30 days
         # the counter's terminated outcome was 0 for all ten consumers (the
         # eight go-market-store ones, go-notify and headline-tagger), and its
@@ -806,14 +807,16 @@ spec:
         # message and is first scraped after it (a refused message waiting
         # while the pod was down): that series starts above 0, and increase()
         # may take its first sample as the baseline. A count above 0 in a pod
-        # that started under 15 minutes ago is a termination of this pod's
-        # own, since a counter starts at 0.
+        # that started under 15 minutes ago is a termination this pod sent,
+        # since its counter started at 0 with the process.
         # Limits: the counter counts a termination when it is sent, not when
         # JetStream confirms it; a container that restarts between two scrapes
         # with the same pod labels, after a termination and before the next
         # one, can hide the second; and a series that first appears above 0
-        # on a pod older than 15 minutes (a relabel of a running process) may
-        # read as one rise.
+        # on a pod older than 15 minutes (a relabel of a running process) is
+        # missed by the first clause; and a pod with no process_start_time_seconds
+        # series is missed by the second (all ten consumers' pods have one,
+        # measured 2026-12-21).
         # Tests: scripts/ci-tests/nats-alert-rules-test.sh.
         - alert: NatsConsumerTerminatedMessage
           expr: |
