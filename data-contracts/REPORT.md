@@ -3187,7 +3187,7 @@ Limitations: Created by migration 038_sharadar_checks.sql. Counts only: the tabl
 | Clock | event: compared_on, the day both sides are compared as of, receipt: recorded_at, the insert's transaction time |
 | Policy | retention: (declared: none (migrations/038_sharadar_checks.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a run's counts are written in one transaction, after its findings: they are whole or absent, timeliness: weekly, Sunday 10:00 New York, uniqueness: primary key (run_id, measure, grouping), validity: population 10 or more, value 0 or more, every text from a fixed list of words (constraint sharadar_checks_words) |
+| Quality | completeness: a run's counts are written in one transaction, after its findings: they are whole or absent, timeliness: weekly, Sunday 10:00 New York, uniqueness: primary key (run_id, measure, grouping), validity: population 10 to 99,999, value 0 or more, every text from a fixed list of words (constraint sharadar_checks_words) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: a failed reconcile Job: a check that could not run exits 1, alert: CronJobFailed |
 | Alerts | CronJobFailed: any failed Job of the cluster (alert-rules.yaml); a run that never started raises nothing |

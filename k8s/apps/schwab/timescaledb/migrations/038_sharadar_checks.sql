@@ -6,7 +6,7 @@
 -- that names a stock: the Job in namespace sharadar (py-ranking-rig scripts/sharadar_reconcile) reads both databases,
 -- writes its counts here and its names beside the Sharadar data.
 --
--- sharadar_compare is that Job's login here: the way counts leave the Sharadar boundary. It reads the three tables
+-- sharadar_compare is that Job's login here: the way counts leave the Sharadar boundary. It reads the two relations
 -- the first two checks need and inserts into one table without a say in when a row was recorded. CloudNativePG's
 -- managed role (cluster.yaml) sets LOGIN, the connection limit and the password; as in 016, this file creates the role
 -- without LOGIN if that reconcile has not run yet.
@@ -21,7 +21,8 @@ EXCEPTION WHEN duplicate_object OR unique_violation THEN
   NULL;
 END $$;
 
--- Run again (a lost ledger), both statements find what they made. What another role made under these names is refused.
+-- Run again (a lost ledger), both statements find what they made. What another role made under these names is refused, and
+-- so is a table without its rules.
 CREATE SCHEMA IF NOT EXISTS derived;
 REVOKE ALL ON SCHEMA derived FROM PUBLIC;
 COMMENT ON SCHEMA derived IS 'Released from licensed sets: counts and statistics that name no stock.';
@@ -33,20 +34,22 @@ CREATE TABLE IF NOT EXISTS derived.sharadar_checks (
   grouping     jsonb       NOT NULL,                    -- what the securities counted have in common
   value        bigint      NOT NULL,
   -- Securities the count is over. At least 10: the derived-data brief, section 3.2 rule 2.
-  population   bigint      NOT NULL CHECK (population >= 10),
+  population   bigint      NOT NULL,
   pull         integer     NOT NULL CHECK (pull > 0),   -- the newest verified Sharadar pull read
   compared_on  date        NOT NULL,                    -- the day both sides are compared as of
   code_version text        NOT NULL CHECK (code_version ~ '^([0-9a-f]{40}|unknown)$'),
   recorded_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (run_id, measure, grouping),
   CONSTRAINT sharadar_checks_value CHECK (value BETWEEN 0 AND population),
+  -- Above any number of securities either side lists, and below Sharadar's six-digit ids.
+  CONSTRAINT sharadar_checks_population CHECK (population BETWEEN 10 AND 99999),
   -- Every text here but the commit is one of these words, so no ticker or name can be written, by a fault of the program or by hand.
   -- They are py-ranking-rig scripts/sharadar_reconcile/compare.py's VOCABULARY and measures: a new word is a migration.
   -- `fund` and `bdc` are market-data phase 54b's types, not live yet; a type of ours not listed is counted as `unknown`.
   CONSTRAINT sharadar_checks_words CHECK (
     check_name IN ('types', 'sp500')
-    AND measure IN ('listed', 'joined', 'ambiguous', 'pair', 'type_differs', 'ours_only', 'sharadar_only', 'on_both',
-                    'watchlist_not_compared')
+    AND measure IN ('listed', 'joined', 'ambiguous', 'pair', 'type_differs', 'ours_only', 'sharadar_only',
+                    'sharadar_ambiguous', 'on_both', 'watchlist_not_compared')
     AND jsonb_typeof(grouping) = 'object' AND grouping - ARRAY['types', 'ours', 'category', 'exchange', 'withheld'] = '{}'
     AND coalesce(grouping -> 'withheld' = 'true', true)
     AND coalesce(grouping ->> 'types' IN ('live', 'proposed'), NOT grouping ? 'types')
@@ -68,16 +71,29 @@ DO $$ BEGIN
      OR EXISTS (SELECT FROM pg_class WHERE oid = 'derived.sharadar_checks'::regclass AND pg_get_userbyid(relowner) <> current_user) THEN
     RAISE EXCEPTION '038: schema derived or its table sharadar_checks belongs to another role than %', current_user;
   END IF;
+  IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'derived.sharadar_checks'::regclass AND contype = 'c' AND convalidated
+        AND conname IN ('sharadar_checks_value', 'sharadar_checks_population', 'sharadar_checks_words')) <> 3 THEN
+    RAISE EXCEPTION '038: derived.sharadar_checks exists without the rules on what it holds';
+  END IF;
 END $$;
 COMMENT ON TABLE derived.sharadar_checks IS
   'Counts of the weekly comparison of our data with Sharadar''s. One run_id is one run of one check, written in one transaction. Names are in the Sharadar database.';
 
 GRANT USAGE ON SCHEMA derived TO sharadar_compare;
-GRANT SELECT, INSERT (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version)
+GRANT INSERT (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version)
   ON derived.sharadar_checks TO sharadar_compare;
 
-GRANT SELECT ON public.securities, public.security_symbols, public.option_snapshots TO sharadar_compare;
+GRANT SELECT ON public.listing_snapshots_latest, public.option_snapshots TO sharadar_compare;
+-- A large object is storage any login could write, outside every table's rules. This database has none (2026-12-20), and the
+-- Sharadar database is made without the right (its cluster.yaml).
+REVOKE EXECUTE ON FUNCTION pg_catalog.lo_creat(integer), pg_catalog.lo_create(oid), pg_catalog.lo_from_bytea(oid, bytea) FROM PUBLIC;
 
+-- PostgreSQL logs a refused row's values and the statement, and sessions read this database's log. For this login it logs
+-- neither; only a superuser can set these two, so the Job cannot turn them back on.
+ALTER ROLE sharadar_compare SET log_error_verbosity = 'terse';
+ALTER ROLE sharadar_compare SET log_min_error_statement = 'panic';
+ALTER ROLE sharadar_compare SET log_min_duration_statement = -1;
+ALTER ROLE sharadar_compare SET log_statement = 'none';
 -- The same bounds as rig_reader's (016), without read-only: it writes one table.
 ALTER ROLE sharadar_compare SET statement_timeout = '300s';
 ALTER ROLE sharadar_compare SET idle_in_transaction_session_timeout = '300s';

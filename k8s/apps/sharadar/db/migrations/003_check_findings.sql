@@ -10,7 +10,8 @@ SET LOCAL ROLE sharadar_findings_owner;
 -- Append-only, as the first set: the function's default is SELECT, INSERT, UPDATE and DELETE.
 ALTER DEFAULT PRIVILEGES IN SCHEMA sharadar_findings REVOKE UPDATE, DELETE ON TABLES FROM sharadar_checks;
 
-CREATE TABLE sharadar_findings.check_findings (
+-- Run again (a lost ledger), it finds its own table: the function above refuses a schema it did not make.
+CREATE TABLE IF NOT EXISTS sharadar_findings.check_findings (
   run_id      uuid        NOT NULL,   -- the run in derived.sharadar_checks
   check_name  text        NOT NULL,
   finding     text        NOT NULL,
@@ -19,5 +20,5 @@ CREATE TABLE sharadar_findings.check_findings (
   details     jsonb       NOT NULL CHECK (jsonb_typeof(details) = 'object'),
   recorded_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX check_findings_by_run ON sharadar_findings.check_findings (run_id, finding);
+CREATE INDEX IF NOT EXISTS check_findings_by_run ON sharadar_findings.check_findings (run_id, finding);
 RESET ROLE;

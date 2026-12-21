@@ -2661,7 +2661,7 @@ echo "== the weekly comparison with Sharadar reads what it needs and adds counts
 reads038="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^_?timescaledb'
     AND has_any_column_privilege('sharadar_compare', c.oid, 'SELECT')")"
-[ "$reads038" = "derived.sharadar_checks public.option_snapshots public.securities public.security_symbols" ] \
+[ "$reads038" = "public.listing_snapshots_latest public.option_snapshots" ] \
   || fail "038: sharadar_compare reads $reads038"
 [ "$(sql "SELECT string_agg(c.oid::regclass::text || ':' || p, ' ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   CROSS JOIN (VALUES ('INSERT'), ('UPDATE')) v(p) WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -2678,7 +2678,8 @@ bad038() {  # what, constraint or message, statement
 }
 sql "$(row038 0 10 '{"ours": "common"}')"
 [ "$(sql "SELECT value || ' ' || population || ' ' || (recorded_at > now() - INTERVAL '1 minute') FROM derived.sharadar_checks")" = "0 10 true" ] || fail "038: the row as stored"
-bad038 "a count over nine securities" "population_check" "$(row038 1 9 '{}')"
+bad038 "a count over nine securities" "sharadar_checks_population" "$(row038 1 9 '{}')"
+bad038 "an id as the population" "sharadar_checks_population" "$(row038 1 199059 '{}')"
 bad038 "a count below zero" "sharadar_checks_value" "$(row038 -1 10 '{}')"
 bad038 "a count above its population" "sharadar_checks_value" "$(row038 11 10 '{}')"
 for g in '{"symbol": "AAPL"}' '["AAPL"]' '"AAPL"' '{"ours": "AAPL"}' '{"ours": null}' '{"ours": ["common"]}' '{"category": "AAPL"}' '{"exchange": "AAPL"}' \
@@ -2690,9 +2691,22 @@ sql "BEGIN; $(row038 1 10 '{"ours": "adr", "types": "live", "category": "ADR Com
 bad038 "another text as the version" "code_version_check" "$(row038 1 10 '{}' pair AAPL)"
 bad038 "one count twice" "sharadar_checks_pkey" "$(row038 5 10 '{"ours": "common"}')"
 bad038 "a time of its own" "permission denied" "SET ROLE sharadar_compare; INSERT INTO derived.sharadar_checks (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version, recorded_at) VALUES (gen_random_uuid(), 'types', 'pair', '{}', 1, 10, 3, '2026-12-14', 'unknown', '2020-01-01')"
+bad038 "a read of the counts" "permission denied" "SET ROLE sharadar_compare; SELECT count(*) FROM derived.sharadar_checks"
+for f in "lo_creat(-1)" "lo_create(0)" "lo_from_bytea(0, 'x')"; do
+  bad038 "a large object by $f" "permission denied" "SET ROLE sharadar_compare; SELECT $f"
+done
 bad038 "a change" "permission denied" "SET ROLE sharadar_compare; UPDATE derived.sharadar_checks SET value = 1"
 bad038 "a deletion" "permission denied" "SET ROLE sharadar_compare; DELETE FROM derived.sharadar_checks"
 bad038 "a read of an account table" "permission denied" "SET ROLE sharadar_compare; SELECT count(*) FROM orders"
+# As the login itself (SET ROLE takes no role settings): what it had refused reaches the server's log without the row.
+sql "ALTER ROLE sharadar_compare LOGIN PASSWORD 'compare-test'"
+as038() { PGPASSWORD=compare-test psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -h "${PGHOST:-localhost}" -U sharadar_compare -d "$db" -c "$1"; }
+[ "$(as038 "SELECT current_setting('log_error_verbosity') || ' ' || current_setting('log_min_error_statement') || ' ' || current_setting('log_statement') || ' ' || current_setting('log_min_duration_statement')")" = "terse panic none -1" ] \
+  || fail "038: a refused row of sharadar_compare would be logged"
+for s in "SET log_error_verbosity = 'default'" "SET log_min_error_statement = 'error'"; do
+  if out="$(as038 "$s" 2>&1)"; then fail "038: sharadar_compare can turn its logging back on: $s"; fi
+done
+sql "ALTER ROLE sharadar_compare NOLOGIN PASSWORD NULL"
 # A lost ledger runs 038 again over its own table and rows; another role's table is refused.
 rerun038() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '038'"; migrate 2>&1; }
 out="$(rerun038)" || fail "038 re-run: $out"
@@ -2701,6 +2715,11 @@ sql "ALTER TABLE derived.sharadar_checks OWNER TO grafana"
 if out="$(rerun038)"; then fail "038 adopted another role's table"; fi
 grep -q "belongs to another role" <<<"$out" || fail "038 refused another role's table for another reason: $out"
 sql "ALTER TABLE derived.sharadar_checks OWNER TO postgres"
+words038="$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'sharadar_checks_words'")"
+sql "ALTER TABLE derived.sharadar_checks DROP CONSTRAINT sharadar_checks_words"
+if out="$(rerun038)"; then fail "038 took a table without its word list"; fi
+grep -q "without the rules" <<<"$out" || fail "038 refused the table without its word list for another reason: $out"
+sql "ALTER TABLE derived.sharadar_checks ADD CONSTRAINT sharadar_checks_words $words038"
 out="$(rerun038)" || fail "038 after the owner was put back: $out"
 sql "DELETE FROM derived.sharadar_checks"
 

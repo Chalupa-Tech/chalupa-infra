@@ -51,7 +51,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a run's counts are written in one transaction, after its findings: they are whole or absent", timeliness: "weekly, Sunday 10:00 New York", uniqueness: "primary key (run_id, measure, grouping)", validity: "population 10 or more, value 0 or more, every text from a fixed list of words (constraint sharadar_checks_words)" }
+    value: { completeness: "a run's counts are written in one transaction, after its findings: they are whole or absent", timeliness: "weekly, Sunday 10:00 New York", uniqueness: "primary key (run_id, measure, grouping)", validity: "population 10 to 99,999, value 0 or more, every text from a fixed list of words (constraint sharadar_checks_words)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

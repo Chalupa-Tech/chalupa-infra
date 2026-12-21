@@ -17,9 +17,10 @@ bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; 
 
 Both charts read that one path: the timescaledb chart through `vault-backend` in `schwab-ddowell`, this one through `vault-backend` here, whose OpenBao role holds `sharadar-compare-reader-policy` for it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
 
-To see what a run found, as the owner of this namespace's database:
+To see what a run found, as the owner of this namespace's database, who could also change it, so read-only:
 
 ```sql
+SET default_transaction_read_only = on;
 SELECT check_name, finding, symbol, details FROM sharadar_findings.check_findings
 WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
 ```
