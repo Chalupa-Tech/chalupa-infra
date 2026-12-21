@@ -778,6 +778,35 @@ spec:
             summary: "NATS consumer {{ "{{" }} $labels.consumer_name {{ "}}" }} is not keeping up"
             description: "For 30 minutes the durable on stream {{ "{{" }} $labels.stream_name {{ "}}" }} has either held more than 1,000 pending messages without draining, or had unacknowledged messages while its ack floor did not move (a message being redelivered for ever). Check the owning service's logs for handler errors and nats_consumer_num_pending, nats_consumer_num_ack_pending and nats_consumer_num_redelivered; for market-store-events also marketstore_event_messages_skipped_total."
 
+        # A consumer that terminates a message takes it out of the queue for
+        # good: the queue drains, so NatsConsumerBacklog stays quiet, and
+        # nothing else reads it. Since go-market-store v0.25.0 (market-data
+        # phase-39) a message the database refuses is terminated, not retried
+        # for ever, so this is the only signal a person gets. Any consumer on
+        # go-platform's natsconn counts it in
+        # natsconn_messages_settled_total{outcome="terminated"}; the counter
+        # carries no reason. The series are registered at 0 when the consumer
+        # starts, so the first termination is an increase from 0.
+        # Basis (our measurement, VictoriaMetrics, 2026-12-21): over 30 days
+        # the counter's terminated outcome was 0 for all ten consumers (the
+        # eight go-market-store ones, go-notify and headline-tagger), and its
+        # maximum was 0, so one termination is the signal: no `for:`, and no
+        # consumer excluded. A restart that resets the counter is not a rise
+        # (increase() handles a reset). The 15m window keeps it firing for
+        # about 15 minutes after the last termination, long enough for
+        # the next evaluation to see it. Not a rate of
+        # skips: marketstore_*_messages_skipped_total counts messages that
+        # are acked (prices fetch_closed 30,169 and events same_received_at 15
+        # in 30 days), so an alert on it would be noisy.
+        # Tests: scripts/ci-tests/nats-alert-rules-test.sh.
+        - alert: NatsConsumerTerminatedMessage
+          expr: sum by (namespace, consumer) (increase(natsconn_messages_settled_total{outcome="terminated"}[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS consumer {{ "{{" }} $labels.consumer {{ "}}" }} terminated a message"
+            description: "In the last 15 minutes the consumer terminated a message: it left the queue and will not be retried. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). A refused options chain or account message is also kept byte for byte in account_message_rejects. A refused row in a batch consumer terminates that one message and fires this too, as intended."
+
 
         # JetStream reserves each stream's max_bytes out of max_file_store when
         # the stream is declared, so a new stream or bucket is refused

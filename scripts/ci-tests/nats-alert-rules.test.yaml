@@ -674,3 +674,87 @@ tests:
           - exp_labels:
               stream_name: EVENTS
               severity: warning
+
+  # One consumer's terminated count rises from 0 to 1 at minute 5; another's
+  # stays 0, and a third rises under another outcome (written), as every
+  # working consumer does. Only the first fires, and it stops 15 minutes
+  # after its last rise, with no `for:` delay.
+  - name: a terminated message fires for that consumer only
+    interval: 30s
+    input_series:
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-1", consumer="market-store-options", outcome="terminated"}'
+        values: '0x10 1x80'
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-1", consumer="market-store-prices", outcome="terminated"}'
+        values: '0x90'
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-1", consumer="market-store-prices", outcome="written"}'
+        values: '0+50x90'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              consumer: market-store-options
+              severity: warning
+      - eval_time: 15m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              consumer: market-store-options
+              severity: warning
+      - eval_time: 30m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+      - eval_time: 44m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+
+  # A consumer that terminated messages weeks ago holds a count of 3; the pod
+  # restarts at minute 5 and the counter starts over at 0. The reset is not a
+  # rise, whether the same series drops (a container restart) or the new pod
+  # is a new series (a roll): increase() handles the reset.
+  - name: a restart that resets the counter stays quiet
+    interval: 30s
+    input_series:
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-1", consumer="market-store-events", outcome="terminated"}'
+        values: '3x10 0x80'
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-2", consumer="market-store-account", outcome="terminated"}'
+        values: '3x10 _x80'
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-3", consumer="market-store-account", outcome="terminated"}'
+        values: '_x10 0x80'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+
+  # The same restart, then a real termination: the counter was reset to 0 and
+  # then rises to 1 at minute 10. It fires.
+  - name: a termination after a restart still fires
+    interval: 30s
+    input_series:
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-1", consumer="market-store-events", outcome="terminated"}'
+        values: '3x10 0x10 1x60'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: NatsConsumerTerminatedMessage
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab
+              consumer: market-store-events
+              severity: warning
