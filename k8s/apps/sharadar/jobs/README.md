@@ -5,7 +5,7 @@ The Jobs over the licensed Sharadar data. Nothing here starts by itself except `
 ## reconcile: the weekly comparison with our own data
 
 py-ranking-rig `scripts/sharadar_reconcile` compares our security types and S&P 500 option list with Sharadar's (data-estate phase 3m).
-Counts go to `derived.sharadar_checks` in the market database, which names no stock. Names go to `sharadar_findings.check_findings` in this namespace's database, which only the operator reads.
+Counts go to `derived.sharadar_checks` in the market database, which names no stock. Names go to `sharadar_findings.check_findings` in this namespace's database, which the operator reads as its owner; no session can.
 
 It logs in to the market database as `sharadar_compare` (market migration 038).
 The password is seeded once, by hand, **before** the timescaledb chart first syncs the role: a managed role whose Secret is missing stops CloudNativePG's reconcile of every role.

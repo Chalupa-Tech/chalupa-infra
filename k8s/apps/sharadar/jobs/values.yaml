@@ -46,7 +46,8 @@ database:
 # derived.sharadar_checks, names to this namespace's database. It reads the
 # databases and not the pull files, so it takes no lock and may run beside a load.
 reconcile:
-  # A release that holds the script. Apart from image.tag: the loader's release is
+  # v0.13.0 does NOT hold the script (py-ranking-rig #65 merges after it): set the first
+  # release that does before the first run. Apart from image.tag: the loader's release is
   # moved when a load needs it, and this one when a check is added.
   tag: v0.13.0
   checks: [types, sp500]

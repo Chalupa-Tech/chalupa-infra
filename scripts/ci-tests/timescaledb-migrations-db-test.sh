@@ -2688,7 +2688,7 @@ for g in '{"symbol": "AAPL"}' '["AAPL"]' '"AAPL"' '{"ours": "AAPL"}' '{"ours": n
 done
 bad038 "a ticker as the measure" "sharadar_checks_words" "$(row038 1 10 '{}' aapl)"
 sql "BEGIN; $(row038 1 10 '{"ours": "adr", "types": "live", "category": "ADR Common Stock", "exchange": "NYSE"}'); $(row038 1 10 '{"withheld": true}'); ROLLBACK"
-bad038 "another text as the version" "code_version_check" "$(row038 1 10 '{}' pair AAPL)"
+bad038 "another text as the version" "sharadar_checks_version" "$(row038 1 10 '{}' pair AAPL)"
 bad038 "one count twice" "sharadar_checks_pkey" "$(row038 5 10 '{"ours": "common"}')"
 bad038 "a time of its own" "permission denied" "SET ROLE sharadar_compare; INSERT INTO derived.sharadar_checks (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version, recorded_at) VALUES (gen_random_uuid(), 'types', 'pair', '{}', 1, 10, 3, '2026-12-14', 'unknown', '2020-01-01')"
 bad038 "a read of the counts" "permission denied" "SET ROLE sharadar_compare; SELECT count(*) FROM derived.sharadar_checks"

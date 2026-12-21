@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Market login `sharadar_compare`, which the Job uses: it reads `listing_snapshots_latest` and `option_snapshots`, and inserts into that one table. The database's log leaves out the values of a row it had refused.
   Its password is at `secret/data/schwab-ddowell/timescaledb/sharadar_compare` in OpenBao and must be there before the merge. Namespace `sharadar` may read that one path of the market namespace's.
 - No login of the market database but its superuser can make a large object any more (038); there were none.
-- Sharadar migration 003: a second restricted schema, `sharadar_findings`, with the stocks behind each count. Only the operator reads it.
+- Sharadar migration 003: a second restricted schema, `sharadar_findings`, with the stocks behind each count. The operator reads it as its owner; no session can.
 
 ### Added (platform phase 155: deleted files' space goes back to the disks)
 

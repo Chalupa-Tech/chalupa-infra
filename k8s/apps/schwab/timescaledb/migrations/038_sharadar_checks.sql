@@ -22,7 +22,7 @@ EXCEPTION WHEN duplicate_object OR unique_violation THEN
 END $$;
 
 -- Run again (a lost ledger), both statements find what they made. What another role made under these names is refused, and
--- so is a table without its rules.
+-- so is a table without one of its rules: by name, since a later migration may have widened the word list.
 CREATE SCHEMA IF NOT EXISTS derived;
 REVOKE ALL ON SCHEMA derived FROM PUBLIC;
 COMMENT ON SCHEMA derived IS 'Released from licensed sets: counts and statistics that name no stock.';
@@ -33,13 +33,13 @@ CREATE TABLE IF NOT EXISTS derived.sharadar_checks (
   measure      text        NOT NULL,
   grouping     jsonb       NOT NULL,                    -- what the securities counted have in common
   value        bigint      NOT NULL,
-  -- Securities the count is over. At least 10: the derived-data brief, section 3.2 rule 2.
+  -- Securities the count is over, as the program states it. At least 10: the derived-data brief, section 3.2 rule 2.
   population   bigint      NOT NULL,
-  pull         integer     NOT NULL CHECK (pull > 0),   -- the newest verified Sharadar pull read
+  pull         integer     NOT NULL CONSTRAINT sharadar_checks_pull CHECK (pull > 0),   -- the newest verified Sharadar pull read
   compared_on  date        NOT NULL,                    -- the day both sides are compared as of
-  code_version text        NOT NULL CHECK (code_version ~ '^([0-9a-f]{40}|unknown)$'),
+  code_version text        NOT NULL CONSTRAINT sharadar_checks_version CHECK (code_version ~ '^([0-9a-f]{40}|unknown)$'),
   recorded_at  timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (run_id, measure, grouping),
+  CONSTRAINT sharadar_checks_pkey PRIMARY KEY (run_id, measure, grouping),
   CONSTRAINT sharadar_checks_value CHECK (value BETWEEN 0 AND population),
   -- Above any number of securities either side lists, and below Sharadar's six-digit ids.
   CONSTRAINT sharadar_checks_population CHECK (population BETWEEN 10 AND 99999),
@@ -71,8 +71,9 @@ DO $$ BEGIN
      OR EXISTS (SELECT FROM pg_class WHERE oid = 'derived.sharadar_checks'::regclass AND pg_get_userbyid(relowner) <> current_user) THEN
     RAISE EXCEPTION '038: schema derived or its table sharadar_checks belongs to another role than %', current_user;
   END IF;
-  IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'derived.sharadar_checks'::regclass AND contype = 'c' AND convalidated
-        AND conname IN ('sharadar_checks_value', 'sharadar_checks_population', 'sharadar_checks_words')) <> 3 THEN
+  IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'derived.sharadar_checks'::regclass AND convalidated AND conname IN (
+        'sharadar_checks_pkey', 'sharadar_checks_value', 'sharadar_checks_population', 'sharadar_checks_pull', 'sharadar_checks_version',
+        'sharadar_checks_words')) <> 6 THEN
     RAISE EXCEPTION '038: derived.sharadar_checks exists without the rules on what it holds';
   END IF;
 END $$;
