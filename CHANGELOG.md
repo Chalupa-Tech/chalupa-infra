@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - No login of the market database but its superuser can make a large object any more (038); there were none.
 - Sharadar migration 003: a second restricted schema, `sharadar_findings`, with the stocks behind each count. The operator reads it as its owner; no session can.
 - `reconcile` runs py-ranking-rig v0.14.0, the first release that holds the program. It stays suspended until its first run by hand has been read.
+- Market migration 039: `derived.sharadar_checks` also takes counts of stock-days, each with the number of stocks they are of (10 or more), for the day-by-day price comparison. `sharadar_compare` may read `price_daily`, `price_fetches` and `price_fetches_complete`.
 
 ### Added (platform phase 169: a push runs the tests its change reaches)
 
