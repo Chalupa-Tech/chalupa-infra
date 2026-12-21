@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (data-estate phase 3m: a weekly comparison of our data with Sharadar's)
 
 - CronJob `reconcile` in namespace `sharadar` compares our security types and our S&P 500 option list with Sharadar's, on Sundays at 10:00 AM New York. It starts suspended, until the operator's first run by hand has been read.
-- Market migration 038: schema `derived`, for what has been released from a licensed set, and its table `sharadar_checks`. It holds counts over at least ten securities and names no stock.
-- Market login `sharadar_compare`, which the Job uses: it reads the nine tables the comparison needs, no account table, and inserts into that one table.
+- Market migration 038: schema `derived`, for what has been released from a licensed set, and its table `sharadar_checks`. It holds counts over at least ten securities, and takes no text but a fixed list of words, so a stock cannot be named in it.
+- Market login `sharadar_compare`, which the Job uses: it reads `securities`, `security_symbols` and `option_snapshots`, and inserts into that one table.
   Its password is at `secret/data/schwab-ddowell/timescaledb/sharadar_compare` in OpenBao and must be there before the merge. Namespace `sharadar` may read that one path of the market namespace's.
 - Sharadar migration 003: a second restricted schema, `sharadar_findings`, with the stocks behind each count. Only the operator reads it.
 

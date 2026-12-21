@@ -54,8 +54,8 @@ database:
   # Grafana's private organization for this tenant: SELECT on the live account's six tables, granted in migration 028.
   grafanaAccountUser: grafana_schwab_ddowell
   grafanaAccountConnectionLimit: 5
-  # The weekly comparison with Sharadar (namespace sharadar, CronJob reconcile): SELECT on the price, listing, security-id
-  # and option tables, INSERT on derived.sharadar_checks, granted in migration 038.
+  # The weekly comparison with Sharadar (namespace sharadar, CronJob reconcile): SELECT on securities,
+  # security_symbols and option_snapshots, INSERT on derived.sharadar_checks, granted in migration 038.
   sharadarCompareUser: sharadar_compare
   sharadarCompareConnectionLimit: 2
 

@@ -2661,7 +2661,7 @@ echo "== the weekly comparison with Sharadar reads what it needs and adds counts
 reads038="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^_?timescaledb'
     AND has_any_column_privilege('sharadar_compare', c.oid, 'SELECT')")"
-[ "$reads038" = "derived.sharadar_checks public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.option_snapshots public.price_daily public.price_fetches public.price_fetches_complete public.securities public.security_symbols" ] \
+[ "$reads038" = "derived.sharadar_checks public.option_snapshots public.securities public.security_symbols" ] \
   || fail "038: sharadar_compare reads $reads038"
 [ "$(sql "SELECT string_agg(c.oid::regclass::text || ':' || p, ' ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   CROSS JOIN (VALUES ('INSERT'), ('UPDATE')) v(p) WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -2680,15 +2680,28 @@ sql "$(row038 0 10 '{"ours": "common"}')"
 [ "$(sql "SELECT value || ' ' || population || ' ' || (recorded_at > now() - INTERVAL '1 minute') FROM derived.sharadar_checks")" = "0 10 true" ] || fail "038: the row as stored"
 bad038 "a count over nine securities" "population_check" "$(row038 1 9 '{}')"
 bad038 "a count below zero" "sharadar_checks_value" "$(row038 -1 10 '{}')"
-bad038 "a group named by a stock" "grouping_check" "$(row038 1 10 '{"symbol": "AAPL"}')"
-bad038 "a list as the group" "grouping_check" "$(row038 1 10 '["AAPL"]')"
-bad038 "a measure that is not a word" "measure_check" "$(row038 1 10 '{}' 'AAPL differs')"
+bad038 "a count above its population" "sharadar_checks_value" "$(row038 11 10 '{}')"
+for g in '{"symbol": "AAPL"}' '["AAPL"]' '"AAPL"' '{"ours": "AAPL"}' '{"ours": null}' '{"ours": ["common"]}' '{"category": "AAPL"}' '{"exchange": "AAPL"}' \
+         '{"types": "AAPL"}' '{"withheld": "AAPL"}' '{"withheld": null}'; do
+  bad038 "the group $g" "sharadar_checks_words" "$(row038 1 10 "$g")"
+done
+bad038 "a ticker as the measure" "sharadar_checks_words" "$(row038 1 10 '{}' aapl)"
+sql "BEGIN; $(row038 1 10 '{"ours": "adr", "types": "live", "category": "ADR Common Stock", "exchange": "NYSE"}'); $(row038 1 10 '{"withheld": true}'); ROLLBACK"
 bad038 "another text as the version" "code_version_check" "$(row038 1 10 '{}' pair AAPL)"
 bad038 "one count twice" "sharadar_checks_pkey" "$(row038 5 10 '{"ours": "common"}')"
 bad038 "a time of its own" "permission denied" "SET ROLE sharadar_compare; INSERT INTO derived.sharadar_checks (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version, recorded_at) VALUES (gen_random_uuid(), 'types', 'pair', '{}', 1, 10, 3, '2026-12-14', 'unknown', '2020-01-01')"
 bad038 "a change" "permission denied" "SET ROLE sharadar_compare; UPDATE derived.sharadar_checks SET value = 1"
 bad038 "a deletion" "permission denied" "SET ROLE sharadar_compare; DELETE FROM derived.sharadar_checks"
 bad038 "a read of an account table" "permission denied" "SET ROLE sharadar_compare; SELECT count(*) FROM orders"
+# A lost ledger runs 038 again over its own table and rows; another role's table is refused.
+rerun038() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '038'"; migrate 2>&1; }
+out="$(rerun038)" || fail "038 re-run: $out"
+[ "$(sql "SELECT count(*) FROM derived.sharadar_checks")" = 1 ] || fail "038 re-run changed the rows"
+sql "ALTER TABLE derived.sharadar_checks OWNER TO grafana"
+if out="$(rerun038)"; then fail "038 adopted another role's table"; fi
+grep -q "belongs to another role" <<<"$out" || fail "038 refused another role's table for another reason: $out"
+sql "ALTER TABLE derived.sharadar_checks OWNER TO postgres"
+out="$(rerun038)" || fail "038 after the owner was put back: $out"
 sql "DELETE FROM derived.sharadar_checks"
 
 echo "== the Backfill Gaps panel finds what the views define as a gap, with dates on every read"

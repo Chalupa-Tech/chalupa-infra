@@ -3173,7 +3173,7 @@ Limitations: Starts on 2026-12-08. The schwab and finra symbols are made by rule
 
 What the weekly comparison of our data with Sharadar's counts (security types and S&P 500 members; coverage and prices to follow), so a rise in what the two disagree on is seen without reading a licensed row (data-estate phase 3m).
 One row per count. A run_id is one run of one check, written in one transaction; the newest run of a check is the one with the latest recorded_at. value is the count, population the securities it is over, grouping what they have in common, compared_on the day both sides are compared as of.
-Limitations: Created by migration 038_sharadar_checks.sql. Counts only: no ticker, name or id, and none over fewer than 10 securities, so groups smaller than that are one row with grouping {withheld: true} or are left out. The names are in the Sharadar database, sharadar_findings.check_findings, which only the operator reads. A disagreement is a lead, not a fault of either side. When Sharadar's newest pull is old, the comparison is as of that pull's day: read compared_on.
+Limitations: Created by migration 038_sharadar_checks.sql. Counts only: the table takes no ticker, name or id, and no count over fewer than 10 securities, so groups smaller than that are one row with grouping {withheld: true} or are left out. The names are in the Sharadar database, sharadar_findings.check_findings, which only the operator reads. A disagreement is a lead, not a fault of either side. When Sharadar's newest pull is old, the comparison is as of that pull's day: read compared_on.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -3187,10 +3187,10 @@ Limitations: Created by migration 038_sharadar_checks.sql. Counts only: no ticke
 | Clock | event: compared_on, the day both sides are compared as of, receipt: recorded_at, the insert's transaction time |
 | Policy | retention: (declared: none (migrations/038_sharadar_checks.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a run is whole or absent, timeliness: weekly, Sunday 10:00 New York, uniqueness: primary key (run_id, measure, grouping), validity: population 10 or more, value 0 or more, grouping keys from a fixed list |
+| Quality | completeness: a run's counts are written in one transaction, after its findings: they are whole or absent, timeliness: weekly, Sunday 10:00 New York, uniqueness: primary key (run_id, measure, grouping), validity: population 10 or more, value 0 or more, every text from a fixed list of words (constraint sharadar_checks_words) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: a failed reconcile Job: a check that could not run exits 1, alert: KubeJobFailed |
-| Alerts | none |
+| Loss signal | signal: a failed reconcile Job: a check that could not run exits 1, alert: CronJobFailed |
+| Alerts | CronJobFailed: any failed Job of the cluster (alert-rules.yaml); a run that never started raises nothing |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
