@@ -863,6 +863,11 @@ tests:
         values: '_x40 7x50'
       - series: 'process_start_time_seconds{namespace="schwab", pod="svc-9"}'
         values: '_x40 1200x50'
+      # another consumer's pod, also fresh and already above 0: not this rule's
+      - series: 'natsconn_messages_settled_total{namespace="schwab", pod="svc-8", consumer="market-store-events", outcome="skipped"}'
+        values: '_x40 5x50'
+      - series: 'process_start_time_seconds{namespace="schwab", pod="svc-8"}'
+        values: '_x40 1200x50'
     alert_rule_test:
       - eval_time: 3m
         alertname: NatsMarketStoreSkippedMessage
