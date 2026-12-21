@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (data-estate phase 3w: two layout flaws of the Sharadar database)
 
-- Sharadar migration 004: an index on `actions` by security and date, since the rig reads it for 50 securities at a time and each read scanned all 735,000 rows; and `metrics` is compressed across securities, since batches by security held one row each and made it four times larger than uncompressed (37.5 MB against 9.6 MB). No row changes.
+- Sharadar migration 004: an index on `actions` by security and date, since the rig reads it for 50 securities at a time and each read scanned all 735,000 rows; and `metrics` is compressed across securities, since batches by security held one row each and made it four times larger than uncompressed (37.5 MB against 9.6 MB, measured on the live database on 2026-12-21). No row changes.
 
 ### Added (market-data phase 39a: an alert for a message a consumer terminates)
 

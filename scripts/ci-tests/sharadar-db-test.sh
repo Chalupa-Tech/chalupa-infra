@@ -188,8 +188,8 @@ echo "== 004 compresses again what was compressed by security, and changes no ro
 sql "DROP INDEX sharadar.actions_sec_id_date_idx; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '004';
   ALTER TABLE sharadar.metrics SET (timescaledb.compress, timescaledb.compress_segmentby = 'sec_id', timescaledb.compress_orderby = 'date')"
 as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, price, received_at, first_pull)
-  SELECT s, s, 'T' || s, '2022-01-03'::date + 365 * (s % 3), s, now(), 1 FROM generate_series(1, 3000) s;
-  SELECT sharadar.compress_before('metrics', 'infinity')" >/dev/null 2>&1
+  SELECT s, s, 'T' || s, '2022-01-03'::date + 365 * (s % 3), s, now(), 1 FROM generate_series(1, 3000) s"
+[ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')" 2>/dev/null)" = 3 ] || fail "the rows were not compressed the old way first"
 rows() { sql "SELECT count(*), sum(hashtextextended(m::text, 0)::numeric) FROM sharadar.metrics m"; }
 size() { sql "SELECT hypertable_size('sharadar.metrics')"; }
 before="$(rows)"; big="$(size)"
