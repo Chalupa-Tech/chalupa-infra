@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS derived.sharadar_checks (
   value        bigint      NOT NULL,
   -- Securities the count is over, as the program states it. At least 10: the derived-data brief, section 3.2 rule 2.
   population   bigint      NOT NULL,
-  pull         integer     NOT NULL CONSTRAINT sharadar_checks_pull CHECK (pull > 0),   -- the newest verified Sharadar pull read
+  pull         integer     NOT NULL CONSTRAINT sharadar_checks_pull CHECK (pull BETWEEN 1 AND 99999),   -- the newest verified Sharadar pull read
   compared_on  date        NOT NULL,                    -- the day both sides are compared as of
   code_version text        NOT NULL CONSTRAINT sharadar_checks_version CHECK (code_version ~ '^([0-9a-f]{40}|unknown)$'),
   recorded_at  timestamptz NOT NULL DEFAULT now(),
@@ -89,12 +89,9 @@ GRANT SELECT ON public.listing_snapshots_latest, public.option_snapshots TO shar
 -- Sharadar database is made without the right (its cluster.yaml).
 REVOKE EXECUTE ON FUNCTION pg_catalog.lo_creat(integer), pg_catalog.lo_create(oid), pg_catalog.lo_from_bytea(oid, bytea) FROM PUBLIC;
 
--- PostgreSQL logs a refused row's values and the statement, and sessions read this database's log. For this login it logs
--- neither; only a superuser can set these two, so the Job cannot turn them back on.
-ALTER ROLE sharadar_compare SET log_error_verbosity = 'terse';
-ALTER ROLE sharadar_compare SET log_min_error_statement = 'panic';
-ALTER ROLE sharadar_compare SET log_min_duration_statement = -1;
-ALTER ROLE sharadar_compare SET log_statement = 'none';
+-- PostgreSQL's log can hold a refused value, and sessions read this database's log. For this login nothing below a crash is
+-- logged; only a superuser can set this, so the Job cannot turn it back on. The Job's own log has each error's code.
+ALTER ROLE sharadar_compare SET log_min_messages = 'panic';
 -- The same bounds as rig_reader's (016), without read-only: it writes one table.
 ALTER ROLE sharadar_compare SET statement_timeout = '300s';
 ALTER ROLE sharadar_compare SET idle_in_transaction_session_timeout = '300s';

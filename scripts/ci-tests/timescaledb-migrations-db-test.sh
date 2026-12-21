@@ -2680,6 +2680,7 @@ sql "$(row038 0 10 '{"ours": "common"}')"
 [ "$(sql "SELECT value || ' ' || population || ' ' || (recorded_at > now() - INTERVAL '1 minute') FROM derived.sharadar_checks")" = "0 10 true" ] || fail "038: the row as stored"
 bad038 "a count over nine securities" "sharadar_checks_population" "$(row038 1 9 '{}')"
 bad038 "an id as the population" "sharadar_checks_population" "$(row038 1 199059 '{}')"
+bad038 "an id as the pull" "sharadar_checks_pull" "$(row038 1 10 '{}' | sed "s/, 3, '2026-12-14'/, 199059, '2026-12-14'/")"
 bad038 "a count below zero" "sharadar_checks_value" "$(row038 -1 10 '{}')"
 bad038 "a count above its population" "sharadar_checks_value" "$(row038 11 10 '{}')"
 for g in '{"symbol": "AAPL"}' '["AAPL"]' '"AAPL"' '{"ours": "AAPL"}' '{"ours": null}' '{"ours": ["common"]}' '{"category": "AAPL"}' '{"exchange": "AAPL"}' \
@@ -2701,11 +2702,21 @@ bad038 "a read of an account table" "permission denied" "SET ROLE sharadar_compa
 # As the login itself (SET ROLE takes no role settings): what it had refused reaches the server's log without the row.
 sql "ALTER ROLE sharadar_compare LOGIN PASSWORD 'compare-test'"
 as038() { PGPASSWORD=compare-test psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -h "${PGHOST:-localhost}" -U sharadar_compare -d "$db" -c "$1"; }
-[ "$(as038 "SELECT current_setting('log_error_verbosity') || ' ' || current_setting('log_min_error_statement') || ' ' || current_setting('log_statement') || ' ' || current_setting('log_min_duration_statement')")" = "terse panic none -1" ] \
-  || fail "038: a refused row of sharadar_compare would be logged"
-for s in "SET log_error_verbosity = 'default'" "SET log_min_error_statement = 'error'"; do
-  if out="$(as038 "$s" 2>&1)"; then fail "038: sharadar_compare can turn its logging back on: $s"; fi
-done
+[ "$(as038 "SHOW log_min_messages")" = "panic" ] || fail "038: what sharadar_compare has refused would be logged"
+if out="$(as038 "SET log_min_messages = 'warning'" 2>&1)"; then fail "038: sharadar_compare can turn its logging back on"; fi
+# The log itself, where the test can read it (CI runs the server in a container named pg): the superuser's refused value is
+# there and this login's is not, whether the type or a rule refused it.
+if docker inspect pg >/dev/null 2>&1; then
+  if sql "SELECT 'MARK038OWNER'::int" >/dev/null 2>&1; then fail "038: a word as a number"; fi
+  for s in "SELECT 'MARK038JOB'::int" "$(row038 1 10 '{"ours": "MARK038JOB"}' | sed 's/^SET ROLE sharadar_compare; //')"; do
+    if as038 "$s" >/dev/null 2>&1; then fail "038: the login ran $s"; fi
+  done
+  sleep 1; log="$(docker logs pg 2>&1)"
+  grep -q MARK038OWNER <<<"$log" || fail "038: the server's log does not hold a refused value, so this shows nothing"
+  if grep -q MARK038JOB <<<"$log"; then fail "038: a value sharadar_compare had refused is in the server's log"; fi
+elif [ -n "${CI:-}" ]; then
+  fail "038: no container pg to read the server's log from"
+fi
 sql "ALTER ROLE sharadar_compare NOLOGIN PASSWORD NULL"
 # A lost ledger runs 038 again over its own table and rows; another role's table is refused.
 rerun038() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '038'"; migrate 2>&1; }
