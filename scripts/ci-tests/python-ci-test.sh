@@ -144,6 +144,10 @@ SAY='echo "select=$CI_TEST_SELECT map=$(basename "$CI_TEST_MAP")"'
 tests_case no-map-input 'echo "map=${CI_TEST_MAP:-none}"' ''
 check "without test_map the command is told of no map" has "map=none"
 check "  and its tree is recorded" has "ci-tested-tree::tests tree="
+tests_case own-env 'echo "own=$(env | grep -cE "^(CI_WF_|CONFIG=|LABELS=|EVENT=|HEAD_REF=|ATTEMPT=|TEST_MAP=)")"' ''
+check "without test_map the command sees none of the workflow's own variables" has "own=0"
+TEST_MAP=true tests_case own-env-map 'echo "own=$(env | grep -cE "^(CI_WF_|CONFIG=|LABELS=)")"' ''
+check "  nor with test_map" has "own=0"
 
 TEST_MAP=true tests_case map-full "$SAY; echo full > \"\$CI_TEST_RAN\"" ''
 check "with test_map the command may select" has "select=1 map=test-map.json"

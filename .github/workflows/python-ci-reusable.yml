@@ -246,12 +246,12 @@ jobs:
         if: needs.scope.result != 'success' || needs.scope.outputs.tests != 'skip' || github.run_attempt != '1'
         env:
           TEST_COMMAND: ${{ inputs.test_command }}
-          TEST_MAP: ${{ inputs.test_map }}
-          LABELS: ${{ toJSON(github.event.pull_request.labels) }}
-          ATTEMPT: ${{ github.run_attempt }}
-          EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.head_ref }}
-          CONFIG: ${{ needs.scope.outputs.config }}
+          CI_WF_TEST_MAP: ${{ inputs.test_map }}
+          CI_WF_LABELS: ${{ toJSON(github.event.pull_request.labels) }}
+          CI_WF_ATTEMPT: ${{ github.run_attempt }}
+          CI_WF_EVENT: ${{ github.event_name }}
+          CI_WF_HEAD_REF: ${{ github.head_ref }}
+          CI_WF_CONFIG: ${{ needs.scope.outputs.config }}
         run: |
           # A line that is neither blank nor a comment: something runs.
           if ! grep -qvE '^[[:space:]]*(#.*)?$' <<< "$TEST_COMMAND"; then
@@ -260,18 +260,20 @@ jobs:
           fi
           # Before the caller's code runs: what it is about to test.
           echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
-          if [ "$TEST_MAP" != true ]; then
+          if [ "$CI_WF_TEST_MAP" != true ]; then
+            unset "${!CI_WF_@}"   # the workflow's own, not the command's
             bash -euo pipefail -c "$TEST_COMMAND"
             echo "full=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           export CI_TEST_MAP="$RUNNER_TEMP/test-map.json" CI_TEST_RAN="$RUNNER_TEMP/test-ran" CI_TEST_SELECT=1
           rm -f "$CI_TEST_RAN"
-          if [ "$ATTEMPT" != 1 ] || [ -z "$CONFIG" ] || [ "$EVENT" != pull_request ] || [[ "$HEAD_REF" == ci/promote-* ]] || python3 -I -c '
+          if [ "$CI_WF_ATTEMPT" != 1 ] || [ -z "$CI_WF_CONFIG" ] || [ "$CI_WF_EVENT" != pull_request ] || [[ "$CI_WF_HEAD_REF" == ci/promote-* ]] || python3 -I -c '
           import json, sys
-          sys.exit("full-tests" not in [label["name"] for label in json.loads(sys.argv[1]) or []])' "$LABELS"; then
+          sys.exit("full-tests" not in [label["name"] for label in json.loads(sys.argv[1]) or []])' "$CI_WF_LABELS"; then
             CI_TEST_SELECT=0
           fi
+          unset "${!CI_WF_@}"
           bash -euo pipefail -c "$TEST_COMMAND"
           # Anything but the word `full` is not a full run, a command that said nothing included.
           # Decided here once: an expression compares without regard to case.

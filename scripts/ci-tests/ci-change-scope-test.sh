@@ -363,6 +363,7 @@ mkdir -p "$WORK/bin"
 cat > "$WORK/bin/go" <<'EOF'
 #!/bin/sh
 echo "GO $*"
+env | grep -E '^(CI_WF_|DATABASE=)'
 [ "$1" != build ] || python3 -I -c 'import os; print("TIMES", *(os.stat(p).st_mtime_ns for p in (".", "README.md", "CHANGELOG.md")))'
 EOF
 chmod +x "$WORK/bin/go"
@@ -379,7 +380,7 @@ EOF
   set -e
 }
 go_job "$REPO" "" false
-if [ "$RC" = 0 ] && grep -qx 'GO test -v ./...' <<< "$LOG"; then ok "go: without a database, results may be reused"
+if [ "$RC" = 0 ] && grep -qx 'GO test -v ./...' <<< "$LOG" && ! grep -q '^CI_WF_' <<< "$LOG"; then ok "go: without a database, results may be reused"
 else bad "go: without a database"; echo "$LOG"; fi
 go_job "$REPO" "timescale/x" true
 if [ "$RC" = 0 ] && grep -qx 'GO test -v -race -count=1 ./...' <<< "$LOG"; then ok "go: with a database, every test runs"
@@ -399,6 +400,12 @@ read -r _ root2 readme2 changelog2 <<< "$(grep '^TIMES ' <<< "$LOG" || true)"
 if [ "$root" != "$root2" ] && [ "$readme" != "$readme2" ] && [ "$changelog" = "$changelog2" ]; then
   ok "go: other content of the same size has another time, and the rest keeps its own"
 else bad "go: a changed file's time: $B_TIMES, then $LOG"; fi
+# The same Git content, other bytes in the checkout (.gitattributes): the bytes are what a test reads.
+printf 'Y\n' > "$B/README.md"; LOG=
+go_job "$B" "" false
+read -r _ _ readme3 _ <<< "$(grep '^TIMES ' <<< "$LOG" || true)"
+if [ -n "$readme3" ] && [ "$readme3" != "$readme2" ]; then ok "go: a file's time says its bytes, not its Git hash"
+else bad "go: a file's time does not say its bytes"; fi
 
 echo
 echo "passed: $PASS, failed: $FAIL"
