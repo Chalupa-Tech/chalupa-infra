@@ -18,9 +18,10 @@ Our own daily record of listed US securities, one row per security, source and a
 | is_etf | boolean |  | true |  |  | the exchange file's fund flag; NULL from the SEC, which does not say |
 | is_test_issue | boolean |  | true |  |  | the exchange file's test-security flag; NULL from the SEC, which does not say |
 | cik | bigint |  | true |  |  | the SEC's company number; SEC rows only. One company can list several securities under one number |
-| security_class | text |  | false |  |  | common, preferred, warrant, unit, right, adr or other, guessed from the name; other for every SEC row |
+| security_class | text |  | false |  |  | common, preferred, warrant, unit, right, adr or other: from the name, and, where the name says nothing, from Schwab's asset type and the SEC's fund forms (go-market-store models.DecideClass, from market-data phase 54); other for every SEC row |
 | raw | jsonb |  | false |  |  | every field of the source's row, as delivered |
 | received_at | timestamp with time zone |  | false |  |  | when the file the row came from was received |
+| files_fund_forms | boolean |  | true |  |  | SEC rows: whether the company's recent filings hold a form only a fund files (N-2, N-CSR, N-PORT ...); NULL on exchange rows and before the company was read |
 
 ## Constraints
 

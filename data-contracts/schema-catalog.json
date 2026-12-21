@@ -240,6 +240,10 @@
     },
     {
       "kind": "table",
+      "name": "public.schwab_asset_types"
+    },
+    {
+      "kind": "table",
       "name": "public.securities"
     },
     {
