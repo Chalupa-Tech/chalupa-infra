@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.derived.sharadar_checks
 name: sharadar_checks
-version: 1.0.0
+version: 1.1.0
 status: proposed
 domain: data-estate
 description:
   purpose: What the weekly comparison of our data with Sharadar's counts (security types and S&P 500 members; coverage and prices to follow), so a rise in what the two disagree on is seen without reading a licensed row (data-estate phase 3m).
   usage: "One row per count. A run_id is one run of one check, written in one transaction; the newest run of a check is the one with the latest recorded_at. value is the count, population the securities it is over, grouping what they have in common, compared_on the day both sides are compared as of."
-  limitations: "Created by migration 038_sharadar_checks.sql. Counts only: the table takes no ticker, name or id, and no count whose population, as the program states it, is under 10 securities, so groups smaller than that are one row with grouping {withheld: true}, with the next smallest group when they are still too few. The names are in the Sharadar database, sharadar_findings.check_findings, which the operator reads as its owner and no session can. A disagreement is a lead, not a fault of either side. When Sharadar's newest pull is old, the comparison is as of that pull's day: read compared_on."
+  limitations: "Created by migration 038_sharadar_checks.sql, widened by 039_sharadar_price_checks.sql for counts of stock-days (unit days), which say how many stocks the days are of. Counts only: the table takes no ticker, name or id, and no count whose population, as the program states it, is under 10 securities, so groups smaller than that are one row with grouping {withheld: true}, with the next smallest group when they are still too few. The names are in the Sharadar database, sharadar_findings.check_findings, which the operator reads as its owner and no session can. A disagreement is a lead, not a fault of either side. When Sharadar's newest pull is old, the comparison is as of that pull's day: read compared_on."
 servers:
   - server: timescaledb
     type: postgresql
@@ -22,11 +22,13 @@ schema:
     physicalType: table # plain table: about a hundred rows a week in stage 1
     properties:
       - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: one run of one check }
-      - { name: check_name, physicalType: text, required: true, description: "types or sp500" }
+      - { name: check_name, physicalType: text, required: true, description: "types, sp500 or prices" }
       - { name: measure, physicalType: text, required: true, primaryKey: true, description: what is counted }
       - { name: grouping, physicalType: jsonb, required: true, primaryKey: true, description: "the group, from the program's fixed words" }
       - { name: value, physicalType: int8, required: true, description: the count }
-      - { name: population, physicalType: int8, required: true, description: "securities the count is over, 10 or more" }
+      - { name: population, physicalType: int8, required: true, description: "what the count is a part of: securities, 10 or more, or for unit days the stock-days or changes" }
+      - { name: unit, physicalType: text, required: true, description: "securities, or days for a count of stock-days or of changes of level" }
+      - { name: securities, physicalType: int8, required: false, description: "for unit days, how many stocks those days are of, 10 or more; otherwise empty" }
       - { name: pull, physicalType: int4, required: true, description: the newest verified Sharadar pull read }
       - { name: compared_on, physicalType: date, required: true, description: the day both sides are compared as of }
       - { name: code_version, physicalType: text, required: true, description: the commit of the image }
