@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-paper-trader
-  tag: v0.23.0
+  tag: v0.24.0
   pullPolicy: IfNotPresent
 
 nats:
