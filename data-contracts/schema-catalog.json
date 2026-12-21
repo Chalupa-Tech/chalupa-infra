@@ -52,6 +52,10 @@
   "relations": [
     {
       "kind": "table",
+      "name": "derived.sharadar_checks"
+    },
+    {
+      "kind": "table",
       "name": "migrations.schema_migrations"
     },
     {

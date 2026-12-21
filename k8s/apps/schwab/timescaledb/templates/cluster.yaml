@@ -182,6 +182,15 @@ spec:
         connectionLimit: {{ .Values.database.rigReaderConnectionLimit }}
         passwordSecret:
           name: timescaledb-rig-reader-secret
+      # The weekly comparison with Sharadar (data-estate phase 3m). Grants and
+      # session settings are in migration 038, which also creates the role if
+      # this reconcile has not yet; no inRoles.
+      - name: {{ .Values.database.sharadarCompareUser }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .Values.database.sharadarCompareConnectionLimit }}
+        passwordSecret:
+          name: timescaledb-sharadar-compare-secret
       # The forward log's writer and the monthly message's reader (data-estate
       # phase 1z). Grants and session settings are in migration 018, which
       # also creates both roles if this reconcile has not yet; no inRoles.

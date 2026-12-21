@@ -2657,6 +2657,40 @@ named="$(sql "SELECT coalesce(string_agg(c.relname, ' ' ORDER BY c.relname), '')
     AND c.relname !~ '^paper_' AND has_table_privilege('grafana', c.oid, 'SELECT')")"
 [ -z "$named" ] || fail "033: the main Grafana login reads $named: is that the live account?"
 
+echo "== the weekly comparison with Sharadar reads what it needs and adds counts, never fewer than ten securities (038)"
+reads038="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^_?timescaledb'
+    AND has_any_column_privilege('sharadar_compare', c.oid, 'SELECT')")"
+[ "$reads038" = "derived.sharadar_checks public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.option_snapshots public.price_daily public.price_fetches public.price_fetches_complete public.securities public.security_symbols" ] \
+  || fail "038: sharadar_compare reads $reads038"
+[ "$(sql "SELECT string_agg(c.oid::regclass::text || ':' || p, ' ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN (VALUES ('INSERT'), ('UPDATE')) v(p) WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND n.nspname !~ '^_?timescaledb' AND has_any_column_privilege('sharadar_compare', c.oid, p)")" = "derived.sharadar_checks:INSERT" ] || fail "038: sharadar_compare writes elsewhere"
+[ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('sharadar_compare', oid, 'CREATE')")" = 0 ] || fail "038: sharadar_compare can create in a schema"
+[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'sharadar_compare'")" = 0 ] || fail "038: sharadar_compare is a member of a role"
+[ "$(sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('grafana', 'marketstore', 'papertrader', 'notify') AND has_schema_privilege(rolname, 'derived', 'USAGE')")" = 0 ] || fail "038: another login reaches derived"
+row038() {  # value population grouping [measure] [code]
+  echo "SET ROLE sharadar_compare; INSERT INTO derived.sharadar_checks (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version)
+    VALUES ('00000000-0000-0000-0000-000000000038', 'types', '${4:-pair}', '$3', $1, $2, 3, '2026-12-14', '${5:-unknown}')"; }
+bad038() {  # what, constraint or message, statement
+  if out="$(sql "$3" 2>&1)"; then fail "038: took $1"; fi
+  grep -q "$2" <<<"$out" || fail "038: $1 refused for another reason: $out"
+}
+sql "$(row038 0 10 '{"ours": "common"}')"
+[ "$(sql "SELECT value || ' ' || population || ' ' || (recorded_at > now() - INTERVAL '1 minute') FROM derived.sharadar_checks")" = "0 10 true" ] || fail "038: the row as stored"
+bad038 "a count over nine securities" "population_check" "$(row038 1 9 '{}')"
+bad038 "a count below zero" "sharadar_checks_value" "$(row038 -1 10 '{}')"
+bad038 "a group named by a stock" "grouping_check" "$(row038 1 10 '{"symbol": "AAPL"}')"
+bad038 "a list as the group" "grouping_check" "$(row038 1 10 '["AAPL"]')"
+bad038 "a measure that is not a word" "measure_check" "$(row038 1 10 '{}' 'AAPL differs')"
+bad038 "another text as the version" "code_version_check" "$(row038 1 10 '{}' pair AAPL)"
+bad038 "one count twice" "sharadar_checks_pkey" "$(row038 5 10 '{"ours": "common"}')"
+bad038 "a time of its own" "permission denied" "SET ROLE sharadar_compare; INSERT INTO derived.sharadar_checks (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version, recorded_at) VALUES (gen_random_uuid(), 'types', 'pair', '{}', 1, 10, 3, '2026-12-14', 'unknown', '2020-01-01')"
+bad038 "a change" "permission denied" "SET ROLE sharadar_compare; UPDATE derived.sharadar_checks SET value = 1"
+bad038 "a deletion" "permission denied" "SET ROLE sharadar_compare; DELETE FROM derived.sharadar_checks"
+bad038 "a read of an account table" "permission denied" "SET ROLE sharadar_compare; SELECT count(*) FROM orders"
+sql "DELETE FROM derived.sharadar_checks"
+
 echo "== the Backfill Gaps panel finds what the views define as a gap, with dates on every read"
 # G1 misses bars on days that G2 has; nobody has a Schwab bar on the 9th, a closed day, so that is no gap.
 bars() {  # symbol frequency source time...

@@ -6,3 +6,8 @@ restricted_sets:
     readers: [sharadar_checks, sharadar_derived]
     writers: [sharadar_loader]
     why: Licensed Sharadar tables; a breach of the licence means deleting every copy within 30 days
+  - schema: sharadar_findings
+    owner: sharadar_findings_owner
+    readers: []
+    writers: [sharadar_checks]
+    why: The stocks behind the weekly comparison's counts, each with how Sharadar differs; licensed as the tables are
