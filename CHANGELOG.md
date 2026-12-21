@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added (market-data phase 54: Schwab's asset types every evening)
 
-- CronJob `go-schwab-feed-asset-types` runs `feed asset-types` at 20:15 New York every evening, before the 21:00 listing snapshot, with one retry and a 15-minute limit; a failed run fires `CronJobFailed`. The chart refuses it with a feed image older than v0.28.0.
+- CronJob `go-schwab-feed-asset-types` runs `feed asset-types` at 20:15 New York every evening, before the 21:00 listing snapshot, with one retry and a 15-minute limit; a failed run fires `CronJobFailed`. The chart leaves it out beside a feed image older than v0.28.0, so a rollback of the feed still renders.
 
 ### Added (platform phase 155: deleted files' space goes back to the disks)
 

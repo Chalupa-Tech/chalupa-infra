@@ -1,13 +1,12 @@
-{{- if .Values.assetTypes.enabled }}
-{{- /* `feed asset-types` exists from go-schwab-feed v0.28.0 (an older image exits
-on the unknown argument), and go-market-store stores its messages from v0.26.0.
+{{- if and .Values.assetTypes.enabled (semverCompare ">=0.28.0-0" .Values.image.tag) }}
+{{- /* The CronJob exists only beside a feed that knows `feed asset-types`, v0.28.0
+or later (an older image exits on the unknown argument): left out and not refused,
+so that a rollback of the feed still renders. go-market-store stores its messages
+from v0.26.0.
 The database settings and the pricereader-db-secrets ExternalSecret are the
 prices CronJob's. */}}
 {{- if not (kindIs "bool" .Values.assetTypes.suspend) }}
 {{- fail (printf "assetTypes.suspend must be true or false, not %q: a string is always truthy in a template" (toString .Values.assetTypes.suspend)) }}
-{{- end }}
-{{- if and (not .Values.assetTypes.suspend) (semverCompare "<0.28.0-0" .Values.image.tag) }}
-{{- fail (printf "assetTypes.suspend is false but image.tag %s is too old for `feed asset-types` (needs v0.28.0 or later, and go-market-store v0.26.0 or later deployed)" .Values.image.tag) }}
 {{- end }}
 {{- if not .Values.prices.enabled }}
 {{- fail "assetTypes.enabled needs prices.enabled: prices-cronjob.yaml holds the ExternalSecret pricereader-db-secrets that both use (prices.suspend stops the weekly run)" }}
