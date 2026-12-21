@@ -22,6 +22,50 @@ Jobs (UTC):
 | `snapshot-daily` | snapshot | 06:00 | 2 | `backup-7d`, `backup-14d` |
 | `backup-daily-7d` | backup | 06:30 | 7 | `backup-7d` |
 | `backup-daily-14d` | backup | 07:30 | 14 | `backup-14d` |
+| `trim-weekly` | filesystem-trim | Sundays 10:00 | nothing | `backup-7d`, `backup-14d` |
+
+`trim-weekly` gives the space of deleted files back to the disks.
+It also removes each volume's local snapshots, so after it runs the quick local revert is gone until the next 06:00 snapshot; the backups in MinIO stay.
+The market database's volumes are in neither group, so nothing trims them.
+
+## Reading the two kinds of space
+
+- **Promised**: Longhorn counts each replica's full size, used or not, and refuses a new or larger volume when a disk's size less its reserve would be passed. Only moving, removing or recreating a replica smaller changes it; a trim does not.
+- **Allocated**: what one replica's chain of snapshots and live data takes (`status.actualSize`), deleted files included until a trim. A volume with two replicas takes about this much on each of two disks.
+
+Each disk's headroom (`unknown` when Longhorn reports no capacity, as it does for a disk that is not ready):
+
+```bash
+kubectl -n longhorn-system get nodes.longhorn.io -o json | jq -r '.items[] | .metadata.name as $n | .spec as $s | (.status.diskStatus // {}) | to_entries[] | .value as $v | $s.disks[.key] as $d | if ($v.storageMaximum // 0) == 0 or $d == null then "\($n) \(.key): unknown" else "\($n) \(.key): \(($v.storageMaximum - $d.storageReserved - $v.storageScheduled) / 1073741824 | floor) GiB to promise, \($v.storageAvailable / 1073741824 | floor) GiB free of \($v.storageMaximum / 1073741824 | floor), schedulable: \($s.allowScheduling and $d.allowScheduling and any($v.conditions[]?; .type == "Schedulable" and .status == "True"))" end'
+```
+
+A replica fits a schedulable disk when both are true: its volume's size is no more than the room to promise, and the free space less its volume's `actualSize` stays above 25% of the disk.
+
+Allocated per replica, against the volume's size:
+
+```bash
+kubectl -n longhorn-system get volumes.longhorn.io -o json | jq -r '.items[] | "\(.status.kubernetesStatus.pvcName) \(.status.actualSize / 1073741824 * 10 | round / 10) of \(.spec.size | tonumber / 1073741824) GiB, \(.spec.numberOfReplicas) replica(s)"'
+```
+
+**After a trim, read the allocated size again.** The Job can succeed and free nothing: during a replica rebuild the trim is skipped, and a failed snapshot purge is only logged.
+If the size did not fall, look for purge errors in the Job's log and for snapshots that are still there (`kubectl -n longhorn-system get snapshots.longhorn.io`).
+The filesystem may also remember the skipped blocks as trimmed; then they go only after the volume is unmounted and mounted again (restart its pod) and trimmed once more.
+
+The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`).
+`storageReservedPercentageForDefaultDisk` covers only the default disk of a new node: set `storageReserved` yourself on a disk added to a node that exists.
+
+### When a space alert fires
+
+- **`LonghornRoomLow`, cause `low-room`**: under 15 GiB left to promise on the node's disk.
+  Read the headroom command above, then move a replica to a node with room, remove one, or recreate a volume at a smaller size.
+  A trim changes nothing here.
+- **`LonghornRoomLow`, cause `no-data`**: the node's `longhorn_cr_*` series are missing, so neither alert can see it.
+  Look at the `longhorn-state-metrics` pod's log in `longhorn-system`, first of all after a Longhorn upgrade.
+- **`LonghornDiskFilling`**: a disk is over 65% used; Longhorn refuses a replica that would take it past 75%.
+  Compare allocated size with the files in each volume, and trim the ones that hold much more than their files.
+
+Both are early warnings for the usual 5 to 10 GiB volume.
+A large one can be refused while they are quiet (a 50 GiB database volume does not fit a disk with 32 GiB to promise), so read the headroom before you create one.
 
 ## Which volumes, and how they join
 
