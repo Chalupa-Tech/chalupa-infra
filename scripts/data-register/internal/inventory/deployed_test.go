@@ -1,0 +1,168 @@
+package inventory
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+const hiddenRule = ruleHead + "        - alert: H\n          expr: nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0\n"
+
+// Session 466's alert-coverage sweep: a rule is read wherever an
+// application renders it, not in a list of charts kept by hand.
+func TestStreamsReadEveryApplication(t *testing.T) {
+	const other = "k8s/apps/other"
+	chart := "apiVersion: v2\nname: other\nversion: 0.1.0\n"
+	for name, c := range map[string]struct {
+		files  map[string]string
+		stream string // the stream read, or
+		err    string // what the refusal says
+	}{
+		"a rule in another chart":           {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule}, "HIDDEN", ""},
+		"a rule kind spelled by a template": {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": strings.Replace(hiddenRule, "kind: VMRule", "kind: {{ print \"VM\" \"Rule\" }}", 1)}, "HIDDEN", ""},
+		"a rule in a plain directory":       {map[string]string{"/r.yaml": hiddenRule}, "HIDDEN", ""},
+		"a rule gated on another chart's API": {map[string]string{"/Chart.yaml": chart,
+			"/crds/c.yaml":      "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: things.example.com}\nspec: {group: example.com, names: {kind: Thing}, versions: [{name: v1}]}\n",
+			"/templates/r.yaml": "{{- if .Capabilities.APIVersions.Has \"example.com/v1/Thing\" }}\n" + hiddenRule + "{{- end }}\n"}, "HIDDEN", ""},
+		"a dependency not vendored": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: absent, version: 1.0.0, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n"},
+			"", "absent 1.0.0 is not vendored"},
+		"a dependency vendored at another version": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: nats, version: 2.12.12, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n"},
+			"", "nats 2.12.12 is not vendored"},
+		"its own charts/ at another version": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: sub, version: 2.0.0, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n",
+			"/charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 1.0.0\n"}, "", "holds sub 1.0.0"},
+		"a rule in its own subchart": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: sub, version: 1.0.0, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n",
+			"/charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 1.0.0\n", "/charts/sub/templates/r.yaml": hiddenRule}, "HIDDEN", ""},
+		"a kustomization": {map[string]string{"/kustomization.yaml": "resources: [r.yaml]\n"}, "", "a kustomization"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
+			deploys(t, root, "", obs, other)
+			for f, body := range c.files {
+				write(t, root, other+f, body)
+			}
+			s, err := Streams(root)
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("%v, want an error saying %q", err, c.err)
+				}
+				return
+			}
+			if err != nil || s[c.stream] == "" || s["EVENTS"] == "" {
+				t.Fatalf("%v %v, want EVENTS and %s", s, err, c.stream)
+			}
+		})
+	}
+}
+
+// An application declared in a form this does not render is refused: what
+// it deploys would not be read.
+func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
+	good := func(t *testing.T) (string, string) {
+		root := t.TempDir()
+		deploys(t, root, "", obs)
+		b, err := os.ReadFile(filepath.Join(root, BootstrapDir, "core-apps-appset.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root, string(b)
+	}
+	root, _ := good(t)
+	apps, err := Apps(root)
+	if err != nil || len(apps) != 1 || apps[0] != (App{Name: "observability", Path: obs, Namespace: "observability"}) {
+		t.Fatalf("%v %v", apps, err)
+	}
+	for name, c := range map[string][2]string{
+		"Helm values":              {"        path: '{{path}}'\n", "        path: '{{path}}'\n        helm: {values: 'a: 1'}\n"},
+		"a recursive directory":    {"        path: '{{path}}'\n", "        path: '{{path}}'\n        directory: {recurse: true}\n"},
+		"several sources":          {"      source:\n", "      sources: [{path: a}]\n      source:\n"},
+		"a generator not a list":   {"    - list:\n        elements:\n", "    - git: {}\n    - list:\n        elements:\n"},
+		"a template patch":         {"  template:\n", "  templatePatch: 'x'\n  template:\n"},
+		"a parameter not given":    {"'{{namespace}}'", "'{{ns}}'"},
+		"a path outside":           {"path: " + obs, "path: ../x"},
+		"another kind":             {"kind: ApplicationSet", "kind: AppProject"},
+		"a set that lists nothing": {"          - {name: observability, path: " + obs + ", namespace: observability}\n", ""},
+	} {
+		root, b := good(t)
+		if strings.Count(b, c[0]) != 1 {
+			t.Fatalf("%s: the edit does not match one place", name)
+		}
+		write(t, root, BootstrapDir+"/core-apps-appset.yaml", strings.Replace(b, c[0], c[1], 1))
+		if a, err := Apps(root); err == nil {
+			t.Errorf("%s: read as %v", name, a)
+		}
+	}
+}
+
+// The vendored charts are the pins: one for each dependency a chart under
+// k8s/ does not carry itself, at the version it pins, and none left over.
+func TestVendoredCharts(t *testing.T) {
+	const root = "../../../.."
+	apps, err := Apps(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for _, a := range apps {
+		b, err := os.ReadFile(filepath.Join(root, a.Path, "Chart.yaml"))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c struct {
+			Dependencies []struct{ Name, Version string }
+		}
+		if err := yaml.Unmarshal(b, &c); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range c.Dependencies {
+			f := d.Name + "-" + d.Version + ".tgz"
+			if _, err := os.Stat(filepath.Join(root, a.Path, "charts", f)); err == nil {
+				continue
+			}
+			want[f] = true
+			if _, err := vendoredChart(d.Name, d.Version); err != nil {
+				t.Errorf("%s: %s: %v", a.Path, f, err)
+			}
+		}
+	}
+	ents, err := vendored.ReadDir("charts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if !want[e.Name()] {
+			t.Errorf("charts/%s: no chart pins it; delete it", e.Name())
+		}
+	}
+	// the dependency whose rules were read by nothing before
+	all, err := Rendered(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, files := range all {
+		for f, text := range files {
+			if !strings.Contains(f, "/charts/victoria-metrics-k8s-stack/") {
+				continue
+			}
+			objs, err := objects(f, text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, o := range objs {
+				if o.Kind == "VMRule" {
+					n++
+				}
+			}
+		}
+	}
+	if n < 10 {
+		t.Errorf("%d VMRules rendered by victoria-metrics-k8s-stack, want its default rules", n)
+	}
+}

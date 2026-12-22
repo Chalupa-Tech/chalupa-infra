@@ -109,10 +109,10 @@ func root(t *testing.T, m *snapshot.Snapshot, contracts map[string]string) strin
 	}
 	put(inventory.NamesFile, string(names))
 	put(checks.SchemaPath, `{"tables":[{"name":"public.x","comment":"Used for: a test."}]}`)
-	for _, rc := range inventory.AlertRuleCharts {
-		put(rc.Dir+"/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\n")
-		put(rc.Dir+"/templates/alert-rules.yaml", rulesFile)
-	}
+	put(inventory.KubeVersionFile, "k3s_version: \"v1.34.5+k3s1\"\n")
+	put(inventory.BootstrapDir+"/apps.yaml", "kind: Application\nmetadata: {name: rules}\nspec: {source: {path: k8s/platform/rules}, destination: {namespace: rules}}\n")
+	put("k8s/platform/rules/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\n")
+	put("k8s/platform/rules/templates/alert-rules.yaml", rulesFile)
 	for f, body := range contracts {
 		put("data-contracts/"+f, body)
 	}

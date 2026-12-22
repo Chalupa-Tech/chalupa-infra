@@ -20,6 +20,9 @@ Session 591 closed what still compiled past it: the cluster's reader and an inde
 The remaining rules resolve calls through type information and are held by `testdata/lintbad`, code written to each bypass of Codex review 345 #14 (`TestStaticCheckFlagsBadCode`).
 It reports two allowlisted exact matches (an API kind and a CSI driver name).
 
+The alert rules read are those of every application the bootstrap directory deploys, rendered with its pinned dependencies (`internal/inventory/deployed.go`, session 591).
+A dependency is read from the chart's own `charts/` or from `internal/inventory/charts/`; one that is in neither fails the check, and the error gives the `helm pull` command that adds it.
+
 The generator (`internal/collect/generator_test.go`) runs 517 well-formed wrong answers against the fake cluster.
 Each has a committed expectation (`testdata/generator.json`): the run stops, or exactly the named values change, to not read or to a conflict, and nothing else changes.
 A stop must name the read that was wrong, and a reading that changes keeps its reason in the expectation (session 591).

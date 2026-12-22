@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -35,6 +36,9 @@ const usage = `usage: data-register [-root DIR] [-retire NAME]... [-allow-errors
   check    fail on a missing or invalid contract, or a stale REPORT.md or INVENTORY.md`
 
 func main() {
+	// Helm logs a warning for each value a chart overrides with another shape;
+	// nothing here logs through this package
+	log.SetOutput(io.Discard)
 	root := flag.String("root", "", "repository root (default: found from the working directory)")
 	flag.Var(&retire, "retire", "collect: a stream or relation (schema.name) gone on purpose; repeat for each")
 	flag.BoolVar(&allowErrors, "allow-errors", false, "collect: write measured.json even though datasets have errors or the run has warnings (check then passes them)")

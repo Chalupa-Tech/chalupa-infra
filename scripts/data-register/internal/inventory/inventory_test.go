@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func write(t *testing.T, root, rel, body string) {
@@ -87,19 +85,36 @@ func rules(exprs ...string) string {
 	return s
 }
 
-// ruleChart writes a chart at AlertRuleCharts[0] with the given templates
-// and values, and a dependency that is not vendored, as the real one has.
+// obs is the application the rule fixtures deploy.
+const obs = "k8s/platform/observability"
+
+// ruleChart writes a repository whose one application is a chart at obs
+// with the given templates and values.
 func ruleChart(t *testing.T, root, values string, templates map[string]string) {
 	t.Helper()
-	dir := AlertRuleCharts[0].Dir
-	if err := os.RemoveAll(filepath.Join(root, dir)); err != nil {
+	if err := os.RemoveAll(filepath.Join(root, obs)); err != nil {
 		t.Fatal(err)
 	}
-	write(t, root, dir+"/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\ndependencies:\n  - name: victoria-metrics-k8s-stack\n    version: 0.72.5\n    repository: https://victoriametrics.github.io/helm-charts/\n")
-	write(t, root, dir+"/values.yaml", values)
+	deploys(t, root, "", obs)
+	write(t, root, obs+"/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\n")
+	write(t, root, obs+"/values.yaml", values)
 	for f, body := range templates {
-		write(t, root, dir+"/templates/"+f, body)
+		write(t, root, obs+"/templates/"+f, body)
 	}
+}
+
+// deploys writes the bootstrap directory with one ApplicationSet that
+// deploys the paths, and extra in its template's source.
+func deploys(t *testing.T, root, extra string, paths ...string) {
+	t.Helper()
+	b := "apiVersion: argoproj.io/v1alpha1\nkind: ApplicationSet\nmetadata: {name: core-apps}\nspec:\n  generators:\n    - list:\n        elements:\n"
+	for _, p := range paths {
+		b += "          - {name: " + filepath.Base(p) + ", path: " + p + ", namespace: observability}\n"
+	}
+	b += "  template:\n    metadata: {name: '{{name}}'}\n    spec:\n      source:\n        repoURL: https://example.com/r.git\n        targetRevision: HEAD\n        path: '{{path}}'\n" + extra +
+		"      destination: {namespace: '{{namespace}}'}\n"
+	write(t, root, BootstrapDir+"/core-apps-appset.yaml", b)
+	write(t, root, KubeVersionFile, "k3s_version: \"v1.34.5+k3s1\"\n")
 }
 
 func oneRuleFile(t *testing.T, root, body string) {
@@ -111,7 +126,7 @@ func TestStreams(t *testing.T) {
 	root := t.TempDir()
 	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
 	s, err := Streams(root)
-	if err != nil || s["EVENTS"] != AlertRuleCharts[0].Dir+"/templates/alert-rules.yaml" {
+	if err != nil || s["EVENTS"] != obs+"/templates/alert-rules.yaml" {
 		t.Fatalf("%v %v", s, err)
 	}
 	oneRuleFile(t, root, rules(`up == 0`))
@@ -187,6 +202,8 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 			[]string{"EVENTS", "HIDDEN"}, nil},
 		"an object with items, not a List kind": {"", head + "---\napiVersion: v1\nkind: Things\nitems:\n  - apiVersion: operator.victoriametrics.com/v1beta1\n    kind: VMRule\n    metadata: {name: l}\n    spec:\n      groups:\n        - name: g\n          rules:\n            - {alert: H, expr: 'nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0'}\n",
 			[]string{"EVENTS", "HIDDEN"}, nil},
+		"a rule gated on the cluster's version": {"", head + "{{- if semverCompare \">=1.34.0-0\" .Capabilities.KubeVersion.Version }}\n" + hidden + "{{- end }}\n",
+			[]string{"EVENTS", "HIDDEN"}, nil},
 		"a List of rules": {"", head + "---\napiVersion: v1\nkind: List\nitems:\n  - apiVersion: operator.victoriametrics.com/v1beta1\n    kind: VMRule\n    metadata: {name: l}\n    spec:\n      groups:\n        - name: g\n          rules:\n            - {alert: H, expr: 'nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0'}\n",
 			[]string{"EVENTS", "HIDDEN"}, nil},
 	} {
@@ -220,6 +237,8 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 		"a rule without an expression":   head + "        - alert: B\n          for: 5m\n",
 		"a VMRule of another API group":  strings.Replace(head, "operator.victoriametrics.com/v1beta1", "example.com/v1", 1),
 		"a PrometheusRule":               strings.Replace(head, "kind: VMRule", "kind: PrometheusRule", 1),
+		"a rule that is a Helm hook":     strings.Replace(head, "metadata:\n", "metadata:\n  annotations: {helm.sh/hook: test}\n", 1),
+		"a rule that is an Argo CD hook": strings.Replace(head, "metadata:\n", "metadata:\n  annotations: {argocd.argoproj.io/hook: PreSync}\n", 1),
 		"a template Helm cannot render":  head + "{{ include \"missing\" . }}\n",
 		"rendered text that is not YAML": head + "        - alert: [\n",
 	} {
@@ -228,11 +247,11 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 			t.Errorf("%s: read as the rules deployed", name)
 		}
 	}
-	// a rule file outside the charts read is refused, not left out
+	// a rule file no application deploys is refused, not left out
 	oneRuleFile(t, root, head)
 	write(t, root, "k8s/apps/x/templates/rules.yaml", head)
-	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "AlertRuleCharts") {
-		t.Errorf("a rule file outside the charts read: %v", err)
+	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "no application") {
+		t.Errorf("a rule file no application deploys: %v", err)
 	}
 	for re, want := range map[string][]string{
 		`(?:EVENTS|SCHWAB_MARKET)`:    {"EVENTS", "SCHWAB_MARKET"},
@@ -268,53 +287,6 @@ func TestStreamsInTheRepository(t *testing.T) {
 	for _, want := range []string{"EVENTS", "SCHWAB_MARKET", "SCHWAB_TOKENS"} {
 		if s[want] == "" {
 			t.Errorf("stream %s not found in the alert rules: %v", want, s)
-		}
-	}
-}
-
-// The release each chart is rendered as is the one ArgoCD renders: the
-// application with the chart's path has its name and namespace, and the
-// application template passes no Helm values.
-func TestRuleChartsMatchTheApplicationSet(t *testing.T) {
-	b, err := os.ReadFile("../../../../k8s/bootstrap/core-apps-appset.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var set struct {
-		Spec struct {
-			Generators []struct {
-				List struct {
-					Elements []map[string]string `yaml:"elements"`
-				} `yaml:"list"`
-			} `yaml:"generators"`
-			Template struct {
-				Spec struct {
-					Source map[string]any `yaml:"source"`
-				} `yaml:"spec"`
-			} `yaml:"template"`
-		} `yaml:"spec"`
-	}
-	if err := yaml.Unmarshal(b, &set); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := set.Spec.Template.Spec.Source["helm"]; ok {
-		t.Error("the application template passes Helm settings the render does not")
-	}
-	for _, rc := range AlertRuleCharts {
-		n := 0
-		for _, g := range set.Spec.Generators {
-			for _, e := range g.List.Elements {
-				if e["path"] != rc.Dir {
-					continue
-				}
-				n++
-				if e["name"] != rc.Release || e["namespace"] != rc.Namespace {
-					t.Errorf("%s: ArgoCD renders it as %s in %s, the register as %s in %s", rc.Dir, e["name"], e["namespace"], rc.Release, rc.Namespace)
-				}
-			}
-		}
-		if n != 1 {
-			t.Errorf("%s: %d applications deploy it, want 1", rc.Dir, n)
 		}
 	}
 }

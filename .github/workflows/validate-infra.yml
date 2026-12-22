@@ -189,10 +189,9 @@ jobs:
               - 'data-contracts/**'
               - 'scripts/data-register/**'
               - 'scripts/ci-tests/data-register-test.sh'
-              - 'k8s/apps/schwab/timescaledb/**'
-              - 'k8s/platform/nats/**'
-              - 'k8s/bootstrap/**'
-              - 'k8s/platform/observability/templates/alert-rules.yaml'
+              # Every application is rendered, for the alert rules in it.
+              - 'k8s/**'
+              - 'ansible/inventory/group_vars/all/vars.yml'
               - '.github/workflows/validate-infra.yml'
             sessionaccess:
               - 'k8s/platform/session-access/**'
