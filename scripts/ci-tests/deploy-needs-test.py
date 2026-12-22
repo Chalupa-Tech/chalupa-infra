@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""Tests what holds a deploy until the migrations it needs are there
+(docs/deploy-needs.md): scripts/deploy-needs/check.py on small trees, the
+PreSync Job of every chart that waits, and the retry in the ApplicationSet.
+
+The Job's own script runs here, taken from the rendered chart, against a stub
+psql. Needs python3 with PyYAML, helm and sh. No cluster, no network.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+CHECK = os.path.join(ROOT, "scripts/deploy-needs/check.py")
+MIGRATIONS = "k8s/apps/schwab/timescaledb/migrations"
+APPSET = "k8s/bootstrap/user-apps-appset.yaml"
+MET, UNMET = 0, 10
+DAY = 24 * 60 * 60
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(text if isinstance(text, bytes) else text.encode())
+
+
+class Temp(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="deploy-needs-test.")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+
+class Check(Temp):
+    """A tree with one chart that waits, and migrations 001 and 002."""
+
+    def setUp(self):
+        super().setUp()
+        self.chart = "k8s/apps/schwab/svc"
+        self.put(f"{self.chart}/Chart.yaml", "name: svc\n")
+        self.put(f"{self.chart}/templates/wait.yaml", '{{ .Files.Get "needs.yaml" }}\n')
+        self.put(f"{MIGRATIONS}/001_first.sql", "")
+        self.put(f"{MIGRATIONS}/002_second.sql", "")
+
+    def put(self, path, text):
+        write(os.path.join(self.dir, path), text)
+
+    def needs(self, text, name="needs.yaml"):
+        self.put(f"{self.chart}/{name}", text)
+
+    def run_check(self, *args):
+        r = subprocess.run([sys.executable, CHECK, *(args or [self.dir])], capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def refused(self, *said):
+        """The answer is neither yes nor "not yet", and says why."""
+        code, out = self.run_check()
+        self.assertNotIn(code, (MET, UNMET), out)
+        self.assertNotIn("Traceback", out)
+        for text in said:
+            self.assertIn(text, out)
+
+    def test_no_file_needs_nothing(self):
+        self.assertEqual(self.run_check()[0], MET)
+
+    def test_migrations_that_exist(self):
+        self.needs('---\n# why\nmigrations:   # these\n  - "001_first"\n\n  # and\n  - "002_second"  # new\n')
+        code, out = self.run_check()
+        self.assertEqual(code, MET, out)
+        self.assertIn("2 named", out)
+
+    def test_entries_need_no_indent_and_no_last_newline(self):
+        self.needs('migrations:\n- "001_first"\n- "002_second"')
+        self.assertEqual(self.run_check()[0], MET)
+
+    def test_a_migration_that_does_not_exist(self):
+        self.needs('migrations:\n  - "001_first"\n  - "003_third"\n')
+        code, out = self.run_check()
+        self.assertEqual(code, UNMET, out)
+        self.assertIn(f"{self.chart} needs migration 003_third", out)
+        self.assertNotIn("001_first", out)
+
+    def test_a_name_is_matched_whole(self):
+        for name in ("001_firs", "001_first_x", "002_first"):
+            with self.subTest(name):
+                self.needs(f'migrations:\n  - "{name}"\n')
+                self.assertEqual(self.run_check()[0], UNMET)
+
+    def test_a_folder_is_not_a_migration(self):
+        self.put(f"{MIGRATIONS}/003_third.sql/x", "")
+        self.needs('migrations:\n  - "003_third"\n')
+        self.assertEqual(self.run_check()[0], UNMET)
+
+    def test_every_chart_is_looked_at(self):
+        self.needs('migrations:\n  - "001_first"\n')
+        for path in ("k8s/apps/other", "k8s/platform/deep/er"):
+            self.put(f"{path}/Chart.yaml", "name: o\n")
+            self.put(f"{path}/templates/w.yaml", '"needs.yaml"')
+            self.put(f"{path}/needs.yaml", 'migrations:\n  - "009_missing"\n')
+        code, out = self.run_check()
+        self.assertEqual(code, UNMET, out)
+        self.assertIn("k8s/apps/other needs", out)
+        self.assertIn("k8s/platform/deep/er needs", out)
+
+    def test_unreadable_wins_over_unmet(self):
+        self.needs('migrations:\n  - "009_missing"\n')
+        self.put("k8s/apps/other/needs.yaml", "")
+        self.refused("k8s/apps/other/needs.yaml", "009_missing")
+
+    def test_refused_text(self):
+        one = 'migrations:\n  - "001_first"\n'
+        for what, text, said in [
+            ("an empty file", "", "empty"),
+            ("only a comment", "# migrations:\n", "empty"),
+            ("a typo in the key", 'migration:\n  - "001_first"\n', "unknown key 'migration'"),
+            ("a key that does not exist yet", one + "services:\n", "unknown key 'services'"),
+            ("a key in another case", 'Migrations:\n  - "001_first"\n', "unknown key"),
+            ("no entry", "migrations:\n", "lists nothing"),
+            ("an empty list", "migrations: []\n", "line 1"),
+            ("a list on one line", 'migrations: ["001_first"]\n', "line 1"),
+            ("the key twice", one + one, "twice"),
+            ("an entry twice", one + '  - "001_first"\n', "listed twice"),
+            ("an entry before the key", '- "001_first"\n' + one, "line 1"),
+            ("no quotes: YAML reads 026_1 as a number", "migrations:\n  - 001_first\n", "line 2"),
+            ("the .sql ending", 'migrations:\n  - "001_first.sql"\n', "not a migration's name"),
+            ("a path", 'migrations:\n  - "../001_first"\n', "not a migration's name"),
+            ("two digits", 'migrations:\n  - "01_first"\n', "not a migration's name"),
+            ("shell in a name", 'migrations:\n  - "001_first; true"\n', "not a migration's name"),
+            ("a nested entry", one + '    - "002_second"\n', "indented differently"),
+            ("a tab", 'migrations:\n\t- "001_first"\n', "character"),
+            ("Windows line ends", one.replace("\n", "\r\n"), "character"),
+            ("a line end only YAML sees", "# a\u2028services:\n" + one, "character"),
+            ("a comment glued to an entry", 'migrations:\n  - "001_first"#x\n', "line 2"),
+            ("a second document", one + "---\n" + 'migrations:\n  - "009_x"\n', "line 3"),
+            ("two document starts", "---\n---\n" + one, "line 2"),
+            ("not UTF-8", b"migrations:\n  - \"001_first\"\n# \xff\n", "decode"),
+        ]:
+            with self.subTest(what):
+                self.needs(text)
+                self.refused(f"{self.chart}/needs.yaml", said)
+
+    def test_accepted_text_means_the_same_as_yaml(self):
+        text = '---\n# a: b\nmigrations: # c\n\n  - "001_first" # d\n  # - "x"\n  - "002_second"\n'
+        self.needs(text)
+        self.assertEqual(self.run_check()[0], MET)
+        self.assertEqual(yaml.safe_load(text), {"migrations": ["001_first", "002_second"]})
+
+    def test_a_misnamed_file(self):
+        for name in ("needs.yml", "need.yaml", "Needs.yaml"):
+            with self.subTest(name):
+                self.needs('migrations:\n  - "001_first"\n', name)
+                self.refused("must be named needs.yaml")
+                os.remove(os.path.join(self.dir, self.chart, name))
+
+    def test_a_file_that_cannot_be_opened(self):
+        path = os.path.join(self.dir, self.chart, "needs.yaml")
+        with self.subTest("a dangling link"):
+            os.symlink("nowhere", path)
+            self.refused("needs.yaml")
+            os.remove(path)
+        with self.subTest("a folder"):
+            os.mkdir(path)
+            self.refused("needs.yaml")
+
+    def test_a_file_no_chart_reads(self):
+        self.needs('migrations:\n  - "001_first"\n')
+        os.remove(os.path.join(self.dir, self.chart, "templates/wait.yaml"))
+        self.refused("would not wait")
+        self.put("k8s/apps/nochart/needs.yaml", 'migrations:\n  - "001_first"\n')
+        self.refused("not beside a Chart.yaml")
+
+    def test_no_migrations_folder(self):
+        shutil.rmtree(os.path.join(self.dir, MIGRATIONS))
+        self.needs('migrations:\n  - "001_first"\n')
+        self.refused("does not exist")
+
+    def test_not_a_tree(self):
+        shutil.rmtree(os.path.join(self.dir, "k8s"))
+        self.refused("cannot read the tree")
+
+    def test_usage(self):
+        self.assertNotIn(self.run_check(self.dir, "x")[0], (MET, UNMET))
+
+
+def charts_that_wait():
+    """Charts with a template that reads needs.yaml, from the repository's root."""
+    found = []
+    for folder, _, files in os.walk(os.path.join(ROOT, "k8s")):
+        if os.path.basename(folder) == "templates":
+            for name in files:
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    if '"needs.yaml"' in f.read():
+                        found.append(os.path.relpath(os.path.dirname(folder), ROOT))
+    return sorted(set(found))
+
+
+class Chart(Temp):
+    """Every chart that waits, rendered with needs of the test's own."""
+
+    def render(self, chart, needs):
+        copy = os.path.join(self.dir, "chart")
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(os.path.join(ROOT, chart), copy)
+        path = os.path.join(copy, "needs.yaml")
+        if os.path.exists(path):
+            os.remove(path)
+        if needs is not None:
+            write(path, needs)
+        return subprocess.run(["helm", "template", "t", copy], capture_output=True, text=True)
+
+    def jobs(self, chart, needs):
+        r = self.render(chart, needs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [d for d in yaml.safe_load_all(r.stdout) if d and d["kind"] == "Job"
+                and "PreSync" in d["metadata"].get("annotations", {}).get("argocd.argoproj.io/hook", "")]
+
+    def test_go_market_store_waits(self):
+        self.assertIn("k8s/apps/schwab/go-market-store", charts_that_wait())
+
+    def test_no_needs_no_job(self):
+        for chart in charts_that_wait():
+            with self.subTest(chart):
+                self.assertEqual(self.jobs(chart, None), [])
+
+    def test_the_job(self):
+        for chart in charts_that_wait():
+            with self.subTest(chart):
+                (job,) = self.jobs(chart, 'migrations:\n  - "001_first"\n  - "002_second"\n')
+                notes, spec = job["metadata"]["annotations"], job["spec"]
+                self.assertEqual(notes["argocd.argoproj.io/hook"], "PreSync")
+                # A Job is immutable: without this the second attempt cannot start.
+                self.assertIn("BeforeHookCreation", notes["argocd.argoproj.io/hook-delete-policy"])
+                self.assertEqual(spec["backoffLimit"], 0)
+                self.assertEqual(spec["template"]["spec"]["restartPolicy"], "Never")
+                (box,) = spec["template"]["spec"]["containers"]
+                env = {e["name"]: e.get("value") for e in box["env"]}
+                self.assertEqual(env["NEEDED"], "001_first 002_second")
+                # Two minutes to look, and time to pull the image on top.
+                self.assertEqual(env["WAIT_SECONDS"], "120")
+                self.assertGreaterEqual(spec["activeDeadlineSeconds"], 180)
+                # A rollback waits for a running attempt to end.
+                self.assertLessEqual(spec["activeDeadlineSeconds"], 300)
+                self.assertTrue(box["resources"]["requests"] and box["resources"]["limits"])
+
+    def test_the_chart_refuses_what_the_check_refuses(self):
+        for chart in charts_that_wait():
+            for what, needs in [
+                ("empty", ""), ("no entry", "migrations:\n"), ("an empty list", "migrations: []\n"),
+                ("a typo in the key", 'migration:\n  - "001_first"\n'),
+                ("another key", 'migrations:\n  - "001_first"\nservices: {}\n'),
+                ("a word for a list", "migrations: 001_first\n"),
+                ("a number", "migrations:\n  - 026_1\n"),
+                ("shell in a name", 'migrations:\n  - "001_first; true"\n'),
+                ("not YAML", "a: b: c\n"),
+            ]:
+                with self.subTest(what, chart=chart):
+                    self.assertNotEqual(self.render(chart, needs).returncode, 0)
+
+    # -- the script ---------------------------------------------------------
+
+    def wait(self, chart, answers, seconds):
+        """Run the Job's script. Each answer is (exit code, output) of one
+        psql call; the last one repeats. Returns (exit code, output, calls)."""
+        (job,) = self.jobs(chart, 'migrations:\n  - "001_first"\n  - "002_second"\n')
+        (box,) = job["spec"]["template"]["spec"]["containers"]
+        stub = os.path.join(self.dir, "bin")
+        shutil.rmtree(stub, ignore_errors=True)
+        for i, (code, text) in enumerate(answers, 1):
+            write(f"{stub}/answer{i}", text)
+            write(f"{stub}/code{i}", str(code))
+        write(f"{stub}/psql", '#!/bin/sh\nd=$(dirname "$0"); echo x >> "$d/calls"\n'
+              'n=$(grep -c x "$d/calls"); [ -f "$d/answer$n" ] || n=$(ls "$d" | grep -c "^answer")\n'
+              'cat "$d/answer$n"; exit "$(cat "$d/code$n")"\n')
+        write(f"{stub}/sleep", "#!/bin/sh\nexit 0\n")
+        for name in ("psql", "sleep"):
+            os.chmod(f"{stub}/{name}", 0o755)
+        env = {"PATH": f"{stub}:{os.environ['PATH']}", "NEEDED": "001_first 002_second", "WAIT_SECONDS": str(seconds)}
+        r = subprocess.run(box["command"], env=env, capture_output=True, text=True, timeout=60)
+        with open(f"{stub}/calls") as f:
+            return r.returncode, r.stdout + r.stderr, len(f.readlines())
+
+    def test_the_script(self):
+        both = (0, "000_zero.sql\n001_first.sql\n002_second.sql\n")
+        denied = (1, "ERROR:  permission denied for schema migrations")
+        for chart in charts_that_wait():
+            with self.subTest("all applied", chart=chart):
+                self.assertEqual(self.wait(chart, [both], 0)[0], 0)
+            with self.subTest("one is missing: it is named, and the other is not", chart=chart):
+                code, out, _ = self.wait(chart, [(0, "001_first.sql\n")], 0)
+                self.assertNotEqual(code, 0)
+                self.assertIn("not applied yet: 002_second", out)
+            with self.subTest("a longer name is another migration", chart=chart):
+                self.assertNotEqual(self.wait(chart, [(0, "001_first.sql\n002_second_x.sql\n1002_second.sql\n")], 0)[0], 0)
+            with self.subTest("nothing applied", chart=chart):
+                self.assertNotEqual(self.wait(chart, [(0, "")], 0)[0], 0)
+            with self.subTest("the login may not read the list: not yet, not a pass", chart=chart):
+                code, out, _ = self.wait(chart, [denied], 0)
+                self.assertNotEqual(code, 0)
+                self.assertIn("permission denied", out)
+            with self.subTest("psql fails with the list on its output", chart=chart):
+                self.assertNotEqual(self.wait(chart, [(2, both[1])], 0)[0], 0)
+            with self.subTest("denied, then missing, then applied: passes in one attempt", chart=chart):
+                code, out, calls = self.wait(chart, [denied, (0, "001_first.sql\n"), both], 30)
+                self.assertEqual((code, calls), (0, 3), out)
+            with self.subTest("it keeps asking until the time is up", chart=chart):
+                code, _, calls = self.wait(chart, [denied], 2)
+                self.assertNotEqual(code, 0)
+                self.assertGreater(calls, 1)
+
+
+def seconds(text):
+    return int(text[:-1]) * {"s": 1, "m": 60, "h": 3600}[text[-1]]
+
+
+class AppSet(unittest.TestCase):
+    def setUp(self):
+        with open(os.path.join(ROOT, APPSET)) as f:
+            self.spec = yaml.safe_load(f)["spec"]
+        self.lists = [g["list"] for g in self.spec["generators"]]
+        self.shared = self.spec["template"]["spec"]
+
+    def policy(self, generator):
+        return (generator.get("template") or {}).get("spec", {}).get("syncPolicy") or self.shared["syncPolicy"]
+
+    def test_every_app_is_listed_once(self):
+        for field in ("name", "path"):
+            got = [e[field] for g in self.lists for e in g["elements"]]
+            self.assertEqual(sorted(got), sorted(set(got)))
+
+    def test_a_chart_that_waits_is_retried_for_a_day_on_the_newest_commit(self):
+        paths = {e["path"]: self.policy(g) for g in self.lists for e in g["elements"]}
+        for chart in charts_that_wait():
+            with self.subTest(chart):
+                retry = paths[chart].get("retry") or {}
+                self.assertIs(retry.get("refresh"), True)
+                pause = seconds(retry["backoff"]["maxDuration"])
+                self.assertGreaterEqual(retry["limit"] * (120 + pause), DAY)
+                # A rollback takes at most an attempt and a pause to start.
+                self.assertLessEqual(pause, 5 * 60)
+
+    def test_only_a_chart_that_waits_is_retried(self):
+        # The database is in this file: a day of retries would run a failing
+        # migration again every few minutes.
+        waits = charts_that_wait()
+        for g in self.lists:
+            if self.policy(g).get("retry"):
+                self.assertEqual([e["path"] for e in g["elements"] if e["path"] not in waits], [])
+
+    def test_a_list_with_its_own_template_changes_only_the_retry(self):
+        for g in self.lists:
+            own = (g.get("template") or {}).get("spec")
+            if own:
+                policy = {k: v for k, v in own["syncPolicy"].items() if k != "retry"}
+                self.assertEqual(policy, self.shared["syncPolicy"])
+                self.assertEqual(own["destination"], self.shared["destination"])
+                self.assertEqual(own["project"], self.shared["project"])
+                self.assertNotIn("source", own)
+                self.assertEqual(g["template"]["metadata"], {})
+
+    def test_an_app_can_be_paused(self):
+        # As the runbook says (docs/runbooks/argocd-pause-app.md): the field is
+        # ignored, and no template sets it.
+        ignored = [p for d in self.spec["ignoreApplicationDifferences"] for p in d["jsonPointers"]]
+        self.assertIn("/spec/syncPolicy/automated/enabled", ignored)
+        for g in self.lists:
+            self.assertNotIn("enabled", self.policy(g)["automated"])
+
+
+if __name__ == "__main__":
+    unittest.main()

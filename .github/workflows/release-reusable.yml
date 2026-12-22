@@ -594,6 +594,16 @@ jobs:
           repository: Chalupa-Tech/chalupa-infra
           token: ${{ secrets.GH_PAT }}
 
+      # For its deploy/needs.yaml, as it was in this version.
+      - name: Checkout the released version
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: refs/tags/v${{ needs.release.outputs.version }}
+          token: ${{ secrets.GH_PAT }}
+          persist-credentials: false
+          path: source
+
       # "Re-run failed jobs" on an older release reuses that release's
       # version, and this job checks out chalupa-infra's main as it is now.
       # Deploy only when main runs an older version: when it already runs
@@ -755,6 +765,47 @@ jobs:
           echo "Updated $VALUES_PATH to tag: $VERSION"
           cat "$VALUES_PATH"
 
+      # What this version needs travels with it, in the same commit, so a
+      # revert puts back the old version's needs too (docs/deploy-needs.md in
+      # chalupa-infra). A repository without the file deploys as before.
+      - name: Copy what the version needs
+        if: steps.deployed.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          NEEDS_PATH="$(dirname "$VALUES_PATH")/needs.yaml"
+          if [[ ! -d source/.git ]]; then
+            echo "::error::$SOURCE_REPO $VERSION is not checked out in source/, so what it needs is not known."
+            exit 1
+          fi
+          # A name close to the right one would be a need nobody checks.
+          if [[ -d source/deploy ]]; then
+            WRONG=$(find source/deploy -maxdepth 1 \( -iname 'need.y*ml' -o -iname 'needs.y*ml' \) ! -name needs.yaml)
+            if [[ -n "$WRONG" ]]; then
+              echo "::error::$SOURCE_REPO has ${WRONG#source/}; the file must be named deploy/needs.yaml."
+              exit 1
+            fi
+          fi
+          if [[ -e source/deploy/needs.yaml || -L source/deploy/needs.yaml ]]; then
+            if [[ ! -f source/deploy/needs.yaml || -L source/deploy/needs.yaml ]]; then
+              echo "::error::deploy/needs.yaml in $SOURCE_REPO is not a regular file."
+              exit 1
+            fi
+            cp source/deploy/needs.yaml "$NEEDS_PATH"
+            echo "Copied deploy/needs.yaml to $NEEDS_PATH:"
+            cat "$NEEDS_PATH"
+          else
+            rm -f "$NEEDS_PATH"
+            echo "$SOURCE_REPO $VERSION has no deploy/needs.yaml: it needs nothing first."
+          fi
+          # A file that cannot be read stops here, before there is a pull
+          # request. A need that is not met yet does not: the next step waits.
+          RC=0
+          python3 scripts/deploy-needs/check.py || RC=$?
+          if [[ "$RC" != 0 && "$RC" != 10 ]]; then
+            echo "::error::What the versions need could not be read; see the lines above."
+            exit 1
+          fi
+
       - name: Create PR and merge
         if: steps.deployed.outputs.skip == 'false'
         env:
@@ -776,10 +827,33 @@ jobs:
             exit 1
           fi
 
+          # Deploys of this service that still wait for something. They change
+          # the same line as this one, so only the newest can merge.
+          WAITING=$(gh pr list --base main --state open --label waiting --limit 100 \
+            --json number,headRefName,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | .[] | [.number, .headRefName] | @tsv')
+          OLDER=()
+          while IFS=$'\t' read -r NUMBER HEAD; do
+            OTHER="${HEAD#"ci/${IMAGE_NAME}-"}"
+            [[ "$OTHER" != "$HEAD" && "$OTHER" != "$VERSION" && "$OTHER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+            if [[ "$(printf '%s\n' "$OTHER" "$VERSION" | sort -V | tail -n 1)" == "$OTHER" ]]; then
+              REASON="$IMAGE_NAME $OTHER, newer than $VERSION, already waits to deploy (chalupa-infra #$NUMBER); this release is superseded."
+              echo "::notice title=No deploy::$REASON"
+              printf '### No deploy\n\n%s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            OLDER+=("$NUMBER")
+          done <<< "$WAITING"
+
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
-          git add -A
+          # By name: the released version is checked out in source/.
+          NEEDS_PATH="$(dirname "$VALUES_PATH")/needs.yaml"
+          git add -- "$VALUES_PATH"
+          if [[ -e "$NEEDS_PATH" || -n "$(git ls-files -- "$NEEDS_PATH")" ]]; then
+            git add -A -- "$NEEDS_PATH"
+          fi
           git commit -m "deploy: ${IMAGE_NAME} ${VERSION}"
           # Force: a rerun after a failed earlier attempt finds the branch.
           git push --force origin "HEAD:refs/heads/$BRANCH"
@@ -803,6 +877,53 @@ jobs:
               --base main)
           fi
           echo "Deploy PR: $PR_URL"
+
+          for NUMBER in ${OLDER[@]+"${OLDER[@]}"}; do
+            gh pr close "$NUMBER" --delete-branch --comment "Superseded by $PR_URL, which deploys ${IMAGE_NAME} ${VERSION}."
+          done
+
+          # Is everything it needs on main? If not, leave the PR open with the
+          # label `waiting`: deploy-waiting.yml in chalupa-infra tries it again
+          # after every push to main. Label first, then look once more: a
+          # migration that lands before the label is seen by this second look,
+          # and one that lands after it starts a run that finds the label.
+          REPORT=$(mktemp "${RUNNER_TEMP}/needs.XXXXXX")
+          on_main() {
+            RC=0
+            scripts/deploy-needs/check-on-main.sh "$HEAD_SHA" > "$REPORT" 2>&1 || RC=$?
+            cat "$REPORT"
+          }
+          on_main
+          if [[ "$RC" == 10 ]]; then
+            gh label create waiting --force --color fbca04 \
+              --description "A deploy that merges itself once what it needs is on main"
+            gh pr edit "$PR_URL" --add-label waiting
+            on_main
+            if [[ "$RC" == 10 ]]; then
+              gh pr comment "$PR_URL" --body "Waiting. This merges itself once everything it needs is on \`main\`:
+
+          \`\`\`
+          $(cat "$REPORT")
+          \`\`\`"
+              echo "::notice title=Deploy waits::$PR_URL waits: $(tr '\n' ' ' < "$REPORT")"
+              {
+                echo "### Deploy waits"
+                echo ""
+                echo "$PR_URL merges itself once this is on main:"
+                echo ""
+                sed 's/^/- /' "$REPORT"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [[ "$RC" != 0 ]] || gh pr edit "$PR_URL" --remove-label waiting
+          fi
+          if [[ "$RC" == 20 ]]; then
+            echo "::error::$PR_URL conflicts with chalupa-infra main; rerun this job to compare again."
+            exit 1
+          elif [[ "$RC" != 0 ]]; then
+            echo "::error::Whether main has what $PR_URL needs could not be checked."
+            exit 1
+          fi
 
           # GitHub refuses --auto when nothing is pending (the PR is already
           # clean). Merge directly then; any other refusal fails the job.

@@ -1,0 +1,37 @@
+---
+# Merges the deploy pull requests labelled `waiting` once what they need is on
+# main (docs/deploy-needs.md). Every push to main can be the one they wait for.
+name: Deploy Waiting
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# One run at a time, never cancelled: a run can be between its check and its
+# merge. GitHub keeps one run pending, and that one reads the newest main.
+concurrency:
+  group: deploy-waiting
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge what no longer waits
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # The merge base of a pull request that has waited for a while.
+          fetch-depth: 0
+
+      - name: Try the waiting pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: scripts/deploy-needs/merge-waiting.sh

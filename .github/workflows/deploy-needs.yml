@@ -1,0 +1,44 @@
+---
+# Everything each deployed version needs is in the tree (docs/deploy-needs.md).
+#
+# On every pull request, with no path filter: a pull request that removes a
+# migration, or puts back an older version, matters as much as one that
+# changes a needs file. A deploy pull request that waits for a migration is
+# red here until the migration is merged, and says which one it is.
+name: Deploy Needs
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-needs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Every version has what it needs
+    runs-on: ubuntu-latest
+    steps:
+      # The pull request merged into main, which is what would deploy.
+      - uses: actions/checkout@v4
+
+      - name: Check
+        run: python3 scripts/deploy-needs/check.py
+
+  test:
+    name: Deploy Needs Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the check, the charts that wait and the ApplicationSet
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/deploy-needs-test.py
+
+      - name: Test the merge of waiting pull requests
+        run: scripts/ci-tests/deploy-waiting-test.sh
