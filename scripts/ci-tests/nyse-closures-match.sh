@@ -42,7 +42,7 @@ compare() {
   [ -n "$files" ] || fail "no migration names nyse_closures"
   sql -c "CREATE ROLE notify NOLOGIN" -c "CREATE ROLE monthly_report NOLOGIN" || fail "the roles were not created"
   while IFS= read -r f; do
-    sql --single-transaction -f "$f" >/dev/null || fail "$(basename "$f") did not apply"
+    sql --single-transaction -f "$f" >/dev/null || fail "$(basename "$f") did not apply (a grant to another role needs that role created above)"
   done <<<"$files"
   sql -c "SELECT to_char(closed_on, 'YYYY-MM-DD') FROM public.nyse_closures" >"$work/rows" || fail "the table was not read"
   sort -u "$work/rows" >"$work/table"
