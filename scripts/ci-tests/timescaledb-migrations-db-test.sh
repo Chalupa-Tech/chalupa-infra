@@ -2853,32 +2853,30 @@ grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for a
 sql "DROP TABLE nyse_closures"
 out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
 
-echo "== the services' logins read which migrations have run, and nothing else in that schema (042)"
-# Every login the Cluster manages, but Grafana's two and the model's. A new one that a service uses is added by a
-# migration.
-readers042="$(RENDER="$work/render.yaml" python3 -I -c '
+echo "== go-market-store's login reads which migrations have run, and nothing else in that schema; no other login does (042)"
+all042="$(sql "SELECT string_agg(name, ',' ORDER BY name COLLATE \"C\") FROM migrations.schema_migrations")"
+# As the PreSync Job of k8s/apps/schwab/go-market-store asks.
+[ "$(sql "SET ROLE marketstore; SELECT name FROM migrations.schema_migrations" | LC_ALL=C sort | paste -sd , -)" = "$all042" ] \
+  || fail "042: marketstore does not see every applied migration"
+for stmt in "SELECT checksum FROM migrations.schema_migrations" "SELECT applied_at FROM migrations.schema_migrations" \
+            "SELECT * FROM migrations.schema_migrations" \
+            "INSERT INTO migrations.schema_migrations (name, checksum) VALUES ('999_x.sql', 'y')" \
+            "UPDATE migrations.schema_migrations SET name = name" "DELETE FROM migrations.schema_migrations" \
+            "TRUNCATE migrations.schema_migrations" "CREATE TABLE migrations.x (i int)"; do
+  if out="$(sql "SET ROLE marketstore; $stmt" 2>&1)"; then fail "042: marketstore could run: $stmt"; fi
+  grep -q 'permission denied' <<<"$out" || fail "042: marketstore was refused '$stmt' for another reason: $out"
+done
+[ "$(sql "SELECT has_function_privilege('marketstore', 'migrations.create_restricted_schema(name, name, name[], name[])', 'EXECUTE')")" = f ] \
+  || fail "042: marketstore may create a restricted schema"
+# Every other login the Cluster manages (here they are made NOLOGIN, so the chart is asked).
+others042="$(RENDER="$work/render.yaml" python3 -I -c '
 import os, yaml
 c = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"][0]
-print(*sorted(r["name"] for r in c["spec"]["managed"]["roles"] if r["login"] and not r["name"].startswith("grafana") and r["name"] != "rig_reader"))')"
-[ "$(wc -w <<<"$readers042" | tr -d ' ')" -ge 8 ] || fail "042: only these logins were found: $readers042"
-all042="$(sql "SELECT string_agg(name, ',' ORDER BY name) FROM migrations.schema_migrations")"
-for role in $readers042; do
-  # As the PreSync Job of k8s/apps/schwab/go-market-store asks.
-  [ "$(sql "SET ROLE $role; SELECT name FROM migrations.schema_migrations" | sort | paste -sd , -)" = "$(tr , '\n' <<<"$all042" | sort | paste -sd , -)" ] \
-    || fail "042: $role does not see every applied migration"
-  for stmt in "SELECT checksum FROM migrations.schema_migrations" "SELECT applied_at FROM migrations.schema_migrations" \
-              "SELECT * FROM migrations.schema_migrations" \
-              "INSERT INTO migrations.schema_migrations (name, checksum) VALUES ('999_x.sql', 'y')" \
-              "UPDATE migrations.schema_migrations SET name = name" "DELETE FROM migrations.schema_migrations" \
-              "TRUNCATE migrations.schema_migrations" "CREATE TABLE migrations.x (i int)"; do
-    if out="$(sql "SET ROLE $role; $stmt" 2>&1)"; then fail "042: $role could run: $stmt"; fi
-    grep -q 'permission denied' <<<"$out" || fail "042: $role was refused '$stmt' for another reason: $out"
-  done
-  [ "$(sql "SELECT has_function_privilege('$role', 'migrations.create_restricted_schema(name, name, name[], name[])', 'EXECUTE')")" = f ] \
-    || fail "042: $role may create a restricted schema"
-done
-for role in $(sql "SELECT rolname FROM pg_roles WHERE rolname LIKE 'grafana%' OR rolname = 'rig_reader'"); do
+print(*sorted(r["name"] for r in c["spec"]["managed"]["roles"] if r.get("login") and r["name"] != "marketstore"))')"
+[ "$(wc -w <<<"$others042" | tr -d ' ')" -ge 9 ] || fail "042: only these other logins were found: $others042"
+for role in $others042; do
   if out="$(sql "SET ROLE $role; SELECT name FROM migrations.schema_migrations" 2>&1)"; then fail "042: $role can read the ledger"; fi
+  grep -q 'permission denied' <<<"$out" || fail "042: $role was refused for another reason: $out"
 done
 # The only thing in the schema that is not the superuser's alone is that one column.
 [ "$(sql "SELECT coalesce(string_agg(DISTINCT c.relname || coalesce('.' || a.attname, ''), ','), '') FROM pg_class c

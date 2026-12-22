@@ -3021,7 +3021,7 @@ Limitations: No receipt stamp and no primary key; `time` is the only clock and d
 
 The ledger of numbered SQL migrations the timescaledb-migrate Job has applied, with the checksum of each file.
 The migration runner reads it to skip applied files and to fail on a file edited after it was applied; read by hand to see what a database has.
-Limitations: Row-level security is on. The services' logins may read the column `name` (migration 042) and write nothing; Grafana's logins and rig_reader cannot read it. It sits in its own schema `migrations`, not public.
+Limitations: Row-level security is on. go-market-store's login may read the column `name` (migration 042) and write nothing; no other application login can read it. It sits in its own schema `migrations`, not public.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

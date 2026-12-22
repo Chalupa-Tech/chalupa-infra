@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added (platform phase 159: the services can read which migrations have run)
+### Added (platform phase 159: go-market-store can read which migrations have run)
 
-- Market migration 042: the services' logins read the names in `migrations.schema_migrations`, and nothing else in that schema, so an update can wait for the migration it needs (`docs/deploy-needs.md`).
+- Market migration 042: go-market-store's login reads the names in `migrations.schema_migrations`, and nothing else in that schema, so its update can wait for the migrations it needs (`docs/deploy-needs.md`).
 
 ### Added (data-boundaries phase 3a: logins for NATS, not required yet)
 

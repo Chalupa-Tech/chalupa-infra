@@ -63,8 +63,8 @@ CREATE TABLE IF NOT EXISTS migrations.schema_migrations (
 );
 -- With row-level security on, a role without a policy can neither read nor
 -- forge ledger rows, whatever it is granted; superusers (this Job) bypass it.
--- The one policy, in the market database, lets the services' logins read the
--- names (its migration 042).
+-- The one policy, in the market database, lets go-market-store's login read
+-- the names (its migration 042).
 ALTER TABLE migrations.schema_migrations ENABLE ROW LEVEL SECURITY;
 DO \$\$ BEGIN
   IF (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'migrations') <> current_user

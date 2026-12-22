@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: The ledger of numbered SQL migrations the timescaledb-migrate Job has applied, with the checksum of each file.
   usage: The migration runner reads it to skip applied files and to fail on a file edited after it was applied; read by hand to see what a database has.
-  limitations: Row-level security is on. The services' logins may read the column `name` (migration 042) and write nothing; Grafana's logins and rig_reader cannot read it. It sits in its own schema `migrations`, not public.
+  limitations: Row-level security is on. go-market-store's login may read the column `name` (migration 042) and write nothing; no other application login can read it. It sits in its own schema `migrations`, not public.
 servers:
   - server: timescaledb
     type: postgresql
