@@ -1327,6 +1327,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^quote_fundamentals:(UPDATE
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(securities|security_symbols|security_id_runs):(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 036 takes UPDATE and DELETE on schwab_asset_types away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^schwab_asset_types:(UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 040 takes every write on the NYSE closures away from the store: only a migration writes the calendar.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^nyse_closures:(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 033 takes the live account's tables away from grafana (checked in its own section).
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
