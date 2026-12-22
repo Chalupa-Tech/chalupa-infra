@@ -2804,5 +2804,8 @@ for role in notify monthly_report; do
   [ "$(closed 2026-12-24 "$role")" = 0 ] || fail "040: a half day is a closure"
   [ "$(sql "SELECT has_table_privilege('$role', 'nyse_closures', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "040: $role can write the closures"
 done
+# 020's default privileges would give marketstore writes on a new table; 040 takes them back.
+[ "$(sql "SELECT has_table_privilege('marketstore', 'nyse_closures', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] \
+  || fail "040: marketstore can write the closures"
 
 echo "ok"

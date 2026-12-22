@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: Every weekday the NYSE does not trade, one row per date, so a service can tell a market day from a holiday without asking Schwab (notifications phase 3).
   usage: Read by go-notify, as notify (the close summary and the morning message) and as monthly_report (the monthly message).
-  limitations: "Created and filled by migration 040_nyse_closures.sql from go-schwab-feed's internal/feed/nyse_closures.txt, which go-schwab-feed still reads itself, so a new closure goes into both (.github/workflows/nyse-closures.yml fails while they differ). Covers 1984-11-01 to 2030-12-31: a date after it is not listed and would read as a trading day. Dates after 2026 are the rules projected, so a closure announced later (a day of mourning) is missing until a migration adds it. Half days are sessions and are not listed; weekends are not listed."
+  limitations: "Created and filled by migration 040_nyse_closures.sql from go-schwab-feed's internal/feed/nyse_closures.txt, which go-schwab-feed still reads itself, so a new closure goes into both (.github/workflows/nyse-closures.yml fails while they differ). Covers 1984-11-01 to 2030-12-31: a date after it is not listed and would read as a trading day. Dates after 2026 are the rules projected, so a closure announced later (a day of mourning) is missing until a migration adds it. Half days are sessions and are not listed; weekends are not listed. Only a migration writes it."
 servers:
   - server: timescaledb
     type: postgresql

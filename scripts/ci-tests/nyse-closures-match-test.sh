@@ -14,7 +14,7 @@ cat >"$work/bin/psql" <<'STUB'
 #!/usr/bin/env bash
 for a in "$@"; do
   case "$a" in
-    *"SELECT to_char"*) cat "$STUB_TABLE"; exit "${STUB_SELECT:-0}" ;;
+    *"SELECT closed_on::text"*) cat "$STUB_TABLE"; exit "${STUB_SELECT:-0}" ;;
     -f) exit "${STUB_APPLY:-0}" ;;
     *"CREATE ROLE"*) exit "${STUB_ROLE:-0}" ;;
   esac

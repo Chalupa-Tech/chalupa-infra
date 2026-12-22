@@ -72,3 +72,5 @@ INSERT INTO public.nyse_closures (closed_on) VALUES
 ON CONFLICT (closed_on) DO NOTHING;
 
 GRANT SELECT ON public.nyse_closures TO notify, monthly_report;
+-- Only a migration writes the calendar: take back what 020's default privileges gave marketstore on the new table.
+REVOKE INSERT, UPDATE, DELETE ON public.nyse_closures FROM marketstore;

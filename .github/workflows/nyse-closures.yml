@@ -25,11 +25,11 @@ jobs:
     name: Table matches go-schwab-feed
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    env:
-      # A fork's pull request gets no secrets.
-      FORK: >-
-        ${{ github.event_name == 'pull_request'
-        && github.event.pull_request.head.repo.full_name != github.repository }}
+    # A fork's pull request gets no token for the private go-schwab-feed: the job shows as skipped, never as
+    # passed, and the daily run on main compares it.
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository
     services:
       postgres:
         image: postgres:16-alpine
@@ -52,22 +52,14 @@ jobs:
       - name: Test the check against stubs
         run: bash scripts/ci-tests/nyse-closures-match-test.sh
 
-      - name: Say that a fork's pull request is not compared
-        if: env.FORK == 'true'
-        run: >-
-          echo "::warning::Not compared: a fork's pull request has no token for the private go-schwab-feed.
-          The daily run on main compares it."
-
       # go-schwab-feed is private and this repository is public: the token is in this step only, and the
       # comparison prints differing dates and counts, never the file.
       - name: Fetch go-schwab-feed's list
-        if: env.FORK != 'true'
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
         run: bash scripts/ci-tests/nyse-closures-match.sh fetch "$RUNNER_TEMP/feed_closures.txt"
 
       - name: Compare it with the table the migrations build
-        if: env.FORK != 'true'
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

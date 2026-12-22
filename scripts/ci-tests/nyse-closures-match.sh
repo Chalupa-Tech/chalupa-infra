@@ -37,14 +37,15 @@ compare() {
   sort -u "$work/lines" >"$work/feed"
   [ -s "$work/feed" ] || fail "go-schwab-feed's list has no dates"
 
-  # The table is what the migrations that name it build, in order. They grant to these two roles.
+  # The table is what the migrations that name it build, in order. They grant to and revoke from these roles.
   files="$(grep -l nyse_closures "$migrations"/*.sql || true)"
   [ -n "$files" ] || fail "no migration names nyse_closures"
-  sql -c "CREATE ROLE notify NOLOGIN" -c "CREATE ROLE monthly_report NOLOGIN" || fail "the roles were not created"
+  sql -c "CREATE ROLE notify NOLOGIN" -c "CREATE ROLE monthly_report NOLOGIN" -c "CREATE ROLE marketstore NOLOGIN" ||
+    fail "the roles were not created"
   while IFS= read -r f; do
     sql --single-transaction -f "$f" >/dev/null || fail "$(basename "$f") did not apply (a grant to another role needs that role created above)"
   done <<<"$files"
-  sql -c "SELECT to_char(closed_on, 'YYYY-MM-DD') FROM public.nyse_closures" >"$work/rows" || fail "the table was not read"
+  sql -c "SELECT closed_on::text FROM public.nyse_closures" >"$work/rows" || fail "the table was not read"
   sort -u "$work/rows" >"$work/table"
   [ -s "$work/table" ] || fail "the table is empty"
 
