@@ -47,8 +47,10 @@ What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml
 The password is seeded once, by hand, **before** the merge that adds the login, for the reason under `reconcile` above:
 
 ```
-bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/sharadar/db-rig password=-'
+cd ansible && BAO_ADDR=https://openbao.chalupatech.com bash -euo pipefail -c 't=$(ansible-vault view inventory/group_vars/all/vault.yml | sed -n "s/^vault_openbao_root_token: *//p" | tr -d "\042\047 "); [[ -n $t ]]; pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | BAO_TOKEN=$t bao kv put -cas=0 secret/sharadar/db-rig password=-'
 ```
+
+It takes the admin token from Ansible Vault for that one call: no `bao login` may write under `secret/sharadar/`, so that no session can read it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
 
 The volume `sharadar-rig` holds the ledger, the cache and the withheld records, and is in no backup; the ledger's copy is in py-ranking-rig's Git, so publish, commit and push after each counted trial, and before `ops.py delete all`, which deletes this volume too.
 `rig init-ledger --holdout-boundary 2019-12-31` marks it once as the counted chain.
