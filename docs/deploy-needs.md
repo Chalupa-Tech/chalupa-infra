@@ -81,6 +81,10 @@ Nothing has to be done in a special order.
 
 - It does not know a need that nobody wrote down.
 - A sync of chosen resources by hand (`argocd app sync --resource`, or ticking resources in the UI) skips the Job, as it skips every hook. Sync the whole app.
+- One automatic path skips the Job too (read in the source of Argo CD v3.6.7).
+  When the live app was changed by hand, Argo CD repairs only the changed resources, and a sync of chosen resources runs no hooks.
+  If that repair fails and is tried again, the next attempt takes the newest commit, so a release merged in between would start without the wait.
+  Turning `selfHeal` off would close this, but a Deployment deleted by accident would then stay deleted, which is the worse of the two.
 - It does not order one service after another. A consumer that holds what it is too old to read makes that harmless (the brief, "The rules that remove most of the order").
 - A person can merge a red pull request: checks are not required on `main` today. The Job in the cluster still waits.
 - When checks become required (platform phase 149), a waiting pull request's red check must be run again before it can merge itself.
