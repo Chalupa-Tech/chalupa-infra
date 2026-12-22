@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Market migration 042: go-market-store's login reads the names in `migrations.schema_migrations`, and nothing else in that schema, so its update can wait for the migrations it needs (`docs/deploy-needs.md`).
 
+### Changed (data-boundaries phase 3a: NATS mounts its login files)
+
+- NATS includes `auth.conf` and `cluster.conf` from the Secret `nats-auth`, which an ExternalSecret renders from the nine login paths.
+  `auth.conf` holds no rules, so NATS still accepts every client; the members' routes carry their login, which no member requires yet.
+  Turning logins on later is a reload, not a restart.
+- `scripts/ci-tests/nats-config-test.py` refuses a named account in the NATS config: one more restart would take JetStream from the default account, which holds every stream.
+
 ### Added (data-boundaries phase 3a: logins for NATS, not required yet)
 
 - `openbao_setup` generates one login per NATS client and one for the members (`tasks/nats_logins_setup.yml`): nine OpenBao paths with `username` and `password`, written only where none exists, plus a policy and Kubernetes auth role for namespace `nats` that read exactly those paths.

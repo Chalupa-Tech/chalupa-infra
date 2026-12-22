@@ -1,8 +1,43 @@
 nats:
+  # Logins (data-boundaries phase 3a; design in chalupa-brain
+  # workstreams/data-boundaries/briefs/2026-12-nats-accounts.md).
+  # templates/auth.yaml renders auth.conf and cluster.conf into the Secret
+  # nats-auth from OpenBao. It is mounted as a directory, never with subPath, or
+  # a changed login would not reach a running pod. The reloader watches the
+  # included files and reloads the server when they change.
+  #
+  # NEVER add a named account (an `accounts` block) here or in those files while
+  # the streams are in the default account, $G. A reload still looks fine, and
+  # the next restart starts $G without JetStream: every stream is out of service
+  # until the block is removed (tested on 2.12.15 in go-platform,
+  # natsconn/serverauth_test.go). Logins go in the top-level `authorization`
+  # block, which keeps them in $G. scripts/ci-tests/nats-config-test.py refuses
+  # an accounts block.
+  #
+  # Not the chart's default name, nats-config: pods that do not mount the login
+  # files must not get a config that includes them
+  # (templates/config-before-logins.yaml).
+  configMap:
+    name: nats-config-logins
+    merge:
+      metadata:
+        annotations:
+          # A revert must not take it from a member that still mounts it.
+          argocd.argoproj.io/sync-options: Prune=false
   config:
+    merge:
+      # The zz_ puts it last; `$include` is the chart's spelling of `include`.
+      zz_auth$include: ../nats-auth/auth.conf
     cluster:
       enabled: true
       replicas: 3
+      # The routes carry the members' login, so they come from the Secret and the
+      # chart's own list is removed.
+      merge:
+        $include: ../nats-auth/cluster.conf
+      patch:
+        - op: remove
+          path: /routes
 
     jetstream:
       enabled: true
@@ -44,7 +79,11 @@ nats:
       spec:
         updateStrategy:
           rollingUpdate:
-            partition: 0
+            # Data-boundaries phase 3a, one change each: 3 (no member moves; the
+            # Secret must exist and be right), then 2, 1, 0, each once the
+            # member before is Ready with every stream current. To go back,
+            # take the steps the other way; never revert them all at once.
+            partition: 3
 
   container:
     # The newest 2.12 chart is 2.12.11; the server is pinned past it to the last
@@ -64,6 +103,13 @@ nats:
         memory: 256Mi
       limits:
         memory: 512Mi
+    patch:
+      - op: add
+        path: /volumeMounts/-
+        value:
+          name: nats-auth
+          mountPath: /etc/nats-auth
+          readOnly: true
 
   podTemplate:
     # One member per node. No zone spread: the JetStream volumes are Longhorn and
@@ -85,6 +131,13 @@ nats:
                     - key: compute-class
                       operator: In
                       values: [pi5]
+    patch:
+      - op: add
+        path: /spec/volumes/-
+        value:
+          name: nats-auth
+          secret:
+            secretName: nats-auth
 
   reloader:
     enabled: true
@@ -108,9 +161,27 @@ nats:
   natsBox:
     enabled: false
 
-  # ClusterIP only — no external exposure. Add auth when threat model changes.
+  # ClusterIP only, no external exposure. Logins: see the note at the top.
   service:
     enabled: true
     ports:
       nats:
         enabled: true
+
+# Every login and the OpenBao path (under the `secret` mount) that holds it.
+# The same list is in Ansible, openbao_setup/tasks/nats_logins_setup.yml, which
+# creates the values and grants the paths; scripts/ci-tests/nats-config-test.py
+# checks that the two agree.
+auth:
+  logins:
+    - { name: go-schwab-feed, path: schwab-ddowell/nats/go-schwab-feed }
+    - { name: go-market-store, path: schwab-ddowell/nats/go-market-store }
+    - { name: go-event-feed, path: schwab-ddowell/nats/go-event-feed }
+    - { name: headline-tagger, path: schwab-ddowell/nats/headline-tagger }
+    - { name: go-notify, path: schwab-ddowell/nats/go-notify }
+    - { name: go-schwab-auth, path: schwab-ddowell/nats/go-schwab-auth }
+    - { name: go-paper-trader, path: schwab-ddowell/nats/go-paper-trader }
+    # Command line and sessions.
+    - { name: operator, path: platform/nats/operator }
+    # Member to member, port 6222.
+    - { name: cluster-route, path: platform/nats/cluster-route }
