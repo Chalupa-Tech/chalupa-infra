@@ -1076,7 +1076,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 <a id="timescaledb-market-public-account-snapshots"></a>`timescaledb.market.public.account_snapshots` · `data-contracts/timescaledb/account_snapshots.yaml` · active
 
 One row per account message (every 15 minutes): headline account values of the live account, from migration 026 (market-data phase 20) also its three balance blocks as published, its flags and the margin-call and cash values, the full account number not kept.
-go-notify reads it for each holding's weight in its messages.
+go-notify builds the close summary from it and reads each holding's weight for its messages.
 Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/timescaledb/migrations/). Plain table by design: at most 96 rows a day at one message every 15 minutes; the register measures the actual rate, which is lower. A one-off end-of-day backfill from the feed's gauges (origin = metrics) leaves some columns NULL. From 2026-12-12 (go-market-store 0.17.0, go-schwab-feed 0.19.0) a number or time Schwab did not send is not written as 0: a new row holds NULL. A row written before may hold 0 for it. The columns migration 026 added hold no value before 2026-12-18 (go-schwab-feed 0.23.0); a NULL there means the value was not collected.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -1087,7 +1087,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Replaceability | irreplaceable |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
-| Readers | go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
+| Readers | go-notify (go-notify internal/store/account.go and store.go, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
 | Clock | event: time, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: none |
 | Aging | tier: hot, until: never; tier: deleted, after: never |
@@ -2779,7 +2779,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Replaceability | irreplaceable |
 | Producer | go-market-store account consumer (go-market-store internal/consumer/account.go, go-market-store internal/store/account.go) |
 | Transport | NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed |
-| Readers | go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
+| Readers | go-notify (go-notify internal/store/account.go and store.go, role notify granted SELECT in migration 010_notify_read_role.sql); Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql |
 | Clock | event: time, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: (declared: 7 days, segmentby source and symbol (009_live_account_history.sql add_policy_7d), live: 7 days) |
 | Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |

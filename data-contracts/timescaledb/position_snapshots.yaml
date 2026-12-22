@@ -47,7 +47,7 @@ customProperties:
     value: "NATS stream SCHWAB_MARKET, subjects market.account and market.orders, durable market-store-account; published by go-schwab-feed"
   - property: readers
     value:
-      - "go-notify (go-notify internal/store/store.go:45-52, role notify granted SELECT in migration 010_notify_read_role.sql)"
+      - "go-notify (go-notify internal/store/account.go and store.go, role notify granted SELECT in migration 010_notify_read_role.sql)"
       - "Grafana's private organization schwab-ddowell, dashboard schwab-account (k8s/platform/observability/files/private-orgs/schwab-account.json), role grafana_schwab_ddowell granted SELECT in migration 028_grafana_schwab_ddowell.sql"
   - property: clock
     value: { event: time, receipt: received_at } # time is the feed's envelope timestamp; received_at is when the writer stored the row

@@ -32,6 +32,8 @@ spec:
       labels:
         app: go-notify-subscriber
     spec:
+      # go-notify calls neither the cluster API nor OpenBao: no token to mount.
+      automountServiceAccountToken: false
       containers:
         - name: go-notify-subscriber
           image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -62,14 +64,6 @@ spec:
               value: {{ .Values.schwab.registration | quote }}
             - name: SCHWAB_AUTH_URL
               value: "https://schwab-auth.chalupatech.com/auth/start"
-            - name: VAULT_ADDR
-              value: {{ .Values.vault.addr | quote }}
-            - name: VAULT_KUBE_ROLE
-              value: {{ .Values.vault.kubeRole | quote }}
-            - name: VAULT_SECRET_PATH
-              value: {{ .Values.vault.secretPath | quote }}
-            - name: VAULT_TOKEN_PATH
-              value: {{ .Values.vault.tokenPath | quote }}
             - name: METRICS_PORT
               value: {{ .Values.metrics.port | quote }}
           envFrom:
