@@ -2094,6 +2094,15 @@ PY
   got="$(cut -d'|' -f"$5" "$work/at028.out" | paste -sd' ' -)"
   [ "$got" = "$6" ] || fail "028: $7: got '$got', not '$6'"
 }
+# The account's value: the liquidation value, the total for a cash account alone, and otherwise nothing.
+sql "INSERT INTO account_snapshots (time, source, origin, received_at, account_type, total_value, current_liquidation_value) VALUES
+  ('2103-01-05 15:00+00', 's28', 'stream', now(), 'MARGIN', 100, 130), ('2103-01-05 15:15+00', 's28', 'stream', now(), 'CASH', 200, NULL),
+  ('2103-01-05 15:30+00', 's28', 'stream', now(), NULL, 300, NULL), ('2103-01-05 15:45+00', 's28', 'stream', now(), 'MARGIN', 400, NULL)"
+at028 "Account Value" "2103-01-05 15:05+00" 1 1 1 "130" "a margin account's value"
+at028 "Account Value" "2103-01-05 15:20+00" 1 1 1 "200" "a cash account's value without a liquidation value"
+at028 "Account Value" "2103-01-05 15:50+00" 1 1 1 "NULL" "a margin account's value without a liquidation value"
+at028 "Account Value Over Time" "2103-01-05 15:50+00" 1 1 2 "130 200 NULL NULL" "the account's value over time"
+sql "DELETE FROM account_snapshots WHERE source = 's28' AND time >= '2103-01-01'"
 chart028='$symbol Price, 20-bar Average and Bollinger Bands'
 sat='2101-01-08 17:00+00'
 at028 "Day P&L" "$sat" 1 1 1- "" "a day P&L without a snapshot"

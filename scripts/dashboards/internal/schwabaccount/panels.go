@@ -50,6 +50,14 @@ const (
 	unrealizedTotal = "SELECT CASE WHEN " + latestTime + " IS NOT NULL AND count(*) = count(" + unrealized + ")" +
 		" THEN coalesce(sum(" + unrealized + "), 0) END AS unrealized" + fromLatestPositions
 
+	// accountValueSQL is what the account is worth, the rule go-notify uses:
+	// Schwab's liquidation value. total_value is its equity, which for a
+	// margin account leaves out non-marginable holdings, so it stands in for
+	// a cash account only. NULL otherwise.
+	accountValueSQL = "coalesce(current_liquidation_value, CASE WHEN account_type = 'CASH' THEN total_value END)"
+
+	accountValueNote = "Schwab's liquidation value, or the total value for a cash account without one. Blank when neither is known, as before 2026-12-18."
+
 	optionNote = "An option is counted as 100 shares a contract."
 
 	// regularHours is the stock market's session. An early close needs no
@@ -115,7 +123,8 @@ func tile(id uint32, title, query string, x, y, w int, steps *dashboard.Threshol
 }
 
 func accountValue(y int) *stat.PanelBuilder {
-	return tile(101, "Account Value", "SELECT total_value"+fromLatestAccount, 0, y, 5, single("blue"))
+	return tile(101, "Account Value", "SELECT "+accountValueSQL+" AS \"Account Value\""+fromLatestAccount, 0, y, 5, single("blue")).
+		Description(accountValueNote)
 }
 
 // dayPnL names the trading day above the amount.
@@ -152,9 +161,10 @@ func valueOverTime(y int) *timeseries.PanelBuilder {
 	return timeseries.NewPanelBuilder().
 		Id(106).
 		Title("Account Value Over Time").
+		Description(accountValueNote).
 		GridPos(layout.Pos(0, y, 24, 9)).
 		Datasource(datasources.SchwabAccount()).
-		WithTarget(sql.TimeSeries("A", "SELECT time, total_value AS \"Account Value\" FROM account_snapshots"+
+		WithTarget(sql.TimeSeries("A", "SELECT time, "+accountValueSQL+" AS \"Account Value\" FROM account_snapshots"+
 			" WHERE $__timeFilter(time) AND source = '$account' ORDER BY time")).
 		Unit(dollars).
 		LineWidth(2).

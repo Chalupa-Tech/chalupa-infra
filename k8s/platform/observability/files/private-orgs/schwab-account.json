@@ -23,6 +23,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "description": "Schwab's liquidation value, or the total value for a cash account without one. Blank when neither is known, as before 2026-12-18.",
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
@@ -65,7 +66,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT total_value FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now())",
+          "rawSql": "SELECT coalesce(current_liquidation_value, CASE WHEN account_type = 'CASH' THEN total_value END) AS \"Account Value\" FROM account_snapshots WHERE source = '$account' AND time = (SELECT max(time) FROM account_snapshots WHERE source = '$account' AND time \u003e now() - INTERVAL '1 day' AND time \u003c= now())",
           "refId": "A"
         }
       ],
@@ -319,6 +320,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
+      "description": "Schwab's liquidation value, or the total value for a cash account without one. Blank when neither is known, as before 2026-12-18.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -341,7 +343,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT time, total_value AS \"Account Value\" FROM account_snapshots WHERE $__timeFilter(time) AND source = '$account' ORDER BY time",
+          "rawSql": "SELECT time, coalesce(current_liquidation_value, CASE WHEN account_type = 'CASH' THEN total_value END) AS \"Account Value\" FROM account_snapshots WHERE $__timeFilter(time) AND source = '$account' ORDER BY time",
           "refId": "A"
         }
       ],
