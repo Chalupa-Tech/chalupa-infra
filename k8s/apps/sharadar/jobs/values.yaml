@@ -73,6 +73,7 @@ reconcile:
 # A ranking-rig trial on the licensed rows (data-estate phase 3v). The operator starts
 # it with py-ranking-rig's rig_job.py (README, "rig-task").
 rig:
+  # Moved by hand. `check-login` needs the first release after v0.15.2.
   tag: v0.15.2
   # The one chain of counted trials belongs on this volume, whatever data a trial uses: a
   # counted trial elsewhere would be a look the family's count never sees. It can count
