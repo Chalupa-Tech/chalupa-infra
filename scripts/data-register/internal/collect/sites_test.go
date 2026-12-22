@@ -377,14 +377,23 @@ func TestDirectReadsReachTheStoresPod(t *testing.T) {
 			t.Errorf("%s: asked of %v", id, a)
 		}
 		again := rewrite("pod "+st.pod, func(v any) any { v.(map[string]any)["metadata"].(map[string]any)["uid"] = "uid-again"; return v })
-		if d := run(t, &world{edit: again}).Datasets[id]; st.reads(d) || !hasProblem(d, "kube:store-pod", "mismatch") {
-			t.Errorf("%s: a pod made again under the name: read all the same, problems %v", id, d.Problems)
-		}
 		gone := func(r string, b []byte) ([]byte, error) {
 			if r == "pod "+st.pod {
 				return nil, errors.New("not found")
 			}
 			return b, nil
+		}
+		if id == "obs.vm" {
+			// it also answered every PromQL read: nothing of the run stands
+			for what, edit := range map[string]func(string, []byte) ([]byte, error){"made again": again, "gone": gone} {
+				if _, err := collector(&world{edit: edit}).Collect(); err == nil || !strings.Contains(err.Error(), "kube:metrics-pod") {
+					t.Errorf("the metrics store's pod %s: %v", what, err)
+				}
+			}
+			continue
+		}
+		if d := run(t, &world{edit: again}).Datasets[id]; st.reads(d) || !hasProblem(d, "kube:store-pod", "mismatch") {
+			t.Errorf("%s: a pod made again under the name: read all the same, problems %v", id, d.Problems)
 		}
 		if d := run(t, &world{edit: gone}).Datasets[id]; st.reads(d) {
 			t.Errorf("%s: the pod is gone after the read, and it is used", id)
@@ -828,10 +837,11 @@ func TestStoreRateIsAWholeDays(t *testing.T) {
 	}
 	for what, w := range map[string]*world{
 		"a container started again six hours ago, in a pod of five days": when("process_start_time_seconds", "", fmt.Sprint(now.Add(-6*time.Hour).Unix())),
-		"no process start":           when("process_start_time_seconds", "", ""),
-		"no series a day ago":        when("count by (job, instance) (v", " offset 1d", ""),
-		"one more series than then":  when("count by (job, instance) (v", " offset 1d", "2"),
-		"one series fewer than then": when(" offset 1d)", "up{", "2"),
+		"no process start":                        when("process_start_time_seconds", "", ""),
+		"no series a day ago":                     when("count by (job, instance) (v", " offset 1d", ""),
+		"one more series than then":               when("count by (job, instance) (v", " offset 1d", "2"),
+		"one series fewer than then":              when(" offset 1d)", "up{", "2"),
+		"a series under other labels for a while": when("count by (job, instance) (count_over_time(v", "", "2"),
 	} {
 		s := run(t, w)
 		for _, id := range []string{"obs.vm", "obs.vl"} {
@@ -982,7 +992,7 @@ func TestSeveralClaimsAreWhole(t *testing.T) {
 // size its filesystem holds.
 func TestFullVolumeIsAtItsCap(t *testing.T) {
 	w := answering(`kubelet_volume_stats_available_bytes`, func(string) []byte {
-		return vector(usedOn("0", "observability", "vmsingle-vmstack"), usedOn("5600000000", "schwab-ddowell", "timescaledb-1"))
+		return vector(usedOn("4600000000", "observability", "vmsingle-vmstack"), usedOn("8300000000", "schwab-ddowell", "timescaledb-1"))
 	})
 	s := run(t, w)
 	if l := s.Datasets["obs.vm"].Limit; l == nil || !l.AtCap.True() {
@@ -1034,9 +1044,30 @@ func TestNoLastDeliveryIsNotNever(t *testing.T) {
 
 // Copies made at two times are of two streams.
 func TestCopiesOfTwoStreams(t *testing.T) {
-	d := run(t, editStreamOn([]string{"nats-0"}, "SCHWAB_MARKET", func(sd map[string]any) { sd["created"] = ago(time.Minute) })).Datasets["nats.market"]
-	if d.Rows.Known() || d.Bytes.Known() {
-		t.Errorf("a stream made again between the reads: %v rows, %v", d.Rows, d.Bytes)
+	// the same second is not the same time
+	later := func(m map[string]any) { m["created"] = strings.Replace(m["created"].(string), "Z", ".5Z", 1) }
+	for what, f := range map[string]func(sd map[string]any){
+		"a minute ago":      func(sd map[string]any) { sd["created"] = ago(time.Minute) },
+		"in the one second": later,
+	} {
+		d := run(t, editStreamOn([]string{"nats-0"}, "SCHWAB_MARKET", f)).Datasets["nats.market"]
+		if d.Rows.Known() || d.Bytes.Known() {
+			t.Errorf("a stream made again %s, between the reads: %v rows, %v", what, d.Rows, d.Bytes)
+		}
+	}
+	s := run(t, editStreamOn([]string{"nats-0"}, "SCHWAB_MARKET", func(sd map[string]any) {
+		for _, c := range sd["consumer_detail"].([]any) {
+			later(c.(map[string]any))
+		}
+	}))
+	fs := factsOf(s.Datasets["nats.market"], "consumer")
+	if len(fs) == 0 {
+		t.Fatal("no consumer")
+	}
+	for _, f := range fs {
+		if f.Args["pending"].Known() {
+			t.Errorf("a consumer made again in the one second: %v pending", f.Args["pending"])
+		}
 	}
 }
 
@@ -1052,7 +1083,7 @@ func TestHopNeedsOneProcess(t *testing.T) {
 	if f := hop(&world{}); !f.Args["covered"].True() || !f.Args["agrees"].Known() {
 		t.Fatalf("a producer up all day: %+v", f)
 	}
-	if f := hop(answering("process_start_time_seconds{namespace=", func(string) []byte { return vector() })); f.Args["covered"].True() || f.Args["agrees"].Known() {
+	if f := hop(answering("process_start_time_seconds{namespace=", func(string) []byte { return vector() })); f.Args["covered"].True() || f.Args["agrees"].Known() || f.Args["published"].Known() || f.Args["slack"].Known() {
 		t.Errorf("a producer started inside the day: %+v", f)
 	}
 }
@@ -1116,6 +1147,16 @@ func TestLessThanADay(t *testing.T) {
 	}
 	if d := s.Datasets["obs.vl"]; len(factsOf(d, "log.workload")) != 0 || !hasProblem(d, "logsql:workloads", "partial") {
 		t.Errorf("a day's lines of a store emptied since: %v", d.Problems)
+	}
+	// a store down, or behind, in the day's last hours
+	behind := answering("[1d:1h]", func(string) []byte { return vector(sample("21", "job", "vmsingle-vmstack")) })
+	if d := run(t, behind).Datasets["obs.vm"]; d.Rows.State != value.NotRead || d.Rows.Why != value.UnderADay {
+		t.Errorf("a day's series of a store that held 21 hours of it: %v", d.Rows)
+	}
+	// an old line sent late to a store emptied six hours ago
+	late := answering("process_start_time_seconds{job=\"victoria-logs", func(string) []byte { return vector(sample(fmt.Sprint(now.Add(-6*time.Hour).Unix()), vlStore...)) })
+	if d := run(t, late).Datasets["obs.vl"]; len(factsOf(d, "log.workload")) != 0 || !hasProblem(d, "logsql:workloads", "partial") {
+		t.Errorf("a day's lines of a process six hours old: %v", d.Problems)
 	}
 	w := &world{edit: rewrite("sql time-range public.orders", func(v any) any {
 		v.([]any)[0].(map[string]any)["oldest"] = ago(3 * time.Hour)

@@ -219,6 +219,11 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 		d.Problems = merge(d.Problems, c.src.ProblemsSince(mark))
 	}
 
+	// every PromQL answer came from the pod of one name: another pod of that
+	// name is another store (Codex review 591/4 #2)
+	if pod, ok := c.storePod(vmStoreOf.claim); ok && !c.src.Same("kube:metrics-pod", pod).True() {
+		return nil, fmt.Errorf("STOP: the metrics store's pod (kube:metrics-pod) is not known to be the one the collection began with; nothing written")
+	}
 	after, err := c.dbPod()
 	if err != nil {
 		return nil, err

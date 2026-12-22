@@ -158,9 +158,9 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	made := make([]value.Value, len(copies))
 	for i, cp := range copies {
 		made[i] = cp.D.OptTime("created")
+		conflict = conflict || value.Not(source.SameTime(cp.D, copies[0].D, "created")).True()
 	}
 	created := value.Agree(value.Time, made...)
-	conflict = conflict || created.State == value.NotRead && created.Why == value.Conflict
 	var each = func(f func(*source.Doc) value.Value) []value.Value {
 		out := make([]value.Value, len(copies))
 		for i, cp := range copies {
@@ -368,13 +368,16 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		// the copies are of one consumer of this stream: one deleted and made
 		// again has its name and another creation (Codex review 591/3 #5)
 		same := []value.Value{}
-		made := []value.Value{}
+		one := k // any copy: they are all compared with it
+		if one == nil && len(kc) > 0 {
+			one = kc[0].D
+		}
 		for _, cp := range append([]source.Copy{{D: k}}, kc...) {
 			if cp.D != nil {
-				same, made = append(same, source.SameText(cp.D, "stream_name", s, "name")), append(made, cp.D.Time("created"))
+				same = append(same, source.SameText(cp.D, "stream_name", s, "name"), source.SameTime(cp.D, one, "created"))
 			}
 		}
-		kconflict = kconflict || !value.And(same...).True() || !value.Agree(value.Time, made...).Known()
+		kconflict = kconflict || !value.And(same...).True()
 		kk := k
 		switch {
 		case kconflict:
@@ -1146,7 +1149,8 @@ func (c *Collector) readVolumes() {
 		return stats(c.promQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), `kubelet_volume_stats_used_bytes{job="kubelet"}`+offset))
 	}
 	now, d7, d30 := used(""), used(" offset 7d"), used(" offset 30d")
-	free := stats(c.promQL("promql:volume-free", `kubelet_volume_stats_available_bytes{job="kubelet"}`))
+	// added by the store, series by series: both figures are one kubelet's
+	holds := stats(c.promQL("promql:volume-holds", `kubelet_volume_stats_used_bytes{job="kubelet"} + kubelet_volume_stats_available_bytes{job="kubelet"}`))
 	// Whether the metrics store reaches back that far is its own answer: it
 	// holds the kubelet's scrapes of that time or it does not. No volume's
 	// sample there says only that no volume's sample was read.
@@ -1209,8 +1213,8 @@ func (c *Collector) readVolumes() {
 		// the filesystem's own tables, 1 to 3% here: a full volume is one
 		// with nothing available, not one that uses all of its capacity.
 		v.Usable = value.WhenRead(value.Is(v.Phase, "Bound"), func() value.Value {
-			return value.When(nominal, v.Capacity, value.Sum(value.Bytes, v.Used,
-				value.When(c.reaches(v.Created, 0), get(free, k, value.NoSample), value.Unread(value.Bytes, value.NoSample))))
+			return value.When(nominal, v.Capacity,
+				value.When(c.reaches(v.Created, 0), get(holds, k, value.NoSample), value.Unread(value.Bytes, value.NoSample)))
 		}, value.NA(value.Bytes, value.Empty))
 		// A sample from before the claim was created is its predecessor's,
 		// under the same name: growth reaches back only within this claim's

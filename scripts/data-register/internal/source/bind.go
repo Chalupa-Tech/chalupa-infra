@@ -4,6 +4,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
@@ -67,6 +68,28 @@ func SameText(a *Doc, pa string, b *Doc, pb string) value.Value {
 		return value.Unread(value.Flag, value.Missing)
 	}
 	return value.Bool(x == y)
+}
+
+// SameTime is the flag "both objects hold the same instant at path", to the
+// nanosecond: a value.Time keeps whole seconds.
+func SameTime(a, b *Doc, path string) value.Value {
+	at := func(d *Doc) (time.Time, bool) {
+		s, ok := d.optStr(path)
+		if !ok || s == "" {
+			return time.Time{}, false
+		}
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			d.fail(path, "not a time")
+		}
+		return t, err == nil
+	}
+	x, ok1 := at(a)
+	y, ok2 := at(b)
+	if !ok1 || !ok2 {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	return value.Bool(x.Equal(y))
 }
 
 // OwnedBy is the flag "one of child's owner references is owner", by uid:

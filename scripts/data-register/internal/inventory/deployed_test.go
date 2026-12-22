@@ -104,6 +104,20 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 	if apps, err := Apps(root); err != nil || len(apps) != 2 || apps[0].Name != "one" && apps[1].Name != "one" {
 		t.Errorf("%v %v", apps, err)
 	}
+	const set = "---\napiVersion: argoproj.io/v1alpha1\nkind: ApplicationSet\nmetadata: {name: s}\nspec:\n  generators:\n    - list: {elements: [{n: NAME}]}\n  template:\n    metadata: {name: '{{n}}'}\n    spec:\n      source: {repoURL: " + RepoURL + ", targetRevision: HEAD, path: k8s/apps/one}\n      destination: {server: " + ThisCluster + ", namespace: one}\n"
+	setA, setB := strings.Replace(set, "NAME", "sa", 1), strings.Replace(set, "NAME", "sb", 1)
+	write(t, root, BootstrapDir+"/one.yaml", one+setA+strings.Replace(setB, "{name: s}", "{name: s2}", 1))
+	if _, err := Apps(root); err != nil {
+		t.Errorf("two sets: %v", err)
+	}
+	write(t, root, BootstrapDir+"/one.yaml", one+setA+strings.Replace(setA, "{name: s}", "{name: s2}", 1))
+	if apps, err := Apps(root); err == nil {
+		t.Errorf("two sets that make one application: %v", apps)
+	}
+	write(t, root, BootstrapDir+"/one.yaml", one+setA+setB)
+	if apps, err := Apps(root); err == nil {
+		t.Errorf("two sets of one name: %v", apps)
+	}
 	write(t, root, BootstrapDir+"/one.yaml", one+"---\n"+one)
 	if apps, err := Apps(root); err == nil {
 		t.Errorf("two applications of one name: %v", apps)

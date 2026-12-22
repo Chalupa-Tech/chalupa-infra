@@ -517,17 +517,24 @@ func (c *Collector) storeScalar(read, q, job string, k value.Kind) value.Value {
 // storeRate is what a store's counter grew by in a day. The counter is one
 // process's: of one started in the day the increase is a part of the day,
 // whatever was lost between its predecessor's last sample and its end. And
-// each of its series was there at both ends of the day: a process drops
-// none, so a count that differs is a series that began in it, or one no
-// longer read (Codex review 591/2 #5, 591/3 #2).
+// its series are as many at both ends of the day as had any sample in it: a
+// process drops none, so another count is a series that began in the day,
+// one no longer read, or one written for a while under other labels (Codex
+// review 591/2 #5, 591/3 #2, 591/4 #1).
 func (c *Collector) storeRate(read, metric string, s store, k value.Kind) value.Value {
 	sel := fmt.Sprintf("%s{job=%q}", metric, s.job)
-	series := func(at, offset string) value.Value {
-		return c.storeScalar(read+at, "count by (job, instance) ("+sel+offset+")", s.job, value.Count)
+	series := func(at, of string) value.Value {
+		return c.storeScalar(read+at, "count by (job, instance) ("+of+")", s.job, value.Count)
 	}
-	up := value.UnixTime(c.storeScalar("promql:store-start", fmt.Sprintf("max by (job, instance) (process_start_time_seconds{job=%q})", s.job), s.job, value.Seconds))
-	whole := value.And(c.reaches(up, 1), value.AtLeast(value.Agree(value.Count, series("-series", ""), series("-series-1d", " offset 1d")), 1))
+	whole := value.And(c.upADay(s), value.AtLeast(value.Agree(value.Count, series("-series", sel), series("-series-1d", sel+" offset 1d"),
+		series("-series-day", "count_over_time("+sel+"[1d])")), 1))
 	return value.When(whole, c.storeScalar(read, "sum by (job, instance) (increase("+sel+"[1d]))", s.job, k), value.Unread(k, value.Partial))
+}
+
+// upADay is the flag "the store has been one process for a day": what it
+// took in over the day it still holds.
+func (c *Collector) upADay(s store) value.Value {
+	return c.reaches(value.UnixTime(c.storeScalar("promql:store-start", fmt.Sprintf("max by (job, instance) (process_start_time_seconds{job=%q})", s.job), s.job, value.Seconds)), 1)
 }
 
 // store is one observability store: the job its own metrics are scraped
@@ -540,7 +547,8 @@ type store struct {
 
 const obsNS = "observability"
 
-// promQL asks the pod that is the metrics store, by its name.
+// promQL asks the pod that is the metrics store, by its name. Collect
+// checks after the last of them that the pod of the name is still that pod.
 func (c *Collector) promQL(read, q string) (*source.Vector, *source.Problem) {
 	pod, _ := c.storePod(vmStoreOf.claim) // none has no path, and nothing is asked
 	return c.src.PromQL(read, pod.Proxy(vmStoreOf.port), q)
@@ -634,9 +642,13 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 	// The series count over the last whole UTC day: today's is still filling.
 	day := c.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
 	d.Rows = value.Unread(value.Count, value.ReadFailed)
-	// a claim older than the day may have been emptied since: the store's own
-	// scrape from the day's first minutes is still there, or the day is a part
-	kept := value.And(c.keptSince(vmStoreOf, day), c.scraped("promql:vm-held", vmJob, fmt.Sprintf(" offset %ds", c.src.At-day.Unix())))
+	// a claim older than the day may have been emptied since, and a store
+	// may have been down or behind in it: the store's own scrape is there
+	// from the day's first minutes and at each hour to its end, or the day
+	// is a part
+	hours, _ := c.promQL("promql:vm-held-hours", fmt.Sprintf("count_over_time((count by (job) (up{job=%q}))[1d:1h] @ %d)", vmJob, day.AddDate(0, 0, 1).Unix()))
+	kept := value.And(c.keptSince(vmStoreOf, day), c.scraped("promql:vm-held", vmJob, fmt.Sprintf(" offset %ds", c.src.At-day.Unix())),
+		value.AtLeast(hours.AggregateOf(value.Count, map[string]string{"job": vmJob}), 24))
 	if !kept.True() {
 		d.Rows = value.When(kept, d.Rows, value.Unread(value.Count, value.UnderADay))
 		return
@@ -722,7 +734,9 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	// Every pod's count, not the ten largest: a total of the largest ten is
 	// no total. One more row than the bound means the answer was cut.
 	q := fmt.Sprintf(`_time:1d namespace:in(%s) | stats by (namespace, pod, container) count() rows | limit %d`, strings.Join(scope, ", "), maxLogRows+1)
-	if !value.And(c.keptSince(vlStoreOf, time.Unix(c.src.At, 0).AddDate(0, 0, -1)), c.reaches(d.Oldest, 1)).True() {
+	// an old line alone does not say so: one sent late to an emptied store is
+	// as old. The process that took the day's lines in is still the store.
+	if !value.And(c.keptSince(vlStoreOf, time.Unix(c.src.At, 0).AddDate(0, 0, -1)), c.reaches(d.Oldest, 1), c.upADay(vlStoreOf)).True() {
 		problem(d, "logsql:workloads", source.Partial) // it does not hold a day
 		return
 	}

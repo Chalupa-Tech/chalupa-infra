@@ -121,6 +121,7 @@ func Apps(root string) ([]App, error) {
 	}
 	var out []App
 	declared := map[string]string{} // file -> the one application it declares
+	objects := map[string]bool{}    // kind/name: the cluster holds one of each
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -136,6 +137,11 @@ func Apps(root string) ([]App, error) {
 			}
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			if o := d.Kind + "/" + d.Metadata.Name; d.Kind != "" && objects[o] {
+				return nil, fmt.Errorf("%s: a second %s named %s", name, d.Kind, d.Metadata.Name)
+			} else {
+				objects[o] = true
 			}
 			var as []App
 			switch d.Kind {

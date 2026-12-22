@@ -97,11 +97,13 @@ func hopQueries(h hop, end int64) (day, endEdge, startEdge, daySeries string, se
 	startEdge = fmt.Sprintf(`round(sum by (type) (increase(%s[2m] @ %d)))`, sel, start+60)
 	daySeries = fmt.Sprintf(`count by (type) (count_over_time(%s[1d] @ %d))`, sel, end)
 	for i, at := range [4]int64{end, end + 60, start, start + 60} {
-		series[i] = fmt.Sprintf(`count by (type) (count_over_time(%s[1m] @ %d))`, sel, at)
+		// of the day's own series: one that began after it does not stand
+		// in for one that is missing
+		series[i] = fmt.Sprintf(`count by (type) (count_over_time(%s[1d] @ %d) and count_over_time(%s[1m] @ %d))`, sel, end, sel, at)
 	}
 	// a counter that began again inside the day has lost what it counted
 	// after its last scrape: the producer's process is as old as the day
-	series[4] = fmt.Sprintf(`count by (type) (%s @ %d and on (namespace, pod) process_start_time_seconds{namespace=%q} @ %d <= %d)`, sel, end, hopNamespace, end, start)
+	series[4] = fmt.Sprintf(`count by (type) (count_over_time(%s[1d] @ %d) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=%q} @ %d <= %d)`, sel, end, hopNamespace, end, start)
 	return day, endEdge, startEdge, daySeries, series
 }
 
@@ -149,6 +151,9 @@ func (c *Collector) hop(d *snapshot.Dataset, k *contract.Contract, g *source.Gua
 	if h.keyed {
 		held, key = keys, "hop.day.snapshots"
 	}
+	// of a day not covered the counter has a part, which is no day's number
+	part := value.Unread(value.Count, value.Partial)
+	published, slack = value.When(covered, published, part), value.When(covered, slack, part)
 	diff := value.Minus(value.Count, published, held)
 	agrees := value.When(covered, value.And(
 		value.AtLeast(value.Minus(value.Count, slack, diff), 0),

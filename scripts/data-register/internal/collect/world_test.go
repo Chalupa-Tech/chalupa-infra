@@ -404,11 +404,16 @@ var promAnswers = []struct {
 	// start (each read at its own instant, so a wrong one finds no answer)
 	// one producer series over the day, present in each minute around both ends
 	{fmt.Sprintf(`count_over_time(schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1d] @ %d)`, now.Unix()-600), vector(sample("1", "type", "quote"))},
-	{`count_over_time(schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1m] @ `, vector(sample("1", "type", "quote"))},
-	{fmt.Sprintf(`count by (type) (schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"} @ %d and on (namespace, pod) process_start_time_seconds{namespace="schwab-ddowell"} @ %d <= %d)`, now.Unix()-600, now.Unix()-600, now.Unix()-600-86400), vector(sample("1", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600+60), vector(sample("200", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600-86400+60), vector(sample("172", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[1d] @ %d)`, now.Unix()-600), vector(sample("78802", "type", "quote"))},
+	// used and available: less than the claims' sizes, by the filesystems' own tables
+	{`kubelet_volume_stats_used_bytes{job="kubelet"} + kubelet_volume_stats_available_bytes{job="kubelet"}`, vector(
+		usedOn("8300000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("20600000000", "observability", "vmsingle-vmstack"),
+		usedOn("10000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("8200000000", "observability", "server-volume-victoria-traces-vt-single-server-0"),
+		usedOn("140000000000", "openbao", "data-openbao-0"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"} offset 30d`, vector(
 		usedOn("1000000000", "schwab-ddowell", "timescaledb-1"),
 		usedOn("4000000000", "observability", "vmsingle-vmstack"),
@@ -425,22 +430,18 @@ var promAnswers = []struct {
 		usedOn("2000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
 		usedOn("200000000", "observability", "server-volume-victoria-traces-vt-single-server-0"),
 		usedOn("50000000000", "openbao", "data-openbao-0"))},
-	// less than the claims' sizes: the filesystems' own tables
-	{`kubelet_volume_stats_available_bytes{job="kubelet"}`, vector(
-		usedOn("5600000000", "schwab-ddowell", "timescaledb-1"),
-		usedOn("16000000000", "observability", "vmsingle-vmstack"),
-		usedOn("8000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
-		usedOn("8000000000", "observability", "server-volume-victoria-traces-vt-single-server-0"),
-		usedOn("90000000000", "openbao", "data-openbao-0"))},
 	{`node_filesystem_size_bytes`, vector(rootOn("250000000000", "10.0.0.1:9100"), rootOn("250000000000", "10.0.0.2:9100"))},
 	{`node_filesystem_avail_bytes`, vector(rootOn("100000000000", "10.0.0.1:9100"), rootOn("90000000000", "10.0.0.2:9100"))},
 	{`longhorn_disk_capacity_bytes`, vector(diskOn("200000000000", "tpi1", "disk-a"), diskOn("150000000000", "dpi1", "disk-a"), diskOn("50000000000", "dpi1", "disk-b"))},
 	{`longhorn_disk_usage_bytes`, vector(diskOn("50000000000", "tpi1", "disk-a"), diskOn("40000000000", "dpi1", "disk-a"), diskOn("20000000000", "dpi1", "disk-b"))},
 	// the store holds the kubelet's scrapes of 7 and 30 days back
 	{`up{job="kubelet"} offset`, vector(sample("4", "job", "kubelet"))},
+	{`(count by (job) (up{job="vmsingle-vmstack"}))[1d:1h] @`, vector(sample("24", "job", "vmsingle-vmstack"))},
 	{`up{job="vmsingle-vmstack"} offset`, vector(sample("1", "job", "vmsingle-vmstack"))},
 	{`process_start_time_seconds{job="vmsingle-vmstack"}`, vector(sample(fmt.Sprint(now.Add(-5*day).Unix()), vmStore...))},
 	{`process_start_time_seconds{job="victoria-logs-victoria-logs-single-server"}`, vector(sample(fmt.Sprint(now.Add(-5*day).Unix()), vlStore...))},
+	{`count by (job, instance) (count_over_time(vm_`, vector(sample("1", vmStore...))},
+	{`count by (job, instance) (count_over_time(vl_`, vector(sample("1", vlStore...))},
 	{`count by (job, instance) (vm_`, vector(sample("1", vmStore...))},
 	{`count by (job, instance) (vl_`, vector(sample("1", vlStore...))},
 	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000", dbLabels...))},

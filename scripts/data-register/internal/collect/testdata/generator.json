@@ -1995,18 +1995,31 @@
  "pod victoria-traces-vt-single-server-0 | renamed status.containerStatuses": {},
  "pod victoria-traces-vt-single-server-0 | unknown words": {},
  "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate metadata.ownerReferences": {},
+ "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate metadata.ownerReferences #2": {},
  "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate spec.containers": {},
+ "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate spec.containers #2": {},
  "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate spec.volumes": {},
+ "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate spec.volumes #2": {},
  "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate status.containerStatuses": {},
+ "pod vmsingle-vmstack-5c4-xyz | disagreeing duplicate status.containerStatuses #2": {},
  "pod vmsingle-vmstack-5c4-xyz | duplicate metadata.ownerReferences": {},
+ "pod vmsingle-vmstack-5c4-xyz | duplicate metadata.ownerReferences #2": {},
  "pod vmsingle-vmstack-5c4-xyz | duplicate spec.containers": {},
+ "pod vmsingle-vmstack-5c4-xyz | duplicate spec.containers #2": {},
  "pod vmsingle-vmstack-5c4-xyz | duplicate spec.volumes": {},
+ "pod vmsingle-vmstack-5c4-xyz | duplicate spec.volumes #2": {},
  "pod vmsingle-vmstack-5c4-xyz | duplicate status.containerStatuses": {},
+ "pod vmsingle-vmstack-5c4-xyz | duplicate status.containerStatuses #2": {},
  "pod vmsingle-vmstack-5c4-xyz | renamed metadata.ownerReferences": {},
+ "pod vmsingle-vmstack-5c4-xyz | renamed metadata.ownerReferences #2": {},
  "pod vmsingle-vmstack-5c4-xyz | renamed spec.containers": {},
+ "pod vmsingle-vmstack-5c4-xyz | renamed spec.containers #2": {},
  "pod vmsingle-vmstack-5c4-xyz | renamed spec.volumes": {},
+ "pod vmsingle-vmstack-5c4-xyz | renamed spec.volumes #2": {},
  "pod vmsingle-vmstack-5c4-xyz | renamed status.containerStatuses": {},
+ "pod vmsingle-vmstack-5c4-xyz | renamed status.containerStatuses #2": {},
  "pod vmsingle-vmstack-5c4-xyz | unknown words": {},
+ "pod vmsingle-vmstack-5c4-xyz | unknown words #2": {},
  "pods | disagreeing duplicate items": {
   "stops": "pods: kube:pods: more than one sample where one was expected; nothing written"
  },
@@ -2553,6 +2566,198 @@
    "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
+ "promql count by (job, instance) (count_over_time(vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: isPartial": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest-series-day partial]": "{\"kind\":\"partial\",\"read\":\"promql:vl-ingest-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: status error": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest-series-day status]": "{\"kind\":\"status\",\"read\":\"promql:vl-ingest-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: warnings": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest-series-day partial]": "{\"kind\":\"partial\",\"read\":\"promql:vl-ingest-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest-series-day ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-ingest-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest-series-day ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-ingest-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest-series-day shape]": "{\"kind\":\"shape\",\"read\":\"promql:vl-ingest-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | renamed data.result": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest-series-day mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:vl-ingest-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | unknown words": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-ingest-series-day status]": "{\"kind\":\"status\",\"read\":\"promql:vl-ingest-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_dropped_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: isPartial": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped-series-day partial]": "{\"kind\":\"partial\",\"read\":\"promql:vl-dropped-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_dropped_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: status error": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped-series-day status]": "{\"kind\":\"status\",\"read\":\"promql:vl-dropped-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_dropped_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: warnings": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped-series-day partial]": "{\"kind\":\"partial\",\"read\":\"promql:vl-dropped-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_dropped_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped-series-day ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-dropped-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_dropped_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped-series-day ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-dropped-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_dropped_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped-series-day shape]": "{\"kind\":\"shape\",\"read\":\"promql:vl-dropped-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_dropped_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | renamed data.result": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped-series-day mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:vl-dropped-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_dropped_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | unknown words": {
+  "changes": {
+   "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/datasets/obs.vl/problems[promql:vl-dropped-series-day status]": "{\"kind\":\"status\",\"read\":\"promql:vl-dropped-series-day\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: isPartial": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows-series-day partial]": "{\"kind\":\"partial\",\"read\":\"promql:vl-rows-series-day\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: status error": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows-series-day status]": "{\"kind\":\"status\",\"read\":\"promql:vl-rows-series-day\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | answer: warnings": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows-series-day partial]": "{\"kind\":\"partial\",\"read\":\"promql:vl-rows-series-day\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows-series-day ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-rows-series-day\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows-series-day ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vl-rows-series-day\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows-series-day shape]": "{\"kind\":\"shape\",\"read\":\"promql:vl-rows-series-day\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | renamed data.result": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows-series-day mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:vl-rows-series-day\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vl_rows_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"}[1d])) | unknown words": {
+  "changes": {
+   "/datasets/obs.vl/problems[promql:vl-rows-series-day status]": "{\"kind\":\"status\",\"read\":\"promql:vl-rows-series-day\"}",
+   "/datasets/obs.vl/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | answer: isPartial": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows-series-day partial]": "{\"kind\":\"partial\",\"read\":\"promql:vm-rows-series-day\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | answer: status error": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows-series-day status]": "{\"kind\":\"status\",\"read\":\"promql:vm-rows-series-day\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | answer: warnings": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows-series-day partial]": "{\"kind\":\"partial\",\"read\":\"promql:vm-rows-series-day\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows-series-day ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vm-rows-series-day\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | duplicate data.result": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows-series-day ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vm-rows-series-day\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | evaluated at another time": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows-series-day shape]": "{\"kind\":\"shape\",\"read\":\"promql:vm-rows-series-day\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | renamed data.result": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows-series-day mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:vm-rows-series-day\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
+ "promql count by (job, instance) (count_over_time(vm_rows_added_to_storage_total{job=\"vmsingle-vmstack\"}[1d])) | unknown words": {
+  "changes": {
+   "/datasets/obs.vm/problems[promql:vm-rows-series-day status]": "{\"kind\":\"status\",\"read\":\"promql:vm-rows-series-day\"}",
+   "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
+  }
+ },
  "promql count by (job, instance) (vl_bytes_ingested_total{job=\"victoria-logs-victoria-logs-single-server\"} offset 1d) | answer: isPartial": {
   "changes": {
    "/datasets/obs.vl/facts[store.ingest]/args/bytes": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
@@ -2937,10 +3142,372 @@
    "/datasets/obs.vm/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"partial\"}"
   }
  },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | answer: isPartial": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | answer: status error": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | answer: warnings": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | evaluated at another time": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | renamed data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | unknown words": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | answer: isPartial": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | answer: status error": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | answer: warnings": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | evaluated at another time": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | renamed data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | unknown words": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | answer: isPartial": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | answer: status error": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | answer: warnings": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | evaluated at another time": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | renamed data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | unknown words": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | answer: isPartial": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | answer: status error": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | answer: warnings": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | evaluated at another time": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | renamed data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | unknown words": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | answer: isPartial": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | answer: status error": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | answer: warnings": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | disagreeing duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | duplicate data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | evaluated at another time": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | renamed data.result": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
+  }
+ },
+ "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400) and on (job, instance, namespace, pod, container) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | unknown words": {
+  "changes": {
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+  }
+ },
  "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1d] @ 1796471400)) | answer: isPartial": {
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/problems[promql:hop-day-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-day-series\"}"
   }
  },
@@ -2948,6 +3515,8 @@
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/problems[promql:hop-day-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-day-series\"}"
   }
  },
@@ -2955,6 +3524,8 @@
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/problems[promql:hop-day-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-day-series\"}"
   }
  },
@@ -2962,6 +3533,8 @@
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/db.quotes/problems[promql:hop-day-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-day-series\"}"
   }
  },
@@ -2969,6 +3542,8 @@
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
    "/datasets/db.quotes/problems[promql:hop-day-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-day-series\"}"
   }
  },
@@ -2976,6 +3551,8 @@
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/problems[promql:hop-day-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-day-series\"}"
   }
  },
@@ -2983,6 +3560,8 @@
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/datasets/db.quotes/problems[promql:hop-day-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-day-series\"}"
   }
  },
@@ -2990,287 +3569,81 @@
   "changes": {
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/published": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/slack": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/db.quotes/problems[promql:hop-day-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-day-series\"}"
   }
  },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | answer: isPartial": {
+ "promql count_over_time((count by (job) (up{job=\"vmsingle-vmstack\"}))[1d:1h] @ 1796428800) | answer: isPartial": {
   "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[promql:vm-held-hours partial]": "{\"kind\":\"partial\",\"read\":\"promql:vm-held-hours\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | answer: status error": {
+ "promql count_over_time((count by (job) (up{job=\"vmsingle-vmstack\"}))[1d:1h] @ 1796428800) | answer: status error": {
   "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[promql:vm-held-hours status]": "{\"kind\":\"status\",\"read\":\"promql:vm-held-hours\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | answer: warnings": {
+ "promql count_over_time((count by (job) (up{job=\"vmsingle-vmstack\"}))[1d:1h] @ 1796428800) | answer: warnings": {
   "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[promql:vm-held-hours partial]": "{\"kind\":\"partial\",\"read\":\"promql:vm-held-hours\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | disagreeing duplicate data.result": {
+ "promql count_over_time((count by (job) (up{job=\"vmsingle-vmstack\"}))[1d:1h] @ 1796428800) | disagreeing duplicate data.result": {
   "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[promql:vm-held-hours ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vm-held-hours\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | duplicate data.result": {
+ "promql count_over_time((count by (job) (up{job=\"vmsingle-vmstack\"}))[1d:1h] @ 1796428800) | duplicate data.result": {
   "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[promql:vm-held-hours ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:vm-held-hours\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}"
   }
  },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | evaluated at another time": {
+ "promql count_over_time((count by (job) (up{job=\"vmsingle-vmstack\"}))[1d:1h] @ 1796428800) | evaluated at another time": {
   "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[promql:vm-held-hours shape]": "{\"kind\":\"shape\",\"read\":\"promql:vm-held-hours\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | renamed data.result": {
+ "promql count_over_time((count by (job) (up{job=\"vmsingle-vmstack\"}))[1d:1h] @ 1796428800) | renamed data.result": {
   "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[promql:vm-held-hours mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:vm-held-hours\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385000)) | unknown words": {
+ "promql count_over_time((count by (job) (up{job=\"vmsingle-vmstack\"}))[1d:1h] @ 1796428800) | unknown words": {
   "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | answer: isPartial": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | answer: status error": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | answer: warnings": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | disagreeing duplicate data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | duplicate data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | evaluated at another time": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | renamed data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796385060)) | unknown words": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | answer: isPartial": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | answer: status error": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | answer: warnings": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | disagreeing duplicate data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | duplicate data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | evaluated at another time": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | renamed data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471400)) | unknown words": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | answer: isPartial": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | answer: status error": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | answer: warnings": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | disagreeing duplicate data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | duplicate data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | evaluated at another time": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | renamed data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (count_over_time(schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"}[1m] @ 1796471460)) | unknown words": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"} @ 1796471400 and on (namespace, pod) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | answer: isPartial": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"} @ 1796471400 and on (namespace, pod) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | answer: status error": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"} @ 1796471400 and on (namespace, pod) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | answer: warnings": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series partial]": "{\"kind\":\"partial\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"} @ 1796471400 and on (namespace, pod) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | disagreeing duplicate data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"} @ 1796471400 and on (namespace, pod) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | duplicate data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"missing\"}",
-   "/datasets/db.quotes/problems[promql:hop-series ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"} @ 1796471400 and on (namespace, pod) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | evaluated at another time": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series shape]": "{\"kind\":\"shape\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"} @ 1796471400 and on (namespace, pod) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | renamed data.result": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/problems[promql:hop-series mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:hop-series\"}"
-  }
- },
- "promql count by (type) (schwab_feed_nats_publishes_total{namespace=\"schwab-ddowell\",type=\"quote\"} @ 1796471400 and on (namespace, pod) process_start_time_seconds{namespace=\"schwab-ddowell\"} @ 1796471400 \u003c= 1796385000) | unknown words": {
-  "changes": {
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/agrees": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/facts[hop.day(SCHWAB_MARKET)]/args/covered": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/db.quotes/problems[promql:hop-series status]": "{\"kind\":\"status\",\"read\":\"promql:hop-series\"}"
+   "/datasets/obs.vm/facts[vm.largest-metric]/args/series": "",
+   "/datasets/obs.vm/facts[vm.largest-metric]/key": "",
+   "/datasets/obs.vm/facts[vm.series]/key": "",
+   "/datasets/obs.vm/problems[promql:vm-held-hours status]": "{\"kind\":\"status\",\"read\":\"promql:vm-held-hours\"}",
+   "/datasets/obs.vm/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
  "promql flag{name=\"retentionPeriod\",job=\"victoria-logs-victoria-logs-single-server\"} | answer: isPartial": {
@@ -3545,202 +3918,202 @@
    "/datasets/nats.tokens/rowsPerDay": "{\"kind\":\"per-day\",\"state\":\"not-read\",\"why\":\"read-failed\"}"
   }
  },
- "promql kubelet_volume_stats_available_bytes{job=\"kubelet\"} | answer: isPartial": {
+ "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} + kubelet_volume_stats_available_bytes{job=\"kubelet\"} | answer: isPartial": {
   "changes": {
-   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/problems[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/problems[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}",
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
-   "/datasets/obs.vt/problems[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}",
-   "/datasets/platform.openbao/problems[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/warnings[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}"
+   "/datasets/obs.vt/problems[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/platform.openbao/problems[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}"
   }
  },
- "promql kubelet_volume_stats_available_bytes{job=\"kubelet\"} | answer: status error": {
+ "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} + kubelet_volume_stats_available_bytes{job=\"kubelet\"} | answer: status error": {
   "changes": {
-   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/problems[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/problems[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}",
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
-   "/datasets/obs.vt/problems[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}",
-   "/datasets/platform.openbao/problems[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/warnings[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}"
+   "/datasets/obs.vt/problems[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/platform.openbao/problems[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}"
   }
  },
- "promql kubelet_volume_stats_available_bytes{job=\"kubelet\"} | answer: warnings": {
+ "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} + kubelet_volume_stats_available_bytes{job=\"kubelet\"} | answer: warnings": {
   "changes": {
-   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/problems[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/problems[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}",
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
-   "/datasets/obs.vt/problems[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}",
-   "/datasets/platform.openbao/problems[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/warnings[promql:volume-free partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-free\"}"
+   "/datasets/obs.vt/problems[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/platform.openbao/problems[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-holds partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-holds\"}"
   }
  },
- "promql kubelet_volume_stats_available_bytes{job=\"kubelet\"} | disagreeing duplicate data.result": {
+ "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} + kubelet_volume_stats_available_bytes{job=\"kubelet\"} | disagreeing duplicate data.result": {
   "changes": {
-   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/problems[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vm/problems[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vt/problems[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}",
-   "/datasets/platform.openbao/problems[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/warnings[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}"
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/datasets/obs.vl/problems[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vm/problems[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vt/problems[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/platform.openbao/problems[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/warnings[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}"
   }
  },
- "promql kubelet_volume_stats_available_bytes{job=\"kubelet\"} | duplicate data.result": {
+ "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} + kubelet_volume_stats_available_bytes{job=\"kubelet\"} | duplicate data.result": {
   "changes": {
-   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/problems[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vm/problems[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vt/problems[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}",
-   "/datasets/platform.openbao/problems[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/warnings[promql:volume-free ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-free\"}"
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/datasets/obs.vl/problems[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vm/problems[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vt/problems[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/platform.openbao/problems[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
+   "/warnings[promql:volume-holds ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-holds\"}"
   }
  },
- "promql kubelet_volume_stats_available_bytes{job=\"kubelet\"} | evaluated at another time": {
+ "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} + kubelet_volume_stats_available_bytes{job=\"kubelet\"} | evaluated at another time": {
   "changes": {
-   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/problems[promql:volume-free shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/problems[promql:volume-free shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-free\"}",
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:volume-holds shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:volume-holds shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-holds\"}",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
-   "/datasets/obs.vt/problems[promql:volume-free shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-free\"}",
-   "/datasets/platform.openbao/problems[promql:volume-free shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-free\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/warnings[promql:volume-free shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-free\"}"
+   "/datasets/obs.vt/problems[promql:volume-holds shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/platform.openbao/problems[promql:volume-holds shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-holds\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-holds shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-holds\"}"
   }
  },
- "promql kubelet_volume_stats_available_bytes{job=\"kubelet\"} | renamed data.result": {
+ "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} + kubelet_volume_stats_available_bytes{job=\"kubelet\"} | renamed data.result": {
   "changes": {
-   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/problems[promql:volume-free mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/problems[promql:volume-free mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-free\"}",
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:volume-holds mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:volume-holds mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-holds\"}",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
-   "/datasets/obs.vt/problems[promql:volume-free mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-free\"}",
-   "/datasets/platform.openbao/problems[promql:volume-free mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-free\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/warnings[promql:volume-free mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-free\"}"
+   "/datasets/obs.vt/problems[promql:volume-holds mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/platform.openbao/problems[promql:volume-holds mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-holds\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-holds mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-holds\"}"
   }
  },
- "promql kubelet_volume_stats_available_bytes{job=\"kubelet\"} | unknown words": {
+ "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} + kubelet_volume_stats_available_bytes{job=\"kubelet\"} | unknown words": {
   "changes": {
-   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vl/problems[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}",
-   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/obs.vm/problems[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}",
+   "/database/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vl/problems[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/datasets/obs.vm/problems[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/days": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/args/volume": "",
    "/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]/key": "",
-   "/datasets/obs.vt/problems[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}",
-   "/datasets/platform.openbao/problems[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/warnings[promql:volume-free status]": "{\"kind\":\"status\",\"read\":\"promql:volume-free\"}"
+   "/datasets/obs.vt/problems[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}",
+   "/datasets/platform.openbao/problems[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
+   "/warnings[promql:volume-holds status]": "{\"kind\":\"status\",\"read\":\"promql:volume-holds\"}"
   }
  },
  "promql kubelet_volume_stats_used_bytes{job=\"kubelet\"} offset 30d | answer: isPartial": {
@@ -4021,14 +4394,12 @@
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/problems[promql:volume-used partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/problems[promql:volume-used partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used\"}",
@@ -4042,22 +4413,18 @@
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/vmsingle-vmstack]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used\"}"
   }
@@ -4068,14 +4435,12 @@
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/problems[promql:volume-used status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/problems[promql:volume-used status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used\"}",
@@ -4089,22 +4454,18 @@
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/vmsingle-vmstack]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used\"}"
   }
@@ -4115,14 +4476,12 @@
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/problems[promql:volume-used partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/problems[promql:volume-used partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used\"}",
@@ -4136,22 +4495,18 @@
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/vmsingle-vmstack]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used partial]": "{\"kind\":\"partial\",\"read\":\"promql:volume-used\"}"
   }
@@ -4166,7 +4521,6 @@
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/warnings[promql:volume-used ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-used\"}"
   }
@@ -4181,7 +4535,6 @@
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/warnings[promql:volume-used ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:volume-used\"}"
   }
@@ -4192,14 +4545,12 @@
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/problems[promql:volume-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/problems[promql:volume-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used\"}",
@@ -4213,22 +4564,18 @@
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/vmsingle-vmstack]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used shape]": "{\"kind\":\"shape\",\"read\":\"promql:volume-used\"}"
   }
@@ -4239,14 +4586,12 @@
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/problems[promql:volume-used mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-used\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/problems[promql:volume-used mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-used\"}",
@@ -4260,22 +4605,18 @@
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/vmsingle-vmstack]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:volume-used\"}"
   }
@@ -4286,14 +4627,12 @@
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/facts[volume(observability/server-volume-victoria-logs-victoria-logs-single-server-0)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vl/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vl/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vl/problems[promql:volume-used status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/growth": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/facts[volume(observability/vmsingle-vmstack)]/args/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/atCap": "{\"kind\":\"flag\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/datasets/obs.vm/limit/bytes": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/datasets/obs.vm/limit/daysTo": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/limit/used": "{\"kind\":\"fraction\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/datasets/obs.vm/problems[promql:volume-used status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used\"}",
@@ -4307,22 +4646,18 @@
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/server-volume-victoria-traces-vt-single-server-0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[observability/vmsingle-vmstack]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[observability/vmsingle-vmstack]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[observability/vmsingle-vmstack]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/daysToFull": "{\"kind\":\"days\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth30d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/growth7d": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
-   "/volumes[schwab-ddowell/timescaledb-1]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
    "/volumes[schwab-ddowell/timescaledb-1]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"read-failed\"}",
    "/warnings[promql:volume-used status]": "{\"kind\":\"status\",\"read\":\"promql:volume-used\"}"
   }
@@ -4477,6 +4812,17 @@
    "/datasets/obs.vl/problems[promql:store-start partial]": "{\"kind\":\"partial\",\"read\":\"promql:store-start\"}"
   }
  },
+ "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | answer: isPartial #4": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[logsql:workloads partial]": "{\"kind\":\"partial\",\"read\":\"logsql:workloads\"}",
+   "/datasets/obs.vl/problems[promql:store-start partial]": "{\"kind\":\"partial\",\"read\":\"promql:store-start\"}"
+  }
+ },
  "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | answer: status error": {
   "changes": {
    "/datasets/obs.vl/problems[promql:store-start status]": "{\"kind\":\"status\",\"read\":\"promql:store-start\"}",
@@ -4492,6 +4838,17 @@
  "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | answer: status error #3": {
   "changes": {
    "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/obs.vl/problems[promql:store-start status]": "{\"kind\":\"status\",\"read\":\"promql:store-start\"}"
+  }
+ },
+ "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | answer: status error #4": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[logsql:workloads partial]": "{\"kind\":\"partial\",\"read\":\"logsql:workloads\"}",
    "/datasets/obs.vl/problems[promql:store-start status]": "{\"kind\":\"status\",\"read\":\"promql:store-start\"}"
   }
  },
@@ -4513,6 +4870,17 @@
    "/datasets/obs.vl/problems[promql:store-start partial]": "{\"kind\":\"partial\",\"read\":\"promql:store-start\"}"
   }
  },
+ "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | answer: warnings #4": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[logsql:workloads partial]": "{\"kind\":\"partial\",\"read\":\"logsql:workloads\"}",
+   "/datasets/obs.vl/problems[promql:store-start partial]": "{\"kind\":\"partial\",\"read\":\"promql:store-start\"}"
+  }
+ },
  "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | disagreeing duplicate data.result": {
   "changes": {
    "/datasets/obs.vl/problems[promql:store-start ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:store-start\"}",
@@ -4528,6 +4896,17 @@
  "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | disagreeing duplicate data.result #3": {
   "changes": {
    "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/obs.vl/problems[promql:store-start ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:store-start\"}"
+  }
+ },
+ "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | disagreeing duplicate data.result #4": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[logsql:workloads partial]": "{\"kind\":\"partial\",\"read\":\"logsql:workloads\"}",
    "/datasets/obs.vl/problems[promql:store-start ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:store-start\"}"
   }
  },
@@ -4549,6 +4928,17 @@
    "/datasets/obs.vl/problems[promql:store-start ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:store-start\"}"
   }
  },
+ "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | duplicate data.result #4": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[logsql:workloads partial]": "{\"kind\":\"partial\",\"read\":\"logsql:workloads\"}",
+   "/datasets/obs.vl/problems[promql:store-start ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"promql:store-start\"}"
+  }
+ },
  "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | evaluated at another time": {
   "changes": {
    "/datasets/obs.vl/problems[promql:store-start shape]": "{\"kind\":\"shape\",\"read\":\"promql:store-start\"}",
@@ -4564,6 +4954,17 @@
  "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | evaluated at another time #3": {
   "changes": {
    "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/obs.vl/problems[promql:store-start shape]": "{\"kind\":\"shape\",\"read\":\"promql:store-start\"}"
+  }
+ },
+ "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | evaluated at another time #4": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[logsql:workloads partial]": "{\"kind\":\"partial\",\"read\":\"logsql:workloads\"}",
    "/datasets/obs.vl/problems[promql:store-start shape]": "{\"kind\":\"shape\",\"read\":\"promql:store-start\"}"
   }
  },
@@ -4585,6 +4986,17 @@
    "/datasets/obs.vl/problems[promql:store-start mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:store-start\"}"
   }
  },
+ "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | renamed data.result #4": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[logsql:workloads partial]": "{\"kind\":\"partial\",\"read\":\"logsql:workloads\"}",
+   "/datasets/obs.vl/problems[promql:store-start mismatch]": "{\"kind\":\"mismatch\",\"read\":\"promql:store-start\"}"
+  }
+ },
  "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | unknown words": {
   "changes": {
    "/datasets/obs.vl/problems[promql:store-start status]": "{\"kind\":\"status\",\"read\":\"promql:store-start\"}",
@@ -4600,6 +5012,17 @@
  "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | unknown words #3": {
   "changes": {
    "/datasets/obs.vl/facts[store.dropped]/args/rows": "{\"kind\":\"count\",\"state\":\"not-read\",\"why\":\"missing\"}",
+   "/datasets/obs.vl/problems[promql:store-start status]": "{\"kind\":\"status\",\"read\":\"promql:store-start\"}"
+  }
+ },
+ "promql max by (job, instance) (process_start_time_seconds{job=\"victoria-logs-victoria-logs-single-server\"}) | unknown words #4": {
+  "changes": {
+   "/datasets/obs.vl/facts[log.other]/args/lines": "",
+   "/datasets/obs.vl/facts[log.other]/key": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/lines": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/args/workload": "",
+   "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]/key": "",
+   "/datasets/obs.vl/problems[logsql:workloads partial]": "{\"kind\":\"partial\",\"read\":\"logsql:workloads\"}",
    "/datasets/obs.vl/problems[promql:store-start status]": "{\"kind\":\"status\",\"read\":\"promql:store-start\"}"
   }
  },
@@ -6130,7 +6553,7 @@
    "/volumes[0]/robustness": "{\"kind\":\"word\",\"set\":\"longhorn.robustness\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/volumes[0]/state": "{\"kind\":\"word\",\"set\":\"longhorn.state\",\"state\":\"not-read\",\"why\":\"conflict\"}",
    "/volumes[0]/storageClass": "{\"kind\":\"name\",\"set\":\"storage-class\",\"state\":\"measured\",\"text\":\"longhorn\"}",
-   "/volumes[0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"partial\"}",
+   "/volumes[0]/usable": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/volumes[0]/used": "{\"kind\":\"bytes\",\"state\":\"not-read\",\"why\":\"no-sample\"}",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/capacity": "",
    "/volumes[observability/server-volume-victoria-logs-victoria-logs-single-server-0]/created": "",
