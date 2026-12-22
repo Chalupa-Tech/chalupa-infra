@@ -81,10 +81,12 @@ api -X POST -d '{"data":{"username":"go-notify","password":"short-canary"}}' "$A
 play bad && fail "a login with a bad password passed"
 # The assert's own message, in the JSON of the failed task: the names after it
 # are go-notify and nothing else.
-grep -q 'hex characters as `password`: go-notify"' "$WORK/bad.log" || { cat "$WORK/bad.log"; fail "the failure does not name go-notify alone"; }
+named() { grep -q 'hex characters as `password`: go-notify"' "$WORK/$1.log" || { cat "$WORK/$1.log"; fail "the $1 run's failure does not name go-notify alone"; }; }
+named bad
 good=$(awk '$3 == "go-notify" { print $4 }' "$WORK/v1")
 api -X POST -d "{\"data\":{\"username\":\"go-notify\",\"password\":\"$good\\n\"}}" "$ADDR/v1/secret/data/schwab-ddowell/nats/go-notify" >/dev/null
 play newline && fail "a password that ends in a line break passed"
+named newline
 echo "ok   a bad login fails by name"
 
 for f in first second bad newline; do

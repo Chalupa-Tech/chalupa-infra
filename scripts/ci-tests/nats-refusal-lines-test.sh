@@ -47,6 +47,8 @@ for name in config["sinks"]["prom_exporter"]["inputs"]:
         full = f'{m["namespace"]}_{m["name"]}'
         if not re.fullmatch(keep, full):
             raise SystemExit(f"FAIL: the scrape drops {full}")
+if "nats_refusal_counts" not in config["sinks"]["prom_exporter"]["inputs"]:
+    raise SystemExit("FAIL: the exporter does not carry the refusal counter")
 if not re.fullmatch(keep, "vector_nats_refusals_total"):
     raise SystemExit("FAIL: the scrape drops vector_nats_refusals_total, which NatsRefused reads")
 
