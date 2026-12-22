@@ -279,12 +279,20 @@ BEGIN
   END IF;
 END $$;
 
--- The hourly id job reads the runs and then the snapshots under this lock: wait for one under way before any table.
-SELECT pg_advisory_xact_lock(hashtextextended('assign_security_ids', 0));
--- The store completes a run by writing listing_snapshot_runs, whose trigger then reads listing_snapshots. The same
--- order here, so this file waits for a completion under way, or it for this file, and never each for the other.
-LOCK TABLE public.listing_snapshot_runs IN SHARE ROW EXCLUSIVE MODE;
-LOCK TABLE public.listing_snapshots_latest IN ACCESS EXCLUSIVE MODE;
+-- The view and both tables under it, all at once or none: the store and the hourly id job take the two tables in
+-- either order, so waiting for one while holding another could stop both sides. A failed try gives back what it took.
+DO $$
+BEGIN
+  FOR i IN 1..60 LOOP
+    BEGIN
+      LOCK TABLE public.listing_snapshots_latest IN ACCESS EXCLUSIVE MODE NOWAIT;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION '041: the listing tables were in use for a minute: run the migration again';
+END $$;
 ALTER TABLE public.listing_snapshots ADD COLUMN IF NOT EXISTS is_registered_fund boolean;
 ALTER TABLE public.listing_snapshots ADD COLUMN IF NOT EXISTS is_bdc boolean;
 -- A wider check replaces it in the same transaction.
