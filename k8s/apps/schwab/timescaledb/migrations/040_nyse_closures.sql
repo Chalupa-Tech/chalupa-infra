@@ -14,7 +14,7 @@ SET LOCAL lock_timeout = '10s';
 CREATE TABLE IF NOT EXISTS public.nyse_closures (closed_on date PRIMARY KEY);
 -- Application roles can create in public: never adopt a table of this name that one of them made.
 DO $$ BEGIN
-  IF (SELECT relowner::regrole::text <> current_user OR relkind <> 'r' FROM pg_class WHERE oid = 'public.nyse_closures'::regclass) THEN
+  IF (SELECT pg_get_userbyid(relowner) <> current_user OR relkind <> 'r' FROM pg_class WHERE oid = 'public.nyse_closures'::regclass) THEN
     RAISE EXCEPTION 'public.nyse_closures exists and is not a table this migration made';
   END IF;
 END $$;
