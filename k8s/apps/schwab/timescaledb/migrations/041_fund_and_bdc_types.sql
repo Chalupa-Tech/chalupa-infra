@@ -279,6 +279,8 @@ BEGIN
   END IF;
 END $$;
 
+-- The hourly id job reads the runs and then the snapshots under this lock: wait for one under way before any table.
+SELECT pg_advisory_xact_lock(hashtextextended('assign_security_ids', 0));
 -- The store completes a run by writing listing_snapshot_runs, whose trigger then reads listing_snapshots. The same
 -- order here, so this file waits for a completion under way, or it for this file, and never each for the other.
 LOCK TABLE public.listing_snapshot_runs IN SHARE ROW EXCLUSIVE MODE;
