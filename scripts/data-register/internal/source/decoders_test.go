@@ -467,6 +467,11 @@ func TestWholeNumbersFromTheWireText(t *testing.T) {
 	if got := v.AggregateOf(value.PerDay, by); !got.Known() || got.F() != 5.5 {
 		t.Errorf("a rate of 5.5: %v", got)
 	}
+	// nor is it another number than the server wrote (Codex review 591 #6)
+	v, _, _ = ok(t, body(sample(`"job":"j","instance":"i"`, "5.50000000000000000001")))
+	if got := v.AggregateOf(value.PerDay, by); got.Known() {
+		t.Errorf("a rate of 5.50000000000000000001: %v", got)
+	}
 	// an evaluation time whose exponent would expand without bound
 	huge := `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1e99999999,"1"]}]}}`
 	if _, p, _, _ := vec(t, huge); p == nil {

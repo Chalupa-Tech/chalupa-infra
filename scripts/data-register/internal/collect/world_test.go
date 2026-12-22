@@ -96,8 +96,8 @@ func routeOf(args []string) string {
 		return "logsql"
 	case strings.Contains(j, "/metrics"):
 		return "vt-metrics"
-	case strings.Contains(j, "get endpointslices.discovery.k8s.io"):
-		_, svc, _ := strings.Cut(j, "kubernetes.io/service-name=")
+	case strings.Contains(j, " get endpoints "):
+		_, svc, _ := strings.Cut(j, " get endpoints ")
 		svc, _, _ = strings.Cut(svc, " ")
 		return "endpoints " + svc
 	case strings.HasPrefix(j, "get pods "):
@@ -206,7 +206,7 @@ func complete(r string, args []string, body []byte) []byte {
 		"etcd": "ETCDSnapshotFile", "db-primary": "Pod"}
 	kind, ok := kinds[r]
 	if strings.HasPrefix(r, "endpoints ") {
-		kind, ok = "EndpointSlice", true
+		kind, ok = "Endpoints", true
 	}
 	if !ok {
 		return body
@@ -619,11 +619,12 @@ func podIP(name string) string {
 	return fmt.Sprintf("10.42.9.%d", n+1)
 }
 
-// endpointSlice is what a store's Service routes to: the store's one pod.
-func endpointSlice(service, pod string) obj {
-	return obj{"metadata": obj{"name": service + "-x1", "labels": obj{"kubernetes.io/service-name": service}}, "addressType": "IPv4",
-		"endpoints": arr{obj{"addresses": arr{podIP(pod)}, "conditions": obj{"ready": true, "serving": true, "terminating": false},
-			"targetRef": obj{"kind": "Pod", "namespace": "observability", "name": pod, "uid": uidOf("Pod", "observability", pod)}}}}
+// endpoints is where the proxy of a store's Service goes: the store's one
+// pod.
+func endpoints(service, pod string) obj {
+	return obj{"metadata": obj{"name": service, "namespace": "observability"},
+		"subsets": arr{obj{"ports": arr{obj{"port": 8428}}, "addresses": arr{obj{"ip": podIP(pod),
+			"targetRef": obj{"kind": "Pod", "namespace": "observability", "name": pod, "uid": uidOf("Pod", "observability", pod)}}}}}}
 }
 
 // lhNode is a node Longhorn manages, with its disks.
@@ -686,8 +687,8 @@ var fixed = map[string][]byte{
 		tsJob(1005, "merge_quote_candles", "other", nil, 3600, nil, ago(time.Hour), "Failed", 3, nil),
 	}),
 	"sql caggs":       js(arr{obj{"view": "public.candles_1h", "mat": "_timescaledb_internal._materialized_hypertable_5"}}),
-	"sql compression": js(arr{obj{"ht": "public.quotes", "chunks": 60, "compressed": 58, "before": 9000000000, "after": 1800000000}}),
-	"sql chunk-span":  js(arr{obj{"ht": "public.quotes", "bytes": 1800000000, "days": 406}}),
+	"sql compression": js(arr{obj{"ht": "public.quotes", "oid": "20005", "chunks": 60, "compressed": 58, "before": 9000000000, "after": 1800000000}}),
+	"sql chunk-span":  js(arr{obj{"ht": "public.quotes", "oid": "20005", "bytes": 1800000000, "days": 406}}),
 	"pods": js(obj{"items": arr{
 		pod("schwab-ddowell", "timescaledb-1", "Running", "Cluster/timescaledb", []string{"postgres"}, "timescaledb-1"),
 		pod("schwab-ddowell", "go-paper-trader-7d9f-abcde", "Running", "ReplicaSet/go-paper-trader-7d9f", []string{"go-paper-trader"}),
@@ -745,9 +746,9 @@ var fixed = map[string][]byte{
 	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","pod":"go-paper-trader-7d9f-abcde","container":"go-paper-trader"}
 {"rows":"92708","namespace":"observability","pod":"vector-x2x4z","container":"vector"}
 `),
-	"endpoints vmsingle-vmstack":                          js(obj{"items": arr{endpointSlice("vmsingle-vmstack", "vmsingle-vmstack-5c4-xyz")}}),
-	"endpoints victoria-logs-victoria-logs-single-server": js(obj{"items": arr{endpointSlice("victoria-logs-victoria-logs-single-server", "victoria-logs-victoria-logs-single-server-0")}}),
-	"endpoints victoria-traces-vt-single-server":          js(obj{"items": arr{endpointSlice("victoria-traces-vt-single-server", "victoria-traces-vt-single-server-0")}}),
+	"endpoints vmsingle-vmstack":                          js(endpoints("vmsingle-vmstack", "vmsingle-vmstack-5c4-xyz")),
+	"endpoints victoria-logs-victoria-logs-single-server": js(endpoints("victoria-logs-victoria-logs-single-server", "victoria-logs-victoria-logs-single-server-0")),
+	"endpoints victoria-traces-vt-single-server":          js(endpoints("victoria-traces-vt-single-server", "victoria-traces-vt-single-server-0")),
 	"vt-metrics": []byte(fmt.Sprintf(vtMetrics, now.Add(-10*day).Unix())),
 }
 

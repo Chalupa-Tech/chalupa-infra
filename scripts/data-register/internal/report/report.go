@@ -10,9 +10,11 @@
 package report
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -450,25 +452,26 @@ func Drift(declared []Declared, jobs []snapshot.Job) []string {
 		known[d.Table+" "+d.Policy] = true
 		key := d.Setting
 		head := fmt.Sprintf("%s: %s %s %s declared in `%s`", d.Table, d.Policy, key, value.Format(d.Interval), d.File)
-		live, paused := liveJobs(jobs, d.Table, d.Policy)
+		on := jobsOn(jobs, d.Table, d.Policy)
+		for _, j := range on.unread {
+			out = append(out, head+", not compared: whether the live job is paused is "+value.Format(j.Paused))
+		}
 		if d.Paused {
 			// it does nothing here, so only a live job that runs differs
-			if len(live) > 0 {
+			if len(on.running) > 0 {
 				out = append(out, head+" and left paused, and a live job runs it")
 			}
 			continue
 		}
 		switch {
-		case len(live) == 0 && len(paused) == 0:
+		case len(on.running)+len(on.paused)+len(on.unread) == 0:
 			out = append(out, head+", no live job")
-			continue
-		case len(live) == 0:
-			out = append(out, head+", the live job is paused ("+value.Format(paused[0].Paused)+") and does nothing")
-			continue
-		case len(live) > 1:
-			out = append(out, fmt.Sprintf("%s, %d live jobs run it", head, len(live)))
+		case len(on.running)+len(on.unread) == 0:
+			out = append(out, head+", "+pausedJobs(on.paused))
+		case len(on.running) > 1:
+			out = append(out, fmt.Sprintf("%s, %d live jobs run it", head, len(on.running)))
 		}
-		for _, j := range live {
+		for _, j := range on.running {
 			got, ok := j.Settings[key]
 			var other string
 			for _, k := range d.Others {
@@ -477,9 +480,6 @@ func Drift(declared []Declared, jobs []snapshot.Job) []string {
 				}
 			}
 			switch {
-			case j.Paused.State != value.NotApplicable:
-				// whether it runs at all was not read
-				out = append(out, head+", not compared: whether the live job is paused is "+value.Format(j.Paused))
 			case other != "" && ok:
 				out = append(out, head+", the live job names both "+key+" and "+other+": which one applies is not known")
 			case other != "":
@@ -509,25 +509,48 @@ func Drift(declared []Declared, jobs []snapshot.Job) []string {
 				set = append(set, k+" "+value.Format(v))
 			}
 		}
-		out = append(out, fmt.Sprintf("%s: a live %s job (%s), and the repository's SQL declares none", value.Format(j.Hypertable), j.Policy.Text, strings.Join(set, ", ")))
+		what := ""
+		if j.Paused.State != value.NotApplicable {
+			what = ", whether it is paused " + value.Format(j.Paused) + ","
+		}
+		out = append(out, fmt.Sprintf("%s: a live %s job (%s)%s and the repository's SQL declares none", value.Format(j.Hypertable), j.Policy.Text, strings.Join(set, ", "), cmp.Or(what, ",")))
 	}
 	sort.Strings(out)
 	return out
 }
 
-// liveJobs are the policy's jobs on the table: those that run, or may (a
-// pause that was not read), and those that are paused.
-func liveJobs(jobs []snapshot.Job, table, policy string) (live, paused []snapshot.Job) {
+// jobState is the policy's jobs on a table by what is known of each: it
+// runs, it is paused, or whether it is paused was not read. A sentence
+// about what a job does is about the first only.
+type jobState struct{ running, paused, unread []snapshot.Job }
+
+func jobsOn(jobs []snapshot.Job, table, policy string) (on jobState) {
 	for _, j := range jobs {
 		switch {
 		case j.Policy.Text != policy || j.Hypertable.Text != table:
 		case j.Paused.Known():
-			paused = append(paused, j)
+			on.paused = append(on.paused, j)
+		case j.Paused.State == value.NotApplicable:
+			on.running = append(on.running, j)
 		default:
-			live = append(live, j)
+			on.unread = append(on.unread, j)
 		}
 	}
-	return live, paused
+	return on
+}
+
+// pausedJobs says how many jobs are paused, and every way they are.
+func pausedJobs(js []snapshot.Job) string {
+	var how []string
+	for _, j := range js {
+		how = append(how, value.Format(j.Paused))
+	}
+	slices.Sort(how)
+	how = slices.Compact(how)
+	if len(js) == 1 {
+		return "the live job is paused (" + how[0] + ") and does nothing"
+	}
+	return fmt.Sprintf("the %d live jobs are paused (%s) and do nothing", len(js), strings.Join(how, ", "))
 }
 
 // ContractDrift compares the retention each TimescaleDB contract states with
@@ -548,31 +571,32 @@ func ContractDrift(cs []*contract.Contract, jobs []snapshot.Job) []string {
 			}
 			continue
 		}
-		live, _ := liveJobs(jobs, ms.Target, "retention")
+		on := jobsOn(jobs, ms.Target, "retention")
 		head := ms.Target + ": contract states unlimited retention"
 		if !unlimited {
 			head = ms.Target + ": contract states retention " + want
-			if len(live) == 0 {
+			if len(on.running)+len(on.unread) == 0 {
 				out = append(out, head+", no active job")
 			}
 		}
-		for _, j := range live {
-			if j.Paused.State != value.NotApplicable {
-				out = append(out, head+", not compared: whether the live job is paused is "+value.Format(j.Paused))
-				continue
-			}
+		for _, j := range on.unread {
+			out = append(out, head+", not compared: whether the live job is paused is "+value.Format(j.Paused))
+		}
+		for _, j := range on.running {
 			after, byData := j.Settings["drop_after"]
 			made, byMade := j.Settings["drop_created_before"]
 			switch {
-			case unlimited && byData && !byMade:
-				out = append(out, head+", live job drops after "+value.Format(after))
-			case unlimited:
+			case byData == byMade:
+				out = append(out, head+", not compared: the live job does not name one setting that defines it")
+			case byData && !after.Known():
+				out = append(out, head+", not compared: live drop_after "+value.Format(after))
+			case byMade && !made.Known():
+				out = append(out, head+", not compared: live drop_created_before "+value.Format(made))
+			case byMade && unlimited:
 				out = append(out, head+", live job drops what was created more than "+value.Format(made)+" ago")
 			case byMade:
 				out = append(out, head+", live job drops by creation age ("+value.Format(made)+"), not by the data's")
-			case !after.Known():
-				out = append(out, head+", live drop_after "+value.Format(after))
-			case !value.SameInterval(after.Text, want):
+			case unlimited, !value.SameInterval(after.Text, want):
 				out = append(out, head+", live job drops after "+value.Format(after))
 			}
 		}

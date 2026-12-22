@@ -12,8 +12,11 @@ import (
 // front of it, a node's disks, two metrics of one filesystem (phase 1ma,
 // the attribution and ranking sites session 466's sweeps left open).
 
-// EndpointSlices are what a Service routes to.
-var EndpointSlices = Res{Name: "endpointslices.discovery.k8s.io", Kind: "EndpointSlice", Group: "discovery.k8s.io"}
+// Endpoints are where the API server's own proxy sends a read of a Service:
+// it picks an address of the Service's core Endpoints object, not of its
+// EndpointSlices, which another controller writes and which can differ
+// while one of the two lags (Codex review 591 #1).
+var Endpoints = Res{Name: "endpoints", Kind: "Endpoints", Group: ""}
 
 // Pod is where one pod answers, from the list that proved the pod's
 // identity. Its fields are not exported: it is only bound to other reads.
@@ -33,29 +36,38 @@ func PinTo(p Pod, port int) *Pin {
 	return &Pin{instance: net.JoinHostPort(p.ip, strconv.Itoa(port)), set: true}
 }
 
-// ServedBy is the flag "everything this Service routes to is pod p":
-// slices are the Service's EndpointSlices, and across them there is one
-// endpoint, ready, with p's one address and p's uid. A Service in front of
-// two pods, or of another, answers a read with somebody else's numbers.
-func ServedBy(slices *Doc, p Pod) value.Value {
+// ServedBy is the flag "the proxy of this Service reaches pod p and no
+// other": ends is the Service's Endpoints, and all its subsets hold one
+// ready address, p's own, with p's uid. A Service in front of two pods, or
+// of another, answers a read with somebody else's numbers.
+func ServedBy(ends *Doc, p Pod) value.Value {
 	n, mine := 0, false
-	for _, s := range slices.Items("items") {
-		for _, e := range s.OptItems("endpoints") {
+	for _, s := range ends.OptItems("subsets") {
+		for _, a := range s.OptItems("addresses") {
 			n++
-			uid, ok1 := e.str("targetRef.uid")
-			ready, ok2 := e.boolean("conditions.ready")
-			addrs := e.Items("addresses")
-			if !ok1 || !ok2 || len(addrs) != 1 {
+			uid, ok1 := a.str("targetRef.uid")
+			ip, ok2 := a.str("ip")
+			if !ok1 || !ok2 {
 				return value.Unread(value.Flag, value.Missing)
 			}
-			ip, ok := addrs[0].strSelf()
-			mine = ok && ready && uid == p.uid && ip == p.ip
+			mine = uid == p.uid && ip == p.ip
 		}
 	}
-	if !slices.OK() {
+	if !ends.OK() {
 		return value.Unread(value.Flag, value.Missing)
 	}
 	return value.Bool(n == 1 && mine && p.uid != "")
+}
+
+// SameField is the flag "both objects hold the same text at path", which
+// both must hold: an oid two statements gave for one relation.
+func SameField(a, b *Doc, path string) value.Value {
+	x, ok1 := a.str(path)
+	y, ok2 := b.str(path)
+	if !ok1 || !ok2 {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	return value.Bool(x == y)
 }
 
 // OfEarlier is the flag "child is owned by an earlier object of owner's
@@ -166,6 +178,11 @@ func PairByHost(k value.Kind, a, b *Vector, want map[string]string, same ...stri
 		if !both {
 			continue
 		}
+		if x.labels["instance"] != y.labels["instance"] {
+			// two exporters on one host are two observers of it
+			a.bad(Mismatch)
+			ma[at], mb[at] = value.Unread(k, value.Conflict), value.Unread(k, value.Conflict)
+		}
 		for _, l := range same {
 			if x.labels[l] == "" || x.labels[l] != y.labels[l] {
 				a.bad(Mismatch)
@@ -195,25 +212,26 @@ func (v *Vector) samplesOf(want map[string]string, key func(get func(string) (st
 	return v.keyedSamples(key, labels...)
 }
 
-// streamsWhole reports whether an account's stream_detail is the server's
-// whole list of its streams. NATS leaves the field out of an account with
-// none and may be asked for a part, so an absent or short list proves
-// nothing: the server's own total (streams, over all of its accounts) must
-// account for it.
-func streamsWhole(jsz, acct *Doc) bool {
+// streamsWhole reports whether a /jsz answer lists every stream the server
+// holds. NATS leaves stream_detail out of an account with none and may be
+// asked for a part, so an absent or short list proves nothing: the answer
+// must describe as many accounts as the server counts, and their lists
+// must add up to the server's own total (Codex review 591 #4: one
+// account's list below a total of several was taken as whole).
+func streamsWhole(jsz *Doc) bool {
 	total, ok1 := jsz.integer("streams")
 	accounts, ok2 := jsz.integer("accounts")
-	// by name: one stream listed twice is one stream, and Index says so
-	n := int64(len(IndexBy(acct.OptItems("stream_detail"), acct.OK(), ByField("name")).Keys()))
-	switch {
-	case !ok1 || !ok2 || !acct.OK():
-		return false
-	case accounts == 1:
-		return n == total
+	accts := IndexBy(jsz.OptItems("account_details"), jsz.OK(), ByField("name"))
+	n := int64(0)
+	for _, k := range accts.Keys() {
+		a, l := accts.Get(k)
+		if l != value.Found {
+			return false
+		}
+		// by name: one stream listed twice is one stream, and Index says so
+		n += int64(len(IndexBy(a.OptItems("stream_detail"), a.OK(), ByField("name")).Keys()))
 	}
-	// other accounts hold some of the total: a list with streams in it is
-	// bounded by it, and an empty one is empty only if the total is
-	return n <= total && (n > 0 || total == 0)
+	return ok1 && ok2 && accts.Whole() && jsz.OK() && int64(len(accts.Keys())) == accounts && n == total
 }
 
 // Subjects is a stream copy's configured subjects as checked names. NATS

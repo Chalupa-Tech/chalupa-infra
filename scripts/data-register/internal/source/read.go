@@ -118,15 +118,16 @@ func (d *Doc) Cap(path string, k value.Kind, per int64) value.Value {
 }
 
 // Interval is a policy setting read as {t: its JSON type, s: PostgreSQL's
-// canonical text}: null is unbounded, a string that is an interval is that
+// canonical text}: null is unbounded where the policy may be (an offset of
+// a refresh window) and a fault anywhere else, a string that is an interval is that
 // interval, a number is an integer time column's and no interval. A string
 // that is not an interval is a fault in the read.
-func (d *Doc) Interval(kind, text string) value.Value {
+func (d *Doc) Interval(kind, text string, mayBeOpen bool) value.Value {
 	t, ok := d.str(kind)
 	switch {
 	case !ok:
 		return value.UnreadWord("interval", value.Missing)
-	case t == "null":
+	case t == "null" && mayBeOpen:
 		return d.state(value.Value{State: value.NotApplicable, Kind: value.Word, Set: "interval", Why: value.Unlimited})
 	case t == "number":
 		return value.UnreadWord("interval", value.Unrecognised)
@@ -275,8 +276,8 @@ func asValues(k value.Kind, m map[string]vsample) map[string]value.Value {
 	}
 	out := make(map[string]value.Value, len(m))
 	for key, x := range m {
-		if (k == value.Count || k == value.Bytes) && !x.exact {
-			// a whole number from the server's text, as scalar reads it
+		if !x.kept {
+			// a number from the server's text, as scalar reads it
 			// (Codex review 466 entry 10 #7)
 			out[key] = value.Unread(k, value.Missing)
 			continue

@@ -10,13 +10,14 @@ import (
 // The texts below are what PostgreSQL's IntervalStyle postgres writes.
 func TestIntervalIsPostgresText(t *testing.T) {
 	for _, s := range []string{"00:00:00", "7 days", "1 day", "1 mon", "1 year", "1 year 2 mons", "2 years", "1 day 12:00:00", "01:30:00.5",
-		"-1 days", "-1 days +02:03:00", "-00:00:01", "1 mon -1 days", "-1 years +2 days", "100:00:00", "3 days -04:00:00"} {
+		"-1 days", "-1 days +02:03:00", "-00:00:01", "1 mon -1 days", "-1 years +2 days", "100:00:00", "3 days -04:00:00", "10000000 days", "2147483647 days", "-2147483648 days",
+		"178956970 years 7 mons", "2562047787:59:59.999999"} {
 		if !InSet("interval", s) {
 			t.Errorf("%q is PostgreSQL's text, and is refused", s)
 		}
 	}
 	for _, s := range []string{"", "1 days", "2 day", "24h", "1 week", "13 mons", "2 days 1 mon", "7 days 00:00:00", "0 days", "01:30:00.50", "1:30:00",
-		"01:60:00", "+1 day", "-1 days 02:03:00", "1 day  02:00:00", " 1 day", "7 days ", "P7D", "99999999999 days", "-1 year"} {
+		"01:60:00", "+1 day", "-1 days 02:03:00", "1 day  02:00:00", " 1 day", "7 days ", "P7D", "99999999999 days", "2147483648 days", "178956970 years 8 mons", "9999999999:00:00", "-1 year"} {
 		if InSet("interval", s) {
 			t.Errorf("%q is not PostgreSQL's text, and is accepted", s)
 		}
@@ -30,7 +31,7 @@ func TestSameInterval(t *testing.T) {
 	}{
 		{"1 day", "24:00:00", true}, {"1 day 12:00:00", "36:00:00", true}, {"1 year", "1 year", true},
 		{"1 mon", "30 days", false}, {"1 year", "365 days", false}, {"1 year", "365 days 06:00:00", false},
-		{"7 days", "7 days 00:00:00.000001", false}, {"24h", "24h", false},
+		{"7 days", "7 days 00:00:00.000001", false}, {"2 days -01:00:00", "1 day 23:00:00", true}, {"2147483647 days", "2147483646 days 24:00:00", true}, {"24h", "24h", false},
 	} {
 		if got := SameInterval(c.a, c.b); got != c.same {
 			t.Errorf("%q and %q: %v", c.a, c.b, got)
@@ -51,7 +52,7 @@ func TestIntervalOf(t *testing.T) {
 }
 
 func TestKeeps(t *testing.T) {
-	for s, want := range map[string]bool{"0.1": true, "604800.5": true, "9007199254740992": true, "9007199254740993": false,
+	for s, want := range map[string]bool{"0.1": true, "604800.5": true, "9007199254740992": true, "1000000000000000128": false, "9007199254740993": false,
 		"604800.50000000000000001": false, "1/3": false} {
 		r, _ := new(big.Rat).SetString(s)
 		if _, ok := Keeps(r); ok != want {

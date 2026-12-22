@@ -214,12 +214,12 @@ func (c *Collector) compressionFacts(d *snapshot.Dataset, target, kind string) {
 		return
 	}
 	// null until a chunk is compressed: none compressed yet
-	zero := func(k value.Kind) value.Value { return value.Of(k, 0) }
-	compressed := cs.NumOrNull("compressed", value.Count, zero(value.Count))
+	compressed := cs.NumOrNull("compressed", value.Count, value.Of(value.Count, 0))
 	switch f := value.Positive(compressed); {
 	case f.True() || !f.Known():
-		d.Facts = append(d.Facts, value.F("compression.chunks", "compressed", compressed, "chunks", cs.NumOrNull("chunks", value.Count, zero(value.Count)),
-			"before", cs.NumOrNull("before", value.Bytes, zero(value.Bytes)), "after", cs.NumOrNull("after", value.Bytes, zero(value.Bytes))))
+		// some chunk is compressed: a null total is then not zero bytes
+		d.Facts = append(d.Facts, value.F("compression.chunks", "compressed", compressed, "chunks", cs.Num("chunks", value.Count),
+			"before", cs.Num("before", value.Bytes), "after", cs.Num("after", value.Bytes)))
 	default:
 		d.Facts = append(d.Facts, value.F("compression.none-yet"))
 	}
@@ -502,11 +502,11 @@ func (c *Collector) served(d *snapshot.Dataset, s store) bool {
 		problem(d, "kube:store-endpoints", source.Missing)
 		return false
 	}
-	slices, p := c.src.KubeSelect("kube:store-endpoints", source.EndpointSlices, obsNS, map[string]string{"kubernetes.io/service-name": s.service})
+	ends, p := c.src.KubeGet("kube:store-endpoints", source.Endpoints, obsNS, s.service)
 	if p != nil {
 		return false // the read's own problem says why
 	}
-	if !source.ServedBy(slices, pod).True() {
+	if !source.ServedBy(ends, pod).True() {
 		problem(d, "kube:store-endpoints", source.Mismatch)
 		return false
 	}
@@ -849,7 +849,10 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	// The Cluster records the last success even when the Backup object is
 	// gone; the newest completed object counts too.
-	d.LastSuccess = value.Latest(append(completed, cl.OptTime("status.lastSuccessfulBackup"))...)
+	// A Cluster with no status has said nothing: not "never".
+	if d.LastSuccess = value.Unread(value.Time, value.Missing); cl.OK() {
+		d.LastSuccess = value.Latest(append(completed, cl.OptTime("status.lastSuccessfulBackup"))...)
+	}
 	if d.LastSuccess.State == value.NotApplicable {
 		d.Facts = append(d.Facts, value.F("last-success.never"))
 	}

@@ -28,22 +28,31 @@ func TestStreamsWhole(t *testing.T) {
 		{"1", "3", `[{"name":"a"},{"name":"b"}]`, false},
 		{"1", "0", "", true},
 		{"1", "1", "", false},
-		{"2", "3", `[{"name":"a"}]`, true},
+		{"2", "3", `[{"name":"a"}]`, false}, // the other account is not described
+		{"2", "1", `[{"name":"a"}]`, false},
+		{"1", "2", `[{"name":"a"},{"name":"a"}]`, false},
 		{"2", "0", `[{"name":"a"}]`, false},
 		{"2", "3", "", false},
-		{"2", "0", "", true},
+		{"2", "0", "", false},
 	} {
 		det := ""
 		if c.listed != "" {
 			det = `,"stream_detail":` + c.listed
 		}
 		d := docOf(t, &Fetcher{}, fmt.Sprintf(`{"accounts":%s,"streams":%s,"account_details":[{"name":"$G"%s}]}`, c.accounts, c.total, det))
-		if got := streamsWhole(d, d.Items("account_details")[0]); got != c.want {
+		if got := streamsWhole(d); got != c.want {
 			t.Errorf("%+v: %v", c, got)
 		}
 	}
+	// several accounts, and their lists add up to the server's total or not
+	for total, want := range map[string]bool{"3": true, "4": false} {
+		d := docOf(t, &Fetcher{}, `{"accounts":2,"streams":`+total+`,"account_details":[{"name":"$G","stream_detail":[{"name":"a"},{"name":"b"}]},{"name":"X","stream_detail":[{"name":"a"}]}]}`)
+		if got := streamsWhole(d); got != want {
+			t.Errorf("two accounts, 3 streams listed of %s: %v", total, got)
+		}
+	}
 	d := docOf(t, &Fetcher{}, `{"account_details":[{"name":"$G"}]}`)
-	if streamsWhole(d, d.Items("account_details")[0]) {
+	if streamsWhole(d) {
 		t.Error("no totals: whole")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -669,7 +670,9 @@ func (l *linter) call(x *ast.CallExpr) {
 		}
 		for _, m := range lower {
 			upper := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `\s*<=?\s*now\(\)`)
-			if !upper.MatchString(q) {
+			// the bound is now() itself: "<= now() + interval '1 day'" lets
+			// in what has not happened
+			if !slices.ContainsFunc(upper.FindAllStringIndex(q, -1), func(at []int) bool { return !reShift.MatchString(q[at[1]:]) }) {
 				l.report(x, "query-one-bound")
 				break
 			}
@@ -687,6 +690,7 @@ var (
 	reBack    = regexp.MustCompile(`now\(\)\s*-`)
 	reClock   = regexp.MustCompile(`\b(current_timestamp|localtimestamp|current_date|current_time|localtime|clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|between|age\s*\()|'(now|today|yesterday)'`)
 	reComment = regexp.MustCompile(`--[^\n]*|(?s:/\*.*?\*/)`)
+	reShift   = regexp.MustCompile(`^\s*[-+*/]`)
 	reVerb    = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)
 	reSpace   = regexp.MustCompile(`\s+`)
 )

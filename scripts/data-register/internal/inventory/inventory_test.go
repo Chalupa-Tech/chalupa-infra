@@ -24,7 +24,7 @@ func TestLoadCatalog(t *testing.T) {
 	write(t, root, CatalogFile, `{"source": "x", "timescaledb": "2.19.3",
 	  "relations": [{"name": "public.quotes", "kind": "hypertable"}, {"name": "remote.ledger", "kind": "foreign"}],
 	  "policies": [{"table": "public.quotes", "policy": "compression", "setting": "compress_after", "interval": "7 days", "scheduled": true},
-	               {"table": "public.orders", "policy": "retention", "setting": "drop_created_before", "interval": null, "scheduled": false}]}`)
+	               {"table": "public.orders", "policy": "retention", "setting": "drop_created_before", "interval": "1 day", "scheduled": false}]}`)
 	c, err := LoadCatalog(root)
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +50,8 @@ func TestLoadCatalog(t *testing.T) {
 		"repeated key":          pol(`, "setting": "drop_after", "interval": "1 day", "interval": "2 days"`),
 		"trailing document":     pol(`, "setting": "drop_after", "interval": "1 day"`) + ` {"relations": []}`,
 		"missing interval":      pol(`, "setting": "drop_after"`),
+		"an open retention":     pol(`, "setting": "drop_after", "interval": null`),
+		"a missing setting":     pol(`, "setting": "drop_after", "interval": "not an interval: missing"`),
 		"not PostgreSQL's text": pol(`, "setting": "drop_after", "interval": "24h"`),
 		"relation twice":        `{"relations": [` + rel + `, ` + rel + `]}`,
 		"policy twice":          `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day", "scheduled": true}, {"table": "public.a", "policy": "retention", "setting": "drop_created_before", "interval": "2 days", "scheduled": true}]}`,
@@ -112,7 +114,7 @@ func deploys(t *testing.T, root, extra string, paths ...string) {
 	for _, p := range paths {
 		b += "          - {name: " + filepath.Base(p) + ", path: " + p + ", namespace: observability}\n"
 	}
-	b += "  template:\n    metadata: {name: '{{name}}'}\n    spec:\n      source:\n        repoURL: https://example.com/r.git\n        targetRevision: HEAD\n        path: '{{path}}'\n" + extra +
+	b += "  template:\n    metadata: {name: '{{name}}'}\n    spec:\n      source:\n        repoURL: " + RepoURL + "\n        targetRevision: HEAD\n        path: '{{path}}'\n" + extra +
 		"      destination: {namespace: '{{namespace}}'}\n"
 	write(t, root, BootstrapDir+"/core-apps-appset.yaml", b)
 	write(t, root, KubeVersionFile, "k3s_version: \"v1.34.5+k3s1\"\n")

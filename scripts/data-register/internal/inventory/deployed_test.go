@@ -35,7 +35,12 @@ func TestStreamsReadEveryApplication(t *testing.T) {
 			"/charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 1.0.0\n"}, "", "holds sub 1.0.0"},
 		"a rule in its own subchart": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: sub, version: 1.0.0, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n",
 			"/charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 1.0.0\n", "/charts/sub/templates/r.yaml": hiddenRule}, "HIDDEN", ""},
-		"a kustomization": {map[string]string{"/kustomization.yaml": "resources: [r.yaml]\n"}, "", "a kustomization"},
+		"a dependency of another repository": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: nats, version: 2.12.11, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n"},
+			"", "not \"https://example.com\""},
+		"a source override":        {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source.yaml": "helm: {}\n"}, "", "overrides how"},
+		"an override for this one": {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source-other.yaml": "helm: {}\n"}, "", "overrides how"},
+		"a Jsonnet file":           {map[string]string{"/a.yaml": "kind: A\n", "/r.jsonnet": "{}\n"}, "", "Jsonnet"},
+		"a kustomization":          {map[string]string{"/kustomization.yaml": "resources: [r.yaml]\n"}, "", "a kustomization"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -82,6 +87,8 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 		"a generator not a list":   {"    - list:\n        elements:\n", "    - git: {}\n    - list:\n        elements:\n"},
 		"a template patch":         {"  template:\n", "  templatePatch: 'x'\n  template:\n"},
 		"a parameter not given":    {"'{{namespace}}'", "'{{ns}}'"},
+		"another repository":       {"repoURL: " + RepoURL, "repoURL: https://example.com/r.git"},
+		"another revision":         {"targetRevision: HEAD", "targetRevision: v1"},
 		"a path outside":           {"path: " + obs, "path: ../x"},
 		"another kind":             {"kind: ApplicationSet", "kind: AppProject"},
 		"a set that lists nothing": {"          - {name: observability, path: " + obs + ", namespace: observability}\n", ""},
@@ -115,7 +122,7 @@ func TestVendoredCharts(t *testing.T) {
 			t.Fatal(err)
 		}
 		var c struct {
-			Dependencies []struct{ Name, Version string }
+			Dependencies []struct{ Name, Version, Repository string }
 		}
 		if err := yaml.Unmarshal(b, &c); err != nil {
 			t.Fatal(err)
@@ -126,7 +133,7 @@ func TestVendoredCharts(t *testing.T) {
 				continue
 			}
 			want[f] = true
-			if _, err := vendoredChart(d.Name, d.Version); err != nil {
+			if _, err := vendoredChart(d.Name, d.Version, d.Repository); err != nil {
 				t.Errorf("%s: %s: %v", a.Path, f, err)
 			}
 		}
@@ -135,7 +142,17 @@ func TestVendoredCharts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	from, err := vendoredFrom()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(from) != len(want) {
+		t.Errorf("repositories.json names %d charts, and %d are pinned", len(from), len(want))
+	}
 	for _, e := range ents {
+		if e.Name() == "repositories.json" {
+			continue
+		}
 		if !want[e.Name()] {
 			t.Errorf("charts/%s: no chart pins it; delete it", e.Name())
 		}

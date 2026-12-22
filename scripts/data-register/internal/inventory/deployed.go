@@ -3,6 +3,7 @@ package inventory
 import (
 	"bytes"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +36,10 @@ const (
 	// KubeVersionFile holds k3s_version, the version of the cluster every
 	// application is deployed to.
 	KubeVersionFile = "ansible/inventory/group_vars/all/vars.yml"
+	// RepoURL is this repository: an application of another, or of another
+	// revision than the branch Argo CD follows, deploys files that are not
+	// the ones here (Codex review 591 #3).
+	RepoURL = "https://github.com/Chalupa-Tech/chalupa-infra.git"
 )
 
 // App is one application: the path it deploys, and the release name and
@@ -186,6 +191,9 @@ func (s appSpec) app(name string, e map[string]string) (App, error) {
 	if err := dec.Decode(&src); err != nil {
 		return App{}, fmt.Errorf("a source this does not render: %w", err)
 	}
+	if src.RepoURL != RepoURL || src.TargetRevision != "HEAD" && src.TargetRevision != "main" {
+		return App{}, fmt.Errorf("it deploys %q at %q, not the main branch of %s: what it deploys is not here", src.RepoURL, src.TargetRevision, RepoURL)
+	}
 	a := App{Name: name, Path: src.Path, Namespace: s.Destination.Namespace, Include: src.Directory.Include}
 	for _, f := range []*string{&a.Name, &a.Path, &a.Namespace} {
 		*f = param.ReplaceAllStringFunc(*f, func(m string) string {
@@ -222,6 +230,8 @@ func yamlFiles(dir string) ([]string, error) {
 		switch filepath.Ext(e.Name()) {
 		case ".yaml", ".yml", ".json":
 			out = append(out, filepath.Join(dir, e.Name()))
+		case ".jsonnet":
+			return nil, fmt.Errorf("%s: Argo CD deploys what this Jsonnet file evaluates to, which is not read", filepath.Join(filepath.Base(dir), e.Name()))
 		}
 	}
 	return out, nil
@@ -232,7 +242,7 @@ func yamlFiles(dir string) ([]string, error) {
 // and a check that needs no network cannot. TestVendoredCharts keeps the
 // files and the pins equal.
 //
-//go:embed charts/*.tgz
+//go:embed charts/*.tgz charts/repositories.json
 var vendored embed.FS
 
 // loadChart loads the chart at rel with every dependency it pins: from its
@@ -254,12 +264,12 @@ func loadChart(root, rel string) (*chart.Chart, error) {
 			}
 			continue
 		}
-		dc, err := vendoredChart(d.Name, d.Version)
+		dc, err := vendoredChart(d.Name, d.Version, d.Repository)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%s: the vendored chart of dependency %s %s cannot be used: %w", rel, d.Name, d.Version, err)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: dependency %s %s is not vendored, so its rules cannot be read: helm pull %s --version %s --repo %s -d scripts/data-register/internal/inventory/charts", rel, d.Name, d.Version, d.Name, d.Version, d.Repository)
+			return nil, fmt.Errorf("%s: dependency %s %s is not vendored, so its rules cannot be read: helm pull %s --version %s --repo %s -d scripts/data-register/internal/inventory/charts, and add it to repositories.json there", rel, d.Name, d.Version, d.Name, d.Version, d.Repository)
 		}
 		c.AddDependency(dc)
 		have[d.Name] = d.Version
@@ -267,10 +277,30 @@ func loadChart(root, rel string) (*chart.Chart, error) {
 	return c, nil
 }
 
-func vendoredChart(name, version string) (*chart.Chart, error) {
-	b, err := vendored.ReadFile("charts/" + name + "-" + version + ".tgz")
+// vendoredFrom is charts/repositories.json: each file and the repository it
+// was pulled from. A chart of one name and version in another repository is
+// another chart.
+func vendoredFrom() (map[string]string, error) {
+	b, err := vendored.ReadFile("charts/repositories.json")
 	if err != nil {
 		return nil, err
+	}
+	var from map[string]string
+	return from, json.Unmarshal(b, &from)
+}
+
+func vendoredChart(name, version, repo string) (*chart.Chart, error) {
+	file := name + "-" + version + ".tgz"
+	b, err := vendored.ReadFile("charts/" + file)
+	if err != nil {
+		return nil, err
+	}
+	from, err := vendoredFrom()
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSuffix(from[file], "/") != strings.TrimSuffix(repo, "/") {
+		return nil, fmt.Errorf("charts/repositories.json says it is from %q, not %q", from[file], repo)
 	}
 	c, err := loader.LoadArchive(bytes.NewReader(b))
 	if err != nil {
@@ -375,6 +405,12 @@ func isChart(root, rel string) bool {
 // its values.yaml and the application's release name and namespace; or, with
 // no chart, the manifests in its directory.
 func renderApp(root string, a App, caps *chartutil.Capabilities) (map[string]string, error) {
+	// Argo CD merges these over the source the application declares
+	for _, f := range []string{".argocd-source.yaml", ".argocd-source-" + a.Name + ".yaml"} {
+		if _, err := os.Stat(filepath.Join(root, a.Path, f)); err == nil {
+			return nil, fmt.Errorf("%s: %s overrides how Argo CD renders it, and is not read", a.Path, f)
+		}
+	}
 	out := map[string]string{}
 	if !isChart(root, a.Path) {
 		for _, k := range []string{"kustomization.yaml", "kustomization.yml", "Kustomization"} {

@@ -270,10 +270,14 @@ SELECT jsonb_pretty(jsonb_build_object(
              -- age; a refresh policy has a row for each end of its window
              'setting', k.setting,
              -- PostgreSQL's canonical text of the interval, by the same rule
-             -- as the register's live read: a string that is an interval,
-             -- else null
-             'interval', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
-                              THEN ((j.config ->> k.setting)::interval)::text END,
+             -- as the register's live read: a string that is an interval, or
+             -- null for a setting that is null (an open end of a refresh
+             -- window). A setting that is missing, a number or no interval is
+             -- said in words, which the register refuses as an interval
+             'interval', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'null' THEN NULL
+                              WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
+                              THEN ((j.config ->> k.setting)::interval)::text
+                              ELSE 'not an interval: ' || coalesce(jsonb_typeof(j.config -> k.setting), 'missing') END,
              -- paused by either of the two ways the live read knows
              'scheduled', j.scheduled AND coalesce(j.next_start <> 'infinity'::timestamptz, true))
            ORDER BY t.name, j.proc_name, k.setting), '[]'::jsonb)

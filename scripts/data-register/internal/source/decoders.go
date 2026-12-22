@@ -23,9 +23,10 @@ import (
 type vsample struct {
 	labels map[string]string
 	v      float64
-	// exact: the sample's text is exactly v, so a whole number read
-	// from it is the one the server wrote (Codex review 466 #6)
-	exact bool
+	// kept: v is the number the sample's text says, and is written back
+	// as it (value.Keeps), so a number read from it is the one the server
+	// wrote (Codex review 466 #6), of whatever kind (591 #6)
+	kept bool
 }
 
 // exactNumber is a number's decimal text as an exact rational, bounded
@@ -97,7 +98,11 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			continue
 		}
 		r, ok := exactNumber(s)
-		v.samples = append(v.samples, vsample{labels: labels, v: x, exact: ok && r.Cmp(new(big.Rat).SetFloat64(x)) == 0})
+		kept := false
+		if ok {
+			_, kept = value.Keeps(r)
+		}
+		v.samples = append(v.samples, vsample{labels: labels, v: x, kept: kept})
 	}
 	if ps := d.Problems(); len(ps) > 0 {
 		for _, l := range d.Detail() {
@@ -235,8 +240,8 @@ func (v *Vector) scalar(k value.Kind) value.Value {
 	case 0:
 		return value.Unread(k, value.NoSample)
 	case 1:
-		if (k == value.Count || k == value.Bytes) && !v.samples[0].exact {
-			// a whole number is read from the server's text, not from
+		if !v.samples[0].kept {
+			// a number is read from the server's text, not from
 			// the float its text rounded to (Codex review 466 #6)
 			v.extra = append(v.extra, Problem{Read: v.Read, Kind: Shape})
 			return value.Unread(k, value.Missing)
@@ -538,8 +543,8 @@ func (fs *Families) Sum(name, by, match string, k value.Kind) value.Value {
 		fs.bad(Missing)
 		return value.Unread(k, value.NotExposed)
 	}
-	f, exact := total.Float64()
-	if (k == value.Count || k == value.Bytes) && !exact {
+	f, kept := value.Keeps(total)
+	if (k == value.Count || k == value.Bytes) && !kept {
 		fs.bad(Shape)
 		return value.Unread(k, value.Missing)
 	}

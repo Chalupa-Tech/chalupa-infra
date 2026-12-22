@@ -202,6 +202,15 @@ func TestTwoRootFilesystemsOfOneNode(t *testing.T) {
 	}
 }
 
+// Codex review 591 #2: the size from one exporter and the free space from
+// another of the same host are two observers, not one filesystem.
+func TestSizeAndFreeOfOneExporter(t *testing.T) {
+	w := answering("node_filesystem_avail_bytes", func(string) []byte { return vector(rootOn("60", "10.0.0.1:9101")) })
+	if n := nodeNamed(t, run(t, w), "dpi1"); n.RootSize.Known() || n.RootAvail.Known() {
+		t.Errorf("size %v and free %v of two exporters", n.RootSize, n.RootAvail)
+	}
+}
+
 // e2#45: CloudNativePG writes no phase on a Backup it has not started. One
 // that says it ran and has no phase may have completed.
 func TestBackupWithoutAPhase(t *testing.T) {

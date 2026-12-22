@@ -119,11 +119,12 @@ func spelled(f *source.Fetcher, db source.SQL, d *source.Doc, items []*source.Do
 }
 
 func windows(f *source.Fetcher, db source.SQL) {
-	f.Query("sql:o", db, nil, "select 1 from t where now() - interval '7 days' < a")                       // want query-one-bound
-	f.Query("sql:p", db, nil, "select 1 from t where a > now() - make_interval(days => 7) and a <= now()") // want query-one-bound
-	f.Query("sql:q", db, nil, "select 1 from t where a > current_timestamp - interval '7 days'")           // want query-clock
-	f.Query("sql:r", db, nil, "select 1 from t where a > now() - interval '7 days' -- and a <= now()\n")   // want query-one-bound
-	f.Query("sql:s", db, nil, "select 1 from t where a between 'yesterday' and 'today'")                   // want query-clock
+	f.Query("sql:o", db, nil, "select 1 from t where now() - interval '7 days' < a")                                   // want query-one-bound
+	f.Query("sql:p", db, nil, "select 1 from t where a > now() - make_interval(days => 7) and a <= now()")             // want query-one-bound
+	f.Query("sql:q", db, nil, "select 1 from t where a > current_timestamp - interval '7 days'")                       // want query-clock
+	f.Query("sql:r", db, nil, "select 1 from t where a > now() - interval '7 days' -- and a <= now()\n")               // want query-one-bound
+	f.Query("sql:t", db, nil, "select 1 from t where a > now() - interval '7 days' and a <= now() + interval '1 day'") // want query-one-bound
+	f.Query("sql:s", db, nil, "select 1 from t where a between 'yesterday' and 'today'")                               // want query-clock
 }
 
 // good is what the check accepts: nothing here is reported.

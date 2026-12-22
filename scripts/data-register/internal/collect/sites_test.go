@@ -354,25 +354,29 @@ func TestDirectReadsReachTheStoresPod(t *testing.T) {
 		"obs.vl": {"victoria-logs-victoria-logs-single-server", func(d *snapshot.Dataset) bool { return len(factsOf(d, "log.other")) > 0 }},
 		"obs.vt": {"victoria-traces-vt-single-server", func(d *snapshot.Dataset) bool { return d.Bytes.Known() }},
 	}
-	endpoint := func(f func(slice, ep map[string]any)) func(any) any {
-		return each(func(m map[string]any) { f(m, m["endpoints"].([]any)[0].(map[string]any)) })
+	subset := func(f func(set, addr map[string]any)) func(any) any {
+		return func(b any) any {
+			set := b.(map[string]any)["subsets"].([]any)[0].(map[string]any)
+			f(set, set["addresses"].([]any)[0].(map[string]any))
+			return b
+		}
 	}
 	for id, st := range stores {
 		if d := run(t, &world{}).Datasets[id]; !st.reads(d) {
 			t.Fatalf("%s: healthy, and not read: %v", id, d.Problems)
 		}
 		for name, f := range map[string]func(any) any{
-			"a second endpoint": endpoint(func(m, ep map[string]any) {
-				x := clone(ep).(map[string]any)
-				x["addresses"], x["targetRef"].(map[string]any)["uid"] = []any{"10.42.9.250"}, "uid-x"
-				m["endpoints"] = []any{x, ep}
+			"a second address": subset(func(set, addr map[string]any) {
+				x := clone(addr).(map[string]any)
+				x["ip"], x["targetRef"].(map[string]any)["uid"] = "10.42.9.250", "uid-x"
+				set["addresses"] = []any{x, addr}
 			}),
-			"another pod": endpoint(func(_, ep map[string]any) { ep["targetRef"].(map[string]any)["uid"] = "uid-x" }),
-			"another address": endpoint(func(_, ep map[string]any) {
-				ep["addresses"] = []any{"10.42.9.250"}
+			"another pod":     subset(func(_, addr map[string]any) { addr["targetRef"].(map[string]any)["uid"] = "uid-x" }),
+			"another address": subset(func(_, addr map[string]any) { addr["ip"] = "10.42.9.250" }),
+			"an address not ready": subset(func(set, addr map[string]any) {
+				set["notReadyAddresses"], set["addresses"] = []any{addr}, nil
 			}),
-			"an endpoint not ready": endpoint(func(_, ep map[string]any) { ep["conditions"].(map[string]any)["ready"] = false }),
-			"no endpoint":           each(func(m map[string]any) { m["endpoints"] = nil }),
+			"no address": func(b any) any { b.(map[string]any)["subsets"] = nil; return b },
 		} {
 			d := run(t, &world{edit: rewrite("endpoints "+st.service, f)}).Datasets[id]
 			if st.reads(d) || !hasProblem(d, "kube:store-endpoints", "mismatch") {
@@ -391,8 +395,8 @@ func TestStoreMetricsAreTheClaimsPods(t *testing.T) {
 		}
 		return b, nil
 	}}
-	if d := run(t, w).Datasets["obs.vm"]; d.Bytes.Known() || d.Oldest.Known() {
-		t.Errorf("another instance's size: %v oldest %v", d.Bytes, d.Oldest)
+	if d := run(t, w).Datasets["obs.vm"]; d.Bytes.Known() || d.RowsPerDay.Known() {
+		t.Errorf("another instance's size: %v rate %v", d.Bytes, d.RowsPerDay)
 	}
 }
 
@@ -580,5 +584,118 @@ func TestVolumeSaysWhatItIs(t *testing.T) {
 	noVolume := &world{edit: rewrite("pvcs", each(func(m map[string]any) { delete(m["spec"].(map[string]any), "volumeName") }))}
 	if v := volumeOf(t, run(t, noVolume), "schwab-ddowell/timescaledb-1"); v.Healthy.State != value.NotRead || v.Replicas.State != value.NotRead {
 		t.Errorf("a bound claim that names no volume: healthy %v, replicas %v", v.Healthy, v.Replicas)
+	}
+}
+
+// Codex review 591 #2: each statement reads its own catalog snapshot, so a
+// row is of the relation sql:catalog read only when the oids agree.
+func TestHypertableMadeAgainBetweenReads(t *testing.T) {
+	for _, route := range []string{"sql compression", "sql chunk-span"} {
+		_, err := collector(&world{edit: rewrite(route, func(v any) any {
+			v.([]any)[0].(map[string]any)["oid"] = "99999"
+			return v
+		})}).Collect()
+		if err == nil || !strings.Contains(err.Error(), "not the relation") {
+			t.Errorf("%s: another relation's row was taken: %v", route, err)
+		}
+	}
+}
+
+// Codex review 591 #2: an instant query answers with a sample up to the
+// lookback old, which for a claim made a minute ago is its predecessor's.
+func TestClaimYoungerThanTheLookback(t *testing.T) {
+	made := func(d time.Duration) *snapshot.Snapshot {
+		return run(t, &world{edit: rewrite("pvcs", each(func(m map[string]any) {
+			if md := m["metadata"].(map[string]any); md["name"] == "timescaledb-1" {
+				md["creationTimestamp"] = ago(d)
+			}
+		}))})
+	}
+	if s := made(time.Hour); !volumeOf(t, s, "schwab-ddowell/timescaledb-1").Used.Known() || !s.Database.Bytes.Known() {
+		t.Fatal("an hour-old claim: not read")
+	}
+	s := made(time.Minute)
+	if u := volumeOf(t, s, "schwab-ddowell/timescaledb-1").Used; u.Known() {
+		t.Errorf("a minute-old claim's use may be its predecessor's: %v", u)
+	}
+	if b := s.Database.Bytes; b.Known() {
+		t.Errorf("a minute-old claim's database size may be its predecessor's: %v", b)
+	}
+}
+
+// Codex review 591 #7: two followers list a consumer the leader does not,
+// and differ about it: neither is the consumer.
+func TestConsumerOnTwoFollowers(t *testing.T) {
+	filter := "events.a"
+	w := editStreamOn([]string{"nats-1", "nats-2"}, "EVENTS", func(sd map[string]any) {
+		c := clone(jszConsumer("market-store", "nats-0", []string{filter}, 4))
+		filter = "events.b"
+		sd["consumer_detail"] = append(sd["consumer_detail"].([]any), c)
+	})
+	st, _ := run(t, w).Stream("EVENTS")
+	if st == nil || len(st.Consumers) != 2 {
+		t.Fatalf("the consumer is missing: %v", st)
+	}
+	for _, c := range st.Consumers {
+		if c.Name.Text == "market-store" && (c.Filters.Known() || c.Kind.Known() || c.Pending.Known() || c.Paused.Known()) {
+			t.Errorf("one follower's copy taken: %+v", c)
+		}
+	}
+}
+
+// Codex review 591 #5: null is an open end of a refresh window, and no age.
+func TestRetentionIsNeverOpen(t *testing.T) {
+	s, err := collector(&world{edit: rewrite("sql jobs", func(v any) any {
+		for _, j := range v.([]any) {
+			if jm := j.(map[string]any); jm["policy"] == "retention" {
+				jm["settings"] = []any{map[string]any{"k": "drop_after", "t": "null", "s": nil}}
+			}
+		}
+		return v
+	})}).Collect()
+	if err != nil {
+		return // the read's fault stops the run
+	}
+	for _, j := range s.Jobs {
+		if v := j.Settings["drop_after"]; j.Policy.Text == "retention" && v.State != value.NotRead {
+			t.Errorf("a retention with no age: %v", v)
+		}
+	}
+}
+
+// Codex review 591 #5: compressed chunks with no byte total are not zero
+// bytes.
+func TestCompressedWithoutATotal(t *testing.T) {
+	s, err := collector(&world{edit: rewrite("sql compression", func(v any) any {
+		v.([]any)[0].(map[string]any)["before"] = nil
+		return v
+	})}).Collect()
+	if err != nil {
+		return
+	}
+	for id, d := range s.Datasets {
+		for _, f := range factsOf(d, "compression.chunks") {
+			if b := f.Args["before"]; b.State != value.NotRead {
+				t.Errorf("%s: 58 compressed chunks were %v before", id, b)
+			}
+		}
+	}
+}
+
+// Codex review 591 #5: a Cluster that has written no status has not said
+// that no backup ever succeeded.
+func TestClusterWithoutStatusIsNotNever(t *testing.T) {
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		switch r {
+		case "cnpg-cluster":
+			return rewrite(r, func(v any) any { delete(v.(map[string]any), "status"); return v })(r, b)
+		case "backups":
+			return js(obj{"items": arr{}}), nil
+		}
+		return b, nil
+	}}
+	d := run(t, w).Datasets["backups.cnpg"]
+	if d.LastSuccess.State != value.NotRead || len(factsOf(d, "last-success.never")) > 0 {
+		t.Errorf("no status, and last success is %v", d.LastSuccess)
 	}
 }

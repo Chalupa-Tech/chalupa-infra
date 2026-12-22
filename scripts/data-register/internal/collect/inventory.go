@@ -324,19 +324,21 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			k = kc[0].D
 		}
 		klead, _, kl2 := source.Leader(kc)
-		kconflict := conflict || kdup || kl2 == value.Ambiguous || kl2 == value.Incomplete
+		// several copies, none of them the leader's and none on the
+		// stream's own leader: which one is current is not known, and the
+		// first is only the first (Codex review 591 #7)
+		kconflict := conflict || kdup || kl2 == value.Ambiguous || kl2 == value.Incomplete || kl == value.Absent && kl2 != value.Found && len(kc) > 1
 		kk := k
 		switch {
-		case kconflict && kl != value.Found && len(kc) > 0:
-			kk = kc[0].D
 		case kconflict:
 		case kl2 == value.Found:
 			kk = klead.D
 		case len(copies) > 1 || !value.Not(value.AtLeast(replicas, 2)).True():
 			kk = k.Provisional()
 		}
-		if kk == nil {
-			// listed twice by every copy: nothing of it is known
+		if kconflict || kk == nil {
+			// copies that disagree, or a consumer listed twice: nothing of
+			// it is known, its filters and kind no more than its counts
 			st.Consumers = append(st.Consumers, snapshot.Consumer{Name: c.names.N(value.NConsumer, cname, name),
 				Kind: value.UnreadWord("consumer.kind", value.Conflict), Filters: value.Unread(value.List, value.Conflict),
 				Pending: value.Unread(value.Count, value.Conflict), AckPending: value.Unread(value.Count, value.Conflict),
@@ -346,12 +348,6 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		// asked for with config=true, a consumer has one: without it, no
 		// filter and no durable name are not "takes everything, ephemeral"
 		kk.At("config")
-		cnt := func(path string) value.Value {
-			if kconflict {
-				return value.Unread(value.Count, value.Conflict)
-			}
-			return kk.Num(path, value.Count)
-		}
 		var filters []value.Value
 		switch one := kk.NonEmpty("config.filter_subject"); {
 		case one.True():
@@ -362,15 +358,11 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		for _, x := range kk.OptItems("config.filter_subjects") {
 			filters = append(filters, x.SelfName(c.names, value.NSubject, name))
 		}
-		last := kk.OptTime("delivered.last_active")
-		if kconflict {
-			last = value.Unread(value.Time, value.Conflict)
-		}
 		st.Consumers = append(st.Consumers, snapshot.Consumer{
 			Name:    c.names.N(value.NConsumer, cname, name),
 			Kind:    value.Decide("consumer.kind", "ephemeral", value.Rule{Word: "durable", When: kk.NonEmpty("config.durable_name")}),
-			Filters: value.ListOf(filters...), Pending: cnt("num_pending"), AckPending: cnt("num_ack_pending"),
-			LastActive: last, Paused: kk.OptFlag("paused", false),
+			Filters: value.ListOf(filters...), Pending: kk.Num("num_pending", value.Count), AckPending: kk.Num("num_ack_pending", value.Count),
+			LastActive: kk.OptTime("delivered.last_active"), Paused: kk.OptFlag("paused", false),
 		})
 	}
 	return st
@@ -554,7 +546,8 @@ from timescaledb_information.continuous_aggregates`)
 	// compression enabled; its counts and byte totals are null until a
 	// chunk is compressed, which compressionFacts reads as none yet.
 	cs, p := c.src.Query("sql:compression", c.Cfg.DB, nil, `
-select format('%s.%s', h.hypertable_schema, h.hypertable_name) as ht, s.total_chunks as chunks,
+select format('%s.%s', h.hypertable_schema, h.hypertable_name) as ht,
+       format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass::oid::text as oid, s.total_chunks as chunks,
        s.number_compressed_chunks as compressed,
        s.before_compression_total_bytes as before, s.after_compression_total_bytes as after
 from timescaledb_information.hypertables h,
@@ -573,14 +566,15 @@ from timescaledb_information.hypertables h,
 	// another density than a day written now, so its span says nothing of
 	// what a day costs (Codex review 345 #8).
 	sp, p := c.src.Query("sql:chunk-span", c.Cfg.DB, nil, `
-select format('%s.%s', h.hypertable_schema, h.hypertable_name) as ht, sum(d.total_bytes) as bytes,
+select format('%s.%s', h.hypertable_schema, h.hypertable_name) as ht,
+       format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass::oid::text as oid, sum(d.total_bytes) as bytes,
        round(sum(extract(epoch from (ch.range_end - ch.range_start))) / 86400.0, 6) as days
 from timescaledb_information.hypertables h
 cross join lateral public.chunks_detailed_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) d
 join timescaledb_information.chunks ch on ch.chunk_schema = d.chunk_schema and ch.chunk_name = d.chunk_name
 where ch.is_compressed and ch.range_start is not null and ch.range_end is not null
-  and ch.range_end > now() - interval '30 days' and ch.range_end <= now() + interval '1 day'
-group by 1`)
+  and ch.range_end > now() - interval '30 days' and ch.range_end <= now()
+group by 1, 2`)
 	if p != nil {
 		return fmt.Errorf("%s", p.Words())
 	}
@@ -601,11 +595,18 @@ group by 1`)
 // not one to pass over, and two rows are not none.
 func (c *Collector) eachOneRelation(read string, x *source.Index) error {
 	for _, k := range x.Keys() {
-		if _, l := x.Get(k); l != value.Found {
+		row, l := x.Get(k)
+		if l != value.Found {
 			return fmt.Errorf("%s: a hypertable has more than one row, or a row could not be read", read)
 		}
-		if _, l := c.inv.rels.Get(k); l != value.Found {
+		rel, l := c.inv.rels.Get(k)
+		if l != value.Found {
 			return fmt.Errorf("%s: a row names a hypertable that sql:catalog does not list once", read)
+		}
+		// each statement has its own snapshot: a table dropped and made
+		// again between them keeps its name, not its oid
+		if !source.SameField(row, rel, "oid").True() {
+			return fmt.Errorf("%s: a row's hypertable is not the relation of that name sql:catalog read", read)
 		}
 	}
 	return nil
@@ -668,7 +669,7 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 		}
 		switch x, l := set.Get(k); l {
 		case value.Found:
-			j.Settings[k] = x.Interval("t", "s")
+			j.Settings[k] = x.Interval("t", "s", openEnded[j.Policy.Text])
 		case value.Absent:
 		default:
 			j.Settings[k] = value.UnreadWord("interval", l.Why())
@@ -704,6 +705,10 @@ var policySettings = map[string][][]string{
 	"compression": {{"compress_after", "compress_created_before"}},
 	"refresh":     {{"start_offset"}, {"end_offset"}},
 }
+
+// openEnded are the policies whose settings may be null: an end of a
+// refresh window is then open. A retention or compression age is an age.
+var openEnded = map[string]bool{"refresh": true}
 
 // ---- pods, volumes, nodes
 
@@ -1089,7 +1094,9 @@ func (c *Collector) readVolumes() {
 		v.Capacity = value.WhenRead(value.Is(v.Phase, "Bound"), func() value.Value { return it.Quantity("status.capacity.storage") }, value.NA(value.Bytes, value.Empty))
 		// A local-path volume is a host directory: the kubelet reports the
 		// node's whole filesystem for it, not the volume.
-		v.Used = value.When(nominal, value.Unread(value.Bytes, value.LocalPath), get(now, k, value.NoSample))
+		// A claim younger than the reads' lookback may be answered with its
+		// predecessor's last sample.
+		v.Used = value.When(nominal, value.Unread(value.Bytes, value.LocalPath), value.When(c.settled(v.Created), get(now, k, value.NoSample), value.Unread(value.Bytes, value.NoSample)))
 		// A sample from before the claim was created is its predecessor's,
 		// under the same name: growth reaches back only within this claim's
 		// own life, and a claim whose creation cannot be read has no known
@@ -1335,6 +1342,7 @@ func (c *Collector) readDatabase() {
 	switch v, l := c.s.Volume(c.Cfg.DB.Namespace + "/" + c.Cfg.DB.Pod); l {
 	case value.Found:
 		db.DaysToFull = v.DaysToFull
+		db.Bytes = value.When(c.settled(v.Created), db.Bytes, value.Unread(value.Bytes, value.NoSample))
 		switch age, ok := c.ageDays(v.Created); {
 		case !ok:
 			then = value.Unread(value.Bytes, value.Missing)

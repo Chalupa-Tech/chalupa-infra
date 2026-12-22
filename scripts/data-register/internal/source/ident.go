@@ -674,7 +674,7 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 		f.logf("%s: the endpoint for %s answered as another server", read, server)
 		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
 	}
-	d, p := f.RawJSON(read, base+"/jsz?acc="+url.QueryEscape(acc)+"&streams=true&consumers=true&config=true")
+	d, p := f.RawJSON(read, base+"/jsz?accounts=true&streams=true&consumers=true&config=true")
 	if p != nil {
 		return nil, p
 	}
@@ -691,19 +691,22 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 		return nil, f.failed(&Problem{Read: read, Kind: Ambiguous})
 	}
 	f.natsIDs[jid] = server
-	accts := d.Items("account_details")
-	if len(accts) != 1 {
+	// every account, so that the server's total can be checked; the
+	// register reads one of them
+	a, l := IndexBy(d.Items("account_details"), d.OK(), ByField("name")).Get(acc)
+	switch l {
+	case value.Found:
+	case value.Absent:
+		f.logf("%s: /jsz does not describe the account", read)
+		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
+	default:
 		return nil, f.failed(&Problem{Read: read, Kind: Shape})
 	}
-	if n, ok := accts[0].str("name"); !ok || n != acc {
-		f.logf("%s: /jsz described another account", read)
-		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
-	}
-	if !streamsWhole(d, accts[0]) {
-		f.logf("%s: the account's streams are not the number the server says it holds", read)
+	if !streamsWhole(d) {
+		f.logf("%s: the accounts' streams are not the number the server says it holds", read)
 		return nil, f.failed(&Problem{Read: read, Kind: Partial})
 	}
-	return accts[0], nil
+	return a, nil
 }
 
 // NATSServerID is the server_id that server's /varz and /jsz agreed on

@@ -19,52 +19,63 @@ import (
 // a new one fails until it is listed, and a listed one that is gone fails
 // too, so the list only shrinks (Codex review 345 #14).
 var rawAllowed = map[string]string{
-	"Answering":            "a fake cluster, for tests: it takes this program's own function",
-	"Ident.String":         "a quoted name made from this program's text",
-	"Problem.Kind":         "this program's own word for what went wrong, never a response's",
-	"Fetcher.Log":          "where this program logs",
-	"Fetcher.Rows":         "the checks' reads, which state each field's shape themselves: collect's static check refuses a call",
-	"Fetcher.NATSServerID": "an identity the fetcher proved (/varz and /jsz agreed): collect only puts it in a selector and the labels a series must carry",
-	"CSIHandle":            "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Call.Access":          "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Call.Args":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Call.Read":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Claims":               "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Copy.Server":          "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Doc.Access":           "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Doc.Detail":           "field problems for the local log only",
-	"Doc.OK":               "whether the document read whole: the state, not content",
-	"Families.Names":       "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Families.Read":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Fetcher.At":           "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Fetcher.LogText":      "whether the required field was there: a state, not content",
-	"Fetcher.Lookback":     "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Fetcher.Moved":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Guard.OID":            "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Guard.Target":         "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Guard.TimeCol":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Index.Keys":           "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Index.Whole":          "whether the index is whole: the state, not content",
-	"Leader":               "named says whether the copies agree on a leader not among them: a state, not content",
-	"Literal":              "SQL quoting of this program's text",
-	"NodeIP":               "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"PairByHost":           "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Problem.Read":         "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Problem.Valid":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Problem.Words":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Ref.Kind":             "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Ref.Name":             "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Ref.UID":              "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Res.Cluster":          "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Res.Kind":             "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Res.Group":            "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Res.Name":             "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"SQL.Container":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"SQL.Database":         "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"SQL.Namespace":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"SQL.Pod":              "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Vector.Read":          "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Vector.Values":        "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"ByJoined":                 "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Decode":                   "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Doc.JoinedName":           "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Families.LabelBytes":      "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Families.LabelWord":       "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Fetcher.KubeSelect":       "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Vector.AggregateOf":       "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Vector.OneLabelOf":        "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Vector.PinnedAggregateOf": "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Vector.PinnedOneLabelOf":  "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Vector.ScalarOf":          "it reads the names, labels or bytes it is given, and writes nothing into them",
+	"Answering":                "a fake cluster, for tests: it takes this program's own function",
+	"Ident.String":             "a quoted name made from this program's text",
+	"Problem.Kind":             "this program's own word for what went wrong, never a response's",
+	"Fetcher.Log":              "where this program logs",
+	"Fetcher.Rows":             "the checks' reads, which state each field's shape themselves: collect's static check refuses a call",
+	"Fetcher.NATSServerID":     "an identity the fetcher proved (/varz and /jsz agreed): collect only puts it in a selector and the labels a series must carry",
+	"CSIHandle":                "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Call.Access":              "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Call.Args":                "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Call.Read":                "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Claims":                   "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Copy.Server":              "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Doc.Access":               "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Doc.Detail":               "field problems for the local log only",
+	"Doc.OK":                   "whether the document read whole: the state, not content",
+	"Families.Names":           "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Families.Read":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Fetcher.At":               "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Fetcher.LogText":          "whether the required field was there: a state, not content",
+	"Fetcher.Lookback":         "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Fetcher.Moved":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Guard.OID":                "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Guard.Target":             "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Guard.TimeCol":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Index.Keys":               "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Index.Whole":              "whether the index is whole: the state, not content",
+	"Leader":                   "named says whether the copies agree on a leader not among them: a state, not content",
+	"Literal":                  "SQL quoting of this program's text",
+	"NodeIP":                   "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"PairByHost":               "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Problem.Read":             "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Problem.Valid":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Problem.Words":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Ref.Kind":                 "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Ref.Name":                 "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Ref.UID":                  "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Res.Cluster":              "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Res.Kind":                 "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Res.Group":                "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Res.Name":                 "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"SQL.Container":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"SQL.Database":             "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"SQL.Namespace":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"SQL.Pod":                  "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Vector.Read":              "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
+	"Vector.Values":            "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 }
 
 func TestSourceExportsNoRawRead(t *testing.T) {
@@ -208,6 +219,7 @@ func raw(x types.Type) bool {
 			return false // a reading with its state, or a word about one
 		}
 		if _, ok := u.Underlying().(*types.Struct); ok {
+			// its exported fields are judged where it is declared
 			return !strings.Contains(u.Obj().Pkg().Path(), "/data-register/") // time.Time, big.Rat: a bare reading
 		}
 		return raw(u.Underlying())
@@ -223,6 +235,13 @@ func raw(x types.Type) bool {
 		return raw(u.Elem())
 	case *types.Map:
 		return raw(u.Key()) || raw(u.Elem())
+	case *types.Struct: // with no name, its fields are judged here
+		for i := 0; i < u.NumFields(); i++ {
+			if u.Field(i).Exported() && raw(u.Field(i).Type()) {
+				return true
+			}
+		}
+		return false
 	case *types.Interface:
 		return true // any holds whatever it is given
 	case *types.Signature:
@@ -238,10 +257,20 @@ func raw(x types.Type) bool {
 
 // handsOut is a parameter through which a callee can give its caller
 // content: a function it calls with a bare value (its own parameters), a
-// place it can fill (a pointer to one, any), or a channel. A slice or map
-// passed in is read, not filled.
+// place it can fill (a pointer, slice or map of one, any), or a channel,
+// under a name or not.
 func handsOut(x types.Type) bool {
+	if n, ok := types.Unalias(x).(*types.Named); ok {
+		if _, isStruct := n.Underlying().(*types.Struct); isStruct || n.Obj().Pkg() == nil || strings.HasSuffix(n.Obj().Pkg().Path(), "/internal/value") {
+			return false
+		}
+		return handsOut(n.Underlying())
+	}
 	switch u := types.Unalias(x).(type) {
+	case *types.Slice:
+		return raw(u.Elem())
+	case *types.Map:
+		return raw(u.Elem())
 	case *types.Signature:
 		for i := 0; i < u.Params().Len(); i++ {
 			p := u.Params().At(i).Type()

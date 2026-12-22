@@ -139,7 +139,10 @@ func LoadCatalog(root string) (*Catalog, error) {
 			return nil, fmt.Errorf("%s: %s %s: scheduled is not stated", CatalogFile, p.Table, p.Policy)
 		}
 		if len(p.Interval) == 0 {
-			return nil, fmt.Errorf("%s: %s %s: no interval (null when the setting is not one)", CatalogFile, p.Table, p.Policy)
+			return nil, fmt.Errorf("%s: %s %s: no interval (null for an open end of a refresh window)", CatalogFile, p.Table, p.Policy)
+		}
+		if string(p.Interval) == "null" && p.Policy != "refresh" {
+			return nil, fmt.Errorf("%s: %s %s: null, which only an end of a refresh window may be", CatalogFile, p.Table, p.Policy)
 		}
 		if _, err := p.interval(); err != nil {
 			return nil, fmt.Errorf("%s: %s %s: interval: %w", CatalogFile, p.Table, p.Policy, err)
