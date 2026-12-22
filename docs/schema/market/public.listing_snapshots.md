@@ -18,16 +18,18 @@ Our own daily record of listed US securities, one row per security, source and a
 | is_etf | boolean |  | true |  |  | the exchange file's fund flag; NULL from the SEC, which does not say |
 | is_test_issue | boolean |  | true |  |  | the exchange file's test-security flag; NULL from the SEC, which does not say |
 | cik | bigint |  | true |  |  | the SEC's company number; SEC rows only. One company can list several securities under one number |
-| security_class | text |  | false |  |  | common, preferred, warrant, unit, right, adr or other: from the name, and, where the name says nothing, from Schwab's asset type and the SEC's fund forms (go-market-store models.DecideClass, from market-data phase 54); other for every SEC row |
+| security_class | text |  | false |  |  | common, preferred, warrant, unit, right, adr, other, fund (a closed-end fund's shares) or bdc (a business development company's): from the name, and from Schwab's asset type and the SEC's facts about the company where the name says nothing or hides a fund (go-market-store models.DecideClass); other for every SEC row |
 | raw | jsonb |  | false |  |  | every field of the source's row, as delivered |
 | received_at | timestamp with time zone |  | false |  |  | when the file the row came from was received |
 | files_fund_forms | boolean |  | true |  |  | SEC rows: whether the company's recent filings hold a form only a fund files (N-2, N-CSR, N-PORT ...); NULL on exchange rows and before the company was read |
+| is_registered_fund | boolean |  | true |  |  | SEC rows: whether the company is a registered investment company now: its newest fund report (N-CEN, N-CSR, N-CSRS, NPORT-P, N-PORT) is newer than any 10-K, 10-Q, 20-F or 40-F, and it is no business development company; NULL on exchange rows and before the company was read for it |
+| is_bdc | boolean |  | true |  |  | SEC rows: whether the company is a business development company now: an N-54A, or a periodic report under an 814- file number, newer than any N-54C; NULL on exchange rows and before the company was read for it |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
-| listing_snapshots_security_class_check | CHECK | CHECK ((security_class = ANY (ARRAY['common'::text, 'preferred'::text, 'warrant'::text, 'unit'::text, 'right'::text, 'adr'::text, 'other'::text]))) |
+| listing_snapshots_security_class_check | CHECK | CHECK ((security_class = ANY (ARRAY['common'::text, 'preferred'::text, 'warrant'::text, 'unit'::text, 'right'::text, 'adr'::text, 'other'::text, 'fund'::text, 'bdc'::text]))) |
 | listing_snapshots_source_check | CHECK | CHECK ((source = ANY (ARRAY['nasdaqlisted'::text, 'otherlisted'::text, 'sec_company_tickers'::text]))) |
 | listing_snapshots_pkey | PRIMARY KEY | PRIMARY KEY (run_id, source, symbol) |
 

@@ -2402,7 +2402,8 @@ other031 OMEX 2090-01-02 OMEX 2090-01-06 "a retired symbol taken by another comp
 state031() { sql "SELECT md5(string_agg(t::text, '' ORDER BY t::text)) FROM (SELECT y::text FROM security_symbols y UNION ALL SELECT s::text FROM securities s UNION ALL SELECT r::text FROM security_id_runs r) t"; }
 before031="$(state031)"; assign031
 job031() { sql "SELECT alter_job(job_id, scheduled => $1, schedule_interval => INTERVAL '$2') FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null; }
-again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '031'"; migrate 2>&1; }
+# 041 replaces 031's function, so a re-run of 031 is followed by one of 041: every case here is read by 041's.
+again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041')"; migrate 2>&1; }
 for odd in "false 1_hour" "true 1_day"; do   # a job someone paused or slowed is reported, not passed over
   read -r on every <<<"$odd"; job031 "$on" "${every/_/ }"
   if out="$(again031)"; then fail "031 ran over a job with scheduled $on, every $every"; fi
@@ -2609,6 +2610,29 @@ other031 NUMB 2090-03-05 NUMB 2090-04-01 "a new name 27 days after a new number"
 same031 HOLP 2090-03-01 HOLQ 2090-03-05 "the holder that moved, its class not told"
 same031 SLID 2090-03-01 SLID 2090-04-01 "two new names 27 days apart"
 other031 SLID 2090-04-01 SLID 2090-04-10 "a new number 9 days after the second"
+echo "== a company, a closed-end fund and a business development company are one kind of security (041)"
+# ELLI becomes a fund and AFCG a business development company; ARCC's name told no type before; MEDL gives the status up.
+# OLDF is renamed on the day it is retyped. HNDF's symbol goes to another company. PREF was typed preferred, another kind
+# (037 corrects those in place). GONE is back a day later, retyped; TWIN's number names two of the kind that day.
+class041() { sql "SELECT security_class FROM securities WHERE security_id = $(id031 "$1" "$2")"; }
+listing031 2090-04-11 "${keep[@]:1}" "ELLI|Ellington Credit|common|150" "AFCG|Advanced Flower|common|151" "ARCC|Ares Capital|other|153" "MEDL|Medallion|bdc|155" "OLDF|Old Fund|common|157" "HNDF|Handed Fund|fund|158" "PREF|Preferred Income Fund|preferred|154" "GONE|Gone Fund|fund|156" "TWIN|Twin Fund|fund|159"
+listing031 2090-04-12 "${keep[@]:1}" "ELLI|Ellington Credit|fund|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "NEWF|Old Fund|fund|157" "HNDF|Other Works|common|160" "PREF|Preferred Income Fund|fund|154"
+listing031 2090-04-13 "${keep[@]:1}" "ELLI|Ellington Credit|other|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "GONE|Gone Renamed|common|156" "TWIN|Twin Renamed|common|159" "TWIO|Twin Other|bdc|159"
+assign031
+for want in "ELLI fund" "AFCG bdc" "ARCC bdc" "MEDL common"; do
+  read -r s041 c041 <<<"$want"
+  same031 "$s041" 2090-04-11 "$s041" 2090-04-13 "retyped among common, fund and bdc"
+  [ "$(class041 "$s041" 2090-04-13)" = "$c041" ] || fail "041: $s041 is typed $(class041 "$s041" 2090-04-13), not $c041"
+done
+same031 OLDF 2090-04-11 NEWF 2090-04-12 "renamed and retyped on one day"
+same031 GONE 2090-04-11 GONE 2090-04-13 "back under another type, by its number"
+other031 HNDF 2090-04-11 HNDF 2090-04-12 "a fund's symbol given to a company"
+other031 PREF 2090-04-11 PREF 2090-04-12 "preferred to fund, two kinds"
+other031 TWIN 2090-04-11 TWIN 2090-04-13 "a number that two of one kind have, of two types"
+if out="$(listing031 2090-04-14 "BAD|Bad|etf|1" 2>&1)"; then fail "041: an unknown type was stored"; fi
+grep -q listing_snapshots_security_class_check <<<"$out" || fail "041: wrong refusal of an unknown type: $out"
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE snapshot_date = '2090-04-14'; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-04-14'"
+[ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name IN ('listing_snapshots', 'listing_snapshots_latest') AND column_name IN ('is_registered_fund', 'is_bdc')")" = 4 ] || fail "041: the SEC's facts are not on the table and its view"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 tagged="INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02'"
 sql "BEGIN; $tagged, 'acme', 'sub-1' FROM securities; ROLLBACK" || fail "031: a licensed row with its subscription was refused"
