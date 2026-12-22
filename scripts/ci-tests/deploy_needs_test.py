@@ -94,7 +94,7 @@ class Check(Tree):
         self.needs('---\n# why\nmigrations:   # these\n  - "001_first"\n\n  # and\n  - "002_second"  # new\n')
         code, out = self.run_check()
         self.assertEqual(code, MET, out)
-        self.assertIn("2 named", out)
+        self.assertEqual(out, "deploy needs: 2 named, all here\n")
 
     def test_entries_need_no_indent_and_no_last_newline(self):
         self.needs('migrations:\n- "001_first"\n- "002_second"')
@@ -104,8 +104,8 @@ class Check(Tree):
         self.needs('migrations:\n  - "001_first"\n  - "003_third"\n')
         code, out = self.run_check()
         self.assertEqual(code, UNMET, out)
-        self.assertIn(f"{self.chart} needs migration 003_third", out)
-        self.assertNotIn("001_first", out)
+        # Only what is missing, by its path in the tree.
+        self.assertEqual(out, f"{self.chart} needs migration 003_third, which is not in {MIGRATIONS}\n")
 
     def test_a_name_is_matched_whole(self):
         for name in ("001_firs", "001_first_x", "002_first"):
@@ -156,6 +156,8 @@ class Check(Tree):
             ("a nested entry", one + '    - "002_second"\n', "indented differently"),
             ("a tab", 'migrations:\n\t- "001_first"\n', "character"),
             ("Windows line ends", one.replace("\n", "\r\n"), "character"),
+            ("a line of no-break spaces, text to YAML", "\u00a0\n" + one, "line 1"),
+            ("a comment after a no-break space", "\u00a0# x\n" + one, "line 1"),
             ("a line end only YAML sees", "# a\u2028services:\n" + one, "character"),
             ("a comment glued to an entry", 'migrations:\n  - "001_first"#x\n', "line 2"),
             ("a second document", one + "---\n" + 'migrations:\n  - "009_x"\n', "line 3"),
@@ -164,7 +166,7 @@ class Check(Tree):
         ]:
             with self.subTest(what):
                 self.needs(text)
-                self.refused(f"{self.chart}/needs.yaml", said)
+                self.refused(f"cannot read {self.chart}/needs.yaml: ", said)
 
     def test_accepted_text_means_the_same_as_yaml(self):
         text = '---\n# a: b\nmigrations: # c\n\n  - "001_first" # d\n  # - "x"\n  - "002_second"\n'
@@ -206,7 +208,14 @@ class Check(Tree):
         self.refused("cannot read the tree")
 
     def test_usage(self):
-        self.assertNotIn(self.run_check(self.dir, "x")[0], (MET, UNMET))
+        code, out = self.run_check(self.dir, "x")
+        self.assertNotIn(code, (MET, UNMET))
+        self.assertIn("usage: check.py [ROOT]", out)
+
+    def test_the_tree_is_the_current_folder_when_none_is_named(self):
+        self.needs('migrations:\n  - "009_missing"\n')
+        with contextlib.chdir(self.dir), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(check.main(["check.py"]), UNMET)
 
 
 def charts_that_wait():
