@@ -5935,10 +5935,10 @@
  },
  "sql jobs | disagreeing duplicate [].settings": {
   "changes": {
-   "/datasets/db.candles_1h/facts[job.setting]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[job.setting]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/jobs[id=1001]/settings/compress_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/jobs[id=1004]/settings/start_offset": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}"
+   "/datasets/db.candles_1h/facts[job.setting]/args/interval": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[job.setting]/args/interval": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1001]/settings/compress_after": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1004]/settings/start_offset": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
  "sql jobs | duplicate ": {
@@ -5946,12 +5946,12 @@
  },
  "sql jobs | duplicate [].settings": {
   "changes": {
-   "/datasets/db.candles_1h/facts[job.setting#2]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[job.setting#2]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/datasets/db.quotes/facts[job.setting]/args/interval": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/jobs[id=1001]/settings/compress_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/jobs[id=1002]/settings/drop_after": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}",
-   "/jobs[id=1004]/settings/end_offset": "{\"kind\":\"seconds\",\"state\":\"not-read\",\"why\":\"conflict\"}"
+   "/datasets/db.candles_1h/facts[job.setting#2]/args/interval": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[job.setting#2]/args/interval": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/datasets/db.quotes/facts[job.setting]/args/interval": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1001]/settings/compress_after": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1002]/settings/drop_after": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}",
+   "/jobs[id=1004]/settings/end_offset": "{\"kind\":\"word\",\"set\":\"interval\",\"state\":\"not-read\",\"why\":\"conflict\"}"
   }
  },
  "sql jobs | unknown words": {

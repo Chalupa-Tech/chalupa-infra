@@ -92,6 +92,7 @@ const (
 	Young          Reason = "young"            // younger than the window; divided by its age
 	ChunkSpan      Reason = "chunk-span"       // per day over the span of its compressed chunks
 	SinceStart     Reason = "since-start"      // a mean since the process started
+	Calendar       Reason = "calendar"         // a length in months, written in seconds
 	FilledVolume   Reason = "filling"          // a store created recently may still be filling
 	ZeroDenom      Reason = "zero-denominator" // divided by zero
 	NotScheduled   Reason = "not-scheduled"    // a job that will not run
@@ -107,7 +108,7 @@ const (
 
 var reasons = map[Reason]bool{ReadFailed: true, NoSample: true, Missing: true, Partial: true, NotAnalyzed: true,
 	RowSecurity: true, PlannerStats: true, Follower: true, NotExposed: true, LocalPath: true, Unrecognised: true,
-	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, FilledVolume: true,
+	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, Calendar: true, FilledVolume: true,
 	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true, Conflict: true,
 	Indeterminate: true, Stale: true, Unlimited: true, NotListed: true}
 
@@ -292,6 +293,9 @@ func Sum(k Kind, vs ...Value) Value {
 	}
 	if !any {
 		return NA(k, Empty)
+	}
+	if (k == Count || k == Bytes) && total >= MaxExact {
+		return Unread(k, Missing) // past what a float adds exactly
 	}
 	return num(k, s, total, why)
 }

@@ -44,6 +44,45 @@ func goTool() string {
 	return filepath.Join(runtime.GOROOT(), "bin", "go")
 }
 
+// patched is the files r edits, with its edits made in order; each edit's
+// old text must be there exactly once.
+func (r restoration) patched(root string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, e := range r.edits {
+		path := filepath.Join(root, e.file)
+		src, ok := out[path]
+		if !ok {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			src = string(b)
+		}
+		if n := strings.Count(src, e.old); n != 1 {
+			return nil, fmt.Errorf("%s: %s: the defect's site occurs %d times, not once: the restoration no longer matches the code:\n%s", r.id, e.file, n, e.old)
+		}
+		out[path] = strings.Replace(src, e.old, e.new, 1)
+	}
+	return out, nil
+}
+
+// Every restoration still names its site: found here in a second, where
+// running them all takes minutes and is not part of every run.
+func TestRestorationsMatchTheCode(t *testing.T) {
+	root := moduleRoot(t)
+	all := append([]restoration{}, brokenCollectors...)
+	for _, d := range restoredDefects {
+		r := d.restoration
+		r.id = strings.Join(d.ids, ", ") + " (" + d.what + ")"
+		all = append(all, r)
+	}
+	for _, r := range all {
+		if _, err := r.patched(root); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 // restoreAndRun applies r through an overlay and runs its tests. It
 // returns whether they failed, and their output.
 func restoreAndRun(t *testing.T, r restoration) (failed bool, out string) {
@@ -51,21 +90,9 @@ func restoreAndRun(t *testing.T, r restoration) (failed bool, out string) {
 	root := moduleRoot(t)
 	dir := t.TempDir()
 	replace := map[string]string{}
-	patched := map[string]string{}
-	for _, e := range r.edits {
-		path := filepath.Join(root, e.file)
-		src, ok := patched[path]
-		if !ok {
-			b, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			src = string(b)
-		}
-		if n := strings.Count(src, e.old); n != 1 {
-			t.Fatalf("%s: %s: the defect's site occurs %d times, not once: the restoration no longer matches the code", r.id, e.file, n)
-		}
-		patched[path] = strings.Replace(src, e.old, e.new, 1)
+	patched, err := r.patched(root)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for path, src := range patched {
 		tmp := filepath.Join(dir, fmt.Sprintf("%d-%s", len(replace), filepath.Base(path)))
@@ -87,7 +114,9 @@ func restoreAndRun(t *testing.T, r restoration) (failed bool, out string) {
 		t.Fatal(err)
 	}
 	// -short: the restored run does not itself restore defects
-	cmd := exec.Command(goTool(), "test", "-short", "-count=1", "-timeout=5m", "-overlay", ovPath, "-run", r.run, "./"+r.pkg)
+	// and it is neither vetted nor linked with symbols: the matrix is
+	// mostly builds, and neither changes what a test says
+	cmd := exec.Command(goTool(), "test", "-short", "-count=1", "-vet=off", "-ldflags=-s -w", "-timeout=5m", "-overlay", ovPath, "-run", r.run, "./"+r.pkg)
 	cmd.Dir = root
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "DATA_REGISTER_RESTORE=") && !strings.HasPrefix(e, overlayEnv+"=") {

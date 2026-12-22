@@ -53,7 +53,7 @@ var DefaultConfig = Config{
 	VLBase:      "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
 	VTBase:      "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
 	Lookback:    "120s",
-	Scope:       []string{"schwab-ddowell", "nats", "observability", "openbao"},
+	Scope:       snapshot.Scope,
 }
 
 // Collector reads the cluster once.

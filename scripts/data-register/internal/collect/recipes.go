@@ -819,6 +819,11 @@ func (c *Collector) cnpgBackup(d *snapshot.Dataset, k *contract.Contract) {
 				// a phase that cannot be read may be completed
 				completed = append(completed, value.Unread(value.Time, ph.Why))
 			}
+			if ph.State == value.NotApplicable && (b.OptTime("status.startedAt").State != value.NotApplicable || b.OptTime("status.stoppedAt").State != value.NotApplicable) {
+				// CloudNativePG leaves the phase out of a Backup it has not
+				// started: one that ran without a phase may be completed
+				completed = append(completed, value.Unread(value.Time, value.Missing))
+			}
 			if value.Is(ph, "completed").True() {
 				completed = append(completed, b.Time("status.stoppedAt"))
 			}

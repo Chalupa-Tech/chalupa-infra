@@ -40,9 +40,21 @@ type inventory struct {
 	// leaders: stream -> the configured server whose /jsz copy leads it,
 	// for streams whose copies agree on one leader
 	leaders map[string]string
+	// streams: every stream name read, declared or not
+	streams map[string]bool
 }
 
 // ---- streams
+
+// Holds reports whether the run read a stream or relation of that exact
+// name, whether or not measured.json may carry the name.
+func (c *Collector) Holds(k value.NameKind, name string) bool {
+	if k == value.NStream {
+		return c.inv.streams[name]
+	}
+	_, l := c.inv.rels.Get(name)
+	return k == value.NRelation && (l == value.Found || l == value.Ambiguous)
+}
 
 // natsAccount is the account whose streams are read.
 const natsAccount = "$G"
@@ -83,6 +95,7 @@ func (c *Collector) readStreams() error {
 		return fmt.Errorf("/jsz listed no stream")
 	}
 	sort.Strings(names)
+	c.inv.streams = all
 	mark := c.src.Mark()
 	withheld := 0
 	for _, name := range names {
@@ -178,7 +191,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		Leader:    value.UnreadName(value.NServer, value.Follower),
 		Subjects:  value.Agree(value.List, subjects...),
 		// 0 and -1 are no limit; max_age is in nanoseconds.
-		MaxAge:   value.Agree(value.Seconds, each(func(d *source.Doc) value.Value { return d.Cap("config.max_age", value.Seconds, 1e-9) })...),
+		MaxAge:   value.Agree(value.Seconds, each(func(d *source.Doc) value.Value { return d.Cap("config.max_age", value.Seconds, 1e9) })...),
 		MaxBytes: value.Agree(value.Bytes, each(func(d *source.Doc) value.Value { return d.Cap("config.max_bytes", value.Bytes, 1) })...),
 	}
 	if conflict {
@@ -446,6 +459,9 @@ select n.nspname || '.' || c.relname as name, c.oid::text as oid,
             else 'table' end as kind,
        case when c.oid in (select oid from ht) then public.hypertable_size(c.oid::regclass)
             when ca.mat is not null then public.hypertable_size(ca.mat)
+            -- a partitioned parent stores nothing itself: its size is its
+            -- partitions', or a large table reads as empty (e4#44)
+            when c.relkind = 'p' then (select sum(pg_total_relation_size(t.relid))::bigint from pg_partition_tree(c.oid) t)
             else pg_total_relation_size(c.oid) end as bytes,
        case when c.oid in (select oid from ht) then public.approximate_row_count(c.oid::regclass)
             when c.relkind in ('r', 'p') and c.reltuples >= 0 then c.reltuples::bigint end as rows,
@@ -500,13 +516,15 @@ select j.job_id as id, j.proc_name as proc,
             else 'other' end as policy,
        j.hypertable_schema || '.' || j.hypertable_name as hypertable,
        extract(epoch from j.schedule_interval) as every,
+       extract(year from j.schedule_interval) <> 0 or extract(month from j.schedule_interval) <> 0 as every_months,
        case when not j.scheduled then 'not scheduled'
             when s.next_start = 'infinity'::timestamptz then 'next start infinity' end as paused,
        to_char(s.last_successful_finish at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as last_success,
        s.last_run_status as last_status, s.total_failures as failures, s.job_id is not null as has_stats,
        case when j.proc_schema = '_timescaledb_functions' then to_jsonb(array(
-         select jsonb_build_object('k', k, 's', case when jsonb_typeof(j.config -> k) = 'string' and pg_input_is_valid(j.config ->> k, 'interval')
-                                                     then extract(epoch from (j.config ->> k)::interval) end)
+         select jsonb_build_object('k', k, 't', jsonb_typeof(j.config -> k),
+                                   's', case when jsonb_typeof(j.config -> k) = 'string' and pg_input_is_valid(j.config ->> k, 'interval')
+                                             then ((j.config ->> k)::interval)::text end)
            from unnest(array['drop_after', 'drop_created_before', 'compress_after', 'compress_created_before', 'start_offset', 'end_offset', 'max_runtime']) k
           where j.config ? k order by k)) end as settings
 from timescaledb_information.jobs j left join timescaledb_information.job_stats s using (job_id)
@@ -551,7 +569,7 @@ from timescaledb_information.hypertables h,
 	// what a day costs (Codex review 345 #8).
 	sp, p := c.src.Query("sql:chunk-span", c.Cfg.DB, nil, `
 select format('%s.%s', h.hypertable_schema, h.hypertable_name) as ht, sum(d.total_bytes) as bytes,
-       sum(extract(epoch from (ch.range_end - ch.range_start))) / 86400.0 as days
+       round(sum(extract(epoch from (ch.range_end - ch.range_start))) / 86400.0, 6) as days
 from timescaledb_information.hypertables h
 cross join lateral public.chunks_detailed_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) d
 join timescaledb_information.chunks ch on ch.chunk_schema = d.chunk_schema and ch.chunk_name = d.chunk_name
@@ -579,6 +597,11 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 		TotalFailures: value.WhenRead(stats, func() value.Value { return r.Num("failures", value.Count) }, value.NA(value.Count, "")),
 		Paused:        r.OptEnum("paused", "job.paused"),
 		Settings:      map[string]value.Value{}}
+	if months := r.Flag("every_months"); !months.Known() {
+		j.Every = value.Unread(value.Seconds, months.Why)
+	} else if months.True() {
+		j.Every = value.As(j.Every, value.Estimate, value.Calendar)
+	}
 	if !j.Policy.Known() {
 		// the policy word is the query's own: another is a fault in the read
 		r.Fail("policy", "not a policy word")
@@ -588,10 +611,10 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 	if !builtin {
 		return j
 	}
-	// A policy's config names its settings; one that is not an interval
-	// (an integer time column's, or a null start_offset: unbounded) is not
-	// applicable, and a policy without the setting that defines it is a
-	// fault in the read, not a policy without one.
+	// A policy's config names its settings: null is unbounded, an integer
+	// time column's number is no interval and is not read as one, and a
+	// policy without the setting that defines it is a fault in the read, not
+	// a policy without one.
 	set := source.IndexBy(r.Items("settings"), r.OK(), source.ByField("k"))
 	// Only the policy's own settings are published, and one rule counts
 	// for the catalog, CI and the live read: every defining key of every
@@ -621,10 +644,10 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 		}
 		switch x, l := set.Get(k); l {
 		case value.Found:
-			j.Settings[k] = x.NumOrNull("s", value.Seconds, value.NA(value.Seconds, ""))
+			j.Settings[k] = x.Interval("t", "s")
 		case value.Absent:
 		default:
-			j.Settings[k] = value.Unread(value.Seconds, l.Why())
+			j.Settings[k] = value.UnreadWord("interval", l.Why())
 		}
 	}
 	// exactly one of each group defines the policy: two (data age and
@@ -643,7 +666,7 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 		case len(present) == 1 && !foreign:
 		default:
 			for _, k := range present {
-				j.Settings[k] = value.Unread(value.Seconds, value.Conflict)
+				j.Settings[k] = value.UnreadWord("interval", value.Conflict)
 			}
 		}
 	}

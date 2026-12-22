@@ -132,7 +132,7 @@ func runCollect(root string, allow bool) error {
 			fmt.Fprintln(os.Stderr, "allowed:", p)
 		}
 	}
-	if gone := vanished(old, m, retire); len(gone) > 0 {
+	if gone := vanished(old, m, c.Holds, retire); len(gone) > 0 {
 		return fmt.Errorf("in the last snapshot but not read now: %s; nothing written (if they are gone on purpose, pass -retire for each)", strings.Join(gone, ", "))
 	}
 	b, err := json.MarshalIndent(m, "", "  ")
@@ -273,34 +273,28 @@ func measuredProblems(m *snapshot.Snapshot) []string {
 // vanished lists streams and relations the previous snapshot had that the
 // new one lacks and were not retired, so a partial read cannot quietly
 // drop a dataset still awaiting a contract. A name the new snapshot
-// withholds (no contract declares it) is not vanished: it is still there.
-func vanished(old prior, cur *snapshot.Snapshot, retired []string) []string {
+// withholds (no contract declares it) is still there when the run read that
+// very name (holds): a count of withheld names says only that some other
+// one is (e2#67).
+func vanished(old prior, cur *snapshot.Snapshot, holds func(value.NameKind, string) bool, retired []string) []string {
 	ok := map[string]bool{}
 	for _, r := range retired {
 		ok[r] = true
 	}
-	withheld := 0
 	for _, s := range cur.Streams {
 		ok[s.Name.Text] = true
-		if s.Name.State == value.Withheld {
-			withheld++
-		}
 	}
 	for _, r := range cur.Relations {
 		ok[r.Name.Text] = true
 	}
 	var out []string
 	for _, s := range old.streams {
-		if !ok[s] {
-			if withheld > 0 {
-				withheld-- // possibly this one, under a name no contract declares now
-				continue
-			}
+		if !ok[s] && !holds(value.NStream, s) {
 			out = append(out, "stream "+s)
 		}
 	}
 	for _, r := range old.relations {
-		if !ok[r] {
+		if !ok[r] && !holds(value.NRelation, r) {
 			out = append(out, "relation "+r)
 		}
 	}
@@ -554,11 +548,7 @@ func build(root string) (*state, error) {
 	sort.Strings(s.problems)
 
 	for _, p := range cat.ScheduledPolicies() {
-		sec := value.Unread(value.Seconds, value.NotExposed)
-		if p.Seconds != nil {
-			sec = value.Of(value.Seconds, *p.Seconds)
-		}
-		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Setting: p.Setting, Others: inventory.Settings(p.Kind), Seconds: sec, File: inventory.CatalogFile})
+		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Setting: p.Setting, Others: inventory.Settings(p.Kind), Interval: p.Interval, File: inventory.CatalogFile})
 	}
 	return s, nil
 }

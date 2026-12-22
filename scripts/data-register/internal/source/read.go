@@ -1,6 +1,7 @@
 package source
 
 import (
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -95,8 +96,9 @@ func (d *Doc) EnumMap(path, set string) (vs []value.Value, ok bool) {
 
 // Cap is a limit the owner writes as an integer in its own unit, where 0
 // and -1 mean none (NATS max_age, max_bytes): none is the known value "unlimited",
-// another negative number is malformed. scale converts to the kind's unit.
-func (d *Doc) Cap(path string, k value.Kind, scale float64) value.Value {
+// another negative number is malformed. per is how many of the owner's unit
+// make one of the kind's; a limit a float64 cannot hold is not read.
+func (d *Doc) Cap(path string, k value.Kind, per int64) value.Value {
 	n, ok := d.integer(path)
 	switch {
 	case !ok:
@@ -107,7 +109,32 @@ func (d *Doc) Cap(path string, k value.Kind, scale float64) value.Value {
 		d.Fail(path, "a negative limit")
 		return value.Unread(k, value.Missing)
 	}
-	return d.state(value.Of(k, float64(n)*scale))
+	f, ok := value.Keeps(big.NewRat(n, per))
+	if !ok {
+		d.Fail(path, "more digits than a value keeps")
+		return value.Unread(k, value.Missing)
+	}
+	return d.state(value.Of(k, f))
+}
+
+// Interval is a policy setting read as {t: its JSON type, s: PostgreSQL's
+// canonical text}: null is unbounded, a string that is an interval is that
+// interval, a number is an integer time column's and no interval. A string
+// that is not an interval is a fault in the read.
+func (d *Doc) Interval(kind, text string) value.Value {
+	t, ok := d.str(kind)
+	switch {
+	case !ok:
+		return value.UnreadWord("interval", value.Missing)
+	case t == "null":
+		return d.state(value.Value{State: value.NotApplicable, Kind: value.Word, Set: "interval", Why: value.Unlimited})
+	case t == "number":
+		return value.UnreadWord("interval", value.Unrecognised)
+	case t == "string" && !d.null(text):
+		return d.Enum(text, "interval")
+	}
+	d.Fail(text, "not an interval")
+	return value.UnreadWord("interval", value.Missing)
 }
 
 // NumText is a whole number the owner writes as a string (LogsQL stats).
@@ -117,11 +144,12 @@ func (d *Doc) NumText(path string, k value.Kind) value.Value {
 		return value.Unread(k, value.Missing)
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || n < 0 {
-		d.Fail(path, "not a whole number")
+	f, kept := value.Keeps(new(big.Rat).SetInt64(n))
+	if err != nil || n < 0 || !kept {
+		d.Fail(path, "not a whole number a value keeps")
 		return value.Unread(k, value.Missing)
 	}
-	return d.state(value.Of(k, float64(n)))
+	return d.state(value.Of(k, f))
 }
 
 // JoinedName is the strings at paths joined with "/" as a checked name

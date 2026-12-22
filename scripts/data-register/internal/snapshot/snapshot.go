@@ -31,6 +31,10 @@ type Snapshot struct {
 	NodesNotRead   bool `json:"nodesNotRead,omitempty"`
 }
 
+// Scope is the namespaces the register covers: volumes, workloads and logs
+// of any other are not collected, and the report says so.
+var Scope = []string{"schwab-ddowell", "nats", "observability", "openbao"}
+
 // Dataset is one contract's measurements.
 type Dataset struct {
 	// Selector is the contract's measure (kind|target|timeColumn) this was
@@ -117,8 +121,8 @@ type Job struct {
 	Policy     value.Value `json:"policy"` // retention, compression, refresh or other
 	Hypertable value.Value `json:"hypertable"`
 	Every      value.Value `json:"every"` // schedule interval, seconds as PostgreSQL computes them
-	// Settings are the policy's interval settings, seconds as PostgreSQL
-	// computes them (drop_after, compress_after, start_offset ...); only
+	// Settings are the policy's interval settings, in PostgreSQL's own
+	// canonical text (drop_after, compress_after, start_offset ...); only
 	// TimescaleDB's own policies keep theirs.
 	Settings      map[string]value.Value `json:"settings,omitempty"`
 	LastSuccess   value.Value            `json:"lastSuccess"`

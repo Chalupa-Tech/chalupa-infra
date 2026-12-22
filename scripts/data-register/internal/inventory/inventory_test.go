@@ -25,44 +25,46 @@ func TestLoadCatalog(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, CatalogFile, `{"source": "x", "timescaledb": "2.19.3",
 	  "relations": [{"name": "public.quotes", "kind": "hypertable"}, {"name": "remote.ledger", "kind": "foreign"}],
-	  "policies": [{"table": "public.quotes", "policy": "compression", "setting": "compress_after", "interval": "7 days", "seconds": 604800.5, "scheduled": true},
-	               {"table": "public.orders", "policy": "retention", "setting": "drop_created_before", "interval": "1 year", "seconds": null, "scheduled": false}]}`)
+	  "policies": [{"table": "public.quotes", "policy": "compression", "setting": "compress_after", "interval": "7 days", "scheduled": true},
+	               {"table": "public.orders", "policy": "retention", "setting": "drop_created_before", "interval": null, "scheduled": false}]}`)
 	c, err := LoadCatalog(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ps := c.ScheduledPolicies()
-	if len(ps) != 1 || ps[0].Table != "public.quotes" || ps[0].Interval != "7 days" {
+	if len(ps) != 1 || ps[0].Table != "public.quotes" || ps[0].Interval.Text != "7 days" {
 		t.Fatalf("a paused policy is not declared: %+v", ps)
 	}
-	// e2#85, e2#93: PostgreSQL's seconds are kept as it computed them
-	if ps[0].Seconds == nil || *ps[0].Seconds != 604800.5 || ps[0].Setting != "compress_after" {
-		t.Fatalf("seconds or setting changed on the way in: %+v", ps[0])
+	if ps[0].Interval.State != value.Measured || ps[0].Setting != "compress_after" {
+		t.Fatalf("interval or setting changed on the way in: %+v", ps[0])
 	}
 	rel := `{"name": "public.a", "kind": "table"}`
 	pol := func(extra string) string {
-		return `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "interval": "1 day", "scheduled": true` + extra + `}]}`
+		return `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "scheduled": true` + extra + `}]}`
 	}
 	for name, body := range map[string]string{
 		"empty":         `{"relations": []}`,
 		"unknown field": `{"relations": [` + rel + `], "extra": 1}`,
 		"bad kind":      `{"relations": [{"name": "public.a", "kind": "sequence"}]}`,
-		"bad policy":    `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "reorder", "setting": "drop_after", "seconds": 1}]}`,
-		// e4#71: one complete document with unique keys, and seconds present
-		"repeated key":      pol(`, "setting": "drop_after", "seconds": 86400, "seconds": 172800`),
-		"trailing document": pol(`, "setting": "drop_after", "seconds": 86400`) + ` {"relations": []}`,
-		"missing seconds":   pol(`, "setting": "drop_after"`),
-		"negative seconds":  pol(`, "setting": "drop_after", "seconds": -1`),
-		"relation twice":    `{"relations": [` + rel + `, ` + rel + `]}`,
-		"policy twice":      `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "seconds": 1, "scheduled": true}, {"table": "public.a", "policy": "retention", "setting": "drop_created_before", "seconds": 2, "scheduled": true}]}`,
+		"bad policy":    `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "reorder", "setting": "drop_after", "interval": "1 day"}]}`,
+		// e4#71: one complete document with unique keys, and the interval present
+		"repeated key":          pol(`, "setting": "drop_after", "interval": "1 day", "interval": "2 days"`),
+		"trailing document":     pol(`, "setting": "drop_after", "interval": "1 day"`) + ` {"relations": []}`,
+		"missing interval":      pol(`, "setting": "drop_after"`),
+		"not PostgreSQL's text": pol(`, "setting": "drop_after", "interval": "24h"`),
+		"relation twice":        `{"relations": [` + rel + `, ` + rel + `]}`,
+		"policy twice":          `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day", "scheduled": true}, {"table": "public.a", "policy": "retention", "setting": "drop_created_before", "interval": "2 days", "scheduled": true}]}`,
 		// e4#61: the setting that defines the policy is named, and is one of its own
-		"no setting":         pol(`, "seconds": 86400`),
-		"another's setting":  pol(`, "setting": "compress_after", "seconds": 86400`),
+		"no setting":         pol(`, "interval": "1 day"`),
+		"another's setting":  pol(`, "setting": "compress_after", "interval": "1 day"`),
 		"repeated inner key": `{"relations": [{"name": "public.a", "name": "public.b", "kind": "table"}]}`,
+		// phase 1ma, numeric: another spelling of an interval is not its text
+		"another unit order":  pol(`, "setting": "drop_after", "interval": "2 days 1 mon"`),
+		"a refresh end twice": `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "refresh", "setting": "end_offset", "interval": "1 day", "scheduled": true}, {"table": "public.a", "policy": "refresh", "setting": "end_offset", "interval": "2 days", "scheduled": true}]}`,
 		// Codex review 369 #6: keys spelled exactly, the schedule stated
-		"case-variant key":    pol(`, "setting": "drop_after", "seconds": 86400, "Seconds": 1`),
-		"schedule not stated": `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "seconds": 1}]}`,
-		"null schedule":       `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "seconds": 1, "scheduled": null}]}`,
+		"case-variant key":    pol(`, "setting": "drop_after", "interval": "1 day", "Interval": "2 days"`),
+		"schedule not stated": `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day"}]}`,
+		"null schedule":       `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day", "scheduled": null}]}`,
 	} {
 		write(t, root, CatalogFile, body)
 		if _, err := LoadCatalog(root); err == nil {

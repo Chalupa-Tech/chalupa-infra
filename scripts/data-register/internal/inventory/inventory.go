@@ -12,7 +12,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +25,8 @@ import (
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
 // CatalogFile is the catalog scripts/ci-tests/timescaledb-migrations-db-test.sh
@@ -48,37 +49,44 @@ type Relation struct {
 	Kind string `json:"kind"`
 }
 
-// PolicyEntry is one TimescaleDB retention or compression job the chart creates.
+// PolicyEntry is one setting of a TimescaleDB retention, compression or
+// refresh job the chart creates; a refresh job has two.
 type PolicyEntry struct {
 	Table   string `json:"table"`
-	Policy  string `json:"policy"` // retention or compression
+	Policy  string `json:"policy"` // retention, compression or refresh
 	Setting string `json:"setting"`
 	// the config key that defines the policy: data age (drop_after,
 	// compress_after) or creation age (drop_created_before,
 	// compress_created_before)
-	Interval string `json:"interval"`
-	// PostgreSQL's extract(epoch), unrounded, as live collection reads it;
-	// an explicit null when the setting is not an interval. It must be
+	// PostgreSQL's canonical text of the interval, as live collection reads
+	// it; an explicit null when the setting is not an interval. It must be
 	// present: a missing field is not that null.
-	Seconds json.RawMessage `json:"seconds"`
+	Interval json.RawMessage `json:"interval"`
 	// explicit: a policy whose schedule is not stated is not known paused
 	Scheduled *bool `json:"scheduled"`
 }
 
 // catalogKeys are the catalog's keys, spelled exactly: Go's decoder
-// matches field names without regard to case, so "Seconds" beside
-// "seconds" would be two keys to oneDocument and one to the decoder.
+// matches field names without regard to case, so "Interval" beside
+// "interval" would be two keys to oneDocument and one to the decoder.
 var catalogKeys = map[string]bool{"source": true, "timescaledb": true, "relations": true, "policies": true,
-	"name": true, "kind": true, "table": true, "policy": true, "setting": true, "interval": true, "seconds": true, "scheduled": true}
+	"name": true, "kind": true, "table": true, "policy": true, "setting": true, "interval": true, "scheduled": true}
 
 // settings are the keys that can define each policy.
 var settings = map[string][]string{
 	"retention":   {"drop_after", "drop_created_before"},
 	"compression": {"compress_after", "compress_created_before"},
+	"refresh":     {"start_offset", "end_offset"},
 }
 
-// Settings are the keys that can define policy.
-func Settings(policy string) []string { return settings[policy] }
+// Settings are the keys of which exactly one defines policy; a refresh
+// policy has both of its own, so neither stands in for the other.
+func Settings(policy string) []string {
+	if policy == "refresh" {
+		return nil
+	}
+	return settings[policy]
+}
 
 var kinds = map[string]bool{"table": true, "hypertable": true, "view": true, "matview": true, "cagg": true, "foreign": true}
 
@@ -133,15 +141,18 @@ func LoadCatalog(root string) (*Catalog, error) {
 		if p.Scheduled == nil {
 			return nil, fmt.Errorf("%s: %s %s: scheduled is not stated", CatalogFile, p.Table, p.Policy)
 		}
-		if len(p.Seconds) == 0 {
-			return nil, fmt.Errorf("%s: %s %s: no seconds (null when the setting is not an interval)", CatalogFile, p.Table, p.Policy)
+		if len(p.Interval) == 0 {
+			return nil, fmt.Errorf("%s: %s %s: no interval (null when the setting is not one)", CatalogFile, p.Table, p.Policy)
 		}
-		if _, err := p.seconds(); err != nil {
-			return nil, fmt.Errorf("%s: %s %s: seconds: %w", CatalogFile, p.Table, p.Policy, err)
+		if _, err := p.interval(); err != nil {
+			return nil, fmt.Errorf("%s: %s %s: interval: %w", CatalogFile, p.Table, p.Policy, err)
 		}
 		// two jobs of one policy on one table: which is the baseline is
 		// not known
 		k := p.Table + " " + p.Policy
+		if p.Policy == "refresh" {
+			k += " " + p.Setting
+		}
 		if pols[k] {
 			return nil, fmt.Errorf("%s: %s has two %s policies", CatalogFile, p.Table, p.Policy)
 		}
@@ -150,18 +161,20 @@ func LoadCatalog(root string) (*Catalog, error) {
 	return &c, nil
 }
 
-func (p PolicyEntry) seconds() (*float64, error) {
-	if string(p.Seconds) == "null" {
-		return nil, nil
+// interval is the policy's interval as a word value: not applicable when
+// the catalog says the setting is none.
+func (p PolicyEntry) interval() (value.Value, error) {
+	if string(p.Interval) == "null" {
+		return value.NAWord("interval"), nil
 	}
-	var f float64
-	if err := json.Unmarshal(p.Seconds, &f); err != nil {
-		return nil, err
+	var s string
+	if err := json.Unmarshal(p.Interval, &s); err != nil {
+		return value.Value{}, err
 	}
-	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
-		return nil, fmt.Errorf("%v is not a duration", f)
+	if !value.InSet("interval", s) {
+		return value.Value{}, fmt.Errorf("%q is not an interval as PostgreSQL writes it", s)
 	}
-	return &f, nil
+	return value.W("interval", s), nil
 }
 
 // oneDocument requires b to hold exactly one JSON value in which no
@@ -217,13 +230,12 @@ func oneDocument(b []byte, keys map[string]bool) error {
 	return nil
 }
 
-// Policy is a retention or compression policy the chart leaves scheduled.
+// Policy is one setting of a policy the chart leaves scheduled.
 type Policy struct {
-	Table    string // schema.name
-	Kind     string // retention or compression
-	Setting  string // the config key that defines it
-	Interval string
-	Seconds  *float64 // nil when the setting is not an interval
+	Table    string      // schema.name
+	Kind     string      // retention, compression or refresh
+	Setting  string      // the config key that defines it
+	Interval value.Value // not applicable when the setting is not an interval
 }
 
 // Policies returns the catalog's scheduled policies; a paused one drops
@@ -232,8 +244,8 @@ func (c *Catalog) ScheduledPolicies() []Policy {
 	var out []Policy
 	for _, p := range c.Policies {
 		if *p.Scheduled {
-			sec, _ := p.seconds() // LoadCatalog checked it
-			out = append(out, Policy{Table: p.Table, Kind: p.Policy, Setting: p.Setting, Interval: p.Interval, Seconds: sec})
+			iv, _ := p.interval() // LoadCatalog checked it
+			out = append(out, Policy{Table: p.Table, Kind: p.Policy, Setting: p.Setting, Interval: iv})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

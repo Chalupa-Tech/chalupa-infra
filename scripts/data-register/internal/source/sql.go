@@ -16,8 +16,9 @@ type SQL struct {
 // sqlPrelude drops the exec'd superuser to the read-only predefined role and
 // pins the search path, so no function an application role created in
 // public can be picked up; TimescaleDB calls are schema-qualified and given
-// exact argument types.
-const sqlPrelude = "set role pg_read_all_data; set search_path = pg_catalog; "
+// exact argument types. Interval text is in one style whatever the server's
+// default is.
+const sqlPrelude = "set role pg_read_all_data; set search_path = pg_catalog; set intervalstyle = 'postgres'; "
 
 // PGOptions makes every statement read-only with a 30 s timeout.
 const PGOptions = "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=30000"

@@ -97,7 +97,8 @@ func TestQueryGuardHolds(t *testing.T) {
 		t.Fatal(p)
 	}
 	args := strings.Join(r.calls[0], " ")
-	for _, want := range []string{"default_transaction_read_only=on", "statement_timeout=30000", "c.oid = '1001'::oid"} {
+	for _, want := range []string{"default_transaction_read_only=on", "statement_timeout=30000", "c.oid = '1001'::oid",
+		"lock table \"public\".\"t\" in access share mode; select jsonb_build_object(", "::regclass::oid union select i.inhrelid from pg_catalog.pg_inherits i join t on i.inhparent = t.relid) select jsonb_agg(relid::text order by relid) from t), 'guard'"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("the statement lacks %q: %s", want, args)
 		}

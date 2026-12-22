@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,17 +27,25 @@ func relation(n, kind string) snapshot.Relation {
 func TestVanished(t *testing.T) {
 	old := prior{streams: []string{"A", "B"}, relations: []string{"public.x", "public.y"}}
 	cur := &snapshot.Snapshot{Streams: []snapshot.Stream{stream("A")}, Relations: []snapshot.Relation{relation("public.x", "table")}}
-	if got := vanished(old, cur, nil); strings.Join(got, ",") != "stream B,relation public.y" {
+	none := func(value.NameKind, string) bool { return false }
+	if got := vanished(old, cur, none, nil); strings.Join(got, ",") != "stream B,relation public.y" {
 		t.Fatalf("vanished = %v", got)
 	}
-	if got := vanished(old, cur, []string{"B", "public.y"}); len(got) != 0 {
+	if got := vanished(old, cur, none, []string{"B", "public.y"}); len(got) != 0 {
 		t.Fatalf("retired still vanished: %v", got)
 	}
 	// A stream whose contract was removed is still read, under a withheld
 	// name: it has not vanished.
 	cur.Streams = append(cur.Streams, snapshot.Stream{Name: value.Value{State: value.Withheld, Kind: value.Name, Set: "stream", Why: value.Unreviewed}})
-	if got := vanished(old, cur, []string{"public.y"}); len(got) != 0 {
-		t.Fatalf("a withheld stream counted as vanished: %v", got)
+	live := func(names ...string) func(value.NameKind, string) bool {
+		return func(_ value.NameKind, n string) bool { return slices.Contains(names, n) }
+	}
+	if got := vanished(old, cur, live("B", "public.y"), nil); len(got) != 0 {
+		t.Fatalf("a withheld name counted as vanished: %v", got)
+	}
+	// e2#67: the withheld stream is another one, and B is gone
+	if got := vanished(old, cur, live("C"), []string{"public.y"}); strings.Join(got, ",") != "stream B" {
+		t.Fatalf("an unrelated withheld stream hides a vanished one: %v", got)
 	}
 }
 
@@ -163,7 +172,7 @@ func TestBuildSealsAHandEditedSnapshot(t *testing.T) {
 	m := &snapshot.Snapshot{CollectedAt: sentinel,
 		Streams:   []snapshot.Stream{{Name: bad, Retention: word, Subjects: value.ListOf(bad)}},
 		Relations: []snapshot.Relation{relation("public.x", "table"), {Name: nm(value.NRelation, "public.x"), Kind: value.Value{State: value.Measured, Kind: value.Word, Set: "relation.kind", Text: sentinel}}},
-		Jobs:      []snapshot.Job{{Proc: value.Value{State: value.Measured, Kind: value.Name, Set: "proc", Text: "a b " + sentinel}, Settings: map[string]value.Value{sentinel: value.Of(value.Seconds, 1)}}},
+		Jobs:      []snapshot.Job{{Proc: value.Value{State: value.Measured, Kind: value.Name, Set: "proc", Text: "a b " + sentinel}, Settings: map[string]value.Value{sentinel: value.W("interval", "1 day")}}},
 		Datasets:  map[string]*snapshot.Dataset{sentinel + " id": d, "a": d}}
 	r := root(t, m, nil)
 	s, err := build(r)

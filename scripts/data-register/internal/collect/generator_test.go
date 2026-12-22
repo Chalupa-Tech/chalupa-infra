@@ -599,6 +599,7 @@ func orLost(s string) string {
 }
 
 func TestGenerator(t *testing.T) {
+	t.Parallel()
 	gs, hc := generate(t)
 	healthy, _ := collector(&world{}).Collect()
 	h := flatten(tree(healthy))

@@ -63,7 +63,7 @@ var Phrases = map[Key]Phrase{
 	"compression.none-yet": p("compression enabled, no chunks compressed yet", ""),
 	"compression.off":      p("compression not enabled", ""),
 	"job":                  p("{policy} job {proc} every {every}: last success {lastSuccess}, {failures} failures in total", "policy", word("policy", "job.policy"), name("proc", NProc), s("every", Seconds), s("lastSuccess", Time), s("failures", Count)),
-	"job.setting":          p("{policy} job setting {setting} {interval}", "policy", word("policy", "job.policy"), word("setting", "job.setting"), s("interval", Seconds)),
+	"job.setting":          p("{policy} job setting {setting} {interval}", "policy", word("policy", "job.policy"), word("setting", "job.setting"), word("interval", "interval")),
 	"job.last-run":         p("{policy} job's last run: {status}", "policy", word("policy", "job.policy"), word("status", "job.status")),
 	"job.paused":           p("{policy} job will not run: {why}", "policy", word("policy", "job.policy"), word("why", "job.paused")),
 	"rows.window":          p("rows a day are the rows of the last {days} days divided by {days}", "", s("days", Days)),

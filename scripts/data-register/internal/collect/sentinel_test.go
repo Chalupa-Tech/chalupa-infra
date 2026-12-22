@@ -138,6 +138,7 @@ func leaks(v any, path string, out *[]string) {
 }
 
 func TestSentinels(t *testing.T) {
+	t.Parallel()
 	hc := collector(&world{})
 	if _, err := hc.Collect(); err != nil {
 		t.Fatal(err)

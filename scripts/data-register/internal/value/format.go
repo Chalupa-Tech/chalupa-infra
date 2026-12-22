@@ -26,7 +26,7 @@ func Format(v Value) string {
 			if v.Why == Empty || v.Why == Unlimited {
 				return "unlimited"
 			}
-		case Bytes:
+		case Bytes, Word:
 			if v.Why == Unlimited {
 				return "unlimited"
 			}
@@ -113,6 +113,7 @@ var reasonWords = map[Reason]string{
 	Young:          "younger than the window",
 	ChunkSpan:      "over the span of compressed chunks",
 	SinceStart:     "mean since the process started",
+	Calendar:       "a month counted as 30 days",
 	FilledVolume:   "the store may still be filling",
 	UsedNotLimited: "nominal",
 	PerRow:         "at the current bytes per row",
@@ -190,11 +191,6 @@ func Human(b int64) string {
 
 // Duration writes seconds as days, hours, minutes or seconds, whichever is
 // the largest whole unit.
-// Rounds reports a duration Duration does not write exactly.
-func Rounds(sec float64) bool {
-	return math.Mod(sec, 60) != 0 && (sec >= 3600 || sec != math.Trunc(sec))
-}
-
 func Duration(sec float64) string {
 	switch {
 	case sec == 0:

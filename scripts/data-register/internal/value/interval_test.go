@@ -1,0 +1,89 @@
+package value
+
+import (
+	"math/big"
+	"testing"
+	"time"
+)
+
+// Phase 1ma, numeric: an interval is PostgreSQL's canonical text, whole.
+// The texts below are what PostgreSQL's IntervalStyle postgres writes.
+func TestIntervalIsPostgresText(t *testing.T) {
+	for _, s := range []string{"00:00:00", "7 days", "1 day", "1 mon", "1 year", "1 year 2 mons", "2 years", "1 day 12:00:00", "01:30:00.5",
+		"-1 days", "-1 days +02:03:00", "-00:00:01", "1 mon -1 days", "-1 years +2 days", "100:00:00", "3 days -04:00:00"} {
+		if !InSet("interval", s) {
+			t.Errorf("%q is PostgreSQL's text, and is refused", s)
+		}
+	}
+	for _, s := range []string{"", "1 days", "2 day", "24h", "1 week", "13 mons", "2 days 1 mon", "7 days 00:00:00", "0 days", "01:30:00.50", "1:30:00",
+		"01:60:00", "+1 day", "-1 days 02:03:00", "1 day  02:00:00", " 1 day", "7 days ", "P7D", "99999999999 days", "-1 year"} {
+		if InSet("interval", s) {
+			t.Errorf("%q is not PostgreSQL's text, and is accepted", s)
+		}
+	}
+}
+
+func TestSameInterval(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"1 day", "24:00:00", true}, {"1 day 12:00:00", "36:00:00", true}, {"1 year", "1 year", true},
+		{"1 mon", "30 days", false}, {"1 year", "365 days", false}, {"1 year", "365 days 06:00:00", false},
+		{"7 days", "7 days 00:00:00.000001", false}, {"24h", "24h", false},
+	} {
+		if got := SameInterval(c.a, c.b); got != c.same {
+			t.Errorf("%q and %q: %v", c.a, c.b, got)
+		}
+	}
+}
+
+func TestIntervalOf(t *testing.T) {
+	for _, c := range []struct{ n, unit, want string }{
+		{"14", "d", "14 days"}, {"0.25", "d", "06:00:00"}, {"1.5", "d", "1 day 12:00:00"}, {"2", "w", "14 days"}, {"168", "h", "168:00:00"},
+		{"1", "y", "1 year"}, {"14", "mon", "1 year 2 mons"}, {"0.5", "mon", ""}, {"0.0000001", "s", ""}, {"1", "fortnight", ""}, {"99999999999999", "d", ""},
+	} {
+		n, _ := new(big.Rat).SetString(c.n)
+		if got, ok := IntervalOf(n, c.unit); got != c.want || ok != (c.want != "") {
+			t.Errorf("%s %s: %q %v, want %q", c.n, c.unit, got, ok, c.want)
+		}
+	}
+}
+
+func TestKeeps(t *testing.T) {
+	for s, want := range map[string]bool{"0.1": true, "604800.5": true, "9007199254740992": true, "9007199254740993": false,
+		"604800.50000000000000001": false, "1/3": false} {
+		r, _ := new(big.Rat).SetString(s)
+		if _, ok := Keeps(r); ok != want {
+			t.Errorf("%s: %v", s, ok)
+		}
+	}
+}
+
+func TestUnixTime(t *testing.T) {
+	if v := UnixTime(Of(Seconds, 1764000000.75)); v.Text != time.Unix(1764000000, 0).UTC().Format(time.RFC3339) {
+		t.Errorf("a time: %v", v)
+	}
+	if v := UnixTime(Unread(Seconds, NoSample)); v.State != NotRead || v.Kind != Time || v.Why != NoSample {
+		t.Errorf("a number not read: %v", v)
+	}
+	for _, f := range []float64{0, -5, 1e18, 9.3e18} {
+		if v := UnixTime(Of(Seconds, f)); v.Known() {
+			t.Errorf("%v seconds is no time: %v", f, v)
+		}
+	}
+}
+
+func TestSumPastAFloat(t *testing.T) {
+	if v := Sum(Bytes, Of(Bytes, 1<<52), Of(Bytes, 1<<52), Of(Bytes, 1)); v.Known() {
+		t.Errorf("a sum the float rounds: %v", v)
+	}
+}
+
+func TestRetentionFlagIsANumber(t *testing.T) {
+	for _, s := range []string{"NaN", "nan", "NaNM", "Inf"} {
+		if InSet("duration-flag", s) {
+			t.Errorf("%q is a retention", s)
+		}
+	}
+}

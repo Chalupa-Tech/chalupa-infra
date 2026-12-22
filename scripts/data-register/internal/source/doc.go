@@ -388,9 +388,21 @@ func (d *Doc) float(path string) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	f, isNum := number(v)
+	// from the number's own text: a float that would write back another
+	// number is not that number
+	n, isNum := v.(json.Number)
 	if !isNum {
 		d.fail(full, "not a number")
+		return 0, false
+	}
+	r, ok := exactNumber(string(n))
+	if !ok {
+		d.fail(full, "not a number")
+		return 0, false
+	}
+	f, ok := value.Keeps(r)
+	if !ok {
+		d.fail(full, "more digits than a value keeps")
 		return 0, false
 	}
 	return f, true

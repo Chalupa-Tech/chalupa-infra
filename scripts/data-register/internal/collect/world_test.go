@@ -252,7 +252,7 @@ func complete(r string, args []string, body []byte) []byte {
 		if _, ok := md["uid"]; !ok {
 			md["uid"] = uidOf(kind, fmt.Sprint(md["namespace"]), fmt.Sprint(md["name"]))
 		}
-		if r == "db-primary" {
+		if _, ok := md["labels"]; !ok && r == "db-primary" {
 			md["labels"] = obj{"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "primary"}
 		}
 		refs, _ := md["ownerReferences"].([]any)
@@ -543,11 +543,19 @@ var dbLabels = []string{"datname", "market", "namespace", "schwab-ddowell", "pod
 
 // tsJob is a row of the jobs query; every job here has run, so it has stats.
 func tsJob(id int, proc, policy string, hypertable any, every int, paused, lastSuccess, lastStatus any, failures int, settings any) obj {
-	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "every": every, "paused": paused,
+	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "every": every, "every_months": false, "paused": paused,
 		"last_success": lastSuccess, "last_status": lastStatus, "failures": failures, "has_stats": true, "settings": settings}
 }
 
-func setting(k string, s any) obj { return obj{"k": k, "s": s} }
+// setting is a policy's setting as the jobs query gives it: its JSON type,
+// and PostgreSQL's text of the interval.
+func setting(k string, s any) obj {
+	t := "string"
+	if s == nil {
+		t = "null"
+	}
+	return obj{"k": k, "t": t, "s": s}
+}
 
 func pvc(ns, name, sc, capacity string, created time.Duration) obj {
 	return obj{"metadata": obj{"namespace": ns, "name": name, "creationTimestamp": ago(created)},
@@ -670,10 +678,10 @@ var fixed = map[string][]byte{
 	}),
 	"sql jobs": js(arr{
 		tsJob(1, "policy_telemetry", "other", nil, 86400, nil, ago(day), "Success", 22, arr{}),
-		tsJob(1001, "policy_compression", "compression", "public.quotes", 43200, nil, ago(6*time.Hour), "Success", 0, arr{setting("compress_after", 604800)}),
-		tsJob(1002, "policy_retention", "retention", "public.quotes", 86400, "not scheduled", nil, nil, 0, arr{setting("drop_after", 129600)}),
+		tsJob(1001, "policy_compression", "compression", "public.quotes", 43200, nil, ago(6*time.Hour), "Success", 0, arr{setting("compress_after", "7 days")}),
+		tsJob(1002, "policy_retention", "retention", "public.quotes", 86400, "not scheduled", nil, nil, 0, arr{setting("drop_after", "1 day 12:00:00")}),
 		tsJob(1004, "policy_refresh_continuous_aggregate", "refresh", "_timescaledb_internal._materialized_hypertable_5", 300, nil, ago(5*time.Minute), "Success", 1,
-			arr{setting("end_offset", 300), setting("start_offset", 86400)}),
+			arr{setting("end_offset", "00:05:00"), setting("start_offset", "1 day")}),
 		tsJob(1005, "merge_quote_candles", "other", nil, 3600, nil, ago(time.Hour), "Failed", 3, nil),
 	}),
 	"sql caggs":       js(arr{obj{"view": "public.candles_1h", "mat": "_timescaledb_internal._materialized_hypertable_5"}}),

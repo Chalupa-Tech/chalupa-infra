@@ -65,7 +65,7 @@ func TestHopReadsOneWindow(t *testing.T) {
 			t.Errorf("hop SQL lacks %q:\n%s", want, q[0])
 		}
 	}
-	if strings.Contains(q[0], "now()") || strings.Contains(q[0], "interval") {
+	if strings.Contains(q[0], "now()") || strings.Contains(q[0], "interval '") {
 		t.Errorf("hop SQL reads the database's now: %s", q[0])
 	}
 	at := now.Unix() - 600

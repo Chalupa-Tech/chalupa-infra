@@ -698,7 +698,7 @@ func TestPolicyWithTwoDefiningSettings(t *testing.T) {
 		for _, j := range v.([]any) {
 			jm := j.(map[string]any)
 			if jm["proc"] == "policy_compression" {
-				jm["settings"] = []any{map[string]any{"k": "compress_after", "s": 604800}, map[string]any{"k": "compress_created_before", "s": 86400}}
+				jm["settings"] = []any{map[string]any(setting("compress_after", "7 days")), map[string]any(setting("compress_created_before", "1 day"))}
 			}
 		}
 		return v
@@ -751,15 +751,15 @@ func TestPolicyKeysOneRule(t *testing.T) {
 		t.Fatal("no compression job")
 		return nil
 	}
-	set := func(k string, s float64) any { return map[string]any{"k": k, "s": s} }
-	got := setJob([]any{set("compress_after", 604800), set("drop_after", 86400)})
+	set := func(k, s string) any { return map[string]any(setting(k, s)) }
+	got := setJob([]any{set("compress_after", "7 days"), set("drop_after", "1 day")})
 	if got["compress_after"].Known() {
 		t.Errorf("compression with a retention key: compress_after %v", got["compress_after"])
 	}
 	if _, published := got["drop_after"]; published {
 		t.Errorf("another policy's key is published: %v", got["drop_after"])
 	}
-	got = setJob([]any{set("compress_after", 604800), set("compress_after", 604800), set("compress_created_before", 86400)})
+	got = setJob([]any{set("compress_after", "7 days"), set("compress_after", "7 days"), set("compress_created_before", "1 day")})
 	if got["compress_created_before"].Known() || got["compress_after"].Known() {
 		t.Errorf("a repeated defining key beside another: %v", got)
 	}
@@ -846,7 +846,7 @@ func TestRound3Edges(t *testing.T) {
 		"a pod in phase Unknown": func(p obj) {
 			p["status"].(obj)["phase"] = "Unknown"
 			p["spec"].(obj)["containers"] = arr{obj{"name": "go-paper-trader"}}
-			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": false}}
+			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": false, "state": obj{"terminated": obj{"exitCode": 0}}}}
 		},
 		"a ready status the spec does not list": func(p obj) {
 			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": true}}
@@ -875,7 +875,7 @@ func TestRound3Edges(t *testing.T) {
 	s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
 		for _, j := range v.([]any) {
 			if jm := j.(map[string]any); jm["proc"] == "policy_compression" {
-				jm["settings"] = []any{map[string]any{"k": "compress_after", "s": 604800}, map[string]any{"k": "start_offset", "s": 86400}}
+				jm["settings"] = []any{map[string]any(setting("compress_after", "7 days")), map[string]any(setting("start_offset", "1 day"))}
 			}
 		}
 		return v

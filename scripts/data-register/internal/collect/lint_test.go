@@ -70,6 +70,7 @@ type allowed struct {
 var wantRe = regexp.MustCompile(`// want ([a-z -]+)$`)
 
 func TestStaticCheckFlagsBadCode(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("testdata", "lintbad")
 	got, err := lint(dir)
 	if err != nil {
@@ -106,6 +107,7 @@ func TestStaticCheckFlagsBadCode(t *testing.T) {
 }
 
 func TestStaticCheck(t *testing.T) {
+	t.Parallel()
 	got, err := lint(".")
 	if err != nil {
 		t.Fatal(err)

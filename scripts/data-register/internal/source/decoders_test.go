@@ -337,6 +337,7 @@ func TestFamiliesSumIsExact(t *testing.T) {
 	}{
 		"whole":                       {"m{type=\"a\"} 1e3\nm{type=\"b\"} 5\n", 1005, true},
 		"a value the float rounds":    {"m{type=\"a\"} 9007199254740993\n", 0, false},
+		"a fraction the float drops":  {"m{type=\"a\"} 9007199254740990.6\n", 0, false},
 		"a sum the float rounds":      {"m{type=\"a\"} 9007199254740992\nm{type=\"b\"} 1\n", 0, false},
 		"a brace, a quote in a label": {"m{type=\"a}\\\" 9\"} 5 1764000000000\nm{type=\"b\"} 6\n", 11, true},
 	} {

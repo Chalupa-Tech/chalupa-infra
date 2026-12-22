@@ -273,6 +273,7 @@ var validAbsent = map[string]string{
 }
 
 func TestFaultInjection(t *testing.T) {
+	t.Parallel()
 	hw := &world{}
 	hc := collector(hw)
 	healthy, err := hc.Collect()
