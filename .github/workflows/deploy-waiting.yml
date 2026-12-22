@@ -1,11 +1,15 @@
 ---
 # Merges the deploy pull requests labelled `waiting` once what they need is on
 # main (docs/deploy-needs.md). Every push to main can be the one they wait for.
+# Every hour too: a run that GitHub failed must not leave a deploy waiting for
+# the next push, which can be days away.
 name: Deploy Waiting
 
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 permissions:

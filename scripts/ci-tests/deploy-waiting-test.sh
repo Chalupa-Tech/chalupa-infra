@@ -332,6 +332,18 @@ case_pushed_meanwhile() {
   check "says so" says "#1 was pushed to while this ran"
 }
 
+# One that cannot be fetched does not keep the next one from its merge.
+case_cannot_fetch_one() {
+  new_case cannot-fetch-one
+  deploy_pr 1 a v0.2.0 001_first
+  deploy_pr 2 b v0.2.0 001_first
+  git --git-dir="$CASE/origin.git" update-ref -d refs/pull/1/head
+  run
+  check "exit 1" rc_is 1
+  check "says which" says "::error::#1 (ci/a-v0.2.0) could not be fetched"
+  check "the other is merged" state_is 2 merged
+}
+
 case_github_is_down() {
   new_case github-is-down
   deploy_pr 1 a v0.2.0 001_first

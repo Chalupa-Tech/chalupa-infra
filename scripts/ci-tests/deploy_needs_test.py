@@ -292,6 +292,37 @@ class Change(Check):
         self.refused("cannot read the tree")
 
 
+class PullRequestCheck(Tree):
+    """The step of deploy-needs.yml, on a merge commit as GitHub makes one."""
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                       cwd=self.dir, check=True, capture_output=True)
+
+    def test_a_pull_request_answers_for_what_it_changes(self):
+        with open(os.path.join(ROOT, ".github/workflows/deploy-needs.yml"), encoding="utf-8") as f:
+            steps = yaml.safe_load(f)["jobs"]["check"]["steps"]
+        self.assertEqual(steps[0]["with"]["fetch-depth"], 2)
+        os.makedirs(os.path.join(self.dir, "scripts/deploy-needs"))
+        shutil.copy(CHECK, os.path.join(self.dir, "scripts/deploy-needs"))
+        # Main has a problem in this chart.
+        self.needs('migrations:\n  - "009_missing"\n')
+        self.git("init", "-q", "-b", "main")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "main")
+        for branch, path, want in (("docs", "docs/a.md", MET), ("deploy", f"{self.chart}/values.yaml", UNMET)):
+            self.git("checkout", "-q", "-b", branch, "main")
+            self.put(path, "x\n")
+            self.git("add", "-A")
+            self.git("commit", "-qm", branch)
+            self.git("checkout", "-q", "--detach", "main")
+            self.git("merge", "-q", "--no-ff", "-m", "merge", branch)
+            with tempfile.TemporaryDirectory() as temp:
+                r = subprocess.run(["bash", "-e", "-c", steps[1]["run"]], cwd=self.dir, capture_output=True, text=True,
+                                   env={**os.environ, "RUNNER_TEMP": temp})
+            self.assertEqual(r.returncode, want, r.stdout + r.stderr)
+
+
 def charts_that_wait():
     """Charts with a template that reads needs.yaml, from the repository's root."""
     found = []

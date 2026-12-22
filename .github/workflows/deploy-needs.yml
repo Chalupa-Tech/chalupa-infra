@@ -4,7 +4,8 @@
 # On every pull request, with no path filter: a pull request that removes a
 # migration, or puts back an older version, matters as much as one that
 # changes a needs file. A deploy pull request that waits for a migration is
-# red here until the migration is merged, and says which one it is.
+# red here until the migration is merged, and says which one it is. A problem
+# that main already has does not make another pull request red.
 name: Deploy Needs
 
 on:
@@ -23,11 +24,16 @@ jobs:
     name: Every version has what it needs
     runs-on: ubuntu-latest
     steps:
-      # The pull request merged into main, which is what would deploy.
+      # The pull request merged into main, which is what would deploy, and its
+      # first parent, which is main without it.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Check
-        run: python3 scripts/deploy-needs/check.py
+        run: |
+          git worktree add -q --detach "$RUNNER_TEMP/main" HEAD^1
+          python3 scripts/deploy-needs/check.py . "$RUNNER_TEMP/main"
 
   test:
     name: Deploy Needs Test

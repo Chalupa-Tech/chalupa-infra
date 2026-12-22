@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Merges the deploy pull requests that wait for something, once it is there.
-# Runs after every push to main (.github/workflows/deploy-waiting.yml).
+# Runs after every push to main and every hour (.github/workflows/deploy-waiting.yml).
 #
 # One at a time, each checked against the newest main. A merge made with a
 # workflow's own token starts no workflow, so after a merge this looks at all
@@ -61,9 +61,13 @@ while :; do
     --jq 'map(select(.isCrossRepository | not)) | sort_by(.number) | .[] | [.number, .headRefName, .headRefOid] | @tsv')"
   while IFS=$'\t' read -r NUMBER BRANCH COMMIT; do
     [[ -n "$NUMBER" && "$DONE" != *" $NUMBER "* ]] || continue
-    git fetch -q origin "refs/pull/$NUMBER/head"
+    if ! git fetch -q origin "refs/pull/$NUMBER/head"; then
+      echo "::error::#$NUMBER ($BRANCH) could not be fetched."
+      PASS_FAILED=$((PASS_FAILED + 1))
+      continue
+    fi
     if [[ "$(git rev-parse FETCH_HEAD)" != "$COMMIT" ]]; then
-      echo "::warning::#$NUMBER was pushed to while this ran; the next push to main tries it again."
+      echo "::warning::#$NUMBER was pushed to while this ran; the next run tries it again."
       continue
     fi
     WHY="$(not_ours "$BRANCH")"

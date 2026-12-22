@@ -968,7 +968,7 @@ needs 'migrations:\n  - "002_second"\n'
 GH_LABEL_HOOK="$(land "$MIGRATIONS/002_second.sql")" release
 check "exit 0" rc_is 0
 check "merges" has gh "gh pr merge https://github.com/o/r/pull/42 --squash --auto"
-check "the label comes off" has gh "gh pr edit https://github.com/o/r/pull/42 --remove-label waiting"
+check "the label stays until it is merged" lacks gh "--remove-label"
 check "no comment" lacks gh "gh pr comment"
 
 # 28b. The same while the image is checked, before the first look.
@@ -1001,6 +1001,17 @@ mkdir -p source/deploy; ln -s ../nowhere source/deploy/needs.yaml
 release
 check "exit 1" rc_is 1
 check "says why" has log "not a regular file"
+new_infra needs-folder-link v0.6.0
+needs 'migrations:\n  - "001_first"\n'; mv source/deploy source/real; ln -s real source/deploy
+release
+check "exit 1" rc_is 1
+check "says why" has log "is a symbolic link"
+new_infra needs-copy-is-a-link v0.6.0
+ln -s values.yaml "$NEEDS"; git add -A; git commit -qm link; git push -q origin main
+needs 'migrations:\n  - "001_first"\n'
+release
+check "exit 1" rc_is 1
+check "says why" has log "is a symbolic link"
 new_infra needs-no-checkout v0.6.0
 rm -rf source
 release
@@ -1016,6 +1027,12 @@ check "the older one is closed" has gh "gh pr close 7 --delete-branch"
 check "no other" test "$(grep -c 'gh pr close' "$CASE_DIR/gh")" = 1
 check "after its replacement exists" order "gh pr create" "gh pr close 7"
 check "merges" has gh "gh pr merge"
+# When this one waits too, one of the two is labelled at every moment.
+new_infra needs-replaces-and-waits v0.6.0
+needs 'migrations:\n  - "002_second"\n'
+GH_WAITING="7:ci/go-notify-v0.6.5" release
+check "exit 0" rc_is 0
+check "labelled before the older one is closed" order "--add-label waiting" "gh pr close 7"
 
 # 32. A newer one waits, and an older release's job is run again: it must not
 # go in front. v0.10.0 is newer than v0.7.0.

@@ -20,7 +20,7 @@ migrations:
 - The names are the files in `k8s/apps/schwab/timescaledb/migrations/`, without `.sql`, in double quotes.
 - `migrations` is the only key. A version that needs nothing has no file.
 - Anything else in the file fails the release run before it opens a deploy pull request: a typo in the key, an empty file, a name without quotes, a file called `needs.yml`.
-- A service's first file also names `042_read_applied_migrations`, which lets the services' logins read what has run. Until it has run, the wait in step 3 below cannot end.
+- A service's first file also names `042_read_applied_migrations`, which lets its login read what has run. Until it has run, the wait in step 3 below cannot end.
 - Leave a name in the file for as long as the code needs it. A rollback puts back the older version's file with it.
 
 The release run copies the file to `needs.yaml` beside the chart's `values.yaml`, in the commit that changes `image.tag`.
@@ -34,7 +34,7 @@ Do not edit that copy by hand.
    If a migration is missing, it leaves the pull request open with the label `waiting` and a comment naming what is missing, and ends green.
    The check `Every version has what it needs` is red on that pull request until then.
 2. **It merges itself.**
-   After every push to `main`, `.github/workflows/deploy-waiting.yml` tries each waiting pull request against the newest `main`, one at a time.
+   After every push to `main`, and every hour, `.github/workflows/deploy-waiting.yml` tries each waiting pull request against the newest `main`, one at a time.
    A newer release of the same service closes the older one that waits.
 3. **The update waits for the migration to run.**
    Merged is not applied: the database and the service are two Argo CD apps, and each syncs by itself.
@@ -53,6 +53,8 @@ Do not edit that copy by hand.
 
 **Roll back** by reverting the deploy commit, also while an update waits.
 The next attempt takes the revert, so it can take five minutes to start.
+The older version's own needs are looked up too, and have run already.
+If the database cannot be asked at all, remove `needs.yaml` from the chart in the same revert.
 
 **Turn the wait off** for a service by removing `needs.yaml` from its chart in a pull request: the Job is only made when the file is there.
 The service's next release copies the file back.
@@ -60,7 +62,7 @@ The service's next release copies the file back.
 ## Add another service
 
 1. Copy `k8s/apps/schwab/go-market-store/templates/wait-for-migrations.yaml` into its chart, with the service's name and its database login.
-   That login must be able to read `migrations.schema_migrations`.
+   A new migration lets that login read `migrations.schema_migrations`, as 042 does for go-market-store: no other login can.
 2. Move its entry in `k8s/bootstrap/user-apps-appset.yaml` to the list that has the retry.
    The database's own app must not be in that list: it would run a failing migration again every few minutes.
 3. Merge that before the service's first `deploy/needs.yaml` is released.
@@ -79,5 +81,5 @@ Nothing has to be done in a special order.
 
 - It does not know a need that nobody wrote down.
 - It does not order one service after another. A consumer that holds what it is too old to read makes that harmless (the brief, "The rules that remove most of the order").
-- A person can merge a red pull request: checks are not required on `main` today. The Job in the cluster still waits, and the check stays red on every later pull request until the migration is merged.
+- A person can merge a red pull request: checks are not required on `main` today. The Job in the cluster still waits.
 - When checks become required (platform phase 149), a waiting pull request's red check must be run again before it can merge itself.
