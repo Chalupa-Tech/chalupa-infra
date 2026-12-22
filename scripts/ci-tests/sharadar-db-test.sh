@@ -13,7 +13,7 @@ market="$root/k8s/apps/schwab/timescaledb"
 work="$(mktemp -d "${TMPDIR:-/tmp}/sharadar-db-test.XXXXXX")"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 db="sharadartest_$$_$(date +%s)"
-roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_owner, sharadar_findings_owner, st_outsider"
+roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_rig, sharadar_owner, sharadar_findings_owner, st_outsider"
 roles_made=0
 cleanup() {
   psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
@@ -170,7 +170,7 @@ refused sharadar_loader "DROP TABLE sharadar.stocks"
 refused sharadar_loader "CREATE TABLE public.copy (x int)"
 
 echo "== the readers read; nobody else does"
-for r in sharadar_checks sharadar_derived; do
+for r in sharadar_checks sharadar_derived sharadar_rig; do
   [ "$(as "$r" "SELECT count(*) FROM sharadar.stocks WHERE sec_id = 1")" -gt 100 ] || fail "$r cannot read"
   refused "$r" "$(pull 3)"
   refused "$r" "SELECT lo_create(0)"
@@ -180,6 +180,12 @@ for r in sharadar_checks sharadar_derived; do
   refused "$r" "SELECT sharadar.compress_before('stocks', 'infinity')"
   refused "$r" "CREATE TEMPORARY TABLE c AS SELECT * FROM sharadar.stocks"
 done
+# A table a later migration adds reaches the login 005 added, and stays append-only for the loader.
+sql "BEGIN; SET LOCAL ROLE sharadar_owner; CREATE TABLE sharadar.later (x int); COMMIT"
+[ "$(as sharadar_rig "SELECT count(*) FROM sharadar.later")" = 0 ] || fail "sharadar_rig cannot read a later table"
+refused sharadar_rig "INSERT INTO sharadar.later VALUES (1)"
+refused sharadar_loader "DELETE FROM sharadar.later"
+sql "DROP TABLE sharadar.later"
 sql "CREATE ROLE st_outsider LOGIN"
 refused st_outsider "SELECT * FROM sharadar.stocks"
 [ "$(sql "SELECT has_database_privilege('st_outsider', current_database(), 'CONNECT')")" = f ] || fail "PUBLIC can connect"
@@ -221,7 +227,7 @@ for s in "UPDATE sharadar_findings.check_findings SET symbol = 'T2'" "DELETE FRO
          "INSERT INTO sharadar.tickers SELECT * FROM sharadar.tickers"; do
   refused sharadar_checks "$s"
 done
-for r in sharadar_loader sharadar_derived st_outsider; do
+for r in sharadar_loader sharadar_derived sharadar_rig st_outsider; do
   refused "$r" "SELECT * FROM sharadar_findings.check_findings"
   refused "$r" "$finding"
 done

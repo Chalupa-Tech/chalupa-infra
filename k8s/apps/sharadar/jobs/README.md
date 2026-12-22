@@ -26,3 +26,27 @@ SET default_transaction_read_only = on;
 SELECT check_name, finding, symbol, details FROM sharadar_findings.check_findings
 WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
 ```
+
+## rig-task: a ranking-rig trial on the licensed rows
+
+The suspended CronJob `rig-task` is what py-ranking-rig's `rig_job.py` copies into each Job, as it does in the namespace `ranking-rig` (data-estate phase 3v).
+Here only the operator can run it, from a checkout of py-ranking-rig; the wrapper then uses `sudo -u k8sadmin kubectl` and prints ids, counts and statuses, never a row:
+
+```
+RIG_NAMESPACE=sharadar python3 rig_job.py check-login
+RIG_NAMESPACE=sharadar python3 rig_job.py trial criteria/monthly/<trial>.md
+RIG_NAMESPACE=sharadar python3 rig_job.py publish
+```
+
+It connects to this namespace's database only, as `sharadar_rig` (Sharadar migration 005): SELECT on the schema `sharadar` and nothing else.
+What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml`, not here: every Sharadar gate is closed, so a trial is refused until the operator opens `cache`.
+
+The password is seeded once, by hand, **before** the merge that adds the login, for the reason under `reconcile` above:
+
+```
+bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/sharadar/db-rig password=-'
+```
+
+The volume `sharadar-rig` holds the ledger, the cache and the withheld records, and is in no backup; the ledger's copy is in py-ranking-rig's Git, so publish after each counted trial.
+`rig init-ledger --holdout-boundary 2019-12-31` marks it once as the counted chain.
+Run that only when the namespace `ranking-rig` no longer says `CHALUPA_RIG_LEDGER: counted`: two marked ledgers that count would each miss the other's looks.

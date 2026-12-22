@@ -294,7 +294,7 @@ def stop_writers(mode: str) -> None:
                 delete("jobs", name(job), NS)
         delete(CNPG, SCRATCH, NS)
         delete("jobs", f"{SCRATCH}-migrate", NS)
-        for login in ("loader", "checks", "derived"):
+        for login in ("loader", "checks", "derived", "rig"):
             delete(EXTERNAL, f"{SCRATCH}-{login}", NS)
             delete("secrets", f"{SCRATCH}-{login}", NS)
         for cm in ("migrations", "migrate-script"):

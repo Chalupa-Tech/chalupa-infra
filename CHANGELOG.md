@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-estate phase 3v: a rig trial can run beside the licensed rows)
+
+- The Sharadar database's login `sharadar_rig` (migration 005): SELECT on the schema `sharadar` and nothing else, named in `restricted-schemas.yaml`, so the grants check expects it.
+  Its password is seeded by hand before the merge (`k8s/apps/sharadar/jobs/README.md`).
+- The suspended Job template `rig-task` and the volume `sharadar-rig` in namespace `sharadar`, for py-ranking-rig's `rig_job.py` run by the operator. Nothing starts by itself.
+
 ### Added (data-boundaries phase 3a: logins for NATS, not required yet)
 
 - `openbao_setup` generates one login per NATS client and one for the members (`tasks/nats_logins_setup.yml`): nine OpenBao paths with `username` and `password`, written only where none exists, plus a policy and Kubernetes auth role for namespace `nats` that read exactly those paths.
