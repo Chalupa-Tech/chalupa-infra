@@ -40,7 +40,7 @@ class Temp(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
 
-class Check(Temp):
+class Tree(Temp):
     """A tree with one chart that waits, and migrations 001 and 002."""
 
     def setUp(self):
@@ -57,13 +57,8 @@ class Check(Temp):
     def needs(self, text, name="needs.yaml"):
         self.put(f"{self.chart}/{name}", text)
 
-    def run_check(self, *args):
-        """main() in this process, so that a mutation run sees which lines ran."""
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = check.main(["check.py", *(args or [self.dir])])
-        return code, out.getvalue()
 
+class CommandLine(Tree):
     def test_the_command_itself(self):
         """The exit status the workflows read, from the folder they run it in."""
         for text, want in (('migrations:\n  - "001_first"\n', MET), ('migrations:\n  - "009_x"\n', UNMET)):
@@ -73,6 +68,15 @@ class Check(Temp):
         self.needs("")
         r = subprocess.run([sys.executable, CHECK], cwd=self.dir, capture_output=True, text=True)
         self.assertNotIn(r.returncode, (MET, UNMET))
+
+
+class Check(Tree):
+    def run_check(self, *args):
+        """main() in this process, so that a mutation run sees which lines ran."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = check.main(["check.py", *(args or [self.dir])])
+        return code, out.getvalue()
 
     def refused(self, *said):
         """The answer is neither yes nor "not yet", and says why."""
