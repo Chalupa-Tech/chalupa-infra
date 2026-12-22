@@ -218,7 +218,7 @@ var restoredDefects = []cited{
 	{[]string{"591s", "1ma:list-strict"}, "a list generator's other fields passed over", restoration{pkg: pInv, run: "^TestAppsRefusesWhatItDoesNotRead$",
 		edits: one("internal/inventory/deployed.go", "strictly(&l, &list)", "l.Decode(&list)")}},
 	{[]string{"591s", "1ma:beside-appsets"}, "a bootstrap file no application deploys read as deployed", restoration{pkg: pInv, run: "^TestAppsRefusesWhatItDoesNotRead$",
-		edits: one("internal/inventory/deployed.go", "if !ok && declared[f] != a.Name {", "if false && declared[f] != a.Name {")}},
+		edits: one("internal/inventory/deployed.go", "if !ok && declared[f] != a.Name {", "if false && !ok && declared[f] != a.Name {")}},
 	{[]string{"591s", "1ma:chart-as-directory"}, "a chart deployed as plain files rendered", restoration{pkg: pInv, run: "^TestStreamsReadEveryApplication$",
 		edits: one("internal/inventory/deployed.go", "if a.Include != \"\" {\n\t\treturn nil, fmt.Errorf(\"%s: a chart", "if false {\n\t\treturn nil, fmt.Errorf(\"%s: a chart")}},
 	{[]string{"591s", "1ma:label-unknown"}, "a misspelt label read as one not there", restoration{pkg: pContract, run: "^TestOneRetentionAndKnownLabels$",

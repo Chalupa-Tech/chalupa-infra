@@ -194,7 +194,8 @@ func TestSingleRowQuestions(t *testing.T) {
 // e2#64, e4#45: two exporters' samples for one node's address are not one
 // of them, whatever their ports.
 func TestTwoRootFilesystemsOfOneNode(t *testing.T) {
-	w := answering("node_filesystem_size_bytes", func(string) []byte {
+	// both figures from both endpoints, or the pairing refuses them first
+	w := answering("node_filesystem_", func(string) []byte {
 		return vector(rootOn("100", "10.0.0.1:9100"), rootOn("900", "10.0.0.1:9101"))
 	})
 	if n := nodeNamed(t, run(t, w), "dpi1"); n.RootSize.Known() {
