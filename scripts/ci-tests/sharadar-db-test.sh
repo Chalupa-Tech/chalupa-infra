@@ -169,6 +169,15 @@ refused sharadar_loader "TRUNCATE sharadar.stocks"
 refused sharadar_loader "DROP TABLE sharadar.stocks"
 refused sharadar_loader "CREATE TABLE public.copy (x int)"
 
+echo "== each login opens a session of its own, and a reader's cannot write"
+login() { PGUSER="$1" PGPASSWORD=st_test psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -c "$2"; }
+for r in sharadar_loader sharadar_checks sharadar_derived sharadar_rig; do
+  sql "ALTER ROLE $r LOGIN PASSWORD 'st_test'"
+  [ "$(login "$r" "SELECT session_user || ' ' || (SELECT count(*) > 100 FROM sharadar.stocks WHERE sec_id = 1)")" = "$r true" ] || fail "$r cannot log in and read"
+done
+if out="$(login sharadar_rig "DELETE FROM sharadar.stocks" 2>&1)"; then fail "sharadar_rig deleted rows"; fi
+grep -q 'permission denied' <<<"$out" || fail "sharadar_rig's delete failed for another reason: $out"
+
 echo "== the readers read; nobody else does"
 for r in sharadar_checks sharadar_derived sharadar_rig; do
   [ "$(as "$r" "SELECT count(*) FROM sharadar.stocks WHERE sec_id = 1")" -gt 100 ] || fail "$r cannot read"

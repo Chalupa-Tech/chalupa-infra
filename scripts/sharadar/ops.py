@@ -314,6 +314,7 @@ def delete_data(mode: str) -> int:
              "ArgoCD still has ApplicationSet sharadar: merge a PR removing k8s/bootstrap/sharadar-appset.yaml first")
         for app in ("sharadar", "sharadar-db", "sharadar-jobs", f"{OLD}-sharadar"):
             need(get("applications.argoproj.io", app, "argocd") is None, f"ArgoCD still has Application {app}: take it out of git first")
+        print("The rig's counted ledger is on one of these volumes: publish it (rig_job.py publish), commit and push first.")
         need(input("This deletes every Sharadar copy in the cluster. Type DELETE SHARADAR to go on: ") == "DELETE SHARADAR", "not confirmed")
     remember(mode)
     stop_writers(mode)
