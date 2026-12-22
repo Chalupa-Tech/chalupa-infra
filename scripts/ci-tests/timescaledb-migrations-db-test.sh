@@ -1168,7 +1168,7 @@ fl="forward_log_entries forward_log_events forward_log_lines forward_log_message
 [ "$(reads forward_log_writer SELECT)" = "$fl security_id_runs security_symbols" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
-[ "$(reads monthly_report SELECT)" = "monthly_report_v" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
+[ "$(reads monthly_report SELECT)" = "monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
 [ "$(reads monthly_report 'INSERT, UPDATE, DELETE, TRUNCATE')" = "" ] || fail "monthly_report can write"
 for role in forward_log_writer monthly_report; do
   [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('$role', oid, 'CREATE')")" = 0 ] || fail "$role can create in a schema"
@@ -1327,6 +1327,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^quote_fundamentals:(UPDATE
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(securities|security_symbols|security_id_runs):(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 036 takes UPDATE and DELETE on schwab_asset_types away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^schwab_asset_types:(UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 040 takes every write on the NYSE closures away from the store: only a migration writes the calendar.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^nyse_closures:(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 033 takes the live account's tables away from grafana (checked in its own section).
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
@@ -2795,5 +2797,25 @@ for want in "5m 2 candle_backfill_gaps" "1h 1 candle_backfill_gaps_1h" "1d 1 can
   done
 done
 sql "DELETE FROM candles WHERE symbol IN ('G1', 'G2')"
+
+echo "== the NYSE's closures are a table go-notify's two logins read and neither writes (040)"
+closed() { sql "SET ROLE ${2:-notify}; SELECT count(*) FROM nyse_closures WHERE closed_on = '$1'"; }
+for role in notify monthly_report; do
+  [ "$(closed 2026-12-25 "$role")" = 1 ] || fail "040: $role does not see Christmas 2026 as a closure"
+  [ "$(closed 2026-12-28 "$role")" = 0 ] || fail "040: an ordinary Monday is a closure"
+  [ "$(closed 2026-12-24 "$role")" = 0 ] || fail "040: a half day is a closure"
+  [ "$(sql "SELECT has_table_privilege('$role', 'nyse_closures', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "040: $role can write the closures"
+done
+# 020's default privileges would give marketstore writes on a new table; 040 takes them back.
+[ "$(sql "SELECT has_table_privilege('marketstore', 'nyse_closures', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] \
+  || fail "040: marketstore can write the closures"
+echo "== 040 refuses a calendar table an application role made"
+sql "DROP TABLE nyse_closures"
+sql "SET ROLE papertrader; CREATE TABLE public.nyse_closures (closed_on date PRIMARY KEY)"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '040_nyse_closures.sql'"
+if out="$(migrate 2>&1)"; then fail "040 adopted papertrader's table: $out"; fi
+grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for another reason: $out"
+sql "DROP TABLE nyse_closures"
+out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
 
 echo "ok"

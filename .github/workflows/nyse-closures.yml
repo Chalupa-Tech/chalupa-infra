@@ -1,0 +1,69 @@
+---
+name: NYSE Closures
+
+# public.nyse_closures (TimescaleDB migration 040 on) and go-schwab-feed's internal/feed/nyse_closures.txt hold the same
+# list until go-schwab-feed reads the table. This fails when they differ, in either direction.
+# DELETE this file and scripts/ci-tests/nyse-closures-match*.sh in the follow-up that points go-schwab-feed at the table
+# (written up at the close of notifications phase 3).
+# Daily as well as on a pull request: a change to the feed's file triggers nothing here.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'k8s/apps/schwab/timescaledb/migrations/**'
+      - 'scripts/ci-tests/nyse-closures-match*'
+      - '.github/workflows/nyse-closures.yml'
+  schedule:
+    - cron: '23 12 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  match:
+    name: Table matches go-schwab-feed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A fork's pull request gets no token for the private go-schwab-feed: the job shows as skipped, never as
+    # passed, and the daily run on main compares it.
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        # Over TCP: the image's first, temporary server listens on the socket only.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test the check against stubs
+        run: bash scripts/ci-tests/nyse-closures-match-test.sh
+
+      # go-schwab-feed is private and this repository is public: the token is in this step only, and the
+      # comparison prints differing dates and counts, never the file.
+      - name: Fetch go-schwab-feed's list
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: bash scripts/ci-tests/nyse-closures-match.sh fetch "$RUNNER_TEMP/feed_closures.txt"
+
+      - name: Compare it with the table the migrations build
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: ci
+          PGDATABASE: postgres
+        run: bash scripts/ci-tests/nyse-closures-match.sh compare "$RUNNER_TEMP/feed_closures.txt"

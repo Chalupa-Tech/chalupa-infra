@@ -33,7 +33,7 @@ database:
   grafanaUser: grafana
   grafanaStatementTimeout: 30s
   papertraderUser: papertrader
-  # go-notify's read-only role: SELECT on five tables, granted in migration 010.
+  # go-notify's read-only role: SELECT on five tables (migration 010) and nyse_closures (040).
   notifyUser: notify
   # go-schwab-feed's `feed prices` loader and go-event-feed's news_wide list: SELECT on the price and listing tables, granted in migration 015.
   pricereaderUser: pricereader
@@ -45,7 +45,7 @@ database:
   # SELECT on forward_log_* and kalshi_trade_log only, granted in migration 018.
   forwardLogWriterUser: forward_log_writer
   forwardLogWriterConnectionLimit: 2
-  # go-notify's monthly message: SELECT on monthly_report_v only, granted in migration 018.
+  # go-notify's monthly message: SELECT on monthly_report_v (migration 018) and nyse_closures (040).
   monthlyReportUser: monthly_report
   monthlyReportConnectionLimit: 2
   # go-event-feed's headline tagger: writes headline_tags and reads company names, granted in migration 023.

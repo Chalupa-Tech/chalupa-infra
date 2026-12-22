@@ -200,6 +200,10 @@
     },
     {
       "kind": "table",
+      "name": "public.nyse_closures"
+    },
+    {
+      "kind": "table",
       "name": "public.operator_pick_entries"
     },
     {

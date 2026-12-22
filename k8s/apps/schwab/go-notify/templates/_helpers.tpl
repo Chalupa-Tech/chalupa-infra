@@ -60,7 +60,7 @@ env:
   - name: PGDATABASE
     value: {{ .Values.database.name | quote }}
   # A job that reads its own view logs in as its own role (dbUser, dbSecret):
-  # the monthly job reads monthly_report_v as monthly_report, nothing else.
+  # the monthly job reads monthly_report_v (and nyse_closures) as monthly_report.
   - name: PGUSER
     value: {{ .dbUser | default .Values.database.user | quote }}
   - name: PGSSLMODE
