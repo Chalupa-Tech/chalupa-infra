@@ -30,6 +30,8 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: rig-task
+  # Said, since ranking-rig has one of the same name and the policy check in CI reads all charts at once.
+  namespace: sharadar
   labels:
     app.kubernetes.io/name: sharadar
 spec:
