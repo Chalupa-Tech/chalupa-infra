@@ -268,6 +268,24 @@ class Change(Check):
         os.remove(os.path.join(self.dir, MIGRATIONS, "001_first.sql"))
         self.assertEqual(self.run_check()[0], UNMET)
 
+    def test_without_a_base_every_problem_counts(self):
+        self.other('migrations:\n  - "009_missing"\n')
+        self.merged()
+        self.assertEqual(self.run_check()[0], MET)
+        self.assertEqual(self.run_check(self.dir)[0], UNMET)
+
+    def test_a_values_file_is_compared_as_it_is(self):
+        # Another tool reads it; here only whether it changed matters.
+        self.needs('migrations:\n  - "009_missing"\n')
+        values = os.path.join(self.dir, self.chart, "values.yaml")
+        with open(values, "wb") as f:
+            f.write(b"tag: v1 # \xe9\n")
+        self.merged()
+        self.assertEqual(self.run_check()[0], MET)
+        with open(values, "wb") as f:
+            f.write(b"tag: v1 # \xe8\n")
+        self.assertEqual(self.run_check()[0], UNMET)
+
     def test_a_base_that_cannot_be_read(self):
         shutil.rmtree(os.path.join(self.base, "k8s"))
         self.needs('migrations:\n  - "009_missing"\n')
