@@ -32,9 +32,16 @@ helm template rules "$work/chart" >"$work/render.yaml"
 helm template rig "$root/k8s/apps/ranking-rig" >"$work/rig.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" >"$work/feed.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 --set prices.monthEnd.suspend=true >"$work/feed-old.yaml"
-if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 >/dev/null 2>&1; then
-  fail "the month-end load renders on a feed that does not know PRICES_MONTH_END"
-fi
+# The month-end load, on by default, is refused on a feed before v0.26.0, and
+# a suspended one is not rendered beside it.
+for tag in v0.25.0 v0.25.1; do
+  if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" >/dev/null 2>"$work/refused.txt"; then
+    fail "the month-end load renders on feed $tag, which does not know PRICES_MONTH_END"
+  fi
+  grep -q "image.tag $tag does not know PRICES_MONTH_END" "$work/refused.txt" || fail "feed $tag refused for another reason: $(cat "$work/refused.txt")"
+  helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" --set prices.monthEnd.suspend=true >"$work/feed-off.yaml"
+  if grep -q "name: go-schwab-feed-prices-month-end$" "$work/feed-off.yaml"; then fail "a suspended month-end CronJob beside feed $tag"; fi
+done
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
 # The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
