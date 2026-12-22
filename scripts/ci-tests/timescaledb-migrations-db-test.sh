@@ -2097,13 +2097,20 @@ PY
 # The account's value: the liquidation value, the total for a cash account alone, and otherwise nothing.
 sql "INSERT INTO account_snapshots (time, source, origin, received_at, account_type, total_value, current_liquidation_value) VALUES
   ('2103-01-05 15:00+00', 's28', 'stream', now(), 'MARGIN', 100, 130), ('2103-01-05 15:15+00', 's28', 'stream', now(), 'CASH', 200, NULL),
-  ('2103-01-05 15:30+00', 's28', 'stream', now(), NULL, 300, NULL), ('2103-01-05 15:45+00', 's28', 'stream', now(), 'MARGIN', 400, NULL)"
+  ('2103-01-05 15:30+00', 's28', 'stream', now(), NULL, 300, NULL), ('2103-01-05 15:35+00', 's28', 'stream', now(), 'CASH', 500, 520),
+  ('2103-01-05 15:45+00', 's28', 'stream', now(), 'MARGIN', 400, NULL), ('2020-01-07 15:00+00', 's28', 'stream', now(), NULL, 250, NULL)"
 at028 "Account Value" "2103-01-05 15:05+00" 1 1 1 "130" "a margin account's value"
 at028 "Account Value" "2103-01-05 15:20+00" 1 1 1 "200" "a cash account's value without a liquidation value"
+at028 "Account Value" "2103-01-05 15:40+00" 1 1 1 "520" "a cash account's value with a liquidation value"
 at028 "Account Value" "2103-01-05 15:50+00" 1 1 1 "NULL" "a margin account's value without a liquidation value"
-# The chart draws the equity of a snapshot without either column as a second series.
-at028 "Account Value Over Time" "2103-01-05 15:50+00" 1 1 2- "130|NULL 200|NULL NULL|300 NULL|NULL" "the account's value over time"
-sql "DELETE FROM account_snapshots WHERE source = 's28' AND time >= '2103-01-01'"
+# The chart draws equity as a second series, only for a snapshot without either column from before they were recorded.
+at028 "Account Value Over Time" "2103-01-05 15:50+00" 1 1 2- "130|NULL 200|NULL NULL|NULL 520|NULL NULL|NULL" "the account's value over time"
+at028 "Account Value Over Time" "2020-01-07 15:05+00" 1 1 2- "NULL|250" "the equity of an older snapshot"
+# The series are named by the columns, which the check above does not read.
+PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Aq -d "$db" -f "$work/at028.sql" >"$work/at028.out" \
+  || fail "028: the account value chart's column names: the query fails"
+[ "$(head -n 1 "$work/at028.out")" = "time|Account Value|Equity (older snapshots)" ] || fail "028: the account value chart's columns: $(head -n 1 "$work/at028.out")"
+sql "DELETE FROM account_snapshots WHERE source = 's28' AND (time >= '2103-01-01' OR time < '2101-01-01')"
 chart028='$symbol Price, 20-bar Average and Bollinger Bands'
 sat='2101-01-08 17:00+00'
 at028 "Day P&L" "$sat" 1 1 1- "" "a day P&L without a snapshot"

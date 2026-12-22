@@ -58,13 +58,13 @@ const (
 
 	accountValueNote = "Schwab's liquidation value, or the total value for a cash account without one. Blank when neither is known, as before 2026-12-18."
 
-	// olderEquitySQL is total_value for the snapshots that recorded neither
-	// column of accountValueSQL. It is drawn as its own series, so the chart
+	// olderEquitySQL is total_value for the snapshots from before the columns
+	// of accountValueSQL were recorded. It is drawn as its own series, so the chart
 	// keeps its history without passing equity off as the account's value.
-	olderEquitySQL = "CASE WHEN current_liquidation_value IS NULL AND account_type IS NULL THEN total_value END"
+	olderEquitySQL = "CASE WHEN current_liquidation_value IS NULL AND account_type IS NULL AND time < '2026-12-19 00:00+00' THEN total_value END"
 
 	valueOverTimeNote = "Account Value is Schwab's liquidation value, or the total value for a cash account without one. " +
-		"The older line, for snapshots before 2026-12-18, is Schwab's equity, which leaves out non-marginable holdings."
+		"The older line, for snapshots before 2026-12-19, is Schwab's equity, which leaves out non-marginable holdings."
 
 	optionNote = "An option is counted as 100 shares a contract."
 
@@ -178,7 +178,7 @@ func valueOverTime(y int) *timeseries.PanelBuilder {
 		Unit(dollars).
 		LineWidth(2).
 		FillOpacity(10).
-		ShowPoints(common.VisibilityModeNever)
+		ShowPoints(common.VisibilityModeAuto)
 }
 
 // redGreenText colours a table cell's text: red below zero, green from zero up.
