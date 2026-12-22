@@ -38,7 +38,7 @@ compare() {
   [ -s "$work/feed" ] || fail "go-schwab-feed's list has no dates"
 
   # The table is what the migrations that name it build, in order. They grant to and revoke from these roles.
-  files="$(grep -l nyse_closures "$migrations"/*.sql || true)"
+  files="$(grep -il nyse_closures "$migrations"/*.sql || true)"
   [ -n "$files" ] || fail "no migration names nyse_closures"
   sql -c "CREATE ROLE notify NOLOGIN" -c "CREATE ROLE monthly_report NOLOGIN" -c "CREATE ROLE marketstore NOLOGIN" ||
     fail "the roles were not created"
