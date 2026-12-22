@@ -7,13 +7,16 @@
 #   secret/platform/nats/operator          command line and sessions
 #   secret/platform/nats/cluster-route     member to member
 # The nats chart's ExternalSecret (k8s/platform/nats/templates/auth.yaml) reads
-# them all with its own ServiceAccount, once the chart has it. The names are
-# also Vector's nats_refusal_kind list; keep the lists the same.
+# them all with its own ServiceAccount. The names are also the chart's
+# `auth.logins` and Vector's nats_refusal_kind list;
+# scripts/ci-tests/nats-config-test.py checks that the three agree.
 #
 # The passwords are generated here, once: the write carries `cas: 0`, which
 # OpenBao accepts only for a path that has never held a value, so a second run
 # changes nothing. To change one, write a new version by hand; never delete a
 # path (cas: 0 refuses a deleted one too, and the check below then fails).
+# cluster-route is the exception: the nats chart reads its version 1 and says
+# there what a change needs.
 # All tasks are idempotent.
 
 - name: List the NATS logins
@@ -115,7 +118,8 @@
       {%- for r in openbao_setup_nats_login_read.results -%}
       {%- set v = ((r.json | default({}, true)).data | default({}, true)).data | default({}, true) -%}
       {%- if r.status != 200 or v.username | default('', true) != r.item.name
-             or v.password | default('', true) is not match('^[0-9a-f]{64}$') -%}
+             or v.password | default('', true) | string | length != 64
+             or v.password | string is not match('^[0-9a-f]{64}$') -%}
       {%- set _ = bad.append(r.item.name) -%}
       {%- endif -%}
       {%- endfor -%}

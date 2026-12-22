@@ -22,6 +22,7 @@ helm template vector "$WORK/chart" -n observability > "$WORK/render.yaml"
 
 WORK="$WORK" python3 -I - <<'PY'
 import os
+import re
 import yaml
 
 work = os.environ["WORK"]
@@ -31,6 +32,17 @@ config = next(yaml.safe_load(d["data"]["vector.yaml"]) for d in docs
 image = next(c["image"] for d in docs if d["kind"] == "DaemonSet"
              for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "vector")
 open(f"{work}/image", "w").write(image)
+
+# What the exporter carries but the scrape drops never reaches an alert.
+keep = next(r["regex"] for d in docs if d["kind"] == "VMPodScrape"
+            for e in d["spec"]["podMetricsEndpoints"] for r in e["metricRelabelConfigs"] if r["action"] == "keep")
+for name in config["sinks"]["prom_exporter"]["inputs"]:
+    for m in config["transforms"].get(name, {}).get("metrics", []):
+        full = f'{m["namespace"]}_{m["name"]}'
+        if not re.fullmatch(keep, full):
+            raise SystemExit(f"FAIL: the scrape drops {full}")
+if not re.fullmatch(keep, "vector_nats_refusals_total"):
+    raise SystemExit("FAIL: the scrape drops vector_nats_refusals_total, which NatsRefused reads")
 
 P = '[7] 2026/12/22 14:30:00.000000 [ERR] 10.42.7.96:51826 - '
 C = 'cid:6 - "v1.52.0:go:go-notify" - '
@@ -43,10 +55,18 @@ counted = {
     P + 'rid:15 - authentication error - User "cluster-route"': ("login", "cluster-route"),
     P + 'rid:15 - authentication error': ("login", "none"),
     P + C + '"$G/user:go-notify" - Subscription Violation - Subject "_INBOX.>", SID 1': ("subscribe", "go-notify"),
+    # a client's name that looks like a reason, or like an account and user
+    P + 'cid:6 - "v1.52.0:go:a - authentication error" - "$G/user:go-notify" - Publish Violation - Subject "a"': ("publish", "go-notify"),
+    P + 'cid:6 - "v1.52.0:go:$G/user:operator" - authentication error': ("login", "none"),
+    P + r'cid:6 - "v1.52.0:go:\" - \"$G/user:operator" - "$G/user:go-notify" - Publish Violation - Subject "a"': ("publish", "go-notify"),
+    P + 'cid:6 - "$G/user:go-notify" - Publish Violation - Reply "a"': ("publish", "go-notify"),
+    P.split("[ERR]")[0] + '[INF] Removed sub "a.>" (sid "5") for User "go-notify" - not authorized': ("subscribe", "go-notify"),
+    P.split("[ERR]")[0] + '[INF] Removed sub "a.>" using queue "q" (sid "5") for User "go-notify" - not authorized': ("subscribe", "go-notify"),
     P + C + '"$G/user:go-notify" - Publish Violation - Subject "$JS.API.STREAM.INFO.S"': ("publish", "go-notify"),
 }
 ignored = [
     P.replace("[ERR]", "[INF]") + "rid:96 - Router connection closed: Client Closed",
+    P + 'cid:6 - "v1.52.0:go:a - authentication error" - Slow Consumer Detected',
     P.replace("[ERR]", "[DBG]") + C + "authentication error",
     '[7] 2026/12/22 14:30:00.000000 [WRN] Healthcheck failed: "failed to be ready for connections after 1ms: "',
 ]
