@@ -7,6 +7,7 @@ The Job's own script runs here, taken from the rendered chart, against a stub
 psql. Needs python3 with PyYAML, helm and sh. No cluster, no network.
 """
 import contextlib
+import importlib
 import io
 import os
 import shutil
@@ -19,9 +20,10 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECK = os.path.join(ROOT, "scripts/deploy-needs/check.py")
-sys.path.insert(0, os.path.dirname(CHECK))
+sys.path.insert(0, ROOT)
 sys.dont_write_bytecode = True  # no __pycache__ beside the script
-import check
+# By its full path, the name `bin/brain evidence mutate` knows it by.
+check = importlib.import_module("scripts.deploy-needs.check")
 MIGRATIONS = "k8s/apps/schwab/timescaledb/migrations"
 APPSET = "k8s/bootstrap/user-apps-appset.yaml"
 MET, UNMET = 0, 10
