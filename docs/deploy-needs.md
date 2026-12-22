@@ -20,6 +20,7 @@ migrations:
 - The names are the files in `k8s/apps/schwab/timescaledb/migrations/`, without `.sql`, in double quotes.
 - `migrations` is the only key. A version that needs nothing has no file.
 - Anything else in the file fails the release run before it opens a deploy pull request: a typo in the key, an empty file, a name without quotes, a file called `needs.yml`.
+- A service's first file also names `042_read_applied_migrations`, which lets the services' logins read what has run. Until it has run, the wait in step 3 below cannot end.
 - Leave a name in the file for as long as the code needs it. A rollback puts back the older version's file with it.
 
 The release run copies the file to `needs.yaml` beside the chart's `values.yaml`, in the commit that changes `image.tag`.
@@ -29,7 +30,8 @@ Do not edit that copy by hand.
 
 1. **The deploy pull request waits.**
    The release run checks whether every named migration is on `main` (`scripts/deploy-needs/check.py`).
-   If one is not, it leaves the pull request open with the label `waiting` and a comment naming what is missing, and ends green.
+   Only this deploy's own needs count: a problem another chart has on `main` does not hold it.
+   If a migration is missing, it leaves the pull request open with the label `waiting` and a comment naming what is missing, and ends green.
    The check `Every version has what it needs` is red on that pull request until then.
 2. **It merges itself.**
    After every push to `main`, `.github/workflows/deploy-waiting.yml` tries each waiting pull request against the newest `main`, one at a time.
@@ -77,5 +79,5 @@ Nothing has to be done in a special order.
 
 - It does not know a need that nobody wrote down.
 - It does not order one service after another. A consumer that holds what it is too old to read makes that harmless (the brief, "The rules that remove most of the order").
-- A person can merge a red pull request: checks are not required on `main` today. The Job in the cluster still waits.
+- A person can merge a red pull request: checks are not required on `main` today. The Job in the cluster still waits, and the check stays red on every later pull request until the migration is merged.
 - When checks become required (platform phase 149), a waiting pull request's red check must be run again before it can merge itself.

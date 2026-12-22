@@ -915,10 +915,10 @@ needs() { mkdir -p source/deploy; printf '%b' "$1" > source/deploy/needs.yaml; }
 # on_branch <path>: the file as the deploy branch has it.
 on_branch() { git --git-dir="$CASE_DIR/origin.git" show "ci/go-notify-v0.7.0:$1"; }
 changed() { git --git-dir="$CASE_DIR/origin.git" diff --name-only main ci/go-notify-v0.7.0 | tr '\n' ' '; }
-# land <path>: a command that merges a new file to origin's main.
+# land <path> [text]: a command that merges a new file to origin's main.
 land() {
   echo "set -e; d=\$(mktemp -d '$CASE_DIR/land.XXXXXX'); git clone -q '$CASE_DIR/origin.git' \"\$d\"; cd \"\$d\";
-    : > '$1'; git add -A; git -c user.email=t@e -c user.name=t commit -qm land; git push -q origin HEAD:main"
+    printf '%s' '${2:-}' > '$1'; git add -A; git -c user.email=t@e -c user.name=t commit -qm land; git push -q origin HEAD:main"
 }
 release() { ctx go-notify "$VALUES" 0.7.0; run_job "$WF" deploy; }
 order() { [[ "$(grep -nF -- "$1" "$CASE_DIR/gh" | head -1 | cut -d: -f1)" -lt "$(grep -nF -- "$2" "$CASE_DIR/gh" | head -1 | cut -d: -f1)" ]]; }
@@ -1034,6 +1034,23 @@ GH_WAITING="42:ci/go-notify-v0.7.0" GH_EXISTING_PR=https://github.com/o/r/pull/4
 check "exit 0" rc_is 0
 check "it does not close itself" lacks gh "gh pr close"
 check "it still waits" lacks gh "gh pr merge"
+check "it was looked at again" has gh "gh pr edit https://github.com/o/r/pull/42 --add-label waiting"
+
+# 34. Main changes the chart's needs while the image is checked: the commit
+# conflicts, and a rerun compares again.
+new_infra needs-conflict v0.6.0
+needs 'migrations:\n  - "001_first"\n'
+CURL_HOOK="$(land "$NEEDS" 'migrations: # by hand')" release
+check "exit 1" rc_is 1
+check "says why" has log "conflicts with chalupa-infra main; rerun"
+check "no PR" lacks gh "gh pr create"
+
+# 35. Main already has an unreadable file in another chart: not this deploy's.
+new_infra needs-other-chart-broken v0.6.0
+needs 'migrations:\n  - "001_first"\n'
+CURL_HOOK="$(land k8s/apps/needs.yaml)" release
+check "exit 0" rc_is 0
+check "merges" has gh "gh pr merge"
 }
 
 "group_$1"

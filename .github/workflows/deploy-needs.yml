@@ -42,3 +42,8 @@ jobs:
 
       - name: Test the merge of waiting pull requests
         run: scripts/ci-tests/deploy-waiting-test.sh
+
+      # validate-infra.yml runs all of this file when the release workflow
+      # changes; this group also runs the scripts tested here.
+      - name: Test the release run's wait
+        run: scripts/ci-tests/release-deploy-test.sh needs

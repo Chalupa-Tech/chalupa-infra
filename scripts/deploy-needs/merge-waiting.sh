@@ -29,7 +29,8 @@ not_ours() {
   fi
   base="$(git merge-base origin/main FETCH_HEAD)"
   files="$(git diff --name-only --no-renames "$base" FETCH_HEAD)"
-  if [[ -z "$files" ]] || grep -qvE '^k8s/.+/(values|needs)\.yaml$' <<< "$files" \
+  # No file at all is refused too: <<< gives grep one empty line.
+  if grep -qvE '^k8s/.+/(values|needs)\.yaml$' <<< "$files" \
      || [[ "$(sed 's|/[^/]*$||' <<< "$files" | sort -u | wc -l)" -ne 1 ]]; then
     echo "it changes more than one chart's values.yaml and needs.yaml"
   fi

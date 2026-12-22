@@ -113,10 +113,12 @@ new_case() {
 deploy_pr() {
   cd "$CASE/dev"
   git switch -q -c "pr$1" "${FROM:-origin/main}"
-  put "k8s/apps/schwab/$2/values.yaml" "tag: $3\n"
+  # ONLY: change this file and nothing else; "-" changes none.
+  [[ -n "${ONLY:-}" ]] || put "k8s/apps/schwab/$2/values.yaml" "tag: $3\n"
+  [[ "${ONLY:--}" == - ]] || put "$ONLY" "x\n"
   [[ "$4" == - ]] || put "k8s/apps/schwab/$2/needs.yaml" "migrations:\n  - \"$4\"\n"
   [[ -z "${ALSO:-}" ]] || put "$ALSO" "x\n"
-  git add -A; git commit -qm "deploy: $2 $3"
+  git add -A; git commit -q --allow-empty -m "deploy: $2 $3"
   git push -q origin "HEAD:refs/pull/$1/head"
   jq --arg b "${5:-ci/$2-$3}" --arg l "${6:-waiting}" --arg c "$(git rev-parse HEAD)" --argjson f "${7:-false}" \
     ". + [{number: $1, headRefName: \$b, headRefOid: \$c, isCrossRepository: \$f, state: \"open\", label: \$l}]" \
@@ -209,6 +211,29 @@ case_arrives() {
   check "says so" summary_says "#1 (ci/a-v0.2.0): merged"
 }
 
+# Cut from a main newer than this run's checkout, as a release right after the
+# push that started the run.
+case_newer_than_the_checkout() {
+  new_case newer-than-the-checkout
+  land "$MIGRATIONS/002_second.sql" ""
+  deploy_pr 1 a v0.2.0 002_second
+  run
+  check "exit 0" rc_is 0
+  check "merged" state_is 1 merged
+}
+
+# A deploy somebody merged by hand without its migration holds only itself.
+case_main_has_a_problem() {
+  new_case main-has-a-problem
+  land k8s/apps/schwab/b/needs.yaml 'migrations:\n  - "009_never"\n'
+  deploy_pr 1 a v0.2.0 001_first
+  deploy_pr 2 b v0.3.0 009_never
+  run
+  check "exit 0" rc_is 0
+  check "the other service deploys" state_is 1 merged
+  check "its own next version waits" state_is 2 open
+}
+
 # Two released by one merge: both go, one after the other, the second onto a
 # main that has the first; a third that waits for something else stays.
 case_two_at_once() {
@@ -257,12 +282,19 @@ case_not_ours() {
   ALSO=k8s/apps/schwab/b/values.yaml deploy_pr 5 a v0.2.0 001_first
   ALSO=.github/workflows/values.yaml deploy_pr 6 a v0.2.0 001_first
   deploy_pr 7 a v0.2.0 001_first ci/promote-0.2.0
+  # In the chart's own folder, and one folder that is no chart's.
+  ALSO=k8s/apps/schwab/a/notes.yaml deploy_pr 8 a v0.2.0 001_first
+  ONLY=.github/workflows/values.yaml deploy_pr 9 a v0.2.0 -
+  ONLY=- deploy_pr 10 a v0.2.0 -
   run
   check "no merge" merges_tried 0
   check "not a failure" rc_is 0
   check "says why: the branch" says "#1 is labelled waiting but is left alone: its branch feat/x"
   check "says why: another file" says "#4 is labelled waiting but is left alone: it changes more"
   check "says why: another chart" says "#5 is labelled waiting but is left alone: it changes more"
+  check "says why: a file beside the two" says "#8 is labelled waiting but is left alone: it changes more"
+  check "says why: outside k8s" says "#9 is labelled waiting but is left alone: it changes more"
+  check "says why: no change" says "#10 is labelled waiting but is left alone: it changes more"
   check "a fork's is not looked at" silent_on "#2 "
 }
 
@@ -289,9 +321,15 @@ case_refused_always() {
 case_pushed_meanwhile() {
   new_case pushed-meanwhile
   deploy_pr 1 a v0.2.0 001_first
-  jq '.[0].headRefOid = "0123456789012345678901234567890123456789"' "$CASE/prs" > "$CASE/p"; mv "$CASE/p" "$CASE/prs"
+  # The list still names the commit before the push: a real one, and mergeable.
+  LISTED="$(git -C "$CASE/dev" rev-parse pr1)"
+  git -C "$CASE/dev" commit -q --allow-empty -m "pushed after the list"
+  git -C "$CASE/dev" push -q origin HEAD:refs/pull/1/head
+  git fetch -q origin "$LISTED"
   run
-  check "no merge of a commit nobody listed" merges_tried 0
+  check "no merge of a commit that is no longer the head" merges_tried 0
+  check "exit 0: a push is not a failure" rc_is 0
+  check "says so" says "#1 was pushed to while this ran"
 }
 
 case_github_is_down() {

@@ -94,7 +94,7 @@ class Check(Tree):
         self.needs('---\n# why\nmigrations:   # these\n  - "001_first"\n\n  # and\n  - "002_second"  # new\n')
         code, out = self.run_check()
         self.assertEqual(code, MET, out)
-        self.assertEqual(out, "deploy needs: 2 named, all here\n")
+        self.assertEqual(out, "deploy needs: met (2 named and here)\n")
 
     def test_entries_need_no_indent_and_no_last_newline(self):
         self.needs('migrations:\n- "001_first"\n- "002_second"')
@@ -208,14 +208,70 @@ class Check(Tree):
         self.refused("cannot read the tree")
 
     def test_usage(self):
-        code, out = self.run_check(self.dir, "x")
+        code, out = self.run_check(self.dir, self.dir, "x")
         self.assertNotIn(code, (MET, UNMET))
-        self.assertIn("usage: check.py [ROOT]", out)
+        self.assertIn("usage: check.py [ROOT [BASE]]", out)
 
     def test_the_tree_is_the_current_folder_when_none_is_named(self):
         self.needs('migrations:\n  - "009_missing"\n')
         with contextlib.chdir(self.dir), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(check.main(["check.py"]), UNMET)
+
+
+class Change(Check):
+    """A change from one tree to another. All of Check holds for it too, from
+    a base with no needs at all."""
+
+    def setUp(self):
+        super().setUp()
+        self.base = tempfile.mkdtemp(prefix="deploy-needs-test.")
+        self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
+        os.mkdir(os.path.join(self.base, "k8s"))
+
+    def run_check(self, *args):
+        return super().run_check(*(args or [self.dir, self.base]))
+
+    def merged(self):
+        """What is in the tree now is on main; what follows is the change."""
+        shutil.rmtree(self.base)
+        shutil.copytree(self.dir, self.base)
+
+    def other(self, needs):
+        self.put("k8s/apps/other/Chart.yaml", "name: o\n")
+        self.put("k8s/apps/other/templates/w.yaml", '"needs.yaml"')
+        self.put("k8s/apps/other/needs.yaml", needs)
+
+    def test_another_charts_problem_on_main_holds_nothing(self):
+        for needs in ('migrations:\n  - "009_missing"\n', ""):
+            with self.subTest(needs):
+                self.other(needs)
+                self.merged()
+                self.needs('migrations:\n  - "001_first"\n')
+                self.assertEqual(self.run_check(), (MET, "deploy needs: met (1 named and here)\n"))
+                self.needs('migrations:\n  - "008_missing"\n')
+                code, out = self.run_check()
+                self.assertEqual(code, UNMET)
+                self.assertNotIn("k8s/apps/other", out)
+                os.remove(os.path.join(self.dir, self.chart, "needs.yaml"))
+
+    def test_a_chart_answers_for_its_own_problem_on_main(self):
+        # Merged by hand without its migration; the next version needs it too.
+        self.put(f"{self.chart}/values.yaml", "tag: v1\n")
+        self.needs('migrations:\n  - "009_missing"\n')
+        self.merged()
+        self.put(f"{self.chart}/values.yaml", "tag: v2\n")
+        self.assertEqual(self.run_check()[0], UNMET)
+
+    def test_a_change_that_takes_a_migration_away(self):
+        self.needs('migrations:\n  - "001_first"\n')
+        self.merged()
+        os.remove(os.path.join(self.dir, MIGRATIONS, "001_first.sql"))
+        self.assertEqual(self.run_check()[0], UNMET)
+
+    def test_a_base_that_cannot_be_read(self):
+        shutil.rmtree(os.path.join(self.base, "k8s"))
+        self.needs('migrations:\n  - "009_missing"\n')
+        self.refused("cannot read the tree")
 
 
 def charts_that_wait():

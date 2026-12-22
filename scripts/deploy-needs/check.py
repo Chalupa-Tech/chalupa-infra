@@ -12,7 +12,11 @@ How it is used: docs/deploy-needs.md.
     migrations:
       - "041_fund_and_bdc_types"
 
-Usage: check.py [ROOT]     ROOT is a chalupa-infra tree, default "."
+Usage: check.py [ROOT [BASE]]
+ROOT is a chalupa-infra tree, default ".". BASE is the tree a change starts
+from: a problem that is there already, in a chart whose version and needs the
+change leaves alone, is not the change's and is not counted. Without it, one
+chart's problem on main would hold every other service's deploy.
 
 Exit status:
   0   every need is met, or nothing names one
@@ -107,10 +111,13 @@ def waits(chart):
 
 
 def check(root):
-    """(what is not met, what could not be read, how many needs are met)"""
+    """(what is not met, what could not be read, how many needs are met).
+
+    The first two are lists of (chart, what to say)."""
     unmet, unreadable, met = [], [], 0
     for path in find(root):
         shown, chart = os.path.relpath(path, root), os.path.dirname(path)
+        name_of_chart = os.path.relpath(chart, root)
         try:
             if os.path.basename(path) != FILE:
                 raise Unreadable(f"the file must be named {FILE}")
@@ -123,35 +130,55 @@ def check(root):
             if not os.path.isdir(os.path.join(root, MIGRATIONS)):
                 raise Unreadable(f"{MIGRATIONS} does not exist, so no migration can be looked up")
         except (Unreadable, OSError, UnicodeDecodeError) as e:
-            unreadable.append(f"{shown}: {e}")
+            unreadable.append((name_of_chart, f"cannot read {shown}: {str(e).replace(root, '.')}"))
             continue
         for name in names:
             if os.path.isfile(os.path.join(root, MIGRATIONS, name + ".sql")):
                 met += 1
             else:
-                unmet.append(f"{os.path.relpath(chart, root)} needs migration {name}, which is not in {MIGRATIONS}")
+                unmet.append((name_of_chart, f"{name_of_chart} needs migration {name}, which is not in {MIGRATIONS}"))
     return unmet, unreadable, met
 
 
+def content(path):
+    """The file's bytes, or None when there is no file to read."""
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def brought(problems, root, base):
+    """The problems the change from base to root answers for."""
+    before = {p for found in check(base)[:2] for p in found}
+
+    def untouched(chart):
+        return all(content(os.path.join(root, chart, f)) == content(os.path.join(base, chart, f))
+                   for f in ("values.yaml", FILE))
+
+    return [p for p in problems if p not in before or not untouched(p[0])]
+
+
 def main(argv):
-    if len(argv) > 2:
-        print("usage: check.py [ROOT]", file=sys.stderr)
+    if len(argv) > 3:
+        print("usage: check.py [ROOT [BASE]]", file=sys.stderr)
         return UNREADABLE
-    root = argv[1] if len(argv) == 2 else "."
+    root = argv[1] if len(argv) > 1 else "."
     try:
         unmet, unreadable, met = check(root)
+        if len(argv) == 3:
+            unmet, unreadable = (brought(found, root, argv[2]) for found in (unmet, unreadable))
     except OSError as e:
         print(f"cannot read the tree: {e}")
         return UNREADABLE
-    for line in unreadable:
-        print(f"cannot read {line}")
-    for line in unmet:
+    for _, line in unreadable + unmet:
         print(line)
     if unreadable:
         return UNREADABLE
     if unmet:
         return UNMET
-    print(f"deploy needs: {met} named, all here")
+    print(f"deploy needs: met ({met} named and here)")
     return 0
 
 
