@@ -58,6 +58,14 @@ const (
 
 	accountValueNote = "Schwab's liquidation value, or the total value for a cash account without one. Blank when neither is known, as before 2026-12-18."
 
+	// olderEquitySQL is total_value for the snapshots that recorded neither
+	// column of accountValueSQL. It is drawn as its own series, so the chart
+	// keeps its history without passing equity off as the account's value.
+	olderEquitySQL = "CASE WHEN current_liquidation_value IS NULL AND account_type IS NULL THEN total_value END"
+
+	valueOverTimeNote = "Account Value is Schwab's liquidation value, or the total value for a cash account without one. " +
+		"The older line, for snapshots before 2026-12-18, is Schwab's equity, which leaves out non-marginable holdings."
+
 	optionNote = "An option is counted as 100 shares a contract."
 
 	// regularHours is the stock market's session. An early close needs no
@@ -161,10 +169,11 @@ func valueOverTime(y int) *timeseries.PanelBuilder {
 	return timeseries.NewPanelBuilder().
 		Id(106).
 		Title("Account Value Over Time").
-		Description(accountValueNote).
+		Description(valueOverTimeNote).
 		GridPos(layout.Pos(0, y, 24, 9)).
 		Datasource(datasources.SchwabAccount()).
-		WithTarget(sql.TimeSeries("A", "SELECT time, "+accountValueSQL+" AS \"Account Value\" FROM account_snapshots"+
+		WithTarget(sql.TimeSeries("A", "SELECT time, "+accountValueSQL+" AS \"Account Value\", "+
+			olderEquitySQL+" AS \"Equity (older snapshots)\" FROM account_snapshots"+
 			" WHERE $__timeFilter(time) AND source = '$account' ORDER BY time")).
 		Unit(dollars).
 		LineWidth(2).

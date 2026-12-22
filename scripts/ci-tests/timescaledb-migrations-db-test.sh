@@ -2101,7 +2101,8 @@ sql "INSERT INTO account_snapshots (time, source, origin, received_at, account_t
 at028 "Account Value" "2103-01-05 15:05+00" 1 1 1 "130" "a margin account's value"
 at028 "Account Value" "2103-01-05 15:20+00" 1 1 1 "200" "a cash account's value without a liquidation value"
 at028 "Account Value" "2103-01-05 15:50+00" 1 1 1 "NULL" "a margin account's value without a liquidation value"
-at028 "Account Value Over Time" "2103-01-05 15:50+00" 1 1 2 "130 200 NULL NULL" "the account's value over time"
+# The chart draws the equity of a snapshot without either column as a second series.
+at028 "Account Value Over Time" "2103-01-05 15:50+00" 1 1 2- "130|NULL 200|NULL NULL|300 NULL|NULL" "the account's value over time"
 sql "DELETE FROM account_snapshots WHERE source = 's28' AND time >= '2103-01-01'"
 chart028='$symbol Price, 20-bar Average and Bollinger Bands'
 sat='2101-01-08 17:00+00'
