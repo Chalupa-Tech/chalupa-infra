@@ -4,8 +4,8 @@
 {{- if and .Values.monthly.enabled (not .Values.monthly.args) }}
 {{- fail "monthly.enabled needs monthly.args: data-estate phase 1z sets the command" }}
 {{- end }}
-{{- if and .Values.monthly.enabled (semverCompare "<0.9.1-0" .Values.image.tag) }}
-{{- fail (printf "monthly.enabled needs a rig later than v0.9.0, not %s: that one fails every run after the month's first open" .Values.image.tag) }}
+{{- if and .Values.monthly.enabled (semverCompare "<0.12.0-0" .Values.image.tag) }}
+{{- fail (printf "monthly.enabled needs rig v0.12.0 or later, not %s: an earlier one fails every run after the month's first open, and the forward log refuses its model entries" .Values.image.tag) }}
 {{- end }}
 apiVersion: batch/v1
 kind: CronJob

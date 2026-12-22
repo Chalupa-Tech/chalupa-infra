@@ -31,9 +31,23 @@ cp "$root/k8s/platform/observability/templates/alert-rules.yaml" "$work/chart/te
 helm template rules "$work/chart" >"$work/render.yaml"
 helm template rig "$root/k8s/apps/ranking-rig" >"$work/rig.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" >"$work/feed.yaml"
-helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 >"$work/feed-old.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 --set prices.monthEnd.suspend=true >"$work/feed-old.yaml"
+if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 >/dev/null 2>&1; then
+  fail "the month-end load renders on a feed that does not know PRICES_MONTH_END"
+fi
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
+# The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
+for tag in v0.11.0 v0.9.1 0.11.9; do
+  if helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set image.tag="$tag" >/dev/null 2>"$work/refused.txt"; then
+    fail "monthly.enabled renders on rig $tag"
+  fi
+  grep -q "needs rig v0.12.0 or later, not $tag" "$work/refused.txt" || fail "rig $tag refused for another reason: $(cat "$work/refused.txt")"
+done
+for tag in v0.12.0 v0.12.1 v1.0.0; do
+  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set image.tag="$tag" >"$work/rig-on.yaml" || fail "monthly.enabled refused on rig $tag"
+  grep -q "^  suspend: false$" "$work/rig-on.yaml" || fail "rig-monthly suspended on rig $tag"
+done
 
 ROOT="$root" WORK="$work" python3 -I - <<'PY' || fail "the rendered charts"
 import os, re, yaml
@@ -87,6 +101,7 @@ assert "go-schwab-feed-prices-month-end" not in cronjobs("feed-old.yaml"), "a fe
 assert "go-schwab-feed-asset-types" not in cronjobs("feed-new.yaml"), "a feed that does not know asset-types has its CronJob"
 assert not feed["go-schwab-feed-asset-types"].get("suspend"), "go-schwab-feed-asset-types is suspended"
 load = cronjobs("feed-new.yaml")["go-schwab-feed-prices-month-end"]
+assert feed["go-schwab-feed-prices-month-end"]["suspend"] is False, "the month-end load is suspended"
 # A run that starts as late as it may and then hangs must be gone, with its
 # pod, before the next slot: a blocked one is the last before the first open.
 def longest(job):
