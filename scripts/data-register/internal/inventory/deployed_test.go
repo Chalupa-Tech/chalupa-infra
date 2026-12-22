@@ -132,10 +132,16 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 	}
 	// a file beside the ones the directory's own application takes
 	root, _ = good(t)
-	write(t, root, BootstrapDir+"/manager.yaml", "kind: Application\nmetadata: {name: manager}\nspec:\n  source: {repoURL: "+RepoURL+", targetRevision: HEAD, path: "+BootstrapDir+", directory: {include: '*-appset.yaml'}}\n  destination: {server: "+ThisCluster+", namespace: argocd}\n")
+	manager := "kind: Application\nmetadata: {name: manager}\nspec:\n  source: {repoURL: " + RepoURL + ", targetRevision: HEAD, path: " + BootstrapDir + ", directory: {include: '*-appset.yaml'}}\n  destination: {server: " + ThisCluster + ", namespace: argocd}\n"
+	write(t, root, BootstrapDir+"/manager.yaml", manager)
 	if apps, err := Apps(root); err != nil || len(apps) != 2 {
 		t.Errorf("%v %v", apps, err)
 	}
+	write(t, root, BootstrapDir+"/manager.yaml", one+"---\n"+manager)
+	if apps, err := Apps(root); err == nil {
+		t.Errorf("another application beside the one applied by hand: %v", apps)
+	}
+	write(t, root, BootstrapDir+"/manager.yaml", manager)
 	write(t, root, BootstrapDir+"/retired.yaml", one)
 	if apps, err := Apps(root); err == nil {
 		t.Errorf("a file no application deploys: %v", apps)

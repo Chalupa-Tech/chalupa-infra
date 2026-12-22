@@ -6,6 +6,7 @@
 package collect
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -339,13 +340,21 @@ func (c *Collector) missingContracted() []string {
 
 // Primary is the market database's primary pod, found as Collect finds it,
 // for a command that only runs queries (internal/checks).
-func Primary(r source.Runner, cfg Config, log io.Writer) (source.SQL, error) {
+// still is asked after the last read: it is an error when another pod or
+// container is the primary by then.
+func Primary(r source.Runner, cfg Config, log io.Writer) (db source.SQL, still func() error, err error) {
 	c := &Collector{R: r, Cfg: cfg, Log: log, src: &source.Fetcher{R: r, Log: log}}
 	id, err := c.dbPod()
 	if err != nil {
-		return source.SQL{}, err
+		return source.SQL{}, nil, err
 	}
-	db := cfg.DB
+	db = cfg.DB
 	db.Pod = id.pod
-	return db, nil
+	return db, func() error {
+		after, err := c.dbPod()
+		if err == nil && (after.pod != id.pod || after.uid != id.uid || after.container != id.container) {
+			err = errors.New("the database primary or its container (kube:db-primary) changed during the reads; nothing written")
+		}
+		return err
+	}, nil
 }

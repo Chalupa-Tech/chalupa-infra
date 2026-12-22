@@ -358,7 +358,7 @@ var restoredDefects = []cited{
 	{[]string{"591s", "1ma:list-strict"}, "a list generator's other fields passed over", restoration{pkg: pInv, run: "^TestAppsRefusesWhatItDoesNotRead$",
 		edits: one("internal/inventory/deployed.go", "strictly(&l, &list)", "l.Decode(&list)")}},
 	{[]string{"591s", "1ma:beside-appsets"}, "a bootstrap file no application deploys read as deployed", restoration{pkg: pInv, run: "^TestAppsRefusesWhatItDoesNotRead$",
-		edits: one("internal/inventory/deployed.go", "if !ok && declared[f] != a.Name {", "if false && !ok && declared[f] != a.Name {")}},
+		edits: one("internal/inventory/deployed.go", "if !ok && (declared[f] != a.Name || docs[f] != 1) {", "if false && !ok && (declared[f] != a.Name || docs[f] != 1) {")}},
 	{[]string{"591s", "1ma:chart-as-directory"}, "a chart deployed as plain files rendered", restoration{pkg: pInv, run: "^TestStreamsReadEveryApplication$",
 		edits: one("internal/inventory/deployed.go", "if a.Directory {\n\t\treturn nil, fmt.Errorf(\"%s: a chart", "if false {\n\t\treturn nil, fmt.Errorf(\"%s: a chart")}},
 	{[]string{"591s", "1ma:label-unknown"}, "a misspelt label read as one not there", restoration{pkg: pContract, run: "^TestOneRetentionAndKnownLabels$",
@@ -652,6 +652,13 @@ var restoredDefects = []cited{
 		edits: one("internal/collect/recipes.go", "\t\tcase !identified:\n", "\t\tcase false && !identified:\n")}},
 	{[]string{"369e10#5"}, "refresh keys foreign to compression", restoration{pkg: pCollect, run: "^TestRound3Edges$",
 		edits: one("internal/collect/inventory.go", "for _, p := range []string{\"retention\", \"compression\"} {", "for _, p := range []string{\"retention\", \"compression\", \"refresh\"} {")}},
+	// ---- the sweeps after review round 4 (session 591)
+	{[]string{"591s4", "1ma:beside-by-hand"}, "an application beside the one applied by hand read as deployed", restoration{pkg: pInv, run: "^TestAppsRefusesWhatItDoesNotRead$",
+		edits: one("internal/inventory/deployed.go", "(declared[f] != a.Name || docs[f] != 1)", "(declared[f] != a.Name || docs[f] == 0)")}},
+	{[]string{"591s4", "1ma:checks-primary"}, "checks read from a pod no longer the primary", restoration{pkg: pCollect, run: "^TestPrimaryIsStillThePrimary$",
+		edits: one("internal/collect/collect.go", "if err == nil && (after.pod != id.pod ||", "if false && (after.pod != id.pod ||")}},
+	{[]string{"591s4", "1ma:store-day-ago"}, "a missing count a day ago passed over", restoration{pkg: pCollect, run: "^TestStoreRateIsAWholeDays$",
+		edits: one("internal/collect/recipes.go", "value.Agree(value.Count, series(\"-series\", sel), series(\"-series-1d\", sel+\" offset 1d\"),\n", "value.Agree(value.Count, series(\"-series\", sel),\n")}},
 	// ---- Codex review round 4 (session 591)
 	{[]string{"591r4", "1ma:store-day-middle"}, "a series counted twice under other labels for a while", restoration{pkg: pCollect, run: "^TestStoreRateIsAWholeDays$",
 		edits: one("internal/collect/recipes.go", " offset 1d\"),\n\t\tseries(\"-series-day\", \"count_over_time(\"+sel+\"[1d])\")), 1))", " offset 1d\")), 1))")}},

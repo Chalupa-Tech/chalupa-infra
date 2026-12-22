@@ -153,11 +153,14 @@ func runCollect(root string, allow bool) error {
 // runChecks writes what the model's data checks find. A check that could
 // not run is written as failed, and the command then exits with an error.
 func runChecks(root string) error {
-	db, err := collect.Primary(source.Cluster(os.Stderr), collect.DefaultConfig, os.Stderr)
+	db, still, err := collect.Primary(source.Cluster(os.Stderr), collect.DefaultConfig, os.Stderr)
 	if err != nil {
 		return err
 	}
 	out := checks.Run(&source.Fetcher{R: source.Cluster(os.Stderr), Log: os.Stderr, At: source.EvalAt(time.Now()).Unix()}, db, time.Now(), os.Stderr)
+	if err := still(); err != nil {
+		return err
+	}
 	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return err

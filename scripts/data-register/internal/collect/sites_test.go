@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"regexp"
 	"strings"
@@ -838,7 +839,7 @@ func TestStoreRateIsAWholeDays(t *testing.T) {
 	for what, w := range map[string]*world{
 		"a container started again six hours ago, in a pod of five days": when("process_start_time_seconds", "", fmt.Sprint(now.Add(-6*time.Hour).Unix())),
 		"no process start":                        when("process_start_time_seconds", "", ""),
-		"no series a day ago":                     when("count by (job, instance) (v", " offset 1d", ""),
+		"no series a day ago":                     when(" offset 1d)", "up{", ""),
 		"one more series than then":               when("count by (job, instance) (v", " offset 1d", "2"),
 		"one series fewer than then":              when(" offset 1d)", "up{", "2"),
 		"a series under other labels for a while": when("count by (job, instance) (count_over_time(v", "", "2"),
@@ -1068,6 +1069,28 @@ func TestCopiesOfTwoStreams(t *testing.T) {
 		if f.Args["pending"].Known() {
 			t.Errorf("a consumer made again in the one second: %v pending", f.Args["pending"])
 		}
+	}
+}
+
+// What the checks read from the primary stands only while it is the primary.
+func TestPrimaryIsStillThePrimary(t *testing.T) {
+	moved := false
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !moved {
+			return b, nil
+		}
+		return rewrite("db-primary", each(func(m map[string]any) { m["metadata"].(map[string]any)["uid"] = "uid-again" }))(r, b)
+	}}
+	c := collector(w)
+	db, still, err := Primary(c.R, c.Cfg, io.Discard)
+	if err != nil || db.Pod == "" {
+		t.Fatalf("%v %v", db, err)
+	}
+	if err := still(); err != nil {
+		t.Fatalf("the same primary: %v", err)
+	}
+	if moved = true; still() == nil {
+		t.Error("another primary, and the reads stand")
 	}
 }
 

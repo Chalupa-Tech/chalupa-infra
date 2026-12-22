@@ -120,7 +120,8 @@ func Apps(root string) ([]App, error) {
 		return nil, err
 	}
 	var out []App
-	declared := map[string]string{} // file -> the one application it declares
+	declared := map[string]string{} // file -> the one application it declares, and nothing beside it
+	docs := map[string]int{}        // file -> the documents in it
 	objects := map[string]bool{}    // kind/name: the cluster holds one of each
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -142,6 +143,9 @@ func Apps(root string) ([]App, error) {
 				return nil, fmt.Errorf("%s: a second %s named %s", name, d.Kind, d.Metadata.Name)
 			} else {
 				objects[o] = true
+			}
+			if d.Kind != "" {
+				docs[f]++
 			}
 			var as []App
 			switch d.Kind {
@@ -189,7 +193,7 @@ func Apps(root string) ([]App, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: include %q: %w", BootstrapDir, a.Include, err)
 			}
-			if !ok && declared[f] != a.Name {
+			if !ok && (declared[f] != a.Name || docs[f] != 1) {
 				return nil, fmt.Errorf("%s/%s: no application deploys it (%s takes %s)", BootstrapDir, filepath.Base(f), a.Name, a.Include)
 			}
 		}
