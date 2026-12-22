@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (platform phase 159: the services can read which migrations have run)
+
+- Market migration 042: the services' logins read the names in `migrations.schema_migrations`, and nothing else in that schema, so an update can wait for the migration it needs (`docs/deploy-needs.md`).
+
 ### Added (data-boundaries phase 3a: logins for NATS, not required yet)
 
 - `openbao_setup` generates one login per NATS client and one for the members (`tasks/nats_logins_setup.yml`): nine OpenBao paths with `username` and `password`, written only where none exists, plus a policy and Kubernetes auth role for namespace `nats` that read exactly those paths.
