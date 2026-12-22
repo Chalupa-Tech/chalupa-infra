@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Feeds Vector's NATS refusal counter the lines nats-server 2.12.15 wrote in
 # go-platform's natsconn tests (data-boundaries phase 3a), through the rendered
-# Vector config and `vector test`. A server upgrade that rewords them fails
-# there or, once the lines here are renewed, here.
+# Vector config and `vector test`. A chart that runs another
+# server version fails here until the lines are taken again.
 #
 # Usage: scripts/ci-tests/nats-refusal-lines-test.sh [<dir with the chart's dependencies>]
 # Needs: helm, python3 with PyYAML, and Vector on PATH (or VECTOR=/path), else
@@ -20,7 +20,7 @@ rm -rf "$WORK/chart/charts" "$WORK/chart/Chart.lock"
 if [[ $# -gt 0 ]]; then cp -R "$1" "$WORK/chart/charts"; else helm dependency update "$WORK/chart" >/dev/null; fi
 helm template vector "$WORK/chart" -n observability > "$WORK/render.yaml"
 
-WORK="$WORK" python3 -I - <<'PY'
+WORK="$WORK" ROOT="$ROOT" python3 -I - <<'PY'
 import os
 import re
 import yaml
@@ -32,6 +32,12 @@ config = next(yaml.safe_load(d["data"]["vector.yaml"]) for d in docs
 image = next(c["image"] for d in docs if d["kind"] == "DaemonSet"
              for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "vector")
 open(f"{work}/image", "w").write(image)
+
+# A new server may word its refusals differently. Take the lines again from
+# go-platform's natsconn tests at that version, then change this.
+tag = str(yaml.safe_load(open(f'{os.environ["ROOT"]}/k8s/platform/nats/values.yaml'))["nats"]["container"]["image"]["tag"])
+if not tag.startswith("2.12.15-"):
+    raise SystemExit(f"FAIL: the lines below are from nats-server 2.12.15, and the chart runs {tag}")
 
 # What the exporter carries but the scrape drops never reaches an alert.
 keep = next(r["regex"] for d in docs if d["kind"] == "VMPodScrape"

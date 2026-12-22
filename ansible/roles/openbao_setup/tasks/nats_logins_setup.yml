@@ -98,9 +98,10 @@
   changed_when: openbao_setup_nats_login_write.status != 400
   no_log: true
 
+# The version that is used: the nats chart pins cluster-route to 1.
 - name: Read each NATS login back
   ansible.builtin.uri:
-    url: "{{ openbao_url }}/v1/secret/data/{{ item.path }}"
+    url: "{{ openbao_url }}/v1/secret/data/{{ item.path }}{{ '?version=1' if item.name == 'cluster-route' else '' }}"
     headers:
       X-Vault-Token: "{{ openbao_setup_root_token }}"
     status_code: [200, 404]
