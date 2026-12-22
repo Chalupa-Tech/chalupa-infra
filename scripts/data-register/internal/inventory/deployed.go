@@ -162,6 +162,15 @@ func Apps(root string) ([]App, error) {
 	if len(out) == 0 {
 		return nil, errors.New(BootstrapDir + ": no application found")
 	}
+	// Argo CD holds one application of a name: of two declared, which one is
+	// deployed is not known
+	names := map[string]bool{}
+	for _, a := range out {
+		if names[a.Name] {
+			return nil, fmt.Errorf("%s: two applications named %s", BootstrapDir, a.Name)
+		}
+		names[a.Name] = true
+	}
 	// The application that deploys this directory names the files of it that
 	// are deployed: another file beside them is nobody's, but for the one
 	// that declares that application, which is applied by hand.

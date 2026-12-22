@@ -153,6 +153,14 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	}
 	lead, named, l := source.Leader(copies)
 	conflict := dup || l == value.Ambiguous || l == value.Incomplete
+	// copies made at different times are copies of two streams, one deleted
+	// between the servers' reads
+	made := make([]value.Value, len(copies))
+	for i, cp := range copies {
+		made[i] = cp.D.OptTime("created")
+	}
+	created := value.Agree(value.Time, made...)
+	conflict = conflict || created.State == value.NotRead && created.Why == value.Conflict
 	var each = func(f func(*source.Doc) value.Value) []value.Value {
 		out := make([]value.Value, len(copies))
 		for i, cp := range copies {
@@ -189,7 +197,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 	if c.inv.made == nil {
 		c.inv.made, c.inv.sheds = map[string]value.Value{}, map[string]value.Value{}
 	}
-	c.inv.made[name] = value.Agree(value.Time, each(func(d *source.Doc) value.Value { return d.OptTime("created") })...)
+	c.inv.made[name] = created
 	bounds := func(path string) value.Value {
 		switch v := value.Agree(value.Count, each(func(d *source.Doc) value.Value { return d.Cap(path, value.Count, 1) })...); {
 		case v.Known():
@@ -401,7 +409,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			Name:    c.names.N(value.NConsumer, cname, name),
 			Kind:    value.Decide("consumer.kind", "ephemeral", value.Rule{Word: "durable", When: kk.NonEmpty("config.durable_name")}),
 			Filters: value.ListOf(filters...), Pending: kk.Num("num_pending", value.Count), AckPending: kk.Num("num_ack_pending", value.Count),
-			LastActive: kk.OptTime("delivered.last_active"), Paused: kk.OptFlag("paused", false),
+			LastActive: lastActive(kk), Paused: kk.OptFlag("paused", false),
 		})
 	}
 	return st
@@ -715,7 +723,7 @@ func (c *Collector) job(r *source.Doc) snapshot.Job {
 		Proc: r.Name(c.names, value.NProc, "proc", ""), Policy: r.Enum("policy", "job.policy"),
 		Hypertable:    r.OptName(c.names, value.NRelation, "hypertable", ""),
 		LastSuccess:   r.OptTime("last_success"),
-		LastStatus:    r.OptEnum("last_status", "job.status"),
+		LastStatus:    value.WhenRead(ran, func() value.Value { return r.OptEnum("last_status", "job.status") }, value.NAWord("job.status")),
 		TotalFailures: value.WhenRead(ran, func() value.Value { return r.Num("failures", value.Count) }, value.NA(value.Count, "")),
 		Paused:        r.OptEnum("paused", "job.paused"),
 		Settings:      map[string]value.Value{}}
@@ -1128,14 +1136,17 @@ func (c *Collector) readVolumes() {
 	// claim: two kubelets reporting one claim are two readings of which one
 	// is current is not known, never the larger (phase 1ma)
 	kubelet := map[string]string{"job": "kubelet"}
-	used := func(offset string) map[string]value.Value {
-		v, p := c.promQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), `kubelet_volume_stats_used_bytes{job="kubelet"}`+offset)
+	stats := func(v *source.Vector, p *source.Problem) map[string]value.Value {
 		if p != nil {
 			return nil
 		}
 		return v.Values(value.Bytes, kubelet, "namespace", "persistentvolumeclaim")
 	}
+	used := func(offset string) map[string]value.Value {
+		return stats(c.promQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), `kubelet_volume_stats_used_bytes{job="kubelet"}`+offset))
+	}
 	now, d7, d30 := used(""), used(" offset 7d"), used(" offset 30d")
+	free := stats(c.promQL("promql:volume-free", `kubelet_volume_stats_available_bytes{job="kubelet"}`))
 	// Whether the metrics store reaches back that far is its own answer: it
 	// holds the kubelet's scrapes of that time or it does not. No volume's
 	// sample there says only that no volume's sample was read.
@@ -1194,6 +1205,13 @@ func (c *Collector) readVolumes() {
 		// A claim younger than the reads' lookback may be answered with its
 		// predecessor's last sample.
 		v.Used = value.When(nominal, value.Unread(value.Bytes, value.LocalPath), value.When(c.reaches(v.Created, 0), get(now, k, value.NoSample), value.Unread(value.Bytes, value.NoSample)))
+		// What the claim's filesystem holds is less than the claim's size by
+		// the filesystem's own tables, 1 to 3% here: a full volume is one
+		// with nothing available, not one that uses all of its capacity.
+		v.Usable = value.WhenRead(value.Is(v.Phase, "Bound"), func() value.Value {
+			return value.When(nominal, v.Capacity, value.Sum(value.Bytes, v.Used,
+				value.When(c.reaches(v.Created, 0), get(free, k, value.NoSample), value.Unread(value.Bytes, value.NoSample))))
+		}, value.NA(value.Bytes, value.Empty))
 		// A sample from before the claim was created is its predecessor's,
 		// under the same name: growth reaches back only within this claim's
 		// own life, and a claim whose creation cannot be read has no known
@@ -1211,7 +1229,7 @@ func (c *Collector) readVolumes() {
 		v.Growth30d = value.When(nominal, value.NA(value.Bytes, ""), value.Minus(value.Bytes, v.Used, past(d30, 30, held30)))
 		v.DaysToFull = value.When(nominal, value.NA(value.Days, value.NoGrowth),
 			value.When(value.Positive(v.Growth7d),
-				value.Div(value.Days, value.Minus(value.Bytes, v.Capacity, v.Used), value.Scale(value.BytesDay, v.Growth7d, 1.0/7)),
+				value.Div(value.Days, value.Minus(value.Bytes, v.Usable, v.Used), value.Scale(value.BytesDay, v.Growth7d, 1.0/7)),
 				value.NA(value.Days, value.NoGrowth)))
 		lv := c.longhornOf(it, pvs, lh, lp, engines, ep)
 		v.LonghornBytes, v.Replicas, v.Healthy, v.Rebuilding, v.Robustness, v.State = lv.actual, lv.replicas, lv.healthy, lv.rebuilding, lv.robustness, lv.state
@@ -1402,7 +1420,9 @@ func (c *Collector) readNodes() {
 					nd.LonghornCap, nd.LonghornUsage = value.NA(value.Bytes, ""), value.NA(value.Bytes, "")
 				}
 			case value.Found:
-				nd.LonghornCap, nd.LonghornUsage = source.DiskTotal(lcap, name, ln), source.DiskTotal(luse, name, ln)
+				own := c.reaches(n.Time("metadata.creationTimestamp"), 0)
+				nd.LonghornCap = value.When(own, source.DiskTotal(lcap, name, ln), value.Unread(value.Bytes, value.NoSample))
+				nd.LonghornUsage = value.When(own, source.DiskTotal(luse, name, ln), value.Unread(value.Bytes, value.NoSample))
 			default:
 				nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, l.Why()), value.Unread(value.Bytes, l.Why())
 			}
@@ -1473,4 +1493,15 @@ func (c *Collector) ageDays(v value.Value) (float64, bool) {
 	// later: a claim created between the two would otherwise reach back to
 	// its predecessor's sample (Codex review 466 R1 sweep)
 	return time.Unix(c.src.At, 0).Sub(t).Hours() / 24, true
+}
+
+// lastActive is when the consumer last delivered. Its leader keeps the time
+// in memory and leaves it out until it has delivered something itself, so a
+// time left out is not a consumer that never delivered.
+func lastActive(k *source.Doc) value.Value {
+	v := k.OptTime("delivered.last_active")
+	if v.State == value.NotApplicable {
+		return value.Unread(value.Time, value.NotExposed)
+	}
+	return v
 }

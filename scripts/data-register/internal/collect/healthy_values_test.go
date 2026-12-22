@@ -23,7 +23,9 @@ func TestHealthyValuesByHand(t *testing.T) {
 		vlNow, vl7, vl30 = 2.0e9, 1.5e9, 1.0e9
 		vtNow, vt7       = 2.0e8, 1.5e8
 		// the claims' requests
-		dbCap, vmCap, vlCap, vtCap = 8 * gib, 20 * gib, 10 * gib, 8 * gib
+		dbCap = 8 * gib
+		// what their filesystems hold: used and available
+		dbHolds, vmHolds, vlHolds, vtHolds = 8.3e9, 20.6e9, 10.0e9, 8.2e9
 		// cnpg_pg_database_size_bytes now and 7 days ago
 		dbSize, dbSize7 = 2.6e9, 2.0e9
 		// jszStream: messages, bytes, max_bytes; the leaders' rates
@@ -55,27 +57,28 @@ func TestHealthyValuesByHand(t *testing.T) {
 	}{
 		{"database volume used", db.Used, dbNow},
 		{"database volume capacity", db.Capacity, dbCap},
+		{"database volume usable", db.Usable, dbHolds},
 		{"database volume growth 7d", db.Growth7d, dbNow - db7},
 		{"database volume growth 30d", db.Growth30d, dbNow - db30},
-		{"database volume days to full", db.DaysToFull, daysToFull(dbCap, dbNow, db7)},
+		{"database volume days to full", db.DaysToFull, daysToFull(dbHolds, dbNow, db7)},
 		{"vmstack growth 7d", vm.Growth7d, vmNow - vm7},
 		{"vmstack growth 30d", vm.Growth30d, vmNow - vm30},
-		{"vmstack days to full", vm.DaysToFull, daysToFull(vmCap, vmNow, vm7)},
+		{"vmstack days to full", vm.DaysToFull, daysToFull(vmHolds, vmNow, vm7)},
 		{"logs volume growth 7d", vl.Growth7d, vlNow - vl7},
 		{"logs volume growth 30d", vl.Growth30d, vlNow - vl30},
-		{"logs volume days to full", vl.DaysToFull, daysToFull(vlCap, vlNow, vl7)},
-		{"traces volume days to full", vt.DaysToFull, daysToFull(vtCap, vtNow, vt7)},
+		{"logs volume days to full", vl.DaysToFull, daysToFull(vlHolds, vlNow, vl7)},
+		{"traces volume days to full", vt.DaysToFull, daysToFull(vtHolds, vtNow, vt7)},
 		{"database size", s.Database.Bytes, dbSize},
 		{"database growth 7d", s.Database.Growth7d, dbSize - dbSize7},
-		{"database days to full (its volume's)", s.Database.DaysToFull, daysToFull(dbCap, dbNow, db7)},
+		{"database days to full (its volume's)", s.Database.DaysToFull, daysToFull(dbHolds, dbNow, db7)},
 		{"events rows a day", ds("nats.events").RowsPerDay, evRate},
 		{"events bytes a day", ds("nats.events").BytesPerDay, evRate * float64(evBytes) / evMsgs},
 		{"events limit used", ds("nats.events").Limit.Used, float64(evBytes) / evMax},
 		{"market bytes a day", ds("nats.market").BytesPerDay, mkRate * float64(mkBytes) / mkMsgs},
 		{"market limit used", ds("nats.market").Limit.Used, float64(mkBytes) / mkMax},
 		{"market days to its limit", ds("nats.market").Limit.DaysTo, (mkMax - mkBytes) / (mkRate * float64(mkBytes) / mkMsgs)},
-		{"vm limit used (its volume)", ds("obs.vm").Limit.Used, vmNow / vmCap},
-		{"vl limit used (its volume)", ds("obs.vl").Limit.Used, vlNow / vlCap},
+		{"vm limit used (its volume)", ds("obs.vm").Limit.Used, vmNow / vmHolds},
+		{"vl limit used (its volume)", ds("obs.vl").Limit.Used, vlNow / vlHolds},
 	} {
 		if !c.got.Known() || math.Abs(c.got.F()-c.want) > 1e-9*math.Max(1, math.Abs(c.want)) {
 			t.Errorf("%s: %v, by hand %v", c.what, c.got, c.want)

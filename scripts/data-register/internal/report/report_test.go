@@ -99,7 +99,7 @@ func TestCapListIncludesAtCap(t *testing.T) {
 		Used: value.Unread(value.Fraction, value.LocalPath), DaysTo: value.Unread(value.Days, value.Partial), AtCap: value.NA(value.Flag, "")}
 	s := &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"o": over, "u": unread},
 		Volumes: []snapshot.Volume{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "volume", Text: "ns/full"},
-			Capacity: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 99), DaysToFull: value.NA(value.Days, value.NoGrowth)}}}
+			Capacity: value.Of(value.Bytes, 103), Usable: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 99), DaysToFull: value.NA(value.Days, value.NoGrowth)}}}
 	out := render(Input{Contracts: []*contract.Contract{ctr("o", "nats", "over", "none", "none", "none"), ctr("u", "platform", "unread", "none", "none", "none")}, Snapshot: s})
 	cap := section(t, out, "A cap within")
 	for _, want := range []string{"[over](#o): stream max_bytes 1.0 GiB: at the cap now, 104% used", "volume ns/full: 98% full or more now", "Not checked", "[unread](#u): limit used not read"} {
@@ -360,6 +360,9 @@ func TestConsumerClaimsNeedAWholeList(t *testing.T) {
 	prov := value.As(value.Of(value.Bytes, 256<<20), value.Provisional, value.Follower)
 	got = claimVerdicts(t, []any{map[string]any{"measure": "stream.config.maxBytes", "equals": "256Mi"},
 		map[string]any{"measure": "stream.config.maxAge", "equals": "1h"}}, streamFacts(value.As(value.Of(value.Seconds, 60), value.Provisional, value.Follower), prov, value.Value{}))
+	if len(got) != 2 {
+		t.Fatalf("%d claims of 2 checked", len(got))
+	}
 	for k, x := range got {
 		if x.Verdict != NotChecked {
 			t.Errorf("%s: a provisional value is %s", k, x.Verdict)
@@ -560,6 +563,9 @@ func TestWantedTextIsAllClaimed(t *testing.T) {
 		}
 	}
 	got := Render(Input{Wanted: es2, Marks: true})
+	if n := strings.Count(got, "ZZ"); n < len(es2) {
+		t.Fatalf("%d rewritten texts of %d entries in the report", n, len(es2))
+	}
 	for _, l := range strings.Split(got, "\n") {
 		if strings.Contains(l, "ZZ") && !strings.Contains(l, Open) {
 			t.Errorf("rewritten entry text outside a mark: %s", l)
@@ -735,7 +741,7 @@ func TestCapListSaysWhatItDidNotCheck(t *testing.T) {
 	}
 	in.Contracts = in.Contracts[:1]
 	in.Snapshot.Volumes = []snapshot.Volume{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "volume", Text: "ns/new"},
-		Capacity: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 90), DaysToFull: value.NA(value.Days, value.Young)}}
+		Capacity: value.Of(value.Bytes, 103), Usable: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 90), DaysToFull: value.NA(value.Days, value.Young)}}
 	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "volume ns/new: days to full") || strings.Contains(s, "None.") {
 		t.Errorf("a volume with no history:\n%s", s)
 	}

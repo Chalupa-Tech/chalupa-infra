@@ -104,7 +104,11 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 	if apps, err := Apps(root); err != nil || len(apps) != 2 || apps[0].Name != "one" && apps[1].Name != "one" {
 		t.Errorf("%v %v", apps, err)
 	}
-	write(t, root, BootstrapDir+"/one.yaml", strings.Replace(one, "source: {", "source: [", 1))
+	write(t, root, BootstrapDir+"/one.yaml", one+"---\n"+one)
+	if apps, err := Apps(root); err == nil {
+		t.Errorf("two applications of one name: %v", apps)
+	}
+	write(t, root, BootstrapDir+"/one.yaml", strings.Replace(one, "source: {repoURL: "+RepoURL+", targetRevision: HEAD, path: k8s/apps/one}", "source: []", 1))
 	if apps, err := Apps(root); err == nil {
 		t.Errorf("a source that is a list: %v", apps)
 	}

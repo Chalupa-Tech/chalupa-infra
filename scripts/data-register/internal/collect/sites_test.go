@@ -441,7 +441,7 @@ func TestBackupIsOfTheClusterItRanOn(t *testing.T) {
 		b["metadata"] = obj{"creationTimestamp": ago(created)}
 		return b
 	}
-	if d := with(made("completed", 40*day)); d.Rows.F() != healthy.Rows.F()+1 || d.LastSuccess.Text == healthy.LastSuccess.Text {
+	if d := with(made("completed", 40*day)); d.Rows.F() != healthy.Rows.F()+1 || !d.LastSuccess.Known() || d.LastSuccess.Text == healthy.LastSuccess.Text {
 		t.Errorf("a Backup made before the Cluster and run on it is left out: %v, last %v", d.Rows, d.LastSuccess)
 	}
 	if d := with(made("pending", 40*day)); d.Rows.Known() {
@@ -491,6 +491,11 @@ func TestOneSnapshotTwoSpellings(t *testing.T) {
 	if v := with(snap("dpi2", "file:///var/lib/rancher/k3s/server/db/snapshots/x/../a", "12Mi", 12*time.Hour, true)); v.Known() && v.F() != healthy.F() {
 		t.Errorf("one file by two paths counted twice: %v, healthy %v", v, healthy)
 	}
+	for _, one := range []string{"s3.lan", "https://S3.lan:443", "s3.lan.", "s3.lan/", "http://s3.lan", "http://s3.lan:80"} {
+		if v := with(s3(one)); v.F() != healthy.F()+1 {
+			t.Errorf("one snapshot in the store as %q: %v, healthy %v", one, v, healthy)
+		}
+	}
 	for _, two := range [][2]string{{"s3.lan", "https://S3.lan:443"}, {"s3.lan.", "s3.lan/"}, {"http://s3.lan", "http://s3.lan:80"}} {
 		if v := with(s3(two[0]), s3(two[1])); v.Known() && v.F() != healthy.F()+1 {
 			t.Errorf("one store as %q counted twice: %v, healthy %v", two, v, healthy)
@@ -527,8 +532,8 @@ func TestPolicySettingKinds(t *testing.T) {
 	if v, err := setting("number", nil); err != nil || v.State != value.NotRead {
 		t.Errorf("an integer time column's offset is no interval, and not unbounded: %v %v", v, err)
 	}
-	if v, err := setting("string", nil); err == nil {
-		t.Errorf("text that is no interval: %v", v)
+	if v, err := setting("string", nil); err == nil || !strings.Contains(err.Error(), "sql:jobs: a field") {
+		t.Errorf("text that is no interval: %v %v", v, err)
 	}
 }
 
@@ -692,12 +697,20 @@ func TestRetentionIsNeverOpen(t *testing.T) {
 		return v
 	})}).Collect()
 	if err != nil {
+		if !strings.Contains(err.Error(), "sql:jobs: a field") {
+			t.Fatal(err)
+		}
 		return // the read's fault stops the run
 	}
+	seen := false
 	for _, j := range s.Jobs {
+		seen = seen || j.Policy.Text == "retention"
 		if v := j.Settings["drop_after"]; j.Policy.Text == "retention" && v.State != value.NotRead {
 			t.Errorf("a retention with no age: %v", v)
 		}
+	}
+	if !seen {
+		t.Error("no retention job")
 	}
 }
 
@@ -709,14 +722,22 @@ func TestCompressedWithoutATotal(t *testing.T) {
 		return v
 	})}).Collect()
 	if err != nil {
+		if !strings.Contains(err.Error(), "sql:compression") {
+			t.Fatal(err)
+		}
 		return
 	}
+	seen := false
 	for id, d := range s.Datasets {
 		for _, f := range factsOf(d, "compression.chunks") {
+			seen = true
 			if b := f.Args["before"]; b.State != value.NotRead {
 				t.Errorf("%s: 58 compressed chunks were %v before", id, b)
 			}
 		}
+	}
+	if !seen {
+		t.Error("no table has compressed chunks")
 	}
 }
 
@@ -808,7 +829,7 @@ func TestStoreRateIsAWholeDays(t *testing.T) {
 	for what, w := range map[string]*world{
 		"a container started again six hours ago, in a pod of five days": when("process_start_time_seconds", "", fmt.Sprint(now.Add(-6*time.Hour).Unix())),
 		"no process start":           when("process_start_time_seconds", "", ""),
-		"no series a day ago":        when("count by (job, instance) (v", "zzz", ""),
+		"no series a day ago":        when("count by (job, instance) (v", " offset 1d", ""),
 		"one more series than then":  when("count by (job, instance) (v", " offset 1d", "2"),
 		"one series fewer than then": when(" offset 1d)", "up{", "2"),
 	} {
@@ -912,35 +933,155 @@ func TestStreamProjection(t *testing.T) {
 }
 
 func TestSeveralClaimsAreWhole(t *testing.T) {
-	c := collector(&world{edit: rewrite("pvcs", each(func(m map[string]any) {
-		if md := m["metadata"].(map[string]any); md["name"] == "timescaledb-1" {
-			md["creationTimestamp"] = ago(2 * day)
+	two := func(w *world) *snapshot.Limit {
+		c := collector(w)
+		if _, err := c.Collect(); err != nil {
+			t.Fatal(err)
 		}
-	}))})
-	for _, k := range c.Contracts {
-		if ms := k.Measure(); ms.Kind == "pvc" {
-			s, err := c.Collect()
-			if err != nil {
-				t.Fatal(err)
+		for _, k := range c.Contracts {
+			if k.Measure().Kind != "pvc" {
+				continue
 			}
-			_ = s
-			two := *k
-			two.Custom = append([]contract.Prop{}, k.Custom...)
-			for i := range two.Custom {
-				if two.Custom[i].Property == "measure" {
-					two.Custom[i].Value = map[string]any{"kind": "pvc", "target": ms.Target + ",schwab-ddowell/timescaledb-1"}
+			both := *k
+			both.Custom = append([]contract.Prop{}, k.Custom...)
+			for i := range both.Custom {
+				if both.Custom[i].Property == "measure" {
+					both.Custom[i].Value = map[string]any{"kind": "pvc", "target": "observability/vmsingle-vmstack,schwab-ddowell/timescaledb-1"}
 				}
 			}
 			d := snapshot.NewDataset(k.ID)
-			c.pvc(d, &two)
-			// the young claim's days to full are not known, and the other's are not the two's
-			if d.Limit == nil || d.Limit.DaysTo.State != value.NotRead {
-				t.Errorf("two claims, one of them two days old: %+v", d.Limit)
+			c.pvc(d, &both)
+			if d.Limit == nil {
+				t.Fatal("two claims have no limit")
 			}
-			return
+			return d.Limit
+		}
+		t.Fatal("no contract measures a claim")
+		return nil
+	}
+	claim := func(f func(m map[string]any)) *world {
+		return &world{edit: rewrite("pvcs", each(func(m map[string]any) {
+			if m["metadata"].(map[string]any)["name"] == "timescaledb-1" {
+				f(m)
+			}
+		}))}
+	}
+	if l := two(&world{}); !l.DaysTo.Known() || l.Bytes.F() != 8.3e9+20.6e9 || !l.Used.Known() {
+		t.Fatalf("two claims read whole: %+v", l)
+	}
+	// the young claim's days to full are not known, and the other's are not the two's
+	if l := two(claim(func(m map[string]any) { m["metadata"].(map[string]any)["creationTimestamp"] = ago(2 * day) })); l.DaysTo.State != value.NotRead || !l.Used.Known() {
+		t.Errorf("two claims, one of them two days old: %+v", l)
+	}
+	if l := two(claim(func(m map[string]any) { m["status"] = obj{"phase": "Pending"} })); l.Bytes.Known() || l.Used.Known() || l.DaysTo.Known() {
+		t.Errorf("two claims, one of them pending: %+v", l)
+	}
+}
+
+// A full volume is one with nothing available, whatever part of the claim's
+// size its filesystem holds.
+func TestFullVolumeIsAtItsCap(t *testing.T) {
+	w := answering(`kubelet_volume_stats_available_bytes`, func(string) []byte {
+		return vector(usedOn("0", "observability", "vmsingle-vmstack"), usedOn("5600000000", "schwab-ddowell", "timescaledb-1"))
+	})
+	s := run(t, w)
+	if l := s.Datasets["obs.vm"].Limit; l == nil || !l.AtCap.True() {
+		t.Errorf("a volume with nothing available: %+v", l)
+	}
+	if v := volumeOf(t, s, "observability/server-volume-victoria-logs-victoria-logs-single-server-0"); v.Usable.State != value.NotRead || v.DaysToFull.Known() {
+		t.Errorf("available bytes not reported: %v, %v days", v.Usable, v.DaysToFull)
+	}
+}
+
+// A job's row before its first run says nothing of a run.
+func TestStatusOfAJobThatNeverRan(t *testing.T) {
+	s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
+		for _, j := range v.([]any) {
+			jm := j.(map[string]any)
+			jm["has_run"], jm["last_status"], jm["failures"], jm["last_success"] = false, "Failed", 0, nil
+		}
+		return v
+	})})
+	if len(s.Jobs) == 0 {
+		t.Fatal("no jobs")
+	}
+	for _, j := range s.Jobs {
+		if j.LastStatus.State != value.NotApplicable {
+			t.Errorf("a job that never ran: last run %v", j.LastStatus)
 		}
 	}
-	t.Fatal("no contract measures a claim")
+}
+
+// The leader keeps a consumer's last delivery in memory: none given is not never.
+func TestNoLastDeliveryIsNotNever(t *testing.T) {
+	seen := false
+	d := run(t, editStreamOn(nil, "SCHWAB_MARKET", func(sd map[string]any) {
+		cs, _ := sd["consumer_detail"].([]any)
+		for _, c := range cs {
+			delete(c.(map[string]any)["delivered"].(map[string]any), "last_active")
+		}
+	})).Datasets["nats.market"]
+	for _, f := range factsOf(d, "consumer") {
+		seen = true
+		if v := f.Args["lastActive"]; v.State != value.NotRead {
+			t.Errorf("no last delivery given: %v", v)
+		}
+	}
+	if !seen {
+		t.Error("no consumer")
+	}
+}
+
+// Copies made at two times are of two streams.
+func TestCopiesOfTwoStreams(t *testing.T) {
+	d := run(t, editStreamOn([]string{"nats-0"}, "SCHWAB_MARKET", func(sd map[string]any) { sd["created"] = ago(time.Minute) })).Datasets["nats.market"]
+	if d.Rows.Known() || d.Bytes.Known() {
+		t.Errorf("a stream made again between the reads: %v rows, %v", d.Rows, d.Bytes)
+	}
+}
+
+// A producer started again inside the day lost what it had not been scraped for.
+func TestHopNeedsOneProcess(t *testing.T) {
+	hop := func(w *world) value.Fact {
+		fs := factsOf(run(t, w).Datasets["db.quotes"], "hop.day")
+		if len(fs) != 1 {
+			t.Fatalf("%d hop facts", len(fs))
+		}
+		return fs[0]
+	}
+	if f := hop(&world{}); !f.Args["covered"].True() || !f.Args["agrees"].Known() {
+		t.Fatalf("a producer up all day: %+v", f)
+	}
+	if f := hop(answering("process_start_time_seconds{namespace=", func(string) []byte { return vector() })); f.Args["covered"].True() || f.Args["agrees"].Known() {
+		t.Errorf("a producer started inside the day: %+v", f)
+	}
+}
+
+// Longhorn's samples may be of the machine that had the node's name before.
+func TestDisksOfANewNode(t *testing.T) {
+	s := run(t, &world{edit: rewrite("nodes", each(func(m map[string]any) {
+		m["metadata"].(map[string]any)["creationTimestamp"] = ago(time.Minute)
+	}))})
+	if len(s.Nodes) == 0 {
+		t.Fatal("no nodes")
+	}
+	for _, n := range s.Nodes {
+		if n.LonghornCap.Known() || n.LonghornUsage.Known() {
+			t.Errorf("a node a minute old: Longhorn %v of %v", n.LonghornUsage, n.LonghornCap)
+		}
+	}
+}
+
+// Followers that cannot be counted are said, not left out.
+func TestReplicasNotReadAreSaid(t *testing.T) {
+	d := run(t, editStreamOn(nil, "SCHWAB_MARKET", func(sd map[string]any) {
+		if cl, ok := sd["cluster"].(map[string]any); ok {
+			delete(cl, "replicas")
+		}
+	})).Datasets["nats.market"]
+	if len(factsOf(d, "stream.replicas")) != 1 {
+		t.Error("a leader that lists no follower of a replicated stream, and nothing said")
+	}
 }
 
 // Hours of data are not a day's: a table's, a store's process, or a store

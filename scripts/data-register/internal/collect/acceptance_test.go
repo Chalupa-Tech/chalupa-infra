@@ -323,7 +323,9 @@ func TestLonghornHealthNeedsActiveEngineAndKnownModes(t *testing.T) {
 	// two active engines for one volume: which one's modes count is not known
 	v, _ = run(t, &world{edit: rewrite("longhorn-engines", func(v any) any {
 		m := v.(map[string]any)
-		m["items"] = append(m["items"].([]any), engine("pvc-1", map[string]any{"r1": "RW", "r9": "RW", "r2": "RW"}))
+		second := engine("pvc-1", map[string]any{"r1": "RW", "r9": "RW", "r2": "RW"})
+		second["metadata"].(obj)["name"] = "pvc-1-e-1"
+		m["items"] = append(m["items"].([]any), second)
 		return v
 	})}).Volume("schwab-ddowell/timescaledb-1")
 	if v.Healthy.Known() {

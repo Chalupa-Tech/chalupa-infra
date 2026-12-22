@@ -185,7 +185,8 @@ func Render(in Input) string {
 
 	// ---- measured: caps (case 10: at the cap is listed whatever the projection)
 	r.w("## A cap within %d days\n\n", CapDays)
-	r.w("Measured: a store at 98%% or more of its limit now (a stream that discards sits just under 100%%), or projected to reach it within %d days at its current growth.\n\n", CapDays)
+	r.w("Measured: a store at 98%% or more of its limit now (a stream that discards sits just under 100%%), or projected to reach it within %d days at its current growth: a volume's of the last 7 days, a stream's of the last day, so a stream read after a quiet day is projected to fill later than it will.\n\n", CapDays)
+	r.w("A volume's limit is what its filesystem can hold. A local-path volume has no limit of its own; the disk under it is in the Nodes table, and is not checked here.\n\n")
 	n := 0
 	var unchecked []string
 	for _, c := range cs {
@@ -217,10 +218,10 @@ func Render(in Input) string {
 		}
 	}
 	for _, v := range s.Volumes {
-		full := value.Div(value.Fraction, v.Used, v.Capacity)
+		full := value.Div(value.Fraction, v.Used, v.Usable)
 		switch {
 		case full.Known() && full.F() >= 0.98:
-			r.w("- volume %s: 98%% full or more now, %s of %s used\n", value.Format(v.Name), value.Format(v.Used), value.Format(v.Capacity))
+			r.w("- volume %s: 98%% full or more now, %s of %s usable\n", value.Format(v.Name), value.Format(v.Used), value.Format(v.Usable))
 			n++
 		case v.DaysToFull.Known() && v.DaysToFull.F() <= CapDays:
 			note := ""
@@ -231,7 +232,7 @@ func Render(in Input) string {
 			n++
 		case v.Nominal.True(): // it has no limit of its own
 		case full.State == value.NotRead:
-			unchecked = append(unchecked, fmt.Sprintf("volume %s: used %s, of %s", value.Format(v.Name), value.Format(v.Used), value.Format(v.Capacity)))
+			unchecked = append(unchecked, fmt.Sprintf("volume %s: used %s, of %s usable", value.Format(v.Name), value.Format(v.Used), value.Format(v.Usable)))
 		case v.DaysToFull.State == value.NotRead, v.DaysToFull.State == value.NotApplicable && v.DaysToFull.Why != value.NoGrowth:
 			unchecked = append(unchecked, fmt.Sprintf("volume %s: days to full %s", value.Format(v.Name), value.Format(v.DaysToFull)))
 		}

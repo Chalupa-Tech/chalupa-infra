@@ -96,7 +96,7 @@ func bare(v Value) string {
 
 // display is how a word whose identifier is not English reads.
 var display = map[string]map[string]string{
-	"limit": {"stream-max-bytes": "stream max_bytes", "volume-capacity": "volume capacity", "volume-nominal": "nominal volume capacity",
+	"limit": {"stream-max-bytes": "stream max_bytes", "volume-capacity": "usable volume space", "volume-nominal": "nominal volume capacity",
 		"store-disk-cap": "store disk cap", "database-volume": "database volume"},
 }
 

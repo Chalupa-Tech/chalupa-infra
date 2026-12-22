@@ -87,9 +87,9 @@ const (
 // hopQueries are the PromQL reads of a hop for the day ending at end (Unix
 // seconds): the messages of the day, those of the two minutes around each
 // end of it, the producer series the day holds, and the series with a sample
-// in the minute before and after each end; each is read at its own fixed
-// instant. All are rounded, since a count is read only as a whole number.
-func hopQueries(h hop, end int64) (day, endEdge, startEdge, daySeries string, series [4]string) {
+// in the minute before and after each end, and those whose process ran from
+// the day's start; each is read at its own fixed instant. All are rounded, since a count is read only as a whole number.
+func hopQueries(h hop, end int64) (day, endEdge, startEdge, daySeries string, series [5]string) {
 	sel := fmt.Sprintf(`schwab_feed_nats_publishes_total{namespace=%q,type=%q}`, hopNamespace, h.kind)
 	start := end - 86400
 	day = fmt.Sprintf(`round(sum by (type) (increase(%s[1d] @ %d)))`, sel, end)
@@ -99,6 +99,9 @@ func hopQueries(h hop, end int64) (day, endEdge, startEdge, daySeries string, se
 	for i, at := range [4]int64{end, end + 60, start, start + 60} {
 		series[i] = fmt.Sprintf(`count by (type) (count_over_time(%s[1m] @ %d))`, sel, at)
 	}
+	// a counter that began again inside the day has lost what it counted
+	// after its last scrape: the producer's process is as old as the day
+	series[4] = fmt.Sprintf(`count by (type) (%s @ %d and on (namespace, pod) process_start_time_seconds{namespace=%q} @ %d <= %d)`, sel, end, hopNamespace, end, start)
 	return day, endEdge, startEdge, daySeries, series
 }
 
@@ -123,7 +126,7 @@ func (c *Collector) hop(d *snapshot.Dataset, k *contract.Contract, g *source.Gua
 	brackets := []value.Value{value.AtLeast(all, 1)}
 	for _, q := range qSeries {
 		n, _ := c.promQL("promql:hop-series", q)
-		// every series of the day is in the minute: as many, no fewer
+		// every series of the day is in it: as many, no fewer
 		brackets = append(brackets, value.AtLeast(value.Minus(value.Count, n.ScalarOf(value.Count, want), all), 0))
 	}
 	covered := value.And(brackets...)

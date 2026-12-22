@@ -138,6 +138,8 @@ type Volume struct {
 	Created      value.Value `json:"created"`
 	Phase        value.Value `json:"phase"`
 	Capacity     value.Value `json:"capacity"`
+	// Usable is what the filesystem holds: used and available bytes.
+	Usable value.Value `json:"usable"`
 	// Nominal: the capacity is not enforced (local-path).
 	Nominal       value.Value `json:"nominal"`
 	Used          value.Value `json:"used"`

@@ -405,6 +405,7 @@ var promAnswers = []struct {
 	// one producer series over the day, present in each minute around both ends
 	{fmt.Sprintf(`count_over_time(schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1d] @ %d)`, now.Unix()-600), vector(sample("1", "type", "quote"))},
 	{`count_over_time(schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1m] @ `, vector(sample("1", "type", "quote"))},
+	{fmt.Sprintf(`count by (type) (schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"} @ %d and on (namespace, pod) process_start_time_seconds{namespace="schwab-ddowell"} @ %d <= %d)`, now.Unix()-600, now.Unix()-600, now.Unix()-600-86400), vector(sample("1", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600+60), vector(sample("200", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600-86400+60), vector(sample("172", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[1d] @ %d)`, now.Unix()-600), vector(sample("78802", "type", "quote"))},
@@ -424,6 +425,13 @@ var promAnswers = []struct {
 		usedOn("2000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
 		usedOn("200000000", "observability", "server-volume-victoria-traces-vt-single-server-0"),
 		usedOn("50000000000", "openbao", "data-openbao-0"))},
+	// less than the claims' sizes: the filesystems' own tables
+	{`kubelet_volume_stats_available_bytes{job="kubelet"}`, vector(
+		usedOn("5600000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("16000000000", "observability", "vmsingle-vmstack"),
+		usedOn("8000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("8000000000", "observability", "server-volume-victoria-traces-vt-single-server-0"),
+		usedOn("90000000000", "openbao", "data-openbao-0"))},
 	{`node_filesystem_size_bytes`, vector(rootOn("250000000000", "10.0.0.1:9100"), rootOn("250000000000", "10.0.0.2:9100"))},
 	{`node_filesystem_avail_bytes`, vector(rootOn("100000000000", "10.0.0.1:9100"), rootOn("90000000000", "10.0.0.2:9100"))},
 	{`longhorn_disk_capacity_bytes`, vector(diskOn("200000000000", "tpi1", "disk-a"), diskOn("150000000000", "dpi1", "disk-a"), diskOn("50000000000", "dpi1", "disk-b"))},

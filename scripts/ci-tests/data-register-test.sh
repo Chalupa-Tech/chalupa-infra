@@ -160,6 +160,7 @@ probe "a second document in a wanted file" "more than one YAML document"
 # probe and put back after it.
 stays() {
   local out rep="$copy/data-contracts/REPORT.md"
+  ! cmp -s "$kept" "$work/kept" || fail "$1: the probe changed nothing"
   cp "$rep" "$work/kept-report"
   "$work/data-register" -root "$copy" report 2>/dev/null || true
   out="$(reg 2>&1)" || fail "$1: check failed: $out"

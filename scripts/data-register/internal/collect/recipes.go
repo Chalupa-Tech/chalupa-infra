@@ -317,7 +317,8 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 	} else if st.Messages.State == value.Provisional {
 		d.Facts = append(d.Facts, value.F("stream.follower"))
 	}
-	if value.Positive(value.Minus(value.Count, st.ReplicasTotal, st.ReplicasCurrent)).True() {
+	// a count not read is said: with no fact the replicas would seem current
+	if short := value.Positive(value.Minus(value.Count, st.ReplicasTotal, st.ReplicasCurrent)); short.True() || short.State == value.NotRead {
 		d.Facts = append(d.Facts, value.F("stream.replicas", "current", st.ReplicasCurrent, "total", st.ReplicasTotal))
 	}
 	for _, cn := range st.Consumers {
@@ -462,7 +463,7 @@ func (c *Collector) pvc(d *snapshot.Dataset, k *contract.Contract) {
 			used, caps, days = append(used, value.Unread(value.Bytes, l.Why())), append(caps, value.Unread(value.Bytes, l.Why())), append(days, value.Unread(value.Days, l.Why()))
 			continue
 		}
-		used, caps, days, nominal = append(used, part(v.Used, v.Used.State == value.NotApplicable)), append(caps, part(v.Capacity, v.Capacity.State == value.NotApplicable)),
+		used, caps, days, nominal = append(used, part(v.Used, v.Used.State == value.NotApplicable)), append(caps, part(v.Usable, v.Usable.State == value.NotApplicable)),
 			append(days, part(v.DaysToFull, !value.Not(v.Nominal).True() || v.DaysToFull.State == value.NotApplicable && v.DaysToFull.Why != value.NoGrowth)), append(nominal, v.Nominal)
 		c.volumeFacts(d, v)
 	}
@@ -490,7 +491,7 @@ func (c *Collector) storeVolume(d *snapshot.Dataset, key string) {
 		return
 	}
 	c.volumeFacts(d, v)
-	d.Limit = limit(volumeLimit(v.Nominal), v.Used, v.Capacity, v.DaysToFull)
+	d.Limit = limit(volumeLimit(v.Nominal), v.Used, v.Usable, v.DaysToFull)
 }
 
 // volumeLimit is the kind of a volume limit: nominal when any of the

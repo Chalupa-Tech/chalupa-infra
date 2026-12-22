@@ -41,6 +41,11 @@ func TestLoadCatalog(t *testing.T) {
 	pol := func(extra string) string {
 		return `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "scheduled": true` + extra + `}]}`
 	}
+	good := t.TempDir()
+	write(t, good, CatalogFile, pol(`, "setting": "drop_after", "interval": "1 day"`))
+	if _, err := LoadCatalog(good); err != nil {
+		t.Fatalf("the document the cases below change: %v", err)
+	}
 	for name, body := range map[string]string{
 		"empty":         `{"relations": []}`,
 		"unknown field": `{"relations": [` + rel + `], "extra": 1}`,
