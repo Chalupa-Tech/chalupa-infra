@@ -16,7 +16,7 @@ spec:
     spec:
       ttlSecondsAfterFinished: 3600
       backoffLimit: 1
-      # Cap any single Job at 5 min: a run is a market hours call and a
+      # Cap any single Job at 5 min: a run is a database connection, a
       # few small queries, well under a minute.
       activeDeadlineSeconds: 300
       template:
@@ -25,6 +25,8 @@ spec:
             app: go-notify
         spec:
           restartPolicy: Never
+          # go-notify calls neither the cluster API nor OpenBao: no token to mount.
+          automountServiceAccountToken: false
           containers:
             - name: go-notify
               image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"

@@ -3,7 +3,7 @@
 Longhorn backs up every claim in the `backup-7d` and `backup-14d` groups (the table under "What runs") to MinIO on fw1 every night (platform phase-98).
 timescaledb is not in it: CloudNativePG backs it up to the `cnpg-backups` bucket (the timescaledb chart's `ScheduledBackup`, platform phase-93).
 The `longhorn-backups` bucket stays on fw1: the nightly B2 copy (`offsite-copy`, `k8s/platform/openbao/values.yaml`) copies the openbao, etcd and cnpg buckets only.
-Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `schwab-ddowell/sharadar-data`, attached only while one of its Jobs runs, will be backed up once it rejoins a group.
+Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `sharadar/sharadar-data`, attached only while one of its Jobs runs, will be backed up once it rejoins a group.
 
 ## What runs
 
@@ -22,6 +22,50 @@ Jobs (UTC):
 | `snapshot-daily` | snapshot | 06:00 | 2 | `backup-7d`, `backup-14d` |
 | `backup-daily-7d` | backup | 06:30 | 7 | `backup-7d` |
 | `backup-daily-14d` | backup | 07:30 | 14 | `backup-14d` |
+| `trim-weekly` | filesystem-trim | Sundays 10:00 | nothing | `backup-7d`, `backup-14d` |
+
+`trim-weekly` gives the space of deleted files back to the disks.
+It also removes each volume's local snapshots, so after it runs the quick local revert is gone until the next 06:00 snapshot; the backups in MinIO stay.
+The market database's volumes are in neither group, so nothing trims them.
+
+## Reading the two kinds of space
+
+- **Promised**: Longhorn counts each replica's full size, used or not, and refuses a new or larger volume when a disk's size less its reserve would be passed. Only moving, removing or recreating a replica smaller changes it; a trim does not.
+- **Allocated**: what one replica's chain of snapshots and live data takes (`status.actualSize`), deleted files included until a trim. A volume with two replicas takes about this much on each of two disks.
+
+Each disk's headroom (`unknown` when Longhorn reports no capacity, as it does for a disk that is not ready):
+
+```bash
+kubectl -n longhorn-system get nodes.longhorn.io -o json | jq -r '.items[] | .metadata.name as $n | .spec as $s | (.status.diskStatus // {}) | to_entries[] | .value as $v | $s.disks[.key] as $d | if ($v.storageMaximum // 0) == 0 or $d == null then "\($n) \(.key): unknown" else "\($n) \(.key): \(($v.storageMaximum - $d.storageReserved - $v.storageScheduled) / 1073741824 | floor) GiB to promise, \($v.storageAvailable / 1073741824 | floor) GiB free of \($v.storageMaximum / 1073741824 | floor), schedulable: \($s.allowScheduling and $d.allowScheduling and any($v.conditions[]?; .type == "Schedulable" and .status == "True"))" end'
+```
+
+A replica fits a schedulable disk when both are true: its volume's size is no more than the room to promise, and the free space less its volume's `actualSize` stays above 25% of the disk.
+
+Allocated per replica, against the volume's size:
+
+```bash
+kubectl -n longhorn-system get volumes.longhorn.io -o json | jq -r '.items[] | "\(.status.kubernetesStatus.pvcName) \(.status.actualSize / 1073741824 * 10 | round / 10) of \(.spec.size | tonumber / 1073741824) GiB, \(.spec.numberOfReplicas) replica(s)"'
+```
+
+**After a trim, read the allocated size again.** The Job can succeed and free nothing: during a replica rebuild the trim is skipped, and a failed snapshot purge is only logged.
+If the size did not fall, look for purge errors in the Job's log and for snapshots that are still there (`kubectl -n longhorn-system get snapshots.longhorn.io`).
+The filesystem may also remember the skipped blocks as trimmed; then they go only after the volume is unmounted and mounted again (restart its pod) and trimmed once more.
+
+The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved` on `nodes.longhorn.io`).
+`storageReservedPercentageForDefaultDisk` covers only the default disk of a new node: set `storageReserved` yourself on a disk added to a node that exists.
+
+### When a space alert fires
+
+- **`LonghornRoomLow`, cause `low-room`**: under 15 GiB left to promise on the node's disk.
+  Read the headroom command above, then move a replica to a node with room, remove one, or recreate a volume at a smaller size.
+  A trim changes nothing here.
+- **`LonghornRoomLow`, cause `no-data`**: the node's `longhorn_cr_*` series are missing, so neither alert can see it.
+  Look at the `longhorn-state-metrics` pod's log in `longhorn-system`, first of all after a Longhorn upgrade.
+- **`LonghornDiskFilling`**: a disk is over 65% used; Longhorn refuses a replica that would take it past 75%.
+  Compare allocated size with the files in each volume, and trim the ones that hold much more than their files.
+
+Both are early warnings for the usual 5 to 10 GiB volume.
+A large one can be refused while they are quiet (a 50 GiB database volume does not fit a disk with 32 GiB to promise), so read the headroom before you create one.
 
 ## Which volumes, and how they join
 
@@ -39,7 +83,7 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | git: victoria-traces values, `persistentVolume.extraLabels` |
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
-| `schwab-ddowell/sharadar-data` | none until encrypted (`backup-14d` after platform phase-98a) | git: the sharadar chart's `templates/pvc.yaml` (data-estate phase 1zy): the Sharadar pulls, which cannot be downloaded again |; out of the group since #661, because Sharadar's yes covers encrypted backups only and these have no encryption set
+| `sharadar/sharadar-data` | none until encrypted (`backup-14d` after platform phase-98a) | git: `k8s/apps/sharadar/jobs/templates/pvc.yaml` (data-estate phase 3f): the Sharadar pulls, which cannot be downloaded again |; out of the group since #661, because Sharadar's yes covers encrypted backups only and these have no encryption set
 
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
@@ -176,13 +220,13 @@ Restore into a **new** volume and look at it before touching the workload; the b
       Scale up and check the workload on the restored data, then resume the ArgoCD app.
    6. To go back: pause the app again, scale to 0, delete the claim, clear the original PV's `claimRef` (`kubectl patch pv "$PV" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'`), recreate the claim with `volumeName: $PV`, check it is `Bound`, scale up and resume.
 
-   `schwab-ddowell/sharadar-data` differs: its app comes from `user-apps`, which puts back a paused `syncPolicy` (`docs/runbooks/argocd-pause-app.md` covers `core-apps` only), the chart declares the claim with `storageClassName: longhorn-single`, which cannot change on a live claim, and every Job mounts that claim by name.
+   `sharadar/sharadar-data` differs: its app `sharadar-jobs` comes from ApplicationSet `sharadar`, which puts back a paused `syncPolicy` (`docs/runbooks/argocd-pause-app.md` covers `core-apps` only), the chart declares the claim with `storageClassName: longhorn-single`, which cannot change on a live claim, and every Job mounts that claim by name.
    So the claim's PV is chosen in git, and self-heal does the recreating:
    1. Give the restored Longhorn volume two replicas, as the class does (`kubectl -n longhorn-system patch volumes.longhorn.io restore-<what> --type merge -p '{"spec":{"numberOfReplicas":2}}'`), and the restored PV `storageClassName: longhorn-single`.
-   2. With no sharadar Job running (`kubectl -n schwab-ddowell get jobs -l app.kubernetes.io/name=sharadar`), merge a PR setting `storage.volumeName: restore-<what>` in `k8s/apps/schwab/sharadar/values.yaml`; the app shows a sync error on the immutable claim until the next step.
-   3. Point the restored PV's `claimRef` at `schwab-ddowell/sharadar-data` (step 2 above), make the original PV `Retain` (step 3), then delete the claim and start a sync at once (`argocd app sync schwab-ddowell-sharadar`): ArgoCD may have given up retrying the failed revision, and self-heal does not retry it on its own. The claim comes back with `volumeName: restore-<what>` and binds only to that PV. Check it is `Bound` to `restore-<what>`.
+   2. With no sharadar Job running (`kubectl -n sharadar get jobs -l app.kubernetes.io/name=sharadar`), merge a PR setting `storage.volumeName: restore-<what>` in `k8s/apps/sharadar/jobs/values.yaml` (and `PV` in `scripts/sharadar/ops.py`, which `delete all` looks for by name); the app shows a sync error on the immutable claim until the next step.
+   3. Point the restored PV's `claimRef` at `sharadar/sharadar-data` (step 2 above), make the original PV `Retain` (step 3), then delete the claim and start a sync at once (`argocd app sync sharadar-jobs`): ArgoCD may have given up retrying the failed revision, and self-heal does not retry it on its own. The claim comes back with `volumeName: restore-<what>` and binds only to that PV. Check it is `Bound` to `restore-<what>`.
    4. Before anything deletes the original volume, the restored one must hold both replicas: with a Job running on it (Longhorn adds a replica only to an attached volume), wait until `kubectl -n longhorn-system get volumes.longhorn.io restore-<what> -o jsonpath='{.spec.numberOfReplicas} {.status.robustness}'` reads `2 healthy`.
-   5. To go back, the same with `storage.volumeName` set to the original PV's name (`$PV`). Reserve that PV for this claim rather than freeing it: replace its `claimRef` with `{"namespace":"schwab-ddowell","name":"sharadar-data"}` and no UID (the patch in step 2 above), so no other claim can bind it while ArgoCD recreates this one. Once a claim is bound, `storage.volumeName` may stay set.
+   5. To go back, the same with `storage.volumeName` set to the original PV's name (`$PV`). Reserve that PV for this claim rather than freeing it: replace its `claimRef` with `{"namespace":"sharadar","name":"sharadar-data"}` and no UID (the patch in step 2 above), so no other claim can bind it while ArgoCD recreates this one. Once a claim is bound, `storage.volumeName` may stay set.
 
    Delete the original volume only once the workload has run on the restored data, and only with the operator's yes for that volume.
    The `Retain` on the restored PV (step 3 of the restore) protects the restored copy.

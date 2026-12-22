@@ -139,10 +139,14 @@ jobs:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
               - 'scripts/ci-tests/model-table-alert-rules*'
+              - 'scripts/ci-tests/option-run-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
+              - 'scripts/ci-tests/longhorn-space-alert*'
+              - 'k8s/platform/longhorn/**'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
+              - 'scripts/ci-tests/deployment-replicas-alert*'
               - 'scripts/ci-tests/market-database-alert*'
               - 'scripts/ci-tests/replace-replica-test.sh'
               - 'scripts/timescaledb/replace-replica.sh'
@@ -177,6 +181,8 @@ jobs:
             sessioncert:
               - 'scripts/session-access/issue-session-cert.sh'
               - 'scripts/ci-tests/issue-session-cert-test.sh'
+              - 'scripts/kubeconfig-api-address.sh'
+              - 'scripts/ci-tests/kubeconfig-api-address-test.sh'
               - 'ansible/inventory/hosts.yml'
               - '.github/workflows/validate-infra.yml'
             dataregister:
@@ -195,6 +201,7 @@ jobs:
             sharadarscripts:
               - 'scripts/sharadar/**'
               - 'k8s/apps/sharadar/db/**'
+              - 'k8s/apps/sharadar/jobs/**'
               - 'scripts/ci-tests/sharadar_ops_test.py'
               - '.github/workflows/validate-infra.yml'
             openbaorehearsal:
@@ -294,6 +301,9 @@ jobs:
 
       - name: Test the kubeconfig issue-session-cert.sh writes
         run: scripts/ci-tests/issue-session-cert-test.sh
+
+      - name: Test the kubeconfig address script
+        run: scripts/ci-tests/kubeconfig-api-address-test.sh
 
   image-check-inputs-test:
     name: Image Check Inputs Test
@@ -490,6 +500,12 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/model-table-alert-rules-test.sh
 
+      # Same job (its name is a status check): market-data phase 46.
+      - name: Test the option run alert rule
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/option-run-alert-rules-test.sh
+
       # Same job (its name is a status check): paper-trading-realism phase-20.
       - name: Test the paper-trader-reconcile alert rules
         run: |
@@ -499,6 +515,16 @@ jobs:
       # Same job (its name is a status check): platform phase-98.
       - name: Test the LonghornBackupMissing rule
         run: scripts/ci-tests/longhorn-backup-alert-test.sh
+
+      # Same job (its name is a status check): platform phase-155.
+      - name: Test the Longhorn space rules
+        run: scripts/ci-tests/longhorn-space-alert-test.sh
+
+      # Same job (its name is a status check): alert-triage phase-26.
+      - name: Test the replicas-unavailable rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/deployment-replicas-alert-test.sh
 
       # Same job (its name is a status check): fw-infra phase-13.
       - name: Test the MeshPathDown rule

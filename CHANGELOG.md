@@ -7,6 +7,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (data-estate phase 3w: two layout flaws of the Sharadar database)
+
+- Sharadar migration 004: an index on `actions` by security and date, since the rig reads it for 50 securities at a time and each read scanned all 735,000 rows; and `metrics` is compressed across securities, since batches by security held one row each and made it four times larger than uncompressed (37.5 MB against 9.6 MB, measured on the live database on 2026-12-21). No row changes.
+
+### Added (market-data phase 39a: an alert for a message a consumer terminates)
+
+- Alert `NatsConsumerTerminatedMessage` (warning) in the `nats-consumers` group: it fires when `natsconn_messages_settled_total{outcome="terminated"}` rises in 15 minutes, per consumer. A consumer that sends a termination for a message takes it out of the queue, so `NatsConsumerBacklog` does not see it; since go-market-store v0.25.0 the options, account and events consumers terminate a message the database refuses.
+  Measured in VictoriaMetrics on 2026-12-21, the counter's maximum was 0 for all ten consumers over as long as each series has existed (2.2 days for `market-store`, `-account`, `-events` and `-options`, 5 to 9 days for the other six), so the rule has no `for:` and excludes no consumer. A refused row in a batch consumer terminates that one message and fires it too.
+- Alert `NatsMarketStoreSkippedMessage` (warning), beside it: the shared `market-store` consumer (quotes, movers, orders, transactions, history, fundamentals, asset types) does not terminate a message it refuses, it acknowledges it as `outcome="skipped"`, so the first alert cannot see it. At go-market-store v0.26.0 that consumer skips only for `unidentified`, `unhandled_type`, `rejected` and `decode`, each a refused or unreadable message, so any skip fires it. `skipped` was 0 for that consumer over the 2.2 days its series have existed. Other consumers skip in normal running, so the rule reads this one consumer only.
+
+### Added (data-estate phase 3m: a weekly comparison of our data with Sharadar's)
+
+- CronJob `reconcile` in namespace `sharadar` compares our security types and our S&P 500 option list with Sharadar's, on Sundays at 10:00 AM New York.
+- Market migration 038: schema `derived`, for what has been released from a licensed set, and its table `sharadar_checks`. It holds counts over at least ten securities, and takes no text but a fixed list of words, so a stock cannot be named in it.
+- Market login `sharadar_compare`, which the Job uses: it reads `listing_snapshots_latest` and `option_snapshots`, and inserts into that one table. The database's log leaves out the values of a row it had refused.
+  Its password is at `secret/data/schwab-ddowell/timescaledb/sharadar_compare` in OpenBao and must be there before the merge. Namespace `sharadar` may read that one path of the market namespace's.
+- No login of the market database but its superuser can make a large object any more (038); there were none.
+- Sharadar migration 003: a second restricted schema, `sharadar_findings`, with the stocks behind each count. The operator reads it as its owner; no session can.
+- `reconcile` runs py-ranking-rig v0.15.1 and its third check, `prices`, which compares our daily prices with Sharadar's, from Sharadar's first full month to the day of its newest pull that holds them. It may take three hours.
+- `reconcile` is no longer suspended: the first run by hand of its first two checks has been read. Its first Sunday is 2026-12-27; `prices` is run by hand before it.
+- Market migration 039: `derived.sharadar_checks` also takes counts of stock-days, each with the number of stocks they are of (10 or more), for the day-by-day price comparison. `sharadar_compare` may read `price_daily`, `price_fetches` and `price_fetches_complete`.
+
+### Added (platform phase 169: a push runs the tests its change reaches)
+
+- `python-ci-reusable.yml` takes `test_map: true`: the caller's test command gets the map its last green run on the pull request left, and may run only the tests the change since then reaches.
+  The new check "Full Test Suite" fails until everything has run on the last commit, which the label `full-tests` or a re-run of the workflow does. Only a full run is recorded for Change Scope.
+
+### Fixed (platform phase 169: Go tests that had passed ran again on every push)
+
+- `go-ci-reusable.yml`: Build & Test keeps a Go cache of its own. It shared a key with Lint, whose cache has no test results and was nearly always the one saved.
+- Each file is given a time made from its content, so a package whose tests read files can be cached too; a checkout gave them all a new time.
+  A caller with `timescaledb_image` or `test_env` runs every test: Go does not know that a test read the database.
+
+### Added (market-data phase 54: Schwab's asset types every evening)
+
+- CronJob `go-schwab-feed-asset-types` runs `feed asset-types` at 20:15 New York every evening, before the 21:00 listing snapshot, with one retry and a 15-minute limit; a failed run fires `CronJobFailed`. The chart leaves it out beside a feed image older than v0.28.0, so a rollback of the feed still renders.
+
+### Added (platform phase 155: deleted files' space goes back to the disks)
+
+- Longhorn job `trim-weekly` trims the volumes of the two backup groups on Sundays at 10:00 UTC, after the day's backups; it also removes their local snapshots, not their backups. The market database is not in it.
+- The default disk of a new Longhorn node reserves 25%, as dpi1, dpi2 and dpi3 do since 2026-12-19, in place of 30%.
+- Two Longhorn settings that were live but set by hand are in the chart: `remove-snapshots-during-filesystem-trim` and `snapshot-max-count`.
+- Alert `LonghornRoomLow`: a node has under 15 GiB left to promise to new volumes, or its disk figures are missing. They come from Longhorn's node records through a new small exporter, `longhorn-state-metrics`.
+- Alert `LonghornDiskFilling`: a Longhorn disk is over 65% used, before the 75% at which Longhorn stops placing replicas.
+
+### Added (market-data phase 51: the market database records its slow queries)
+
+- The market database counts the statements its clients send in `pg_stat_statements` (the 5,000 most used, with their disk time; not `COPY`, `CALL` or other utility statements, whose text could hold a password), and logs one that runs over 5 seconds, without its bound parameters.
+- `shared_buffers` is 512 MB in place of PostgreSQL's 128 MB default.
+  The merge restarts both instances, the replica first.
+
+### Changed (data-estate phase 3c: the forward log records every model of a month)
+
+- Migration 035: a model's entry in `forward_log_entries` says what kind of model it is, whether it is counted, the price basis it ranked on and its place in the book.
+  All four are required on a model's entry and absent on a fund's, and a counted entry on `split_special` or unlabelled prices is refused.
+- The equal-weighted mix of the models' inputs is an entry of its book (`model` `equal_weight_mix`, no horizon).
+- `monthly_report_v` gives one record per book and model, where it averaged every model of a book together, and each entry's place and kind of model.
+  It joins each close on its day in place of searching every price again for each line and horizon.
+- `MonthlyRankingNotRecorded` still fires for a month in which only the mix was recorded: the exporter's count leaves it out.
+- The log was empty when this was written, so no recorded entry changes; the migration stops if it finds a model entry without these columns.
+  The rig release that writes the columns must be deployed before `rig-monthly` is switched on: an older one is refused.
+
+### Added (market-data phase 46: a lost 3:45 PM option run alerts)
+
+- `OptionRunMissingOrShort` (error) fires from about 4:15 PM to midnight New York on a weekday when no 3:45 PM run of that day published 480 chains, unless go-schwab-feed said the day has no run (holiday or early close).
+  A feed that is down therefore fires too.
+  It reads three gauges from go-schwab-feed v0.27.0, and CI fails on an older pin.
+
+### Removed (platform phase 100: Gemini review cost observability)
+
+- The Gemini pricing recording rules, the three spend-cap alerts, the Gemini Review Spend dashboard, its runbook and `scripts/ingest-gemini-telemetry.py`.
+  Gemini reviews no longer run, so `gen_ai_review_cost_usd:monthly` had no input: `RecordingRulesNoData` fired for it and the alerts built on it could not fire.
+
 ### Changed (platform phase 155: the Sharadar database moves off dpi3)
 
 - `sharadar-db`'s pod is placed on dpi2 by preference, with dpi1 also allowed, and never on dpi3, where the market database's primary normally runs, so a load does not compete with it there.
@@ -21,6 +94,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Schwab Trading dashboard's Backfill Gaps panel reads only the days it shows, so it answers in under a second in place of running past its 30-second limit.
   It read the `candle_backfill_gaps` views, whose lookups have no date limit and scan every stored bar; the views stay as the definition of a gap, and the migrations DB test checks that the panel finds the same bars.
 
+### Added (data-estate phase 3f: the licensed Sharadar data in its own namespace)
+
+- `sharadar-db`: a one-instance PostgreSQL for the licensed data, with no backups by design, its restricted schema, three logins and a migration Job that checks what it applies.
+- `sharadar-jobs`: the pull files' volume, the paid key and the suspended Job templates (checks, first load, update, rebuild proof), moved from `schwab-ddowell`.
+- `scripts/sharadar/ops.py`: the operator's move of the volume, scratch database and deletion of every copy.
+  The scratch database's volume is `database.scratchVolumeGb` of the Jobs chart, which the rebuild Job's loader also counts on.
+
+### Removed (data-estate phase 3f)
+
+- Chart `k8s/apps/schwab/sharadar` (app `schwab-ddowell-sharadar`).
+
 ### Added (data-estate phase 1zj: the model's tables document themselves)
 
 - TimescaleDB migration 030 comments every table, view and column the ranking model reads; a table comment's first line says what the dataset is used for.
@@ -28,6 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CI fails on a table or column the model reads without a comment, on a page that is not what the migrations give, and on a relation `rig_reader` may read that has no page.
 - Argo CD applies the `timescaledb-migrations` ConfigMap server-side: with migration 031 the files passed the 256 KiB an annotation may hold, and the timescaledb sync failed before it ran any migration.
   CI now fails on a resource of that chart too large for the way it is applied.
+- `data-register checks` runs the model's data checks on the market database, read-only: each common stock joined across the listing, Schwab prices, FINRA short interest and the SEC's company numbers, stale and short price histories, and missing days.
+  The results are in `data-contracts/checks.json`.
+- `data-contracts/INVENTORY.md`, generated: what each dataset the model reads is used for, what it holds, and what the checks found.
+- The contracts of `securities`, `security_symbols` and `security_id_runs` are active; the Sharadar bundle is recorded as bought.
 - TimescaleDB migration 031: `securities` and `security_symbols`, our own id for a security and the symbol each source uses for it, minted from the daily listing snapshot by an hourly job.
   `forward_log_lines` and `forward_log_rankings` gain a nullable `security_id`; an id is checked when the entry commits, and an entry without any is taken, so the writer deployed today keeps working.
 

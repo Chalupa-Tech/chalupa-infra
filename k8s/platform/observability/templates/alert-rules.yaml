@@ -33,6 +33,13 @@ daylight time, by its evening. */}}
   or (month{{ $at }} == 11 and day_of_month{{ $at }} - day_of_week{{ $at }} <= 0)
 )
 {{- end }}
+{{- /* New York's clock: the time of day there is this value modulo 86400. */}}
+{{- define "optionRun.newYork" -}}
+(
+  (vector(time() - 4 * 3600) and on () {{- include "modelTables.newYorkDaylight" . | nindent 4 }})
+  or (vector(time() - 5 * 3600) unless on () {{- include "modelTables.newYorkDaylight" . | nindent 4 }})
+)
+{{- end }}
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMRule
 metadata:
@@ -176,12 +183,35 @@ spec:
               the latest handshake; docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
 
         - alert: DeploymentReplicasUnavailable
-          expr: kube_deployment_status_available_replicas == 0 and kube_deployment_spec_replicas > 0
+          # Aggregated to the workload so that a kube-state-metrics pod replacement
+          # (new pod and instance labels) does not restart the 5m `for` timer.
+          expr: >-
+            max by (namespace, deployment) (kube_deployment_status_replicas_available) == 0
+            and on (namespace, deployment)
+            max by (namespace, deployment) (kube_deployment_spec_replicas) > 0
           for: 5m
           labels:
             severity: critical
           annotations:
             summary: "{{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.deployment {{ "}}" }} has zero available replicas"
+            description: "All replicas are down for 5 minutes."
+
+        # Argo Rollouts are not Deployments, so kube-state-metrics has no
+        # deployment series for them; the Argo Rollouts controller exports these.
+        - alert: RolloutReplicasUnavailable
+          # namespace is the workload's, so Alertmanager groups by it like the other rules.
+          expr: >-
+            label_replace(
+              max by (exported_namespace, name) (rollout_info_replicas_available) == 0
+              and on (exported_namespace, name)
+              max by (exported_namespace, name) (rollout_info_replicas_desired) > 0,
+              "namespace", "$1", "exported_namespace", "(.+)"
+            )
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ "{{" }} $labels.exported_namespace {{ "}}" }}/{{ "{{" }} $labels.name {{ "}}" }} (Rollout) has zero available replicas"
             description: "All replicas are down for 5 minutes."
 
         - alert: CertificateExpiringSoon
@@ -771,6 +801,105 @@ spec:
             summary: "NATS consumer {{ "{{" }} $labels.consumer_name {{ "}}" }} is not keeping up"
             description: "For 30 minutes the durable on stream {{ "{{" }} $labels.stream_name {{ "}}" }} has either held more than 1,000 pending messages without draining, or had unacknowledged messages while its ack floor did not move (a message being redelivered for ever). Check the owning service's logs for handler errors and nats_consumer_num_pending, nats_consumer_num_ack_pending and nats_consumer_num_redelivered; for market-store-events also marketstore_event_messages_skipped_total."
 
+        # A consumer that sends a termination for a message takes it out of
+        # the queue: the queue drains, so NatsConsumerBacklog stays quiet, and
+        # no other alert reads it. Since go-market-store v0.25.0 (market-data
+        # phase-39) a message the database refuses is terminated, not retried
+        # for ever, so this is the only alert that tells a person. Any consumer on
+        # go-platform's natsconn counts it in
+        # natsconn_messages_settled_total{outcome="terminated"}; the counter
+        # carries no reason. Measured 2026-12-21: each of the ten consumers has
+        # its terminated series present at 0, so a termination after the first
+        # scrape is an increase from 0.
+        # Basis (our measurement, VictoriaMetrics, 2026-12-21): the counter's
+        # terminated outcome was 0 for all ten consumers (the eight
+        # go-market-store ones, go-notify and headline-tagger), and its maximum
+        # was 0, over as long as each series has existed: 2.2 days for
+        # market-store, -account, -events and -options, 5 to 9 days for the
+        # other six. That is short, so a termination in normal running that
+        # these days did not have would make the rule noisy: one termination
+        # is the signal, no `for:`, and no consumer excluded. A restart that resets the counter is not a rise
+        # (increase() handles a reset). The 15m window keeps it firing for
+        # about 15 minutes after the last termination, long enough for
+        # the next evaluation to see it. Not a rate of
+        # skips: marketstore_*_messages_skipped_total counts messages that
+        # are acked (prices fetch_closed 30,169 in the 4.4 days that series
+        # has existed, events same_received_at 15 in 14.8), so an alert on it
+        # would be noisy.
+        # What it does not read: the shared market-store consumer does not
+        # terminate a refused message, it acknowledges it as outcome="skipped";
+        # NatsMarketStoreSkippedMessage below reads that.
+        # The second clause is for a pod that starts, terminates a queued
+        # message and is first scraped after it (a refused message waiting
+        # while the pod was down): that series starts above 0, and increase()
+        # may take its first sample as the baseline. A count above 0 in a pod
+        # that started under 15 minutes ago is a termination this pod sent,
+        # since its counter started at 0 with the process.
+        # Limits: the counter counts a termination when it is sent, not when
+        # JetStream confirms it; a container that restarts between two scrapes
+        # with the same pod labels, after a termination and before the next
+        # one, can hide the second; and a series that first appears above 0
+        # on a pod older than 15 minutes (a relabel of a running process) is
+        # missed by the first clause; a pod that terminates a message and goes
+        # before its second scrape is missed by both; and a pod with no process_start_time_seconds
+        # series is missed by the second (all ten consumers' pods have one,
+        # measured 2026-12-21).
+        # Tests: scripts/ci-tests/nats-alert-rules-test.sh.
+        - alert: NatsConsumerTerminatedMessage
+          expr: |
+            sum by (namespace, consumer) (increase(natsconn_messages_settled_total{outcome="terminated"}[15m])) > 0
+            or
+            sum by (namespace, consumer) (
+              natsconn_messages_settled_total{outcome="terminated"}
+              and on (namespace, pod) (time() - process_start_time_seconds < 900)
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS consumer {{ "{{" }} $labels.consumer {{ "}}" }} sent a message for termination"
+            description: "In the last 15 minutes the consumer sent a message for termination (the counter is bumped when it is sent, before the broker confirms it): confirm it with the service's log and a settlement error, and the MSG_TERMINATED advisory if something was listening (JetStream publishes it once and does not keep it), before replaying anything or treating the message as gone. The counter has no reason; read it from the service's log ('terminated'), the MSG_TERMINATED advisory ($JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED.<stream>.<consumer>) and the marketstore_*_messages_skipped_total series by reason (go-market-store). The account and options consumers keep a message refused for its data byte for byte in account_message_rejects (an options chain with no usable contracts, reason bad_contract, is not); the events-history consumer keeps no body and logs only the first message of each reason, so for it reconcile the loader's row counts. A refused row in a batch consumer terminates that one message and fires this too, as intended."
+
+        # The shared market-store consumer (history, quote, orders,
+        # transactions, movers, fundamental and asset_types events) does not
+        # terminate a message it refuses: it acknowledges it as
+        # outcome="skipped", so NatsConsumerTerminatedMessage cannot see it,
+        # and the queue drains. At go-market-store v0.26.0
+        # (internal/consumer/consumer.go) it returns skipped for exactly these
+        # reasons, each a message refused or unreadable: unidentified (the
+        # envelope lacks what files its rows: a source, a quote's symbol, a
+        # movers snapshot's index), unhandled_type (the body's type is none of
+        # the seven, though the consumer's subject filter admits only those),
+        # rejected (the database refuses a value, SQLSTATE 22, 23 or 54) and
+        # decode (bytes that cannot be decoded). A message of those two
+        # reasons that reaches the consumer's quarantine is first kept byte for
+        # byte in account_message_rejects; a fundamental that is rejected is
+        # only logged.
+        # There is no skip for a message that is merely not wanted, which is
+        # why this rule reads that one consumer, not outcome="skipped"
+        # everywhere: other consumers skip in normal running (headline-tagger
+        # 2,072 in the 5.2 days its series have existed). Revisit it when
+        # go-market-store adds a skip reason that is not a refusal: the rule
+        # would then fire in normal running.
+        # Basis (our measurement, VictoriaMetrics, 2026-12-21): skipped was 0,
+        # and its maximum 0, for consumer="market-store" over the 2.2 days
+        # that series has existed, while written was 44,682; so one skip is
+        # the signal: no `for:`. The window, the second clause and the limits
+        # are NatsConsumerTerminatedMessage's.
+        # Tests: scripts/ci-tests/nats-alert-rules-test.sh.
+        - alert: NatsMarketStoreSkippedMessage
+          expr: |
+            sum by (namespace, consumer) (increase(natsconn_messages_settled_total{consumer="market-store",outcome="skipped"}[15m])) > 0
+            or
+            sum by (namespace, consumer) (
+              natsconn_messages_settled_total{consumer="market-store",outcome="skipped"}
+              and on (namespace, pod) (time() - process_start_time_seconds < 900)
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "go-market-store's shared consumer skipped a message it refused or could not read"
+            description: "In the last 15 minutes the market-store consumer counted a message as skipped (the count is bumped before the acknowledgement is sent), which it does only for a refused or unreadable one (reasons unidentified, unhandled_type, rejected, decode). The counter has no reason: for unidentified read marketstore_rows_refused_total by table and missing, and the store's error log ('not stored'); for rejected and decode read account_message_rejects by reason, where the message is usually kept byte for byte (a rejected fundamental is only in the log); unhandled_type is only in the store's debug log. Before replaying any of them check that the row is not already stored, in case the acknowledgement failed and the original is delivered again. An unidentified or unhandled_type message is kept only in the stream, for up to 48 hours (SCHWAB_MARKET max_age; its byte cap can evict it sooner)."
+
 
         # JetStream reserves each stream's max_bytes out of max_file_store when
         # the stream is declared, so a new stream or bucket is refused
@@ -1118,6 +1247,41 @@ spec:
             summary: "Nothing says whether the month's ranking is recorded"
             description: "The market database exports no cnpg_forward_log_month_model_entries, so MonthlyRankingNotRecorded cannot fire. The query is in ConfigMap timescaledb-metrics (schwab-ddowell) and reads as pg_monitor, by the grants of migration 034; the postgres container's log names its error."
 
+    # The 3:45 PM New York option run (market-data phase 46): about 500 chains
+    # that cannot be fetched again for that time. It fires from 4:10 PM to
+    # midnight New York, Monday to Friday, unless a run of today's slot
+    # published 480 or go-schwab-feed (v0.27.0 on) said today's slot had no run
+    # (holiday or early close). Nothing else excuses it: a feed that is down or
+    # hung reports neither, and fires. The gauges hold the slot's time, so a
+    # value left from yesterday is older than 9 hours. Any full result seen for
+    # the slot counts, so a restart that runs the slot again, shorter, in the
+    # same pod does not undo it. The feed emits a run's slot and count in one
+    # collection, so a scrape never pairs one run's slot with another's count.
+    - name: option-runs
+      rules:
+        - alert: OptionRunMissingOrShort
+          expr: |
+            (
+              {{- include "optionRun.newYork" . | nindent 14 }} % 86400 >= 16 * 3600 + 600
+              and on () (day_of_week({{- include "optionRun.newYork" . | nindent 14 }}) > 0 < 6)
+            )
+            unless on () (
+              max(max_over_time((
+                schwab_feed_option_fixed_run_slot_timestamp_seconds{trigger="1545"}
+                and on (pod, registration) (schwab_feed_option_fixed_run_published_chains{trigger="1545"} >= 480)
+              )[9h:20s])) > time() - 9 * 3600
+            )
+            unless on () (
+              max(max_over_time(schwab_feed_option_slot_not_due_timestamp_seconds{trigger="1545"}[9h])) > time() - 9 * 3600
+            )
+          for: 5m
+          labels:
+            severity: error
+            namespace: schwab-ddowell
+          annotations:
+            summary: "The 3:45 PM option run is missing or short"
+            description: "No finished 3:45 PM New York option run published 480 chains today, and go-schwab-feed did not say none was due. The chains of that time cannot be fetched again. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger 1545), schwab_feed_option_chains_failed_total by reason, and whether the pod is up or restarted during the run. It clears at midnight New York whether or not anything was done."
+
     # ── Info ─────────────────────────────────────────────────────────
     - name: info
       rules:
@@ -1221,7 +1385,7 @@ spec:
         # 6h. This fires first, 2h after the series stops. Its own rule, not an
         # `or` in the one above, so that rule's tests can feed one claim at a
         # time. Same seven claims: longhorn-backup-alert-test.sh fails if the
-        # two lists differ. schwab-ddowell/sharadar-data is out of both while it
+        # two lists differ. sharadar/sharadar-data is out of both while it
         # has no backup group; putting it back in one means adding it here, in
         # LonghornBackupMissing and in the test (platform phase-98a).
         - alert: LonghornBackupUnwatched
@@ -1239,6 +1403,68 @@ spec:
           annotations:
             summary: "Backups of {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.persistentvolumeclaim {{ "}}" }} are not being watched"
             description: "kube_persistentvolumeclaim_info has had no series for this claim for 2h, so LonghornBackupMissing cannot tell which volume to check; it drops the claim 6h after the series stops. Check that the claim exists under this name and that kube-state-metrics is scraped; if the claim was renamed, update both rules: docs/runbooks/longhorn-backups.md in chalupa-infra."
+
+        # cause low-room: room left to promise on a node's best disk, which is
+        # its size, less the reserve, less the full size of every replica on
+        # it. Longhorn refuses a replica larger than this, and a trim does not
+        # change it. Nodes and disks closed to new replicas are left out
+        # (tpi1), and so is a disk that is not ready, whose size reads 0.
+        # Correct while storage-over-provisioning-percentage is 100.
+        # 15 GiB: on 2026-12-19 dpi3 had 9 and could not take a volume; the
+        # others had 32 and 37 at a 25% reserve, and the volumes other than
+        # the databases' and vmsingle's are 5 to 10. 30m rides out a replica
+        # move, which counts on both disks.
+        # cause no-data: a node whose longhorn-manager reports a disk, but which
+        # lacks any of the longhorn_cr_* series this rule and the next one
+        # read (k8s/platform/longhorn/templates/state-metrics.yaml).
+        - alert: LonghornRoomLow
+          expr: |
+            label_replace(
+              max by (node) (
+                (
+                  max by (node, disk) (longhorn_cr_disk_maximum_bytes)
+                  - max by (node, disk) (longhorn_cr_disk_reserved_bytes)
+                  - max by (node, disk) (longhorn_cr_disk_scheduled_bytes)
+                )
+                and max by (node, disk) (longhorn_cr_disk_maximum_bytes) > 0
+                and max by (node, disk) (longhorn_cr_disk_allow_scheduling) == 1
+                and on (node) longhorn_cr_node_allow_scheduling == 1
+              ) / 1024 / 1024 / 1024 < 15,
+              "cause", "low-room", "", "")
+            or label_replace(
+              max by (node) (longhorn_node_storage_capacity_bytes) > 0
+              unless on (node) (
+                max by (node, disk) (longhorn_cr_disk_maximum_bytes)
+                and max by (node, disk) (longhorn_cr_disk_reserved_bytes)
+                and max by (node, disk) (longhorn_cr_disk_scheduled_bytes)
+                and max by (node, disk) (longhorn_cr_disk_available_bytes)
+                and max by (node, disk) (longhorn_cr_disk_allow_scheduling)
+                and on (node) longhorn_cr_node_allow_scheduling
+              ),
+              "cause", "no-data", "", "")
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Longhorn room for new volumes on {{ "{{" }} $labels.node {{ "}}" }}: {{ "{{" }} $labels.cause {{ "}}" }}"
+            description: "low-room: less than 15 GiB is left to promise to new volumes on this node. Trimming does not help: move, remove or recreate a replica smaller. no-data: longhorn-state-metrics is not exporting this node's disk figures, so neither space alert can see it. docs/runbooks/longhorn-backups.md, \"When a space alert fires\", in chalupa-infra."
+
+        # Real use of each disk. Longhorn refuses a replica when less than 25%
+        # of the disk would stay free after it
+        # (storage-minimal-available-percentage), which is 75% used; 65% leaves
+        # about 23 GiB of a dpi disk before that. Highest in the 14 days to
+        # 2026-12-19: 54% (dpi3). NodeDiskPressure, at 85%, is after the refusal.
+        - alert: LonghornDiskFilling
+          expr: |
+            max by (node) (
+              100 * (1 - max by (node, disk) (longhorn_cr_disk_available_bytes) / (max by (node, disk) (longhorn_cr_disk_maximum_bytes) > 0))
+            ) > 65
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Longhorn disk on {{ "{{" }} $labels.node {{ "}}" }} is {{ "{{" }} $value | printf \"%.0f\" {{ "}}" }}% used"
+            description: "Longhorn places no new replica on a disk that would be more than 75% used. Deleted files may still hold space: see which volumes take more than their files and trim them. docs/runbooks/longhorn-backups.md, \"When a space alert fires\", in chalupa-infra."
 
         # Line rate per node from Vector's log_to_metric counter. Baseline on
         # 2026-11-21: 45k lines/day, the busiest 5m at 16 lines/s. On

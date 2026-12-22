@@ -948,9 +948,12 @@ fw_refused() {  # statement, what, expected error text
   if out="$(fw "$1" 2>&1)"; then fail "$2 was accepted"; fi
   grep -q "$3" <<<"$out" || fail "$2: wrong failure: $out"
 }
-entry() {  # id period book model horizon comparator prev hash [tags]
-  echo "INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, comparator, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash)
-        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '[]', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8)"
+entry() {  # id period book model horizon comparator prev hash [tags] [model, counted, price_basis, place (035)]
+  local said="NULL, NULL, NULL, NULL" sha="${criteria:-repeat('a', 40)}"
+  if [ "$3" = comparator ]; then sha=NULL; else said="'elastic_net', false, ARRAY['split_special'], 1"; fi
+  if [[ "${10:-}" == "'equal_weight_mix'"* ]]; then sha=NULL; fi
+  echo "INSERT INTO forward_log_entries (entry_id, period, book, model_id, horizon_months, comparator, code_sha, panels, stage, vendor_tags, prev_hash, entry_hash, model, counted, price_basis, place, criteria_sha)
+        VALUES ('$1', '$2', '$3', $4, $5, $6, 'c0de', '${panels:-[]}', 'untested', ${9:-ARRAY['free:schwab']}, $7, $8, ${10:-$said}, $sha)"
 }
 line() {  # entry rank symbol ref_close ref_date
   echo "INSERT INTO forward_log_lines (entry_id, rank, symbol, score, weight, ref_close, ref_close_date, ref_fetch_id)
@@ -1043,8 +1046,8 @@ rep() { sql "SET ROLE monthly_report; SELECT $1 FROM monthly_report_v WHERE $2";
 [ "$(rep "note" "section = 'head'")" = "$(printf '33%.0s' $(seq 32))" ] || fail "the head row: $(rep "note" "section = 'head'")"
 # Holding scores (T3): AAA +10% against SPY +2% over one month, both after 28.4%: (7.16 - 1.432) = 5.73 points.
 score() { rep "coalesce(points::text, status)" "section = 'record' AND label = '$1' AND horizon_months = $2"; }
-[ "$(score contribution 1)" = "5.73" ] || fail "the one-month holding score: $(score contribution 1)"
-[ "$(score contribution 3)" = "pending" ] || fail "an unreached horizon: $(score contribution 3)"
+[ "$(score m1 1)" = "5.73" ] || fail "the one-month holding score: $(score m1 1)"
+[ "$(score m1 3)" = "pending" ] || fail "an unreached horizon: $(score m1 3)"
 # A revised full fetch that re-adjusts AAA for a split, and the split itself: the stored entry and the
 # chain do not change, and the score does not move.
 snapshot() { sql "SELECT md5(string_agg(e::text, '|' ORDER BY e::text)) FROM (SELECT x::text AS e FROM forward_log_entries x UNION ALL SELECT l::text FROM forward_log_lines l UNION ALL SELECT r::text FROM forward_log_rankings r) s"; }
@@ -1052,16 +1055,16 @@ before="$(snapshot)"
 load 10000000-0000-0000-0000-000000000004 AAA "$r0" "$r1" 2 "($r0, 5::numeric), ($r1, 5.5)"
 pw "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, row_hash) VALUES ('inferred', 'AAA', 'split', $r5, 2, now(), decode(repeat('00', 32), 'hex'))"
 [ "$(snapshot)" = "$before" ] || fail "a revision changed a stored entry"
-[ "$(score contribution 1)" = "5.73" ] || fail "a pure split moved the holding score: $(score contribution 1)"
+[ "$(score m1 1)" = "5.73" ] || fail "a pure split moved the holding score: $(score m1 1)"
 # A real price change moves it: +20% gives (14.32 - 1.432) = 12.89.
 load 10000000-0000-0000-0000-000000000005 AAA "$r0" "$r1" 2 "($r0, 5::numeric), ($r1, 6)"
-[ "$(score contribution 1)" = "12.89" ] || fail "a real price change did not move the score: $(score contribution 1)"
+[ "$(score m1 1)" = "12.89" ] || fail "a real price change did not move the score: $(score m1 1)"
 # BBB's quotes stop: incomplete until its consideration is entered as source manual, with its filing.
-[ "$(score roth_monthly 1)" = "incomplete" ] || fail "stopped quotes without a consideration: $(score roth_monthly 1)"
+[ "$(score m2 1)" = "incomplete" ] || fail "stopped quotes without a consideration: $(score m2 1)"
 fw_refused "SELECT record_manual_action('BBB', 'delisting', $r5, 12, '', 'x')" "a manual action without its filing" "names the filing"
 fw "SELECT record_manual_action('BBB', 'delisting', $r5, 12, 'https://www.sec.gov/example-8-k', 'test consideration')" >/dev/null
 [ "$(sql "SELECT source || ':' || amount FROM corporate_actions WHERE symbol = 'BBB'")" = "manual:12" ] || fail "the manual action"
-[ "$(score roth_monthly 1)" = "12.89" ] || fail "the delisted pick at its consideration: $(score roth_monthly 1)"
+[ "$(score m2 1)" = "12.89" ] || fail "the delisted pick at its consideration: $(score m2 1)"
 # Operator picks: written with their entry only.
 sql "SET ROLE pick_recorder; INSERT INTO operator_pick_entries (entry_id, period) VALUES ('$E9', '2099-01'); INSERT INTO operator_pick_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date) VALUES ('$E9', 1, 'AAA', 1, 5, $r0)"
 if out="$(sql "SET ROLE pick_recorder; INSERT INTO operator_pick_lines (entry_id, rank, symbol, weight, ref_close, ref_close_date) VALUES ('$E9', 2, 'BBB', 1, 10, $r0)" 2>&1)"; then
@@ -1109,7 +1112,50 @@ load 10000000-0000-0000-0000-000000000006 CCC "$r0" "($r1 + 40)" 2 "($r0, 10::nu
 E6=20000000-0000-0000-0000-000000000006 E7=20000000-0000-0000-0000-000000000007
 fw "$(entry "$E6" 2099-03 contribution "'m3'" 12 NULL "$(hx 33)" "$(hx 66)"); $(line "$E6" 1 CCC 10 "$r0"); $(ranking "$E6" CCC 1);
     $(entry "$E7" 2099-03 comparator NULL NULL "'sp500_fund'" "$(hx 66)" "$(hx 77)"); $(line "$E7" 1 SPY 100 "$r0")"
-[ "$(score contribution 1)" = "incomplete" ] || fail "a series resumed after the horizon was scored: $(score contribution 1)"
+[ "$(score m3 1)" = "incomplete" ] || fail "a series resumed after the horizon was scored: $(score m3 1)"
+# 035: a book holds several models and the equal-weighted mix, each with its own record.
+[ "$(score m1 1)" = "12.89" ] || fail "035: another model of the book changed m1's record: $(score m1 1)"
+mix="'equal_weight_mix:00ff00ff00ff00ff'" mixdef='[{"mix": {"inputs": {"reversal": "daily_bars.return_1m"}}}]' basis="ARRAY['split_special']"
+E8=20000000-0000-0000-0000-000000000008 EA=20000000-0000-0000-0000-00000000000a
+for bad in "a model entry that says nothing of its model|12|NULL, NULL, NULL, NULL|kind" \
+           "a model entry without its price basis|12|'elastic_net', false, NULL, 1|kind" \
+           "a model without a horizon|NULL|'elastic_net', false, $basis, 1|kind" \
+           "a mix with a horizon|12|'equal_weight_mix', false, $basis, 2|kind" \
+           "a counted entry on split_special|12|'elastic_net', true, $basis, 1|counted" \
+           "a counted entry on unlabelled prices|12|'elastic_net', true, ARRAY['split', 'unlabelled'], 1|counted" \
+           "a counted mix|NULL|'equal_weight_mix', true, ARRAY['split'], 2|counted" \
+           "an empty price basis|12|'elastic_net', false, ARRAY[]::text[], 1|price_basis" \
+           "a kind of model that is a sentence|12|'buy now', false, $basis, 1|model" \
+           "a model that calls itself the mix|NULL|'equal_weight_mix', false, $basis, 1|kind" \
+           "a place of 0|12|'elastic_net', false, $basis, 0|place"; do
+  IFS='|' read -r what months said constraint <<<"$bad"
+  fw_refused "$(entry "$E8" 2099-04 contribution "'m4'" "$months" NULL "$(hx 77)" "$(hx 88)" "" "$said"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+    "035: $what" "forward_log_entries_${constraint}"
+done
+fw_refused "$(entry "$E8" 2099-04 comparator NULL NULL "'aieq'" "$(hx 77)" "$(hx 88)" "" "'elastic_net', false, $basis, 1"); $(line "$E8" 1 AIEQ 10 "$r0")" \
+  "035: a fund that names a model" "forward_log_entries_kind"
+fw_refused "$(entry "$E8" 2099-04 contribution "$mix" 12 NULL "$(hx 77)" "$(hx 88)"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix's id on a model" "forward_log_entries_kind"
+fw_refused "$(entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix without its definition" "forward_log_entries_kind"
+fw_refused "$(panels='[{"mix": {"inputs": {}}}]' entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix of no inputs" "forward_log_entries_kind"
+fw_refused "$(criteria=NULL entry "$E8" 2099-04 contribution "'m4'" 12 NULL "$(hx 77)" "$(hx 88)"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a model without its criteria file's hash" "forward_log_entries_kind"
+fw_refused "$(panels="$mixdef" entry "$E8" 2099-04 contribution "'equal_weight_mix:'" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 AAA 5 "$r0"); $(ranking "$E8" AAA 1)" \
+  "035: a mix with a bare id" "forward_log_entries_kind"
+# The mix alone is no ranking: the exporter's count stays 0, and the alert fires.
+fw "$(panels="$mixdef" entry "$E8" 2099-04 contribution "$mix" NULL NULL "$(hx 77)" "$(hx 88)" "" "'equal_weight_mix', false, $basis, 2"); $(line "$E8" 1 BBB 10 "$r0"); $(ranking "$E8" BBB 1)"
+[ "$(month_at '2099-04-15 12:00-04' | cut -d'|' -f5)" = 0 ] || fail "035: the mix counts as a ranking"
+fw "$(entry "$EA" 2099-04 contribution "'m4'" 1 NULL "$(hx 88)" "$(hx 99)" "" "'lightgbm', true, ARRAY['split'], 1"); $(line "$EA" 1 AAA 5 "$r0"); $(ranking "$EA" AAA 1)"
+fw "BEGIN; $(entry "$E5" 2099-04 contribution "'m5'" 1 NULL "$(hx 99)" "$(hx aa)" "" "'average', true, ARRAY['not_named'], 3"); $(line "$E5" 1 AAA 5 "$r0"); $(ranking "$E5" AAA 1); SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK" >/dev/null \
+  || fail "035: a counted entry whose panels have no basis to name was refused"
+[ "$(month_at '2099-04-15 12:00-04' | cut -d'|' -f5)" = 1 ] || fail "035: the model beside the mix is not counted"
+[ "$(rep "string_agg(concat_ws(':', position, note, horizon_months, label), ',' ORDER BY position)" "section = 'entry' AND period = '2099-04'")" \
+  = "1:lightgbm:1:m4,2:equal_weight_mix:equal_weight_mix:00ff00ff00ff00ff" ] || fail "035: entry rows: $(rep "string_agg(concat_ws(':', position, note, horizon_months, label), ',')" "section = 'entry' AND period = '2099-04'")"
+[ "$(rep "string_agg(DISTINCT book || ':' || label, ',' ORDER BY book || ':' || label)" "section = 'record'")" \
+  = "contribution:equal_weight_mix:00ff00ff00ff00ff,contribution:m1,contribution:m3,contribution:m4,operator:operator,roth_monthly:m2" ] \
+  || fail "035: the records: $(rep "string_agg(DISTINCT book || ':' || label, ',')" "section = 'record'")"
 # T12: each login reaches exactly its own relations; none reaches the account or operator-pick tables.
 reads() {  # role privilege
   sql "SELECT coalesce(string_agg(c.relname, ' ' ORDER BY c.relname), '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -1122,7 +1168,7 @@ fl="forward_log_entries forward_log_events forward_log_lines forward_log_message
 [ "$(reads forward_log_writer SELECT)" = "$fl security_id_runs security_symbols" ] || fail "forward_log_writer reads: $(reads forward_log_writer SELECT)"
 [ "$(reads forward_log_writer INSERT)" = "$fl" ] || fail "forward_log_writer inserts into: $(reads forward_log_writer INSERT)"
 [ "$(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "forward_log_writer can change: $(reads forward_log_writer 'UPDATE, DELETE, TRUNCATE')"
-[ "$(reads monthly_report SELECT)" = "monthly_report_v" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
+[ "$(reads monthly_report SELECT)" = "monthly_report_v nyse_closures" ] || fail "monthly_report reads: $(reads monthly_report SELECT)"
 [ "$(reads monthly_report 'INSERT, UPDATE, DELETE, TRUNCATE')" = "" ] || fail "monthly_report can write"
 for role in forward_log_writer monthly_report; do
   [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('$role', oid, 'CREATE')")" = 0 ] || fail "$role can create in a schema"
@@ -1144,10 +1190,11 @@ done
 # The function behind the view returns exactly the view's rows.
 [ "$(sql "SET ROLE monthly_report; SELECT count(*) FROM (SELECT * FROM forward_log_report() EXCEPT ALL SELECT * FROM monthly_report_v) d")" = 0 ] \
   || fail "the report function returns more than the view"
-# A lost ledger re-runs 018 and changes nothing recorded.
+# A lost ledger re-runs 018 and 035, which replaces 018's report function, and changes nothing recorded.
 before="$(snapshot)"
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '018'"
-out="$(migrate)" || fail "018 re-run: $out"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('018', '035')"
+out="$(migrate)" || fail "018 and 035 re-run: $out"
+[ "$(score m1 1)" = "12.89" ] || fail "the re-run left 018's report: $(score m1 1)"
 [ "$(snapshot)" = "$before" ] || fail "the re-run changed the forward log"
 [ "$(sql "SELECT count(*) FROM forward_log_events")" = 2 ] || fail "the re-run seeded the events twice"
 
@@ -1278,6 +1325,10 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(finra_short_volume:(UPDAT
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^quote_fundamentals:(UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 031 takes every write on the security id tables away from the store.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(securities|security_symbols|security_id_runs):(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 036 takes UPDATE and DELETE on schwab_asset_types away from the store.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^schwab_asset_types:(UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 040 takes every write on the NYSE closures away from the store: only a migration writes the calendar.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^nyse_closures:(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 033 takes the live account's tables away from grafana (checked in its own section).
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
@@ -2351,7 +2402,8 @@ other031 OMEX 2090-01-02 OMEX 2090-01-06 "a retired symbol taken by another comp
 state031() { sql "SELECT md5(string_agg(t::text, '' ORDER BY t::text)) FROM (SELECT y::text FROM security_symbols y UNION ALL SELECT s::text FROM securities s UNION ALL SELECT r::text FROM security_id_runs r) t"; }
 before031="$(state031)"; assign031
 job031() { sql "SELECT alter_job(job_id, scheduled => $1, schedule_interval => INTERVAL '$2') FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null; }
-again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '031'"; migrate 2>&1; }
+# 041 replaces 031's function, so a re-run of 031 is followed by one of 041: every case here is read by 041's.
+again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041')"; migrate 2>&1; }
 for odd in "false 1_hour" "true 1_day"; do   # a job someone paused or slowed is reported, not passed over
   read -r on every <<<"$odd"; job031 "$on" "${every/_/ }"
   if out="$(again031)"; then fail "031 ran over a job with scheduled $on, every $every"; fi
@@ -2558,6 +2610,40 @@ other031 NUMB 2090-03-05 NUMB 2090-04-01 "a new name 27 days after a new number"
 same031 HOLP 2090-03-01 HOLQ 2090-03-05 "the holder that moved, its class not told"
 same031 SLID 2090-03-01 SLID 2090-04-01 "two new names 27 days apart"
 other031 SLID 2090-04-01 SLID 2090-04-10 "a new number 9 days after the second"
+echo "== a company, a closed-end fund and a business development company are one kind of security (041)"
+# ELLI becomes a fund and AFCG a business development company; ARCC's name told no type before; MEDL gives the status up.
+# OLDF is renamed on the day it is retyped. HNDF's symbol goes to another company. PREF was typed preferred, another kind
+# (037 corrects those in place). GONE is back a day later, retyped; TWIN's number names two of the kind that day.
+class041() { sql "SELECT security_class FROM securities WHERE security_id = $(id031 "$1" "$2")"; }
+listing031 2090-04-11 "${keep[@]:1}" "ELLI|Ellington Credit|common|150" "AFCG|Advanced Flower|common|151" "ARCC|Ares Capital|other|153" "MEDL|Medallion|bdc|155" "OLDF|Old Fund|common|157" "HNDF|Handed Fund|fund|158" "PREF|Preferred Income Fund|preferred|154" "GONE|Gone Fund|fund|156" "TWIN|Twin Fund|fund|159"
+listing031 2090-04-12 "${keep[@]:1}" "ELLI|Ellington Credit|fund|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "NEWF|Old Fund|fund|157" "HNDF|Other Works|common|160" "PREF|Preferred Income Fund|fund|154"
+listing031 2090-04-13 "${keep[@]:1}" "ELLI|Ellington Credit|other|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "GONE|Gone Renamed|common|156" "TWIN|Twin Renamed|common|159" "TWIO|Twin Other|bdc|159" "MINT|New Fund|fund|161"
+assign031
+[ "$(class041 MINT 2090-04-13) $(class041 TWIO 2090-04-13)" = "fund bdc" ] || fail "041: a new fund and a new bdc are stored as $(class041 MINT 2090-04-13) and $(class041 TWIO 2090-04-13)"
+for want in "ELLI fund" "AFCG bdc" "ARCC bdc" "MEDL common"; do
+  read -r s041 c041 <<<"$want"
+  same031 "$s041" 2090-04-11 "$s041" 2090-04-13 "retyped among common, fund and bdc"
+  [ "$(class041 "$s041" 2090-04-13)" = "$c041" ] || fail "041: $s041 is typed $(class041 "$s041" 2090-04-13), not $c041"
+done
+same031 OLDF 2090-04-11 NEWF 2090-04-12 "renamed and retyped on one day"
+same031 GONE 2090-04-11 GONE 2090-04-13 "back under another type, by its number"
+other031 HNDF 2090-04-11 HNDF 2090-04-12 "a fund's symbol given to a company"
+other031 PREF 2090-04-11 PREF 2090-04-12 "preferred to fund, two kinds"
+other031 TWIN 2090-04-11 TWIN 2090-04-13 "a number that two of one kind have, of two types"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '041'"
+if out="$(migrate 2>&1)"; then fail "041 adopted a function marketstore owns"; fi
+grep -q "041: refusing to replace functions" <<<"$out" || fail "041: wrong refusal of marketstore's function: $out"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO CURRENT_USER"
+out="$(migrate 2>&1)" || fail "041 re-run: $out"
+run041="$(sql "SELECT gen_random_uuid()")"
+sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$run041', '2090-04-14', 'loading')"
+row041() { sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, security_class, is_registered_fund, is_bdc, raw, received_at)
+                VALUES ('$run041', '2090-04-14', 'sec_company_tickers', '$1', '$2', false, true, '{}', now())"; }
+row041 GOOD bdc || fail "041: a bdc row was refused"
+if out="$(row041 BAD etf 2>&1)"; then fail "041: an unknown type was stored"; fi
+grep -q listing_snapshots_security_class_check <<<"$out" || fail "041: wrong refusal of an unknown type: $out"
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE run_id = '$run041'; DELETE FROM listing_snapshots WHERE run_id = '$run041'"
+[ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name IN ('listing_snapshots', 'listing_snapshots_latest') AND column_name IN ('is_registered_fund', 'is_bdc')")" = 4 ] || fail "041: the SEC's facts are not on the table and its view"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 tagged="INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02'"
 sql "BEGIN; $tagged, 'acme', 'sub-1' FROM securities; ROLLBACK" || fail "031: a licensed row with its subscription was refused"
@@ -2608,6 +2694,116 @@ named="$(sql "SELECT coalesce(string_agg(c.relname, ' ' ORDER BY c.relname), '')
     AND c.relname !~ '^paper_' AND has_table_privilege('grafana', c.oid, 'SELECT')")"
 [ -z "$named" ] || fail "033: the main Grafana login reads $named: is that the live account?"
 
+echo "== the weekly comparison with Sharadar reads what it needs and adds counts, never fewer than ten securities (038)"
+reads038="$(sql "SELECT string_agg(n.nspname || '.' || c.relname, ' ' ORDER BY n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^_?timescaledb'
+    AND has_any_column_privilege('sharadar_compare', c.oid, 'SELECT')")"
+[ "$reads038" = "public.listing_snapshots_latest public.option_snapshots public.price_daily public.price_fetches public.price_fetches_complete" ] \
+  || fail "038: sharadar_compare reads $reads038"
+[ "$(sql "SELECT string_agg(c.oid::regclass::text || ':' || p, ' ') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  CROSS JOIN (VALUES ('INSERT'), ('UPDATE')) v(p) WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND n.nspname !~ '^_?timescaledb' AND has_any_column_privilege('sharadar_compare', c.oid, p)")" = "derived.sharadar_checks:INSERT" ] || fail "038: sharadar_compare writes elsewhere"
+[ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('sharadar_compare', oid, 'CREATE')")" = 0 ] || fail "038: sharadar_compare can create in a schema"
+[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'sharadar_compare'")" = 0 ] || fail "038: sharadar_compare is a member of a role"
+[ "$(sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('grafana', 'marketstore', 'papertrader', 'notify') AND has_schema_privilege(rolname, 'derived', 'USAGE')")" = 0 ] || fail "038: another login reaches derived"
+row038() {  # value population grouping [measure] [code]
+  echo "SET ROLE sharadar_compare; INSERT INTO derived.sharadar_checks (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version)
+    VALUES ('00000000-0000-0000-0000-000000000038', 'types', '${4:-pair}', '$3', $1, $2, 3, '2026-12-14', '${5:-unknown}')"; }
+bad038() {  # what, constraint or message, statement
+  if out="$(sql "$3" 2>&1)"; then fail "038: took $1"; fi
+  grep -q "$2" <<<"$out" || fail "038: $1 refused for another reason: $out"
+}
+sql "$(row038 0 10 '{"ours": "common"}')"
+[ "$(sql "SELECT value || ' ' || population || ' ' || (recorded_at > now() - INTERVAL '1 minute') FROM derived.sharadar_checks")" = "0 10 true" ] || fail "038: the row as stored"
+bad038 "a count over nine securities" "sharadar_checks_population" "$(row038 1 9 '{}')"
+bad038 "an id as the population" "sharadar_checks_population" "$(row038 1 199059 '{}')"
+bad038 "an id as the pull" "sharadar_checks_pull" "$(row038 1 10 '{}' | sed "s/, 3, '2026-12-14'/, 199059, '2026-12-14'/")"
+bad038 "a count below zero" "sharadar_checks_value" "$(row038 -1 10 '{}')"
+bad038 "a count above its population" "sharadar_checks_value" "$(row038 11 10 '{}')"
+for g in '{"symbol": "AAPL"}' '["AAPL"]' '"AAPL"' '{"ours": "AAPL"}' '{"ours": null}' '{"ours": ["common"]}' '{"category": "AAPL"}' '{"exchange": "AAPL"}' \
+         '{"types": "AAPL"}' '{"withheld": "AAPL"}' '{"withheld": null}'; do
+  bad038 "the group $g" "sharadar_checks_words" "$(row038 1 10 "$g")"
+done
+bad038 "a ticker as the measure" "sharadar_checks_words" "$(row038 1 10 '{}' aapl)"
+sql "BEGIN; $(row038 1 10 '{"ours": "adr", "types": "live", "category": "ADR Common Stock", "exchange": "NYSE"}'); $(row038 1 10 '{"withheld": true}'); ROLLBACK"
+bad038 "another text as the version" "sharadar_checks_version" "$(row038 1 10 '{}' pair AAPL)"
+bad038 "one count twice" "sharadar_checks_pkey" "$(row038 5 10 '{"ours": "common"}')"
+bad038 "a time of its own" "permission denied" "SET ROLE sharadar_compare; INSERT INTO derived.sharadar_checks (run_id, check_name, measure, grouping, value, population, pull, compared_on, code_version, recorded_at) VALUES (gen_random_uuid(), 'types', 'pair', '{}', 1, 10, 3, '2026-12-14', 'unknown', '2020-01-01')"
+bad038 "a read of the counts" "permission denied" "SET ROLE sharadar_compare; SELECT count(*) FROM derived.sharadar_checks"
+for f in "lo_creat(-1)" "lo_create(0)" "lo_from_bytea(0, 'x')"; do
+  bad038 "a large object by $f" "permission denied" "SET ROLE sharadar_compare; SELECT $f"
+done
+bad038 "a change" "permission denied" "SET ROLE sharadar_compare; UPDATE derived.sharadar_checks SET value = 1"
+bad038 "a deletion" "permission denied" "SET ROLE sharadar_compare; DELETE FROM derived.sharadar_checks"
+bad038 "a read of an account table" "permission denied" "SET ROLE sharadar_compare; SELECT count(*) FROM orders"
+# As the login itself (SET ROLE takes no role settings): what it had refused reaches the server's log without the row.
+sql "ALTER ROLE sharadar_compare LOGIN PASSWORD 'compare-test'"
+as038() { PGPASSWORD=compare-test psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -h "${PGHOST:-localhost}" -U sharadar_compare -d "$db" -c "$1"; }
+[ "$(as038 "SHOW log_min_messages")" = "panic" ] || fail "038: what sharadar_compare has refused would be logged"
+if out="$(as038 "SET log_min_messages = 'warning'" 2>&1)"; then fail "038: sharadar_compare can turn its logging back on"; fi
+# The log itself, where the test can read it (CI runs the server in a container named pg): the superuser's refused value is
+# there and this login's is not, whether the type or a rule refused it.
+if docker inspect pg >/dev/null 2>&1; then
+  if sql "SELECT 'MARK038OWNER'::int" >/dev/null 2>&1; then fail "038: a word as a number"; fi
+  for s in "SELECT 'MARK038JOB'::int" "$(row038 1 10 '{"ours": "MARK038JOB"}' | sed 's/^SET ROLE sharadar_compare; //')"; do
+    if as038 "$s" >/dev/null 2>&1; then fail "038: the login ran $s"; fi
+  done
+  sleep 1; log="$(docker logs pg 2>&1)"
+  grep -q MARK038OWNER <<<"$log" || fail "038: the server's log does not hold a refused value, so this shows nothing"
+  if grep -q MARK038JOB <<<"$log"; then fail "038: a value sharadar_compare had refused is in the server's log"; fi
+elif [ -n "${CI:-}" ]; then
+  fail "038: no container pg to read the server's log from"
+fi
+sql "ALTER ROLE sharadar_compare NOLOGIN PASSWORD NULL"
+# A lost ledger runs 038 again over its own table and rows; another role's table is refused.
+rerun038() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '038'"; migrate 2>&1; }
+out="$(rerun038)" || fail "038 re-run: $out"
+[ "$(sql "SELECT count(*) FROM derived.sharadar_checks")" = 1 ] || fail "038 re-run changed the rows"
+sql "ALTER TABLE derived.sharadar_checks OWNER TO grafana"
+if out="$(rerun038)"; then fail "038 adopted another role's table"; fi
+grep -q "belongs to another role" <<<"$out" || fail "038 refused another role's table for another reason: $out"
+sql "ALTER TABLE derived.sharadar_checks OWNER TO postgres"
+words038="$(sql "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'sharadar_checks_words'")"
+sql "ALTER TABLE derived.sharadar_checks DROP CONSTRAINT sharadar_checks_words"
+if out="$(rerun038)"; then fail "038 took a table without its word list"; fi
+grep -q "without the rules" <<<"$out" || fail "038 refused the table without its word list for another reason: $out"
+sql "ALTER TABLE derived.sharadar_checks ADD CONSTRAINT sharadar_checks_words $words038"
+out="$(rerun038)" || fail "038 after the owner was put back: $out"
+sql "DELETE FROM derived.sharadar_checks"
+
+echo "== the price comparison's rows count days, of ten stocks or more (039)"
+row039() {  # value population securities grouping [measure] [unit] [check]
+  echo "SET ROLE sharadar_compare; INSERT INTO derived.sharadar_checks (run_id, check_name, measure, grouping, value, population, unit, securities, pull, compared_on, code_version)
+    VALUES ('00000000-0000-0000-0000-000000000039', '${7:-prices}', '${5:-stock_days}', '$4', $1, $2, '${6:-days}', $3, 3, '2026-12-14', 'unknown')"; }
+bad039() { bad038 "$1 (039)" "$2" "$3"; }
+sql "$(row039 5 220000 5409 '{"month": "2024-02", "class": "unexplained_day"}')"
+sql "$(row039 0 10 10 '{"band": "under_1", "class": "equal"}'); $(row039 7 900 300 '{"cause": "dividend", "explained": true}' price_changes); $(row039 7 900 300 '{"withheld": "volume", "class": "equal"}' volume_days)"
+sql "$(row039 7 20 NULL '{"year": "2008"}' covered securities); $(row039 7 20 NULL '{"withheld": "status"}' covered securities)"
+bad039 "days of nine stocks" "sharadar_checks_population" "$(row039 1 5000 9 '{}')"
+bad039 "days without their stocks" "sharadar_checks_population" "$(row039 1 5000 NULL '{}')"
+bad039 "fewer days than stocks" "sharadar_checks_population" "$(row039 1 11 12 '{}')"
+bad039 "securities of a count of securities" "sharadar_checks_population" "$(row039 1 20 20 '{}' covered securities)"
+bad039 "a unit of its own" "sharadar_checks_" "$(row039 1 5000 10 '{}' stock_days weeks)"
+bad039 "days as securities" "sharadar_checks_words" "$(row039 1 20 NULL '{"month": "2024-02"}' covered securities)"
+bad039 "a measure of days as securities" "sharadar_checks_words" "$(row039 1 20 NULL '{}' stock_days securities)"
+bad039 "a ticker as the check" "sharadar_checks_words" "$(row039 1 5000 10 '{}' stock_days days AAPL)"
+for g in '{"month": "AAPL"}' '{"month": "2024-13"}' '{"month": "2024-02 AAPL"}' '{"month": 202402}' '{"class": "AAPL"}' '{"class": null}' '{"band": "AAPL"}' '{"volume": "AAPL"}' \
+         '{"cause": "AAPL"}' '{"explained": "AAPL"}' '{"explained": 1}' '{"withheld": "AAPL"}' '{"withheld": true}' '{"ours": "common"}' '{"ticker": "AAPL"}' '["AAPL"]'; do
+  bad039 "the group $g" "sharadar_checks_words" "$(row039 1 5000 10 "$g")"
+done
+for g in '{"year": "AAPL"}' '{"year": 2008}' '{"year": "20081"}' '{"year": null}' '{"status": "AAPL"}' '{"withheld": "AAPL"}' '{"withheld": "month"}'; do
+  bad039 "the group $g" "sharadar_checks_words" "$(row039 1 20 NULL "$g" covered securities)"
+done
+sql "SET ROLE sharadar_compare; SELECT count(*) FROM public.price_series('AAPL', now()); SELECT count(*) FROM public.price_fetches_complete" >/dev/null || fail "039: sharadar_compare cannot read the prices"
+bad039 "a price of its own" "permission denied" "SET ROLE sharadar_compare; INSERT INTO public.price_daily (symbol) VALUES ('AAPL')"
+rules039() { sql "SELECT string_agg(conname || ' ' || pg_get_constraintdef(oid), chr(10) ORDER BY conname) FROM pg_constraint WHERE conrelid = 'derived.sharadar_checks'::regclass"; }
+before039="$(rules039)"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('038', '039')"
+out="$(migrate 2>&1)" || fail "038 and 039 re-run: $out"
+[ "$(rules039)" = "$before039" ] || fail "039 re-run changed the rules"
+[ "$(sql "SELECT count(*) FROM derived.sharadar_checks")" = 6 ] || fail "039 re-run changed the rows"
+sql "DELETE FROM derived.sharadar_checks"
+
 echo "== the Backfill Gaps panel finds what the views define as a gap, with dates on every read"
 # G1 misses bars on days that G2 has; nobody has a Schwab bar on the 9th, a closed day, so that is no gap.
 bars() {  # symbol frequency source time...
@@ -2636,5 +2832,25 @@ for want in "5m 2 candle_backfill_gaps" "1h 1 candle_backfill_gaps_1h" "1d 1 can
   done
 done
 sql "DELETE FROM candles WHERE symbol IN ('G1', 'G2')"
+
+echo "== the NYSE's closures are a table go-notify's two logins read and neither writes (040)"
+closed() { sql "SET ROLE ${2:-notify}; SELECT count(*) FROM nyse_closures WHERE closed_on = '$1'"; }
+for role in notify monthly_report; do
+  [ "$(closed 2026-12-25 "$role")" = 1 ] || fail "040: $role does not see Christmas 2026 as a closure"
+  [ "$(closed 2026-12-28 "$role")" = 0 ] || fail "040: an ordinary Monday is a closure"
+  [ "$(closed 2026-12-24 "$role")" = 0 ] || fail "040: a half day is a closure"
+  [ "$(sql "SELECT has_table_privilege('$role', 'nyse_closures', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] || fail "040: $role can write the closures"
+done
+# 020's default privileges would give marketstore writes on a new table; 040 takes them back.
+[ "$(sql "SELECT has_table_privilege('marketstore', 'nyse_closures', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] \
+  || fail "040: marketstore can write the closures"
+echo "== 040 refuses a calendar table an application role made"
+sql "DROP TABLE nyse_closures"
+sql "SET ROLE papertrader; CREATE TABLE public.nyse_closures (closed_on date PRIMARY KEY)"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '040_nyse_closures.sql'"
+if out="$(migrate 2>&1)"; then fail "040 adopted papertrader's table: $out"; fi
+grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for another reason: $out"
+sql "DROP TABLE nyse_closures"
+out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
 
 echo "ok"

@@ -3,7 +3,7 @@
 # against the S&P 500 fund. Runs on the 1st to the 7th and sends only on the
 # month's first market day. (Day of month and day of week are not both set:
 # with both, cron fires on either.) Sends nothing while monthly.enabled is
-# false; it reads monthly_report_v as monthly_report, no other relation.
+# false; it reads monthly_report_v and nyse_closures as monthly_report.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -22,7 +22,7 @@ spec:
       # No retry: a failure after Discord took the message would post it twice.
       # The job sends once; a failed send is for the operator to look at.
       backoffLimit: 0
-      # Cap any single Job at 5 min: a run is a market hours call and one
+      # Cap any single Job at 5 min: a run is a database connection, one
       # query, well under a minute.
       activeDeadlineSeconds: 300
       template:
@@ -31,6 +31,8 @@ spec:
             app: go-notify
         spec:
           restartPolicy: Never
+          # go-notify calls neither the cluster API nor OpenBao: no token to mount.
+          automountServiceAccountToken: false
           containers:
             - name: go-notify
               image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"

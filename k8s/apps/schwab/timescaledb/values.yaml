@@ -17,13 +17,23 @@ replication:
   # Longer than rig_reader's statement_timeout (300s, migration 016).
   maxStandbyDelay: 360s
 
+# PostgreSQL's own cache, a quarter of the memory limit below. It is memory a
+# query cannot use: the two together have to stay under that limit. The planner
+# settings stay at their defaults, timed on 2026-12-20 (market-data phase 51):
+# effective_io_concurrency 100 and work_mem 16MB gained nothing, and
+# random_page_cost 1.1 made the paper trader's event read many times slower.
+sharedBuffers: 512MB
+
+# A statement that runs longer is logged (log_min_duration_statement).
+slowQueryLog: 5s
+
 database:
   name: market
   appUser: marketstore
   grafanaUser: grafana
   grafanaStatementTimeout: 30s
   papertraderUser: papertrader
-  # go-notify's read-only role: SELECT on five tables, granted in migration 010.
+  # go-notify's read-only role: SELECT on five tables (migration 010) and nyse_closures (040).
   notifyUser: notify
   # go-schwab-feed's `feed prices` loader and go-event-feed's news_wide list: SELECT on the price and listing tables, granted in migration 015.
   pricereaderUser: pricereader
@@ -35,7 +45,7 @@ database:
   # SELECT on forward_log_* and kalshi_trade_log only, granted in migration 018.
   forwardLogWriterUser: forward_log_writer
   forwardLogWriterConnectionLimit: 2
-  # go-notify's monthly message: SELECT on monthly_report_v only, granted in migration 018.
+  # go-notify's monthly message: SELECT on monthly_report_v (migration 018) and nyse_closures (040).
   monthlyReportUser: monthly_report
   monthlyReportConnectionLimit: 2
   # go-event-feed's headline tagger: writes headline_tags and reads company names, granted in migration 023.
@@ -44,6 +54,10 @@ database:
   # Grafana's private organization for this tenant: SELECT on the live account's six tables, granted in migration 028.
   grafanaAccountUser: grafana_schwab_ddowell
   grafanaAccountConnectionLimit: 5
+  # The weekly comparison with Sharadar (namespace sharadar, CronJob reconcile): SELECT on
+  # listing_snapshots_latest and option_snapshots, INSERT on derived.sharadar_checks, granted in migration 038.
+  sharadarCompareUser: sharadar_compare
+  sharadarCompareConnectionLimit: 2
 
 # The volume can be grown here (CloudNativePG expands it online) but never shrunk.
 # Besides the data it has to hold the WAL that piles up while the backup server is unreachable.
@@ -86,6 +100,9 @@ vault:
   # Read by this chart (the managed role) and by the observability chart's grafana-private-org Job, whose OpenBao policy
   # reads this path and Grafana's admin login.
   grafanaAccountSecretPath: "secret/data/schwab-ddowell/timescaledb/grafana_schwab_ddowell"
+  # Read by this chart and by the sharadar-jobs chart, through namespace sharadar's SecretStore, whose OpenBao role
+  # reads this one path of this namespace's.
+  sharadarCompareSecretPath: "secret/data/schwab-ddowell/timescaledb/sharadar_compare"
 
 # PostSync Job that applies migrations/*.sql (docs/timescaledb-migrations.md).
 migrations:

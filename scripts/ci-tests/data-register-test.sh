@@ -2,7 +2,7 @@
 # Checks the dataset register in data-contracts/: the tool's own tests, every
 # contract valid, every stream and every relation the TimescaleDB chart
 # creates (data-contracts/schema-catalog.json, kept current by the TimescaleDB
-# migrations DB test) covered by a contract, and REPORT.md current. Then
+# migrations DB test) covered by a contract, and REPORT.md and INVENTORY.md current. Then
 # proves the gate fires: on a copy of the repo, each probe must fail the check
 # for its own reason, and the copy must pass again once the probe is undone.
 # Needs Go; no cluster.
@@ -23,6 +23,8 @@ go build -o "$work/data-register" ./cmd/data-register
 copy="$work/repo"
 mkdir -p "$copy/k8s/platform"
 cp -R "$root/data-contracts" "$copy/"
+# the table comments INVENTORY.md is made from
+mkdir -p "$copy/docs/schema" && cp -R "$root/docs/schema/market" "$copy/docs/schema/"
 # the chart whose rendered VMRules name streams (inventory.AlertRuleCharts)
 cp -R "$root/k8s/platform/observability" "$copy/k8s/platform/"
 reg() { "$work/data-register" -root "$copy" check; }
@@ -136,6 +138,14 @@ probe "a wanted entry changed without the report" "REPORT.md is stale"
 keep "$snap"
 rm "$snap"
 probe "a wanted entry deleted without the report" "REPORT.md is stale"
+
+schema="$copy/docs/schema/market/schema.json"
+keep "$schema"
+sed -i.bak 's/Used for: the model.s labels/Used for: other things/' "$schema" && rm -f "$schema.bak"
+probe "a table comment changed without the inventory" "INVENTORY.md is stale"
+keep "$schema"
+sed -i.bak 's/Used for: the model.s labels/The labels/' "$schema" && rm -f "$schema.bak"
+probe "a table whose comment does not say what it is for" 'does not start with "Used for: "'
 
 # A second YAML document in a wanted file would be read by nothing.
 keep "$snap"

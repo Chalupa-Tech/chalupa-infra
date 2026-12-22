@@ -2,13 +2,13 @@ apiVersion: v3.2.0
 kind: DataContract
 id: timescaledb.market.public.securities
 name: securities
-version: 1.0.0
-status: proposed
+version: 1.0.1
+status: active
 domain: data-estate
 description:
   purpose: "Our own id for each listed US security, one row each."
   usage: "Minted from the daily listing snapshot and nothing else. Find a security through security_symbols by source, symbol and date; the forward log records the id of every pick and ranked name."
-  limitations: "Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql."
+  limitations: "Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. A security that moves among the types common, fund and bdc keeps its id (migration 041); a move to or from any other type but other is a new id. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql."
 servers:
   - server: timescaledb
     type: postgresql
@@ -39,7 +39,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # made again from the snapshots the ids would differ from those the forward log holds
   - property: producer
-    value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql)
+    value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql)
   - property: transport
     value: direct # SQL inside the database, from listing_snapshots
   - property: readers

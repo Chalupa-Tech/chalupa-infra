@@ -52,6 +52,10 @@
   "relations": [
     {
       "kind": "table",
+      "name": "derived.sharadar_checks"
+    },
+    {
+      "kind": "table",
       "name": "migrations.schema_migrations"
     },
     {
@@ -196,6 +200,10 @@
     },
     {
       "kind": "table",
+      "name": "public.nyse_closures"
+    },
+    {
+      "kind": "table",
       "name": "public.operator_pick_entries"
     },
     {
@@ -237,6 +245,10 @@
     {
       "kind": "hypertable",
       "name": "public.quotes"
+    },
+    {
+      "kind": "table",
+      "name": "public.schwab_asset_types"
     },
     {
       "kind": "table",

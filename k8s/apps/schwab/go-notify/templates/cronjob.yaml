@@ -15,7 +15,7 @@ spec:
       ttlSecondsAfterFinished: 3600
       backoffLimit: 1
       # Cap any single Job at 5 min. Reports normally run ~1-2 min;
-      # this guards against a stuck Schwab API call or retry loop
+      # this guards against a stuck database query or retry loop
       # blocking the next scheduled run.
       activeDeadlineSeconds: 300
       template:
@@ -24,6 +24,8 @@ spec:
             app: go-notify
         spec:
           restartPolicy: Never
+          # go-notify calls neither the cluster API nor OpenBao: no token to mount.
+          automountServiceAccountToken: false
           containers:
             - name: go-notify
               image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"

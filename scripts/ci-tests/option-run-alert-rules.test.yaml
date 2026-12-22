@@ -1,0 +1,378 @@
+# promtool unit tests for the option-runs alert group, run by
+# option-run-alert-rules-test.sh, which writes rules.yaml next to this file.
+# Time starts at 1970-01-01 00:00 UTC, a Thursday in standard time, unless a
+# test sets start_timestamp. The 3:45 PM New York slot of that day is 74700.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: "a full run is quiet"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1260 516x540'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1260 74700x540'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "480 chains are enough"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1260 480x540'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1260 74700x540'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a short run fires from 4:15 PM to midnight New York"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1260 479x540'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1260 74700x540'
+    alert_rule_test:
+      - eval_time: 21h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 21h14m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 29h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "no run fires"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+    alert_rule_test:
+      - eval_time: 21h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 21h14m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 29h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "yesterday's full run in a long-lived pod does not stand for today"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x0 516x1800'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x0 -11700x1800'
+    alert_rule_test:
+      - eval_time: 21h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 21h14m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 29h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a market holiday or early close is quiet"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_slot_not_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1245 74700x555'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "yesterday's holiday does not excuse today"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_slot_not_due_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '-11700x1800'
+    alert_rule_test:
+      - eval_time: 21h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 21h14m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 29h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a holiday said by a process started in the evening is quiet"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_slot_not_due_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r", trigger="1545"}'
+        values: '_x1270 74700x500'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a restart after the run is quiet"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1260 516x30'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1260 74700x30'
+      - series: 'up{namespace="schwab-ddowell", pod="b", registration="r", trigger="1545"}'
+        values: '_x1291 1x500'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a run cut short, then run again in full after a restart, is quiet"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1250 40x5'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1250 74700x5'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="b", registration="r", trigger="1545"}'
+        values: '_x1262 512x538'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r", trigger="1545"}'
+        values: '_x1262 74700x538'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a short run in one pod is not covered by the count of another"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x0 516x1800'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x0 -11700x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="b", registration="r", trigger="1545"}'
+        values: '_x1260 100x540'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="b", registration="r", trigger="1545"}'
+        values: '_x1260 74700x540'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 28h
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+
+  - name: "a shorter run after a restart in the same pod does not undo the full one"
+    interval: 1m
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1252 516x3 _ _ 300x500'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1252 74700x3 _ _ 74700x500'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "one scrape between two minutes is enough, though the pod goes at once"
+    interval: 30s
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x2521 516 stale'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x2521 74700 stale'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 23h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "a weekend is quiet"
+    interval: 1m
+    start_timestamp: 172800
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+    alert_rule_test:
+      - eval_time: 21h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "in daylight time no run fires from 4:15 PM New York"
+    interval: 1m
+    start_timestamp: 15724800
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+    alert_rule_test:
+      - eval_time: 20h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 20h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 27h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts:
+          - exp_labels:
+              severity: error
+              namespace: schwab-ddowell
+      - eval_time: 28h5m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+
+  - name: "in daylight time a full run is quiet"
+    interval: 1m
+    start_timestamp: 15724800
+    input_series:
+      - series: 'up'
+        values: '1x1800'
+      - series: 'schwab_feed_option_fixed_run_published_chains{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1200 516x600'
+      - series: 'schwab_feed_option_fixed_run_slot_timestamp_seconds{namespace="schwab-ddowell", pod="a", registration="r", trigger="1545"}'
+        values: '_x1200 15795900x600'
+    alert_rule_test:
+      - eval_time: 20h16m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []
+      - eval_time: 27h55m
+        alertname: OptionRunMissingOrShort
+        exp_alerts: []

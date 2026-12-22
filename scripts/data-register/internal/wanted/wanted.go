@@ -21,11 +21,15 @@ import (
 )
 
 // Statuses: wanted is a dataset we can build or fetch for free; priced is a
-// paid source with a price and no purchase (operator decision, 2026-12-06).
+// paid source with a price and no purchase (operator decision, 2026-12-06);
+// bought is a source paid for whose data is in files, or in a database the
+// collector does not read, until it has contracts of its own.
 const (
 	StatusWanted = "wanted"
 	StatusPriced = "priced"
 	PricedPrefix = "priced, not bought"
+	StatusBought = "bought"
+	BoughtPrefix = "bought: "
 )
 
 // Labels every wanted entry carries, in report order.
@@ -199,8 +203,8 @@ func Validate(e *Entry) []string {
 	if !nameShape.MatchString(e.Name) {
 		add("name %q must be a word of letters, digits and _, starting with a letter (it is a link and a heading in REPORT.md)", e.Name)
 	}
-	if e.Status != StatusWanted && e.Status != StatusPriced {
-		add("status %q, want %s or %s", e.Status, StatusWanted, StatusPriced)
+	if e.Status != StatusWanted && e.Status != StatusPriced && e.Status != StatusBought {
+		add("status %q, want %s, %s or %s", e.Status, StatusWanted, StatusPriced, StatusBought)
 	}
 	if e.Description["purpose"] == "" {
 		add("missing description.purpose")
@@ -285,10 +289,12 @@ func (e *Entry) validateShapes() []string {
 	}
 	if v, ok := e.Label("cost"); ok {
 		s, _ := v.(string)
-		priced := strings.HasPrefix(s, PricedPrefix)
+		priced, bought := strings.HasPrefix(s, PricedPrefix), strings.HasPrefix(s, BoughtPrefix)
 		switch {
-		case s != "free" && s != "unknown" && !priced:
-			add("cost %q must be free, unknown, or start with %q", s, PricedPrefix)
+		case s != "free" && s != "unknown" && !priced && !bought:
+			add("cost %q must be free, unknown, or start with %q or %q", s, PricedPrefix, BoughtPrefix)
+		case bought != (e.Status == StatusBought):
+			add("status %s and a cost that starts with %q go together", StatusBought, BoughtPrefix)
 		case priced && e.Status != StatusPriced:
 			add("cost says %q, so status must be %s, not %q", PricedPrefix, StatusPriced, e.Status)
 		case !priced && e.Status == StatusPriced:

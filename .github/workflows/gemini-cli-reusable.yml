@@ -332,6 +332,7 @@ jobs:
       # Tailscale joined and TELEMETRY_TOKEN is set; piggybacks on the
       # sidecar's Tailscale session until AI3 retires Alloy entirely.
       #
+      # chalupa-infra no longer carries the script, so this step skips here.
       # Gated on hashFiles() of the script: when a caller repo hasn't
       # yet vendored scripts/ingest-gemini-telemetry.py the step skips
       # cleanly (same pattern as the cross-repo workflow/action

@@ -1,7 +1,7 @@
 {{/*
 The environment both CronJobs share: telemetry, every message kind's route,
-the metrics push, Schwab (the close summary's account call, and market hours
-for the holiday skip) and the read-only market database.
+the metrics push, the account's name and re-authorization link, and the
+read-only market database.
 Called with a dict: Values, and runMode (report or morning).
 */}}
 {{- define "go-notify.jobEnv" -}}
@@ -34,14 +34,6 @@ env:
     value: {{ .Values.schwab.registration | quote }}
   - name: SCHWAB_AUTH_URL
     value: "https://schwab-auth.chalupatech.com/auth/start"
-  - name: VAULT_ADDR
-    value: {{ .Values.vault.addr | quote }}
-  - name: VAULT_KUBE_ROLE
-    value: {{ .Values.vault.kubeRole | quote }}
-  - name: VAULT_SECRET_PATH
-    value: {{ .Values.vault.secretPath | quote }}
-  - name: VAULT_TOKEN_PATH
-    value: {{ .Values.vault.tokenPath | quote }}
   - name: NOTIFY_MORNING_LEVEL
     value: {{ .Values.notifications.morning.level | quote }}
   - name: NOTIFY_MORNING_THREAD_ID
@@ -60,13 +52,13 @@ env:
   - name: PGDATABASE
     value: {{ .Values.database.name | quote }}
   # A job that reads its own view logs in as its own role (dbUser, dbSecret):
-  # the monthly job reads monthly_report_v as monthly_report, nothing else.
+  # the monthly job reads monthly_report_v (and nyse_closures) as monthly_report.
   - name: PGUSER
     value: {{ .dbUser | default .Values.database.user | quote }}
   - name: PGSSLMODE
     value: {{ .Values.database.sslMode | quote }}
-  # Optional: without the Secret the close summary still starts and goes out
-  # without its database lines; the morning job then fails to connect.
+  # Optional, so a missing Secret still starts the pod: the close summary then
+  # sends its failure message, and the other jobs fail to connect.
   - name: PGPASSWORD
     valueFrom:
       secretKeyRef:

@@ -2,7 +2,7 @@ apiVersion: v3.2.0
 kind: DataContract
 id: nats.nats.nats.listings
 name: LISTINGS
-version: 1.0.1
+version: 1.0.2
 status: active
 domain: market-data
 description:
@@ -19,7 +19,7 @@ schema:
   - name: listings.row
     physicalName: listings.row
     physicalType: subject
-    description: One row of one source file per message, with the run_id and the snapshot date; published by go-event-feed (internal/pollers/listings.go). Nats-Msg-Id is sha256(run_id|source|symbol).
+    description: One row of one source file per message, with the run_id and the snapshot date; an SEC row carries its company's filer facts (filer.fund_forms, filer.registered_fund, filer.bdc, filer.checked_at) when go-event-feed has read them (market-data phase 54, bucket LISTINGS_FILERS); published by go-event-feed (internal/pollers/listings.go). Nats-Msg-Id is sha256(run_id|source|symbol).
   - name: listings.run
     physicalName: listings.run
     physicalType: subject

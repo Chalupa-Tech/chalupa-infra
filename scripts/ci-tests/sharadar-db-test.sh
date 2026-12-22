@@ -13,7 +13,7 @@ market="$root/k8s/apps/schwab/timescaledb"
 work="$(mktemp -d "${TMPDIR:-/tmp}/sharadar-db-test.XXXXXX")"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 db="sharadartest_$$_$(date +%s)"
-roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_owner, st_outsider"
+roles="sharadar_loader, sharadar_checks, sharadar_derived, sharadar_owner, sharadar_findings_owner, st_outsider"
 roles_made=0
 cleanup() {
   psql --no-psqlrc -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
@@ -114,7 +114,7 @@ echo "== the set: 14 tables, the hypertables compress as designed"
 got="$(sql "SELECT string_agg(hypertable_name || ':' || coalesce(seg, '-'), ' ' ORDER BY hypertable_name) FROM
   (SELECT hypertable_name, string_agg(attname, ',') FILTER (WHERE segmentby_column_index IS NOT NULL) AS seg
    FROM timescaledb_information.compression_settings WHERE hypertable_schema = 'sharadar' GROUP BY 1) s")"
-[ "$got" = "daily:sec_id fundamentals:- funds:sec_id holdings:sec_id insiders:sec_id metrics:sec_id stocks:sec_id" ] || fail "compression: $got"
+[ "$got" = "daily:sec_id fundamentals:- funds:sec_id holdings:sec_id insiders:sec_id metrics:- stocks:sec_id" ] || fail "compression: $got"
 
 echo "== the loader writes and compresses; it changes and removes nothing"
 as sharadar_loader "INSERT INTO sharadar.pulls VALUES (1, 'p1', now(), 'p1', 'x', 'x', '{\"stocks\": \"x\", \"funds\": \"x\"}');
@@ -184,10 +184,63 @@ sql "CREATE ROLE st_outsider LOGIN"
 refused st_outsider "SELECT * FROM sharadar.stocks"
 [ "$(sql "SELECT has_database_privilege('st_outsider', current_database(), 'CONNECT')")" = f ] || fail "PUBLIC can connect"
 
+echo "== 004 compresses again what was compressed by security, and changes no row"
+sql "DROP INDEX sharadar.actions_sec_id_date_idx; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '004';
+  ALTER TABLE sharadar.metrics SET (timescaledb.compress, timescaledb.compress_segmentby = 'sec_id', timescaledb.compress_orderby = 'date')"
+as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, price, received_at, first_pull)
+  SELECT s, s, 'T' || s, '2022-01-03'::date + 365 * (s % 3), s, now(), 1 FROM generate_series(1, 3000) s"
+[ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')" 2>/dev/null)" = 3 ] || fail "the rows were not compressed the old way first"
+as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull)
+  SELECT s, s, 'T' || s, '2020-01-03'::date + s % 9, now(), 1 FROM generate_series(1, 90) s;
+  INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull) VALUES (5000, 5000, 'T5000', '2022-01-03', now(), 1)"
+states() { sql "SELECT string_agg(c.status::text, ',' ORDER BY c.status) FROM _timescaledb_catalog.chunk c
+  JOIN _timescaledb_catalog.hypertable h ON h.id = c.hypertable_id WHERE h.schema_name = 'sharadar' AND h.table_name = 'metrics'"; }
+[ "$(states)" = "0,1,1,9" ] || fail "not one plain, two compressed and one partly compressed chunk: $(states)"
+rows() { sql "SELECT count(*), sum(hashtextextended(m::text, 0)::numeric) FROM sharadar.metrics m"; }
+size() { sql "SELECT hypertable_size('sharadar.metrics')"; }
+before="$(rows)"; big="$(size)"
+out="$(job)" || fail "004 over compressed rows: $out"
+[ "$(grep -c '^applied$' <<<"$out")" = 1 ] || fail "004 was not run again: $out"
+[ "$(rows)" = "$before" ] || fail "004 changed the rows of metrics"
+[ "$(size)" -lt "$((big / 2))" ] || fail "metrics did not shrink: $big to $(size)"
+got="$(sql "SELECT count(*), string_agg(DISTINCT coalesce(nullif(s.segmentby, ''), '-') || ':' || s.orderby, ' ') FROM timescaledb_information.chunks c
+  LEFT JOIN timescaledb_information.chunk_compression_settings s ON s.chunk = format('%I.%I', c.chunk_schema, c.chunk_name)::regclass
+  WHERE c.hypertable_name = 'metrics' AND c.is_compressed")"
+[ "$got" = "4|-:sec_id,date" ] || fail "metrics chunks compressed, and how: $got"
+[ "$(states)" = "1,1,1,1" ] || fail "004 left a chunk plain or partly compressed: $(states)"
+as sharadar_loader "INSERT INTO sharadar.metrics (sec_id, permaticker, ticker, date, received_at, first_pull) VALUES (1, 1, 'T1', '2022-01-03', now(), 2)"
+[ "$(as sharadar_loader "SELECT sharadar.compress_before('metrics', 'infinity')")" = 1 ] || fail "the loader cannot compress metrics after 004"
+[ "$(sql "SELECT count(*) FROM pg_indexes WHERE schemaname = 'sharadar' AND tablename = 'actions' AND indexdef LIKE '%USING btree (sec_id, date)'")" = 1 ] || fail "no index on actions by security, then date"
+
+echo "== the checks add findings, change none, and nobody else sees them"
+finding="INSERT INTO sharadar_findings.check_findings (run_id, check_name, finding, symbol, details) VALUES (gen_random_uuid(), 'types', 'x', 'T1', '{}')"
+as sharadar_checks "$finding"
+[ "$(as sharadar_checks "SELECT count(*) FROM sharadar_findings.check_findings")" = 1 ] || fail "sharadar_checks cannot read its findings"
+for s in "UPDATE sharadar_findings.check_findings SET symbol = 'T2'" "DELETE FROM sharadar_findings.check_findings" \
+         "TRUNCATE sharadar_findings.check_findings" "CREATE TABLE sharadar_findings.copy (x int)" \
+         "INSERT INTO sharadar.tickers SELECT * FROM sharadar.tickers"; do
+  refused sharadar_checks "$s"
+done
+for r in sharadar_loader sharadar_derived st_outsider; do
+  refused "$r" "SELECT * FROM sharadar_findings.check_findings"
+  refused "$r" "$finding"
+done
+
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '003'"
+out="$(job)" || fail "003 run again over its own table: $out"
+[ "$(grep -c '^applied$' <<<"$out")" = 1 ] || fail "003 was not run again: $out"
+[ "$(as sharadar_checks "SELECT count(*) FROM sharadar_findings.check_findings")" = 1 ] || fail "003 run again changed the findings"
+refused sharadar_checks "UPDATE sharadar_findings.check_findings SET symbol = 'T2'"
+refused sharadar_checks "DELETE FROM sharadar_findings.check_findings"
+
 echo "== the grants check passes, and finds a breach"
 check() { PGDATABASE="$db" EXPECT_DB="$db" "$market/checks/restricted-grants.sh" "$chart/restricted-schemas.yaml" 2>&1; }
 out="$(check)" || fail "the grants check: $out"
 sql "GRANT USAGE ON SCHEMA sharadar TO st_outsider; GRANT SELECT ON sharadar.stocks TO st_outsider"
 if out="$(check)"; then fail "the grants check missed an undeclared reader"; fi
 grep -q "st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
+sql "REVOKE SELECT ON sharadar.stocks FROM st_outsider; REVOKE USAGE ON SCHEMA sharadar FROM st_outsider"
+sql "GRANT USAGE ON SCHEMA sharadar_findings TO st_outsider; GRANT SELECT ON sharadar_findings.check_findings TO st_outsider"
+if out="$(check)"; then fail "the grants check does not watch the findings"; fi
+grep -q "sharadar_findings.check_findings.*st_outsider holds SELECT" <<<"$out" || fail "wrong finding: $out"
 echo "sharadar db: ok"

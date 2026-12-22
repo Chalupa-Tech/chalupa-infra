@@ -25,7 +25,7 @@ monthly:
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-notify
-  tag: v0.13.2
+  tag: v0.15.0
 
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
@@ -65,9 +65,9 @@ notifications:
 schwab:
   registration: "ddowell-individual"
 
-# The market database, read-only as the notify role (SELECT on five tables,
-# timescaledb migration 010). The morning job needs it; the close summary
-# reads fills and earnings dates from it and still goes out without it.
+# The market database, read-only as the notify role (SELECT on six tables,
+# timescaledb migrations 010 and 040). Every job needs it: the close summary is
+# built from its account and position snapshots.
 database:
   host: "timescaledb.schwab-ddowell.svc.cluster.local"
   port: 5432
@@ -78,12 +78,6 @@ database:
   sslMode: require
   # The same OpenBao value the timescaledb chart gives the managed role.
   secretPath: "secret/data/schwab-ddowell/timescaledb/notify"
-
-vault:
-  addr: "http://openbao.openbao.svc.cluster.local:8200"
-  kubeRole: "schwab-ddowell-role"
-  secretPath: "secret/data/schwab-ddowell/schwab"
-  tokenPath: "secret/data/schwab-ddowell/tokens/individual"
 
 resources:
   requests:

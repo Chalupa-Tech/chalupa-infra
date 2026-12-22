@@ -50,6 +50,13 @@ name: Reusable Go CI
 # `skip`. It reads check runs, so the caller grants `checks: read` (with
 # `contents: read`); without it everything runs. A skipped job reports
 # "skipped", which a required check accepts.
+#
+# Test results from one push to the next (platform phase-169): `go test` skips
+# a package whose code and files have not changed ("(cached)"). Build & Test
+# has a Go cache of its own for that, kept after each green run. Under
+# setup-go's key it shared one with Lint, which ends first and saved a cache
+# with no test results in it, so every later push tested everything again.
+# A caller with timescaledb_image or test_env reuses no result, only compiled code.
 
 on:
   workflow_call:
@@ -224,12 +231,58 @@ jobs:
         run: echo "::notice title=ci-tested-tree::build tree=$(git rev-parse 'HEAD^{tree}') config=${CONFIG:-none}"
 
       - name: Set up Go
+        id: go
         uses: actions/setup-go@v6
         with:
           go-version: ${{ inputs.go_version }}
-          # Off on our own runner (label chalupa-fw): its Go caches stay on its
-          # disk, and saving them to GitHub from there held a job for 17 minutes.
-          cache: ${{ (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw' }}
+          cache: false   # its key is Lint's too (header comment)
+
+      # `go test` knows a file a test read by its size and time, and a checkout
+      # gives every file the time it ran, so no package that reads a file was
+      # ever cached. Each file and directory gets a time made from its hash: the
+      # same content the same time, other content another.
+      - name: Give each file a time made from its content
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, os, subprocess
+          def stamp(path, sha):   # 56 bits of the hash, as nanoseconds from 2000 to 2002
+              t = 946684800 * 10**9 + int(sha[:14], 16)
+              os.utime(path, ns=(t, t))
+          out = subprocess.run(["git", "ls-tree", "-r", "-t", "-z", "HEAD"], check=True, capture_output=True).stdout
+          for entry in filter(None, out.split(b"\0")):
+              meta, path = entry.split(b"\t", 1)
+              mode, _, sha = meta.split()
+              # A file by its bytes here, which .gitattributes can make other than Git's. No link: its
+              # time would be its target's.
+              if mode in (b"100644", b"100755"):
+                  with open(path, "rb") as f:
+                      stamp(path, hashlib.sha256(f.read()).hexdigest())
+              elif mode == b"040000":
+                  stamp(path, sha)
+          root = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], check=True, capture_output=True, text=True)
+          stamp(".", root.stdout)
+          PY
+
+      # Newest first: the last green run of this pull request, or the base
+      # branch's when it has none yet. Go itself keeps results of other flags
+      # and other values of the variables a test read apart.
+      # Off on our own runner (label chalupa-fw): its Go caches stay on its
+      # disk, and saving them to GitHub from there held a job for 17 minutes.
+      - name: Where Go keeps its caches
+        id: caches
+        run: |
+          echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the Go build and test cache
+        if: (inputs.runner || vars.CI_RUNNER) != 'chalupa-fw'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.caches.outputs.modules }}
+            ${{ steps.caches.outputs.build }}
+          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}-
 
       # setup-go v6 sets GOTOOLCHAIN=local; v5 left Go's own default (auto), so a
       # caller whose go.mod asks for a newer toolchain than go_version still built.
@@ -261,12 +314,14 @@ jobs:
         env:
           TEST_ENV: ${{ inputs.test_env }}
           RACE: ${{ inputs.race }}
+          CI_WF_DATABASE: ${{ inputs.timescaledb_image }}
         run: |
           # test_env arrives through env, never expanded into this script:
           # a value is data, not shell source.
           # Only keys of the form *_TEST_* are taken, so an input cannot change
           # RACE, GOFLAGS, PATH or anything else that decides what runs.
-          RACE_FLAG="$RACE"
+          RACE_FLAG="$RACE" DB_IMAGE="$CI_WF_DATABASE"
+          unset CI_WF_DATABASE   # the tests' environment is the caller's
           while IFS= read -r line; do
             [ -z "$line" ] && continue
             if [[ "$line" != *=* ]]; then
@@ -280,11 +335,13 @@ jobs:
             fi
             export "$line"
           done <<< "$TEST_ENV"
-          if [ "$RACE_FLAG" = "true" ]; then
-            go test -race -v ./...
-          else
-            go test -v ./...
-          fi
+          ARGS=(-v)
+          if [ "$RACE_FLAG" = "true" ]; then ARGS+=(-race); fi
+          # The database is new in every run and Go does not know a test read it, nor a
+          # variable read before the tests start: a caller with either reuses no result,
+          # only what was compiled.
+          if [ -n "$DB_IMAGE$TEST_ENV" ]; then ARGS+=(-count=1); fi
+          go test "${ARGS[@]}" ./...
 
   lint:
     name: Lint
