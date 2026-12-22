@@ -39,6 +39,7 @@ RIG_NAMESPACE=sharadar python3 rig_job.py trial criteria/monthly/<trial>.md
 RIG_NAMESPACE=sharadar python3 rig_job.py publish
 ```
 
+`check-login` passes when it prints `"login": "sharadar_rig"`, `"read": 2`, `"ways": 0` and `"allowed": 0`.
 It connects to this namespace's database only, as `sharadar_rig` (Sharadar migration 005): SELECT on the schema `sharadar` and nothing else.
 It has no login for the market database, so a trial on free data runs in `ranking-rig`, uncounted; the rig refuses a counted one on those prices anyway. Carrying Sharadar's prices on with Schwab's is data-estate phase 3zb's.
 What a trial may do with the rows is decided by py-ranking-rig's `rig/gates.yaml`, not here: every Sharadar gate is closed, so a trial is refused until the operator opens `cache`.
