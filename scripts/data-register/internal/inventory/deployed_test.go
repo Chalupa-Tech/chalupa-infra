@@ -80,6 +80,21 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 	if err != nil || len(apps) != 1 || apps[0] != (App{Name: "observability", Path: obs, Namespace: "observability"}) {
 		t.Fatalf("%v %v", apps, err)
 	}
+	// a single Application is one too, or a bad one is refused
+	const one = "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: one}\nspec:\n  source: {repoURL: " + RepoURL + ", targetRevision: HEAD, path: k8s/apps/one}\n  destination: {namespace: one}\n"
+	write(t, root, "k8s/apps/one/r.yaml", "kind: A\n")
+	write(t, root, BootstrapDir+"/one.yaml", one)
+	if apps, err := Apps(root); err != nil || len(apps) != 2 || apps[0].Name != "one" && apps[1].Name != "one" {
+		t.Errorf("%v %v", apps, err)
+	}
+	write(t, root, BootstrapDir+"/one.yaml", strings.Replace(one, "source: {", "source: [", 1))
+	if apps, err := Apps(root); err == nil {
+		t.Errorf("a source that is a list: %v", apps)
+	}
+	write(t, root, BootstrapDir+"/one.yaml", strings.Replace(one, "  source: {repoURL: "+RepoURL+", targetRevision: HEAD, path: k8s/apps/one}\n", "  source: 5\n", 1))
+	if apps, err := Apps(root); err == nil {
+		t.Errorf("a source that is a number: %v", apps)
+	}
 	for name, c := range map[string][2]string{
 		"Helm values":              {"        path: '{{path}}'\n", "        path: '{{path}}'\n        helm: {values: 'a: 1'}\n"},
 		"a recursive directory":    {"        path: '{{path}}'\n", "        path: '{{path}}'\n        directory: {recurse: true}\n"},

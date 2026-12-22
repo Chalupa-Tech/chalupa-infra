@@ -648,6 +648,8 @@ func TestDriftSeesEveryLiveJob(t *testing.T) {
 			[]string{"public.b: retention drop_after 1 day declared in `f` and left paused, and a live job runs it"}},
 		{"declared paused, and paused", []Declared{{Table: "public.b", Policy: "retention", Setting: "drop_after", Interval: iv("1 day"), File: "f", Paused: true}}, []snapshot.Job{job("retention", "public.b", one("1 day"), "not scheduled")}, nil},
 		{"a refresh window", c, []snapshot.Job{refresh}, []string{"public.c: refresh end_offset 01:00:00 declared in `f`, live job has 02:00:00"}},
+		{"an unbounded window, as declared", []Declared{{Table: "public.c", Policy: "refresh", Setting: "start_offset", File: "f",
+			Interval: value.Value{State: value.NotApplicable, Kind: value.Word, Set: "interval", Why: value.Unlimited}}}, []snapshot.Job{open}, nil},
 		{"an unbounded window", c, []snapshot.Job{open}, []string{"public.c: refresh start_offset 3 days declared in `f`, not compared: live unlimited"}},
 	} {
 		if got := Drift(x.declared, x.jobs); strings.Join(got, "\n") != strings.Join(x.want, "\n") {
@@ -684,7 +686,6 @@ func TestContractDriftSeesEveryRetentionJob(t *testing.T) {
 		{"a pause not read", stated("30", "d"), []snapshot.Job{unread}, 1},
 		{"unlimited, by creation age", stated("unlimited", ""), []snapshot.Job{created}, 1},
 		{"unlimited", stated("unlimited", ""), nil, 0},
-		{"no setting that defines it", stated("30", "d"), []snapshot.Job{job("retention", "public.a", nil, "")}, 1},
 		{"part of a month", stated("1.5", "mon"), []snapshot.Job{after("1 mon")}, 1},
 		{"part of a month, no job", stated("0.5", "y"), nil, 1},
 		{"not stated", stated("unknown", ""), nil, 0},
@@ -697,5 +698,10 @@ func TestContractDriftSeesEveryRetentionJob(t *testing.T) {
 		} else if len(got) != x.lines {
 			t.Errorf("%s: %v", x.name, got)
 		}
+	}
+	// a job whose defining setting is not there is not said to do anything
+	got := ContractDrift(stated("30", "d"), []snapshot.Job{job("retention", "public.a", nil, "")})
+	if len(got) != 1 || !strings.Contains(got[0], "not compared: the live job does not name one setting") {
+		t.Errorf("no setting that defines it: %v", got)
 	}
 }

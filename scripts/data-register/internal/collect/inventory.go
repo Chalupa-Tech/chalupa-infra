@@ -1096,17 +1096,16 @@ func (c *Collector) readVolumes() {
 		// node's whole filesystem for it, not the volume.
 		// A claim younger than the reads' lookback may be answered with its
 		// predecessor's last sample.
-		v.Used = value.When(nominal, value.Unread(value.Bytes, value.LocalPath), value.When(c.settled(v.Created), get(now, k, value.NoSample), value.Unread(value.Bytes, value.NoSample)))
+		v.Used = value.When(nominal, value.Unread(value.Bytes, value.LocalPath), value.When(c.reaches(v.Created, 0), get(now, k, value.NoSample), value.Unread(value.Bytes, value.NoSample)))
 		// A sample from before the claim was created is its predecessor's,
 		// under the same name: growth reaches back only within this claim's
 		// own life, and a claim whose creation cannot be read has no known
 		// history (Codex review 345 #3, e2#66, e4#39).
 		past := func(m map[string]value.Value, days float64, reach value.Value) value.Value {
-			age, ok := c.ageDays(v.Created)
-			switch {
-			case !ok:
+			switch own := c.reaches(v.Created, days); {
+			case !own.Known():
 				return value.Unread(value.Bytes, value.Missing)
-			case age < days:
+			case !own.True():
 				return value.NA(value.Bytes, value.Young)
 			}
 			return value.When(reach, get(m, k, value.NoSample), value.NA(value.Bytes, value.NoSample))
@@ -1342,11 +1341,11 @@ func (c *Collector) readDatabase() {
 	switch v, l := c.s.Volume(c.Cfg.DB.Namespace + "/" + c.Cfg.DB.Pod); l {
 	case value.Found:
 		db.DaysToFull = v.DaysToFull
-		db.Bytes = value.When(c.settled(v.Created), db.Bytes, value.Unread(value.Bytes, value.NoSample))
-		switch age, ok := c.ageDays(v.Created); {
-		case !ok:
+		db.Bytes = value.When(c.reaches(v.Created, 0), db.Bytes, value.Unread(value.Bytes, value.NoSample))
+		switch own := c.reaches(v.Created, 7); {
+		case !own.Known():
 			then = value.Unread(value.Bytes, value.Missing)
-		case age < 7:
+		case !own.True():
 			then = value.NA(value.Bytes, value.Young)
 		}
 	default:

@@ -75,6 +75,11 @@ func TestNumbersKeepTheirText(t *testing.T) {
 	if v := docOf(t, &Fetcher{}, `{"x":9007199254740993}`).Cap("x", value.Bytes, 1); v.Known() {
 		t.Errorf("a byte cap the float rounds: %v", v)
 	}
+	for text, want := range map[string]bool{"0": true, "874366": true, "-1": false, "x": false, "5.5": false, "": false} {
+		if v := docOf(t, &Fetcher{}, `{"x":"`+text+`"}`).NumText("x", value.Count); v.Known() != want {
+			t.Errorf("the count %q: %v", text, v)
+		}
+	}
 	d := docOf(t, &Fetcher{}, `{"x":"9007199254740993"}`)
 	if v := d.NumText("x", value.Count); v.Known() || d.OK() {
 		t.Errorf("a count the float rounds: %v, and the document reads well: %v", v, d.OK())

@@ -195,13 +195,19 @@ func TestLogTotalIsOfEveryPod(t *testing.T) {
 	}
 	for _, call := range c.Calls() {
 		if routeOf(call.Args) == "logsql" {
-			if q, _ := url.QueryUnescape(strings.Join(call.Args, " ")); !strings.Contains(q, "by (namespace, pod, container)") || strings.Contains(q, "limit 10") {
+			if q, _ := url.QueryUnescape(strings.Join(call.Args, " ")); !strings.Contains(q, "by (namespace, pod, container)") || strings.Contains(q, "limit 10") || !strings.Contains(q, fmt.Sprintf("limit %d", maxLogRows+1)) {
 				t.Errorf("the log query ranks, or drops the pod: %s", q)
 			}
 		}
 	}
 	var b strings.Builder
 	for i := 0; i <= maxLogRows; i++ {
+		if i == maxLogRows {
+			// as many as the bound, and no more: the answer was not cut
+			if d := run(t, logWorld(b.String())).Datasets["obs.vl"]; len(factsOf(d, "log.other")) != 1 {
+				t.Errorf("an answer at its bound is whole: %v", d.Problems)
+			}
+		}
 		b.WriteString(logLine("schwab-ddowell", fmt.Sprintf("p-%d", i), "x", 1))
 	}
 	if d := run(t, logWorld(b.String())).Datasets["obs.vl"]; len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:workloads", "partial") {
@@ -236,8 +242,8 @@ func TestEmptyLogAnswerWithPodsRunning(t *testing.T) {
 		}
 		return b, nil
 	}}
-	if d := run(t, none).Datasets["obs.vl"]; hasProblem(d, "logsql:workloads", "empty") {
-		t.Errorf("nothing runs in scope, and an empty log is a fault: %v", d.Problems)
+	if d := run(t, none).Datasets["obs.vl"]; hasProblem(d, "logsql:workloads", "empty") || !hasProblem(d, "kube:store-endpoints", "not-found") {
+		t.Errorf("the store does not run, and its answer is judged: %v", d.Problems)
 	}
 }
 
@@ -614,7 +620,19 @@ func TestClaimYoungerThanTheLookback(t *testing.T) {
 	if s := made(time.Hour); !volumeOf(t, s, "schwab-ddowell/timescaledb-1").Used.Known() || !s.Database.Bytes.Known() {
 		t.Fatal("an hour-old claim: not read")
 	}
-	s := made(time.Minute)
+	// seven days and a minute: the sample of seven days ago may be from
+	// before the claim
+	s := made(7*day + time.Minute)
+	if g := volumeOf(t, s, "schwab-ddowell/timescaledb-1").Growth7d; g.Known() || g.Why != value.Young {
+		t.Errorf("a volume's growth from its predecessor's sample: %v", g)
+	}
+	if g := s.Database.Growth7d; g.Known() || g.Why != value.Young {
+		t.Errorf("a database's growth from its predecessor's sample: %v", g)
+	}
+	if g := made(7*day + time.Hour).Database.Growth7d; !g.Known() {
+		t.Errorf("a claim older than the sample: %v", g)
+	}
+	s = made(time.Minute)
 	if u := volumeOf(t, s, "schwab-ddowell/timescaledb-1").Used; u.Known() {
 		t.Errorf("a minute-old claim's use may be its predecessor's: %v", u)
 	}
@@ -636,10 +654,18 @@ func TestConsumerOnTwoFollowers(t *testing.T) {
 	if st == nil || len(st.Consumers) != 2 {
 		t.Fatalf("the consumer is missing: %v", st)
 	}
+	seen := false
 	for _, c := range st.Consumers {
-		if c.Name.Text == "market-store" && (c.Filters.Known() || c.Kind.Known() || c.Pending.Known() || c.Paused.Known()) {
+		if c.Name.Text == "market-store-events" {
+			continue
+		}
+		seen = true // its name is no name of this stream's, and is withheld
+		if c.Filters.State != value.NotRead || c.Kind.State != value.NotRead || c.Pending.State != value.NotRead || c.Paused.State != value.NotRead {
 			t.Errorf("one follower's copy taken: %+v", c)
 		}
+	}
+	if !seen {
+		t.Error("the consumer is missing")
 	}
 }
 

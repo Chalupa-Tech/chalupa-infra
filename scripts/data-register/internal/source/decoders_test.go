@@ -345,9 +345,30 @@ func TestFamiliesSumIsExact(t *testing.T) {
 		if p != nil {
 			t.Fatal(p)
 		}
+		// a number that is no whole count or bytes may be rounded
+		if got := fs.Sum("m", "type", "", value.Seconds); !got.Known() {
+			t.Errorf("%s, as seconds: %v", name, got)
+		}
+		if got := fs.Sum("m", "type", "", value.Bytes); got.Known() != c.ok {
+			t.Errorf("%s, as bytes: %v", name, got)
+		}
 		if got := fs.Sum("m", "type", "", value.Count); got.Known() != c.ok || c.ok && got.F() != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+// A metric with no labels is its one sample.
+func TestFamiliesSumOfOneSample(t *testing.T) {
+	fs, p, _, _ := fam(t, "m 5\nn{a=\"1\"} 5\n")
+	if p != nil {
+		t.Fatal(p)
+	}
+	if got := fs.Sum("m", "", "", value.Count); !got.Known() || got.F() != 5 {
+		t.Errorf("one sample: %v", got)
+	}
+	if got := fs.Sum("n", "", "", value.Count); got.Known() {
+		t.Errorf("a sample with a label: %v", got)
 	}
 }
 

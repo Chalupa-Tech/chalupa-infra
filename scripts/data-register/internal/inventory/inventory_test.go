@@ -138,6 +138,26 @@ func TestStreams(t *testing.T) {
 	}
 }
 
+// A stream two rule files name is said to be in the first of them by name,
+// whatever order they are read in; an object keeps its document's number.
+func TestStreamInTwoFiles(t *testing.T) {
+	root := t.TempDir()
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
+	const a, z = "k8s/apps/a", "k8s/platform/z"
+	deploys(t, root, "", obs, a, z)
+	write(t, root, a+"/r.yaml", strings.ReplaceAll(hiddenRule, "HIDDEN", "EVENTS"))
+	write(t, root, z+"/r.yaml", strings.ReplaceAll(hiddenRule, "HIDDEN", "EVENTS"))
+	for i := 0; i < 20; i++ {
+		if s, err := Streams(root); err != nil || s["EVENTS"] != a+"/r.yaml" {
+			t.Fatalf("%v %v", s, err)
+		}
+	}
+	os, err := objects("f", "kind: A\n---\nkind: List\nitems: [{kind: B}]\n")
+	if err != nil || len(os) != 2 || os[0].doc != 1 || os[1].doc != 2 {
+		t.Errorf("%v %v", os, err)
+	}
+}
+
 // Acceptance case 7: a stream named only in a regular-expression matcher is
 // a stream the alert rules name; phase 1's pattern took only stream_name="X"
 // and missed it. A matcher whose streams cannot be listed is an error.

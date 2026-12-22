@@ -78,19 +78,20 @@ type Collector struct {
 // Calls is every call the last Collect made, in order (for tests).
 func (c *Collector) Calls() []source.Call { return c.src.Calls }
 
-// settled is the flag "the object was created longer ago than an instant
-// query looks back": a sample read now is then its own, not one its
+// reaches is the flag "a sample read as of so many days ago is the
+// object's own": it was created longer ago than that and the time an
+// instant query looks back for a sample, or the sample may be one its
 // predecessor of the same name left.
-func (c *Collector) settled(created value.Value) value.Value {
+func (c *Collector) reaches(created value.Value, days float64) value.Value {
 	back, err := time.ParseDuration(c.src.Lookback)
 	if err != nil {
 		return value.Unread(value.Flag, value.Missing)
 	}
-	days, ok := c.ageDays(created)
+	age, ok := c.ageDays(created)
 	if !ok {
 		return value.Unread(value.Flag, value.Missing)
 	}
-	return value.AtLeast(value.Of(value.Days, days), back.Hours()/24)
+	return value.AtLeast(value.Of(value.Days, age), days+back.Hours()/24)
 }
 
 // inScope reports whether the register covers a namespace.

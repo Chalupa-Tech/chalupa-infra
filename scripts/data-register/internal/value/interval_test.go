@@ -42,7 +42,7 @@ func TestSameInterval(t *testing.T) {
 func TestIntervalOf(t *testing.T) {
 	for _, c := range []struct{ n, unit, want string }{
 		{"14", "d", "14 days"}, {"0.25", "d", "06:00:00"}, {"1.5", "d", "1 day 12:00:00"}, {"2", "w", "14 days"}, {"168", "h", "168:00:00"},
-		{"1", "y", "1 year"}, {"14", "mon", "1 year 2 mons"}, {"0.5", "mon", ""}, {"0.0000001", "s", ""}, {"1", "fortnight", ""}, {"99999999999999", "d", ""},
+		{"1", "y", "1 year"}, {"0", "d", "00:00:00"}, {"-1", "d", ""}, {"14", "mon", "1 year 2 mons"}, {"0.5", "mon", ""}, {"0.0000001", "s", ""}, {"1", "fortnight", ""}, {"99999999999999", "d", ""},
 	} {
 		n, _ := new(big.Rat).SetString(c.n)
 		if got, ok := IntervalOf(n, c.unit); got != c.want || ok != (c.want != "") {
@@ -68,7 +68,7 @@ func TestUnixTime(t *testing.T) {
 	if v := UnixTime(Unread(Seconds, NoSample)); v.State != NotRead || v.Kind != Time || v.Why != NoSample {
 		t.Errorf("a number not read: %v", v)
 	}
-	for _, f := range []float64{0, -5, 1e18, 9.3e18} {
+	for _, f := range []float64{0, -5, 1 << 33, 1e18, 9.3e18} {
 		if v := UnixTime(Of(Seconds, f)); v.Known() {
 			t.Errorf("%v seconds is no time: %v", f, v)
 		}
@@ -79,12 +79,24 @@ func TestSumPastAFloat(t *testing.T) {
 	if v := Sum(Bytes, Of(Bytes, 1<<52), Of(Bytes, 1<<52), Of(Bytes, 1)); v.Known() {
 		t.Errorf("a sum the float rounds: %v", v)
 	}
+	if v := Sum(Count, Of(Count, 1<<52), Of(Count, 1<<52), Of(Count, 1)); v.Known() {
+		t.Errorf("a count the float rounds: %v", v)
+	}
+	if v := Sum(Seconds, Of(Seconds, 1<<52), Of(Seconds, 1<<52)); !v.Known() {
+		t.Errorf("a length of time need not be whole: %v", v)
+	}
 }
 
 func TestRetentionFlagIsANumber(t *testing.T) {
 	for _, s := range []string{"NaN", "nan", "NaNM", "Inf"} {
 		if InSet("duration-flag", s) {
 			t.Errorf("%q is a retention", s)
+		}
+	}
+	// VictoriaMetrics takes 0 to 1200 months, both included
+	for s, want := range map[string]bool{"0": true, "0M": true, "1200": true, "1200M": true, "1201": false, "1201M": false, "-1": false, "-1M": false} {
+		if InSet("duration-flag", s) != want {
+			t.Errorf("%q a retention: want %v", s, want)
 		}
 	}
 }

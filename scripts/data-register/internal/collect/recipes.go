@@ -626,13 +626,10 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	if len(lines) == 0 {
-		// judged by the register's own namespaces, not by what the store
-		// took from every other: a container running there writes logs, so
-		// a day without a line is a bad answer; with none running it is
-		// nothing to say
-		if len(c.inv.running) > 0 {
-			problem(d, "logsql:workloads", source.Empty)
-		}
+		// the store that answered runs in one of the register's own
+		// namespaces (served), and a container running there writes logs:
+		// a day without a line is a bad answer
+		problem(d, "logsql:workloads", source.Empty)
 		return
 	}
 	// each pod's container once: a repeated row, or one without a
