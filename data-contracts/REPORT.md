@@ -721,7 +721,7 @@ Limitations: After a restore of the TimescaleDB database from backup, delete the
 
 The key-value bucket LISTINGS_FILERS (JetStream stream KV_LISTINGS_FILERS) in which go-event-feed keeps, per SEC company, whether its recent filings hold a form only a fund files, so the listing snapshot's SEC rows carry it without reading every company's submissions every night (market-data phase 54).
 Read and written only by go-event-feed's listing snapshot (key cik.<n>, value {"fund_forms", "registered_fund", "bdc", "checked_at"}; the middle two, from market-data phase 54b, say what the company is now). A value is sent on the company's SEC rows as filer; one 30 days old or more is read again, and sent as it is until a read replaces it; at most LISTINGS_FILER_LOOKUPS companies with none or an older one are asked for from SEC's submissions each run (a failed read counts), those recorded with fund_forms true and without the middle two first, then never read. The bucket is declared on first use and again after any failed read or write.
-Limitations: A value is SEC's recent filings as of checked_at: a company that starts filing a fund's form is seen when it is next read, 30 days after the last read at the earliest and later when the lookup budget, SEC's pause or a failed read puts it off (eventfeed_listing_filers{state="stale"} counts the companies sent on a value 30 days old or more). Losing the bucket sends SEC rows without filer until the companies are read again, about 1,500 a night, and go-market-store keeps each symbol's class meanwhile; no data is lost with it. A key nobody can read is read again. History 1, file storage, no age limit; keys of companies that left the SEC's file stay (about 8,000 keys of about 80 bytes).
+Limitations: A value is SEC's recent filings as of checked_at: a company that starts filing a fund's form is seen when it is next read, 30 days after the last read at the earliest and later when the lookup budget, SEC's pause or a failed read puts it off (eventfeed_listing_filers{state="stale"} counts the companies sent on a value 30 days old or more). A business development company whose election has left SEC's window of about 1,000 recent filings is one by this record alone until a withdrawal (N-54C) is seen (TSLX is near it, 2026-12-21), so after a loss of the bucket its bdc reads false. Losing the bucket sends SEC rows without filer until the companies are read again, about 1,500 a night, and go-market-store keeps each symbol's class meanwhile; no data is lost with it. A key nobody can read is read again. History 1, file storage, no age limit; keys of companies that left the SEC's file stay (about 8,000 keys of about 80 bytes).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -2015,7 +2015,7 @@ Limitations: A date can have several complete runs (two polls on one New York da
 | Replaceability | derived |
 | Producer | none |
 | Transport | direct |
-| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016); go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms, is_registered_fund and is_bdc in the run with the latest snapshot_date before a new run's date, completed by the new row's received_at, whose declared row_counts name all three sources (the latest completed_at on that date), to type the new run's exchange rows (market-data phase 54); public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql): the newest complete run of each date after the latest date it has recorded (operator skips included), once, in date order: a date that completes after a later one is recorded is never read; go-schwab-feed's price universe and asset-type symbols (internal/feed/prices_db.go), as pricereader: the latest complete run; go-event-feed's wide headline list (internal/widelist/widelist.go), as pricereader: the latest complete run's common stocks; the view listing_snapshots_latest |
+| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016); go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms, is_registered_fund and is_bdc in the run with the latest snapshot_date before a new run's date, completed by the new row's received_at, whose declared row_counts name all three sources (the latest completed_at on that date), to type the new run's exchange rows (market-data phase 54); public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql): the newest complete run of each date after the latest date it has recorded (operator skips included), once, in date order: a date that completes after a later one is recorded is never read; go-schwab-feed's price universe and asset-type symbols (internal/feed/prices_db.go), as pricereader: the latest complete run; go-event-feed's wide headline list (internal/widelist/widelist.go), as pricereader: the latest complete run's common stocks; the view listing_snapshots_latest |
 | Clock | event: snapshot_date, inherited, receipt: completed_at, inherited |
 | Policy | retention: (declared: none, live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |
@@ -3104,7 +3104,7 @@ Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about wh
 |---|---|
 | Objects | securities (`public.securities`) |
 | Replaceability | irreplaceable |
-| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql) |
+| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql) |
 | Transport | direct |
 | Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031) |
 | Clock | event: first_seen, the snapshot date, receipt: recorded_at |
@@ -3142,7 +3142,7 @@ Limitations: A date is read once: a later complete run of the same date changes 
 |---|---|
 | Objects | security_id_runs (`public.security_id_runs`) |
 | Replaceability | irreplaceable |
-| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql) |
+| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql) |
 | Transport | direct |
 | Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); rig record, as rig_reader, for whether the listing of its entries' date was read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
 | Clock | event: snapshot_date, receipt: processed_at |
@@ -3180,7 +3180,7 @@ Limitations: Starts on 2026-12-08. The schwab and finra symbols are made by rule
 |---|---|
 | Objects | security_symbols (`public.security_symbols`) |
 | Replaceability | irreplaceable |
-| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql) |
+| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql) |
 | Transport | direct |
 | Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031) |
 | Clock | event: valid_from and valid_to, snapshot dates, receipt: recorded_at |

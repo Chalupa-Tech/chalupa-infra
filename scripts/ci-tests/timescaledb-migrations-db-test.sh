@@ -2629,9 +2629,14 @@ same031 GONE 2090-04-11 GONE 2090-04-13 "back under another type, by its number"
 other031 HNDF 2090-04-11 HNDF 2090-04-12 "a fund's symbol given to a company"
 other031 PREF 2090-04-11 PREF 2090-04-12 "preferred to fund, two kinds"
 other031 TWIN 2090-04-11 TWIN 2090-04-13 "a number that two of one kind have, of two types"
-if out="$(listing031 2090-04-14 "BAD|Bad|etf|1" 2>&1)"; then fail "041: an unknown type was stored"; fi
+run041="$(sql "SELECT gen_random_uuid()")"
+sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$run041', '2090-04-14', 'loading')"
+row041() { sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, security_class, is_registered_fund, is_bdc, raw, received_at)
+                VALUES ('$run041', '2090-04-14', 'sec_company_tickers', '$1', '$2', false, true, '{}', now())"; }
+row041 GOOD bdc || fail "041: a bdc row was refused"
+if out="$(row041 BAD etf 2>&1)"; then fail "041: an unknown type was stored"; fi
 grep -q listing_snapshots_security_class_check <<<"$out" || fail "041: wrong refusal of an unknown type: $out"
-sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE snapshot_date = '2090-04-14'; DELETE FROM listing_snapshots WHERE snapshot_date = '2090-04-14'"
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE run_id = '$run041'; DELETE FROM listing_snapshots WHERE run_id = '$run041'"
 [ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name IN ('listing_snapshots', 'listing_snapshots_latest') AND column_name IN ('is_registered_fund', 'is_bdc')")" = 4 ] || fail "041: the SEC's facts are not on the table and its view"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 tagged="INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02'"
