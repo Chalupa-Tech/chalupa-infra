@@ -30,6 +30,12 @@ printf 'apiVersion: v2\nname: rules\nversion: 0.0.0\n' >"$work/chart/Chart.yaml"
 cp "$root/k8s/platform/observability/templates/alert-rules.yaml" "$work/chart/templates/"
 helm template rules "$work/chart" >"$work/render.yaml"
 helm template rig "$root/k8s/apps/ranking-rig" >"$work/rig.yaml"
+# suspended FILE CRONJOB: prints the named CronJob's spec.suspend, or "absent".
+suspended() {
+  python3 -I -c 'import sys, yaml
+d = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "CronJob" and d["metadata"]["name"] == sys.argv[2]]
+print(d[0]["spec"].get("suspend") if d else "absent")' "$1" "$2"
+}
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" >"$work/feed.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.25.0 --set prices.monthEnd.suspend=true >"$work/feed-old.yaml"
 # The month-end load, on by default, is refused on a feed before v0.26.0, and
@@ -40,7 +46,15 @@ for tag in v0.25.0 v0.25.1; do
   fi
   grep -q "image.tag $tag does not know PRICES_MONTH_END" "$work/refused.txt" || fail "feed $tag refused for another reason: $(cat "$work/refused.txt")"
   helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" --set prices.monthEnd.suspend=true >"$work/feed-off.yaml"
-  if grep -q "name: go-schwab-feed-prices-month-end$" "$work/feed-off.yaml"; then fail "a suspended month-end CronJob beside feed $tag"; fi
+  [ "$(suspended "$work/feed-off.yaml" go-schwab-feed-prices-month-end)" = absent ] || fail "a suspended month-end CronJob beside feed $tag"
+done
+# From v0.26.0 the switch is obeyed both ways.
+for tag in v0.26.0 v0.29.0; do
+  for want in True False; do
+    flag=$([ "$want" = True ] && echo true || echo false)
+    helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag="$tag" --set prices.monthEnd.suspend="$flag" >"$work/feed-switch.yaml"
+    [ "$(suspended "$work/feed-switch.yaml" go-schwab-feed-prices-month-end)" = "$want" ] || fail "feed $tag: month-end suspend is not $want"
+  done
 done
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
@@ -53,8 +67,11 @@ for tag in v0.11.0 v0.9.1 0.11.9; do
 done
 for tag in v0.12.0 v0.12.1 v1.0.0; do
   helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set image.tag="$tag" >"$work/rig-on.yaml" || fail "monthly.enabled refused on rig $tag"
-  grep -q "^  suspend: false$" "$work/rig-on.yaml" || fail "rig-monthly suspended on rig $tag"
+  [ "$(suspended "$work/rig-on.yaml" rig-monthly)" = False ] || fail "rig-monthly suspended on rig $tag"
+  helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=false --set image.tag="$tag" >"$work/rig-off.yaml"
+  [ "$(suspended "$work/rig-off.yaml" rig-monthly)" = True ] || fail "rig-monthly runs on rig $tag with monthly.enabled=false"
 done
+[ "$(suspended "$work/rig.yaml" rig-monthly)" = True ] || fail "rig-monthly is not suspended by default"
 
 ROOT="$root" WORK="$work" python3 -I - <<'PY' || fail "the rendered charts"
 import os, re, yaml
