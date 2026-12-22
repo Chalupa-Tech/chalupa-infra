@@ -164,6 +164,8 @@ jobs:
               - 'k8s/apps/schwab/go-event-feed/values.yaml'
               - '.github/workflows/validate-infra.yml'
             natslogins:
+              - 'k8s/platform/nats/**'
+              - 'scripts/ci-tests/nats-config-test.py'
               - 'k8s/platform/vector/**'
               # The version the setup test runs.
               - 'k8s/platform/openbao/values.yaml'
@@ -559,6 +561,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check the rendered NATS config
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 scripts/ci-tests/nats-config-test.py
 
       - name: Test the refusal counter on lines the server wrote
         run: |

@@ -1,0 +1,92 @@
+# The logins NATS will require (data-boundaries phase 3a). One OpenBao path per
+# login, each with `username` and `password`; a service's own chart reads the
+# same path, so server and client cannot differ except while one is refreshing.
+# The role, its policy (exactly the paths below) and the generated values are
+# set up by Ansible: openbao_setup, tasks/nats_logins_setup.yml.
+#
+# auth.conf holds no rules yet: NATS stays open and ignores a login a client
+# sends. cluster.conf holds the members' routes with their login in the URLs,
+# which no member requires yet. Both change by editing the template here; the
+# reloader then reloads each server, with no restart.
+#
+# Reload traps (each tested on 2.12.15, go-platform natsconn/serverauth*_test.go):
+#   - going back to an auth.conf with no rules drops every client that sent a
+#     login once; it reconnects at once;
+#   - a changed or removed route URL makes the server log the old one whole, password
+#     included ("Removed route ..."), so do not change the members' password by a
+#     reload.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nats-auth-reader
+  namespace: nats
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: nats-auth
+  namespace: nats
+spec:
+  provider:
+    vault:
+      server: "http://openbao-active.openbao.svc.cluster.local:8200"
+      path: "secret"
+      version: "v2"
+      auth:
+        kubernetes:
+          mountPath: "kubernetes"
+          role: "nats-auth-reader-role"
+          serviceAccountRef:
+            name: nats-auth-reader
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: nats-auth
+  namespace: nats
+  annotations:
+    # It owns the Secret the members mount, so a revert must not take it away.
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: nats-auth
+    kind: SecretStore
+  target:
+    name: nats-auth
+    creationPolicy: Owner
+    template:
+      data:
+        # Nothing from OpenBao goes in as it is: go-schwab-auth may write
+        # anywhere under the tenant's path, and a value with a line break or a
+        # quote would become server config. So the names come from the chart, and
+        # a password is checked first. When a check fails External Secrets keeps
+        # the Secret it has, and the ExternalSecret is not Ready.
+        # The Secret exists only once every path below was read.
+        auth.conf: |
+          # No rules yet: NATS accepts every client. Logins ready to be required:
+          {{- range .Values.auth.logins }}
+          #   {{ .name }}
+          {{- end }}
+        cluster.conf: |
+          {{ `{{- if not (regexMatch "^[0-9a-f]{64}$" .cluster_route_password) }}{{ fail "cluster-route: the password is not 64 hex characters" }}{{ end }}` }}
+          routes = [
+          {{- range $i := until (int .Values.nats.config.cluster.replicas) }}
+            "nats://cluster-route:{{ "{{ .cluster_route_password }}" }}@nats-{{ $i }}.nats-headless:6222"
+          {{- end }}
+          ]
+  data:
+    {{- range .Values.auth.logins }}
+    {{- $login := . }}
+    {{- range list "username" "password" }}
+    - secretKey: {{ snakecase $login.name }}_{{ . }}
+      remoteRef:
+        key: {{ $login.path }}
+        property: {{ . }}
+        {{- if eq $login.name "cluster-route" }}
+        # Pinned, so that a new version in OpenBao does not reach the members by
+        # itself: the reload would log the old password (see the top).
+        version: "1"
+        {{- end }}
+    {{- end }}
+    {{- end }}
