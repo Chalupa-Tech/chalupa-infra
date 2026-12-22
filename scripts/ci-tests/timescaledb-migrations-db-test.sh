@@ -2807,5 +2807,13 @@ done
 # 020's default privileges would give marketstore writes on a new table; 040 takes them back.
 [ "$(sql "SELECT has_table_privilege('marketstore', 'nyse_closures', 'INSERT, UPDATE, DELETE, TRUNCATE')")" = f ] \
   || fail "040: marketstore can write the closures"
+echo "== 040 refuses a calendar table an application role made"
+sql "DROP TABLE nyse_closures"
+sql "SET ROLE papertrader; CREATE TABLE public.nyse_closures (closed_on date PRIMARY KEY)"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '040_nyse_closures.sql'"
+if out="$(migrate 2>&1)"; then fail "040 adopted papertrader's table: $out"; fi
+grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for another reason: $out"
+sql "DROP TABLE nyse_closures"
+out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
 
 echo "ok"

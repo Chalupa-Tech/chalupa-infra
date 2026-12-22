@@ -12,6 +12,12 @@ SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
 CREATE TABLE IF NOT EXISTS public.nyse_closures (closed_on date PRIMARY KEY);
+-- Application roles can create in public: never adopt a table of this name that one of them made.
+DO $$ BEGIN
+  IF (SELECT relowner::regrole::text <> current_user OR relkind <> 'r' FROM pg_class WHERE oid = 'public.nyse_closures'::regclass) THEN
+    RAISE EXCEPTION 'public.nyse_closures exists and is not a table this migration made';
+  END IF;
+END $$;
 COMMENT ON TABLE public.nyse_closures IS 'Used for: saying which weekdays the NYSE does not trade, 1984-11-01 to 2030-12-31. Full days only.';
 COMMENT ON COLUMN public.nyse_closures.closed_on IS 'A weekday with no NYSE session.';
 
