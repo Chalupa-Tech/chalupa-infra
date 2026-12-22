@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -254,6 +255,9 @@ func loadChart(root, rel string) (*chart.Chart, error) {
 			continue
 		}
 		dc, err := vendoredChart(d.Name, d.Version)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%s: the vendored chart of dependency %s %s cannot be used: %w", rel, d.Name, d.Version, err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: dependency %s %s is not vendored, so its rules cannot be read: helm pull %s --version %s --repo %s -d scripts/data-register/internal/inventory/charts", rel, d.Name, d.Version, d.Name, d.Version, d.Repository)
 		}

@@ -227,29 +227,32 @@ func oneDocument(b []byte, keys map[string]bool) error {
 	return nil
 }
 
-// Policy is one setting of a policy the chart leaves scheduled.
+// Policy is one setting of a policy the chart creates.
 type Policy struct {
 	Table    string      // schema.name
 	Kind     string      // retention, compression or refresh
 	Setting  string      // the config key that defines it
 	Interval value.Value // not applicable when the setting is not an interval
+	Paused   bool        // created and then left unscheduled: it does nothing
 }
 
-// Policies returns the catalog's scheduled policies; a paused one drops
-// and compresses nothing, so it is not declared.
-func (c *Catalog) ScheduledPolicies() []Policy {
+// DeclaredPolicies returns the catalog's policies, a paused one marked: it
+// drops and compresses nothing, but a live job that runs it is not one
+// nothing declares.
+func (c *Catalog) DeclaredPolicies() []Policy {
 	var out []Policy
 	for _, p := range c.Policies {
-		if *p.Scheduled {
-			iv, _ := p.interval() // LoadCatalog checked it
-			out = append(out, Policy{Table: p.Table, Kind: p.Policy, Setting: p.Setting, Interval: iv})
-		}
+		iv, _ := p.interval() // LoadCatalog checked it
+		out = append(out, Policy{Table: p.Table, Kind: p.Policy, Setting: p.Setting, Interval: iv, Paused: !*p.Scheduled})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Table != out[j].Table {
 			return out[i].Table < out[j].Table
 		}
-		return out[i].Kind > out[j].Kind
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind > out[j].Kind
+		}
+		return out[i].Setting < out[j].Setting
 	})
 	return out
 }
@@ -424,6 +427,12 @@ func ruleStreams(f string, o object) ([]string, error) {
 	return names, nil
 }
 
+// renderedParts are the parts of a chart Helm renders or deploys, or whose
+// values reach what it renders. A file anywhere else in it (one beside
+// templates/, or under files/ that no template deploys as it is) is deployed
+// by nobody.
+var renderedParts = []string{"templates/", "crds/", "charts/", "values.yaml", "Chart.yaml"}
+
 // ruleFilesDeployed refuses a file under k8s/ that names a rule kind and
 // that no application renders: something else applies it, or nothing does,
 // and its rules would not be read.
@@ -450,7 +459,10 @@ func ruleFilesDeployed(root string, apps map[App]map[string]string) error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if read[rel] || slices.ContainsFunc(charts, func(c string) bool { return strings.HasPrefix(rel, c) }) {
+		if read[rel] || slices.ContainsFunc(charts, func(c string) bool {
+			in, ok := strings.CutPrefix(rel, c)
+			return ok && slices.ContainsFunc(renderedParts, func(p string) bool { return strings.HasPrefix(in, p) })
+		}) {
 			return nil
 		}
 		b, err := os.ReadFile(p)

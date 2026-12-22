@@ -145,11 +145,18 @@ var restoredDefects = []cited{
 		// an absent column is refused for every reader too (1ma:sql-column)
 		edits: []srcEdit{{"internal/collect/inventory.go", `est := r.NumOrNull("rows", value.Count, value.NA(value.Count, ""))`, `est := r.OptNum("rows", value.Count, value.NA(value.Count, ""))`},
 			{"internal/source/doc.go", "return nil, full, false, !has && d.s.rows", "return nil, full, false, false"}}}},
+	// ---- phase 1ma, the presweep of item 8
+	{[]string{"1ma:declared-paused"}, "a job declared paused reported as declared nowhere", restoration{pkg: pReport, run: "^TestDriftSeesEveryLiveJob$",
+		edits: one("internal/report/report.go", "\t\tknown[d.Table+\" \"+d.Policy] = true\n", "\t\tif d.Paused {\n\t\t\tcontinue\n\t\t}\n\t\tknown[d.Table+\" \"+d.Policy] = true\n")}},
+	{[]string{"1ma:part-month"}, "a stated retention with no interval skipped without a word", restoration{pkg: pReport, run: "^TestContractDriftSeesEveryRetentionJob$",
+		edits: one("internal/report/report.go", "r != \"\" && !contract.IsUnknown(r) {", "false && r != \"\" && !contract.IsUnknown(r) {")}},
+	{[]string{"1ma:rule-beside-chart"}, "a rule file beside a chart's templates taken as deployed", restoration{pkg: pInv, run: "^TestStreamsReadWhatIsDeployed$",
+		edits: one("internal/inventory/inventory.go", "return ok && slices.ContainsFunc(renderedParts, func(p string) bool { return strings.HasPrefix(in, p) })", "return ok && in != \"\"")}},
 	// ---- phase 1ma item 5: every rule Argo CD deploys
 	{[]string{"1ma:rules-one-chart"}, "rules read from the observability chart only", restoration{pkg: pInv, run: "^TestStreamsReadEveryApplication$",
 		edits: one("internal/inventory/inventory.go", "\tfor _, files := range apps {\n\t\tfor _, f := range slices.Sorted", "\tfor a, files := range apps {\n\t\tif a.Path != \"k8s/platform/observability\" {\n\t\t\tcontinue\n\t\t}\n\t\tfor _, f := range slices.Sorted")}},
 	{[]string{"1ma:dep-not-vendored"}, "a dependency that is not vendored left out", restoration{pkg: pInv, run: "^TestStreamsReadEveryApplication$",
-		edits: one("internal/inventory/deployed.go", "\t\tdc, err := vendoredChart(d.Name, d.Version)\n\t\tif err != nil {\n", "\t\tdc, err := vendoredChart(d.Name, d.Version)\n\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n\t\tif err != nil {\n")}},
+		edits: one("internal/inventory/deployed.go", "\t\tif err != nil && !errors.Is(err, fs.ErrNotExist) {\n", "\t\tif errors.Is(err, fs.ErrNotExist) {\n\t\t\tcontinue\n\t\t}\n\t\tif err != nil && !errors.Is(err, fs.ErrNotExist) {\n")}},
 	{[]string{"1ma:dep-version"}, "a dependency held at another version than the pin", restoration{pkg: pInv, run: "^TestStreamsReadEveryApplication$",
 		edits: one("internal/inventory/deployed.go", "\t\t\tif v != d.Version {", "\t\t\tif false && v != d.Version {")}},
 	{[]string{"1ma:crd-apis"}, "a rule gated on a custom resource's API left out", restoration{pkg: pInv, run: "^TestStreamsReadEveryApplication$",
@@ -243,7 +250,7 @@ var restoredDefects = []cited{
 		edits: one("internal/inventory/inventory.go", "\t\t\t\tif !keys[ks] {\n", "\t\t\t\tif !keys[strings.ToLower(ks)] {\n")}},
 	{[]string{"369#6"}, "an unstated schedule read as paused", restoration{pkg: pInv, run: "^TestLoadCatalog$",
 		edits: []srcEdit{{"internal/inventory/inventory.go", "\t\tif p.Scheduled == nil {\n", "\t\tif false {\n"},
-			{"internal/inventory/inventory.go", "\t\tif *p.Scheduled {\n", "\t\tif p.Scheduled != nil && *p.Scheduled {\n"}}}},
+			{"internal/inventory/inventory.go", "Paused: !*p.Scheduled}", "Paused: p.Scheduled == nil || !*p.Scheduled}"}}}},
 	{[]string{"369#6"}, "a live job with both defining settings read", restoration{pkg: pCollect, run: "^TestPolicyWithTwoDefiningSettings$",
 		edits: []srcEdit{{"internal/collect/inventory.go", "\t\tdefault:\n\t\t\tfor _, k := range present {\n\t\t\t\tj.Settings[k] = value.UnreadWord(\"interval\", value.Conflict)\n\t\t\t}\n", "\t\tdefault:\n"}}}},
 	// ---- Codex review 369 entry 4 (session 369)

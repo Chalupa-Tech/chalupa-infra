@@ -34,13 +34,14 @@ type Declared struct {
 	Table, Policy, File, Setting string
 	Others                       []string
 	Interval                     value.Value
+	Paused                       bool // created and left unscheduled
 }
 
 type Input struct {
 	Contracts []*contract.Contract
 	Wanted    []*wanted.Entry // datasets we intend to acquire; nothing of them is measured
 	Snapshot  *snapshot.Snapshot
-	Declared  []Declared // the policies the chart leaves scheduled
+	Declared  []Declared // the policies the chart creates
 	Uncovered []string   // datasets seen with no contract (from check)
 	// Marks wraps contract-derived text in ⟦ and ⟧: the provenance test.
 	Marks bool
@@ -450,6 +451,13 @@ func Drift(declared []Declared, jobs []snapshot.Job) []string {
 		key := d.Setting
 		head := fmt.Sprintf("%s: %s %s %s declared in `%s`", d.Table, d.Policy, key, value.Format(d.Interval), d.File)
 		live, paused := liveJobs(jobs, d.Table, d.Policy)
+		if d.Paused {
+			// it does nothing here, so only a live job that runs differs
+			if len(live) > 0 {
+				out = append(out, head+" and left paused, and a live job runs it")
+			}
+			continue
+		}
 		switch {
 		case len(live) == 0 && len(paused) == 0:
 			out = append(out, head+", no live job")
@@ -533,6 +541,11 @@ func ContractDrift(cs []*contract.Contract, jobs []snapshot.Job) []string {
 		}
 		want, unlimited, ok := c.RetentionInterval()
 		if !ok {
+			// nothing stated is nothing to compare; a retention that is
+			// stated and has no PostgreSQL interval (half a month) is not
+			if r := strings.TrimSpace(c.Retention()); r != "" && !contract.IsUnknown(r) {
+				out = append(out, ms.Target+": the retention the contract states is not a PostgreSQL interval, so it is not compared with the live job")
+			}
 			continue
 		}
 		live, _ := liveJobs(jobs, ms.Target, "retention")

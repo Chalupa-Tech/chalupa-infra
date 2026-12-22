@@ -638,6 +638,9 @@ func TestDriftSeesEveryLiveJob(t *testing.T) {
 			job("retention", "public.b", one("1 day"), "not scheduled")},
 			[]string{"(unreviewed relation name): a live retention job (drop_after 1 day), and the repository's SQL declares none",
 				"public.b: a live compression job (compress_after 7 days), and the repository's SQL declares none"}},
+		{"declared paused, and running", []Declared{{Table: "public.b", Policy: "retention", Setting: "drop_after", Interval: iv("1 day"), File: "f", Paused: true}}, []snapshot.Job{job("retention", "public.b", one("1 day"), "")},
+			[]string{"public.b: retention drop_after 1 day declared in `f` and left paused, and a live job runs it"}},
+		{"declared paused, and paused", []Declared{{Table: "public.b", Policy: "retention", Setting: "drop_after", Interval: iv("1 day"), File: "f", Paused: true}}, []snapshot.Job{job("retention", "public.b", one("1 day"), "not scheduled")}, nil},
 		{"a refresh window", c, []snapshot.Job{refresh}, []string{"public.c: refresh end_offset 01:00:00 declared in `f`, live job has 02:00:00"}},
 		{"an unbounded window", c, []snapshot.Job{open}, []string{"public.c: refresh start_offset 3 days declared in `f`, not compared: live unlimited"}},
 	} {
@@ -675,6 +678,9 @@ func TestContractDriftSeesEveryRetentionJob(t *testing.T) {
 		{"a pause not read", stated("30", "d"), []snapshot.Job{unread}, 1},
 		{"unlimited, by creation age", stated("unlimited", ""), []snapshot.Job{created}, 1},
 		{"unlimited", stated("unlimited", ""), nil, 0},
+		{"part of a month", stated("1.5", "mon"), []snapshot.Job{after("1 mon")}, 1},
+		{"part of a month, no job", stated("0.5", "y"), nil, 1},
+		{"not stated", stated("unknown", ""), nil, 0},
 	} {
 		got := ContractDrift(x.cs, x.jobs)
 		if x.lines < 0 { // one line, which says what the job goes by

@@ -29,10 +29,11 @@ func TestLoadCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps := c.ScheduledPolicies()
-	if len(ps) != 1 || ps[0].Table != "public.quotes" || ps[0].Interval.Text != "7 days" {
-		t.Fatalf("a paused policy is not declared: %+v", ps)
+	ps := c.DeclaredPolicies()
+	if len(ps) != 2 || ps[0].Table != "public.orders" || !ps[0].Paused || ps[1].Paused || ps[1].Interval.Text != "7 days" {
+		t.Fatalf("a paused policy is declared as paused: %+v", ps)
 	}
+	ps = ps[1:]
 	if ps[0].Interval.State != value.Measured || ps[0].Setting != "compress_after" {
 		t.Fatalf("interval or setting changed on the way in: %+v", ps[0])
 	}
@@ -252,6 +253,19 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 	write(t, root, "k8s/apps/x/templates/rules.yaml", head)
 	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "no application") {
 		t.Errorf("a rule file no application deploys: %v", err)
+	}
+	// in the chart's directory is not in what the chart deploys
+	if err := os.RemoveAll(filepath.Join(root, "k8s/apps/x")); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"/rules.yaml", "/files/rules.yaml"} {
+		write(t, root, obs+f, head)
+		if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "no application") {
+			t.Errorf("%s in the chart's directory, which Helm does not render: %v", f, err)
+		}
+		if err := os.Remove(filepath.Join(root, obs+f)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for re, want := range map[string][]string{
 		`(?:EVENTS|SCHWAB_MARKET)`:    {"EVENTS", "SCHWAB_MARKET"},

@@ -551,8 +551,8 @@ func build(root string) (*state, error) {
 	s.block(wanted.Promoted(s.wanted, ex)...)
 	sort.Strings(s.problems)
 
-	for _, p := range cat.ScheduledPolicies() {
-		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Setting: p.Setting, Others: inventory.Settings(p.Kind), Interval: p.Interval, File: inventory.CatalogFile})
+	for _, p := range cat.DeclaredPolicies() {
+		s.declared = append(s.declared, report.Declared{Table: p.Table, Policy: p.Kind, Setting: p.Setting, Others: inventory.Settings(p.Kind), Interval: p.Interval, Paused: p.Paused, File: inventory.CatalogFile})
 	}
 	return s, nil
 }
