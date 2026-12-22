@@ -38,7 +38,7 @@ jobs:
       - name: Test the check, the charts that wait and the ApplicationSet
         run: |
           python3 -c 'import yaml' || pip install pyyaml
-          python3 scripts/ci-tests/deploy-needs-test.py
+          python3 scripts/ci-tests/deploy_needs_test.py
 
       - name: Test the merge of waiting pull requests
         run: scripts/ci-tests/deploy-waiting-test.sh

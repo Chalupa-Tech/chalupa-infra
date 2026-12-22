@@ -64,7 +64,7 @@ The service's next release copies the file back.
 3. Merge that before the service's first `deploy/needs.yaml` is released.
    The check refuses a `needs.yaml` in a chart that would not wait.
 
-`scripts/ci-tests/deploy-needs-test.py` tests every chart that waits, and that each has the retry.
+`scripts/ci-tests/deploy_needs_test.py` tests every chart that waits, and that each has the retry.
 
 ## A rebuilt cluster
 

@@ -6,6 +6,8 @@ PreSync Job of every chart that waits, and the retry in the ApplicationSet.
 The Job's own script runs here, taken from the rendered chart, against a stub
 psql. Needs python3 with PyYAML, helm and sh. No cluster, no network.
 """
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -17,6 +19,9 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CHECK = os.path.join(ROOT, "scripts/deploy-needs/check.py")
+sys.path.insert(0, os.path.dirname(CHECK))
+sys.dont_write_bytecode = True  # no __pycache__ beside the script
+import check
 MIGRATIONS = "k8s/apps/schwab/timescaledb/migrations"
 APPSET = "k8s/bootstrap/user-apps-appset.yaml"
 MET, UNMET = 0, 10
@@ -53,14 +58,26 @@ class Check(Temp):
         self.put(f"{self.chart}/{name}", text)
 
     def run_check(self, *args):
-        r = subprocess.run([sys.executable, CHECK, *(args or [self.dir])], capture_output=True, text=True)
-        return r.returncode, r.stdout + r.stderr
+        """main() in this process, so that a mutation run sees which lines ran."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = check.main(["check.py", *(args or [self.dir])])
+        return code, out.getvalue()
+
+    def test_the_command_itself(self):
+        """The exit status the workflows read, from the folder they run it in."""
+        for text, want in (('migrations:\n  - "001_first"\n', MET), ('migrations:\n  - "009_x"\n', UNMET)):
+            self.needs(text)
+            r = subprocess.run([sys.executable, CHECK], cwd=self.dir, capture_output=True, text=True)
+            self.assertEqual(r.returncode, want, r.stdout + r.stderr)
+        self.needs("")
+        r = subprocess.run([sys.executable, CHECK], cwd=self.dir, capture_output=True, text=True)
+        self.assertNotIn(r.returncode, (MET, UNMET))
 
     def refused(self, *said):
         """The answer is neither yes nor "not yet", and says why."""
         code, out = self.run_check()
         self.assertNotIn(code, (MET, UNMET), out)
-        self.assertNotIn("Traceback", out)
         for text in said:
             self.assertIn(text, out)
 
