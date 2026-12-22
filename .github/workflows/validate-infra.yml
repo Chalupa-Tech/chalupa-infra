@@ -65,6 +65,7 @@ jobs:
       openbaorehearsal: ${{ steps.filter.outputs.openbaorehearsal }}
       sharadarscripts: ${{ steps.filter.outputs.sharadarscripts }}
       sessionaccess: ${{ steps.filter.outputs.sessionaccess }}
+      natslogins: ${{ steps.filter.outputs.natslogins }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -161,6 +162,14 @@ jobs:
               - 'k8s/apps/ranking-rig/**'
               - 'k8s/apps/schwab/go-schwab-feed/**'
               - 'k8s/apps/schwab/go-event-feed/values.yaml'
+              - '.github/workflows/validate-infra.yml'
+            natslogins:
+              - 'k8s/platform/vector/**'
+              # The version the setup test runs.
+              - 'k8s/platform/openbao/values.yaml'
+              - 'ansible/roles/openbao_setup/tasks/nats_logins_setup.yml'
+              - 'scripts/ci-tests/nats-refusal-lines-test.sh'
+              - 'scripts/ci-tests/nats-logins-setup-test.sh'
               - '.github/workflows/validate-infra.yml'
             charts:
               - 'k8s/apps/**'
@@ -540,6 +549,25 @@ jobs:
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
+
+  nats-logins-test:
+    name: NATS Logins Test
+    needs: changes
+    if: needs.changes.outputs.natslogins == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Test the refusal counter on lines the server wrote
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/nats-refusal-lines-test.sh
+
+      - name: Run the login setup against an OpenBao dev server
+        run: |
+          pip install ansible-core==2.20.3
+          scripts/ci-tests/nats-logins-setup-test.sh
 
   data-register-test:
     name: Dataset Register Test
