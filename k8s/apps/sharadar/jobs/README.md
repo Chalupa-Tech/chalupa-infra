@@ -51,5 +51,9 @@ bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; 
 
 The volume `sharadar-rig` holds the ledger, the cache and the withheld records, and is in no backup; the ledger's copy is in py-ranking-rig's Git, so publish, commit and push after each counted trial, and before `ops.py delete all`, which deletes this volume too.
 `rig init-ledger --holdout-boundary 2019-12-31` marks it once as the counted chain.
-Two ledgers that count would each miss the other's looks, so run that only when both hold: the namespace `ranking-rig` no longer says `CHALUPA_RIG_LEDGER: counted`, and none of its Jobs made before that change is still running or suspended (`kubectl -n ranking-rig get jobs`), since a Job keeps the setting it was made with.
-Its first publish is refused while py-ranking-rig's `ledger/` still holds the chain `ranking-rig` counted on: once those Jobs are gone, publish that one a last time, then move it to `ledger/closed/<id>/` in the pull request that brings the new one (py-ranking-rig README, "A closed chain").
+Two ledgers that count would each miss the other's looks, so the count moves here from the namespace `ranking-rig` in this order:
+
+1. Wait until none of `ranking-rig`'s Jobs is running or suspended (`kubectl -n ranking-rig get jobs`): a Job keeps the setting it was made with. Start no other.
+2. Publish its ledger a last time, commit and push. Once its chart says otherwise, that ledger is refused, and lines not published then can no longer reach Git.
+3. Merge the change of its chart from `counted` to `uncounted`, with a new `storage.chainSuffix`.
+4. Run `init-ledger` here, then publish. py-ranking-rig refuses the new chain until the pull request that brings it also moves the old one to `ledger/closed/<id>/` (its README, "A closed chain").
