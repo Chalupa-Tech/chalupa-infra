@@ -20,7 +20,7 @@ The CloudNativePG bootstrap SQL (`configmap-init-sql.yaml`) runs once, when the 
   The credential lives only in Kubernetes: it is deliberately not in OpenBao, because the namespace's shared `default` ServiceAccount can read everything under `secret/data/schwab-ddowell/*`.
 - Before running anything the Job waits up to 120 s for the primary to accept that login, because CloudNativePG sets the password shortly after the database reports ready.
 - The ledger sits in its own schema `migrations`, created by the Job in the same transaction that turns on row-level security (no policy), so the application roles (which can create in `public`) cannot forge ledger rows.
-  Migration 042 lets the services' logins read the column `name` and nothing else, so an update can wait for the migration it needs (`docs/deploy-needs.md`); Grafana's logins cannot.
+  Migration 042 lets the services' logins read the column `name` and nothing else, so an update can wait for the migration it needs (`docs/deploy-needs.md`); Grafana's logins and `rig_reader` cannot.
   The Job refuses a ledger it does not own or that has triggers.
 - The script copies the mounted files once and hashes and runs that copy, so a ConfigMap refresh during a run cannot put one file's checksum on another's SQL.
 

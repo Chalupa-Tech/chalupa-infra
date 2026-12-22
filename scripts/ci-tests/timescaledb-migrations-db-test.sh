@@ -2854,12 +2854,13 @@ sql "DROP TABLE nyse_closures"
 out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
 
 echo "== the services' logins read which migrations have run, and nothing else in that schema (042)"
-# Every login the Cluster manages, but Grafana's two. A new one that a service uses is added by a migration.
+# Every login the Cluster manages, but Grafana's two and the model's. A new one that a service uses is added by a
+# migration.
 readers042="$(RENDER="$work/render.yaml" python3 -I -c '
 import os, yaml
 c = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"][0]
-print(*sorted(r["name"] for r in c["spec"]["managed"]["roles"] if r["login"] and not r["name"].startswith("grafana")))')"
-[ "$(wc -w <<<"$readers042" | tr -d ' ')" -ge 9 ] || fail "042: only these logins were found: $readers042"
+print(*sorted(r["name"] for r in c["spec"]["managed"]["roles"] if r["login"] and not r["name"].startswith("grafana") and r["name"] != "rig_reader"))')"
+[ "$(wc -w <<<"$readers042" | tr -d ' ')" -ge 8 ] || fail "042: only these logins were found: $readers042"
 all042="$(sql "SELECT string_agg(name, ',' ORDER BY name) FROM migrations.schema_migrations")"
 for role in $readers042; do
   # As the PreSync Job of k8s/apps/schwab/go-market-store asks.
@@ -2876,7 +2877,7 @@ for role in $readers042; do
   [ "$(sql "SELECT has_function_privilege('$role', 'migrations.create_restricted_schema(name, name, name[], name[])', 'EXECUTE')")" = f ] \
     || fail "042: $role may create a restricted schema"
 done
-for role in $(sql "SELECT rolname FROM pg_roles WHERE rolname LIKE 'grafana%'"); do
+for role in $(sql "SELECT rolname FROM pg_roles WHERE rolname LIKE 'grafana%' OR rolname = 'rig_reader'"); do
   if out="$(sql "SET ROLE $role; SELECT name FROM migrations.schema_migrations" 2>&1)"; then fail "042: $role can read the ledger"; fi
 done
 # The only thing in the schema that is not the superuser's alone is that one column.
