@@ -6,7 +6,8 @@
 -- a session and is not here. A weekend is never here. Copied from go-schwab-feed internal/feed/nyse_closures.txt
 -- (exchange_calendars 4.13.4, calendar XNYS). Dates after 2026 are the rules projected: a closure announced later is
 -- not here until a new migration adds it, and a date after 2030-12-31 is not covered at all.
--- go-schwab-feed still reads its own copy of the list until a later change points it here: a new closure goes in both.
+-- go-schwab-feed still reads its own copy of the list until a later change points it here: a new closure goes in both,
+-- and .github/workflows/nyse-closures.yml fails while they differ.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
