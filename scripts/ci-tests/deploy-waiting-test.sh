@@ -339,11 +339,15 @@ case_replaced_meanwhile() {
   deploy_pr 1 a v0.9.0 001_first
   deploy_pr 2 a v0.10.0 001_first
   deploy_pr 3 a-b v0.11.0 -
+  # A dot is a letter here, not "any letter".
+  deploy_pr 4 b v0.2.0 001_first ci/b.b-v0.2.0
+  FROM=origin/main deploy_pr 5 b v0.3.0 009_never ci/b_b-v0.3.0
   run
   check "the older is left alone" state_is 1 open
   check "says why" says "#1 (ci/a-v0.9.0) is left alone: ci/a-v0.10.0 waits too"
   check "the newer is merged" tag_is a v0.10.0
   check "a longer name is another service" silent_on "ci/a-b-v0.11.0 waits too"
+  check "so is a name with another sign" state_is 4 merged
 }
 
 # One that cannot be fetched does not keep the next one from its merge.

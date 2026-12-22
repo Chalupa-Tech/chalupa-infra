@@ -71,7 +71,8 @@ while :; do
       continue
     fi
     # A newer release of the service replaces it, and is about to close it.
-    NEWEST="$(cut -f 2 <<< "$LIST" | grep -E "^${BRANCH%-v*}-v[0-9.]+$" | sort -V | tail -n 1)" || true
+    NEWEST="$(awk -F'\t' -v s="${BRANCH%-v*}-v" \
+      'index($2, s) == 1 && substr($2, length(s) + 1) ~ /^[0-9.]+$/ { print $2 }' <<< "$LIST" | sort -V | tail -n 1)"
     if [[ -n "$NEWEST" && "$NEWEST" != "$BRANCH" ]]; then
       say "#$NUMBER ($BRANCH) is left alone: $NEWEST waits too."
       continue

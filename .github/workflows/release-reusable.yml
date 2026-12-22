@@ -594,12 +594,13 @@ jobs:
           repository: Chalupa-Tech/chalupa-infra
           token: ${{ secrets.GH_PAT }}
 
-      # For its deploy/needs.yaml, as it was in this version.
+      # For its deploy/needs.yaml: the commit the image was built from, which
+      # a rerun keeps too.
       - name: Checkout the released version
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository }}
-          ref: refs/tags/v${{ needs.release.outputs.version }}
+          ref: ${{ github.sha }}
           token: ${{ secrets.GH_PAT }}
           persist-credentials: false
           path: source

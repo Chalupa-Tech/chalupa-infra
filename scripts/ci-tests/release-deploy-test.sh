@@ -205,7 +205,7 @@ run_job() {
 new_infra() {
   CASE_DIR="$WORK/$1"
   mkdir -p "$CASE_DIR"
-  git init -q --bare "$CASE_DIR/origin.git"
+  git init -q --bare -b main "$CASE_DIR/origin.git"
   git init -q -b main "$CASE_DIR/repo"
   cd "$CASE_DIR/repo"
   git config user.email t@example.com
@@ -235,7 +235,7 @@ new_infra() {
 new_service() {
   CASE_DIR="$WORK/$1"
   mkdir -p "$CASE_DIR"
-  git init -q --bare "$CASE_DIR/origin.git"
+  git init -q --bare -b main "$CASE_DIR/origin.git"
   git init -q -b main "$CASE_DIR/repo"
   cd "$CASE_DIR/repo"
   git config user.email t@example.com

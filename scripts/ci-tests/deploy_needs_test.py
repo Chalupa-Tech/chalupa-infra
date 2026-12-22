@@ -323,6 +323,21 @@ class PullRequestCheck(Tree):
             self.assertEqual(r.returncode, want, r.stdout + r.stderr)
 
 
+class ReleaseRun(unittest.TestCase):
+    def test_the_needs_are_those_of_the_commit_that_was_built(self):
+        """Both check out the commit of the run: the build by default, the deploy by name."""
+        def checkouts(workflow, job):
+            with open(os.path.join(ROOT, ".github/workflows", workflow), encoding="utf-8") as f:
+                steps = yaml.safe_load(f)["jobs"][job]["steps"]
+            return [s.get("with", {}) for s in steps if s.get("uses", "").startswith("actions/checkout@")]
+
+        source = [c for c in checkouts("release-reusable.yml", "deploy") if c.get("path") == "source"]
+        self.assertEqual([c["ref"] for c in source], ["${{ github.sha }}"])
+        built = checkouts("build-push-reusable.yml", "build-push")
+        self.assertTrue(built)
+        self.assertFalse([c for c in built if "ref" in c or "repository" in c])
+
+
 def charts_that_wait():
     """Charts with a template that reads needs.yaml, from the repository's root."""
     found = []
