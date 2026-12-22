@@ -221,6 +221,17 @@ func Claims(pod *Doc) (out []string, ok bool) {
 		return nil, false
 	}
 	for _, v := range pod.OptItems("spec.volumes") {
+		if v.has("ephemeral") {
+			// Kubernetes makes this pod's claim, named after both
+			pn, ok1 := pod.str("metadata.name")
+			vn, ok2 := v.str("name")
+			if !ok1 || !ok2 {
+				ok = false
+				continue
+			}
+			out = append(out, ns+"/"+pn+"-"+vn)
+			continue
+		}
 		if !v.has("persistentVolumeClaim") {
 			continue
 		}

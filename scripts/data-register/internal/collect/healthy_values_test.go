@@ -82,7 +82,7 @@ func TestHealthyValuesByHand(t *testing.T) {
 		}
 	}
 	// at its cap: the stream has no days left
-	if l := ds("nats.events").Limit; !l.AtCap.True() || l.DaysTo.F() != 0 {
+	if l := ds("nats.events").Limit; !l.AtCap.True() || !l.DaysTo.Known() || l.DaysTo.F() != 0 {
 		t.Errorf("events at cap: %v, days %v", l.AtCap, l.DaysTo)
 	}
 }

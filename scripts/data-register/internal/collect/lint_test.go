@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/constant"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -154,7 +154,7 @@ func lint(dir string) ([]lintFinding, error) {
 	if _, err := conf.Check(filepath.Base(dir), fset, files, info); err != nil {
 		return nil, err
 	}
-	l := &linter{fset: fset, info: info}
+	l := &linter{fset: fset, info: info, lens: map[types.Object]bool{}}
 	for _, f := range files {
 		for _, im := range f.Imports {
 			if p, err := strconv.Unquote(im.Path.Value); err != nil || !importAllowed(p) {
@@ -195,6 +195,7 @@ type linter struct {
 	info *types.Info
 	fn   string
 	out  []lintFinding
+	lens map[types.Object]bool // variables that hold a len
 }
 
 func (l *linter) report(n ast.Node, rule string) {
@@ -581,6 +582,16 @@ func importAllowed(path string) bool {
 	return collectImports[path] || strings.HasPrefix(path, "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/")
 }
 
+// isLen is a call of the builtin len.
+func (l *linter) isLen(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	f, ok := ast.Unparen(c.Fun).(*ast.Ident)
+	return ok && l.info.Uses[f] == types.Universe.Lookup("len")
+}
+
 func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownInit map[string]bool, inRange bool) {
 	for i, lhs := range x.Lhs {
 		var rhs ast.Expr
@@ -588,6 +599,11 @@ func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownI
 			rhs = x.Rhs[i]
 		} else if len(x.Rhs) == 1 {
 			rhs = x.Rhs[0]
+		}
+		if id, ok := lhs.(*ast.Ident); ok && rhs != nil && l.isLen(rhs) {
+			if o := cmp.Or(l.info.Defs[id], l.info.Uses[id]); o != nil {
+				l.lens[o] = true
+			}
 		}
 		key := types.ExprString(lhs)
 		if _, isIdent := lhs.(*ast.Ident); !isIdent {
@@ -642,10 +658,11 @@ func (l *linter) call(x *ast.CallExpr) {
 	}
 	// float64(len(...))
 	if tv, ok := l.info.Types[ast.Unparen(x.Fun)]; ok && tv.IsType() && isFloat(tv.Type) && len(x.Args) == 1 {
-		if c, ok := ast.Unparen(x.Args[0]).(*ast.CallExpr); ok {
-			if f, ok := ast.Unparen(c.Fun).(*ast.Ident); ok && l.info.Uses[f] == types.Universe.Lookup("len") {
-				l.report(x, "len-count")
-			}
+		if id, ok := ast.Unparen(x.Args[0]).(*ast.Ident); ok && l.lens[l.info.Uses[id]] {
+			l.report(x, "len-count")
+		}
+		if l.isLen(x.Args[0]) {
+			l.report(x, "len-count")
 		}
 	}
 	// query text: no coalesce, both bounds on a time window
@@ -661,36 +678,31 @@ func (l *linter) call(x *ast.CallExpr) {
 		if reClock.MatchString(q) {
 			l.report(x, "query-clock")
 		}
-		lower := reLowerBound.FindAllStringSubmatch(q, -1)
-		if len(lower) != len(reBack.FindAllString(q, -1)) {
-			// a time before now that is not a lower bound in the one form
-			// the rule below can pair with its upper bound
-			l.report(x, "query-one-bound")
-			return
-		}
-		for _, m := range lower {
-			upper := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `\s*<=?\s*now\(\)`)
-			// the bound is now() itself: "<= now() + interval '1 day'" lets
-			// in what has not happened
-			if !slices.ContainsFunc(upper.FindAllStringIndex(q, -1), func(at []int) bool { return !reShift.MatchString(q[at[1]:]) }) {
-				l.report(x, "query-one-bound")
-				break
+		// Every now() is one end of a window on one column, written
+		// "a > now() - interval '...' and a <= now()", so that the bounds
+		// are of one predicate: take those out, and no now() is left.
+		for _, m := range reWindow.FindAllStringSubmatch(q, -1) {
+			if m[1] == m[2] {
+				q = strings.Replace(q, m[0], " ", 1)
 			}
+		}
+		if strings.Contains(q, "now()") {
+			l.report(x, "query-one-bound")
 		}
 	}
 }
 
 var (
 	reCoalesce = regexp.MustCompile(`\b(coalesce|ifnull|nullif)\s*\(`)
-	// a lower bound on a column relative to now, in either spelling of
-	// the interval; the column is the text before the operator
-	reLowerBound = regexp.MustCompile(`(\{[^}]+\}|[a-z_][a-z0-9_."]*)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)`)
-	// reBack is any reach back from now(); reClock the other ways to ask
-	// the time or bound a range, which the rule does not read
-	reBack    = regexp.MustCompile(`now\(\)\s*-`)
+	// a window that ends now on a column, in either spelling of the
+	// interval; the column is the text before each operator, and the end is
+	// now() itself: "<= now() + interval '1 day'" lets in what has not
+	// happened. reClock is the other ways to ask the time or bound a
+	// range, which the rule does not read
+	reWindow = regexp.MustCompile(`(\{[^}]+\}|[a-z_][a-z0-9_."]*)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)` +
+		`\s+and\s+(\{[^}]+\}|[a-z_][a-z0-9_."]*)\s*<=?\s*now\(\)(?:\s*(?:$|[),;]|and\b|group\b|order\b|limit\b))`)
 	reClock   = regexp.MustCompile(`\b(current_timestamp|localtimestamp|current_date|current_time|localtime|clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|between|age\s*\()|'(now|today|yesterday)'`)
 	reComment = regexp.MustCompile(`--[^\n]*|(?s:/\*.*?\*/)`)
-	reShift   = regexp.MustCompile(`^\s*[-+*/]`)
 	reVerb    = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)
 	reSpace   = regexp.MustCompile(`\s+`)
 )

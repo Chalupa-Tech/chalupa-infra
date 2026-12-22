@@ -334,6 +334,19 @@ func Aliases(path string) Keys {
 	}}
 }
 
+// Named is the item whose key is the text d holds at path; absent when d
+// holds none.
+func (x *Index) Named(d *Doc, path string) (*Doc, value.Lookup) {
+	s, ok := d.optStr(path)
+	switch {
+	case !ok:
+		return nil, value.Incomplete
+	case s == "":
+		return nil, value.Absent
+	}
+	return x.Get(s)
+}
+
 // Group joins items that share any key: one group is one thing, however
 // many names it has (Codex review 345 #7: a first name alone lets two
 // entries sharing an alias count twice). whole is false when an item

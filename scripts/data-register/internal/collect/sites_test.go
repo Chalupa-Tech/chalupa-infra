@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
@@ -409,7 +410,8 @@ func TestStoreMetricsAreTheClaimsPods(t *testing.T) {
 func TestStreamRateIsAWholeDays(t *testing.T) {
 	sel := leaderSeries("EVENTS", "nats-0")
 	for name, w := range map[string]*world{
-		"no series a day ago": answering(sel+" offset 1d", func(string) []byte { return vector() }),
+		"no series a day ago":                  answering(sel+" offset 1d", func(string) []byte { return vector() }),
+		"another stream of its name a day ago": editStreamOn(nil, "EVENTS", func(sd map[string]any) { sd["created"] = ago(6 * time.Hour) }),
 		"no series now": {edit: func(r string, b []byte) ([]byte, error) {
 			if r == "promql "+sel {
 				return vector(), nil
@@ -596,9 +598,13 @@ func TestVolumeSaysWhatItIs(t *testing.T) {
 // Codex review 591 #2: each statement reads its own catalog snapshot, so a
 // row is of the relation sql:catalog read only when the oids agree.
 func TestHypertableMadeAgainBetweenReads(t *testing.T) {
-	for _, route := range []string{"sql compression", "sql chunk-span"} {
+	for _, route := range []string{"sql compression", "sql chunk-span", "sql jobs", "sql caggs"} {
 		_, err := collector(&world{edit: rewrite(route, func(v any) any {
-			v.([]any)[0].(map[string]any)["oid"] = "99999"
+			for _, x := range v.([]any) {
+				if m := x.(map[string]any); m["oid"] != nil {
+					m["oid"] = "99999"
+				}
+			}
 			return v
 		})}).Collect()
 		if err == nil || !strings.Contains(err.Error(), "not the relation") {
@@ -724,4 +730,108 @@ func TestClusterWithoutStatusIsNotNever(t *testing.T) {
 	if d.LastSuccess.State != value.NotRead || len(factsOf(d, "last-success.never")) > 0 {
 		t.Errorf("no status, and last success is %v", d.LastSuccess)
 	}
+}
+
+// Session 591's sweep, seen in the committed snapshot: TimescaleDB names an
+// aggregate's jobs by its view, and none of them was on its dataset.
+func TestAggregateShowsItsJobs(t *testing.T) {
+	if fs := factsOf(run(t, &world{}).Datasets["db.candles_1h"], "job"); len(fs) != 1 {
+		t.Errorf("the refresh job of candles_1h: %v", fs)
+	}
+	// and by its materialization, as other versions do
+	w := &world{edit: rewrite("sql jobs", func(v any) any {
+		for _, x := range v.([]any) {
+			if m := x.(map[string]any); m["hypertable"] == "public.candles_1h" {
+				m["hypertable"], m["oid"] = "_timescaledb_internal._materialized_hypertable_5", "777"
+			}
+		}
+		return v
+	})}
+	if fs := factsOf(run(t, w).Datasets["db.candles_1h"], "job"); len(fs) != 1 {
+		t.Errorf("by its materialization: %v", fs)
+	}
+}
+
+func TestNodeYoungerThanTheLookback(t *testing.T) {
+	w := &world{edit: rewrite("nodes", each(func(m map[string]any) {
+		m["metadata"].(map[string]any)["creationTimestamp"] = ago(time.Minute)
+	}))}
+	if n := nodeNamed(t, run(t, w), "dpi1"); n.RootSize.Known() || n.RootAvail.Known() {
+		t.Errorf("a minute-old node's filesystem may be its predecessor's: %v %v", n.RootSize, n.RootAvail)
+	}
+}
+
+func TestDatabaseOfNoVolume(t *testing.T) {
+	w := &world{edit: rewrite("pvcs", func(v any) any {
+		var keep []any
+		for _, x := range v.(map[string]any)["items"].([]any) {
+			if x.(map[string]any)["metadata"].(map[string]any)["name"] != "timescaledb-1" {
+				keep = append(keep, x)
+			}
+		}
+		v.(map[string]any)["items"] = keep
+		return v
+	})}
+	if db := run(t, w).Database; db.Bytes.Known() {
+		t.Errorf("the size of a database on no volume read: %v", db.Bytes)
+	}
+}
+
+// What a stream does at its cap, and whether it is on its way there, is its
+// own configuration's to say.
+func TestStreamProjection(t *testing.T) {
+	conf := func(stream, k string, v any) *world {
+		return editStreamOn(nil, stream, func(sd map[string]any) { sd["config"].(map[string]any)[k] = v })
+	}
+	for _, word := range []string{"old", "new"} {
+		fs := factsOf(run(t, conf("EVENTS", "discard", word)).Datasets["nats.events"], "stream.at-cap")
+		if len(fs) != 1 || !value.Is(fs[0].Args["discard"], word).True() {
+			t.Errorf("discard %s: %v", word, fs)
+		}
+	}
+	if d := run(t, &world{}).Datasets["nats.market"].Limit.DaysTo; !d.Known() {
+		t.Fatalf("healthy: %v", d)
+	}
+	if d := run(t, conf("SCHWAB_MARKET", "retention", "workqueue")).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotApplicable || d.Why != value.Drains {
+		t.Errorf("a queue: %v days", d)
+	}
+	// the copies disagree: which holds is not known
+	for k, v := range map[string]any{"retention": "interest", "max_age": int64(time.Hour)} {
+		w := editStreamOn([]string{"nats-0"}, "SCHWAB_MARKET", func(sd map[string]any) { sd["config"].(map[string]any)[k] = v })
+		if d := run(t, w).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotRead {
+			t.Errorf("%s not known: %v days", k, d)
+		}
+	}
+}
+
+func TestSeveralClaimsAreWhole(t *testing.T) {
+	c := collector(&world{edit: rewrite("pvcs", each(func(m map[string]any) {
+		if md := m["metadata"].(map[string]any); md["name"] == "timescaledb-1" {
+			md["creationTimestamp"] = ago(2 * day)
+		}
+	}))})
+	for _, k := range c.Contracts {
+		if ms := k.Measure(); ms.Kind == "pvc" {
+			s, err := c.Collect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = s
+			two := *k
+			two.Custom = append([]contract.Prop{}, k.Custom...)
+			for i := range two.Custom {
+				if two.Custom[i].Property == "measure" {
+					two.Custom[i].Value = map[string]any{"kind": "pvc", "target": ms.Target + ",schwab-ddowell/timescaledb-1"}
+				}
+			}
+			d := snapshot.NewDataset(k.ID)
+			c.pvc(d, &two)
+			// the young claim's days to full are not known, and the other's are not the two's
+			if d.Limit == nil || d.Limit.DaysTo.State != value.NotRead {
+				t.Errorf("two claims, one of them two days old: %+v", d.Limit)
+			}
+			return
+		}
+	}
+	t.Fatal("no contract measures a claim")
 }

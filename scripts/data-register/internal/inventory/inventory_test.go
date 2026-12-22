@@ -115,7 +115,7 @@ func deploys(t *testing.T, root, extra string, paths ...string) {
 		b += "          - {name: " + filepath.Base(p) + ", path: " + p + ", namespace: observability}\n"
 	}
 	b += "  template:\n    metadata: {name: '{{name}}'}\n    spec:\n      source:\n        repoURL: " + RepoURL + "\n        targetRevision: HEAD\n        path: '{{path}}'\n" + extra +
-		"      destination: {namespace: '{{namespace}}'}\n"
+		"      destination: {server: " + ThisCluster + ", namespace: '{{namespace}}'}\n"
 	write(t, root, BootstrapDir+"/core-apps-appset.yaml", b)
 	write(t, root, KubeVersionFile, "k3s_version: \"v1.34.5+k3s1\"\n")
 }

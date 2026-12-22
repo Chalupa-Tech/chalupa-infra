@@ -100,3 +100,12 @@ func TestRetentionFlagIsANumber(t *testing.T) {
 		}
 	}
 }
+
+func TestRoundedFiguresSaySo(t *testing.T) {
+	for want, v := range map[string]Value{"under 1": Of(PerDay, 0.43), "0": Of(PerDay, 0), "3": Of(PerDay, 3),
+		"about 25 h": Of(Seconds, 90061), "about 1 h": Of(Seconds, 3661), "90 min": Of(Seconds, 5400), "25 h": Of(Seconds, 90000)} {
+		if got := Format(v); got != want {
+			t.Errorf("%v: %q, want %q", *v.Num, got, want)
+		}
+	}
+}

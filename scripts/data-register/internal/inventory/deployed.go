@@ -40,6 +40,8 @@ const (
 	// revision than the branch Argo CD follows, deploys files that are not
 	// the ones here (Codex review 591 #3).
 	RepoURL = "https://github.com/Chalupa-Tech/chalupa-infra.git"
+	// ThisCluster is the cluster Argo CD runs in, as a destination names it
+	ThisCluster = "https://kubernetes.default.svc"
 )
 
 // App is one application: the path it deploys, and the release name and
@@ -65,6 +67,8 @@ type appSpec struct {
 	Source      yaml.Node `yaml:"source"`
 	Sources     yaml.Node `yaml:"sources"`
 	Destination struct {
+		Server    string `yaml:"server"`
+		Name      string `yaml:"name"`
 		Namespace string `yaml:"namespace"`
 	} `yaml:"destination"`
 }
@@ -97,6 +101,7 @@ func Apps(root string) ([]App, error) {
 		return nil, err
 	}
 	var out []App
+	declared := map[string]string{} // file -> the one application it declares
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -122,7 +127,7 @@ func Apps(root string) ([]App, error) {
 				if err = d.Spec.Decode(&s); err == nil {
 					var a App
 					a, err = s.app(d.Metadata.Name, nil)
-					as = []App{a}
+					as, declared[f] = []App{a}, a.Name
 				}
 			case "ApplicationSet":
 				as, err = appSet(d.Spec)
@@ -137,6 +142,23 @@ func Apps(root string) ([]App, error) {
 	}
 	if len(out) == 0 {
 		return nil, errors.New(BootstrapDir + ": no application found")
+	}
+	// The application that deploys this directory names the files of it that
+	// are deployed: another file beside them is nobody's, but for the one
+	// that declares that application, which is applied by hand.
+	for _, a := range out {
+		if a.Path != BootstrapDir || a.Include == "" {
+			continue
+		}
+		for _, f := range files {
+			ok, err := path.Match(a.Include, filepath.Base(f))
+			if err != nil {
+				return nil, fmt.Errorf("%s: include %q: %w", BootstrapDir, a.Include, err)
+			}
+			if !ok && declared[f] != a.Name {
+				return nil, fmt.Errorf("%s/%s: no application deploys it (%s takes %s)", BootstrapDir, filepath.Base(f), a.Name, a.Include)
+			}
+		}
 	}
 	return out, nil
 }
@@ -159,8 +181,8 @@ func appSet(n yaml.Node) ([]App, error) {
 			Elements []map[string]string `yaml:"elements"`
 			Template yaml.Node           `yaml:"template"`
 		}
-		if err := l.Decode(&list); err != nil {
-			return nil, err
+		if err := strictly(&l, &list); err != nil {
+			return nil, fmt.Errorf("a list this does not read: %w", err)
 		}
 		if !list.Template.IsZero() {
 			return nil, errors.New("a generator with its own template: it is not read")
@@ -176,20 +198,28 @@ func appSet(n yaml.Node) ([]App, error) {
 	return out, nil
 }
 
+// strictly decodes a node into out, a field out does not know refused.
+func strictly(n *yaml.Node, out any) error {
+	b, err := yaml.Marshal(n)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	return dec.Decode(out)
+}
+
 // app is the application a spec declares, its {{parameters}} filled from e.
 func (s appSpec) app(name string, e map[string]string) (App, error) {
 	if !s.Sources.IsZero() {
 		return App{}, errors.New("several sources: only one is read")
 	}
 	var src appSource
-	b, err := yaml.Marshal(&s.Source)
-	if err != nil {
-		return App{}, err
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(b))
-	dec.KnownFields(true)
-	if err := dec.Decode(&src); err != nil {
+	if err := strictly(&s.Source, &src); err != nil {
 		return App{}, fmt.Errorf("a source this does not render: %w", err)
+	}
+	if s.Destination.Server != ThisCluster || s.Destination.Name != "" {
+		return App{}, fmt.Errorf("it deploys to %q %q, not to %s", s.Destination.Server, s.Destination.Name, ThisCluster)
 	}
 	if src.RepoURL != RepoURL || src.TargetRevision != "HEAD" && src.TargetRevision != "main" {
 		return App{}, fmt.Errorf("it deploys %q at %q, not the main branch of %s: what it deploys is not here", src.RepoURL, src.TargetRevision, RepoURL)
@@ -442,6 +472,9 @@ func renderApp(root string, a App, caps *chartutil.Capabilities) (map[string]str
 			return nil, fmt.Errorf("%s: no manifest found", a.Path)
 		}
 		return out, nil
+	}
+	if a.Include != "" {
+		return nil, fmt.Errorf("%s: a chart deployed as a directory: Argo CD does not render it", a.Path)
 	}
 	c, err := loadChart(root, a.Path)
 	if err != nil {

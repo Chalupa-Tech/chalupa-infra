@@ -175,6 +175,9 @@ func Render(in Input) string {
 	for _, c := range cs {
 		d := ds(c)
 		if d.Limit == nil {
+			if len(d.Problems) > 0 {
+				unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): whether it has a limit, some of its reads having failed", c.Name, anchor(c)))
+			}
 			continue
 		}
 		l := d.Limit
@@ -187,6 +190,8 @@ func Render(in Input) string {
 			n++
 		case !l.Used.Known() && l.Used.State != value.NotApplicable:
 			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): limit used %s", c.Name, anchor(c), value.Format(l.Used)))
+		case !l.DaysTo.Known() && l.DaysTo.State != value.NotApplicable:
+			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): days to its limit %s", c.Name, anchor(c), value.Format(l.DaysTo)))
 		}
 	}
 	for _, v := range s.Volumes {
@@ -202,13 +207,24 @@ func Render(in Input) string {
 			}
 			r.w("- volume %s: full in %s days at its 7-day growth%s\n", value.Format(v.Name), daysCell(v.DaysToFull), note)
 			n++
+		case v.Nominal.True(): // it has no limit of its own
+		case full.State == value.NotRead:
+			unchecked = append(unchecked, fmt.Sprintf("volume %s: used %s, of %s", value.Format(v.Name), value.Format(v.Used), value.Format(v.Capacity)))
+		case v.DaysToFull.State == value.NotRead:
+			unchecked = append(unchecked, fmt.Sprintf("volume %s: days to full %s", value.Format(v.Name), value.Format(v.DaysToFull)))
 		}
 	}
-	if n == 0 {
+	if s.VolumesNotRead {
+		unchecked = append(unchecked, "the volumes: their list was not read whole")
+	}
+	switch {
+	case n == 0 && len(unchecked) == 0:
 		r.w("None.\n")
+	case n == 0:
+		r.w("None among those checked.\n")
 	}
 	if len(unchecked) > 0 {
-		r.w("\nNot checked, because how much of the limit is used was not read:\n\n")
+		r.w("\nNot checked, because a figure this needs was not read:\n\n")
 		for _, u := range unchecked {
 			r.w("- %s\n", u)
 		}
@@ -247,11 +263,10 @@ func Render(in Input) string {
 	// ---- drift
 	r.w("## Declared policy not live\n\n")
 	r.w("Retention, compression and refresh the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs, and live jobs neither declares; intervals compared as PostgreSQL holds them, a month never as a number of days.\n\n")
-	drift := Drift(in.Declared, s.Jobs)
-	stated := ContractDrift(in.Contracts, s.Jobs)
+	var drift, stated []string
 	if len(s.Jobs) == 0 {
 		r.w("Not compared: no jobs in `measured.json`.\n")
-	} else if len(drift)+len(stated) == 0 {
+	} else if drift, stated = Drift(in.Declared, s.Jobs), ContractDrift(in.Contracts, s.Jobs); len(drift)+len(stated) == 0 {
 		r.w("%s\n", r.claimed("None."))
 	}
 	sort.Strings(drift)

@@ -515,7 +515,7 @@ func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxB
 	if msgs == 0 {
 		first = "0001-01-01T00:00:00Z"
 	}
-	return obj{"name": name,
+	return obj{"name": name, "created": ago(40 * day),
 		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "discard": "old", "num_replicas": 3},
 		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": first, "consumer_count": len(consumers)},
 		"cluster":         obj{"leader": leader, "replicas": reps},
@@ -542,9 +542,12 @@ func jsz(server string) obj {
 // dbLabels are the labels of the primary's database size series.
 var dbLabels = []string{"datname", "market", "namespace", "schwab-ddowell", "pod", "timescaledb-1"}
 
+// relOIDs are the oids of the world's relations that have jobs.
+var relOIDs = map[string]any{"public.quotes": "20005", "public.candles_1h": "20002"}
+
 // tsJob is a row of the jobs query; every job here has run, so it has stats.
 func tsJob(id int, proc, policy string, hypertable any, every int, paused, lastSuccess, lastStatus any, failures int, settings any) obj {
-	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "every": every, "every_months": false, "paused": paused,
+	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "oid": relOIDs[fmt.Sprint(hypertable)], "every": every, "every_months": false, "paused": paused,
 		"last_success": lastSuccess, "last_status": lastStatus, "failures": failures, "has_stats": true, "settings": settings}
 }
 
@@ -574,7 +577,7 @@ func engine(vol string, modes obj) obj {
 }
 
 func node(name, ip string) obj {
-	return obj{"metadata": obj{"name": name}, "status": obj{
+	return obj{"metadata": obj{"name": name, "creationTimestamp": ago(200 * day)}, "status": obj{
 		"conditions": arr{obj{"type": "MemoryPressure", "status": "False"}, obj{"type": "Ready", "status": "True"}},
 		"addresses":  arr{obj{"type": "InternalIP", "address": ip}, obj{"type": "Hostname", "address": name}},
 		"images": arr{obj{"names": arr{"docker.io/library/a@sha256:1", "docker.io/library/a:1"}, "sizeBytes": 100000000},
@@ -682,11 +685,11 @@ var fixed = map[string][]byte{
 		tsJob(1, "policy_telemetry", "other", nil, 86400, nil, ago(day), "Success", 22, arr{}),
 		tsJob(1001, "policy_compression", "compression", "public.quotes", 43200, nil, ago(6*time.Hour), "Success", 0, arr{setting("compress_after", "7 days")}),
 		tsJob(1002, "policy_retention", "retention", "public.quotes", 86400, "not scheduled", nil, nil, 0, arr{setting("drop_after", "1 day 12:00:00")}),
-		tsJob(1004, "policy_refresh_continuous_aggregate", "refresh", "_timescaledb_internal._materialized_hypertable_5", 300, nil, ago(5*time.Minute), "Success", 1,
+		tsJob(1004, "policy_refresh_continuous_aggregate", "refresh", "public.candles_1h", 300, nil, ago(5*time.Minute), "Success", 1,
 			arr{setting("end_offset", "00:05:00"), setting("start_offset", "1 day")}),
 		tsJob(1005, "merge_quote_candles", "other", nil, 3600, nil, ago(time.Hour), "Failed", 3, nil),
 	}),
-	"sql caggs":       js(arr{obj{"view": "public.candles_1h", "mat": "_timescaledb_internal._materialized_hypertable_5"}}),
+	"sql caggs":       js(arr{obj{"view": "public.candles_1h", "oid": "20002", "mat": "_timescaledb_internal._materialized_hypertable_5"}}),
 	"sql compression": js(arr{obj{"ht": "public.quotes", "oid": "20005", "chunks": 60, "compressed": 58, "before": 9000000000, "after": 1800000000}}),
 	"sql chunk-span":  js(arr{obj{"ht": "public.quotes", "oid": "20005", "bytes": 1800000000, "days": 406}}),
 	"pods": js(obj{"items": arr{

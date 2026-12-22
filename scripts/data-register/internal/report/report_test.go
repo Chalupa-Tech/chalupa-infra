@@ -705,3 +705,30 @@ func TestContractDriftSeesEveryRetentionJob(t *testing.T) {
 		t.Errorf("no setting that defines it: %v", got)
 	}
 }
+
+// "None." is said only of what was checked.
+func TestCapListSaysWhatItDidNotCheck(t *testing.T) {
+	d := snapshot.NewDataset("x")
+	d.Limit = &snapshot.Limit{Kind: value.W("limit", "stream-max-bytes"), Bytes: value.Of(value.Bytes, 1<<30), Used: value.Of(value.Fraction, 0.5),
+		DaysTo: value.Unread(value.Days, value.Partial), AtCap: value.Bool(false)}
+	in := Input{Contracts: []*contract.Contract{ctr("u", "nats", "unread", "none", "none", "none")}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"u": d}}}
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "[unread](#u): days to its limit not read") || strings.Contains(s, "None.") {
+		t.Errorf("a projection not read:\n%s", s)
+	}
+	d.Limit.DaysTo = value.NA(value.Days, value.NoGrowth)
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "None.") {
+		t.Errorf("all checked:\n%s", s)
+	}
+	in.Snapshot.VolumesNotRead = true
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "the volumes: their list was not read whole") || strings.Contains(s, "None.") {
+		t.Errorf("volumes not read:\n%s", s)
+	}
+}
+
+func TestNoJobsIsNoDrift(t *testing.T) {
+	in := Input{Declared: []Declared{{Table: "public.a", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("1 day"), File: "f"}},
+		Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{}}}
+	if s := section(t, render(in), "Declared policy not live"); !strings.Contains(s, "Not compared") || strings.Contains(s, "no live job") {
+		t.Errorf("no jobs read:\n%s", s)
+	}
+}

@@ -85,3 +85,11 @@ func TestNumbersKeepTheirText(t *testing.T) {
 		t.Errorf("a count the float rounds: %v, and the document reads well: %v", v, d.OK())
 	}
 }
+
+// A generic ephemeral volume's claim is the pod's own, named after both.
+func TestClaimsOfAPod(t *testing.T) {
+	d := docOf(t, &Fetcher{}, `{"metadata":{"namespace":"n","name":"p"},"spec":{"volumes":[{"name":"a","persistentVolumeClaim":{"claimName":"c"}},{"name":"b","ephemeral":{}},{"name":"e","emptyDir":{}}]}}`)
+	if got, ok := Claims(d); !ok || fmt.Sprint(got) != "[n/c n/p-b]" {
+		t.Errorf("%v %v", got, ok)
+	}
+}

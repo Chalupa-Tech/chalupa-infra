@@ -39,6 +39,8 @@ type inventory struct {
 	// leaders: stream -> the configured server whose /jsz copy leads it,
 	// for streams whose copies agree on one leader
 	leaders map[string]string
+	// made: stream -> when it was created, as every copy says
+	made map[string]value.Value
 	// streams: every stream name read, declared or not
 	streams map[string]bool
 }
@@ -178,6 +180,10 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		}
 		return s.Num(path, k)
 	}
+	if c.inv.made == nil {
+		c.inv.made = map[string]value.Value{}
+	}
+	c.inv.made[name] = value.Agree(value.Time, each(func(d *source.Doc) value.Value { return d.OptTime("created") })...)
 	subjects := each(func(d *source.Doc) value.Value { return d.Subjects(c.names, name) })
 	st := snapshot.Stream{
 		Name:      c.names.N(value.NStream, name, ""),
@@ -327,7 +333,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		// several copies, none of them the leader's and none on the
 		// stream's own leader: which one is current is not known, and the
 		// first is only the first (Codex review 591 #7)
-		kconflict := conflict || kdup || kl2 == value.Ambiguous || kl2 == value.Incomplete || kl == value.Absent && kl2 != value.Found && len(kc) > 1
+		kconflict := conflict || kdup || kl2 == value.Ambiguous || kl2 == value.Incomplete || (kl == value.Absent || !authoritative) && kl2 != value.Found && len(kc) > 1
 		kk := k
 		switch {
 		case kconflict:
@@ -509,6 +515,7 @@ select j.job_id as id, j.proc_name as proc,
             when j.proc_name = 'policy_refresh_continuous_aggregate' then 'refresh'
             else 'other' end as policy,
        j.hypertable_schema || '.' || j.hypertable_name as hypertable,
+       to_regclass(format('%I.%I', j.hypertable_schema, j.hypertable_name))::oid::text as oid,
        extract(epoch from j.schedule_interval) as every,
        extract(year from j.schedule_interval) <> 0 or extract(month from j.schedule_interval) <> 0 as every_months,
        case when not j.scheduled then 'not scheduled'
@@ -531,16 +538,28 @@ order by 1`)
 		jobs.Fail("", "a job listed twice")
 	}
 	for _, r := range rowsJ {
+		// a job of a relation the catalog read lists is that relation's; one
+		// of another (the materialization behind an aggregate) joins nothing
+		if rel, l := c.inv.rels.Named(r, "hypertable"); l == value.Found && !source.SameField(r, rel, "oid").True() {
+			return fmt.Errorf("sql:jobs: a job's relation is not the relation of that name sql:catalog read")
+		}
 		c.s.Jobs = append(c.s.Jobs, c.job(r))
 	}
 
-	cas, p := c.src.Query("sql:caggs", c.Cfg.DB, nil, `select view_schema || '.' || view_name as view,
+	cas, p := c.src.Query("sql:caggs", c.Cfg.DB, nil, `select view_schema || '.' || view_name as view, to_regclass(format('%I.%I', view_schema, view_name))::oid::text as oid,
        materialization_hypertable_schema || '.' || materialization_hypertable_name as mat
 from timescaledb_information.continuous_aggregates`)
 	if p != nil {
 		return fmt.Errorf("%s", p.Words())
 	}
 	c.inv.caggs = source.IndexBy(cas.Elems(), cas.OK(), source.ByField("view"))
+	for _, k := range c.inv.caggs.Keys() {
+		row, l := c.inv.caggs.Get(k)
+		rel, lr := c.inv.rels.Get(k)
+		if l == value.Found && lr == value.Found && !source.SameField(row, rel, "oid").True() {
+			return fmt.Errorf("sql:caggs: an aggregate is not the relation of that name sql:catalog read")
+		}
+	}
 
 	// The stats function returns a row only for a hypertable with
 	// compression enabled; its counts and byte totals are null until a
@@ -1284,6 +1303,11 @@ func (c *Collector) readNodes() {
 			al = value.Ambiguous
 		}
 		nd.RootSize, nd.RootAvail = pick(size, addr, al), pick(avail, addr, al)
+		if !c.reaches(n.Time("metadata.creationTimestamp"), 0).True() {
+			// the sample may be of the machine that had this name and
+			// address before
+			nd.RootSize, nd.RootAvail = value.Unread(value.Bytes, value.NoSample), value.Unread(value.Bytes, value.NoSample)
+		}
 		if lhNodes == nil {
 			nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, value.ReadFailed), value.Unread(value.Bytes, value.ReadFailed)
 		} else {
@@ -1350,6 +1374,7 @@ func (c *Collector) readDatabase() {
 		}
 	default:
 		db.DaysToFull, then = value.Unread(value.Days, l.Why()), value.Unread(value.Bytes, l.Why())
+		db.Bytes = value.Unread(value.Bytes, l.Why()) // of which volume's database is not known
 	}
 	db.Growth7d = value.Minus(value.Bytes, db.Bytes, then)
 	c.s.Database = db

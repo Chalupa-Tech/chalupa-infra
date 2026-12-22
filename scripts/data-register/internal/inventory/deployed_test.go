@@ -40,12 +40,17 @@ func TestStreamsReadEveryApplication(t *testing.T) {
 		"a source override":        {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source.yaml": "helm: {}\n"}, "", "overrides how"},
 		"an override for this one": {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source-other.yaml": "helm: {}\n"}, "", "overrides how"},
 		"a Jsonnet file":           {map[string]string{"/a.yaml": "kind: A\n", "/r.jsonnet": "{}\n"}, "", "Jsonnet"},
+		"a chart as a directory":   {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule}, "", "deployed as a directory"},
 		"a kustomization":          {map[string]string{"/kustomization.yaml": "resources: [r.yaml]\n"}, "", "a kustomization"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
-			deploys(t, root, "", obs, other)
+			extra := ""
+			if c.err == "deployed as a directory" {
+				extra = "        directory: {include: '*'}\n"
+			}
+			deploys(t, root, extra, obs, other)
 			for f, body := range c.files {
 				write(t, root, other+f, body)
 			}
@@ -81,7 +86,7 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 		t.Fatalf("%v %v", apps, err)
 	}
 	// a single Application is one too, or a bad one is refused
-	const one = "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: one}\nspec:\n  source: {repoURL: " + RepoURL + ", targetRevision: HEAD, path: k8s/apps/one}\n  destination: {namespace: one}\n"
+	const one = "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: one}\nspec:\n  source: {repoURL: " + RepoURL + ", targetRevision: HEAD, path: k8s/apps/one}\n  destination: {server: " + ThisCluster + ", namespace: one}\n"
 	write(t, root, "k8s/apps/one/r.yaml", "kind: A\n")
 	write(t, root, BootstrapDir+"/one.yaml", one)
 	if apps, err := Apps(root); err != nil || len(apps) != 2 || apps[0].Name != "one" && apps[1].Name != "one" {
@@ -95,6 +100,16 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 	if apps, err := Apps(root); err == nil {
 		t.Errorf("a source that is a number: %v", apps)
 	}
+	// a file beside the ones the directory's own application takes
+	root, _ = good(t)
+	write(t, root, BootstrapDir+"/manager.yaml", "kind: Application\nmetadata: {name: manager}\nspec:\n  source: {repoURL: "+RepoURL+", targetRevision: HEAD, path: "+BootstrapDir+", directory: {include: '*-appset.yaml'}}\n  destination: {server: "+ThisCluster+", namespace: argocd}\n")
+	if apps, err := Apps(root); err != nil || len(apps) != 2 {
+		t.Errorf("%v %v", apps, err)
+	}
+	write(t, root, BootstrapDir+"/retired.yaml", one)
+	if apps, err := Apps(root); err == nil {
+		t.Errorf("a file no application deploys: %v", apps)
+	}
 	for name, c := range map[string][2]string{
 		"Helm values":              {"        path: '{{path}}'\n", "        path: '{{path}}'\n        helm: {values: 'a: 1'}\n"},
 		"a recursive directory":    {"        path: '{{path}}'\n", "        path: '{{path}}'\n        directory: {recurse: true}\n"},
@@ -103,6 +118,9 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 		"a template patch":         {"  template:\n", "  templatePatch: 'x'\n  template:\n"},
 		"a parameter not given":    {"'{{namespace}}'", "'{{ns}}'"},
 		"another repository":       {"repoURL: " + RepoURL, "repoURL: https://example.com/r.git"},
+		"another cluster":          {"server: " + ThisCluster, "server: https://example.com"},
+		"a cluster by name":        {"server: " + ThisCluster, "name: other"},
+		"elements as text":         {"        elements:\n", "        elementsYaml: '[]'\n        elements:\n"},
 		"another revision":         {"targetRevision: HEAD", "targetRevision: v1"},
 		"a path outside":           {"path: " + obs, "path: ../x"},
 		"another kind":             {"kind: ApplicationSet", "kind: AppProject"},

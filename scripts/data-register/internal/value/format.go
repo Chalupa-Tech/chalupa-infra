@@ -55,6 +55,9 @@ func bare(v Value) string {
 	case Count:
 		return Group(int64(math.Round(*v.Num)))
 	case PerDay:
+		if n := *v.Num; n > 0 && n < 0.5 {
+			return "under 1" // not none
+		}
 		return Group(int64(math.Round(*v.Num)))
 	case Bytes:
 		return Human(int64(*v.Num))
@@ -119,6 +122,7 @@ var reasonWords = map[Reason]string{
 	PerRow:         "at the current bytes per row",
 	Indeterminate:  "the owner reports it unknown",
 	Stale:          "describes an older generation",
+	Drains:         "a message leaves when it is taken",
 }
 
 func why(r Reason) string {
@@ -190,7 +194,8 @@ func Human(b int64) string {
 }
 
 // Duration writes seconds as days, hours, minutes or seconds, whichever is
-// the largest whole unit.
+// the largest whole unit; a length over an hour that is none of them whole
+// is about so many hours, and says so.
 func Duration(sec float64) string {
 	switch {
 	case sec == 0:
@@ -206,7 +211,7 @@ func Duration(sec float64) string {
 	case math.Mod(sec, 60) == 0:
 		return fmt.Sprintf("%.0f min", sec/60)
 	case sec >= 3600:
-		return fmt.Sprintf("%.0f h", sec/3600)
+		return fmt.Sprintf("about %.0f h", sec/3600)
 	}
 	return fmt.Sprintf("%.0f s", sec)
 }

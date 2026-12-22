@@ -3,6 +3,7 @@ package collect
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -225,13 +226,10 @@ func (c *Collector) compressionFacts(d *snapshot.Dataset, target, kind string) {
 	}
 }
 
-// jobFacts adds the facts of the jobs on the relation rel (a name value).
-func (c *Collector) jobFacts(d *snapshot.Dataset, rel value.Value) {
-	if !rel.Known() {
-		return
-	}
+// jobFacts adds the facts of the jobs on a relation, by any name it has.
+func (c *Collector) jobFacts(d *snapshot.Dataset, names ...value.Value) {
 	for _, j := range c.s.Jobs {
-		if !value.Is(j.Hypertable, rel.Text).True() {
+		if !slices.ContainsFunc(names, func(n value.Value) bool { return n.Known() && value.Is(j.Hypertable, n.Text).True() }) {
 			continue
 		}
 		d.Facts = append(d.Facts, value.F("job", "policy", j.Policy, "proc", j.Proc, "every", j.Every,
@@ -244,7 +242,7 @@ func (c *Collector) jobFacts(d *snapshot.Dataset, rel value.Value) {
 		if value.Not(value.Is(j.LastStatus, "Success")).True() {
 			d.Facts = append(d.Facts, value.F("job.last-run", "policy", j.Policy, "status", j.LastStatus))
 		}
-		if j.Paused.State != value.NotApplicable {
+		if j.Paused.Known() {
 			d.Facts = append(d.Facts, value.F("job.paused", "policy", j.Policy, "why", j.Paused))
 		}
 	}
@@ -263,7 +261,9 @@ func (c *Collector) cagg(d *snapshot.Dataset, k *contract.Contract) {
 	row, l := c.inv.caggs.Get(ms.Target)
 	switch l {
 	case value.Found:
-		c.jobFacts(d, row.Name(c.names, value.NRelation, "mat", ""))
+		// TimescaleDB names a continuous aggregate's jobs by its view (seen
+		// live), and has named them by its materialization
+		c.jobFacts(d, rel.Name, row.Name(c.names, value.NRelation, "mat", ""))
 	case value.Ambiguous:
 		problem(d, "sql:caggs", source.Ambiguous)
 	default:
@@ -345,7 +345,9 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 			v, _ := c.src.PromQL(read, c.Cfg.VMBase, sel+offset)
 			return value.AtLeast(v.ScalarOf(value.Count, series), 0)
 		}
-		whole := value.And(at("promql:stream-seq", ""), at("promql:stream-seq-1d", " offset 1d"))
+		// and the stream there a day ago is this one, not another of its
+		// name on the same server
+		whole := value.And(at("promql:stream-seq", ""), at("promql:stream-seq-1d", " offset 1d"), c.reaches(c.inv.made[name], 1))
 		rate := v.ScalarOf(value.PerDay, series)
 		d.RowsPerDay = value.When(whole, rate, value.Unread(value.PerDay, value.Partial))
 	} else {
@@ -366,7 +368,16 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 		if age, ok := c.ageDays(st.FirstTime); ok {
 			held = value.Of(value.Seconds, age*86400)
 		}
-		d.Facts = append(d.Facts, value.F("stream.at-cap", "held", held, "maxAge", st.MaxAge))
+		d.Facts = append(d.Facts, value.F("stream.at-cap", "held", held, "maxAge", st.MaxAge, "discard", st.Discard))
+	case !value.Is(st.Retention, "limits").Known():
+		d.Limit.DaysTo = value.Unread(value.Days, st.Retention.Why)
+	case !value.Is(st.Retention, "limits").True():
+		// a queue's messages leave when they are taken: what is published
+		// a day is not what it grows by
+		d.Limit.DaysTo = value.NA(value.Days, value.Drains)
+	case !st.MaxAge.Known() && st.MaxAge.State != value.NotApplicable:
+		// an age limit not known is not one that is not there
+		d.Limit.DaysTo = value.Unread(value.Days, st.MaxAge.Why)
 	case d.BytesPerDay.Known() && d.BytesPerDay.F() > 0:
 		// A max age of 0 is no age limit: only the byte cap binds.
 		if st.MaxAge.Known() {
@@ -408,7 +419,17 @@ func (c *Collector) pvc(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	var used, caps, days, nominal []value.Value
-	for _, t := range strings.Split(k.Measure().Target, ",") {
+	targets := strings.Split(k.Measure().Target, ",")
+	// of several claims, one whose figure does not apply (a pending claim
+	// has no capacity, a young one no growth yet) leaves the total not
+	// known: Sum and Min pass over it
+	part := func(v value.Value, na bool) value.Value {
+		if len(targets) > 1 && na {
+			return value.Unread(v.Kind, value.Partial)
+		}
+		return v
+	}
+	for _, t := range targets {
 		v, l := c.s.Volume(strings.TrimSpace(t))
 		if l != value.Found {
 			// a claim not found makes the total partial, never a subtotal
@@ -416,7 +437,8 @@ func (c *Collector) pvc(d *snapshot.Dataset, k *contract.Contract) {
 			used, caps, days = append(used, value.Unread(value.Bytes, l.Why())), append(caps, value.Unread(value.Bytes, l.Why())), append(days, value.Unread(value.Days, l.Why()))
 			continue
 		}
-		used, caps, days, nominal = append(used, v.Used), append(caps, v.Capacity), append(days, v.DaysToFull), append(nominal, v.Nominal)
+		used, caps, days, nominal = append(used, part(v.Used, v.Used.State == value.NotApplicable)), append(caps, part(v.Capacity, v.Capacity.State == value.NotApplicable)),
+			append(days, part(v.DaysToFull, !value.Not(v.Nominal).True() || v.DaysToFull.State == value.NotApplicable && v.DaysToFull.Why != value.NoGrowth)), append(nominal, v.Nominal)
 		c.volumeFacts(d, v)
 	}
 	d.Rows, d.RowsPerDay, d.BytesPerDay = value.NA(value.Count, ""), value.NA(value.PerDay, ""), value.NA(value.BytesDay, "")
@@ -1024,7 +1046,7 @@ func (c *Collector) etcdSnapshots(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	if d.LastSuccess.State == value.NotApplicable {
-		d.Facts = append(d.Facts, value.F("last-success.never"))
+		d.Facts = append(d.Facts, value.F("last-success.none"))
 	}
 	// A node's own retention counts its local copies; a node the
 	// repository does not declare is counted, not named.
