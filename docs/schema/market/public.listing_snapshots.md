@@ -23,7 +23,7 @@ Our own daily record of listed US securities, one row per security, source and a
 | received_at | timestamp with time zone |  | false |  |  | when the file the row came from was received |
 | files_fund_forms | boolean |  | true |  |  | SEC rows: whether the company's recent filings hold a form only a fund files (N-2, N-CSR, N-PORT ...); NULL on exchange rows and before the company was read |
 | is_registered_fund | boolean |  | true |  |  | SEC rows: whether the company is a registered investment company now: its newest fund report (N-CEN, N-CSR, N-CSRS, NPORT-P, N-PORT) is newer than any 10-K, 10-Q, 20-F or 40-F, and it is no business development company; NULL on exchange rows and before the company was read for it |
-| is_bdc | boolean |  | true |  |  | SEC rows: whether the company is a business development company now: an N-54A, or a periodic report under an 814- file number, newer than any N-54C; NULL on exchange rows and before the company was read for it |
+| is_bdc | boolean |  | true |  |  | SEC rows: whether the company is a business development company now: by its newest N-54A (the election) or N-54C (the withdrawal), else as recorded before, else by a periodic report under an 814- file number; NULL on exchange rows and before the company was read for it |
 
 ## Constraints
 

@@ -281,7 +281,7 @@
      "name": "is_bdc",
      "type": "boolean",
      "nullable": true,
-     "comment": "SEC rows: whether the company is a business development company now: an N-54A, or a periodic report under an 814- file number, newer than any N-54C; NULL on exchange rows and before the company was read for it"
+     "comment": "SEC rows: whether the company is a business development company now: by its newest N-54A (the election) or N-54C (the withdrawal), else as recorded before, else by a periodic report under an 814- file number; NULL on exchange rows and before the company was read for it"
     }
    ],
    "indexes": [
