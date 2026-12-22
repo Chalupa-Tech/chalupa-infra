@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 )
 
 // sentinels is one planted secret in each shape a field can carry: free
@@ -148,7 +150,7 @@ func TestSentinels(t *testing.T) {
 		body, _ := (&world{}).answer(routeOf(call.Args))
 		for _, ft := range sentinelFaults(body) {
 			runs++
-			c := &Collector{R: &faulted{w: &world{}, target: i, fault: ft.apply}, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
+			c := &Collector{R: source.Answering((&faulted{w: &world{}, target: i, fault: ft.apply}).Kubectl), Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
 			s, err := c.Collect()
 			if err != nil {
 				if sentinelRe.MatchString(err.Error()) {

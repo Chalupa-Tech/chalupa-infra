@@ -9,6 +9,7 @@ import (
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
 	names "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/inventory"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
@@ -804,7 +805,7 @@ func contracts() []*contract.Contract {
 }
 
 func collector(w *world) *Collector {
-	return &Collector{R: w, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: func() time.Time { return now }}
+	return &Collector{R: source.Answering(w.Kubectl), Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: func() time.Time { return now }}
 }
 
 // site is the repository's declared names.

@@ -16,11 +16,14 @@ Those rows now say so and name the review finding.
 
 The static check (`internal/collect/lint_test.go`) reported 161 findings on phase 1b's collector.
 Session 369 moved it to the package boundary: `source` exports no raw accessor, so a raw read does not compile, and `TestSourceExportsNoRawRead` refuses any export that hands out a bare Go value unless its reason is listed.
+Session 591 closed what still compiled past it: the cluster's reader and an index key are opaque values with no exported method, `Ident` is a struct only `QuoteIdent` makes, and the test follows callbacks, named types, unexported types a caller is handed and package variables.
 The remaining rules resolve calls through type information and are held by `testdata/lintbad`, code written to each bypass of Codex review 345 #14 (`TestStaticCheckFlagsBadCode`).
 It reports two allowlisted exact matches (an API kind and a CSI driver name).
 
 The generator (`internal/collect/generator_test.go`) runs 517 well-formed wrong answers against the fake cluster.
 Each has a committed expectation (`testdata/generator.json`): the run stops, or exactly the named values change, to not read or to a conflict, and nothing else changes.
+A stop must name the read that was wrong, and a reading that changes keeps its reason in the expectation (session 591).
+The faults on optional fields and on lawful absences (`TestFaultInjection`) are judged by the same oracle since session 591; the 44 the oracle cannot judge are pinned in `testdata/faults.json`, each read and found lawful.
 `TestBrokenCollectors` requires it to fail on two deliberately broken collectors.
 The generator compares each faulted run with the healthy one, so a formula wrong in both passes it; `TestHealthyValuesByHand` states the healthy run's numbers as formulas over the fake world's inputs (session 466, Codex review 369 #3).
 
@@ -85,7 +88,7 @@ Totals: caught 84, fixed 6, open 38, partly 7, primitive 1.
 | e2#33 | P7 | VictoriaMetrics status failure can leave a measured series count | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored, the VictoriaMetrics status gate off fails it (`vm-tsdb` unknown words) |
 | e2#37 | P7 | PromQL partial responses become measured values | caught | `TestVectorPartialAnswer` |
 | e2#47 | P7 | PVC totals omit missing claims and duplicate lookups select the first row | fixed | as e2#28; duplicate lookups are exactly-one (`Snapshot.Volume`) |
-| e2#51 | P7 | Missing JetStream fields become empty subjects and filters | caught | `TestSubjectsAbsentIsNotNone` (session 591): absent subjects are none only on a mirror or a sourced stream |
+| e2#51 | P7 | Missing JetStream fields become empty subjects and filters | caught | `TestSubjectsAbsentIsNotNone` (session 591): absent subjects are none only on a mirror or a sourced stream; a consumer with no `config` is a fault (`1ma:consumer-config`) |
 | e2#52 | P7 | A missing PVC disappears from the aggregate | fixed | as e2#28 |
 | e2#55 | P7 | VictoriaMetrics series counts survive a missing success status | caught | `TestGenerator`: its oracle names what each wrong answer must invalidate (session 369); restored, the VictoriaMetrics status gate off fails it (`vm-tsdb` unknown words) |
 | e2#58 | P7 | An unread oldest timestamp still yields a known row rate | caught | `TestUnreadOldestGivesNoRate`; `TestTimeValues`, `TestRecoveryEvidenceIsThisIncarnations`: zero-time sentinels are malformed, and the chunk-span rate reads only chunks of the last 30 days, not backfilled history (Codex review 345 #8, session 466) |

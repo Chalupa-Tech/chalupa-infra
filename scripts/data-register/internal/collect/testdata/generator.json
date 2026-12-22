@@ -54,26 +54,26 @@
   }
  },
  "db-primary | disagreeing duplicate items": {
-  "stops": true
+  "stops": "find database pod (kube:db-primary): kube:db-primary: more than one sample where one was expected; nothing written"
  },
  "db-primary | disagreeing duplicate items #2": {
-  "stops": true
+  "stops": "find database pod (kube:db-primary): kube:db-primary: more than one sample where one was expected; nothing written"
  },
  "db-primary | disagreeing duplicate items[].status.containerStatuses": {},
  "db-primary | disagreeing duplicate items[].status.containerStatuses #2": {},
  "db-primary | duplicate items": {
-  "stops": true
+  "stops": "find database pod (kube:db-primary): kube:db-primary: more than one sample where one was expected; nothing written"
  },
  "db-primary | duplicate items #2": {
-  "stops": true
+  "stops": "find database pod (kube:db-primary): kube:db-primary: more than one sample where one was expected; nothing written"
  },
  "db-primary | duplicate items[].status.containerStatuses": {},
  "db-primary | duplicate items[].status.containerStatuses #2": {},
  "db-primary | renamed items": {
-  "stops": true
+  "stops": "STOP: the database primary or its container (kube:db-primary) changed during collection; nothing written"
  },
  "db-primary | renamed items #2": {
-  "stops": true
+  "stops": "STOP: the database primary or its container (kube:db-primary) changed during collection; nothing written"
  },
  "db-primary | renamed items[].status.containerStatuses": {},
  "db-primary | renamed items[].status.containerStatuses #2": {},
@@ -474,7 +474,7 @@
   }
  },
  "jsz nats-0 | disagreeing duplicate account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-0: a field was absent, null or of the wrong type; nothing written"
  },
  "jsz nats-0 | disagreeing duplicate account_details[].stream_detail": {
   "changes": {
@@ -551,7 +551,7 @@
   }
  },
  "jsz nats-0 | duplicate account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-0: a field was absent, null or of the wrong type; nothing written"
  },
  "jsz nats-0 | duplicate account_details[].stream_detail": {
   "changes": {
@@ -628,7 +628,7 @@
   }
  },
  "jsz nats-0 | renamed account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-0: not the kind the contract says; nothing written"
  },
  "jsz nats-0 | renamed account_details[].stream_detail": {
   "changes": {
@@ -853,7 +853,7 @@
   }
  },
  "jsz nats-1 | disagreeing duplicate account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-1: a field was absent, null or of the wrong type; nothing written"
  },
  "jsz nats-1 | disagreeing duplicate account_details[].stream_detail": {
   "changes": {
@@ -930,7 +930,7 @@
   }
  },
  "jsz nats-1 | duplicate account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-1: a field was absent, null or of the wrong type; nothing written"
  },
  "jsz nats-1 | duplicate account_details[].stream_detail": {
   "changes": {
@@ -1007,7 +1007,7 @@
   }
  },
  "jsz nats-1 | renamed account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-1: not the kind the contract says; nothing written"
  },
  "jsz nats-1 | renamed account_details[].stream_detail": {
   "changes": {
@@ -1209,7 +1209,7 @@
   }
  },
  "jsz nats-2 | disagreeing duplicate account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-2: a field was absent, null or of the wrong type; nothing written"
  },
  "jsz nats-2 | disagreeing duplicate account_details[].stream_detail": {
   "changes": {
@@ -1286,7 +1286,7 @@
   }
  },
  "jsz nats-2 | duplicate account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-2: a field was absent, null or of the wrong type; nothing written"
  },
  "jsz nats-2 | duplicate account_details[].stream_detail": {
   "changes": {
@@ -1363,7 +1363,7 @@
   }
  },
  "jsz nats-2 | renamed account_details": {
-  "stops": true
+  "stops": "streams: jsz:nats-2: not the kind the contract says; nothing written"
  },
  "jsz nats-2 | renamed account_details[].stream_detail": {
   "changes": {
@@ -1957,7 +1957,7 @@
   }
  },
  "pods | disagreeing duplicate items": {
-  "stops": true
+  "stops": "pods: kube:pods: more than one sample where one was expected; nothing written"
  },
  "pods | disagreeing duplicate items[].metadata.ownerReferences": {},
  "pods | disagreeing duplicate items[].spec.containers": {},
@@ -1971,7 +1971,7 @@
   }
  },
  "pods | duplicate items": {
-  "stops": true
+  "stops": "pods: kube:pods: more than one sample where one was expected; nothing written"
  },
  "pods | duplicate items[].metadata.ownerReferences": {
   "changes": {
@@ -5621,11 +5621,11 @@
  },
  "pvs | swapped uids items": {},
  "replicasets | disagreeing duplicate items": {
-  "stops": true
+  "stops": "pods: kube:replicasets: more than one sample where one was expected; nothing written"
  },
  "replicasets | disagreeing duplicate items[].metadata.ownerReferences": {},
  "replicasets | duplicate items": {
-  "stops": true
+  "stops": "pods: kube:replicasets: more than one sample where one was expected; nothing written"
  },
  "replicasets | duplicate items[].metadata.ownerReferences": {
   "changes": {
@@ -5655,10 +5655,10 @@
  },
  "scheduled-backups | renamed items": {},
  "sql caggs | bracket: db changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:caggs: what it read changed between reads; nothing written"
  },
  "sql caggs | bracket: started changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:caggs: what it read changed between reads; nothing written"
  },
  "sql caggs | disagreeing duplicate ": {
   "changes": {
@@ -5718,85 +5718,49 @@
   }
  },
  "sql catalog | bracket: db changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:catalog: what it read changed between reads; nothing written"
  },
  "sql catalog | bracket: started changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:catalog: what it read changed between reads; nothing written"
  },
  "sql catalog | disagreeing duplicate ": {
-  "stops": true
+  "stops": "contracted, and not live exactly once: relation migrations.schema_migrations (more than once in sql:catalog); nothing written (if one was removed on purpose, remove its contract first)"
  },
  "sql catalog | duplicate ": {
-  "stops": true
+  "stops": "contracted, and not live exactly once: relation migrations.schema_migrations (more than once in sql:catalog); nothing written (if one was removed on purpose, remove its contract first)"
  },
  "sql catalog | renamed ": {
-  "stops": true
+  "stops": "contracted, and not live exactly once: relation migrations.schema_migrations (not in sql:catalog); nothing written (if one was removed on purpose, remove its contract first)"
  },
  "sql chunk-span | bracket: db changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:chunk-span: what it read changed between reads; nothing written"
  },
  "sql chunk-span | bracket: started changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:chunk-span: what it read changed between reads; nothing written"
  },
  "sql chunk-span | disagreeing duplicate ": {
-  "changes": {
-   "/datasets/db.quotes/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/args/bytes": "",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/args/days": "",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/key": ""
-  }
+  "stops": "database catalog: sql:chunk-span: a hypertable has more than one row, or a row could not be read; nothing written"
  },
  "sql chunk-span | duplicate ": {
-  "changes": {
-   "/datasets/db.quotes/bytesPerDay": "{\"kind\":\"bytes/day\",\"state\":\"not-read\",\"why\":\"partial\"}",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/args/bytes": "",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/args/days": "",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/key": ""
-  }
+  "stops": "database catalog: sql:chunk-span: a hypertable has more than one row, or a row could not be read; nothing written"
  },
  "sql chunk-span | renamed ": {
-  "changes": {
-   "/datasets/db.quotes/bytesPerDay": "{\"kind\":\"bytes/day\",\"num\":13333333.333333334,\"state\":\"estimate\",\"why\":\"planner-stats\"}",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/args/bytes": "",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/args/days": "",
-   "/datasets/db.quotes/facts[bytes-day.chunks]/key": ""
-  }
+  "stops": "database catalog: sql:chunk-span: a row names a hypertable that sql:catalog does not list once; nothing written"
  },
  "sql compression | bracket: db changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:compression: what it read changed between reads; nothing written"
  },
  "sql compression | bracket: started changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:compression: what it read changed between reads; nothing written"
  },
  "sql compression | disagreeing duplicate ": {
-  "changes": {
-   "/datasets/db.quotes/facts[compression.chunks]/args/after": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/before": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/chunks": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/compressed": "",
-   "/datasets/db.quotes/facts[compression.chunks]/key": "",
-   "/datasets/db.quotes/problems[sql:compression ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"sql:compression\"}"
-  }
+  "stops": "database catalog: sql:compression: a hypertable has more than one row, or a row could not be read; nothing written"
  },
  "sql compression | duplicate ": {
-  "changes": {
-   "/datasets/db.quotes/facts[compression.chunks]/args/after": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/before": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/chunks": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/compressed": "",
-   "/datasets/db.quotes/facts[compression.chunks]/key": "",
-   "/datasets/db.quotes/problems[sql:compression ambiguous]": "{\"kind\":\"ambiguous\",\"read\":\"sql:compression\"}"
-  }
+  "stops": "database catalog: sql:compression: a hypertable has more than one row, or a row could not be read; nothing written"
  },
  "sql compression | renamed ": {
-  "changes": {
-   "/datasets/db.quotes/facts[compression.chunks]/args/after": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/before": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/chunks": "",
-   "/datasets/db.quotes/facts[compression.chunks]/args/compressed": "",
-   "/datasets/db.quotes/facts[compression.chunks]/key": "",
-   "/datasets/db.quotes/facts[compression.off]/key": "\"compression.off\""
-  }
+  "stops": "database catalog: sql:compression: a row names a hypertable that sql:catalog does not list once; nothing written"
  },
  "sql count migrations.schema_migrations | bracket: db changed after the read": {
   "changes": {
@@ -5925,13 +5889,13 @@
   }
  },
  "sql jobs | bracket: db changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:jobs: what it read changed between reads; nothing written"
  },
  "sql jobs | bracket: started changed after the read": {
-  "stops": true
+  "stops": "database catalog: sql:jobs: what it read changed between reads; nothing written"
  },
  "sql jobs | disagreeing duplicate ": {
-  "stops": true
+  "stops": "database catalog: sql:jobs: a field was absent, null or of the wrong type; nothing written"
  },
  "sql jobs | disagreeing duplicate [].settings": {
   "changes": {
@@ -5942,7 +5906,7 @@
   }
  },
  "sql jobs | duplicate ": {
-  "stops": true
+  "stops": "database catalog: sql:jobs: a field was absent, null or of the wrong type; nothing written"
  },
  "sql jobs | duplicate [].settings": {
   "changes": {
@@ -5955,7 +5919,7 @@
   }
  },
  "sql jobs | unknown words": {
-  "stops": true
+  "stops": "database catalog: sql:jobs: a field was absent, null or of the wrong type; nothing written"
  },
  "sql time-range public.orders | bracket: db changed after the read": {
   "changes": {

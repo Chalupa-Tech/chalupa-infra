@@ -140,7 +140,7 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 	d.Oldest, d.Newest = value.Unread(value.Time, value.ReadFailed), value.Unread(value.Time, value.ReadFailed)
 	g, gl = source.GuardFor(c.inv.rels, ms.Target, ms.TimeColumn)
 	if gl != value.Found {
-		problem(d, "sql:time-range", source.Missing)
+		problem(d, "sql:catalog", source.Missing) // it gives no one oid to scan
 		return
 	}
 	c.hop(d, k, g)
@@ -611,10 +611,8 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	// and not named. A name alone would give a workload the lines of
 	// whatever ran under its name earlier in the day (phase 1ma).
 	scope := make([]string, len(c.Cfg.Scope))
-	inScope := map[string]bool{}
 	for i, ns := range c.Cfg.Scope {
 		scope[i] = strconv.Quote(ns)
-		inScope[ns] = true
 	}
 	// Every pod's count, not the ten largest: a total of the largest ten is
 	// no total. One more row than the bound means the answer was cut.
@@ -654,7 +652,7 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 			return
 		}
 		ns, rest, _ := strings.Cut(k, "/")
-		if !inScope[ns] {
+		if !c.inScope(ns) {
 			problem(d, "logsql:workloads", source.Mismatch)
 			return
 		}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/snapshot"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 )
 
 // faulted is the world with the n-th call's answer replaced.
@@ -261,6 +262,11 @@ func known(m map[string]any) bool {
 	return false
 }
 
+// faultsFile pins what the loss of an optional field does where the oracle
+// cannot tell it from a wrong answer: its diff is reviewed, as the
+// generator's is.
+const faultsFile = "testdata/faults.json"
+
 // validAbsent are fields whose absence everywhere is still a real cluster,
 // so deleting them may change the output without a problem.
 var validAbsent = map[string]string{
@@ -283,31 +289,54 @@ func TestFaultInjection(t *testing.T) {
 	ht := flatten(tree(healthy))
 	calls := hc.Calls()
 	runs, failures := 0, 0
+	pinned, got, keys := map[string]expectation{}, map[string]expectation{}, map[string]int{}
+	if !*updateGenerator {
+		pinned = readExpectations(t, faultsFile)
+	}
 	for i, call := range calls {
 		// the answer as the world serves it: completed, and bracketed
 		body, _ := (&world{}).Kubectl(call.Args...)
 		for _, ft := range faultsFor(body, call.Access()) {
 			runs++
 			fw := &faulted{w: &world{}, target: i, fault: ft.apply}
-			c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
+			c := &Collector{R: source.Answering(fw.Kubectl), Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
 			s, err := c.Collect()
 			name := fmt.Sprintf("call %d %s (%s), fault %q [%s]", i, call.Read, routeOf(call.Args), ft.name, ft.class)
 			if err != nil {
 				if ft.class == "unused" {
 					t.Errorf("%s: stopped the run, but the field is not read: %v", name, err)
 					failures++
+				} else if !stopSaysWhy(err.Error(), call.Read) {
+					t.Errorf("%s: the run stopped, and its error does not name the read: %v", name, err)
+					failures++
 				}
 				continue
 			}
 			f := flatten(tree(s))
 			var bad []string
-			if strings.HasPrefix(ft.name, "delete ") && validAbsent[routeOf(call.Args)+" "+strings.TrimPrefix(ft.name, "delete ")] != "" {
-				continue
+			// an optional field, or one a real cluster may lack: what its
+			// loss does is judged by the same oracle, and where that forbids
+			// the change, by the expectation (testdata/faults.json) reviewed
+			lawful := ft.class == "optional" || strings.HasPrefix(ft.name, "delete ") && validAbsent[routeOf(call.Args)+" "+strings.TrimPrefix(ft.name, "delete ")] != ""
+			key := ""
+			if lawful {
+				if bad = violations(ht, f, call.Read, false, nil); len(bad) == 0 {
+					continue
+				}
+				key = routeOf(call.Args) + " | " + ft.name
+				if keys[key]++; keys[key] > 1 {
+					key = fmt.Sprintf("%s #%d", key, keys[key])
+				}
+				got[key] = expectation{Changes: changes(ht, f)}
+				if want, ok := pinned[key]; ok || *updateGenerator {
+					if bad = nil; ok && !*updateGenerator {
+						bad = meets(want, ht, f)
+					}
+				}
 			}
-			switch ft.class {
-			case "optional":
-				continue
-			case "unused":
+			switch {
+			case lawful:
+			case ft.class == "unused":
 				for p, fv := range changes(ht, f) {
 					bad = append(bad, fmt.Sprintf("%s: %s became %s, and the field is not read", p, orLost(ht[p]), orLost(fv)))
 				}
@@ -327,7 +356,15 @@ func TestFaultInjection(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d calls, %d faulted runs, %d failed", len(calls), runs, failures)
+	for k := range pinned {
+		if _, ok := got[k]; !ok {
+			t.Errorf("%s: expected in %s, and the fault no longer changes anything the oracle forbids", k, faultsFile)
+		}
+	}
+	if *updateGenerator && failures == 0 {
+		writeExpectations(t, faultsFile, got)
+	}
+	t.Logf("%d calls, %d faulted runs, %d of optional fields pinned, %d failed", len(calls), runs, len(got), failures)
 	if runs < 300 {
 		t.Errorf("only %d faulted runs: the healthy world is too thin to exercise the decoders", runs)
 	}

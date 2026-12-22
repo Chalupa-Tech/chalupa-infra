@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/gosrc"
 )
 
 // A test is credited with a defect only after it fails with that defect
@@ -119,13 +121,13 @@ func restoreAndRun(t *testing.T, r restoration) (failed bool, out string) {
 	cmd := exec.Command(goTool(), "test", "-short", "-count=1", "-vet=off", "-ldflags=-s -w", "-timeout=5m", "-overlay", ovPath, "-run", r.run, "./"+r.pkg)
 	cmd.Dir = root
 	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "DATA_REGISTER_RESTORE=") && !strings.HasPrefix(e, overlayEnv+"=") {
+		if !strings.HasPrefix(e, "DATA_REGISTER_RESTORE=") && !strings.HasPrefix(e, gosrc.OverlayEnv+"=") {
 			cmd.Env = append(cmd.Env, e)
 		}
 	}
 	// a test that reads source files itself (the static check) reads them
 	// through the same overlay
-	cmd.Env = append(cmd.Env, overlayEnv+"="+ovPath)
+	cmd.Env = append(cmd.Env, gosrc.OverlayEnv+"="+ovPath)
 	b, err := cmd.CombinedOutput()
 	out = string(b)
 	if err != nil && !strings.Contains(out, "--- FAIL") {

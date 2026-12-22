@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
@@ -451,27 +452,67 @@ func streamFaults(route string, docs []any) []mutation {
 }
 
 // allowedKnownChange names, per mutation, the values that may change and
-// still read as known, each with the reason the new value is right.
-var allowedKnownChange = map[string]map[string]string{
-	"pods | renamed items[].spec.containers":                        {"/datasets/obs.vl/facts[log.other]/args/lines": "a container named in the spec with no status of its own may be running: its owner makes the name shared and go-paper-trader's lines move into the lines counted, not named, which is what log.other is"},
-	"pods | duplicate items[].status.containerStatuses":             {"/datasets/obs.vl/facts[log.other]/args/lines": "a workload is named only while one owner runs a ready container of that name in scope; a pods answer whose container status for go-paper-trader is doubled or renamed moves its lines from the named workload into the lines counted, not named, which is what log.other is"},
-	"pods | disagreeing duplicate items[].status.containerStatuses": {"/datasets/obs.vl/facts[log.other]/args/lines": "a workload is named only while one owner runs a ready container of that name in scope; a pods answer whose container status for go-paper-trader is doubled or renamed moves its lines from the named workload into the lines counted, not named, which is what log.other is"},
-	"pods | renamed items[].status.containerStatuses":               {"/datasets/obs.vl/facts[log.other]/args/lines": "a workload is named only while one owner runs a ready container of that name in scope; a pods answer whose container status for go-paper-trader is doubled or renamed moves its lines from the named workload into the lines counted, not named, which is what log.other is"},
-	"logsql | disagreeing duplicate ":                               {"/datasets/obs.vl/facts[log.other]/args/lines": "the duplicate is a line for an in-scope container that is not running: it is counted, not named, which is what log.other is, and nothing in the answer can show a line the store returns false"},
-	"pods | unknown words":                                          {"/datasets/obs.vl/facts[log.other]/args/lines": "a workload is named only while the API server lists its container running in scope; a pods answer that no longer shows go-paper-trader running moves its lines from the named workload into the lines counted, not named, which is what log.other is"},
-	"sql chunk-span | renamed ": {
-		"/datasets/db.quotes/bytesPerDay": "with no compressed-chunk span for the hypertable, bytes per day is the per-row estimate, made from the relation's own size and rows and labelled planner-stats",
-	},
-	"jobs | emptied conditions": {
-		"/datasets/backups.openbao/facts[cron.latest]/args/run": "a Job whose pods ended before Kubernetes wrote its terminal condition is unfinished (K7); the fixture's status.succeeded is a count, not a verdict",
-	},
-}
+// still read as known, and the facts that may come or go, each with the
+// reason the new answer is right.
+var allowedKnownChange = func() map[string]map[string]string {
+	const other = "/datasets/obs.vl/facts[log.other]/args/lines"
+	const named = "/datasets/obs.vl/facts[log.workload(schwab-ddowell/go-paper-trader)]"
+	workload := func(why string) map[string]string {
+		return map[string]string{other: why + ": its lines move into the lines counted, not named, which is what log.other is",
+			named: why + ": it is not named"}
+	}
+	const oneOwner = "a workload is named only while the API server shows one owner running a container of that name in scope, and this answer does not show go-paper-trader so"
+	consumers := map[string]string{}
+	for _, st := range []string{"nats.events", "nats.market", "nats.tokens"} {
+		consumers["/datasets/"+st+"/facts[consumer]"] = "a consumer one server holds and no other lists is a real one (a one-replica consumer lives on one server), so a renamed copy is one more consumer, its name withheld"
+	}
+	return map[string]map[string]string{
+		"pods | renamed items[].spec.containers":                        workload("a container named in the spec with no status of its own may be running, so the name has two owners"),
+		"pods | duplicate items[].status.containerStatuses":             workload(oneOwner),
+		"pods | disagreeing duplicate items[].status.containerStatuses": workload(oneOwner),
+		"pods | renamed items[].status.containerStatuses":               workload(oneOwner),
+		"pods | unknown words":                                          workload(oneOwner),
+		"logsql | disagreeing duplicate ":                               {other: "the duplicate is a line for an in-scope container that is not running: it is counted, not named, which is what log.other is, and nothing in the answer can show a line the store returns false"},
+		"jobs | emptied conditions": {
+			"/datasets/backups.openbao/facts[cron.latest]/args/run": "a Job whose pods ended before Kubernetes wrote its terminal condition is unfinished (K7); the fixture's status.succeeded is a count, not a verdict",
+		},
+		"jsz nats-0 | renamed account_details[].stream_detail[].consumer_detail": consumers,
+		"jsz nats-1 | renamed account_details[].stream_detail[].consumer_detail": consumers,
+		"jsz nats-2 | renamed account_details[].stream_detail[].consumer_detail": consumers,
+		"pvcs | unknown words": {
+			"/datasets/obs.vt/facts[volume.young(observability/server-volume-victoria-traces-vt-single-server-0)]": "a claim whose phase is no Kubernetes word is not said to be bound, and the note on a young volume is of a bound one; volume.phase says the phase was not read",
+		},
+		"backups | unknown words": {
+			"/datasets/backups.cnpg/facts[backup.phase]":       "a phase that is no CloudNativePG word is counted under backup.other-phase",
+			"/datasets/backups.cnpg/facts[backup.phase#2]":     "a phase that is no CloudNativePG word is counted under backup.other-phase",
+			"/datasets/backups.cnpg/facts[backup.other-phase]": "it counts the Backups whose phase is none of CloudNativePG's words",
+		},
+	}
+}()
 
 // expectation is what one mutation must do: stop the run, or change
 // exactly these leaves to these payloads ("" is lost).
 type expectation struct {
-	Stops   bool              `json:"stops,omitempty"`
+	Stops   string            `json:"stops,omitempty"` // the error the run stops with
 	Changes map[string]string `json:"changes,omitempty"`
+}
+
+func (e expectation) does() string {
+	if e.Stops == "" {
+		return "answer"
+	}
+	return "stop with " + strconv.Quote(e.Stops)
+}
+
+// stopSaysWhy: a run that stops on a wrong answer names the read that was
+// wrong, or it stopped for something else.
+func stopSaysWhy(err, read string) bool {
+	for _, r := range readFamily(read) {
+		if strings.Contains(err, r) {
+			return true
+		}
+	}
+	return false
 }
 
 // generated is one generated fault: the call it replaces and its body.
@@ -551,10 +592,10 @@ func generate(t *testing.T) ([]generated, *Collector) {
 	return out, hc
 }
 
-func readExpectations(t *testing.T) map[string]expectation {
-	b, err := os.ReadFile(generatorFile)
+func readExpectations(t *testing.T, file string) map[string]expectation {
+	b, err := os.ReadFile(file)
 	if err != nil {
-		t.Fatalf("%v: run go test -run TestGenerator -update-generator", err)
+		t.Fatalf("%v: run go test ./internal/collect -run 'TestGenerator|TestFaultInjection' -update-generator", err)
 	}
 	var ex map[string]expectation
 	if err := json.Unmarshal(b, &ex); err != nil {
@@ -563,10 +604,20 @@ func readExpectations(t *testing.T) map[string]expectation {
 	return ex
 }
 
-// meets checks one faulted run against its expectation: every value the
-// expectation invalidates is not known (or is the expected payload), a
-// row it loses is lost or not known, a problem it adds is there, and
-// every other leaf is unchanged.
+func writeExpectations(t *testing.T, file string, got map[string]expectation) {
+	b, _ := json.MarshalIndent(got, "", " ")
+	if err := os.MkdirAll("testdata", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(b, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// meets checks one faulted run against its expectation: every leaf the
+// expectation names has become exactly that payload, its state and reason
+// included (a value not read for another reason was refused by another
+// check), and every other leaf is unchanged.
 func meets(ex expectation, h, f flat) []string {
 	var bad []string
 	got := changes(h, f)
@@ -574,8 +625,6 @@ func meets(ex expectation, h, f flat) []string {
 		fv, changed := got[p]
 		switch {
 		case changed && fv == want:
-		case want == "" && changed && (fv == "" || leafNotKnown(fv)):
-		case leafNotKnown(want) && changed && fv != "" && leafNotKnown(fv):
 		case !changed:
 			bad = append(bad, fmt.Sprintf("%s: unchanged (%s), must become %s", p, h[p], orLost(want)))
 		default:
@@ -605,24 +654,27 @@ func TestGenerator(t *testing.T) {
 	h := flatten(tree(healthy))
 	var ex map[string]expectation
 	if !*updateGenerator {
-		ex = readExpectations(t)
+		ex = readExpectations(t, generatorFile)
 	}
 	got := map[string]expectation{}
 	stopped, failures, invalidating := 0, 0, 0
 	for _, g := range gs {
 		body := g.body
 		fw := &faulted{w: &world{}, target: g.call, fault: func([]byte) ([]byte, error) { return body, nil }}
-		c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
+		c := &Collector{R: source.Answering(fw.Kubectl), Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
 		s, err := c.Collect()
 		var bad []string
 		if err != nil {
 			stopped++
-			got[g.key] = expectation{Stops: true}
+			got[g.key] = expectation{Stops: err.Error()}
 			// a fault expected to answer that stops the run is a change
 			// too: a collector that stops on everything must not pass
-			// (Codex review 369 #3)
-			if want, ok := ex[g.key]; ok && !want.Stops && !*updateGenerator {
-				bad = append(bad, fmt.Sprintf("the run must answer, and it stopped: %v", err))
+			// (Codex review 369 #3), nor one that stops for another reason
+			if want, ok := ex[g.key]; ok && want.Stops != err.Error() && !*updateGenerator {
+				bad = append(bad, fmt.Sprintf("the run must %s, and it stopped: %v", want.does(), err))
+			}
+			if !stopSaysWhy(err.Error(), g.read) {
+				bad = append(bad, fmt.Sprintf("the run stopped, and its error does not name %s: %v", g.read, err))
 			}
 		} else {
 			f := flatten(tree(s))
@@ -633,8 +685,8 @@ func TestGenerator(t *testing.T) {
 			}
 			bad = violations(h, f, g.read, strings.Contains(g.key, "| renamed "), allowedKnownChange[g.key])
 			if want, ok := ex[g.key]; ok && !*updateGenerator {
-				if want.Stops {
-					bad = append(bad, "the run must stop, and it answered")
+				if want.Stops != "" {
+					bad = append(bad, "the run must "+want.does()+", and it answered")
 				} else {
 					bad = append(bad, meets(want, h, f)...)
 				}
@@ -662,12 +714,6 @@ func TestGenerator(t *testing.T) {
 		t.Errorf("only %d generated faults", len(gs))
 	}
 	if *updateGenerator && failures == 0 {
-		b, _ := json.MarshalIndent(got, "", " ")
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(generatorFile, append(b, '\n'), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeExpectations(t, generatorFile, got)
 	}
 }

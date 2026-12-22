@@ -2,7 +2,6 @@ package collect
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -239,7 +238,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			// The leader's report lists the followers; the leader is current.
 			var ok []value.Value
 			for _, r := range reps {
-				ok = append(ok, value.And(r.OptFlag("current", false), value.Not(r.OptFlag("offline", false))))
+				ok = append(ok, value.And(r.Flag("current"), value.Not(r.OptFlag("offline", false))))
 			}
 			// each follower once, by name: one listed twice is not two;
 			// and each one of the servers the register reads, other than
@@ -344,6 +343,9 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 				LastActive: value.Unread(value.Time, value.Conflict), Paused: value.Unread(value.Flag, value.Conflict)})
 			continue
 		}
+		// asked for with config=true, a consumer has one: without it, no
+		// filter and no durable name are not "takes everything, ephemeral"
+		kk.At("config")
 		cnt := func(path string) value.Value {
 			if kconflict {
 				return value.Unread(value.Count, value.Conflict)
@@ -561,6 +563,9 @@ from timescaledb_information.hypertables h,
 		return fmt.Errorf("%s", p.Words())
 	}
 	c.inv.compr = source.IndexBy(cs.Elems(), cs.OK(), source.ByField("ht"))
+	if err := c.eachOneRelation("sql:compression", c.inv.compr); err != nil {
+		return err
+	}
 
 	// What a day of data costs once compressed: the compressed chunks'
 	// bytes over the days their ranges span, of chunks whose range ends
@@ -580,10 +585,29 @@ group by 1`)
 		return fmt.Errorf("%s", p.Words())
 	}
 	c.inv.chunks = source.IndexBy(sp.Elems(), sp.OK(), source.ByField("ht"))
+	if err := c.eachOneRelation("sql:chunk-span", c.inv.chunks); err != nil {
+		return err
+	}
 	if ps := c.src.ProblemsSince(mark); len(ps) > 0 {
 		return fmt.Errorf("%s", ps[0].Words())
 	}
 	c.inv.catalog = true
+	return nil
+}
+
+// eachOneRelation: every key of a per-hypertable read is a relation the
+// catalog read lists, once. A hypertable missing from such a read has no
+// compressed chunks, which is a statement; so a row under another name is
+// not one to pass over, and two rows are not none.
+func (c *Collector) eachOneRelation(read string, x *source.Index) error {
+	for _, k := range x.Keys() {
+		if _, l := x.Get(k); l != value.Found {
+			return fmt.Errorf("%s: a hypertable has more than one row, or a row could not be read", read)
+		}
+		if _, l := c.inv.rels.Get(k); l != value.Found {
+			return fmt.Errorf("%s: a row names a hypertable that sql:catalog does not list once", read)
+		}
+	}
 	return nil
 }
 
@@ -701,10 +725,6 @@ func (c *Collector) readPods() error {
 	held := map[string][]owned{}
 	holders := map[string][]*source.Doc{}
 	running, logPods := map[string]map[string]bool{}, map[string]string{}
-	inScope := map[string]bool{}
-	for _, ns := range c.Cfg.Scope {
-		inScope[ns] = true
-	}
 	for _, key := range idx.Keys() {
 		pod, l := idx.Get(key)
 		if l != value.Found {
@@ -717,13 +737,13 @@ func (c *Collector) readPods() error {
 		}
 		claims, ok := source.Claims(pod)
 		if !ok {
-			return fmt.Errorf("pod %s: its volumes could not be read", key)
+			return fmt.Errorf("kube:pods: pod %s: its volumes could not be read", key)
 		}
 		owner, uid := c.ownerOf(key, pod, rss)
-		if ns, name, _ := strings.Cut(key, "/"); inScope[ns] {
+		if ns, name, _ := strings.Cut(key, "/"); c.inScope(ns) {
 			cts, ok := containersOf(pod)
 			if !ok {
-				return fmt.Errorf("pod %s: its containers could not be read", key)
+				return fmt.Errorf("kube:pods: pod %s: its containers could not be read", key)
 			}
 			// an owner that cannot be named counts as one of its own: it
 			// still makes the container name shared
@@ -1034,7 +1054,7 @@ func (c *Collector) readVolumes() {
 	idx := source.IndexBy(pvcs.Items("items"), pvcs.OK(), source.ByNamespacedName)
 	for _, k := range idx.Keys() {
 		ns, _, _ := strings.Cut(k, "/")
-		if !slices.Contains(c.Cfg.Scope, ns) {
+		if !c.inScope(ns) {
 			continue // another tenant's, or outside what the register covers
 		}
 		it, l := idx.Get(k)
@@ -1043,12 +1063,21 @@ func (c *Collector) readVolumes() {
 		}
 		// the class as read decides; the class as written must be declared
 		class := it.OptName(value.Names{}, value.NStorageClass, "spec.storageClassName", "")
+		// the volume says what it is; the class only of a claim that has
+		// none yet, or whose volume was not read (a claim need not name its
+		// class)
+		phase := it.Enum("status.phase", "pvc.phase")
 		nominal := value.Is(class, "local-path")
 		if class.State == value.NotApplicable {
-			nominal = value.Bool(false)
+			nominal = value.Unread(value.Flag, value.Missing)
+		}
+		if value.Is(phase, "Pending").True() {
+			// the volume it names may not name it back yet
+		} else if pv, l := source.BoundPV(it, pvs); l == value.Found {
+			nominal = source.OnHost(pv)
 		}
 		v := snapshot.Volume{Name: c.names.N(value.NVolume, k, ""), Created: it.Time("metadata.creationTimestamp"),
-			Phase:        it.Enum("status.phase", "pvc.phase"),
+			Phase:        phase,
 			StorageClass: it.OptName(c.names, value.NStorageClass, "spec.storageClassName", ""),
 			Nominal:      nominal}
 		if o, ok := c.inv.owners[k]; ok {
@@ -1118,7 +1147,9 @@ func (c *Collector) longhornOf(pvc *source.Doc, pvs, lh *source.Index, lp *sourc
 	switch l {
 	case value.Found:
 	case value.Absent:
-		return all("", true) // not bound: no volume behind it yet
+		// only a pending claim, above, has no volume
+		pvc.Fail("spec.volumeName", "a claim that is not pending names no volume")
+		return all(value.Missing, false)
 	default:
 		// the claim and the volume do not name each other
 		pvc.Fail("spec.volumeName", "not the volume bound to this claim")

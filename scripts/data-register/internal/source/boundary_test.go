@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/gosrc"
 )
 
 // Recipes in collect read a response only through what this package
@@ -17,10 +19,12 @@ import (
 // a new one fails until it is listed, and a listed one that is gone fails
 // too, so the list only shrinks (Codex review 345 #14).
 var rawAllowed = map[string]string{
-	"ByName":               "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"ByNamespacedName":     "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"Answering":            "a fake cluster, for tests: it takes this program's own function",
+	"Ident.String":         "a quoted name made from this program's text",
+	"Problem.Kind":         "this program's own word for what went wrong, never a response's",
+	"Fetcher.Log":          "where this program logs",
+	"Fetcher.Rows":         "the checks' reads, which state each field's shape themselves: collect's static check refuses a call",
 	"Fetcher.NATSServerID": "an identity the fetcher proved (/varz and /jsz agreed): collect only puts it in a selector and the labels a series must carry",
-	"SnapshotFile":         "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"CSIHandle":            "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Call.Access":          "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Call.Args":            "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
@@ -41,9 +45,6 @@ var rawAllowed = map[string]string{
 	"Guard.TimeCol":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Index.Keys":           "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Index.Whole":          "whether the index is whole: the state, not content",
-	"Kubectl.Bin":          "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Kubectl.Kubectl":      "the transport: Fetcher reads through it; collect is handed a Runner, never a body",
-	"Kubectl.MaxBytes":     "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Leader":               "named says whether the copies agree on a leader not among them: a state, not content",
 	"Literal":              "SQL quoting of this program's text",
 	"NodeIP":               "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
@@ -68,7 +69,12 @@ var rawAllowed = map[string]string{
 
 func TestSourceExportsNoRawRead(t *testing.T) {
 	fset := token.NewFileSet()
-	pkg, err := importer.ForCompiler(fset, "source", nil).Import("github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source")
+	files, err := gosrc.ParseDir(fset, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	pkg, err := conf.Check("github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source", fset, files, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +101,61 @@ func TestSourceExportsNoRawRead(t *testing.T) {
 		}
 		return out
 	}
+	// what a function takes can hand content out too: a callback given a
+	// bare value, or a place to write one
+	params := func(name string, sig *types.Signature) {
+		for i := 0; i < sig.Params().Len(); i++ {
+			if handsOut(sig.Params().At(i).Type()) {
+				got = append(got, name)
+				return
+			}
+		}
+	}
+	// every type reachable from the exported API, exported or not: a method
+	// or field of an unexported type is there for whoever is handed one
+	seenT := map[*types.Named]bool{}
+	var visit func(x types.Type)
+	fn := func(name string, sig *types.Signature) {
+		check(name, results(sig)...)
+		params(name, sig)
+		for i := 0; i < sig.Results().Len(); i++ {
+			visit(sig.Results().At(i).Type())
+		}
+	}
+	visit = func(x types.Type) {
+		switch u := types.Unalias(x).(type) {
+		case *types.Pointer:
+			visit(u.Elem())
+		case *types.Slice:
+			visit(u.Elem())
+		case *types.Array:
+			visit(u.Elem())
+		case *types.Map:
+			visit(u.Key())
+			visit(u.Elem())
+		case *types.Named:
+			if u.Obj().Pkg() != pkg || seenT[u] {
+				return
+			}
+			seenT[u] = true
+			n := u.Obj().Name()
+			// the pointer's method set: every method, promoted ones too
+			ms := types.NewMethodSet(types.NewPointer(u))
+			for i := 0; i < ms.Len(); i++ {
+				if m := ms.At(i).Obj(); m.Exported() {
+					fn(n+"."+m.Name(), m.Type().(*types.Signature))
+				}
+			}
+			if st, ok := u.Underlying().(*types.Struct); ok {
+				for i := 0; i < st.NumFields(); i++ {
+					if f := st.Field(i); f.Exported() {
+						check(n+"."+f.Name(), f.Type())
+						visit(f.Type())
+					}
+				}
+			}
+		}
+	}
 	sc := pkg.Scope()
 	for _, n := range sc.Names() {
 		o := sc.Lookup(n)
@@ -103,30 +164,20 @@ func TestSourceExportsNoRawRead(t *testing.T) {
 		}
 		switch o := o.(type) {
 		case *types.Func:
-			check(n, results(o.Type().(*types.Signature))...)
+			fn(n, o.Type().(*types.Signature))
+		case *types.Var:
+			check(n, o.Type())
+			visit(o.Type())
 		case *types.TypeName:
-			named, ok := o.Type().(*types.Named)
-			if !ok {
-				continue
-			}
-			for i := 0; i < named.NumMethods(); i++ {
-				m := named.Method(i)
-				if m.Exported() {
-					check(n+"."+m.Name(), results(m.Type().(*types.Signature))...)
-				}
-			}
-			if st, ok := named.Underlying().(*types.Struct); ok {
-				for i := 0; i < st.NumFields(); i++ {
-					if f := st.Field(i); f.Exported() {
-						check(n+"."+f.Name(), f.Type())
-					}
-				}
-			}
+			visit(o.Type())
 		}
 	}
 	sort.Strings(got)
 	seen := map[string]bool{}
 	for _, g := range got {
+		if seen[g] {
+			continue
+		}
 		seen[g] = true
 		if _, ok := rawAllowed[g]; !ok {
 			t.Errorf("source exports %s, which hands out a bare Go value", g)
@@ -142,27 +193,69 @@ func TestSourceExportsNoRawRead(t *testing.T) {
 	}
 }
 
-// raw is a type that carries a reading with no state: a basic type, or a
-// map, slice, array or pointer of one. error is not one: it goes to the
-// log.
+// raw is a type that carries a reading with no state: a basic type, a map,
+// slice, array, channel or pointer of one, a function that returns one, or
+// any of those under a name (a defined string is still text). A named
+// struct says what it is, and its own exported fields are judged where it
+// is declared; so does value's Value.
 func raw(x types.Type) bool {
-	switch u := x.(type) {
-	case *types.Basic:
-		return true
+	switch u := types.Unalias(x).(type) {
 	case *types.Named:
 		if u.Obj().Pkg() == nil {
-			return false // error
+			return false // error: it goes to the log
 		}
-		// a named type says what it is: Ident, Token, a Value
-		return false
+		if strings.HasSuffix(u.Obj().Pkg().Path(), "/internal/value") {
+			return false // a reading with its state, or a word about one
+		}
+		if _, ok := u.Underlying().(*types.Struct); ok {
+			return !strings.Contains(u.Obj().Pkg().Path(), "/data-register/") // time.Time, big.Rat: a bare reading
+		}
+		return raw(u.Underlying())
+	case *types.Basic:
+		return true
 	case *types.Pointer:
 		return raw(u.Elem())
 	case *types.Slice:
 		return raw(u.Elem())
 	case *types.Array:
 		return raw(u.Elem())
+	case *types.Chan:
+		return raw(u.Elem())
 	case *types.Map:
 		return raw(u.Key()) || raw(u.Elem())
+	case *types.Interface:
+		return true // any holds whatever it is given
+	case *types.Signature:
+		for i := 0; i < u.Results().Len(); i++ {
+			if raw(u.Results().At(i).Type()) {
+				return true
+			}
+		}
+		return handsOut(u)
+	}
+	return false
+}
+
+// handsOut is a parameter through which a callee can give its caller
+// content: a function it calls with a bare value (its own parameters), a
+// place it can fill (a pointer to one, any), or a channel. A slice or map
+// passed in is read, not filled.
+func handsOut(x types.Type) bool {
+	switch u := types.Unalias(x).(type) {
+	case *types.Signature:
+		for i := 0; i < u.Params().Len(); i++ {
+			p := u.Params().At(i).Type()
+			if raw(p) || handsOut(p) {
+				return true
+			}
+		}
+		return false
+	case *types.Pointer:
+		return raw(u.Elem())
+	case *types.Chan:
+		return raw(u.Elem())
+	case *types.Interface:
+		return u.Empty()
 	}
 	return false
 }

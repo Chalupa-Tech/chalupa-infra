@@ -25,7 +25,7 @@ func TestQueryReadsAJSONStream(t *testing.T) {
 		"crlf":            []byte(strings.ReplaceAll(string(sqlAnswer(tokA, `[{"n": 1}]`, tokA)), "\n", "\r\n")),
 		"multi-line JSON": sqlAnswer(strings.ReplaceAll(tokA, ", ", ",\n  "), "[\n  {\"n\": 1}\n]", strings.ReplaceAll(tokA, ", ", ",\n  ")),
 	} {
-		f := &Fetcher{R: &fakeRunner{body: body}}
+		f := &Fetcher{R: on(&fakeRunner{body: body})}
 		d, p := query(t, f, g)
 		if p != nil {
 			t.Errorf("%s: %v", name, p)
@@ -35,7 +35,7 @@ func TestQueryReadsAJSONStream(t *testing.T) {
 			t.Errorf("%s: rows %v", name, rows)
 		}
 	}
-	f := &Fetcher{R: &fakeRunner{body: []byte(`[{"n": 1}]`)}}
+	f := &Fetcher{R: on(&fakeRunner{body: []byte(`[{"n": 1}]`)})}
 	if _, p := query(t, f, nil); p == nil || p.Kind != NotJSON {
 		t.Errorf("an answer without its bracket: %v", p)
 	}
@@ -48,22 +48,22 @@ func TestQueryReadsAJSONStream(t *testing.T) {
 func TestQueryBracket(t *testing.T) {
 	g := &Guard{Target: "public.t", OID: "1001"}
 	attached := strings.Replace(tokA, `"1002"]`, `"1002", "1003"]`, 1)
-	f := &Fetcher{R: &fakeRunner{body: sqlAnswer(tokA, `[]`, attached)}}
+	f := &Fetcher{R: on(&fakeRunner{body: sqlAnswer(tokA, `[]`, attached)})}
 	if _, p := query(t, f, g); p == nil || p.Kind != Moved {
 		t.Errorf("a partition attached during the scan: %v", p)
 	}
 	// a detach (CONCURRENTLY takes no lock the scan's waits on) likewise
 	detached := strings.Replace(tokA, `, "1002"]`, `]`, 1)
-	f = &Fetcher{R: &fakeRunner{body: sqlAnswer(tokA, `[]`, detached)}}
+	f = &Fetcher{R: on(&fakeRunner{body: sqlAnswer(tokA, `[]`, detached)})}
 	if _, p := query(t, f, g); p == nil || p.Kind != Moved {
 		t.Errorf("a partition detached during the scan: %v", p)
 	}
-	f = &Fetcher{R: &fakeRunner{body: sqlAnswer(tokA, `[]`, tokA)}}
+	f = &Fetcher{R: on(&fakeRunner{body: sqlAnswer(tokA, `[]`, tokA)})}
 	if _, p := query(t, f, &Guard{Target: "public.t", OID: "999"}); p == nil || p.Kind != Moved {
 		t.Errorf("a table replaced since the catalog read: %v", p)
 	}
 	r := &fakeRunner{body: sqlAnswer(tokA, `[]`, tokA)}
-	f = &Fetcher{R: r}
+	f = &Fetcher{R: on(r)}
 	if _, p := query(t, f, g); p != nil {
 		t.Fatal(p)
 	}
@@ -87,13 +87,13 @@ func TestQueryGuardHolds(t *testing.T) {
 		"absent": strings.Replace(tokA, `, "guard": true`, ``, 1),
 		"text":   strings.Replace(tokA, `"guard": true`, `"guard": "true"`, 1),
 	} {
-		f := &Fetcher{R: &fakeRunner{body: sqlAnswer(tok, `[{"n": 1}]`, tok)}}
+		f := &Fetcher{R: on(&fakeRunner{body: sqlAnswer(tok, `[{"n": 1}]`, tok)})}
 		if d, p := query(t, f, g); p == nil {
 			t.Errorf("guard %s: read %v", name, d)
 		}
 	}
 	r := &fakeRunner{body: sqlAnswer(tokA, `[]`, tokA)}
-	if _, p := query(t, &Fetcher{R: r}, g); p != nil {
+	if _, p := query(t, &Fetcher{R: on(r)}, g); p != nil {
 		t.Fatal(p)
 	}
 	args := strings.Join(r.calls[0], " ")

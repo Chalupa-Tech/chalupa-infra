@@ -111,7 +111,7 @@ func runCollect(root string, allow bool) error {
 	if err != nil {
 		return err
 	}
-	c := &collect.Collector{R: source.Kubectl{Log: os.Stderr}, Cfg: collect.DefaultConfig, Contracts: cs, Catalog: cat.Names(), Site: site, Now: time.Now, Log: os.Stderr}
+	c := &collect.Collector{R: source.Cluster(os.Stderr), Cfg: collect.DefaultConfig, Contracts: cs, Catalog: cat.Names(), Site: site, Now: time.Now, Log: os.Stderr}
 	m, err := c.Collect()
 	if err != nil {
 		return err
@@ -149,11 +149,11 @@ func runCollect(root string, allow bool) error {
 // runChecks writes what the model's data checks find. A check that could
 // not run is written as failed, and the command then exits with an error.
 func runChecks(root string) error {
-	db, err := collect.Primary(source.Kubectl{Log: os.Stderr}, collect.DefaultConfig, os.Stderr)
+	db, err := collect.Primary(source.Cluster(os.Stderr), collect.DefaultConfig, os.Stderr)
 	if err != nil {
 		return err
 	}
-	out := checks.Run(&source.Fetcher{R: source.Kubectl{Log: os.Stderr}, Log: os.Stderr, At: time.Now().Unix()}, db, time.Now(), os.Stderr)
+	out := checks.Run(&source.Fetcher{R: source.Cluster(os.Stderr), Log: os.Stderr, At: time.Now().Unix()}, db, time.Now(), os.Stderr)
 	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return err

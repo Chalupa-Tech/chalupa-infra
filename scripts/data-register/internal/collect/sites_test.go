@@ -564,3 +564,21 @@ func TestHoldsNamesTheRunRead(t *testing.T) {
 		t.Error("a name the run did not read is held")
 	}
 }
+
+// ---- item 3: found by judging the faults the oracle used to skip
+
+func TestVolumeSaysWhatItIs(t *testing.T) {
+	const local = "openbao/data-openbao-0"
+	noClass := &world{edit: rewrite("pvcs", each(func(m map[string]any) { delete(m["spec"].(map[string]any), "storageClassName") }))}
+	s := run(t, noClass)
+	if v := volumeOf(t, s, local); v.Used.Known() || v.Used.Why != value.LocalPath || !v.Nominal.True() {
+		t.Errorf("a host directory whose claim names no class: used %v", v.Used)
+	}
+	if v := volumeOf(t, s, "schwab-ddowell/timescaledb-1"); !v.Used.Known() || !v.Healthy.Known() {
+		t.Errorf("a Longhorn volume whose claim names no class: used %v, healthy %v", v.Used, v.Healthy)
+	}
+	noVolume := &world{edit: rewrite("pvcs", each(func(m map[string]any) { delete(m["spec"].(map[string]any), "volumeName") }))}
+	if v := volumeOf(t, run(t, noVolume), "schwab-ddowell/timescaledb-1"); v.Healthy.State != value.NotRead || v.Replicas.State != value.NotRead {
+		t.Errorf("a bound claim that names no volume: healthy %v, replicas %v", v.Healthy, v.Replicas)
+	}
+}

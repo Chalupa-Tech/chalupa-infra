@@ -11,7 +11,7 @@ import (
 
 func vec(t *testing.T, body string) (*Vector, *Problem, *Fetcher, Mark) {
 	t.Helper()
-	f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
+	f := &Fetcher{R: on(&fakeRunner{body: []byte(body)})}
 	m := f.Mark()
 	v, p := f.PromQL("q", "/base", "up")
 	return v, p, f, m
@@ -238,7 +238,7 @@ func TestVectorLabelAccessRecorded(t *testing.T) {
 
 func fam(t *testing.T, text string) (*Families, *Problem, *Fetcher, Mark) {
 	t.Helper()
-	f := &Fetcher{R: &fakeRunner{body: []byte(text)}}
+	f := &Fetcher{R: on(&fakeRunner{body: []byte(text)})}
 	m := f.Mark()
 	fs, p := f.Text("m", "/metrics")
 	return fs, p, f, m
@@ -372,7 +372,7 @@ func TestFamiliesParserRejects(t *testing.T) {
 }
 
 func TestFamiliesFailedCall(t *testing.T) {
-	f := &Fetcher{R: &fakeRunner{err: fmt.Errorf("down")}}
+	f := &Fetcher{R: on(&fakeRunner{err: fmt.Errorf("down")})}
 	m := f.Mark()
 	fs, p := f.Text("m", "/metrics")
 	if fs != nil || p == nil || p.Kind != Failed {
@@ -430,11 +430,11 @@ func TestKeyedByDerivedCollision(t *testing.T) {
 // the label asked for does not let another one answer (P3): e2#40, e2#41,
 // e4#41.
 func TestExpositionDuplicates(t *testing.T) {
-	f := &Fetcher{R: &fakeRunner{body: []byte("vt_data_size_bytes{type=\"a\"} 10\nvt_data_size_bytes{type=\"a\"} 20\n")}}
+	f := &Fetcher{R: on(&fakeRunner{body: []byte("vt_data_size_bytes{type=\"a\"} 10\nvt_data_size_bytes{type=\"a\"} 20\n")})}
 	if _, p := f.Text("t", "/metrics"); p == nil || p.Kind != Ambiguous {
 		t.Errorf("duplicate series: %v", p)
 	}
-	f = &Fetcher{R: &fakeRunner{body: []byte("flag{name=\"cap\",value=\"10GB\"} 1\nflag{name=\"cap\"} 1\n")}}
+	f = &Fetcher{R: on(&fakeRunner{body: []byte("flag{name=\"cap\",value=\"10GB\"} 1\nflag{name=\"cap\"} 1\n")})}
 	fs, p := f.Text("t", "/metrics")
 	if p != nil {
 		t.Fatal(p)

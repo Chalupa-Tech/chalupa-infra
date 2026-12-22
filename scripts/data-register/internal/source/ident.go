@@ -216,10 +216,10 @@ type Index struct {
 // IndexBy indexes items by key. An item whose key cannot be read leaves the
 // index incomplete: a lookup that finds nothing then cannot say "absent".
 // whole is whether the list itself was read whole (its Doc was OK).
-func IndexBy(items []*Doc, whole bool, key func(*Doc) (string, bool)) *Index {
+func IndexBy(items []*Doc, whole bool, key Key) *Index {
 	x := &Index{by: map[string][]*Doc{}, whole: whole}
 	for _, it := range items {
-		k, ok := key(it)
+		k, ok := key.of(it)
 		if !ok || k == "" {
 			x.whole = false
 			continue
@@ -229,14 +229,29 @@ func IndexBy(items []*Doc, whole bool, key func(*Doc) (string, bool)) *Index {
 	return x
 }
 
+// Key is how an item is keyed. It is opaque: the text it reads from an
+// item goes into an Index and to nobody who holds the Key.
+type Key struct {
+	of func(*Doc) (string, bool)
+}
+
+// Keys is Key for an item with several (Group).
+type Keys struct {
+	of func(*Doc) ([]string, bool)
+}
+
 // ByName keys objects by metadata.name.
-func ByName(d *Doc) (string, bool) { return d.str("metadata.name") }
+var ByName = Key{byName}
+
+func byName(d *Doc) (string, bool) { return d.str("metadata.name") }
 
 // SnapshotFile keys an etcd snapshot file by what K3s takes as its
 // identity: a local file by its node and path (one path on two nodes is
 // two files), a remote one by its storage endpoint and location (Codex
 // review 466 #4).
-func SnapshotFile(d *Doc) (string, bool) {
+var SnapshotFile = Key{snapshotFile}
+
+func snapshotFile(d *Doc) (string, bool) {
 	loc, ok := d.str("spec.location")
 	if !ok || loc == "" {
 		return "", false
@@ -282,25 +297,27 @@ func endpoint(s string) (string, bool) {
 }
 
 // ByNamespacedName keys objects by namespace/name.
-func ByNamespacedName(d *Doc) (string, bool) {
+var ByNamespacedName = Key{byNamespacedName}
+
+func byNamespacedName(d *Doc) (string, bool) {
 	ns, ok1 := d.str("metadata.namespace")
 	n, ok2 := d.str("metadata.name")
 	return ns + "/" + n, ok1 && ok2 && ns != "" && n != ""
 }
 
 // ByField keys items by a required, non-empty string field.
-func ByField(path string) func(*Doc) (string, bool) {
-	return func(d *Doc) (string, bool) {
+func ByField(path string) Key {
+	return Key{func(d *Doc) (string, bool) {
 		s, ok := d.str(path)
 		return s, ok && s != ""
-	}
+	}}
 }
 
 // Aliases keys an item by every string of the array at path (an image by
 // each name it is listed under); none, or one that is not a string, and
 // the item cannot be keyed.
-func Aliases(path string) func(*Doc) ([]string, bool) {
-	return func(d *Doc) ([]string, bool) {
+func Aliases(path string) Keys {
+	return Keys{func(d *Doc) ([]string, bool) {
 		ns := d.Items(path)
 		if len(ns) == 0 {
 			return nil, false
@@ -314,14 +331,14 @@ func Aliases(path string) func(*Doc) ([]string, bool) {
 			out = append(out, s)
 		}
 		return out, true
-	}
+	}}
 }
 
 // Group joins items that share any key: one group is one thing, however
 // many names it has (Codex review 345 #7: a first name alone lets two
 // entries sharing an alias count twice). whole is false when an item
 // could not be keyed or the list itself was not read whole.
-func Group(items []*Doc, whole bool, keys func(*Doc) ([]string, bool)) (groups [][]*Doc, complete bool) {
+func Group(items []*Doc, whole bool, keys Keys) (groups [][]*Doc, complete bool) {
 	parent := make([]int, len(items))
 	for i := range parent {
 		parent[i] = i
@@ -337,7 +354,7 @@ func Group(items []*Doc, whole bool, keys func(*Doc) ([]string, bool)) (groups [
 	owner := map[string]int{}
 	keyed := make([]bool, len(items))
 	for i, it := range items {
-		ks, ok := keys(it)
+		ks, ok := keys.of(it)
 		if !ok {
 			whole = false
 			continue
@@ -369,19 +386,19 @@ func Group(items []*Doc, whole bool, keys func(*Doc) ([]string, bool)) (groups [
 }
 
 // ByNumber keys items by a required whole number (a job by its id).
-func ByNumber(path string) func(*Doc) (string, bool) {
-	return func(d *Doc) (string, bool) {
+func ByNumber(path string) Key {
+	return Key{func(d *Doc) (string, bool) {
 		n, ok := d.integer(path)
 		return strconv.FormatInt(n, 10), ok
-	}
+	}}
 }
 
 // ByJoined keys items by required strings joined with "/" (a workload by
 // namespace and container). A part that is empty or holds the separator
 // cannot be told from another key, so the item is not keyable (Codex
 // review 369 entry 4 #3).
-func ByJoined(paths ...string) func(*Doc) (string, bool) {
-	return func(d *Doc) (string, bool) {
+func ByJoined(paths ...string) Key {
+	return Key{func(d *Doc) (string, bool) {
 		parts := make([]string, len(paths))
 		for i, p := range paths {
 			s, ok := d.str(p)
@@ -391,7 +408,7 @@ func ByJoined(paths ...string) func(*Doc) (string, bool) {
 			parts[i] = s
 		}
 		return strings.Join(parts, "/"), true
-	}
+	}}
 }
 
 // Get is the one item with key k.
@@ -606,10 +623,26 @@ func BoundPV(pvc *Doc, pvs *Index) (*Doc, value.Lookup) {
 	return pv, value.Found
 }
 
+// OnHost is the flag "the volume is a directory of its node": its spec
+// names a host path or a local volume. A PersistentVolume names one source;
+// one that names neither those nor a CSI driver is not known, and fails the
+// read.
+func OnHost(pv *Doc) value.Value {
+	host, csi := pv.has("spec.hostPath") || pv.has("spec.local"), pv.has("spec.csi")
+	if host == csi {
+		pv.Fail("spec", "no source of a kind the register knows, or two")
+		return value.Unread(value.Flag, value.Missing)
+	}
+	return value.Bool(host)
+}
+
 // CSIHandle is the CSI volume handle of a PersistentVolume and its driver;
 // a volume that is not CSI has none.
 func CSIHandle(pv *Doc) (driver, handle string, l value.Lookup) {
 	if !pv.has("spec.csi") {
+		if h := OnHost(pv); !h.True() {
+			return "", "", value.Incomplete
+		}
 		return "", "", value.Absent
 	}
 	dr, ok1 := pv.str("spec.csi.driver")

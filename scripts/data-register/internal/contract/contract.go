@@ -65,6 +65,12 @@ type Prop struct {
 	Value    any    `yaml:"value"`
 }
 
+// OnDisk is an error when the contract's file cannot be found.
+func (c *Contract) OnDisk() error {
+	_, err := os.Stat(c.Path)
+	return err
+}
+
 // Measure is the parsed `measure` label.
 type Measure struct {
 	Kind       string

@@ -1,12 +1,10 @@
 package collect
 
 import (
-	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/importer"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"os"
@@ -16,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/gosrc"
 )
 
 // The static check (brief 2026-12-read-layer-primitives, "The static
@@ -135,69 +135,10 @@ func TestStaticCheck(t *testing.T) {
 	}
 }
 
-// overlayEnv names a go test -overlay file whose replacements the static
-// check reads in place of the files on disk: a restored defect is then
-// seen by the check as it is by the compiler (restore_test.go).
-const overlayEnv = "DATA_REGISTER_OVERLAY"
-
-// parseDir parses the non-test Go files of dir, through the overlay when
-// one is named.
-func parseDir(fset *token.FileSet, dir string) ([]*ast.File, error) {
-	var ov struct{ Replace map[string]string }
-	if p := os.Getenv(overlayEnv); p != "" {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(b, &ov); err != nil {
-			return nil, err
-		}
-	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, err
-	}
-	names := map[string]bool{}
-	ents, err := os.ReadDir(abs)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range ents {
-		names[filepath.Join(abs, e.Name())] = true
-	}
-	for p := range ov.Replace {
-		if filepath.Dir(p) == abs {
-			names[p] = true // a file the overlay adds
-		}
-	}
-	var files []*ast.File
-	for p := range names {
-		// zz_restored.go is a restored defect's helper (restore_test.go),
-		// not the collector's code
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || filepath.Base(p) == "zz_restored.go" {
-			continue
-		}
-		src := p
-		if r, ok := ov.Replace[p]; ok {
-			src = r
-		}
-		b, err := os.ReadFile(src)
-		if err != nil {
-			return nil, err
-		}
-		f, err := parser.ParseFile(fset, p, b, 0)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, f)
-	}
-	return files, nil
-}
-
 // lint type-checks the package in dir and returns every finding.
 func lint(dir string) ([]lintFinding, error) {
 	fset := token.NewFileSet()
-	files, err := parseDir(fset, dir)
+	files, err := gosrc.ParseDir(fset, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +155,12 @@ func lint(dir string) ([]lintFinding, error) {
 	}
 	l := &linter{fset: fset, info: info}
 	for _, f := range files {
+		for _, im := range f.Imports {
+			if p, err := strconv.Unquote(im.Path.Value); err != nil || !importAllowed(p) {
+				l.fn = "import"
+				l.report(im, "import")
+			}
+		}
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
@@ -256,7 +203,7 @@ func (l *linter) report(n ast.Node, rule string) {
 
 // method is the package-local type name and method of a method call.
 func (l *linter) method(call *ast.CallExpr) (pkg, typ, name string) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return
 	}
@@ -346,7 +293,8 @@ func (l *linter) fromResponse(e ast.Expr, tainted map[types.Object]bool) bool {
 // ourText are the types and calls of source whose text is this program's
 // own (read ids, configuration, log lines, quoting), not a response's.
 var ourText = map[string]bool{
-	"Problem": true, "Call": true, "SQL": true, "Guard": true, "Kubectl": true, "Fetcher": true,
+	"Ident.String": true,
+	"Problem":      true, "Call": true, "SQL": true, "Guard": true, "Kubectl": true, "Fetcher": true,
 	"Literal": true, "Problem.Words": true, "Doc.Detail": true, "Families.Read": true, "Vector.Read": true,
 }
 
@@ -468,6 +416,17 @@ func (l *linter) function(body ast.Node) {
 						l.report(x, "func-value")
 					}
 				}
+			case *ast.SelectorExpr:
+				// a method of source taken as a value (f.Query) or as an
+				// expression ((*source.Fetcher).Query) is called where no
+				// rule sees it
+				if s, ok := l.info.Selections[x]; ok && s.Kind() != types.FieldVal && fromSource(s.Recv()) && (s.Kind() == types.MethodExpr || !called[x.Sel]) {
+					l.report(x, "func-value")
+				}
+			case *ast.CompositeLit:
+				if tv, ok := l.info.Types[x]; ok && isValueType(tv.Type) && len(x.Elts) > 0 {
+					l.report(x, "value-literal")
+				}
 			case *ast.RangeStmt:
 				if l.fromResponse(x.X, tainted) {
 					for _, kv := range []ast.Expr{x.Key, x.Value} {
@@ -503,7 +462,18 @@ func (l *linter) function(body ast.Node) {
 					called[f.Sel] = true
 				}
 				l.call(x)
+				if l.textDecision(x, tainted) {
+					l.report(x, "text-compare")
+				}
 			case *ast.AssignStmt:
+				for _, lhs := range x.Lhs {
+					// a field of a Value set by hand has no constructor
+					if sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr); ok {
+						if tv, ok := l.info.Types[sel.X]; ok && isValueType(tv.Type) {
+							l.report(x, "value-literal")
+						}
+					}
+				}
 				l.assign(x, tainted, knownInit, inRange)
 			case *ast.ValueSpec:
 				for i, name := range x.Names {
@@ -549,7 +519,7 @@ func (l *linter) function(body ast.Node) {
 // known reports an expression that makes a value reading as known: a
 // known constructor from value, or a bool or string literal.
 func (l *linter) known(e ast.Expr) bool {
-	switch x := e.(type) {
+	switch x := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
 		pkg, name := l.pkgFunc(x)
 		return pkg == valuePkg && knownCtors[name]
@@ -558,9 +528,56 @@ func (l *linter) known(e ast.Expr) bool {
 	case *ast.Ident:
 		// false is where an accumulator starts (found = found || ...), not
 		// a verdict
-		return x.Name == "true"
+		return l.info.Uses[x] == types.Universe.Lookup("true")
 	}
 	return false
+}
+
+// boolLit is the constant true or false itself, not a variable of that
+// name.
+func (l *linter) boolLit(e ast.Expr) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	return ok && (l.info.Uses[id] == types.Universe.Lookup("true") || l.info.Uses[id] == types.Universe.Lookup("false"))
+}
+
+func isFloat(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsFloat != 0
+}
+
+// textDecision is a call that compares or searches response text and
+// answers yes or no, or where: what == is refused for.
+func (l *linter) textDecision(x *ast.CallExpr, tainted map[types.Object]bool) bool {
+	pkg, name := l.pkgFunc(x)
+	switch pkg {
+	case "strings", "bytes", "slices", "regexp":
+	default:
+		if mpkg, typ, _ := l.method(x); mpkg != "regexp" || typ != "Regexp" {
+			return false
+		}
+		name = "Contains"
+	}
+	if !textAsks[name] {
+		return false
+	}
+	for _, a := range x.Args {
+		if l.fromResponse(a, tainted) {
+			return true
+		}
+	}
+	return false
+}
+
+var textAsks = map[string]bool{"EqualFold": true, "Equal": true, "Compare": true, "Contains": true, "ContainsAny": true, "HasPrefix": true, "HasSuffix": true,
+	"Index": true, "LastIndex": true, "Count": true, "MatchString": true, "BinarySearch": true}
+
+// collectImports are the packages the collector may use: none reads a
+// cluster, a file, the network or memory behind the read layer's back.
+var collectImports = map[string]bool{"fmt": true, "io": true, "math": true, "net/url": true, "slices": true, "sort": true, "strconv": true, "strings": true, "time": true,
+	"errors": true, "maps": true}
+
+func importAllowed(path string) bool {
+	return collectImports[path] || strings.HasPrefix(path, "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/")
 }
 
 func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownInit map[string]bool, inRange bool) {
@@ -614,14 +631,18 @@ func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownI
 func (l *linter) call(x *ast.CallExpr) {
 	pkg, name := l.pkgFunc(x)
 	if pkg == valuePkg && name == "Bool" {
-		if id, ok := x.Args[0].(*ast.Ident); !ok || (id.Name != "true" && id.Name != "false") {
+		if len(x.Args) != 1 || !l.boolLit(x.Args[0]) {
 			l.report(x, "lossy-flag")
 		}
 	}
+	// the checks' reads hand out what a row holds
+	if mpkg, typ, m := l.method(x); mpkg == sourcePkg && typ == "Fetcher" && m == "Rows" {
+		l.report(x, "raw-rows")
+	}
 	// float64(len(...))
-	if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "float64" && len(x.Args) == 1 {
-		if c, ok := x.Args[0].(*ast.CallExpr); ok {
-			if f, ok := c.Fun.(*ast.Ident); ok && f.Name == "len" {
+	if tv, ok := l.info.Types[ast.Unparen(x.Fun)]; ok && tv.IsType() && isFloat(tv.Type) && len(x.Args) == 1 {
+		if c, ok := ast.Unparen(x.Args[0]).(*ast.CallExpr); ok {
+			if f, ok := ast.Unparen(c.Fun).(*ast.Ident); ok && l.info.Uses[f] == types.Universe.Lookup("len") {
 				l.report(x, "len-count")
 			}
 		}
@@ -636,7 +657,17 @@ func (l *linter) call(x *ast.CallExpr) {
 		if reCoalesce.MatchString(q) {
 			l.report(x, "query-coalesce")
 		}
-		for _, m := range reLowerBound.FindAllStringSubmatch(q, -1) {
+		if reClock.MatchString(q) {
+			l.report(x, "query-clock")
+		}
+		lower := reLowerBound.FindAllStringSubmatch(q, -1)
+		if len(lower) != len(reBack.FindAllString(q, -1)) {
+			// a time before now that is not a lower bound in the one form
+			// the rule below can pair with its upper bound
+			l.report(x, "query-one-bound")
+			return
+		}
+		for _, m := range lower {
 			upper := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `\s*<=?\s*now\(\)`)
 			if !upper.MatchString(q) {
 				l.report(x, "query-one-bound")
@@ -651,8 +682,13 @@ var (
 	// a lower bound on a column relative to now, in either spelling of
 	// the interval; the column is the text before the operator
 	reLowerBound = regexp.MustCompile(`(\{[^}]+\}|[a-z_][a-z0-9_."]*)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)`)
-	reVerb       = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)
-	reSpace      = regexp.MustCompile(`\s+`)
+	// reBack is any reach back from now(); reClock the other ways to ask
+	// the time or bound a range, which the rule does not read
+	reBack    = regexp.MustCompile(`now\(\)\s*-`)
+	reClock   = regexp.MustCompile(`\b(current_timestamp|localtimestamp|current_date|current_time|localtime|clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|between|age\s*\()|'(now|today|yesterday)'`)
+	reComment = regexp.MustCompile(`--[^\n]*|(?s:/\*.*?\*/)`)
+	reVerb    = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)
+	reSpace   = regexp.MustCompile(`\s+`)
 )
 
 // queryText is the text of a query as it is sent, lowercased with its
@@ -663,6 +699,7 @@ var (
 // variable is not a piece: what it holds is not checkable.
 func (l *linter) queryText(e ast.Expr) (string, bool) {
 	s, ok := l.piece(e)
+	s = reComment.ReplaceAllString(s, " ") // a comment is not a bound
 	return reSpace.ReplaceAllString(strings.ToLower(s), " "), ok
 }
 
