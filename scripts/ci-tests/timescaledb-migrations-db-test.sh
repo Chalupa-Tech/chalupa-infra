@@ -2098,18 +2098,34 @@ PY
 sql "INSERT INTO account_snapshots (time, source, origin, received_at, account_type, total_value, current_liquidation_value) VALUES
   ('2103-01-05 15:00+00', 's28', 'stream', now(), 'MARGIN', 100, 130), ('2103-01-05 15:15+00', 's28', 'stream', now(), 'CASH', 200, NULL),
   ('2103-01-05 15:30+00', 's28', 'stream', now(), NULL, 300, NULL), ('2103-01-05 15:35+00', 's28', 'stream', now(), 'CASH', 500, 520),
-  ('2103-01-05 15:45+00', 's28', 'stream', now(), 'MARGIN', 400, NULL), ('2020-01-07 15:00+00', 's28', 'stream', now(), NULL, 250, NULL)"
+  ('2103-01-05 15:45+00', 's28', 'stream', now(), 'MARGIN', 400, NULL), ('2103-01-05 15:55+00', 's28', 'stream', now(), 'CASH', 600, 540),
+  ('2020-01-07 15:00+00', 's28', 'stream', now(), NULL, 250, NULL), ('2020-01-07 15:01+00', 's28', 'stream', now(), NULL, 260, 270),
+  ('2020-01-07 15:02+00', 's28', 'stream', now(), 'MARGIN', 280, NULL), ('2026-12-18 23:59:59+00', 's28', 'stream', now(), NULL, 290, NULL),
+  ('2026-12-19 00:00:00+00', 's28', 'stream', now(), NULL, 295, NULL)"
+# A panel is named by its columns, which at028 does not read: the header of the query it ran last.
+header028() {  # the columns, what is being named
+  PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Aq -d "$db" -f "$work/at028.sql" >"$work/at028.out" \
+    || fail "028: $2: the query fails"
+  [ "$(head -n 1 "$work/at028.out")" = "$1" ] || fail "028: $2: $(head -n 1 "$work/at028.out")"
+}
 at028 "Account Value" "2103-01-05 15:05+00" 1 1 1 "130" "a margin account's value"
 at028 "Account Value" "2103-01-05 15:20+00" 1 1 1 "200" "a cash account's value without a liquidation value"
 at028 "Account Value" "2103-01-05 15:40+00" 1 1 1 "520" "a cash account's value with a liquidation value"
 at028 "Account Value" "2103-01-05 15:50+00" 1 1 1 "NULL" "a margin account's value without a liquidation value"
+at028 "Account Value" "2103-01-05 15:57+00" 1 1 1 "540" "a cash account's liquidation value below its total"
+header028 "Account Value" "the account value tile's column name"
 # The chart draws equity as a second series, only for a snapshot without either column from before they were recorded.
-at028 "Account Value Over Time" "2103-01-05 15:50+00" 1 1 2- "130|NULL 200|NULL NULL|NULL 520|NULL NULL|NULL" "the account's value over time"
-at028 "Account Value Over Time" "2020-01-07 15:05+00" 1 1 2- "NULL|250" "the equity of an older snapshot"
-# The series are named by the columns, which the check above does not read.
-PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Aq -d "$db" -f "$work/at028.sql" >"$work/at028.out" \
-  || fail "028: the account value chart's column names: the query fails"
-[ "$(head -n 1 "$work/at028.out")" = "time|Account Value|Equity (older snapshots)" ] || fail "028: the account value chart's columns: $(head -n 1 "$work/at028.out")"
+at028 "Account Value Over Time" "2103-01-05 15:57+00" 1 1 2- "130|NULL 200|NULL NULL|NULL 520|NULL NULL|NULL 540|NULL" "the account's value over time"
+at028 "Account Value Over Time" "2020-01-07 15:05+00" 1 1 2- "NULL|250 270|NULL NULL|NULL" "the equity of an older snapshot"
+at028 "Account Value Over Time" "2026-12-19 00:05+00" 1 1 2- "NULL|290 NULL|NULL" "the older equity's cutoff"
+header028 "time|Account Value|Equity (older snapshots)" "the account value chart's column names"
+# A range with one point a series draws nothing without its point.
+DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" python3 -I - <<'PY' || fail "028: the account value chart's points are not shown in auto mode"
+import json, os, sys
+d = json.load(open(os.environ["DASH"]))
+[p] = [p for p in d["panels"] if p.get("title") == "Account Value Over Time"]
+sys.exit(p["fieldConfig"]["defaults"]["custom"]["showPoints"] != "auto")
+PY
 sql "DELETE FROM account_snapshots WHERE source = 's28' AND (time >= '2103-01-01' OR time < '2101-01-01')"
 chart028='$symbol Price, 20-bar Average and Bollinger Bands'
 sat='2101-01-08 17:00+00'
