@@ -70,6 +70,12 @@ while :; do
       echo "::warning::#$NUMBER was pushed to while this ran; the next run tries it again."
       continue
     fi
+    # A newer release of the service replaces it, and is about to close it.
+    NEWEST="$(cut -f 2 <<< "$LIST" | grep -E "^${BRANCH%-v*}-v[0-9.]+$" | sort -V | tail -n 1)" || true
+    if [[ -n "$NEWEST" && "$NEWEST" != "$BRANCH" ]]; then
+      say "#$NUMBER ($BRANCH) is left alone: $NEWEST waits too."
+      continue
+    fi
     WHY="$(not_ours "$BRANCH")"
     if [[ -n "$WHY" ]]; then
       echo "::warning::#$NUMBER is labelled waiting but is left alone: $WHY."

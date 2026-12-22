@@ -240,16 +240,16 @@ case_two_at_once() {
   new_case two-at-once
   deploy_pr 3 b v0.2.0 002_second
   deploy_pr 1 a v0.2.0 002_second
-  FROM=origin/main deploy_pr 4 a v0.9.0 009_never ci/a-v0.9.0
+  land k8s/apps/schwab/c/Chart.yaml "name: c\n"
+  land k8s/apps/schwab/c/templates/w.yaml '"needs.yaml"\n'
+  deploy_pr 4 c v0.9.0 009_never
   land "$MIGRATIONS/002_second.sql" ""
   run
   check "a merged" tag_is a v0.2.0
   check "b merged" tag_is b v0.2.0
   check "the lowest number first" test "$(git --git-dir="$CASE/origin.git" log --format=%s -2 main | tr '\n' ' ')" = "merged #3 merged #1 "
   check "the third stays open" state_is 4 open
-  # It edits the line the first one changed, so it can never merge now.
-  check "and is reported, since it conflicts" rc_is 1
-  check "by name" says "#4 (ci/a-v0.9.0) conflicts with main"
+  check "which is no failure" rc_is 0
 }
 
 # One that cannot be judged does not hold up the others.
@@ -330,6 +330,20 @@ case_pushed_meanwhile() {
   check "no merge of a commit that is no longer the head" merges_tried 0
   check "exit 0: a push is not a failure" rc_is 0
   check "says so" says "#1 was pushed to while this ran"
+}
+
+# A release replaces an older one that waits: both are labelled until it closes
+# the older. Merging that one would leave the newer in conflict.
+case_replaced_meanwhile() {
+  new_case replaced-meanwhile
+  deploy_pr 1 a v0.9.0 001_first
+  deploy_pr 2 a v0.10.0 001_first
+  deploy_pr 3 a-b v0.11.0 -
+  run
+  check "the older is left alone" state_is 1 open
+  check "says why" says "#1 (ci/a-v0.9.0) is left alone: ci/a-v0.10.0 waits too"
+  check "the newer is merged" tag_is a v0.10.0
+  check "a longer name is another service" silent_on "ci/a-b-v0.11.0 waits too"
 }
 
 # One that cannot be fetched does not keep the next one from its merge.
