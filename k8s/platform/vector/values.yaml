@@ -268,6 +268,81 @@ vector:
             tags:
               volume: '{{ "{{ volume }}" }}'
 
+      # Data-boundaries phase 3a: NATS logs every login, publish and
+      # subscription it refuses, and nothing else shows one (a refused
+      # JetStream request looks like a timeout to its client). Counted for the
+      # NatsRefused alert. Tests: scripts/ci-tests/nats-refusal-lines-test.sh.
+      #
+      # Each field is read from its own place in the line, so a client's name
+      # cannot pass for a reason or a user:
+      #   [ERR] <addr> - cid:6 - "<client>" - "<account>/user:<login>" - <reason> - User "<login>"
+      # The client, the account and the last part may each be missing. A
+      # subscription that a reload takes away has a line of its own:
+      #   [INF] Removed sub "<subject>" (sid "5") for User "<login>" - not authorized
+      #
+      # The user is whatever a client sent, so only our own logins (Ansible,
+      # openbao_setup/tasks/nats_logins_setup.yml) become a tag; anything else
+      # is one series, "other" or "none".
+      nats_refusal_kind:
+        type: remap
+        inputs:
+          - drop_self
+        drop_on_abort: true
+        source: |
+          if .kubernetes.pod_namespace != "nats" || .kubernetes.container_name != "nats" {
+            abort
+          }
+          m = string(.message) ?? ""
+          user = ""
+          line, err = parse_regex(m, r'\[ERR\] \S+ - [a-z_]+:\d+(?: - "(?P<first>(?:[^"\\]|\\.)*)")?(?: - "(?P<second>(?:[^"\\]|\\.)*)")? - (?P<reason>authentication error|Publish Violation|Subscription Violation)(?: - User "(?P<sent>(?:[^"\\]|\\.)*)")?')
+          if err == null {
+            reason = string(line.reason) ?? ""
+            .kind = if reason == "authentication error" {
+              "login"
+            } else if reason == "Publish Violation" {
+              "publish"
+            } else {
+              "subscribe"
+            }
+            user = string(line.sent) ?? ""
+            if user == "" {
+              # The account comes last; a client's name has a colon before any slash.
+              account = string(line.second) ?? string(line.first) ?? ""
+              found, err = parse_regex(account, r'^[^:/]+/user:(?P<user>.*)')
+              if err == null {
+                user = string(found.user) ?? ""
+              }
+            }
+          } else {
+            line, err = parse_regex(m, r'\[INF\] Removed sub "(?:[^"\\]|\\.)*" .*for User "(?P<sent>(?:[^"\\]|\\.)*)" - not authorized')
+            if err != null {
+              abort
+            }
+            .kind = "subscribe"
+            user = string(line.sent) ?? ""
+          }
+          logins = ["go-schwab-feed", "go-market-store", "go-event-feed", "headline-tagger", "go-notify", "go-schwab-auth", "go-paper-trader", "operator", "cluster-route"]
+          .user = if user == "" {
+            "none"
+          } else if includes(logins, user) {
+            user
+          } else {
+            "other"
+          }
+
+      nats_refusal_counts:
+        type: log_to_metric
+        inputs:
+          - nats_refusal_kind
+        metrics:
+          - type: counter
+            field: message
+            namespace: vector
+            name: nats_refusals_total
+            tags:
+              kind: '{{ "{{ kind }}" }}'
+              user: '{{ "{{ user }}" }}'
+
       # buffer_discarded_events_total is where the victorialogs sink's
       # drop_newest buffer counts what it drops (component_discarded_events_total
       # does not; platform phase-96a).
@@ -296,6 +371,7 @@ vector:
           - internal_metrics_kept
           - log_line_counts
           - csi_format_failure_counts
+          - nats_refusal_counts
         address: 0.0.0.0:9598
         flush_period_secs: 3600
 

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-boundaries phase 3a: logins for NATS, not required yet)
+
+- `openbao_setup` generates one login per NATS client and one for the members (`tasks/nats_logins_setup.yml`): nine OpenBao paths with `username` and `password`, written only where none exists, plus a policy and Kubernetes auth role for namespace `nats` that read exactly those paths.
+  `scripts/ci-tests/nats-logins-setup-test.sh` runs it twice against an OpenBao dev server at the cluster's version.
+- Vector counts each login, publish and subscription the NATS server refuses in `vector_nats_refusals_total` (`kind`, `user`), and the alert `NatsRefused` (warning) fires on any.
+  NATS refuses nothing until it requires logins (phase 3c), so both are silent until then.
+  `scripts/ci-tests/nats-refusal-lines-test.sh` feeds the counter lines that nats-server 2.12.15 wrote.
+
 ### Changed (data-estate phase 3w: two layout flaws of the Sharadar database)
 
 - Sharadar migration 004: an index on `actions` by security and date, since the rig reads it for 50 securities at a time and each read scanned all 735,000 rows; and `metrics` is compressed across securities, since batches by security held one row each and made it four times larger than uncompressed (37.5 MB against 9.6 MB, measured on the live database on 2026-12-21). No row changes.

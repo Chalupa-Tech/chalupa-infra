@@ -1,8 +1,9 @@
 # Scrape Vector's prometheus_exporter sink on every agent pod
-# (platform phase-95). It carries Vector's own internal metrics plus two
+# (platform phase-95). It carries Vector's own internal metrics plus three
 # counters derived from the log stream in values.yaml:
 #   vector_pod_log_lines_total{log_namespace, log_container}
 #   vector_longhorn_csi_format_failures_total{volume}
+#   vector_nats_refusals_total{kind, user}
 # The pod's node is added as `node`, so a per-node log flood names the
 # node it is on.
 apiVersion: operator.victoriametrics.com/v1beta1
@@ -24,10 +25,10 @@ spec:
           source_labels: [__meta_kubernetes_pod_node_name]
           target_label: node
       metricRelabelConfigs:
-        # Allowlist: the two log-derived counters plus Vector's per-component
+        # Allowlist: the three log-derived counters plus Vector's per-component
         # throughput, error and buffer counters. Everything else, including
         # histograms and any internal metric carrying per-pod or per-file
         # tags, is dropped, so pod churn cannot grow the series count.
         - action: keep
           source_labels: [__name__]
-          regex: vector_(pod_log_lines_total|longhorn_csi_format_failures_total|component_(received|sent|discarded)_events_total|component_errors_total|buffer_(events|byte_size|discarded_events_total))
+          regex: vector_(pod_log_lines_total|longhorn_csi_format_failures_total|nats_refusals_total|component_(received|sent|discarded)_events_total|component_errors_total|buffer_(events|byte_size|discarded_events_total))
