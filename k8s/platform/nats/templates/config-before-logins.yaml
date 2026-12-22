@@ -1,0 +1,40 @@
+# For the rollout of data-boundaries phase 3a only: delete this file in a change
+# of its own, once all three members run the new revision. Not with the change
+# that sets partition 0: ArgoCD would prune this while nats-0 still uses it.
+#
+# The config the members ran before the login files were mounted, under the name
+# their pods still use. All pods of one name share one ConfigMap, so without this
+# a member that restarts before its turn would read a config that includes files
+# its pod does not mount, and not start. Restarted members use the chart's
+# ConfigMap under its new name (nats.configMap.name).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nats-config
+  namespace: nats
+data:
+  nats.conf: |
+    {
+      "cluster": {
+        "name": "nats",
+        "no_advertise": true,
+        "port": 6222,
+        "routes": [
+          "nats://nats-0.nats-headless:6222",
+          "nats://nats-1.nats-headless:6222",
+          "nats://nats-2.nats-headless:6222"
+        ]
+      },
+      "http_port": 8222,
+      "jetstream": {
+        "max_file_store": 4Gi,
+        "max_memory_store": 0,
+        "meta_compact_sync": true,
+        "store_dir": "/data"
+      },
+      "lame_duck_duration": "30s",
+      "lame_duck_grace_period": "10s",
+      "pid_file": "/var/run/nats/nats.pid",
+      "port": 4222,
+      "server_name": $SERVER_NAME
+    }
