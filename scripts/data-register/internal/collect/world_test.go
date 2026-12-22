@@ -96,10 +96,9 @@ func routeOf(args []string) string {
 		return "logsql"
 	case strings.Contains(j, "/metrics"):
 		return "vt-metrics"
-	case strings.Contains(j, " get endpoints "):
-		_, svc, _ := strings.Cut(j, " get endpoints ")
-		svc, _, _ = strings.Cut(svc, " ")
-		return "endpoints " + svc
+	case strings.HasPrefix(j, "-n observability get pods "):
+		n, _, _ := strings.Cut(strings.TrimPrefix(j, "-n observability get pods "), " ")
+		return "pod " + n
 	case strings.HasPrefix(j, "get pods "):
 		return "pods"
 	case strings.HasPrefix(j, "get persistentvolumeclaims "):
@@ -205,8 +204,8 @@ func complete(r string, args []string, body []byte) []byte {
 		"backups": "Backup", "scheduled-backups": "ScheduledBackup", "cnpg-cluster": "Cluster", "cronjob": "CronJob", "jobs": "Job",
 		"etcd": "ETCDSnapshotFile", "db-primary": "Pod"}
 	kind, ok := kinds[r]
-	if strings.HasPrefix(r, "endpoints ") {
-		kind, ok = "Endpoints", true
+	if strings.HasPrefix(r, "pod ") {
+		kind, ok = "Pod", true
 	}
 	if !ok {
 		return body
@@ -215,9 +214,6 @@ func complete(r string, args []string, body []byte) []byte {
 		"longhorn-nodes": "longhorn.io/v1beta2", "backups": "postgresql.cnpg.io/v1", "scheduled-backups": "postgresql.cnpg.io/v1",
 		"cnpg-cluster": "postgresql.cnpg.io/v1", "cronjob": "batch/v1", "jobs": "batch/v1", "etcd": "k3s.cattle.io/v1"}
 	apiVersion := apiVersions[r]
-	if kind == "EndpointSlice" {
-		apiVersion = "discovery.k8s.io/v1"
-	}
 	if apiVersion == "" {
 		apiVersion = "v1"
 	}
@@ -434,6 +430,11 @@ var promAnswers = []struct {
 	{`longhorn_disk_usage_bytes`, vector(diskOn("50000000000", "tpi1", "disk-a"), diskOn("40000000000", "dpi1", "disk-a"), diskOn("20000000000", "dpi1", "disk-b"))},
 	// the store holds the kubelet's scrapes of 7 and 30 days back
 	{`up{job="kubelet"} offset`, vector(sample("4", "job", "kubelet"))},
+	{`up{job="vmsingle-vmstack"} offset`, vector(sample("1", "job", "vmsingle-vmstack"))},
+	{`process_start_time_seconds{job="vmsingle-vmstack"}`, vector(sample(fmt.Sprint(now.Add(-5*day).Unix()), vmStore...))},
+	{`process_start_time_seconds{job="victoria-logs-victoria-logs-single-server"}`, vector(sample(fmt.Sprint(now.Add(-5*day).Unix()), vlStore...))},
+	{`count by (job, instance) (vm_`, vector(sample("1", vmStore...))},
+	{`count by (job, instance) (vl_`, vector(sample("1", vlStore...))},
 	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000", dbLabels...))},
 	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000", dbLabels...))},
 	// each stream's leader's own series (jszStreams below names the
@@ -468,6 +469,15 @@ func (w *world) answer(r string) ([]byte, error) {
 			obj{"name": "postgres", "restartCount": n, "ready": true, "containerID": "containerd://p-" + uid}}}}}}), nil
 	case strings.HasPrefix(r, "jsz "):
 		return js(jsz(strings.TrimPrefix(r, "jsz "))), nil
+	case strings.HasPrefix(r, "pod "):
+		var pods obj
+		_ = json.Unmarshal(fixed["pods"], &pods)
+		for _, x := range pods["items"].([]any) {
+			if x.(obj)["metadata"].(obj)["name"] == strings.TrimPrefix(r, "pod ") {
+				return js(x), nil
+			}
+		}
+		return nil, fmt.Errorf("no pod %s", r)
 	case strings.HasPrefix(r, "varz "):
 		s := strings.TrimPrefix(r, "varz ")
 		return js(obj{"server_name": s, "server_id": "SRV" + s}), nil
@@ -519,14 +529,14 @@ func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxB
 		first = "0001-01-01T00:00:00Z"
 	}
 	return obj{"name": name, "created": ago(40 * day),
-		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "max_msgs": -1, "max_msgs_per_subject": -1, "discard": "old", "num_replicas": 3},
+		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "max_msgs": -1, "max_msgs_per_subject": -1, "allow_msg_ttl": false, "allow_rollup_hdrs": false, "discard": "old", "num_replicas": 3},
 		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": first, "consumer_count": len(consumers)},
 		"cluster":         obj{"leader": leader, "replicas": reps},
 		"consumer_detail": consumers}
 }
 
-func jszConsumer(name, leader string, filters []string, pending int64) obj {
-	return obj{"name": name, "config": obj{"durable_name": name, "filter_subjects": filters},
+func jszConsumer(stream, name, leader string, filters []string, pending int64) obj {
+	return obj{"stream_name": stream, "name": name, "created": ago(39 * day), "config": obj{"durable_name": name, "filter_subjects": filters},
 		"num_pending": pending, "num_ack_pending": 0, "delivered": obj{"last_active": ago(time.Minute)},
 		"cluster": obj{"leader": leader}}
 }
@@ -534,11 +544,11 @@ func jszConsumer(name, leader string, filters []string, pending int64) obj {
 func jsz(server string) obj {
 	return obj{"server_id": "SRV" + server, "accounts": 1, "streams": 3, "account_details": arr{obj{"name": "$G", "stream_detail": arr{
 		jszStream(server, "EVENTS", "nats-0", []string{"events.>"}, 10000, 134000000, 134217728,
-			arr{jszConsumer("market-store-events", "nats-0", []string{"events.>"}, 0)}),
+			arr{jszConsumer("EVENTS", "market-store-events", "nats-0", []string{"events.>"}, 0)}),
 		jszStream(server, "SCHWAB_MARKET", "nats-2", []string{"market.quote.>", "market.option.>"}, 900000, 290000000, 1073741824,
-			arr{jszConsumer("market-store", "nats-2", []string{"market.quote.>"}, 5), jszConsumer("market-store-options", "nats-1", []string{"market.option.>"}, 0)}),
+			arr{jszConsumer("SCHWAB_MARKET", "market-store", "nats-2", []string{"market.quote.>"}, 5), jszConsumer("SCHWAB_MARKET", "market-store-options", "nats-1", []string{"market.option.>"}, 0)}),
 		jszStream(server, "SCHWAB_TOKENS", "nats-1", []string{"tokens.>"}, 0, 0, -1,
-			arr{jszConsumer("go-notify", "nats-1", []string{"tokens.>"}, 0)}),
+			arr{jszConsumer("SCHWAB_TOKENS", "go-notify", "nats-1", []string{"tokens.>"}, 0)}),
 	}}}}
 }
 
@@ -554,7 +564,7 @@ var relTargets = map[string]any{"public.quotes": "20005", "public.candles_1h": "
 // tsJob is a row of the jobs query; every job here has run, so it has stats.
 func tsJob(id int, proc, policy string, hypertable any, every int, paused, lastSuccess, lastStatus any, failures int, settings any) obj {
 	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "oid": relOIDs[fmt.Sprint(hypertable)], "target": relTargets[fmt.Sprint(hypertable)], "every": every, "every_months": false, "paused": paused,
-		"last_success": lastSuccess, "last_status": lastStatus, "failures": failures, "has_stats": true, "settings": settings}
+		"last_success": lastSuccess, "last_status": lastStatus, "failures": failures, "has_run": true, "settings": settings}
 }
 
 // setting is a policy's setting as the jobs query gives it: its JSON type,
@@ -579,7 +589,9 @@ func lhVolume(name, ns, pvc, state string, replicas int) obj {
 }
 
 func engine(vol string, modes obj) obj {
-	return obj{"spec": obj{"volumeName": vol, "active": true}, "status": obj{"replicaModeMap": modes}}
+	// Longhorn marks no controller among an engine's owners
+	return obj{"metadata": obj{"name": vol + "-e-0", "ownerReferences": arr{obj{"kind": "Volume", "name": vol, "controller": false, "uid": uidOf("Volume", "longhorn-system", vol)}}},
+		"spec": obj{"volumeName": vol, "active": true}, "status": obj{"replicaModeMap": modes}}
 }
 
 func node(name, ip string) obj {
@@ -628,14 +640,6 @@ func podIP(name string) string {
 	return fmt.Sprintf("10.42.9.%d", n+1)
 }
 
-// endpoints is where the proxy of a store's Service goes: the store's one
-// pod.
-func endpoints(service, pod string) obj {
-	return obj{"metadata": obj{"name": service, "namespace": "observability"},
-		"subsets": arr{obj{"ports": arr{obj{"port": 8428}}, "addresses": arr{obj{"ip": podIP(pod),
-			"targetRef": obj{"kind": "Pod", "namespace": "observability", "name": pod, "uid": uidOf("Pod", "observability", pod)}}}}}}
-}
-
 // lhNode is a node Longhorn manages, with its disks.
 func lhNode(name string, disks ...string) obj {
 	ds := obj{}
@@ -663,6 +667,12 @@ const vtMetrics = `# HELP vt_data_size_bytes size
 # TYPE vt_data_size_bytes gauge
 vt_data_size_bytes{type="indexdb"} 1000000
 vt_data_size_bytes{type="storage"} 200000000
+# TYPE vt_compressed_data_size_bytes gauge
+vt_compressed_data_size_bytes{type="storage/inmemory"} 20000000
+vt_compressed_data_size_bytes{type="storage/small"} 80000000
+vt_compressed_data_size_bytes{type="storage/big"} 100000000
+# TYPE vt_max_disk_space_usage_bytes gauge
+vt_max_disk_space_usage_bytes{path="/storage"} 5368709120
 # TYPE vt_rows_ingested_total counter
 vt_rows_ingested_total{type="internalinsert_index"} 5000
 vt_rows_ingested_total{type="opentelemetry_traces_otlphttp_protobuf"} 9000000
@@ -671,10 +681,13 @@ vt_bytes_ingested_total{type="opentelemetry_traces_otlphttp_protobuf"} 700000000
 # TYPE vt_rows_dropped_total counter
 vt_rows_dropped_total{reason="debug"} 0
 vt_rows_dropped_total{reason="too_many_fields"} 2
+vt_rows_dropped_total{reason="too_big_timestamp"} 0
+vt_rows_dropped_total{reason="too_small_timestamp"} 0
 # TYPE process_start_time_seconds gauge
 process_start_time_seconds %d
 # TYPE flag gauge
 flag{name="retention.maxDiskSpaceUsageBytes", value="5GiB", is_set="true"} 1
+flag{name="retention.maxDiskUsagePercent", value="0", is_set="false"} 1
 flag{name="retentionPeriod", value="3d", is_set="true"} 1
 `
 
@@ -696,7 +709,7 @@ var fixed = map[string][]byte{
 		tsJob(1005, "merge_quote_candles", "other", nil, 3600, nil, ago(time.Hour), "Failed", 3, nil),
 	}),
 	"sql caggs":       js(arr{obj{"view": "public.candles_1h", "oid": "20002", "mat": "_timescaledb_internal._materialized_hypertable_5"}}),
-	"sql compression": js(arr{obj{"ht": "public.quotes", "oid": "20005", "chunks": 60, "compressed": 58, "before": 9000000000, "after": 1800000000}}),
+	"sql compression": js(arr{obj{"ht": "public.quotes", "oid": "20005", "enabled": true, "chunks": 60, "compressed": 58, "before": 9000000000, "after": 1800000000}}),
 	"sql chunk-span":  js(arr{obj{"ht": "public.quotes", "oid": "20005", "bytes": 1800000000, "days": 406}}),
 	"pods": js(obj{"items": arr{
 		pod("schwab-ddowell", "timescaledb-1", "Running", "Cluster/timescaledb", []string{"postgres"}, "timescaledb-1"),
@@ -755,9 +768,6 @@ var fixed = map[string][]byte{
 	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","pod":"go-paper-trader-7d9f-abcde","container":"go-paper-trader"}
 {"rows":"92708","namespace":"observability","pod":"vector-x2x4z","container":"vector"}
 `),
-	"endpoints vmsingle-vmstack":                          js(endpoints("vmsingle-vmstack", "vmsingle-vmstack-5c4-xyz")),
-	"endpoints victoria-logs-victoria-logs-single-server": js(endpoints("victoria-logs-victoria-logs-single-server", "victoria-logs-victoria-logs-single-server-0")),
-	"endpoints victoria-traces-vt-single-server":          js(endpoints("victoria-traces-vt-single-server", "victoria-traces-vt-single-server-0")),
 	"vt-metrics": []byte(fmt.Sprintf(vtMetrics, now.Add(-10*day).Unix())),
 }
 

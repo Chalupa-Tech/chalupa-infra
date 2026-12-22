@@ -205,12 +205,13 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 
 func (c *Collector) compressionFacts(d *snapshot.Dataset, target, kind string) {
 	cs, l := c.inv.compr.Get(target)
-	switch l {
-	case value.Found:
-	case value.Absent:
-		if kind == "hypertable" {
-			d.Facts = append(d.Facts, value.F("compression.off"))
-		}
+	switch {
+	case l == value.Found:
+	case l == value.Absent && kind != "hypertable":
+		return
+	case l == value.Absent:
+		// every hypertable has a row: one without is no answer, not off
+		problem(d, "sql:compression", source.Missing)
 		return
 	default:
 		problem(d, "sql:compression", source.Ambiguous)
@@ -224,7 +225,12 @@ func (c *Collector) compressionFacts(d *snapshot.Dataset, target, kind string) {
 		d.Facts = append(d.Facts, value.F("compression.chunks", "compressed", compressed, "chunks", cs.Num("chunks", value.Count),
 			"before", cs.Num("before", value.Bytes), "after", cs.Num("after", value.Bytes)))
 	default:
-		d.Facts = append(d.Facts, value.F("compression.none-yet"))
+		switch on := cs.Flag("enabled"); {
+		case on.True():
+			d.Facts = append(d.Facts, value.F("compression.none-yet"))
+		case value.Not(on).True():
+			d.Facts = append(d.Facts, value.F("compression.off"))
+		}
 	}
 }
 
@@ -334,14 +340,14 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 	if ok && idOK {
 		series := map[string]string{"stream_name": name, "account": natsAccount, "server_name": srv, "server_id": sid, "is_stream_leader": "true"}
 		sel := fmt.Sprintf(`nats_stream_last_seq{stream_name=%q,account=%q,server_name=%q,server_id=%q,is_stream_leader="true"}`, name, natsAccount, srv, sid)
-		v, _ := c.src.PromQL("promql:stream-rate", c.Cfg.VMBase, "increase("+sel+"[1d])")
+		v, _ := c.promQL("promql:stream-rate", "increase("+sel+"[1d])")
 		// The increase is a day's only if the series is there at both ends
 		// of the day: one that began when the server took the lead at noon,
 		// or that stopped, gives the part it saw as if it were the whole
 		// (Codex review 466 entry 10 #3). In between, last_seq only grows,
 		// so a gap loses nothing.
 		at := func(read, offset string) value.Value {
-			v, _ := c.src.PromQL(read, c.Cfg.VMBase, sel+offset)
+			v, _ := c.promQL(read, sel+offset)
 			return value.AtLeast(v.ScalarOf(value.Count, series), 0)
 		}
 		// and the stream there a day ago is this one, not another of its
@@ -384,20 +390,28 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 		// an age limit not known is not one that is not there
 		d.Limit.DaysTo = value.Unread(value.Days, st.MaxAge.Why)
 	case d.BytesPerDay.Known() && d.BytesPerDay.F() > 0:
-		// A max age of 0 is no age limit: only the byte cap binds.
-		if st.MaxAge.Known() {
-			steady := value.Scale(value.Bytes, d.BytesPerDay, st.MaxAge.F()/86400)
-			if steady.F() < st.MaxBytes.F() {
-				d.Facts = append(d.Facts, value.F("stream.settles", "bytes", steady, "fraction", value.Div(value.Fraction, steady, st.MaxBytes)))
-				return
-			}
-		}
 		d.Limit.DaysTo = value.Div(value.Days, value.Minus(value.Bytes, st.MaxBytes, st.Bytes), d.BytesPerDay)
+		// A max age of 0 is no age limit: only the byte cap binds.
+		if !st.MaxAge.Known() || !d.Limit.DaysTo.Known() {
+			return
+		}
 		// It grows by what is published only until its oldest message
 		// reaches the age limit: from then on it also loses what expires,
-		// and by how much a day is not read (Codex review 591/2 #7).
-		if age, ok := c.ageDays(st.FirstTime); st.MaxAge.Known() && d.Limit.DaysTo.Known() && (!ok || age+d.Limit.DaysTo.F() > st.MaxAge.F()/86400) {
-			d.Limit.DaysTo = value.Unread(value.Days, value.Expires)
+		// and by how much a day is not read (Codex review 591/2 #7). So a
+		// cap it reaches before that is reached, wherever it would settle
+		// later (Codex review 591/3 #3); one it would not reach in a whole
+		// age limit with nothing expiring is not; between them is not known.
+		maxAge := st.MaxAge.F() / 86400
+		if age, ok := c.ageDays(st.FirstTime); ok && age+d.Limit.DaysTo.F() <= maxAge {
+			return
+		}
+		never := d.Limit.DaysTo.F() > maxAge
+		d.Limit.DaysTo = value.Unread(value.Days, value.Expires)
+		if steady := value.Scale(value.Bytes, d.BytesPerDay, maxAge); steady.F() < st.MaxBytes.F() {
+			d.Facts = append(d.Facts, value.F("stream.settles", "bytes", steady, "fraction", value.Div(value.Fraction, steady, st.MaxBytes)))
+			if never {
+				d.Limit.DaysTo = value.NA(value.Days, value.NoGrowth)
+			}
 		}
 	case !d.BytesPerDay.Known():
 		d.Limit.DaysTo = value.Unread(value.Days, value.Partial)
@@ -495,41 +509,60 @@ func volumeLimit(nominal ...value.Value) value.Value {
 // storeScalar reads one aggregate of a store's job, bound to the one
 // instance the store's first read came from (Codex review 466 #2).
 func (c *Collector) storeScalar(read, q, job string, k value.Kind) value.Value {
-	v, _ := c.src.PromQL(read, c.Cfg.VMBase, q)
+	v, _ := c.promQL(read, q)
 	return v.PinnedAggregateOf(k, map[string]string{"job": job, "instance": ""}, c.pin(job))
 }
 
 // storeRate is what a store's counter grew by in a day. The counter is one
-// process's, under the instance its pod's address gives it: of a pod made
-// since, or a series that was not there a day ago, the increase is a part of
-// the day (Codex review 591/2 #5).
+// process's: of one started in the day the increase is a part of the day,
+// whatever was lost between its predecessor's last sample and its end. And
+// each of its series was there at both ends of the day: a process drops
+// none, so a count that differs is a series that began in it, or one no
+// longer read (Codex review 591/2 #5, 591/3 #2).
 func (c *Collector) storeRate(read, metric string, s store, k value.Kind) value.Value {
-	sum := func(expr string) string { return "sum by (job, instance) (" + expr + ")" }
 	sel := fmt.Sprintf("%s{job=%q}", metric, s.job)
-	then := c.storeScalar(read+"-1d", sum(sel+" offset 1d"), s.job, value.Count)
-	made := value.Unread(value.Time, value.Missing)
-	if ps := c.inv.holders[s.claim]; len(ps) == 1 {
-		made = ps[0].Time("metadata.creationTimestamp")
+	series := func(at, offset string) value.Value {
+		return c.storeScalar(read+at, "count by (job, instance) ("+sel+offset+")", s.job, value.Count)
 	}
-	return value.When(value.And(value.AtLeast(then, 0), c.reaches(made, 1)),
-		c.storeScalar(read, sum("increase("+sel+"[1d])"), s.job, k), value.Unread(k, value.Partial))
+	up := value.UnixTime(c.storeScalar("promql:store-start", fmt.Sprintf("max by (job, instance) (process_start_time_seconds{job=%q})", s.job), s.job, value.Seconds))
+	whole := value.And(c.reaches(up, 1), value.AtLeast(value.Agree(value.Count, series("-series", ""), series("-series-1d", " offset 1d")), 1))
+	return value.When(whole, c.storeScalar(read, "sum by (job, instance) (increase("+sel+"[1d]))", s.job, k), value.Unread(k, value.Partial))
 }
 
 // store is one observability store: the job its own metrics are scraped
-// under, the Service its API is read through and the port behind it, and
-// the claim its data is on. The pod that holds the claim is the store:
+// under, the port it answers on, and the claim its data is on. The pod that holds the claim is the store:
 // every number of the dataset is that pod's.
 type store struct {
-	job, service, claim string
-	port                int
+	job, claim string
+	port       int
 }
 
 const obsNS = "observability"
 
+// promQL asks the pod that is the metrics store, by its name.
+func (c *Collector) promQL(read, q string) (*source.Vector, *source.Problem) {
+	pod, _ := c.storePod(vmStoreOf.claim) // none has no path, and nothing is asked
+	return c.src.PromQL(read, pod.Proxy(vmStoreOf.port), q)
+}
+
+// scraped is the flag "the metrics store holds job's scrape of the time
+// offset names": it reaches back that far, or it does not.
+func (c *Collector) scraped(read, job, offset string) value.Value {
+	v, p := c.promQL(read, fmt.Sprintf("count by (job) (up{job=%q}%s)", job, offset))
+	if p != nil {
+		return value.Unread(value.Flag, value.ReadFailed)
+	}
+	n := v.AggregateOf(value.Count, map[string]string{"job": job})
+	if n.State == value.NotRead && n.Why == value.NoSample {
+		return value.Bool(false)
+	}
+	return value.Positive(n)
+}
+
 var (
-	vmStoreOf = store{job: vmJob, service: "vmsingle-vmstack", claim: obsNS + "/vmsingle-vmstack", port: 8428}
-	vlStoreOf = store{job: vlJob, service: "victoria-logs-victoria-logs-single-server", claim: obsNS + "/server-volume-victoria-logs-victoria-logs-single-server-0", port: 9428}
-	vtStoreOf = store{service: "victoria-traces-vt-single-server", claim: obsNS + "/server-volume-victoria-traces-vt-single-server-0", port: 10428}
+	vmStoreOf = store{job: vmJob, claim: obsNS + "/vmsingle-vmstack", port: 8428}
+	vlStoreOf = store{job: vlJob, claim: obsNS + "/server-volume-victoria-logs-victoria-logs-single-server-0", port: 9428}
+	vtStoreOf = store{claim: obsNS + "/server-volume-victoria-traces-vt-single-server-0", port: 10428}
 )
 
 // pin is the instance a store job's metric reads must come from: the pod
@@ -546,27 +579,6 @@ func (c *Collector) pin(job string) *source.Pin {
 	return source.PinTo(source.Pod{}, 0)
 }
 
-// served proves that a direct read through the store's Service reaches the
-// pod that holds the store's claim, and only it (phase 1ma): the Service
-// has that one endpoint. Otherwise the read is not made, and the dataset
-// says which proof failed.
-func (c *Collector) served(d *snapshot.Dataset, s store) bool {
-	pod, ok := c.storePod(s.claim)
-	if !ok {
-		problem(d, "kube:store-endpoints", source.Missing)
-		return false
-	}
-	ends, p := c.src.KubeGet("kube:store-endpoints", source.Endpoints, obsNS, s.service)
-	if p != nil {
-		return false // the read's own problem says why
-	}
-	if !source.ServedBy(ends, pod).True() {
-		problem(d, "kube:store-endpoints", source.Mismatch)
-		return false
-	}
-	return true
-}
-
 // keptSince is the flag "a store's volume is older than t": a store holds
 // nothing from before the claim its data is on.
 func (c *Collector) keptSince(s store, t time.Time) value.Value {
@@ -577,24 +589,33 @@ func (c *Collector) keptSince(s store, t time.Time) value.Value {
 	return c.reaches(v.Created, time.Unix(c.src.At, 0).Sub(t).Hours()/24)
 }
 
-// through is one direct read through a store's Service, made only while the
-// Service's one endpoint is the store's pod: before the read, and still
-// after it, since the API server picks the endpoint again for each call
-// (Codex review 591/2 #3). An answer read across a change is not used.
-func through[T any](c *Collector, d *snapshot.Dataset, s store, read func() (T, *source.Problem)) (T, bool) {
+// through is one direct read of a store, asked of the pod that holds its
+// claim by that pod's own name. A StatefulSet gives a new pod the old one's
+// name, so the answer is used only when the pod of the name is still that
+// pod after it.
+func through[T any](c *Collector, d *snapshot.Dataset, s store, read func(base string) (T, *source.Problem)) (T, bool) {
 	var none T
-	if !c.served(d, s) {
+	pod, ok := c.storePod(s.claim)
+	if !ok {
+		problem(d, "kube:store-pod", source.Missing)
 		return none, false
 	}
-	v, p := read()
-	if p != nil || !c.served(d, s) {
+	v, p := read(pod.Proxy(s.port))
+	if p != nil {
 		return none, false
+	}
+	switch same := c.src.Same("kube:store-pod", pod); {
+	case value.Not(same).True():
+		problem(d, "kube:store-pod", source.Mismatch)
+		return none, false
+	case !same.Known():
+		return none, false // the read's own problem says why
 	}
 	return v, true
 }
 
 func (c *Collector) flag(d *snapshot.Dataset, job string) {
-	v, _ := c.src.PromQL("promql:retention-flag", c.Cfg.VMBase, fmt.Sprintf(`flag{name="retentionPeriod",job=%q}`, job))
+	v, _ := c.promQL("promql:retention-flag", fmt.Sprintf(`flag{name="retentionPeriod",job=%q}`, job))
 	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", v.PinnedOneLabelOf("value", "duration-flag", map[string]string{"name": "retentionPeriod", "job": job}, c.pin(job))))
 }
 
@@ -612,12 +633,15 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 	// The series count over the last whole UTC day: today's is still filling.
 	day := c.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
 	d.Rows = value.Unread(value.Count, value.ReadFailed)
-	if kept := c.keptSince(vmStoreOf, day); !kept.True() {
+	// a claim older than the day may have been emptied since: the store's own
+	// scrape from the day's first minutes is still there, or the day is a part
+	kept := value.And(c.keptSince(vmStoreOf, day), c.scraped("promql:vm-held", vmJob, fmt.Sprintf(" offset %ds", c.src.At-day.Unix())))
+	if !kept.True() {
 		d.Rows = value.When(kept, d.Rows, value.Unread(value.Count, value.UnderADay))
 		return
 	}
-	t, ok := through(c, d, vmStoreOf, func() (*source.Doc, *source.Problem) {
-		return c.src.RawJSON("vm-tsdb", c.Cfg.VMBase+"/api/v1/status/tsdb?topN=10&date="+day.Format("2006-01-02"))
+	t, ok := through(c, d, vmStoreOf, func(base string) (*source.Doc, *source.Problem) {
+		return c.src.RawJSON("vm-tsdb", base+"/api/v1/status/tsdb?topN=10&date="+day.Format("2006-01-02"))
 	})
 	if !ok {
 		return
@@ -697,12 +721,12 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	// Every pod's count, not the ten largest: a total of the largest ten is
 	// no total. One more row than the bound means the answer was cut.
 	q := fmt.Sprintf(`_time:1d namespace:in(%s) | stats by (namespace, pod, container) count() rows | limit %d`, strings.Join(scope, ", "), maxLogRows+1)
-	if !c.keptSince(vlStoreOf, time.Unix(c.src.At, 0).AddDate(0, 0, -1)).True() {
+	if !value.And(c.keptSince(vlStoreOf, time.Unix(c.src.At, 0).AddDate(0, 0, -1)), c.reaches(d.Oldest, 1)).True() {
 		problem(d, "logsql:workloads", source.Partial) // it does not hold a day
 		return
 	}
-	lines, ok := through(c, d, vlStoreOf, func() ([]*source.Doc, *source.Problem) {
-		return c.src.Lines("logsql:workloads", c.Cfg.VLBase+"/select/logsql/query?query="+url.QueryEscape(q))
+	lines, ok := through(c, d, vlStoreOf, func(base string) ([]*source.Doc, *source.Problem) {
+		return c.src.Lines("logsql:workloads", base+"/select/logsql/query?query="+url.QueryEscape(q))
 	})
 	if !ok {
 		return
@@ -782,15 +806,15 @@ func onlyRunningOwner(owners map[string]bool) bool {
 func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	d.Rows = value.NA(value.Count, value.NotExposed)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
-	// an exposition names no instance: the Service's one endpoint is the
-	// pod that holds the store's claim, or it is not the store's
-	fs, ok := through(c, d, vtStoreOf, func() (*source.Families, *source.Problem) {
-		return c.src.Text("vt-metrics", c.Cfg.VTBase+"/metrics")
+	// an exposition names no instance: it is asked of the pod that holds the
+	// store's claim
+	fs, ok := through(c, d, vtStoreOf, func(base string) (*source.Families, *source.Problem) {
+		return c.src.Text("vt-metrics", base+"/metrics")
 	})
 	if !ok {
 		return
 	}
-	d.Bytes = fs.Sum("vt_data_size_bytes", "type", "", value.Bytes)
+	d.Bytes = fs.Sum("vt_data_size_bytes", "type", "", value.Bytes, "indexdb", "storage")
 	start := value.UnixTime(fs.Sum("process_start_time_seconds", "", "", value.Seconds))
 	if !start.Known() {
 		return
@@ -807,21 +831,30 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	} else {
 		d.RowsPerDay = value.Unread(value.PerDay, value.UnderADay)
 	}
-	d.Facts = append(d.Facts, value.F("store.dropped-start", "rows", fs.Sum("vt_rows_dropped_total", "reason", "", value.Count)))
+	d.Facts = append(d.Facts, value.F("store.dropped-start", "rows", fs.Sum("vt_rows_dropped_total", "reason", "", value.Count, "debug", "too_many_fields", "too_big_timestamp", "too_small_timestamp")))
 	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", fs.LabelWord("flag", map[string]string{"name": "retentionPeriod"}, "value", "duration-flag")))
 	c.storeVolume(d, "observability/server-volume-victoria-traces-vt-single-server-0")
 	// The store's own disk cap binds before the volume's: report against it.
-	capB := fs.LabelBytes("flag", map[string]string{"name": "retention.maxDiskSpaceUsageBytes"}, "value")
-	switch set := value.Positive(capB); {
-	case !set.Known():
-		problem(d, "vt-metrics", source.Shape)
-	case !set.True():
-		d.Facts = append(d.Facts, value.F("store.cap-unset"))
-	default:
-		d.Limit = limit(value.W("limit", "store-disk-cap"), d.Bytes, capB, value.NA(value.Days, value.NotExposed))
+	// It is held against what the store has on disk, index, small and big
+	// parts; the parts still in memory are in its size and not in this
+	// (Codex review 591/3 #7). The cap in force is a metric, written only
+	// when there is one; without it, neither flag may set one.
+	size := func(metric, of string) value.Value { return fs.Sum(metric, "type", of, value.Bytes, of) }
+	disk := value.Sum(value.Bytes, size("vt_data_size_bytes", "indexdb"),
+		size("vt_compressed_data_size_bytes", "storage/small"), size("vt_compressed_data_size_bytes", "storage/big"))
+	asked := func(flag string) value.Value {
+		return value.Positive(fs.LabelBytes("flag", map[string]string{"name": flag}, "value"))
+	}
+	switch capB := fs.SumOrNone("vt_max_disk_space_usage_bytes", "path", value.Bytes); {
+	case capB.Known():
+		d.Limit = limit(value.W("limit", "store-disk-cap"), disk, capB, value.NA(value.Days, value.NotExposed))
 		if !d.Limit.AtCap.True() {
 			d.Facts = append(d.Facts, value.F("days-to-cap.no-proj"))
 		}
+	case capB.State == value.NotApplicable && value.Not(value.Or(asked("retention.maxDiskSpaceUsageBytes"), asked("retention.maxDiskUsagePercent"))).True():
+		d.Facts = append(d.Facts, value.F("store.cap-unset"))
+	default:
+		problem(d, "vt-metrics", source.Shape)
 	}
 }
 

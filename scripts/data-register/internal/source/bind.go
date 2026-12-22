@@ -12,12 +12,6 @@ import (
 // front of it, a node's disks, two metrics of one filesystem (phase 1ma,
 // the attribution and ranking sites session 466's sweeps left open).
 
-// Endpoints are where the API server's own proxy sends a read of a Service:
-// it picks an address of the Service's core Endpoints object, not of its
-// EndpointSlices, which another controller writes and which can differ
-// while one of the two lags (Codex review 591 #1).
-var Endpoints = Res{Name: "endpoints", Kind: "Endpoints", Group: ""}
-
 // Pod is where one pod answers, from the list that proved the pod's
 // identity. Its fields are not exported: it is only bound to other reads.
 type Pod struct{ ns, name, uid, ip string }
@@ -36,38 +30,64 @@ func PinTo(p Pod, port int) *Pin {
 	return &Pin{instance: net.JoinHostPort(p.ip, strconv.Itoa(port)), set: true}
 }
 
-// ServedBy is the flag "the proxy of this Service reaches pod p and no
-// other": ends is the Service's Endpoints, and all its subsets hold one
-// ready address, p's own, with p's uid. A Service in front of two pods, or
-// of another, answers a read with somebody else's numbers.
-func ServedBy(ends *Doc, p Pod) value.Value {
-	n, mine := 0, false
-	for _, s := range ends.OptItems("subsets") {
-		for _, a := range s.OptItems("addresses") {
-			n++
-			uid, ok1 := a.str("targetRef.uid")
-			ip, ok2 := a.str("ip")
-			if !ok1 || !ok2 {
-				return value.Unread(value.Flag, value.Missing)
-			}
-			mine = uid == p.uid && ip == p.ip
-		}
+// Proxy is the API server's path to a port of this very pod. A Service's
+// path is resolved again for every call, to any endpoint and port behind it
+// at that moment, so nothing read around a call says which pod answered it
+// (Codex review 591/3 #4).
+func (p Pod) Proxy(port int) string {
+	if p.name == "" {
+		return "" // no pod: PromQL refuses it
 	}
-	if !ends.OK() {
+	return "/api/v1/namespaces/" + p.ns + "/pods/" + p.name + ":" + strconv.Itoa(port) + "/proxy"
+}
+
+// Same is the flag "the pod of p's name is still p": no uid is used twice,
+// so a pod that is p now has been p since the list p came from.
+func (f *Fetcher) Same(read string, p Pod) value.Value {
+	d, prob := f.KubeGet(read, Pods, p.ns, p.name)
+	if prob != nil {
+		return value.Unread(value.Flag, value.ReadFailed)
+	}
+	o, ok := readObject(d)
+	if !ok {
 		return value.Unread(value.Flag, value.Missing)
 	}
-	return value.Bool(n == 1 && mine && p.uid != "")
+	return value.Bool(o.uid == p.uid)
 }
 
 // SameField is the flag "both objects hold the same text at path", which
 // both must hold: an oid two statements gave for one relation.
-func SameField(a, b *Doc, path string) value.Value {
-	x, ok1 := a.str(path)
-	y, ok2 := b.str(path)
+func SameField(a, b *Doc, path string) value.Value { return SameText(a, path, b, path) }
+
+// SameText is SameField of two fields.
+func SameText(a *Doc, pa string, b *Doc, pb string) value.Value {
+	x, ok1 := a.str(pa)
+	y, ok2 := b.str(pb)
 	if !ok1 || !ok2 {
 		return value.Unread(value.Flag, value.Missing)
 	}
 	return value.Bool(x == y)
+}
+
+// OwnedBy is the flag "one of child's owner references is owner", by uid:
+// Longhorn makes a volume the owner of its engines and marks no controller.
+func OwnedBy(child, owner *Doc) value.Value {
+	o, ok := readObject(owner)
+	if !ok {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	is := false
+	for _, r := range child.OptItems("metadata.ownerReferences") {
+		uid, ok := r.str("uid")
+		if !ok {
+			return value.Unread(value.Flag, value.Missing)
+		}
+		is = is || uid == o.uid
+	}
+	if !child.OK() {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	return value.Bool(is)
 }
 
 // OfEarlier is the flag "child is owned by an earlier object of owner's

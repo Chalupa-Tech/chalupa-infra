@@ -9,7 +9,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const hiddenRule = ruleHead + "        - alert: H\n          expr: nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0\n"
+// hiddenRule is a rule object of its own, not the one rules() makes
+var hiddenRule = strings.Replace(ruleHead, "name: r\n", "name: h\n", 1) + "        - alert: H\n          expr: nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0\n"
 
 // Session 466's alert-coverage sweep: a rule is read wherever an
 // application renders it, not in a list of charts kept by hand.

@@ -145,12 +145,29 @@ func TestStreamInTwoFiles(t *testing.T) {
 	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
 	const a, z = "k8s/apps/a", "k8s/platform/z"
 	deploys(t, root, "", obs, a, z)
-	write(t, root, a+"/r.yaml", strings.ReplaceAll(hiddenRule, "HIDDEN", "EVENTS"))
-	write(t, root, z+"/r.yaml", strings.ReplaceAll(hiddenRule, "HIDDEN", "EVENTS"))
+	write(t, root, a+"/r.yaml", strings.Replace(strings.ReplaceAll(hiddenRule, "HIDDEN", "EVENTS"), "name: h", "name: a", 1))
+	write(t, root, z+"/r.yaml", strings.Replace(strings.ReplaceAll(hiddenRule, "HIDDEN", "EVENTS"), "name: h", "name: z", 1))
 	for i := 0; i < 20; i++ {
 		if s, err := Streams(root); err != nil || s["EVENTS"] != a+"/r.yaml" {
 			t.Fatalf("%v %v", s, err)
 		}
+	}
+	// one object two applications render: which one is deployed is not known
+	write(t, root, z+"/r.yaml", strings.Replace(hiddenRule, "name: h", "name: a", 1))
+	if s, err := Streams(root); err == nil {
+		t.Errorf("two applications' rules of one name: %v", s)
+	}
+	// and by the namespace they go to, stated or not
+	seen := map[string]bool{}
+	named := strings.Replace(hiddenRule, "name: h", "name: h\n  namespace: obs", 1)
+	if _, err := renderedStreams("f", hiddenRule, "obs", seen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renderedStreams("g", named, "other", seen); err == nil {
+		t.Error("a rule that states the namespace another goes to by default is another object")
+	}
+	if _, err := renderedStreams("h", hiddenRule, "other", seen); err != nil {
+		t.Errorf("a rule of the name in another namespace: %v", err)
 	}
 	os, err := objects("f", "kind: A\n---\nkind: List\nitems: [{kind: B}]\n")
 	if err != nil || len(os) != 2 || os[0].doc != 1 || os[1].doc != 2 {

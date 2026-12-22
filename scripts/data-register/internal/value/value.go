@@ -105,7 +105,7 @@ const (
 	Unlimited      Reason = "unlimited"        // a limit the owner records as none: known, and compared as such
 	Drains         Reason = "drains"           // a queue: a message leaves when it is taken, so its publish rate is not its growth
 	Expires        Reason = "expires"          // old messages reach the age limit on the way, at a rate not read
-	Replaces       Reason = "replaces"         // a stream that also bounds its messages: a new one can take an old one's place
+	Replaces       Reason = "replaces"         // a stream whose messages can go before their age or its byte cap says
 	UnderADay      Reason = "under-a-day"      // less than a day of data: no day's figure
 	NotCollected   Reason = "not-collected"    // no collection has read it since its contract was written or its measure changed
 	NotListed      Reason = "not-listed"       // a list read whole does not hold it

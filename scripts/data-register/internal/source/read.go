@@ -211,14 +211,16 @@ func Filter(items []*Doc, path, want string) (out []*Doc, ok bool) {
 	return out, ok
 }
 
-// Claims is the namespace/name of every claim a pod mounts; ok is false
-// when a volume entry cannot be read.
-func Claims(pod *Doc) (out []string, ok bool) {
+// Claims is the namespace/name of every claim a pod names, and of every
+// claim Kubernetes makes for it under its own name (own): one of that name
+// is the pod's only if the pod controls it. ok is false when a volume entry
+// cannot be read.
+func Claims(pod *Doc) (out, own []string, ok bool) {
 	ns, ok := pod.str("metadata.namespace")
 	if _, _, spec := pod.req("spec"); !ok || !spec {
 		// every pod has a spec: one without is no answer, not a pod
 		// holding no volume
-		return nil, false
+		return nil, nil, false
 	}
 	for _, v := range pod.OptItems("spec.volumes") {
 		if v.has("ephemeral") {
@@ -229,7 +231,7 @@ func Claims(pod *Doc) (out []string, ok bool) {
 				ok = false
 				continue
 			}
-			out = append(out, ns+"/"+pn+"-"+vn)
+			own = append(own, ns+"/"+pn+"-"+vn)
 			continue
 		}
 		if !v.has("persistentVolumeClaim") {
@@ -242,7 +244,7 @@ func Claims(pod *Doc) (out []string, ok bool) {
 		}
 		out = append(out, ns+"/"+c)
 	}
-	return out, ok && pod.OK()
+	return out, own, ok && pod.OK()
 }
 
 // NodeIP is the node's one InternalIP address.

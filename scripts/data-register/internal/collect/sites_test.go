@@ -2,6 +2,7 @@ package collect
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -163,7 +164,7 @@ func TestStreamListIsTheServersWhole(t *testing.T) {
 
 func TestConsumerOnOneFollower(t *testing.T) {
 	w := editStreamOn([]string{"nats-1"}, "EVENTS", func(sd map[string]any) {
-		only := clone(jszConsumer("market-store", "nats-1", []string{"events.>"}, 4))
+		only := clone(jszConsumer("EVENTS", "market-store", "nats-1", []string{"events.>"}, 4))
 		sd["consumer_detail"] = append(sd["consumer_detail"].([]any), only)
 	})
 	st, _ := run(t, w).Stream("EVENTS")
@@ -245,7 +246,7 @@ func TestEmptyLogAnswerWithPodsRunning(t *testing.T) {
 		}
 		return b, nil
 	}}
-	if d := run(t, none).Datasets["obs.vl"]; hasProblem(d, "logsql:workloads", "empty") || !hasProblem(d, "kube:store-endpoints", "not-found") {
+	if d := run(t, none).Datasets["obs.vl"]; hasProblem(d, "logsql:workloads", "empty") || !hasProblem(d, "kube:pods", "not-found") {
 		t.Errorf("the store does not run, and its answer is judged: %v", d.Problems)
 	}
 }
@@ -354,42 +355,45 @@ func TestRootFilesystemIsOne(t *testing.T) {
 	}
 }
 
+// A direct read asks the pod that holds the store's claim, by its own name,
+// and its answer is used only while that name is still that pod's: a
+// Service's path goes wherever the API server last looked (591/3 #4).
 func TestDirectReadsReachTheStoresPod(t *testing.T) {
 	stores := map[string]struct {
-		service string
-		reads   func(d *snapshot.Dataset) bool
+		pod, route string
+		reads      func(d *snapshot.Dataset) bool
 	}{
-		"obs.vm": {"vmsingle-vmstack", func(d *snapshot.Dataset) bool { return d.Rows.Known() }},
-		"obs.vl": {"victoria-logs-victoria-logs-single-server", func(d *snapshot.Dataset) bool { return len(factsOf(d, "log.other")) > 0 }},
-		"obs.vt": {"victoria-traces-vt-single-server", func(d *snapshot.Dataset) bool { return d.Bytes.Known() }},
+		"obs.vm": {"vmsingle-vmstack-5c4-xyz", "vm-tsdb", func(d *snapshot.Dataset) bool { return d.Rows.Known() }},
+		"obs.vl": {"victoria-logs-victoria-logs-single-server-0", "logsql", func(d *snapshot.Dataset) bool { return len(factsOf(d, "log.other")) > 0 }},
+		"obs.vt": {"victoria-traces-vt-single-server-0", "vt-metrics", func(d *snapshot.Dataset) bool { return d.Bytes.Known() }},
 	}
-	subset := func(f func(set, addr map[string]any)) func(any) any {
-		return func(b any) any {
-			set := b.(map[string]any)["subsets"].([]any)[0].(map[string]any)
-			f(set, set["addresses"].([]any)[0].(map[string]any))
-			return b
-		}
-	}
+	well := &world{}
+	s := run(t, well)
 	for id, st := range stores {
-		if d := run(t, &world{}).Datasets[id]; !st.reads(d) {
-			t.Fatalf("%s: healthy, and not read: %v", id, d.Problems)
+		if !st.reads(s.Datasets[id]) {
+			t.Fatalf("%s: healthy, and not read: %v", id, s.Datasets[id].Problems)
 		}
-		for name, f := range map[string]func(any) any{
-			"a second address": subset(func(set, addr map[string]any) {
-				x := clone(addr).(map[string]any)
-				x["ip"], x["targetRef"].(map[string]any)["uid"] = "10.42.9.250", "uid-x"
-				set["addresses"] = []any{x, addr}
-			}),
-			"another pod":     subset(func(_, addr map[string]any) { addr["targetRef"].(map[string]any)["uid"] = "uid-x" }),
-			"another address": subset(func(_, addr map[string]any) { addr["ip"] = "10.42.9.250" }),
-			"an address not ready": subset(func(set, addr map[string]any) {
-				set["notReadyAddresses"], set["addresses"] = []any{addr}, nil
-			}),
-			"no address": func(b any) any { b.(map[string]any)["subsets"] = nil; return b },
-		} {
-			d := run(t, &world{edit: rewrite("endpoints "+st.service, f)}).Datasets[id]
-			if st.reads(d) || !hasProblem(d, "kube:store-endpoints", "mismatch") {
-				t.Errorf("%s: %s: read all the same, problems %v", id, name, d.Problems)
+		if a := well.asked[st.route]; len(a) != 1 || !strings.Contains(a[0], "/pods/"+st.pod+":") {
+			t.Errorf("%s: asked of %v", id, a)
+		}
+		again := rewrite("pod "+st.pod, func(v any) any { v.(map[string]any)["metadata"].(map[string]any)["uid"] = "uid-again"; return v })
+		if d := run(t, &world{edit: again}).Datasets[id]; st.reads(d) || !hasProblem(d, "kube:store-pod", "mismatch") {
+			t.Errorf("%s: a pod made again under the name: read all the same, problems %v", id, d.Problems)
+		}
+		gone := func(r string, b []byte) ([]byte, error) {
+			if r == "pod "+st.pod {
+				return nil, errors.New("not found")
+			}
+			return b, nil
+		}
+		if d := run(t, &world{edit: gone}).Datasets[id]; st.reads(d) {
+			t.Errorf("%s: the pod is gone after the read, and it is used", id)
+		}
+	}
+	for r, as := range well.asked {
+		for _, a := range as {
+			if strings.Contains(a, "/services/") {
+				t.Errorf("%s: read through a Service: %s", r, a)
 			}
 		}
 	}
@@ -654,7 +658,7 @@ func TestClaimYoungerThanTheLookback(t *testing.T) {
 func TestConsumerOnTwoFollowers(t *testing.T) {
 	filter := "events.a"
 	w := editStreamOn([]string{"nats-1", "nats-2"}, "EVENTS", func(sd map[string]any) {
-		c := clone(jszConsumer("market-store", "nats-0", []string{filter}, 4))
+		c := clone(jszConsumer("EVENTS", "market-store", "nats-0", []string{filter}, 4))
 		filter = "events.b"
 		sd["consumer_detail"] = append(sd["consumer_detail"].([]any), c)
 	})
@@ -740,17 +744,22 @@ func TestAggregateShowsItsJobs(t *testing.T) {
 	if fs := factsOf(run(t, &world{}).Datasets["db.candles_1h"], "job"); len(fs) != 1 {
 		t.Errorf("the refresh job of candles_1h: %v", fs)
 	}
-	// and by its materialization, as other versions do
+	// and by its materialization, as other versions do: that very table
+	oid := "20105"
 	w := &world{edit: rewrite("sql jobs", func(v any) any {
 		for _, x := range v.([]any) {
 			if m := x.(map[string]any); m["hypertable"] == "public.candles_1h" {
-				m["hypertable"], m["oid"] = "_timescaledb_internal._materialized_hypertable_5", "777"
+				m["hypertable"], m["oid"] = "_timescaledb_internal._materialized_hypertable_5", oid
 			}
 		}
 		return v
 	})}
 	if fs := factsOf(run(t, w).Datasets["db.candles_1h"], "job"); len(fs) != 1 {
 		t.Errorf("by its materialization: %v", fs)
+	}
+	oid = "777"
+	if s, err := collector(w).Collect(); s != nil || err == nil || !strings.Contains(err.Error(), "not the materialization") {
+		t.Errorf("a table made again under the materialization's name: %v", err)
 	}
 }
 
@@ -779,47 +788,30 @@ func TestPolicyActsOnAnotherTable(t *testing.T) {
 	}
 }
 
-// The API server picks a Service's endpoint again for each call: one that is
-// the store's before a read and another's after it proves nothing of the read.
-func TestEndpointChangesUnderTheRead(t *testing.T) {
-	asked := map[string]int{}
-	w := &world{edit: func(r string, b []byte) ([]byte, error) {
-		if !strings.HasPrefix(r, "endpoints ") {
-			return b, nil
-		}
-		if asked[r]++; asked[r] > 1 {
-			return bytes.ReplaceAll(b, []byte(`"uid"`), []byte(`"uid":"another","was"`)), nil
-		}
-		return b, nil
-	}}
-	s := run(t, w)
-	if d := s.Datasets["obs.vm"]; d.Rows.Known() || !hasProblem(d, "kube:store-endpoints", "mismatch") {
-		t.Errorf("series %v, %v", d.Rows, d.Problems)
-	}
-	if d := s.Datasets["obs.vl"]; len(factsOf(d, "log.workload")) != 0 || !hasProblem(d, "kube:store-endpoints", "mismatch") {
-		t.Errorf("logs: %v", d.Problems)
-	}
-	if d := s.Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "kube:store-endpoints", "mismatch") {
-		t.Errorf("traces: %v, %v", d.Bytes, d.Problems)
-	}
-}
-
-// A store's counter is its process's: of a pod made in the day, or a series
-// that began in it, the increase is a part of the day.
+// A store's counter is its process's: of one that started in the day, or
+// with a series that began in it, the increase is a part of the day.
 func TestStoreRateIsAWholeDays(t *testing.T) {
 	if s := run(t, &world{}); !s.Datasets["obs.vm"].RowsPerDay.Known() || !s.Datasets["obs.vl"].RowsPerDay.Known() {
 		t.Fatalf("healthy: %v, %v", s.Datasets["obs.vm"].RowsPerDay, s.Datasets["obs.vl"].RowsPerDay)
 	}
-	young := &world{edit: rewrite("pods", each(func(m map[string]any) {
-		m["metadata"].(map[string]any)["creationTimestamp"] = ago(6 * time.Hour)
-	}))}
-	began := &world{edit: func(r string, b []byte) ([]byte, error) {
-		if strings.HasPrefix(r, "promql sum by") && strings.Contains(r, " offset 1d") {
-			return vector(), nil
-		}
-		return b, nil
-	}}
-	for what, w := range map[string]*world{"a pod six hours old": young, "no series a day ago": began} {
+	when := func(match, not string, v string) *world {
+		return &world{edit: func(r string, b []byte) ([]byte, error) {
+			if !strings.HasPrefix(r, "promql ") || !strings.Contains(r, match) || not != "" && strings.Contains(r, not) {
+				return b, nil
+			}
+			if v == "" {
+				return vector(), nil
+			}
+			return regexp.MustCompile(`"value":\[([0-9]+),"[^"]*"\]`).ReplaceAll(b, []byte(`"value":[$1,"`+v+`"]`)), nil
+		}}
+	}
+	for what, w := range map[string]*world{
+		"a container started again six hours ago, in a pod of five days": when("process_start_time_seconds", "", fmt.Sprint(now.Add(-6*time.Hour).Unix())),
+		"no process start":           when("process_start_time_seconds", "", ""),
+		"no series a day ago":        when("count by (job, instance) (v", "zzz", ""),
+		"one more series than then":  when("count by (job, instance) (v", " offset 1d", "2"),
+		"one series fewer than then": when(" offset 1d)", "up{", "2"),
+	} {
 		s := run(t, w)
 		for _, id := range []string{"obs.vm", "obs.vl"} {
 			if v := s.Datasets[id].RowsPerDay; v.State != value.NotRead {
@@ -884,14 +876,34 @@ func TestStreamProjection(t *testing.T) {
 	if d := run(t, conf("SCHWAB_MARKET", "retention", "workqueue")).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotApplicable || d.Why != value.Drains {
 		t.Errorf("a queue: %v days", d)
 	}
+	// 80 MB of 100, 5 MB a day, seven days' age: it settles at 35 MB, and
+	// first fills in four days if nothing expires before
+	fills := func(bytes, age time.Duration) (*snapshot.Dataset, value.Value) {
+		d := run(t, editStreamOn(nil, "SCHWAB_MARKET", func(sd map[string]any) {
+			st := sd["state"].(map[string]any)
+			// 500,000 messages a day of 10 bytes
+			st["bytes"], st["messages"], st["first_ts"] = int64(bytes), int64(bytes)/10, ago(age)
+			sd["config"].(map[string]any)["max_bytes"] = 100000000
+		})).Datasets["nats.market"]
+		return d, d.Limit.DaysTo
+	}
+	if d, to := fills(80000000, 2*day); !to.Known() || to.F() != 4 || len(factsOf(d, "stream.settles")) != 0 {
+		t.Errorf("a stream that fills before its oldest message expires: %v", to)
+	}
+	if d, to := fills(80000000, 5*day); to.State != value.NotRead || to.Why != value.Expires || len(factsOf(d, "stream.settles")) != 1 {
+		t.Errorf("a stream that expires before it would fill: %v", to)
+	}
+	if d, to := fills(30000000, 7*day); to.State != value.NotApplicable || to.Why != value.NoGrowth || len(factsOf(d, "stream.settles")) != 1 {
+		t.Errorf("a stream that cannot fill in a whole age limit: %v", to)
+	}
 	// a bucket keeps one value a key, and a stream may bound its messages
-	for k, v := range map[string]any{"max_msgs_per_subject": 1, "max_msgs": 1000} {
+	for k, v := range map[string]any{"max_msgs_per_subject": 1, "max_msgs": 1000, "allow_msg_ttl": true, "allow_rollup_hdrs": true, "allow_msg_schedules": true} {
 		if d := run(t, conf("SCHWAB_MARKET", k, v)).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotRead || d.Why != value.Replaces {
 			t.Errorf("%s: %v days", k, d)
 		}
 	}
 	// the copies disagree: which holds is not known
-	for k, v := range map[string]any{"retention": "interest", "max_age": int64(time.Hour), "max_msgs": 1000} {
+	for k, v := range map[string]any{"retention": "interest", "max_age": int64(time.Hour), "max_msgs": 1000, "allow_msg_ttl": true} {
 		w := editStreamOn([]string{"nats-0"}, "SCHWAB_MARKET", func(sd map[string]any) { sd["config"].(map[string]any)[k] = v })
 		if d := run(t, w).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotRead {
 			t.Errorf("%s not known: %v days", k, d)
@@ -947,6 +959,23 @@ func TestLessThanADay(t *testing.T) {
 	if d := run(t, young("server-volume-victoria-logs-victoria-logs-single-server-0")).Datasets["obs.vl"]; len(factsOf(d, "log.workload")) != 0 || !hasProblem(d, "logsql:workloads", "partial") {
 		t.Errorf("a day's lines of a store three hours old: %v", d.Problems)
 	}
+	// an old claim whose store was emptied and has a part of the day again
+	emptied := &world{edit: func(r string, b []byte) ([]byte, error) {
+		switch {
+		case strings.HasPrefix(r, `promql count by (job) (up{job="vmsingle-vmstack"}`):
+			return vector(), nil
+		case strings.Contains(r, "vl_storage_log_min_timestamp_seconds"):
+			return vector(sample(fmt.Sprint(now.Add(-3*time.Hour).Unix()), vlStore...)), nil
+		}
+		return b, nil
+	}}
+	s := run(t, emptied)
+	if d := s.Datasets["obs.vm"]; d.Rows.State != value.NotRead || d.Rows.Why != value.UnderADay {
+		t.Errorf("yesterday's series of a store emptied since: %v", d.Rows)
+	}
+	if d := s.Datasets["obs.vl"]; len(factsOf(d, "log.workload")) != 0 || !hasProblem(d, "logsql:workloads", "partial") {
+		t.Errorf("a day's lines of a store emptied since: %v", d.Problems)
+	}
 	w := &world{edit: rewrite("sql time-range public.orders", func(v any) any {
 		v.([]any)[0].(map[string]any)["oldest"] = ago(3 * time.Hour)
 		return v
@@ -977,6 +1006,12 @@ func TestVolumeNoPodHolds(t *testing.T) {
 			t.Errorf("%s: limit %v, %v", id, d.Limit, d.Problems)
 		}
 	}
+	// the metrics store is read, and the database's claim is not held
+	s = run(t, &world{edit: rewrite("pods", each(func(m map[string]any) {
+		if m["metadata"].(map[string]any)["name"] == "timescaledb-1" {
+			m["spec"].(map[string]any)["volumes"] = []any{}
+		}
+	}))})
 	if s.Database.Bytes.Known() || s.Database.DaysToFull.Known() {
 		t.Errorf("the database on a claim no pod holds: %v, %v", s.Database.Bytes, s.Database.DaysToFull)
 	}
@@ -992,5 +1027,138 @@ func TestNodeWithNoImages(t *testing.T) {
 	}))})
 	if n := nodeNamed(t, s, "dpi1"); s.NodesNotRead || n.ImageCount.State != value.NotRead || !n.RootSize.Known() {
 		t.Errorf("not read %v, images %v, root %v", s.NodesNotRead, n.ImageCount, n.RootSize)
+	}
+}
+
+// vtWith is the world whose traces store's exposition has old replaced.
+func vtWith(old, with string) *world {
+	return &world{edit: func(r string, b []byte) ([]byte, error) {
+		if r == "vt-metrics" {
+			return bytes.ReplaceAll(b, []byte(old), []byte(with)), nil
+		}
+		return b, nil
+	}}
+}
+
+// The traces store writes each of these series always: without one, the
+// rest is no total (591/3 #2).
+func TestTracesTotalsAreWhole(t *testing.T) {
+	for _, l := range []string{`vt_data_size_bytes{type="indexdb"} 1000000`, `vt_data_size_bytes{type="storage"} 200000000`} {
+		if d := run(t, vtWith(l+"\n", "")).Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "vt-metrics", "not-found") {
+			t.Errorf("without %s: %v, %v", l, d.Bytes, d.Problems)
+		}
+	}
+	for _, r := range []string{"debug", "too_many_fields", "too_big_timestamp", "too_small_timestamp"} {
+		d := run(t, vtWith(`vt_rows_dropped_total{reason="`+r+`"}`, `other{reason="x"}`)).Datasets["obs.vt"]
+		if fs := factsOf(d, "store.dropped-start"); len(fs) != 1 || fs[0].Args["rows"].Known() {
+			t.Errorf("dropped rows without %s: %v", r, fs)
+		}
+	}
+}
+
+// The store's worker holds its cap against what is on disk: parts still in
+// memory are not (591/3 #7).
+func TestTracesCapIsHeldAgainstTheDisk(t *testing.T) {
+	// without the store's own cap, the limit is the volume's
+	capped := func(d *snapshot.Dataset) bool {
+		return d.Limit == nil || value.Is(d.Limit.Kind, "store-disk-cap").True()
+	}
+	d := run(t, vtWith(`{type="storage"} 200000000`, `{type="storage"} 9000000000`)).Datasets["obs.vt"]
+	if d.Limit == nil || d.Limit.Used.F() > 0.04 || !value.Not(d.Limit.AtCap).True() {
+		t.Errorf("8.8 GB in memory: %+v", d.Limit)
+	}
+	if d := run(t, vtWith("80000000", "5300000000")).Datasets["obs.vt"]; !d.Limit.AtCap.True() {
+		t.Errorf("5.4 GB on disk of 5 GiB: %+v", d.Limit)
+	}
+	if d := run(t, vtWith(`vt_compressed_data_size_bytes{type="storage/big"}`, `other{type="x"}`)).Datasets["obs.vt"]; d.Limit.Used.Known() {
+		t.Errorf("no big parts' size: %+v", d.Limit)
+	}
+	const gauge = `vt_max_disk_space_usage_bytes{path="/storage"}`
+	if d := run(t, vtWith(gauge, "other")).Datasets["obs.vt"]; capped(d) || len(factsOf(d, "store.cap-unset")) != 0 || !hasProblem(d, "vt-metrics", "shape") {
+		t.Errorf("a flag sets a cap and no metric gives it: %+v %v", d.Limit, d.Problems)
+	}
+	none := vtWith(gauge, "other")
+	edit := none.edit
+	none.edit = func(r string, b []byte) ([]byte, error) {
+		b, _ = edit(r, b)
+		return bytes.ReplaceAll(b, []byte(`value="5GiB"`), []byte(`value="0"`)), nil
+	}
+	if d := run(t, none).Datasets["obs.vt"]; capped(d) || len(factsOf(d, "store.cap-unset")) != 1 {
+		t.Errorf("no cap: %+v", d.Limit)
+	}
+}
+
+// Compression is on or off as the hypertable says; the statistics have no
+// row for one with no chunk yet (591/3 #1).
+func TestCompressionIsTheHypertablesWord(t *testing.T) {
+	row := func(on any) *world {
+		return &world{edit: rewrite("sql compression", func(v any) any {
+			m := v.([]any)[0].(map[string]any)
+			m["enabled"], m["chunks"], m["compressed"], m["before"], m["after"] = on, nil, nil, nil, nil
+			return v
+		})}
+	}
+	for fact, w := range map[string]*world{"compression.none-yet": row(true), "compression.off": row(false)} {
+		d := run(t, w).Datasets["db.quotes"]
+		if len(factsOf(d, fact)) != 1 || len(factsOf(d, "compression.none-yet"))+len(factsOf(d, "compression.off")) != 1 {
+			t.Errorf("%s: %v", fact, d.Facts)
+		}
+	}
+	none := &world{edit: rewrite("sql compression", func(any) any { return []any{} })}
+	if d := run(t, none).Datasets["db.quotes"]; len(factsOf(d, "compression.off")) != 0 || !hasProblem(d, "sql:compression", "not-found") {
+		t.Errorf("no row for the hypertable: %v", d.Problems)
+	}
+}
+
+// A name is not the object: a consumer, an engine and a claim made again
+// keep theirs (591/3 #5).
+func TestNamesOfAnEarlierObject(t *testing.T) {
+	for k, v := range map[string]any{"created": ago(time.Hour), "stream_name": "OTHER"} {
+		w := editStreamOn([]string{"nats-1"}, "EVENTS", func(sd map[string]any) {
+			sd["consumer_detail"].([]any)[0].(map[string]any)[k] = v
+		})
+		st, _ := run(t, w).Stream("EVENTS")
+		if st == nil || len(st.Consumers) != 1 || st.Consumers[0].Pending.State != value.NotRead || st.Consumers[0].Filters.State != value.NotRead {
+			t.Errorf("copies that differ in %s: %+v", k, st)
+		}
+	}
+	s := run(t, &world{edit: rewrite("longhorn-engines", each(func(m map[string]any) {
+		m["metadata"].(map[string]any)["ownerReferences"].([]any)[0].(map[string]any)["uid"] = "uid-earlier"
+	}))})
+	if v := volumeOf(t, s, "schwab-ddowell/timescaledb-1"); v.Healthy.State != value.NotRead || !v.Replicas.Known() {
+		t.Errorf("an earlier volume's engine: healthy %v of %v", v.Healthy, v.Replicas)
+	}
+	// a pod's own volume: the claim named after it is its own, or is not
+	for uid, known := range map[string]bool{uidOf("Pod", "openbao", "openbao-0"): true, "uid-earlier": false} {
+		w := &world{edit: func(r string, b []byte) ([]byte, error) {
+			switch r {
+			case "pods":
+				return rewrite(r, each(func(m map[string]any) {
+					if m["metadata"].(map[string]any)["name"] == "openbao-0" {
+						m["spec"].(map[string]any)["volumes"] = []any{map[string]any{"name": "data", "ephemeral": map[string]any{}}}
+					}
+				}))(r, b)
+			case "pvcs":
+				return rewrite(r, each(func(m map[string]any) {
+					if md := m["metadata"].(map[string]any); md["name"] == "data-openbao-0" {
+						md["name"] = "openbao-0-data"
+						md["ownerReferences"] = []any{map[string]any{"apiVersion": "v1", "kind": "Pod", "name": "openbao-0", "controller": true, "uid": uid}}
+					}
+				}))(r, b)
+			}
+			return b, nil
+		}}
+		found := false
+		for _, v := range run(t, w).Volumes {
+			if value.Is(v.StorageClass, "local-path").True() {
+				found = true
+				if v.Owner.Known() != known {
+					t.Errorf("a claim controlled by %s: owner %v", uid, v.Owner)
+				}
+			}
+		}
+		if !found {
+			t.Error("the claim is missing")
+		}
 	}
 }

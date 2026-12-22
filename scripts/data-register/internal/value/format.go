@@ -124,7 +124,7 @@ var reasonWords = map[Reason]string{
 	Stale:          "describes an older generation",
 	Drains:         "a message leaves when it is taken",
 	Expires:        "old messages expire on the way",
-	Replaces:       "a new message can take an old one's place",
+	Replaces:       "its messages can be dropped or replaced before its age or byte limit",
 	UnderADay:      "less than a day of data",
 	NotCollected:   "not collected since its contract was written or its measure changed",
 }

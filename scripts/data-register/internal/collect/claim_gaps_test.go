@@ -133,7 +133,7 @@ func TestStreamMaxBytesFact(t *testing.T) {
 func TestConsumerListNeedsEveryCopy(t *testing.T) {
 	extra := func(name string) func(sd map[string]any) {
 		return func(sd map[string]any) {
-			sd["consumer_detail"] = append(sd["consumer_detail"].([]any), jszConsumer(name, "nats-1", []string{"events.>"}, 0))
+			sd["consumer_detail"] = append(sd["consumer_detail"].([]any), jszConsumer("EVENTS", name, "nats-1", []string{"events.>"}, 0))
 			sd["state"].(map[string]any)["consumer_count"] = json.Number("2")
 		}
 	}
@@ -142,7 +142,7 @@ func TestConsumerListNeedsEveryCopy(t *testing.T) {
 		"a consumer only a follower lists": editStreamOn([]string{"nats-1"}, "EVENTS", extra("only-on-nats-1")),
 		// the same number of consumers, another one
 		"a follower lists another consumer": editStreamOn([]string{"nats-2"}, "EVENTS", func(sd map[string]any) {
-			sd["consumer_detail"] = arr{jszConsumer("someone-else", "nats-1", []string{"events.>"}, 0)}
+			sd["consumer_detail"] = arr{jszConsumer("EVENTS", "someone-else", "nats-1", []string{"events.>"}, 0)}
 		}),
 		// a follower whose own count and list disagree
 		"a follower's list is short": editStreamOn([]string{"nats-2"}, "EVENTS", func(sd map[string]any) { delete(sd, "consumer_detail") }),

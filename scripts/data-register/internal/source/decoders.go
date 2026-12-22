@@ -506,7 +506,10 @@ func sampleValue(m *dto.Metric) (float64, bool) {
 // The recipe asks for metrics the store always exposes, so a metric that is
 // absent, or of which no sample matches, is not "none": it is not read, and
 // the read says so (phase 1ma: a renamed metric read as nothing to count).
-func (fs *Families) Sum(name, by, match string, k value.Kind) value.Value {
+//
+// need names the label values the exporter always writes: a total without
+// one of them is a part (Codex review 591/3 #2).
+func (fs *Families) Sum(name, by, match string, k value.Kind, need ...string) value.Value {
 	if fs == nil {
 		return value.Unread(k, value.ReadFailed)
 	}
@@ -516,7 +519,7 @@ func (fs *Families) Sum(name, by, match string, k value.Kind) value.Value {
 		return value.Unread(k, value.NotExposed)
 	}
 	texts := fs.texts[name]
-	total, n := new(big.Rat), 0
+	total, n, seen := new(big.Rat), 0, map[string]bool{}
 	for i, m := range mf.Metric {
 		if by == "" && len(m.Label) != 0 || by != "" && (len(m.Label) != 1 || m.Label[0].GetName() != by) {
 			fs.bad(Mismatch)
@@ -524,6 +527,9 @@ func (fs *Families) Sum(name, by, match string, k value.Kind) value.Value {
 		}
 		if by != "" && !strings.Contains(m.Label[0].GetValue(), match) {
 			continue
+		}
+		if by != "" {
+			seen[m.Label[0].GetValue()] = true
 		}
 		// from the exporter's text, exactly: a float sum rounds
 		_, plain := sampleValue(m)
@@ -543,12 +549,27 @@ func (fs *Families) Sum(name, by, match string, k value.Kind) value.Value {
 		fs.bad(Missing)
 		return value.Unread(k, value.NotExposed)
 	}
+	for _, l := range need {
+		if !seen[l] {
+			fs.bad(Missing)
+			return value.Unread(k, value.Partial)
+		}
+	}
 	f, kept := value.Keeps(total)
 	if (k == value.Count || k == value.Bytes) && !kept {
 		fs.bad(Shape)
 		return value.Unread(k, value.Missing)
 	}
 	return value.Of(k, f)
+}
+
+// SumOrNone is Sum of a metric the exporter writes only when there is
+// something to say: without it, not applicable.
+func (fs *Families) SumOrNone(name, by string, k value.Kind) value.Value {
+	if fs != nil && fs.fam[name] == nil {
+		return value.NA(k, value.Empty)
+	}
+	return fs.Sum(name, by, "", k)
 }
 
 // Label is the value of label key on the one sample of name whose labels

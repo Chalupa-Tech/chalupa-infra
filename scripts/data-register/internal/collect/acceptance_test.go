@@ -410,7 +410,7 @@ func TestUnreadOldestGivesNoRate(t *testing.T) {
 func TestNeverRunJobReads(t *testing.T) {
 	w := &world{edit: rewrite("sql jobs", func(v any) any {
 		r := v.([]any)[0].(map[string]any)
-		r["has_stats"], r["failures"], r["last_success"], r["last_status"] = false, nil, nil, nil
+		r["has_run"], r["failures"], r["last_success"], r["last_status"] = false, nil, nil, nil
 		return v
 	})}
 	s := run(t, w)

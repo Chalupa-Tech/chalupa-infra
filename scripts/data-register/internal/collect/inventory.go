@@ -30,6 +30,8 @@ type inventory struct {
 	logPods map[string]string
 	// holders is the pods that may hold each claim now
 	holders map[string][]*source.Doc
+	// makers is the pod each claim of a pod's own name was made for
+	makers map[string]*source.Doc
 	// volumes: the volume list was read; volProblems are the problems of
 	// every read the volume table was built from, which each dataset
 	// measured from a volume carries.
@@ -198,7 +200,13 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			return value.Unread(value.Flag, v.Why)
 		}
 	}
-	c.inv.sheds[name] = value.Or(bounds("config.max_msgs"), bounds("config.max_msgs_per_subject"))
+	// a header may give a message its own age, replace all before it, or
+	// schedule one; a server older than the setting leaves it out
+	allows := func(path string) value.Value {
+		return value.Agree(value.Flag, each(func(d *source.Doc) value.Value { return d.OptFlag(path, false) })...)
+	}
+	c.inv.sheds[name] = value.Or(bounds("config.max_msgs"), bounds("config.max_msgs_per_subject"),
+		allows("config.allow_msg_ttl"), allows("config.allow_rollup_hdrs"), allows("config.allow_msg_schedules"))
 	subjects := each(func(d *source.Doc) value.Value { return d.Subjects(c.names, name) })
 	st := snapshot.Stream{
 		Name:      c.names.N(value.NStream, name, ""),
@@ -349,6 +357,16 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		// stream's own leader: which one is current is not known, and the
 		// first is only the first (Codex review 591 #7)
 		kconflict := conflict || kdup || kl2 == value.Ambiguous || kl2 == value.Incomplete || (kl == value.Absent || !authoritative) && kl2 != value.Found && len(kc) > 1
+		// the copies are of one consumer of this stream: one deleted and made
+		// again has its name and another creation (Codex review 591/3 #5)
+		same := []value.Value{}
+		made := []value.Value{}
+		for _, cp := range append([]source.Copy{{D: k}}, kc...) {
+			if cp.D != nil {
+				same, made = append(same, source.SameText(cp.D, "stream_name", s, "name")), append(made, cp.D.Time("created"))
+			}
+		}
+		kconflict = kconflict || !value.And(same...).True() || !value.Agree(value.Time, made...).Known()
 		kk := k
 		switch {
 		case kconflict:
@@ -541,7 +559,8 @@ from timescaledb_information.continuous_aggregates`)
 
 	// A job without statistics has never run: its failures and last run are
 	// not applicable, not zero. job_stats lists every job, with nulls for one
-	// that has never run, so the row says nothing and a count does. A job of
+	// that was never planned and zeroes for one planned for later (Codex
+	// review 591/3 #1), so only a count of runs above zero says it ran. A job of
 	// the database itself (telemetry, a user's procedure) is on no
 	// relation, and format() refuses a null name (Codex review 591/2 #1).
 	jobs, p := c.src.Query("sql:jobs", c.Cfg.DB, nil, `
@@ -563,7 +582,7 @@ select j.job_id as id, j.proc_name as proc,
        case when not j.scheduled then 'not scheduled'
             when s.next_start = 'infinity'::timestamptz then 'next start infinity' end as paused,
        to_char(s.last_successful_finish at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as last_success,
-       s.last_run_status as last_status, s.total_failures as failures, s.total_runs is not null as has_stats,
+       s.last_run_status as last_status, s.total_failures as failures, s.total_runs is not null and s.total_runs > 0 as has_run,
        case when j.proc_schema = '_timescaledb_functions' then to_jsonb(array(
          select jsonb_build_object('k', k, 't', jsonb_typeof(j.config -> k),
                                    's', case when jsonb_typeof(j.config -> k) = 'string' and pg_input_is_valid(j.config ->> k, 'interval')
@@ -590,16 +609,17 @@ order by 1`)
 		c.s.Jobs = append(c.s.Jobs, j)
 	}
 
-	// The stats function returns a row only for a hypertable with
-	// compression enabled; its counts and byte totals are null until a
-	// chunk is compressed, which compressionFacts reads as none yet.
+	// Whether compression is on is the hypertable's own column: the stats
+	// function returns no row for a hypertable without it, and none for one
+	// with it that has no chunk yet (Codex review 591/3 #1). Its counts and
+	// byte totals are null until a chunk is compressed.
 	cs, p := c.src.Query("sql:compression", c.Cfg.DB, nil, `
 select format('%s.%s', h.hypertable_schema, h.hypertable_name) as ht,
-       format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass::oid::text as oid, s.total_chunks as chunks,
+       format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass::oid::text as oid, h.compression_enabled as enabled, s.total_chunks as chunks,
        s.number_compressed_chunks as compressed,
        s.before_compression_total_bytes as before, s.after_compression_total_bytes as after
-from timescaledb_information.hypertables h,
-     lateral public.hypertable_compression_stats(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) s`)
+from timescaledb_information.hypertables h
+left join lateral public.hypertable_compression_stats(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) s on true`)
 	if p != nil {
 		return fmt.Errorf("%s", p.Words())
 	}
@@ -677,6 +697,9 @@ func (c *Collector) bindJob(r *source.Doc, j *snapshot.Job) error {
 	if l == value.Absent {
 		if mat, lm := c.inv.mats.Named(r, "hypertable"); lm == value.Found {
 			rel, l = c.inv.rels.Named(mat, "view")
+			if l == value.Found && !source.SameText(r, "oid", rel, "target").True() {
+				return fmt.Errorf("sql:jobs: a job's relation is not the materialization of that name sql:catalog read")
+			}
 		}
 	}
 	if l != value.Found || !source.SameField(r, rel, "target").True() {
@@ -687,13 +710,13 @@ func (c *Collector) bindJob(r *source.Doc, j *snapshot.Job) error {
 }
 
 func (c *Collector) job(r *source.Doc) snapshot.Job {
-	stats := r.Flag("has_stats")
+	ran := r.Flag("has_run")
 	j := snapshot.Job{ID: r.Num("id", value.Count), Every: r.Num("every", value.Seconds),
 		Proc: r.Name(c.names, value.NProc, "proc", ""), Policy: r.Enum("policy", "job.policy"),
 		Hypertable:    r.OptName(c.names, value.NRelation, "hypertable", ""),
 		LastSuccess:   r.OptTime("last_success"),
 		LastStatus:    r.OptEnum("last_status", "job.status"),
-		TotalFailures: value.WhenRead(stats, func() value.Value { return r.Num("failures", value.Count) }, value.NA(value.Count, "")),
+		TotalFailures: value.WhenRead(ran, func() value.Value { return r.Num("failures", value.Count) }, value.NA(value.Count, "")),
 		Paused:        r.OptEnum("paused", "job.paused"),
 		Settings:      map[string]value.Value{}}
 	if months := r.Flag("every_months"); !months.Known() {
@@ -802,7 +825,7 @@ func (c *Collector) readPods() error {
 	rss := source.IndexBy(rsl.Items("items"), rsl.OK(), source.ByNamespacedName)
 	idx := source.IndexBy(pods.Items("items"), pods.OK(), source.ByNamespacedName)
 	held := map[string][]owned{}
-	holders := map[string][]*source.Doc{}
+	holders, makers := map[string][]*source.Doc{}, map[string]*source.Doc{}
 	running, logPods := map[string]map[string]bool{}, map[string]string{}
 	for _, key := range idx.Keys() {
 		pod, l := idx.Get(key)
@@ -814,7 +837,7 @@ func (c *Collector) readPods() error {
 		if value.IsAny(pod.Enum("status.phase", "pod.phase"), "Succeeded", "Failed").True() {
 			continue
 		}
-		claims, ok := source.Claims(pod)
+		claims, own, ok := source.Claims(pod)
 		if !ok {
 			return fmt.Errorf("kube:pods: pod %s: its volumes could not be read", key)
 		}
@@ -848,11 +871,15 @@ func (c *Collector) readPods() error {
 			held[cl] = append(held[cl], owned{owner, uid})
 			holders[cl] = append(holders[cl], pod)
 		}
+		for _, cl := range own {
+			held[cl] = append(held[cl], owned{owner, uid})
+			makers[cl] = pod
+		}
 	}
 	if ps := pods.Problems(); len(ps) > 0 {
 		return fmt.Errorf("%s", ps[0].Words())
 	}
-	c.inv.running, c.inv.logPods, c.inv.holders = running, logPods, holders
+	c.inv.running, c.inv.logPods, c.inv.holders, c.inv.makers = running, logPods, holders, makers
 	c.inv.owners = map[string]value.Value{}
 	for cl, os := range held {
 		c.inv.owners[cl] = agreeOwners(os)
@@ -1027,6 +1054,11 @@ func longhornVolume(v *source.Doc, engines *source.Index, ep *source.Problem) lh
 		both(value.Unread(value.Count, l.Why()))
 		return lv
 	}
+	if own := source.OwnedBy(e, v); !own.True() {
+		// an engine of an earlier volume of the name
+		both(value.Unread(value.Count, value.Conflict))
+		return lv
+	}
 	modes, ok := e.EnumMap("status.replicaModeMap", "longhorn.mode")
 	if !ok || len(modes) == 0 {
 		both(value.When(attached, value.Unread(value.Count, value.Missing), value.NA(value.Count, "")))
@@ -1097,8 +1129,7 @@ func (c *Collector) readVolumes() {
 	// is current is not known, never the larger (phase 1ma)
 	kubelet := map[string]string{"job": "kubelet"}
 	used := func(offset string) map[string]value.Value {
-		v, p := c.src.PromQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), c.Cfg.VMBase,
-			`kubelet_volume_stats_used_bytes{job="kubelet"}`+offset)
+		v, p := c.promQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), `kubelet_volume_stats_used_bytes{job="kubelet"}`+offset)
 		if p != nil {
 			return nil
 		}
@@ -1108,19 +1139,7 @@ func (c *Collector) readVolumes() {
 	// Whether the metrics store reaches back that far is its own answer: it
 	// holds the kubelet's scrapes of that time or it does not. No volume's
 	// sample there says only that no volume's sample was read.
-	reaches := func(offset string) value.Value {
-		v, p := c.src.PromQL("promql:scraped"+strings.ReplaceAll(offset, " ", "-"), c.Cfg.VMBase,
-			`count by (job) (up{job="kubelet"}`+offset+`)`)
-		if p != nil {
-			return value.Unread(value.Flag, value.ReadFailed)
-		}
-		n := v.AggregateOf(value.Count, kubelet)
-		if n.State == value.NotRead && n.Why == value.NoSample {
-			return value.Bool(false)
-		}
-		return value.Positive(n)
-	}
-	held7, held30 := reaches(" offset 7d"), reaches(" offset 30d")
+	held7, held30 := c.scraped("promql:scraped-offset-7d", "kubelet", " offset 7d"), c.scraped("promql:scraped-offset-30d", "kubelet", " offset 30d")
 	get := func(m map[string]value.Value, k string, absent value.Reason) value.Value {
 		if m == nil {
 			return value.Unread(value.Bytes, value.ReadFailed)
@@ -1163,6 +1182,10 @@ func (c *Collector) readVolumes() {
 			v.Owner = o
 		} else {
 			v.Owner = value.NAName(value.NOwner)
+		}
+		if pod := c.inv.makers[k]; pod != nil && !source.ControlledBy(it, pod).True() {
+			// Kubernetes mounts a claim of this name only into its own pod
+			v.Owner = value.UnreadName(value.NOwner, value.Conflict)
 		}
 		// a claim not yet bound has no capacity
 		v.Capacity = value.WhenRead(value.Is(v.Phase, "Bound"), func() value.Value { return it.Quantity("status.capacity.storage") }, value.NA(value.Bytes, value.Empty))
@@ -1287,15 +1310,15 @@ func (c *Collector) readNodes() {
 	// answering for one address are ambiguous, never the larger of the two
 	// (Codex review 345 #3). The size and the free space are of one
 	// filesystem: the one mounted at /, on one device.
-	rootSize, _ := c.src.PromQL("promql:root-size", c.Cfg.VMBase, `node_filesystem_size_bytes{mountpoint="/"}`)
-	rootAvail, _ := c.src.PromQL("promql:root-avail", c.Cfg.VMBase, `node_filesystem_avail_bytes{mountpoint="/"}`)
+	rootSize, _ := c.promQL("promql:root-size", `node_filesystem_size_bytes{mountpoint="/"}`)
+	rootAvail, _ := c.promQL("promql:root-avail", `node_filesystem_avail_bytes{mountpoint="/"}`)
 	size, avail := source.PairByHost(value.Bytes, rootSize, rootAvail, map[string]string{"mountpoint": "/"}, "device", "fstype")
 	// Each disk's own series, summed over the disks the node's Longhorn
 	// object lists: a disk with no sample leaves the total not known, and
 	// one the manager reports twice is not counted twice (phase 1ma).
 	lh := map[string]string{"job": longhornJob}
 	disks := func(read, metric string) map[string]value.Value {
-		v, p := c.src.PromQL(read, c.Cfg.VMBase, metric+`{job="`+longhornJob+`"}`)
+		v, p := c.promQL(read, metric+`{job="`+longhornJob+`"}`)
 		if p != nil {
 			return nil
 		}
@@ -1403,12 +1426,12 @@ func (c *Collector) readDatabase() {
 	sel := fmt.Sprintf(`cnpg_pg_database_size_bytes{datname=%q,namespace=%q,pod=%q}`, c.Cfg.DB.Database, c.Cfg.DB.Namespace, c.Cfg.DB.Pod)
 	// the answer must be the series asked for, not any singleton
 	asked := map[string]string{"datname": c.Cfg.DB.Database, "namespace": c.Cfg.DB.Namespace, "pod": c.Cfg.DB.Pod}
-	now, p := c.src.PromQL("promql:database-size", c.Cfg.VMBase, sel)
+	now, p := c.promQL("promql:database-size", sel)
 	if p != nil {
 		c.warn(*p)
 	}
 	db.Bytes = now.ScalarOf(value.Bytes, asked)
-	old, p := c.src.PromQL("promql:database-size-7d", c.Cfg.VMBase, sel+" offset 7d")
+	old, p := c.promQL("promql:database-size-7d", sel+" offset 7d")
 	if p != nil {
 		c.warn(*p)
 	}

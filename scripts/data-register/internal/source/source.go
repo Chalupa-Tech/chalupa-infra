@@ -373,6 +373,9 @@ func EvalAt(now time.Time) time.Time { return now.Truncate(time.Second).Add(-set
 
 // PromQL runs an instant query against base (a VictoriaMetrics proxy path).
 func (f *Fetcher) PromQL(read, base, query string) (*Vector, *Problem) {
+	if base == "" {
+		return nil, f.failed(&Problem{Read: read, Kind: Missing}) // no pod is the store's
+	}
 	// nocache: at the time asked for, whatever this clock is off by
 	q := base + "/api/v1/query?nocache=1&query=" + url.QueryEscape(query)
 	if f.Lookback != "" {

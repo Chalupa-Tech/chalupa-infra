@@ -30,9 +30,6 @@ type Config struct {
 	// DBContainer is the PostgreSQL container in the primary pod.
 	DBContainer string
 	JSZ         []JSZServer // one per server: a stream with one replica is listed only where it lives
-	VMBase      string
-	VLBase      string
-	VTBase      string
 	// Scope is the namespaces the register covers: the tenant and the
 	// platform stores it depends on. A volume elsewhere is not read.
 	Scope []string
@@ -48,9 +45,6 @@ var DefaultConfig = Config{
 	DBCluster:   "timescaledb",
 	DBContainer: "postgres",
 	JSZ:         []JSZServer{{"nats-0", natsBase("nats-0")}, {"nats-1", natsBase("nats-1")}, {"nats-2", natsBase("nats-2")}},
-	VMBase:      "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
-	VLBase:      "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
-	VTBase:      "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
 	Lookback:    "120s",
 	Scope:       snapshot.Scope,
 }

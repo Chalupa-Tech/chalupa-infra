@@ -317,10 +317,12 @@ func Streams(root string) (map[string]string, error) {
 		return nil, err
 	}
 	out := map[string]string{}
+	// a rule is one object of the cluster, whichever application renders it:
+	// of two of one namespace and name only one is deployed
+	seen := map[string]bool{}
 	for app, files := range apps {
-		seen := map[string]bool{}
 		for _, f := range slices.Sorted(maps.Keys(files)) {
-			names, err := renderedStreams(f, files[f], seen)
+			names, err := renderedStreams(f, files[f], app.Namespace, seen)
 			if err != nil {
 				return nil, err
 			}
@@ -383,8 +385,9 @@ func objects(f, text string) ([]object, error) {
 	return out, nil
 }
 
-// renderedStreams is the stream names one rendered file's rules match.
-func renderedStreams(f, text string, seen map[string]bool) ([]string, error) {
+// renderedStreams is the stream names one rendered file's rules match, the
+// file's application putting its objects into dest.
+func renderedStreams(f, text, dest string, seen map[string]bool) ([]string, error) {
 	objs, err := objects(f, text)
 	if err != nil {
 		return nil, err
@@ -399,10 +402,17 @@ func renderedStreams(f, text string, seen map[string]bool) ([]string, error) {
 		if !slices.Contains(ruleKinds, o.Kind) {
 			continue
 		}
-		// one application's two rules of one name are one object, of which
-		// Argo CD applies one
-		id := o.Metadata.Namespace + "/" + o.Metadata.Name
-		if o.Metadata.Name != "" && seen[id] {
+		// Argo CD puts an object that names no namespace into its
+		// application's (Codex review 591/3 #6)
+		ns := o.Metadata.Namespace
+		if ns == "" {
+			ns = dest
+		}
+		id := ns + "/" + o.Metadata.Name
+		if o.Metadata.Name == "" {
+			return nil, fmt.Errorf("%s: a VMRule with no name: which object it is is not known", f)
+		}
+		if seen[id] {
 			return nil, fmt.Errorf("%s: a second VMRule %s: only one of them is deployed", f, id)
 		}
 		seen[id] = true

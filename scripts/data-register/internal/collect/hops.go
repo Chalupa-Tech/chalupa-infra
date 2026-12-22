@@ -113,16 +113,16 @@ func (c *Collector) hop(d *snapshot.Dataset, k *contract.Contract, g *source.Gua
 	want := map[string]string{"type": h.kind}
 	end := c.src.At - hopEndAgo
 	qDay, qEnd, qStart, qDaySeries, qSeries := hopQueries(h, end)
-	v, _ := c.src.PromQL("promql:hop-day", c.Cfg.VMBase, qDay)
+	v, _ := c.promQL("promql:hop-day", qDay)
 	published := v.ScalarOf(value.Count, want)
-	e1, _ := c.src.PromQL("promql:hop-end-edge", c.Cfg.VMBase, qEnd)
-	e0, _ := c.src.PromQL("promql:hop-start-edge", c.Cfg.VMBase, qStart)
+	e1, _ := c.promQL("promql:hop-end-edge", qEnd)
+	e0, _ := c.promQL("promql:hop-start-edge", qStart)
 	slack := value.Sum(value.Count, e1.ScalarOf(value.Count, want), e0.ScalarOf(value.Count, want))
-	ds, _ := c.src.PromQL("promql:hop-day-series", c.Cfg.VMBase, qDaySeries)
+	ds, _ := c.promQL("promql:hop-day-series", qDaySeries)
 	all := ds.ScalarOf(value.Count, want)
 	brackets := []value.Value{value.AtLeast(all, 1)}
 	for _, q := range qSeries {
-		n, _ := c.src.PromQL("promql:hop-series", c.Cfg.VMBase, q)
+		n, _ := c.promQL("promql:hop-series", q)
 		// every series of the day is in the minute: as many, no fewer
 		brackets = append(brackets, value.AtLeast(value.Minus(value.Count, n.ScalarOf(value.Count, want), all), 0))
 	}
