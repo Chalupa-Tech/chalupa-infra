@@ -22,9 +22,8 @@ port=$(docker port "$NAME" 8200/tcp | sed 's/.*://' | head -n 1)
 export ADDR="http://127.0.0.1:$port"
 for _ in $(seq 60); do curl -fs "$ADDR/v1/sys/health" >/dev/null && break; sleep 0.5; done
 
-api() { curl -fsS -H "X-Vault-Token: ${TOKEN:-root}" "$@"; }
+api() { curl --fail-with-body -sS -H "X-Vault-Token: ${TOKEN:-root}" "$@"; }
 api -X POST -d '{"type":"kubernetes"}' "$ADDR/v1/sys/auth/kubernetes"
-api -X POST -d '{"kubernetes_host":"https://127.0.0.1:6443"}' "$ADDR/v1/auth/kubernetes/config"
 
 cat > "$WORK/play.yml" <<YAML
 - hosts: localhost
@@ -80,7 +79,9 @@ echo "ok   the policy reads the nine paths and no other"
 
 api -X POST -d '{"data":{"username":"go-notify","password":"short-canary"}}' "$ADDR/v1/secret/data/schwab-ddowell/nats/go-notify" >/dev/null
 play bad && fail "a login with a bad password passed"
-grep -q "as \`password\`: *go-notify\|go-notify" <(tr -d '\n' < "$WORK/bad.log") || fail "the failure does not name go-notify"
+# The assert's own message, in the JSON of the failed task: the names after it
+# are go-notify and nothing else.
+grep -q 'hex characters as `password`: go-notify"' "$WORK/bad.log" || { cat "$WORK/bad.log"; fail "the failure does not name go-notify alone"; }
 echo "ok   a bad login fails by name"
 
 for f in first second bad; do
