@@ -17,6 +17,7 @@ type inventory struct {
 	compr  *source.Index          // hypertable -> compression stats row
 	chunks *source.Index          // hypertable -> compressed chunks' bytes and span
 	caggs  *source.Index          // cagg -> row naming its materialization hypertable
+	mats   *source.Index          // the same rows by the materialization
 	owners map[string]value.Value // namespace/claim -> owner of the pods that mount it
 	// running: namespace/container of every container of a Running pod in
 	// the register's scope, as the API server lists them
@@ -451,6 +452,9 @@ with ht as (select format('%I.%I', hypertable_schema, hypertable_name)::regclass
 ca as (select view_schema, view_name, format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name)::regclass as mat
        from timescaledb_information.continuous_aggregates)
 select n.nspname || '.' || c.relname as name, c.oid::text as oid,
+       -- the hypertable a policy on this relation acts on: itself, or the
+       -- materialization behind an aggregate
+       case when c.oid in (select oid from ht) then c.oid::text else ca.mat::oid::text end as target,
        case when c.oid in (select oid from ht) then 'hypertable'
             when ca.mat is not null then 'cagg'
             when c.relkind = 'v' then 'view'
@@ -505,8 +509,27 @@ order by 1`)
 		return fmt.Errorf("no relations")
 	}
 
+	cas, p := c.src.Query("sql:caggs", c.Cfg.DB, nil, `select view_schema || '.' || view_name as view, to_regclass(format('%I.%I', view_schema, view_name))::oid::text as oid,
+       materialization_hypertable_schema || '.' || materialization_hypertable_name as mat
+from timescaledb_information.continuous_aggregates`)
+	if p != nil {
+		return fmt.Errorf("%s", p.Words())
+	}
+	c.inv.caggs = source.IndexBy(cas.Elems(), cas.OK(), source.ByField("view"))
+	c.inv.mats = source.IndexBy(cas.Elems(), cas.OK(), source.ByField("mat"))
+	for _, k := range c.inv.caggs.Keys() {
+		row, l := c.inv.caggs.Get(k)
+		rel, lr := c.inv.rels.Get(k)
+		if l == value.Found && lr == value.Found && !source.SameField(row, rel, "oid").True() {
+			return fmt.Errorf("sql:caggs: an aggregate is not the relation of that name sql:catalog read")
+		}
+	}
+
 	// A job without statistics has never run: its failures and last run are
-	// not applicable, not zero.
+	// not applicable, not zero. job_stats lists every job, with nulls for one
+	// that has never run, so the row says nothing and a count does. A job of
+	// the database itself (telemetry, a user's procedure) is on no
+	// relation, and format() refuses a null name (Codex review 591/2 #1).
 	jobs, p := c.src.Query("sql:jobs", c.Cfg.DB, nil, `
 select j.job_id as id, j.proc_name as proc,
        case when j.proc_schema <> '_timescaledb_functions' then 'other'
@@ -515,13 +538,18 @@ select j.job_id as id, j.proc_name as proc,
             when j.proc_name = 'policy_refresh_continuous_aggregate' then 'refresh'
             else 'other' end as policy,
        j.hypertable_schema || '.' || j.hypertable_name as hypertable,
-       to_regclass(format('%I.%I', j.hypertable_schema, j.hypertable_name))::oid::text as oid,
+       case when j.hypertable_name is not null
+            then to_regclass(format('%I.%I', j.hypertable_schema, j.hypertable_name))::oid::text end as oid,
+       (select to_regclass(format('%I.%I', h.schema_name, h.table_name))::oid::text from _timescaledb_catalog.hypertable h
+         where j.proc_schema = '_timescaledb_functions'
+           and h.id::text = (j.config ->> case when j.proc_name = 'policy_refresh_continuous_aggregate'
+                                               then 'mat_hypertable_id' else 'hypertable_id' end)) as target,
        extract(epoch from j.schedule_interval) as every,
        extract(year from j.schedule_interval) <> 0 or extract(month from j.schedule_interval) <> 0 as every_months,
        case when not j.scheduled then 'not scheduled'
             when s.next_start = 'infinity'::timestamptz then 'next start infinity' end as paused,
        to_char(s.last_successful_finish at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as last_success,
-       s.last_run_status as last_status, s.total_failures as failures, s.job_id is not null as has_stats,
+       s.last_run_status as last_status, s.total_failures as failures, s.total_runs is not null as has_stats,
        case when j.proc_schema = '_timescaledb_functions' then to_jsonb(array(
          select jsonb_build_object('k', k, 't', jsonb_typeof(j.config -> k),
                                    's', case when jsonb_typeof(j.config -> k) = 'string' and pg_input_is_valid(j.config ->> k, 'interval')
@@ -538,27 +566,14 @@ order by 1`)
 		jobs.Fail("", "a job listed twice")
 	}
 	for _, r := range rowsJ {
-		// a job of a relation the catalog read lists is that relation's; one
-		// of another (the materialization behind an aggregate) joins nothing
-		if rel, l := c.inv.rels.Named(r, "hypertable"); l == value.Found && !source.SameField(r, rel, "oid").True() {
-			return fmt.Errorf("sql:jobs: a job's relation is not the relation of that name sql:catalog read")
+		j := c.job(r)
+		if err := c.bindJob(r, &j); err != nil {
+			if ps := c.src.ProblemsSince(mark); len(ps) > 0 {
+				return fmt.Errorf("%s", ps[0].Words()) // a row not read binds to nothing
+			}
+			return err
 		}
-		c.s.Jobs = append(c.s.Jobs, c.job(r))
-	}
-
-	cas, p := c.src.Query("sql:caggs", c.Cfg.DB, nil, `select view_schema || '.' || view_name as view, to_regclass(format('%I.%I', view_schema, view_name))::oid::text as oid,
-       materialization_hypertable_schema || '.' || materialization_hypertable_name as mat
-from timescaledb_information.continuous_aggregates`)
-	if p != nil {
-		return fmt.Errorf("%s", p.Words())
-	}
-	c.inv.caggs = source.IndexBy(cas.Elems(), cas.OK(), source.ByField("view"))
-	for _, k := range c.inv.caggs.Keys() {
-		row, l := c.inv.caggs.Get(k)
-		rel, lr := c.inv.rels.Get(k)
-		if l == value.Found && lr == value.Found && !source.SameField(row, rel, "oid").True() {
-			return fmt.Errorf("sql:caggs: an aggregate is not the relation of that name sql:catalog read")
-		}
+		c.s.Jobs = append(c.s.Jobs, j)
 	}
 
 	// The stats function returns a row only for a hypertable with
@@ -628,6 +643,32 @@ func (c *Collector) eachOneRelation(read string, x *source.Index) error {
 			return fmt.Errorf("%s: a row's hypertable is not the relation of that name sql:catalog read", read)
 		}
 	}
+	return nil
+}
+
+// bindJob names the relation a job is on: the one its policy acts on, which
+// is the hypertable its own config names, not the one the job is listed
+// under (Codex review 591/2 #2). An aggregate's policies act on the
+// materialization behind it and are listed under either name; they are the
+// aggregate's. A policy bound to no relation the catalog read lists would be
+// one that no table shows, so it is refused.
+func (c *Collector) bindJob(r *source.Doc, j *snapshot.Job) error {
+	rel, l := c.inv.rels.Named(r, "hypertable")
+	if l == value.Found && !source.SameField(r, rel, "oid").True() {
+		return fmt.Errorf("sql:jobs: a job's relation is not the relation of that name sql:catalog read")
+	}
+	if _, policy := policySettings[j.Policy.Text]; !policy {
+		return nil
+	}
+	if l == value.Absent {
+		if mat, lm := c.inv.mats.Named(r, "hypertable"); lm == value.Found {
+			rel, l = c.inv.rels.Named(mat, "view")
+		}
+	}
+	if l != value.Found || !source.SameField(r, rel, "target").True() {
+		return fmt.Errorf("sql:jobs: a policy does not act on the relation it is listed under")
+	}
+	j.Hypertable = rel.Name(c.names, value.NRelation, "name", "")
 	return nil
 }
 

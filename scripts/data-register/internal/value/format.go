@@ -123,6 +123,7 @@ var reasonWords = map[Reason]string{
 	Indeterminate:  "the owner reports it unknown",
 	Stale:          "describes an older generation",
 	Drains:         "a message leaves when it is taken",
+	Expires:        "old messages expire on the way",
 }
 
 func why(r Reason) string {

@@ -2870,4 +2870,12 @@ grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for a
 sql "DROP TABLE nyse_closures"
 out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
 
+echo "== the data register's catalog queries run on this database, with a job on no table that never ran"
+sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"
+sql "SELECT add_job('public.register_probe', INTERVAL '1 hour', initial_start => now() + INTERVAL '10 years')" >/dev/null
+register="$(cd "$(dirname "$0")/../data-register" && DATA_REGISTER_DB="$db" go test -count=1 -v -run '^TestCatalogOnARealDatabase$' ./internal/collect 2>&1)" \
+  || fail "the register's catalog queries: $register"
+# A skipped test passes: only a run that says PASS is one.
+grep -q -- '--- PASS: TestCatalogOnARealDatabase' <<<"$register" || fail "the register's catalog test did not run: $register"
+
 echo "ok"

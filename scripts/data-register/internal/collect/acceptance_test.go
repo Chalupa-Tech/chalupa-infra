@@ -1290,7 +1290,7 @@ func TestSweepSites466(t *testing.T) {
 	c.Now = func() time.Time {
 		calls++
 		if calls == 1 {
-			return now
+			return now.Add(time.Minute)
 		}
 		return now.Add(11 * 24 * time.Hour)
 	}

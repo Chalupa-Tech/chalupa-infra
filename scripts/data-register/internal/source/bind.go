@@ -222,16 +222,19 @@ func streamsWhole(jsz *Doc) bool {
 	total, ok1 := jsz.integer("streams")
 	accounts, ok2 := jsz.integer("accounts")
 	accts := IndexBy(jsz.OptItems("account_details"), jsz.OK(), ByField("name"))
-	n := int64(0)
+	whole, n := accts.Whole(), int64(0)
 	for _, k := range accts.Keys() {
 		a, l := accts.Get(k)
 		if l != value.Found {
 			return false
 		}
-		// by name: one stream listed twice is one stream, and Index says so
-		n += int64(len(IndexBy(a.OptItems("stream_detail"), a.OK(), ByField("name")).Keys()))
+		// by name: one stream listed twice is one stream, and Index says so;
+		// one with no name is a stream not read, whatever the total
+		streams := IndexBy(a.OptItems("stream_detail"), a.OK(), ByField("name"))
+		whole = whole && streams.Whole()
+		n += int64(len(streams.Keys()))
 	}
-	return ok1 && ok2 && accts.Whole() && jsz.OK() && int64(len(accts.Keys())) == accounts && n == total
+	return ok1 && ok2 && whole && jsz.OK() && int64(len(accts.Keys())) == accounts && n == total
 }
 
 // Subjects is a stream copy's configured subjects as checked names. NATS

@@ -18,6 +18,11 @@ import (
 // Each that does is listed here with why it carries no response content;
 // a new one fails until it is listed, and a listed one that is gone fails
 // too, so the list only shrinks (Codex review 345 #14).
+// presence is every function whose last bool says only that the result
+// before it is there.
+var presence = map[string]bool{"Doc.EnumMap": true, "Doc.Object": true, "Doc.One": true, "Doc.Token": true,
+	"Filter": true, "Group": true, "PodOf": true, "Self": true}
+
 var rawAllowed = map[string]string{
 	"ByJoined":                 "it reads the names, labels or bytes it is given, and writes nothing into them",
 	"Decode":                   "it reads the names, labels or bytes it is given, and writes nothing into them",
@@ -33,6 +38,7 @@ var rawAllowed = map[string]string{
 	"Answering":                "a fake cluster, for tests: it takes this program's own function",
 	"Ident.String":             "a quoted name made from this program's text",
 	"Problem.Kind":             "this program's own word for what went wrong, never a response's",
+	"EvalAt":                   "this program's own clock",
 	"Fetcher.Log":              "where this program logs",
 	"Fetcher.Rows":             "the checks' reads, which state each field's shape themselves: collect's static check refuses a call",
 	"Fetcher.NATSServerID":     "an identity the fetcher proved (/varz and /jsz agreed): collect only puts it in a selector and the labels a series must carry",
@@ -99,13 +105,16 @@ func TestSourceExportsNoRawRead(t *testing.T) {
 		}
 	}
 	// a trailing bool after another result is the comma-ok presence flag
-	// whose answer the first result carries, not content
-	results := func(s *types.Signature) []types.Type {
+	// whose answer the first result carries, not content: of the functions
+	// named here, and of no other
+	flagged := map[string]bool{}
+	results := func(name string, s *types.Signature) []types.Type {
 		var out []types.Type
 		n := s.Results().Len()
 		for i := 0; i < n; i++ {
 			x := s.Results().At(i).Type()
-			if b, ok := x.(*types.Basic); ok && b.Kind() == types.Bool && i == n-1 && n > 1 {
+			if b, ok := x.(*types.Basic); ok && b.Kind() == types.Bool && i == n-1 && n > 1 && presence[name] {
+				flagged[name] = true
 				continue
 			}
 			out = append(out, x)
@@ -127,11 +136,9 @@ func TestSourceExportsNoRawRead(t *testing.T) {
 	seenT := map[*types.Named]bool{}
 	var visit func(x types.Type)
 	fn := func(name string, sig *types.Signature) {
-		check(name, results(sig)...)
+		check(name, results(name, sig)...)
 		params(name, sig)
-		for i := 0; i < sig.Results().Len(); i++ {
-			visit(sig.Results().At(i).Type())
-		}
+		visit(sig)
 	}
 	visit = func(x types.Type) {
 		switch u := types.Unalias(x).(type) {
@@ -144,6 +151,20 @@ func TestSourceExportsNoRawRead(t *testing.T) {
 		case *types.Map:
 			visit(u.Key())
 			visit(u.Elem())
+		case *types.Chan:
+			visit(u.Elem())
+		case *types.Signature: // what it returns, and what a callback is given
+			for _, t := range []*types.Tuple{u.Params(), u.Results()} {
+				for i := 0; i < t.Len(); i++ {
+					visit(t.At(i).Type())
+				}
+			}
+		case *types.Struct:
+			for i := 0; i < u.NumFields(); i++ {
+				if u.Field(i).Exported() {
+					visit(u.Field(i).Type())
+				}
+			}
 		case *types.Named:
 			if u.Obj().Pkg() != pkg || seenT[u] {
 				return
@@ -192,6 +213,11 @@ func TestSourceExportsNoRawRead(t *testing.T) {
 		seen[g] = true
 		if _, ok := rawAllowed[g]; !ok {
 			t.Errorf("source exports %s, which hands out a bare Go value", g)
+		}
+	}
+	for k := range presence {
+		if !flagged[k] {
+			t.Errorf("presence lists %s, which returns no such flag", k)
 		}
 	}
 	for k := range rawAllowed {

@@ -3,7 +3,6 @@ package collect
 import (
 	"fmt"
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,7 +70,7 @@ func limit(kind, size, max, daysTo value.Value) *snapshot.Limit {
 	l.Used = value.Div(value.Fraction, size, max)
 	l.AtCap = value.AtLeast(l.Used, atCap)
 	if l.AtCap.True() {
-		l.DaysTo = value.Of(value.Days, 0)
+		l.DaysTo = value.As(value.Of(value.Days, 0), l.AtCap.State, l.AtCap.Why) // as sure as the figure it follows from
 	}
 	return l
 }
@@ -226,10 +225,10 @@ func (c *Collector) compressionFacts(d *snapshot.Dataset, target, kind string) {
 	}
 }
 
-// jobFacts adds the facts of the jobs on a relation, by any name it has.
-func (c *Collector) jobFacts(d *snapshot.Dataset, names ...value.Value) {
+// jobFacts adds the facts of the jobs on a relation (bindJob named it).
+func (c *Collector) jobFacts(d *snapshot.Dataset, rel value.Value) {
 	for _, j := range c.s.Jobs {
-		if !slices.ContainsFunc(names, func(n value.Value) bool { return n.Known() && value.Is(j.Hypertable, n.Text).True() }) {
+		if !rel.Known() || !value.Is(j.Hypertable, rel.Text).True() {
 			continue
 		}
 		d.Facts = append(d.Facts, value.F("job", "policy", j.Policy, "proc", j.Proc, "every", j.Every,
@@ -258,12 +257,9 @@ func (c *Collector) cagg(d *snapshot.Dataset, k *contract.Contract) {
 	d.Rows, d.RowsPerDay, d.BytesPerDay = value.NA(value.Count, value.NotExposed), value.NA(value.PerDay, value.NotExposed), value.NA(value.BytesDay, value.NotExposed)
 	d.Limit = &snapshot.Limit{Kind: value.W("limit", "database-volume"), Bytes: value.NA(value.Bytes, ""),
 		Used: value.NA(value.Fraction, ""), DaysTo: value.NA(value.Days, ""), AtCap: value.NA(value.Flag, "")}
-	row, l := c.inv.caggs.Get(ms.Target)
-	switch l {
+	switch _, l := c.inv.caggs.Get(ms.Target); l {
 	case value.Found:
-		// TimescaleDB names a continuous aggregate's jobs by its view (seen
-		// live), and has named them by its materialization
-		c.jobFacts(d, rel.Name, row.Name(c.names, value.NRelation, "mat", ""))
+		c.jobFacts(d, rel.Name)
 	case value.Ambiguous:
 		problem(d, "sql:caggs", source.Ambiguous)
 	default:
@@ -388,6 +384,12 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 			}
 		}
 		d.Limit.DaysTo = value.Div(value.Days, value.Minus(value.Bytes, st.MaxBytes, st.Bytes), d.BytesPerDay)
+		// It grows by what is published only until its oldest message
+		// reaches the age limit: from then on it also loses what expires,
+		// and by how much a day is not read (Codex review 591/2 #7).
+		if age, ok := c.ageDays(st.FirstTime); st.MaxAge.Known() && d.Limit.DaysTo.Known() && (!ok || age+d.Limit.DaysTo.F() > st.MaxAge.F()/86400) {
+			d.Limit.DaysTo = value.Unread(value.Days, value.Expires)
+		}
 	case !d.BytesPerDay.Known():
 		d.Limit.DaysTo = value.Unread(value.Days, value.Partial)
 	}
@@ -483,6 +485,22 @@ func (c *Collector) storeScalar(read, q, job string, k value.Kind) value.Value {
 	return v.PinnedAggregateOf(k, map[string]string{"job": job, "instance": ""}, c.pin(job))
 }
 
+// storeRate is what a store's counter grew by in a day. The counter is one
+// process's, under the instance its pod's address gives it: of a pod made
+// since, or a series that was not there a day ago, the increase is a part of
+// the day (Codex review 591/2 #5).
+func (c *Collector) storeRate(read, metric string, s store, k value.Kind) value.Value {
+	sum := func(expr string) string { return "sum by (job, instance) (" + expr + ")" }
+	sel := fmt.Sprintf("%s{job=%q}", metric, s.job)
+	then := c.storeScalar(read+"-1d", sum(sel+" offset 1d"), s.job, value.Count)
+	made := value.Unread(value.Time, value.Missing)
+	if ps := c.inv.holders[s.claim]; len(ps) == 1 {
+		made = ps[0].Time("metadata.creationTimestamp")
+	}
+	return value.When(value.And(value.AtLeast(then, 0), c.reaches(made, 1)),
+		c.storeScalar(read, sum("increase("+sel+"[1d])"), s.job, k), value.Unread(k, value.Partial))
+}
+
 // store is one observability store: the job its own metrics are scraped
 // under, the Service its API is read through and the port behind it, and
 // the claim its data is on. The pod that holds the claim is the store:
@@ -535,6 +553,22 @@ func (c *Collector) served(d *snapshot.Dataset, s store) bool {
 	return true
 }
 
+// through is one direct read through a store's Service, made only while the
+// Service's one endpoint is the store's pod: before the read, and still
+// after it, since the API server picks the endpoint again for each call
+// (Codex review 591/2 #3). An answer read across a change is not used.
+func through[T any](c *Collector, d *snapshot.Dataset, s store, read func() (T, *source.Problem)) (T, bool) {
+	var none T
+	if !c.served(d, s) {
+		return none, false
+	}
+	v, p := read()
+	if p != nil || !c.served(d, s) {
+		return none, false
+	}
+	return v, true
+}
+
 func (c *Collector) flag(d *snapshot.Dataset, job string) {
 	v, _ := c.src.PromQL("promql:retention-flag", c.Cfg.VMBase, fmt.Sprintf(`flag{name="retentionPeriod",job=%q}`, job))
 	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", v.PinnedOneLabelOf("value", "duration-flag", map[string]string{"name": "retentionPeriod", "job": job}, c.pin(job))))
@@ -547,18 +581,17 @@ const (
 
 func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 	d.Bytes = c.storeScalar("promql:vm-size", `sum by (job, instance) (vm_data_size_bytes{job="`+vmJob+`"})`, vmJob, value.Bytes)
-	d.RowsPerDay = c.storeScalar("promql:vm-rows", `sum by (job, instance) (increase(vm_rows_added_to_storage_total{job="`+vmJob+`"}[1d]))`, vmJob, value.PerDay)
+	d.RowsPerDay = c.storeRate("promql:vm-rows", "vm_rows_added_to_storage_total", vmStoreOf, value.PerDay)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
 	c.flag(d, vmJob)
 	c.storeVolume(d, "observability/vmsingle-vmstack")
 	// The series count over the last whole UTC day: today's is still filling.
 	day := c.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
 	d.Rows = value.Unread(value.Count, value.ReadFailed)
-	if !c.served(d, vmStoreOf) {
-		return
-	}
-	t, p := c.src.RawJSON("vm-tsdb", c.Cfg.VMBase+"/api/v1/status/tsdb?topN=10&date="+day)
-	if p != nil {
+	t, ok := through(c, d, vmStoreOf, func() (*source.Doc, *source.Problem) {
+		return c.src.RawJSON("vm-tsdb", c.Cfg.VMBase+"/api/v1/status/tsdb?topN=10&date="+day)
+	})
+	if !ok {
 		return
 	}
 	if !value.Is(t.Enum("status", "api.status"), "success").True() {
@@ -603,11 +636,11 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 
 func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	d.Bytes = c.storeScalar("promql:vl-size", `sum by (job, instance) (vl_data_size_bytes{job="`+vlJob+`"})`, vlJob, value.Bytes)
-	d.RowsPerDay = c.storeScalar("promql:vl-rows", `sum by (job, instance) (increase(vl_rows_ingested_total{job="`+vlJob+`"}[1d]))`, vlJob, value.PerDay)
+	d.RowsPerDay = c.storeRate("promql:vl-rows", "vl_rows_ingested_total", vlStoreOf, value.PerDay)
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
 	d.Rows = value.NA(value.Count, value.NotExposed)
-	d.Facts = append(d.Facts, value.F("store.ingest", "bytes", c.storeScalar("promql:vl-ingest", `sum by (job, instance) (increase(vl_bytes_ingested_total{job="`+vlJob+`"}[1d]))`, vlJob, value.BytesDay)),
-		value.F("store.dropped", "rows", c.storeScalar("promql:vl-dropped", `sum by (job, instance) (increase(vl_rows_dropped_total{job="`+vlJob+`"}[1d]))`, vlJob, value.Count)))
+	d.Facts = append(d.Facts, value.F("store.ingest", "bytes", c.storeRate("promql:vl-ingest", "vl_bytes_ingested_total", vlStoreOf, value.BytesDay)),
+		value.F("store.dropped", "rows", c.storeRate("promql:vl-dropped", "vl_rows_dropped_total", vlStoreOf, value.Count)))
 	if t := c.storeScalar("promql:vl-oldest", `min by (job, instance) (vl_storage_log_min_timestamp_seconds{job="`+vlJob+`"})`, vlJob, value.Seconds); value.Positive(t).True() {
 		d.Oldest = value.UnixTime(t)
 	} else {
@@ -615,9 +648,6 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	}
 	c.flag(d, vlJob)
 	c.storeVolume(d, "observability/server-volume-victoria-logs-victoria-logs-single-server-0")
-	if !c.served(d, vlStoreOf) {
-		return
-	}
 	// Counted by pod and container, not by stream: a producer can put
 	// anything in a stream label, and Vector writes namespace, pod and
 	// container itself, from the API server's own metadata, after which it
@@ -639,8 +669,10 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	// Every pod's count, not the ten largest: a total of the largest ten is
 	// no total. One more row than the bound means the answer was cut.
 	q := fmt.Sprintf(`_time:1d namespace:in(%s) | stats by (namespace, pod, container) count() rows | limit %d`, strings.Join(scope, ", "), maxLogRows+1)
-	lines, p := c.src.Lines("logsql:workloads", c.Cfg.VLBase+"/select/logsql/query?query="+url.QueryEscape(q))
-	if p != nil {
+	lines, ok := through(c, d, vlStoreOf, func() ([]*source.Doc, *source.Problem) {
+		return c.src.Lines("logsql:workloads", c.Cfg.VLBase+"/select/logsql/query?query="+url.QueryEscape(q))
+	})
+	if !ok {
 		return
 	}
 	if len(lines) > maxLogRows {
@@ -720,11 +752,10 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 	d.BytesPerDay = value.NA(value.BytesDay, value.NotExposed)
 	// an exposition names no instance: the Service's one endpoint is the
 	// pod that holds the store's claim, or it is not the store's
-	if !c.served(d, vtStoreOf) {
-		return
-	}
-	fs, p := c.src.Text("vt-metrics", c.Cfg.VTBase+"/metrics")
-	if p != nil {
+	fs, ok := through(c, d, vtStoreOf, func() (*source.Families, *source.Problem) {
+		return c.src.Text("vt-metrics", c.Cfg.VTBase+"/metrics")
+	})
+	if !ok {
 		return
 	}
 	d.Bytes = fs.Sum("vt_data_size_bytes", "type", "", value.Bytes)

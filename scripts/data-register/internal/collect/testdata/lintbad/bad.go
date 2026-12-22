@@ -126,6 +126,9 @@ func windows(f *source.Fetcher, db source.SQL) {
 	f.Query("sql:t", db, nil, "select 1 from t where a > now() - interval '7 days' and a <= now() + interval '1 day'")            // want query-one-bound
 	f.Query("sql:u", db, nil, "select 1 from t where a > date_trunc('day', now()) - interval '7 days'")                           // want query-one-bound
 	f.Query("sql:v", db, nil, "select (select 1 from t where a > now() - interval '7 days'), (select 1 from t where a <= now())") // want query-one-bound
+	f.Query("sql:w", db, nil, "select 1 from t where urgent or a > now() - interval '7 days' and a <= now()")                     // want query-one-bound
+	f.Query("sql:x", db, nil, "select 1 from t where not (a > now() - interval '7 days' and a <= now())")                         // want query-one-bound
+	f.Query("sql:y", db, nil, `select 1 from t where "A" > now() - interval '7 days' and "a" <= now()`)                           // want query-one-bound
 	f.Query("sql:s", db, nil, "select 1 from t where a between 'yesterday' and 'today'")                                          // want query-clock
 }
 
@@ -135,5 +138,6 @@ func good(f *source.Fetcher, db source.SQL, col string, x v.Value) v.Value {
 	f.Query("sql:f", db, nil, fmt.Sprintf("select count(*) from %s where %[2]s > now() - interval '7 days' and %[2]s <= now()", table, c))
 	f.Query("sql:j", db, nil, "select count(*) from "+source.QuoteIdent(col).String()) // want query-not-constant
 	f.Query("sql:g", db, nil, "select 1")
+	f.Query("sql:z", db, nil, `select 1 from t where x.A > now() - interval '7 days' and x.a <= now() and "B" = 1`)
 	return v.AtLeast(x, 1)
 }

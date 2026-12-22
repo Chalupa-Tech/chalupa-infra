@@ -50,6 +50,8 @@ type App struct {
 	Name, Path, Namespace string
 	// Include is the file pattern a directory with no chart is limited to
 	Include string
+	// Directory: Argo CD applies its files as they are, a chart's too
+	Directory bool
 }
 
 // appSource is an application's source. Known fields only: a field this does
@@ -58,7 +60,8 @@ type appSource struct {
 	RepoURL        string `yaml:"repoURL"`
 	TargetRevision string `yaml:"targetRevision"`
 	Path           string `yaml:"path"`
-	Directory      struct {
+	// {} is stated too, and makes a chart a plain directory
+	Directory *struct {
 		Include string `yaml:"include"`
 	} `yaml:"directory"`
 }
@@ -224,7 +227,10 @@ func (s appSpec) app(name string, e map[string]string) (App, error) {
 	if src.RepoURL != RepoURL || src.TargetRevision != "HEAD" && src.TargetRevision != "main" {
 		return App{}, fmt.Errorf("it deploys %q at %q, not the main branch of %s: what it deploys is not here", src.RepoURL, src.TargetRevision, RepoURL)
 	}
-	a := App{Name: name, Path: src.Path, Namespace: s.Destination.Namespace, Include: src.Directory.Include}
+	a := App{Name: name, Path: src.Path, Namespace: s.Destination.Namespace, Directory: src.Directory != nil}
+	if a.Directory {
+		a.Include = src.Directory.Include
+	}
 	for _, f := range []*string{&a.Name, &a.Path, &a.Namespace} {
 		*f = param.ReplaceAllStringFunc(*f, func(m string) string {
 			if v, ok := e[param.FindStringSubmatch(m)[1]]; ok {
@@ -387,7 +393,8 @@ func capabilities(root string, apps []App) (*chartutil.Capabilities, error) {
 							Kind string `yaml:"kind"`
 						} `yaml:"names"`
 						Versions []struct {
-							Name string `yaml:"name"`
+							Name   string `yaml:"name"`
+							Served bool   `yaml:"served"`
 						} `yaml:"versions"`
 					} `yaml:"spec"`
 				}
@@ -395,6 +402,9 @@ func capabilities(root string, apps []App) (*chartutil.Capabilities, error) {
 					return nil, fmt.Errorf("%s: %w", f, err)
 				}
 				for _, v := range crd.Spec.Versions {
+					if !v.Served {
+						continue // the API server does not list it
+					}
 					gv := crd.Spec.Group + "/" + v.Name
 					caps.APIVersions = append(caps.APIVersions, gv, gv+"/"+crd.Spec.Names.Kind)
 				}
@@ -466,6 +476,9 @@ func renderApp(root string, a App, caps *chartutil.Capabilities) (map[string]str
 			if err != nil {
 				return nil, err
 			}
+			if strings.Contains(string(b), "+argocd:skip-file-rendering") {
+				return nil, fmt.Errorf("%s: %s is marked for Argo CD to leave out", a.Path, filepath.Base(f))
+			}
 			out[a.Path+"/"+filepath.Base(f)] = string(b)
 		}
 		if len(out) == 0 {
@@ -473,7 +486,7 @@ func renderApp(root string, a App, caps *chartutil.Capabilities) (map[string]str
 		}
 		return out, nil
 	}
-	if a.Include != "" {
+	if a.Directory {
 		return nil, fmt.Errorf("%s: a chart deployed as a directory: Argo CD does not render it", a.Path)
 	}
 	c, err := loadChart(root, a.Path)

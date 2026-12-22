@@ -87,7 +87,7 @@ func routeOf(args []string) string {
 		case strings.Contains(j, " as hop_rows,"):
 			return "sql hop " + guardTarget(j)
 		}
-	case strings.Contains(j, "/api/v1/query?query="):
+	case strings.Contains(j, "/api/v1/query?nocache=1&query="):
 		u, _ := url.Parse(j[strings.Index(j, "/api/v1/query"):])
 		return "promql " + u.Query().Get("query")
 	case strings.Contains(j, "/api/v1/status/tsdb"):
@@ -512,6 +512,9 @@ func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxB
 	// NATS writes Go's zero time as an empty stream's first_ts (seen live,
 	// session 466)
 	first := ago(3 * day)
+	if name == "SCHWAB_MARKET" {
+		first = ago(2 * day) // it fills before its oldest message is a week old
+	}
 	if msgs == 0 {
 		first = "0001-01-01T00:00:00Z"
 	}
@@ -545,9 +548,12 @@ var dbLabels = []string{"datname", "market", "namespace", "schwab-ddowell", "pod
 // relOIDs are the oids of the world's relations that have jobs.
 var relOIDs = map[string]any{"public.quotes": "20005", "public.candles_1h": "20002"}
 
+// relTargets are the oids of the hypertables a policy on each acts on.
+var relTargets = map[string]any{"public.quotes": "20005", "public.candles_1h": "20105"}
+
 // tsJob is a row of the jobs query; every job here has run, so it has stats.
 func tsJob(id int, proc, policy string, hypertable any, every int, paused, lastSuccess, lastStatus any, failures int, settings any) obj {
-	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "oid": relOIDs[fmt.Sprint(hypertable)], "every": every, "every_months": false, "paused": paused,
+	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "oid": relOIDs[fmt.Sprint(hypertable)], "target": relTargets[fmt.Sprint(hypertable)], "every": every, "every_months": false, "paused": paused,
 		"last_success": lastSuccess, "last_status": lastStatus, "failures": failures, "has_stats": true, "settings": settings}
 }
 
@@ -598,7 +604,7 @@ func pod(ns, name, phase, owner string, containers []string, claims ...string) o
 	for _, c := range claims {
 		vols = append(vols, obj{"name": "data", "persistentVolumeClaim": obj{"claimName": c}})
 	}
-	md := obj{"namespace": ns, "name": name}
+	md := obj{"namespace": ns, "name": name, "creationTimestamp": ago(5 * day)}
 	if owner != "" {
 		k, n, _ := strings.Cut(owner, "/")
 		md["ownerReferences"] = arr{obj{"kind": k, "name": n}}
@@ -676,10 +682,10 @@ var fixed = map[string][]byte{
 	"sql catalog": js(arr{
 		obj{"name": "migrations.schema_migrations", "oid": "20000", "kind": "table", "bytes": 16384, "rows": 9, "not_analyzed": false, "rls": false},
 		obj{"name": "public.account_ledger", "oid": "20001", "kind": "table", "bytes": 81920, "rows": 30, "not_analyzed": false, "rls": true},
-		obj{"name": "public.candles_1h", "oid": "20002", "kind": "cagg", "bytes": 50000000, "rows": nil, "not_analyzed": false, "rls": false},
+		obj{"name": "public.candles_1h", "oid": "20002", "target": "20105", "kind": "cagg", "bytes": 50000000, "rows": nil, "not_analyzed": false, "rls": false},
 		obj{"name": "public.events_current", "oid": "20003", "kind": "view", "bytes": 0, "rows": nil, "not_analyzed": false, "rls": false},
 		obj{"name": "public.orders", "oid": "20004", "kind": "table", "bytes": 245760, "rows": nil, "not_analyzed": true, "rls": false},
-		obj{"name": "public.quotes", "oid": "20005", "kind": "hypertable", "bytes": 2000000000, "rows": 150000000, "not_analyzed": false, "rls": false},
+		obj{"name": "public.quotes", "oid": "20005", "target": "20005", "kind": "hypertable", "bytes": 2000000000, "rows": 150000000, "not_analyzed": false, "rls": false},
 	}),
 	"sql jobs": js(arr{
 		tsJob(1, "policy_telemetry", "other", nil, 86400, nil, ago(day), "Success", 22, arr{}),
@@ -809,7 +815,7 @@ func contracts() []*contract.Contract {
 }
 
 func collector(w *world) *Collector {
-	return &Collector{R: source.Answering(w.Kubectl), Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: func() time.Time { return now }}
+	return &Collector{R: source.Answering(w.Kubectl), Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: func() time.Time { return now.Add(time.Minute) }}
 }
 
 // site is the repository's declared names.

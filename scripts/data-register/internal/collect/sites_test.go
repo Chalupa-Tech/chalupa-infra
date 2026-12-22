@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"bytes"
 	"fmt"
 	"net/url"
 	"strings"
@@ -752,6 +753,88 @@ func TestAggregateShowsItsJobs(t *testing.T) {
 	}
 }
 
+// TimescaleDB runs a policy on the hypertable its config names; the
+// relation it is listed under is a label.
+func TestPolicyActsOnAnotherTable(t *testing.T) {
+	for what, set := range map[string]map[string]any{
+		"another target":           {"target": "20099"},
+		"no target":                {"target": nil},
+		"a relation nothing lists": {"hypertable": "public.gone", "oid": nil},
+		"no relation":              {"hypertable": nil, "oid": nil},
+	} {
+		s, err := collector(&world{edit: rewrite("sql jobs", func(v any) any {
+			for _, x := range v.([]any) {
+				if m := x.(map[string]any); m["policy"] == "retention" {
+					for k, val := range set {
+						m[k] = val
+					}
+				}
+			}
+			return v
+		})}).Collect()
+		if s != nil || err == nil || !strings.Contains(err.Error(), "sql:jobs: a policy does not act on") && (what != "no target" || !strings.Contains(err.Error(), "sql:jobs")) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
+// The API server picks a Service's endpoint again for each call: one that is
+// the store's before a read and another's after it proves nothing of the read.
+func TestEndpointChangesUnderTheRead(t *testing.T) {
+	asked := map[string]int{}
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if !strings.HasPrefix(r, "endpoints ") {
+			return b, nil
+		}
+		if asked[r]++; asked[r] > 1 {
+			return bytes.ReplaceAll(b, []byte(`"uid"`), []byte(`"uid":"another","was"`)), nil
+		}
+		return b, nil
+	}}
+	s := run(t, w)
+	if d := s.Datasets["obs.vm"]; d.Rows.Known() || !hasProblem(d, "kube:store-endpoints", "mismatch") {
+		t.Errorf("series %v, %v", d.Rows, d.Problems)
+	}
+	if d := s.Datasets["obs.vl"]; len(factsOf(d, "log.workload")) != 0 || !hasProblem(d, "kube:store-endpoints", "mismatch") {
+		t.Errorf("logs: %v", d.Problems)
+	}
+	if d := s.Datasets["obs.vt"]; d.Bytes.Known() || !hasProblem(d, "kube:store-endpoints", "mismatch") {
+		t.Errorf("traces: %v, %v", d.Bytes, d.Problems)
+	}
+}
+
+// A store's counter is its process's: of a pod made in the day, or a series
+// that began in it, the increase is a part of the day.
+func TestStoreRateIsAWholeDays(t *testing.T) {
+	if s := run(t, &world{}); !s.Datasets["obs.vm"].RowsPerDay.Known() || !s.Datasets["obs.vl"].RowsPerDay.Known() {
+		t.Fatalf("healthy: %v, %v", s.Datasets["obs.vm"].RowsPerDay, s.Datasets["obs.vl"].RowsPerDay)
+	}
+	young := &world{edit: rewrite("pods", each(func(m map[string]any) {
+		m["metadata"].(map[string]any)["creationTimestamp"] = ago(6 * time.Hour)
+	}))}
+	began := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if strings.HasPrefix(r, "promql sum by") && strings.Contains(r, " offset 1d") {
+			return vector(), nil
+		}
+		return b, nil
+	}}
+	for what, w := range map[string]*world{"a pod six hours old": young, "no series a day ago": began} {
+		s := run(t, w)
+		for _, id := range []string{"obs.vm", "obs.vl"} {
+			if v := s.Datasets[id].RowsPerDay; v.State != value.NotRead {
+				t.Errorf("%s: %s: %v", what, id, v)
+			}
+		}
+	}
+}
+
+func TestLimitIsAsSureAsItsFigure(t *testing.T) {
+	size := value.As(value.Of(value.Bytes, 99), value.Provisional, value.Follower)
+	if l := limit(value.W("limit", "stream-max-bytes"), size, value.Of(value.Bytes, 100), value.NA(value.Days, value.NoGrowth)); !l.AtCap.True() || l.DaysTo.State != value.Provisional {
+		t.Errorf("a follower's figure at the cap: %+v", l)
+	}
+}
+
 func TestNodeYoungerThanTheLookback(t *testing.T) {
 	w := &world{edit: rewrite("nodes", each(func(m map[string]any) {
 		m["metadata"].(map[string]any)["creationTimestamp"] = ago(time.Minute)
@@ -791,6 +874,11 @@ func TestStreamProjection(t *testing.T) {
 	}
 	if d := run(t, &world{}).Datasets["nats.market"].Limit.DaysTo; !d.Known() {
 		t.Fatalf("healthy: %v", d)
+	}
+	// its oldest message is a day from the age limit, and it needs five to fill
+	old := editStreamOn(nil, "SCHWAB_MARKET", func(sd map[string]any) { sd["state"].(map[string]any)["first_ts"] = ago(6 * day) })
+	if d := run(t, old).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotRead || d.Why != value.Expires {
+		t.Errorf("an expiring backlog: %v days", d)
 	}
 	if d := run(t, conf("SCHWAB_MARKET", "retention", "workqueue")).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotApplicable || d.Why != value.Drains {
 		t.Errorf("a queue: %v days", d)

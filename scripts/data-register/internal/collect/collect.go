@@ -94,6 +94,17 @@ func (c *Collector) reaches(created value.Value, days float64) value.Value {
 	return value.AtLeast(value.Of(value.Days, age), days+back.Hours()/24)
 }
 
+// begin sets up one collection: its instant, its reads and its lists.
+func (c *Collector) begin() {
+	// one instant for the whole collection: every metric is evaluated at it
+	at := source.EvalAt(c.Now())
+	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: c.Cfg.Lookback, At: at.Unix()}
+	decl := Declared(c.Contracts, c.Catalog, c.Site)
+	c.names = value.Names{D: decl}
+	c.s = &snapshot.Snapshot{CollectedAt: at.UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
+	c.inv = inventory{}
+}
+
 // inScope reports whether the register covers a namespace.
 func (c *Collector) inScope(ns string) bool {
 	covered := map[string]bool{}
@@ -169,14 +180,7 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if c.Site == nil {
 		return nil, fmt.Errorf("no declared site names (data-contracts/names.json); nothing written")
 	}
-	lookback := c.Cfg.Lookback
-	// one instant for the whole collection: every metric is evaluated at it
-	at := c.Now().Truncate(time.Second)
-	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback, At: at.Unix()}
-	decl := Declared(c.Contracts, c.Catalog, c.Site)
-	c.names = value.Names{D: decl}
-	c.s = &snapshot.Snapshot{CollectedAt: at.UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
-	c.inv = inventory{}
+	c.begin()
 
 	before, err := c.dbPod()
 	if err != nil {
@@ -234,7 +238,7 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if !value.Agree(value.Count, after.restarts, before.restarts).Known() {
 		return nil, fmt.Errorf("STOP: database pod %s restart count went from %s to %s during collection; nothing written", before.pod, value.Format(before.restarts), value.Format(after.restarts))
 	}
-	if n := snapshot.Seal(c.s, decl, c.Log); n > 0 {
+	if n := snapshot.Seal(c.s, c.names.D, c.Log); n > 0 {
 		c.logf("sealed %d values that failed the checks", n)
 	}
 	return c.s, nil

@@ -3,7 +3,9 @@ package source
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
@@ -91,5 +93,30 @@ func TestClaimsOfAPod(t *testing.T) {
 	d := docOf(t, &Fetcher{}, `{"metadata":{"namespace":"n","name":"p"},"spec":{"volumes":[{"name":"a","persistentVolumeClaim":{"claimName":"c"}},{"name":"b","ephemeral":{}},{"name":"e","emptyDir":{}}]}}`)
 	if got, ok := Claims(d); !ok || fmt.Sprint(got) != "[n/c n/p-b]" {
 		t.Errorf("%v %v", got, ok)
+	}
+}
+
+// VictoriaMetrics answers a query for the last 30 seconds as of an earlier
+// instant and writes the asked one on it.
+func TestEvaluatedOutsideTheLatencyWindow(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 5, time.UTC)
+	if d := now.Sub(EvalAt(now)); d <= 30*time.Second || d > 2*time.Minute {
+		t.Errorf("metrics are evaluated %v behind the clock", d)
+	}
+	f := &Fetcher{R: on(&fakeRunner{}), At: EvalAt(now).Unix()}
+	f.PromQL("x", "/b", "up")
+	if q := strings.Join(f.Calls[0].Args, " "); !strings.Contains(q, "nocache=1&") || !strings.Contains(q, "&time=1796471940") {
+		t.Error(q)
+	}
+}
+
+// A stream listed with no name is one not read, also when the named ones
+// add up to the server's total.
+func TestStreamWithNoName(t *testing.T) {
+	for want, detail := range map[bool]string{true: `{"name":"A"}`, false: `{"name":"A"},{"name":""}`} {
+		d := docOf(t, &Fetcher{}, `{"streams":1,"accounts":1,"account_details":[{"name":"$G","stream_detail":[`+detail+`]}]}`)
+		if got := streamsWhole(d); got != want {
+			t.Errorf("%s: whole %v", detail, got)
+		}
 	}
 }

@@ -681,6 +681,11 @@ func (l *linter) call(x *ast.CallExpr) {
 		// Every now() is one end of a window on one column, written
 		// "a > now() - interval '...' and a <= now()", so that the bounds
 		// are of one predicate: take those out, and no now() is left.
+		// A window beside an "or", or under a "not", bounds nothing.
+		if strings.Contains(q, "now()") && reOr.MatchString(strings.ReplaceAll(q, "is not null", "")) {
+			l.report(x, "query-one-bound")
+			return
+		}
 		for _, m := range reWindow.FindAllStringSubmatch(q, -1) {
 			if m[1] == m[2] {
 				q = strings.Replace(q, m[0], " ", 1)
@@ -699,8 +704,9 @@ var (
 	// now() itself: "<= now() + interval '1 day'" lets in what has not
 	// happened. reClock is the other ways to ask the time or bound a
 	// range, which the rule does not read
-	reWindow = regexp.MustCompile(`(\{[^}]+\}|[a-z_][a-z0-9_."]*)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)` +
-		`\s+and\s+(\{[^}]+\}|[a-z_][a-z0-9_."]*)\s*<=?\s*now\(\)(?:\s*(?:$|[),;]|and\b|group\b|order\b|limit\b))`)
+	reWindow = regexp.MustCompile(`(\{[^}]+\}|(?:[a-z0-9_.]|"[^"]*")+)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)` +
+		`\s+and\s+(\{[^}]+\}|(?:[a-z0-9_.]|"[^"]*")+)\s*<=?\s*now\(\)(?:\s*(?:$|[),;]|and\b|group\b|order\b|limit\b))`)
+	reOr      = regexp.MustCompile(`\b(or|not)\b`)
 	reClock   = regexp.MustCompile(`\b(current_timestamp|localtimestamp|current_date|current_time|localtime|clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|between|age\s*\()|'(now|today|yesterday)'`)
 	reComment = regexp.MustCompile(`--[^\n]*|(?s:/\*.*?\*/)`)
 	reVerb    = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)
@@ -716,7 +722,12 @@ var (
 func (l *linter) queryText(e ast.Expr) (string, bool) {
 	s, ok := l.piece(e)
 	s = reComment.ReplaceAllString(s, " ") // a comment is not a bound
-	return reSpace.ReplaceAllString(strings.ToLower(s), " "), ok
+	// "A" and "a" are two columns, A and a are one
+	parts := strings.Split(s, `"`)
+	for i := 0; i < len(parts); i += 2 {
+		parts[i] = strings.ToLower(parts[i])
+	}
+	return reSpace.ReplaceAllString(strings.Join(parts, `"`), " "), ok
 }
 
 func (l *linter) piece(e ast.Expr) (string, bool) {

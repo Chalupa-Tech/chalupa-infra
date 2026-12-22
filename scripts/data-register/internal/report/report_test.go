@@ -102,7 +102,7 @@ func TestCapListIncludesAtCap(t *testing.T) {
 			Capacity: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 99), DaysToFull: value.NA(value.Days, value.NoGrowth)}}}
 	out := render(Input{Contracts: []*contract.Contract{ctr("o", "nats", "over", "none", "none", "none"), ctr("u", "platform", "unread", "none", "none", "none")}, Snapshot: s})
 	cap := section(t, out, "A cap within")
-	for _, want := range []string{"[over](#o): stream max_bytes 1.0 GiB: at the cap now, 104% used", "volume ns/full: full now", "Not checked", "[unread](#u): limit used not read"} {
+	for _, want := range []string{"[over](#o): stream max_bytes 1.0 GiB: at the cap now, 104% used", "volume ns/full: 98% full or more now", "Not checked", "[unread](#u): limit used not read"} {
 		if !strings.Contains(cap, want) {
 			t.Errorf("cap list lacks %q:\n%s", want, cap)
 		}
@@ -719,6 +719,21 @@ func TestCapListSaysWhatItDidNotCheck(t *testing.T) {
 	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "None.") {
 		t.Errorf("all checked:\n%s", s)
 	}
+	d.Limit.DaysTo = value.NA(value.Days, value.Drains)
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "[unread](#u): 50% used, and its growth is not projected") || strings.Contains(s, "None.") {
+		t.Errorf("a queue:\n%s", s)
+	}
+	d.Limit.DaysTo = value.NA(value.Days, value.NoGrowth)
+	d.Limit.AtCap = value.As(value.Bool(true), value.Provisional, value.Follower)
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "at the cap now (provisional)") {
+		t.Errorf("a follower's figure:\n%s", s)
+	}
+	d.Limit.AtCap = value.Bool(false)
+	in.Contracts = append(in.Contracts, ctr("new", "nats", "new", "none", "none", "none"))
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "[new](#new): not collected since") || strings.Contains(s, "None.") {
+		t.Errorf("a contract not collected yet:\n%s", s)
+	}
+	in.Contracts = in.Contracts[:1]
 	in.Snapshot.VolumesNotRead = true
 	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "the volumes: their list was not read whole") || strings.Contains(s, "None.") {
 		t.Errorf("volumes not read:\n%s", s)
@@ -730,5 +745,15 @@ func TestNoJobsIsNoDrift(t *testing.T) {
 		Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{}}}
 	if s := section(t, render(in), "Declared policy not live"); !strings.Contains(s, "Not compared") || strings.Contains(s, "no live job") {
 		t.Errorf("no jobs read:\n%s", s)
+	}
+}
+
+// An aggregate's retention is stated and enforced as a table's is.
+func TestAggregateRetentionDrift(t *testing.T) {
+	c := ctr("x", "timescaledb", "x", "none", "none", "none")
+	c.Custom = append(c.Custom, contract.Prop{Property: "measure", Value: map[string]any{"kind": "cagg", "target": "public.a"}})
+	live := []snapshot.Job{job("retention", "public.a", map[string]value.Value{"drop_after": iv("30 days")}, "")}
+	if got := ContractDrift([]*contract.Contract{c}, live); len(got) != 1 || !strings.Contains(got[0], "unlimited retention, live job drops after 30 days") {
+		t.Errorf("an unlimited aggregate with a live retention job: %v", got)
 	}
 }

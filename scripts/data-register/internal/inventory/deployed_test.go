@@ -25,7 +25,7 @@ func TestStreamsReadEveryApplication(t *testing.T) {
 		"a rule kind spelled by a template": {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": strings.Replace(hiddenRule, "kind: VMRule", "kind: {{ print \"VM\" \"Rule\" }}", 1)}, "HIDDEN", ""},
 		"a rule in a plain directory":       {map[string]string{"/r.yaml": hiddenRule}, "HIDDEN", ""},
 		"a rule gated on another chart's API": {map[string]string{"/Chart.yaml": chart,
-			"/crds/c.yaml":      "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: things.example.com}\nspec: {group: example.com, names: {kind: Thing}, versions: [{name: v1}]}\n",
+			"/crds/c.yaml":      "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: things.example.com}\nspec: {group: example.com, names: {kind: Thing}, versions: [{name: v1, served: true}]}\n",
 			"/templates/r.yaml": "{{- if .Capabilities.APIVersions.Has \"example.com/v1/Thing\" }}\n" + hiddenRule + "{{- end }}\n"}, "HIDDEN", ""},
 		"a dependency not vendored": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: absent, version: 1.0.0, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n"},
 			"", "absent 1.0.0 is not vendored"},
@@ -37,17 +37,23 @@ func TestStreamsReadEveryApplication(t *testing.T) {
 			"/charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 1.0.0\n", "/charts/sub/templates/r.yaml": hiddenRule}, "HIDDEN", ""},
 		"a dependency of another repository": {map[string]string{"/Chart.yaml": chart + "dependencies:\n  - {name: nats, version: 2.12.11, repository: https://example.com}\n", "/templates/r.yaml": "kind: A\n"},
 			"", "not \"https://example.com\""},
-		"a source override":        {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source.yaml": "helm: {}\n"}, "", "overrides how"},
-		"an override for this one": {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source-other.yaml": "helm: {}\n"}, "", "overrides how"},
-		"a Jsonnet file":           {map[string]string{"/a.yaml": "kind: A\n", "/r.jsonnet": "{}\n"}, "", "Jsonnet"},
-		"a chart as a directory":   {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule}, "", "deployed as a directory"},
-		"a kustomization":          {map[string]string{"/kustomization.yaml": "resources: [r.yaml]\n"}, "", "a kustomization"},
+		"a source override":          {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source.yaml": "helm: {}\n"}, "", "overrides how"},
+		"an override for this one":   {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule, "/.argocd-source-other.yaml": "helm: {}\n"}, "", "overrides how"},
+		"a Jsonnet file":             {map[string]string{"/a.yaml": "kind: A\n", "/r.jsonnet": "{}\n"}, "", "Jsonnet"},
+		"a chart as a directory":     {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule}, "", "deployed as a directory"},
+		"an empty directory setting": {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule}, "", "deployed as a directory"},
+		"a file marked to leave out": {map[string]string{"/r.yaml": "# +argocd:skip-file-rendering\n" + hiddenRule}, "", "to leave out"},
+		"a rule gated on a version not served": {map[string]string{"/Chart.yaml": chart,
+			"/crds/c.yaml":      "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: things.example.com}\nspec: {group: example.com, names: {kind: Thing}, versions: [{name: v1, served: false}]}\n",
+			"/templates/r.yaml": "{{- if .Capabilities.APIVersions.Has \"example.com/v1/Thing\" }}\n" + hiddenRule + "{{- end }}\n"}, "", ""},
+		"a kustomization": {map[string]string{"/kustomization.yaml": "resources: [r.yaml]\n"}, "", "a kustomization"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
-			extra := ""
-			if c.err == "deployed as a directory" {
+			extra := map[string]string{
+				"an empty directory setting": "        directory: {}\n"}[name]
+			if name == "a chart as a directory" {
 				extra = "        directory: {include: '*'}\n"
 			}
 			deploys(t, root, extra, obs, other)
@@ -61,7 +67,10 @@ func TestStreamsReadEveryApplication(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || s[c.stream] == "" || s["EVENTS"] == "" {
+			if c.stream == "" && s["HIDDEN"] != "" {
+				t.Fatalf("%v, want EVENTS alone", s)
+			}
+			if err != nil || c.stream != "" && s[c.stream] == "" || s["EVENTS"] == "" {
 				t.Fatalf("%v %v, want EVENTS and %s", s, err, c.stream)
 			}
 		})

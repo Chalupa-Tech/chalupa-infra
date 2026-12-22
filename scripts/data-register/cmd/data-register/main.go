@@ -157,7 +157,7 @@ func runChecks(root string) error {
 	if err != nil {
 		return err
 	}
-	out := checks.Run(&source.Fetcher{R: source.Cluster(os.Stderr), Log: os.Stderr, At: time.Now().Unix()}, db, time.Now(), os.Stderr)
+	out := checks.Run(&source.Fetcher{R: source.Cluster(os.Stderr), Log: os.Stderr, At: source.EvalAt(time.Now()).Unix()}, db, time.Now(), os.Stderr)
 	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return err

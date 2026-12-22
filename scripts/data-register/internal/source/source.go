@@ -363,9 +363,18 @@ func (f *Fetcher) Lines(read, path string) ([]*Doc, *Problem) {
 	return docs, nil
 }
 
+// settled is how far behind the clock metrics are evaluated. VictoriaMetrics
+// answers a query for the last 30 seconds (its latency offset) as of 30
+// seconds ago, and writes the time asked for on the answer.
+const settled = time.Minute
+
+// EvalAt is the instant a run that starts now evaluates its metrics at.
+func EvalAt(now time.Time) time.Time { return now.Truncate(time.Second).Add(-settled) }
+
 // PromQL runs an instant query against base (a VictoriaMetrics proxy path).
 func (f *Fetcher) PromQL(read, base, query string) (*Vector, *Problem) {
-	q := base + "/api/v1/query?query=" + url.QueryEscape(query)
+	// nocache: at the time asked for, whatever this clock is off by
+	q := base + "/api/v1/query?nocache=1&query=" + url.QueryEscape(query)
 	if f.Lookback != "" {
 		q += "&step=" + f.Lookback
 	}

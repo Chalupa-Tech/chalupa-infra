@@ -68,6 +68,14 @@ func (r *rep) claimed(s string) string {
 	return s
 }
 
+// unsure is what follows a statement a figure that was not measured makes.
+func unsure(v value.Value) string {
+	if v.State == value.Measured {
+		return ""
+	}
+	return " (" + string(v.State) + ")"
+}
+
 func Render(in Input) string {
 	r := &rep{marks: in.Marks}
 	s := in.Snapshot
@@ -76,9 +84,13 @@ func Render(in Input) string {
 	}
 	// A dataset collected for another measure (the contract's target or
 	// kind changed since) is not this contract's: nothing of it is shown.
+	collected := func(c *contract.Contract) bool {
+		d := s.Datasets[c.ID]
+		return d != nil && d.Selector == c.Measure().Selector()
+	}
 	ds := func(c *contract.Contract) *snapshot.Dataset {
-		if d := s.Datasets[c.ID]; d != nil && d.Selector == c.Measure().Selector() {
-			return d
+		if collected(c) {
+			return s.Datasets[c.ID]
 		}
 		return snapshot.NewDataset(c.Measure().Selector())
 	}
@@ -111,7 +123,7 @@ func Render(in Input) string {
 		if d.Limit != nil {
 			used, dtl = value.Cell(d.Limit.Used), value.Cell(d.Limit.DaysTo)
 			if d.Limit.AtCap.True() {
-				dtl = "**at cap**"
+				dtl = "**at cap**" + unsure(d.Limit.AtCap)
 			}
 		}
 		r.w("| [%s](#%s) | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
@@ -169,10 +181,14 @@ func Render(in Input) string {
 
 	// ---- measured: caps (case 10: at the cap is listed whatever the projection)
 	r.w("## A cap within %d days\n\n", CapDays)
-	r.w("Measured: a store at or over its limit now, or projected to reach it within %d days at its current growth.\n\n", CapDays)
+	r.w("Measured: a store at 98%% or more of its limit now (a stream that discards sits just under 100%%), or projected to reach it within %d days at its current growth.\n\n", CapDays)
 	n := 0
 	var unchecked []string
 	for _, c := range cs {
+		if !collected(c) {
+			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): not collected since its contract was written or its measure changed", c.Name, anchor(c)))
+			continue
+		}
 		d := ds(c)
 		if d.Limit == nil {
 			if len(d.Problems) > 0 {
@@ -183,13 +199,15 @@ func Render(in Input) string {
 		l := d.Limit
 		switch {
 		case l.AtCap.True():
-			r.w("- [%s](#%s): %s %s: at the cap now, %s used\n", c.Name, anchor(c), value.Format(l.Kind), value.Format(l.Bytes), value.Format(l.Used))
+			r.w("- [%s](#%s): %s %s: at the cap now%s, %s used\n", c.Name, anchor(c), value.Format(l.Kind), value.Format(l.Bytes), unsure(l.AtCap), value.Format(l.Used))
 			n++
 		case l.DaysTo.Known() && l.DaysTo.F() <= CapDays:
 			r.w("- [%s](#%s): %s %s, %s days\n", c.Name, anchor(c), value.Format(l.Kind), value.Format(l.Bytes), value.Format(l.DaysTo))
 			n++
 		case !l.Used.Known() && l.Used.State != value.NotApplicable:
 			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): limit used %s", c.Name, anchor(c), value.Format(l.Used)))
+		case l.DaysTo.State == value.NotApplicable && l.DaysTo.Why == value.Drains:
+			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): %s used, and its growth is not projected: %s", c.Name, anchor(c), value.Format(l.Used), value.Format(l.DaysTo)))
 		case !l.DaysTo.Known() && l.DaysTo.State != value.NotApplicable:
 			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): days to its limit %s", c.Name, anchor(c), value.Format(l.DaysTo)))
 		}
@@ -198,7 +216,7 @@ func Render(in Input) string {
 		full := value.Div(value.Fraction, v.Used, v.Capacity)
 		switch {
 		case full.Known() && full.F() >= 0.98:
-			r.w("- volume %s: full now, %s of %s used\n", value.Format(v.Name), value.Format(v.Used), value.Format(v.Capacity))
+			r.w("- volume %s: 98%% full or more now, %s of %s used\n", value.Format(v.Name), value.Format(v.Used), value.Format(v.Capacity))
 			n++
 		case v.DaysToFull.Known() && v.DaysToFull.F() <= CapDays:
 			note := ""
@@ -224,7 +242,7 @@ func Render(in Input) string {
 		r.w("None among those checked.\n")
 	}
 	if len(unchecked) > 0 {
-		r.w("\nNot checked, because a figure this needs was not read:\n\n")
+		r.w("\nNot checked:\n\n")
 		for _, u := range unchecked {
 			r.w("- %s\n", u)
 		}
@@ -339,7 +357,7 @@ func Render(in Input) string {
 			r.w("| Limit | %s %s, %s used |\n", value.Format(l.Kind), value.Format(l.Bytes), value.Format(l.Used))
 			at := value.Format(l.DaysTo)
 			if l.AtCap.True() {
-				at = "at the cap now"
+				at = "at the cap now" + unsure(l.AtCap)
 			}
 			r.w("| Days to limit | %s |\n", at)
 		}
@@ -574,7 +592,7 @@ func ContractDrift(cs []*contract.Contract, jobs []snapshot.Job) []string {
 	var out []string
 	for _, c := range cs {
 		ms := c.Measure()
-		if ms.Kind != "hypertable" && ms.Kind != "table" {
+		if ms.Kind != "hypertable" && ms.Kind != "table" && ms.Kind != "cagg" {
 			continue
 		}
 		want, unlimited, ok := c.RetentionInterval()
