@@ -42,6 +42,9 @@ type inventory struct {
 	leaders map[string]string
 	// made: stream -> when it was created, as every copy says
 	made map[string]value.Value
+	// sheds is whether a stream also bounds its messages, in all or by
+	// subject: it can drop or replace one well below its byte cap
+	sheds map[string]value.Value
 	// streams: every stream name read, declared or not
 	streams map[string]bool
 }
@@ -182,9 +185,20 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		return s.Num(path, k)
 	}
 	if c.inv.made == nil {
-		c.inv.made = map[string]value.Value{}
+		c.inv.made, c.inv.sheds = map[string]value.Value{}, map[string]value.Value{}
 	}
 	c.inv.made[name] = value.Agree(value.Time, each(func(d *source.Doc) value.Value { return d.OptTime("created") })...)
+	bounds := func(path string) value.Value {
+		switch v := value.Agree(value.Count, each(func(d *source.Doc) value.Value { return d.Cap(path, value.Count, 1) })...); {
+		case v.Known():
+			return value.Bool(true)
+		case v.State == value.NotApplicable:
+			return value.Bool(false)
+		default:
+			return value.Unread(value.Flag, v.Why)
+		}
+	}
+	c.inv.sheds[name] = value.Or(bounds("config.max_msgs"), bounds("config.max_msgs_per_subject"))
 	subjects := each(func(d *source.Doc) value.Value { return d.Subjects(c.names, name) })
 	st := snapshot.Stream{
 		Name:      c.names.N(value.NStream, name, ""),
@@ -1180,7 +1194,7 @@ func (c *Collector) readVolumes() {
 		v.LonghornBytes, v.Replicas, v.Healthy, v.Rebuilding, v.Robustness, v.State = lv.actual, lv.replicas, lv.healthy, lv.rebuilding, lv.robustness, lv.state
 		c.s.Volumes = append(c.s.Volumes, v)
 	}
-	sort.SliceStable(c.s.Volumes, func(i, j int) bool { return c.s.Volumes[i].Name.Text < c.s.Volumes[j].Name.Text })
+	sort.SliceStable(c.s.Volumes, func(i, j int) bool { return value.Format(c.s.Volumes[i].Name) < value.Format(c.s.Volumes[j].Name) })
 	if !pvcs.OK() || !idx.Whole() {
 		c.s.VolumesNotRead = true
 		return
@@ -1329,7 +1343,7 @@ func (c *Collector) readNodes() {
 		// each image once, by every name it has: entries sharing any name
 		// are one image listed twice, or two images claiming one name, and
 		// neither is a count
-		imgs := n.Items("status.images")
+		imgs := n.OptItems("status.images") // left out when it reports none
 		groups, whole := source.Group(imgs, n.OK(), source.Aliases("names"))
 		var sizes []value.Value
 		for _, im := range imgs {
@@ -1337,7 +1351,7 @@ func (c *Collector) readNodes() {
 		}
 		// the kubelet reports at most its nodeStatusMaxImages: a list that
 		// long may be cut short, and is not the node's count
-		nd.ImageCount = value.CountOf(len(groups), whole && len(imgs) < kubeletImages, int64(len(imgs)))
+		nd.ImageCount = value.CountOf(len(groups), whole && len(imgs) > 0 && len(imgs) < kubeletImages, int64(len(imgs)))
 		nd.ImageBytes = value.When(value.Positive(nd.ImageCount), value.Sum(value.Bytes, sizes...), value.Of(value.Bytes, 0))
 		addr, al := source.NodeIP(n)
 		if al == value.Found && byAddr[addr] > 1 {
@@ -1403,7 +1417,12 @@ func (c *Collector) readDatabase() {
 	// database's only if the volume it is on is older than that. One
 	// created since holds another database, whatever its pod was called
 	// (phase 1ma, as a claim's growth above).
-	switch v, l := c.s.Volume(c.Cfg.DB.Namespace + "/" + c.Cfg.DB.Pod); l {
+	claim := c.Cfg.DB.Namespace + "/" + c.Cfg.DB.Pod
+	v, l := c.s.Volume(claim)
+	if _, ok := c.storePod(claim); !ok && l == value.Found {
+		l = value.Absent // a claim of its name that no pod is on
+	}
+	switch l {
 	case value.Found:
 		db.DaysToFull = v.DaysToFull
 		db.Bytes = value.When(c.reaches(v.Created, 0), db.Bytes, value.Unread(value.Bytes, value.NoSample))

@@ -734,6 +734,12 @@ func TestCapListSaysWhatItDidNotCheck(t *testing.T) {
 		t.Errorf("a contract not collected yet:\n%s", s)
 	}
 	in.Contracts = in.Contracts[:1]
+	in.Snapshot.Volumes = []snapshot.Volume{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "volume", Text: "ns/new"},
+		Capacity: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 90), DaysToFull: value.NA(value.Days, value.Young)}}
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "volume ns/new: days to full") || strings.Contains(s, "None.") {
+		t.Errorf("a volume with no history:\n%s", s)
+	}
+	in.Snapshot.Volumes = nil
 	in.Snapshot.VolumesNotRead = true
 	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "the volumes: their list was not read whole") || strings.Contains(s, "None.") {
 		t.Errorf("volumes not read:\n%s", s)
@@ -755,5 +761,20 @@ func TestAggregateRetentionDrift(t *testing.T) {
 	live := []snapshot.Job{job("retention", "public.a", map[string]value.Value{"drop_after": iv("30 days")}, "")}
 	if got := ContractDrift([]*contract.Contract{c}, live); len(got) != 1 || !strings.Contains(got[0], "unlimited retention, live job drops after 30 days") {
 		t.Errorf("an unlimited aggregate with a live retention job: %v", got)
+	}
+}
+
+// What no collection has read is said to be that, not a read that failed,
+// and no claim on it is said to hold.
+func TestUncollectedSaysSo(t *testing.T) {
+	c := ctr("new", "nats", "new", "none", "none", "none")
+	c.Custom = append(c.Custom, contract.Prop{Property: "claims", Value: []any{map[string]any{"measure": "stream.config.replicas", "equals": 3}}})
+	out := render(Input{Contracts: []*contract.Contract{c}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{}}})
+	if strings.Contains(out, "the read failed") || !strings.Contains(out, "| Rows | not read (not collected since its contract was written") {
+		t.Errorf("a dataset nobody read:\n%s", out)
+	}
+	s := section(t, out, "Claims the cluster contradicts")
+	if !strings.Contains(s, "None among those checked.") || strings.Contains(s, "malformed") || !strings.Contains(s, "cluster not read (not collected since") {
+		t.Errorf("its claim:\n%s", s)
 	}
 }

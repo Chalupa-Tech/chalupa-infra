@@ -43,6 +43,8 @@ func TestStreamsReadEveryApplication(t *testing.T) {
 		"a chart as a directory":     {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule}, "", "deployed as a directory"},
 		"an empty directory setting": {map[string]string{"/Chart.yaml": chart, "/templates/r.yaml": hiddenRule}, "", "deployed as a directory"},
 		"a file marked to leave out": {map[string]string{"/r.yaml": "# +argocd:skip-file-rendering\n" + hiddenRule}, "", "to leave out"},
+		"a rule gated on a kind Kubernetes serves": {map[string]string{"/Chart.yaml": chart,
+			"/templates/r.yaml": "{{- if .Capabilities.APIVersions.Has \"batch/v1/CronJob\" }}\n" + hiddenRule + "{{- end }}\n"}, "HIDDEN", ""},
 		"a rule gated on a version not served": {map[string]string{"/Chart.yaml": chart,
 			"/crds/c.yaml":      "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: things.example.com}\nspec: {group: example.com, names: {kind: Thing}, versions: [{name: v1, served: false}]}\n",
 			"/templates/r.yaml": "{{- if .Capabilities.APIVersions.Has \"example.com/v1/Thing\" }}\n" + hiddenRule + "{{- end }}\n"}, "", ""},
@@ -129,6 +131,10 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 		"another repository":       {"repoURL: " + RepoURL, "repoURL: https://example.com/r.git"},
 		"another cluster":          {"server: " + ThisCluster, "server: https://example.com"},
 		"a cluster by name":        {"server: " + ThisCluster, "name: other"},
+		"a set's unknown field":    {"  template:\n", "  goTemplate: true\n  template:\n"},
+		"a live path left alone":   {"  template:\n", "  ignoreApplicationDifferences: [{jsonPointers: [/spec/source/path]}]\n  template:\n"},
+		"a live rule left alone":   {"      source:\n", "      ignoreDifferences: [{group: operator.victoriametrics.com, kind: VMRule, jsonPointers: [/spec/groups]}]\n      source:\n"},
+		"any kind left alone":      {"      source:\n", "      ignoreDifferences: [{group: '*', kind: '*', jsonPointers: [/spec]}]\n      source:\n"},
 		"elements as text":         {"        elements:\n", "        elementsYaml: '[]'\n        elements:\n"},
 		"another revision":         {"targetRevision: HEAD", "targetRevision: v1"},
 		"a path outside":           {"path: " + obs, "path: ../x"},
@@ -143,6 +149,17 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 		if a, err := Apps(root); err == nil {
 			t.Errorf("%s: read as %v", name, a)
 		}
+	}
+	// a project says which kinds may be applied, and is not read here
+	root, b := good(t)
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
+	write(t, root, BootstrapDir+"/core-apps-appset.yaml", strings.Replace(b, "      source:\n", "      project: default\n      source:\n", 1))
+	if s, err := Streams(root); err != nil || s["EVENTS"] == "" {
+		t.Errorf("the default project: %v %v", s, err)
+	}
+	write(t, root, BootstrapDir+"/core-apps-appset.yaml", strings.Replace(b, "      source:\n", "      project: other\n      source:\n", 1))
+	if s, err := Streams(root); err == nil {
+		t.Errorf("a rule in another project: %v", s)
 	}
 }
 

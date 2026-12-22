@@ -92,7 +92,11 @@ func Render(in Input) string {
 		if collected(c) {
 			return s.Datasets[c.ID]
 		}
-		return snapshot.NewDataset(c.Measure().Selector())
+		d := snapshot.NewDataset(c.Measure().Selector())
+		for _, v := range []*value.Value{&d.Rows, &d.RowsPerDay, &d.Bytes, &d.BytesPerDay} {
+			v.Why = value.NotCollected
+		}
+		return d
 	}
 	cs := append([]*contract.Contract(nil), in.Contracts...)
 	sort.SliceStable(cs, func(i, j int) bool {
@@ -206,7 +210,7 @@ func Render(in Input) string {
 			n++
 		case !l.Used.Known() && l.Used.State != value.NotApplicable:
 			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): limit used %s", c.Name, anchor(c), value.Format(l.Used)))
-		case l.DaysTo.State == value.NotApplicable && l.DaysTo.Why == value.Drains:
+		case l.DaysTo.State == value.NotApplicable && l.DaysTo.Why != value.NoGrowth && l.Used.State != value.NotApplicable:
 			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): %s used, and its growth is not projected: %s", c.Name, anchor(c), value.Format(l.Used), value.Format(l.DaysTo)))
 		case !l.DaysTo.Known() && l.DaysTo.State != value.NotApplicable:
 			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): days to its limit %s", c.Name, anchor(c), value.Format(l.DaysTo)))
@@ -228,7 +232,7 @@ func Render(in Input) string {
 		case v.Nominal.True(): // it has no limit of its own
 		case full.State == value.NotRead:
 			unchecked = append(unchecked, fmt.Sprintf("volume %s: used %s, of %s", value.Format(v.Name), value.Format(v.Used), value.Format(v.Capacity)))
-		case v.DaysToFull.State == value.NotRead:
+		case v.DaysToFull.State == value.NotRead, v.DaysToFull.State == value.NotApplicable && v.DaysToFull.Why != value.NoGrowth:
 			unchecked = append(unchecked, fmt.Sprintf("volume %s: days to full %s", value.Format(v.Name), value.Format(v.DaysToFull)))
 		}
 	}
@@ -264,14 +268,17 @@ func Render(in Input) string {
 	}
 	r.w("## Claims the cluster contradicts\n\n")
 	r.w("Each contract's `claims` compared with what was read.\n\n")
-	if len(differ) == 0 {
+	switch {
+	case len(differ) == 0 && len(unread) == 0:
 		r.w("%s\n", r.claimed("None."))
+	case len(differ) == 0:
+		r.w("%s\n", r.claimed("None among those checked."))
 	}
 	for _, l := range differ {
 		r.w("- %s\n", l)
 	}
 	if len(unread) > 0 {
-		r.w("\n%s\n\n", r.claimed("Not checked, because the value was not read:"))
+		r.w("\n%s\n\n", r.claimed("Not checked, because the value was not read, or is an estimate or provisional:"))
 		for _, l := range unread {
 			r.w("- %s\n", l)
 		}

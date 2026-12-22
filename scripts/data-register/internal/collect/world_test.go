@@ -519,7 +519,7 @@ func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxB
 		first = "0001-01-01T00:00:00Z"
 	}
 	return obj{"name": name, "created": ago(40 * day),
-		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "discard": "old", "num_replicas": 3},
+		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "max_msgs": -1, "max_msgs_per_subject": -1, "discard": "old", "num_replicas": 3},
 		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": first, "consumer_count": len(consumers)},
 		"cluster":         obj{"leader": leader, "replicas": reps},
 		"consumer_detail": consumers}

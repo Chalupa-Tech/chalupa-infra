@@ -38,6 +38,7 @@ var rawAllowed = map[string]string{
 	"Answering":                "a fake cluster, for tests: it takes this program's own function",
 	"Ident.String":             "a quoted name made from this program's text",
 	"Problem.Kind":             "this program's own word for what went wrong, never a response's",
+	"Cluster":                  "it writes kubectl's own words for a failure to this program's log",
 	"EvalAt":                   "this program's own clock",
 	"Fetcher.Log":              "where this program logs",
 	"Fetcher.Rows":             "the checks' reads, which state each field's shape themselves: collect's static check refuses a call",
@@ -245,8 +246,10 @@ func raw(x types.Type) bool {
 			return false // a reading with its state, or a word about one
 		}
 		if _, ok := u.Underlying().(*types.Struct); ok {
-			// its exported fields are judged where it is declared
-			return !strings.Contains(u.Obj().Pkg().Path(), "/data-register/") // time.Time, big.Rat: a bare reading
+			// source's own is judged where it is declared; another's, a
+			// time.Time or a struct of one of this program's packages, is
+			// a place for bare text
+			return !strings.HasSuffix(u.Obj().Pkg().Path(), "/internal/source")
 		}
 		return raw(u.Underlying())
 	case *types.Basic:
@@ -310,6 +313,12 @@ func handsOut(x types.Type) bool {
 	case *types.Chan:
 		return raw(u.Elem())
 	case *types.Interface:
+		// one with a method that takes text (io.Writer) takes content too
+		for i := 0; i < u.NumMethods(); i++ {
+			if handsOut(u.Method(i).Type()) {
+				return true
+			}
+		}
 		return u.Empty()
 	}
 	return false

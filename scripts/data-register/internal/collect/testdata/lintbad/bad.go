@@ -114,6 +114,19 @@ func spelled(f *source.Fetcher, db source.SQL, d *source.Doc, items []*source.Do
 	if strings.HasPrefix(d.Enum("a", "pod.phase").Text, "Run") {                 // want text-compare
 		return x
 	}
+	if s := d.Enum("a", "pod.phase").Text; len(s) > 3 { // want text-compare
+		return x
+	}
+	if s := d.Enum("a", "pod.phase").Text; s < "S" { // want text-compare
+		return x
+	}
+	if _, ok := strings.CutPrefix(d.Enum("a", "pod.phase").Text, "Run"); ok { // want text-compare
+		return x
+	}
+	if strings.ContainsRune(d.Enum("a", "pod.phase").Text, 'R') { // want text-compare
+		return x
+	}
+	f.Query("sql:a1", db, nil, "select greatest(sum(x), 0) from t") // want query-coalesce
 	_ = exec.Command
 	return (v.Bool)((true)) // want lossy-flag
 }
@@ -129,6 +142,7 @@ func windows(f *source.Fetcher, db source.SQL) {
 	f.Query("sql:w", db, nil, "select 1 from t where urgent or a > now() - interval '7 days' and a <= now()")                     // want query-one-bound
 	f.Query("sql:x", db, nil, "select 1 from t where not (a > now() - interval '7 days' and a <= now())")                         // want query-one-bound
 	f.Query("sql:y", db, nil, `select 1 from t where "A" > now() - interval '7 days' and "a" <= now()`)                           // want query-one-bound
+	f.Query("sql:b1", db, nil, "select 1 from t where (a > now() - interval '7 days' and a <= now()) is false")                   // want query-one-bound
 	f.Query("sql:s", db, nil, "select 1 from t where a between 'yesterday' and 'today'")                                          // want query-clock
 }
 

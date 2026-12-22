@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -883,8 +884,14 @@ func TestStreamProjection(t *testing.T) {
 	if d := run(t, conf("SCHWAB_MARKET", "retention", "workqueue")).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotApplicable || d.Why != value.Drains {
 		t.Errorf("a queue: %v days", d)
 	}
+	// a bucket keeps one value a key, and a stream may bound its messages
+	for k, v := range map[string]any{"max_msgs_per_subject": 1, "max_msgs": 1000} {
+		if d := run(t, conf("SCHWAB_MARKET", k, v)).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotRead || d.Why != value.Replaces {
+			t.Errorf("%s: %v days", k, d)
+		}
+	}
 	// the copies disagree: which holds is not known
-	for k, v := range map[string]any{"retention": "interest", "max_age": int64(time.Hour)} {
+	for k, v := range map[string]any{"retention": "interest", "max_age": int64(time.Hour), "max_msgs": 1000} {
 		w := editStreamOn([]string{"nats-0"}, "SCHWAB_MARKET", func(sd map[string]any) { sd["config"].(map[string]any)[k] = v })
 		if d := run(t, w).Datasets["nats.market"].Limit.DaysTo; d.State != value.NotRead {
 			t.Errorf("%s not known: %v days", k, d)
@@ -922,4 +929,68 @@ func TestSeveralClaimsAreWhole(t *testing.T) {
 		}
 	}
 	t.Fatal("no contract measures a claim")
+}
+
+// Hours of data are not a day's: a table's, a store's process, or a store
+// whose volume is that new.
+func TestLessThanADay(t *testing.T) {
+	young := func(claim string) *world {
+		return &world{edit: rewrite("pvcs", each(func(m map[string]any) {
+			if md := m["metadata"].(map[string]any); md["name"] == claim {
+				md["creationTimestamp"] = ago(3 * time.Hour)
+			}
+		}))}
+	}
+	if d := run(t, young("vmsingle-vmstack")).Datasets["obs.vm"]; d.Rows.State != value.NotRead || d.Rows.Why != value.UnderADay {
+		t.Errorf("yesterday's series of a store made today: %v", d.Rows)
+	}
+	if d := run(t, young("server-volume-victoria-logs-victoria-logs-single-server-0")).Datasets["obs.vl"]; len(factsOf(d, "log.workload")) != 0 || !hasProblem(d, "logsql:workloads", "partial") {
+		t.Errorf("a day's lines of a store three hours old: %v", d.Problems)
+	}
+	w := &world{edit: rewrite("sql time-range public.orders", func(v any) any {
+		v.([]any)[0].(map[string]any)["oldest"] = ago(3 * time.Hour)
+		return v
+	})}
+	if d := run(t, w).Datasets["db.orders"]; d.RowsPerDay.State != value.NotRead || d.RowsPerDay.Why != value.UnderADay {
+		t.Errorf("rows a day of a table three hours old: %v", d.RowsPerDay)
+	}
+	up := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if r != "vt-metrics" {
+			return b, nil
+		}
+		return regexp.MustCompile(`(?m)^process_start_time_seconds .*$`).ReplaceAll(b, []byte(fmt.Sprintf("process_start_time_seconds %d", now.Add(-3*time.Hour).Unix()))), nil
+	}}
+	if d := run(t, up).Datasets["obs.vt"]; d.RowsPerDay.State != value.NotRead || d.RowsPerDay.Why != value.UnderADay {
+		t.Errorf("rows a day of a store up for three hours: %v", d.RowsPerDay)
+	}
+}
+
+// A claim is a store's volume when the store's pod is on it, not by the
+// name it was given.
+func TestVolumeNoPodHolds(t *testing.T) {
+	w := &world{edit: rewrite("pods", each(func(m map[string]any) {
+		m["spec"].(map[string]any)["volumes"] = []any{}
+	}))}
+	s := run(t, w)
+	for _, id := range []string{"obs.vm", "obs.vl"} {
+		if d := s.Datasets[id]; d.Limit != nil || !hasProblem(d, "kube:pods", "not-found") {
+			t.Errorf("%s: limit %v, %v", id, d.Limit, d.Problems)
+		}
+	}
+	if s.Database.Bytes.Known() || s.Database.DaysToFull.Known() {
+		t.Errorf("the database on a claim no pod holds: %v, %v", s.Database.Bytes, s.Database.DaysToFull)
+	}
+}
+
+// Kubernetes leaves an empty list out: the kubelet reported no image, which
+// is no fault of the answer, and no count of the node's images either.
+func TestNodeWithNoImages(t *testing.T) {
+	s := run(t, &world{edit: rewrite("nodes", each(func(m map[string]any) {
+		if m["metadata"].(map[string]any)["name"] == "dpi1" {
+			delete(m["status"].(map[string]any), "images")
+		}
+	}))})
+	if n := nodeNamed(t, s, "dpi1"); s.NodesNotRead || n.ImageCount.State != value.NotRead || !n.RootSize.Known() {
+		t.Errorf("not read %v, images %v, root %v", s.NodesNotRead, n.ImageCount, n.RootSize)
+	}
 }

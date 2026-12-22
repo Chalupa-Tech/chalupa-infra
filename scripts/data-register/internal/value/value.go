@@ -105,6 +105,9 @@ const (
 	Unlimited      Reason = "unlimited"        // a limit the owner records as none: known, and compared as such
 	Drains         Reason = "drains"           // a queue: a message leaves when it is taken, so its publish rate is not its growth
 	Expires        Reason = "expires"          // old messages reach the age limit on the way, at a rate not read
+	Replaces       Reason = "replaces"         // a stream that also bounds its messages: a new one can take an old one's place
+	UnderADay      Reason = "under-a-day"      // less than a day of data: no day's figure
+	NotCollected   Reason = "not-collected"    // no collection has read it since its contract was written or its measure changed
 	NotListed      Reason = "not-listed"       // a list read whole does not hold it
 )
 
@@ -112,7 +115,7 @@ var reasons = map[Reason]bool{ReadFailed: true, NoSample: true, Missing: true, P
 	RowSecurity: true, PlannerStats: true, Follower: true, NotExposed: true, LocalPath: true, Unrecognised: true,
 	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, Calendar: true, FilledVolume: true,
 	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true, Conflict: true,
-	Indeterminate: true, Stale: true, Unlimited: true, NotListed: true, Drains: true, Expires: true}
+	Indeterminate: true, Stale: true, Unlimited: true, NotListed: true, Drains: true, Expires: true, Replaces: true, UnderADay: true, NotCollected: true}
 
 // ValidReason reports a reason above or none.
 func ValidReason(r Reason) bool { return r == "" || reasons[r] }

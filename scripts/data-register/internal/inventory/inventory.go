@@ -281,6 +281,8 @@ type object struct {
 	APIVersion string `yaml:"apiVersion"`
 	Kind       string `yaml:"kind"`
 	Metadata   struct {
+		Name        string               `yaml:"name"`
+		Namespace   string               `yaml:"namespace"`
 		Annotations map[string]yaml.Node `yaml:"annotations"`
 	} `yaml:"metadata"`
 	Items yaml.Node `yaml:"items"`
@@ -315,11 +317,15 @@ func Streams(root string) (map[string]string, error) {
 		return nil, err
 	}
 	out := map[string]string{}
-	for _, files := range apps {
+	for app, files := range apps {
+		seen := map[string]bool{}
 		for _, f := range slices.Sorted(maps.Keys(files)) {
-			names, err := renderedStreams(f, files[f])
+			names, err := renderedStreams(f, files[f], seen)
 			if err != nil {
 				return nil, err
+			}
+			if len(names) > 0 && app.Project != "" && app.Project != "default" {
+				return nil, fmt.Errorf("%s: a rule in project %s: whether Argo CD may apply it there is not read", f, app.Project)
 			}
 			for _, s := range names {
 				if was, ok := out[s]; !ok || f < was {
@@ -378,7 +384,7 @@ func objects(f, text string) ([]object, error) {
 }
 
 // renderedStreams is the stream names one rendered file's rules match.
-func renderedStreams(f, text string) ([]string, error) {
+func renderedStreams(f, text string, seen map[string]bool) ([]string, error) {
 	objs, err := objects(f, text)
 	if err != nil {
 		return nil, err
@@ -390,6 +396,16 @@ func renderedStreams(f, text string) ([]string, error) {
 			return nil, err
 		}
 		names = append(names, s...)
+		if !slices.Contains(ruleKinds, o.Kind) {
+			continue
+		}
+		// one application's two rules of one name are one object, of which
+		// Argo CD applies one
+		id := o.Metadata.Namespace + "/" + o.Metadata.Name
+		if o.Metadata.Name != "" && seen[id] {
+			return nil, fmt.Errorf("%s: a second VMRule %s: only one of them is deployed", f, id)
+		}
+		seen[id] = true
 	}
 	return names, nil
 }

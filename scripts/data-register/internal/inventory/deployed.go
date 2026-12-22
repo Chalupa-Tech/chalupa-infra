@@ -21,6 +21,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	"k8s.io/client-go/kubernetes/scheme"
 )
 
 // What Argo CD deploys: every application the bootstrap directory declares,
@@ -52,6 +53,8 @@ type App struct {
 	Include string
 	// Directory: Argo CD applies its files as they are, a chart's too
 	Directory bool
+	// Project says which kinds Argo CD will apply for it
+	Project string
 }
 
 // appSource is an application's source. Known fields only: a field this does
@@ -66,7 +69,12 @@ type appSource struct {
 	} `yaml:"directory"`
 }
 
+// appSpec is an application's spec. Known fields only, here and in the set
+// around it: SyncPolicy says when and how it is applied, not what.
 type appSpec struct {
+	Project     string    `yaml:"project"`
+	SyncPolicy  yaml.Node `yaml:"syncPolicy"`
+	Ignore      yaml.Node `yaml:"ignoreDifferences"` // readSpec reads it
 	Source      yaml.Node `yaml:"source"`
 	Sources     yaml.Node `yaml:"sources"`
 	Destination struct {
@@ -88,11 +96,19 @@ type appSetSpec struct {
 	Generators []map[string]yaml.Node `yaml:"generators"`
 	// TemplatePatch can change any field of the template
 	TemplatePatch string `yaml:"templatePatch"`
-	Template      struct {
+	// SyncPolicy and Strategy say when its applications are applied
+	SyncPolicy yaml.Node `yaml:"syncPolicy"`
+	Strategy   yaml.Node `yaml:"strategy"`
+	// Ignore are the fields of a live application this set leaves alone
+	Ignore []struct {
+		JSONPointers []string `yaml:"jsonPointers"`
+	} `yaml:"ignoreApplicationDifferences"`
+	Template struct {
 		Metadata struct {
-			Name string `yaml:"name"`
+			Name   string    `yaml:"name"`
+			Labels yaml.Node `yaml:"labels"`
 		} `yaml:"metadata"`
-		Spec appSpec `yaml:"spec"`
+		Spec yaml.Node `yaml:"spec"`
 	} `yaml:"template"`
 }
 
@@ -127,7 +143,7 @@ func Apps(root string) ([]App, error) {
 				continue
 			case "Application":
 				var s appSpec
-				if err = d.Spec.Decode(&s); err == nil {
+				if s, err = readSpec(&d.Spec); err == nil {
 					var a App
 					a, err = s.app(d.Metadata.Name, nil)
 					as, declared[f] = []App{a}, a.Name
@@ -168,7 +184,18 @@ func Apps(root string) ([]App, error) {
 
 func appSet(n yaml.Node) ([]App, error) {
 	var s appSetSpec
-	if err := n.Decode(&s); err != nil {
+	if err := strictly(&n, &s); err != nil {
+		return nil, fmt.Errorf("a set this does not read: %w", err)
+	}
+	for _, i := range s.Ignore {
+		for _, p := range i.JSONPointers {
+			if !strings.HasPrefix(p, "/spec/syncPolicy/") {
+				return nil, fmt.Errorf("it leaves %s of a live application alone: what that deploys is not here", p)
+			}
+		}
+	}
+	spec, err := readSpec(&s.Template.Spec)
+	if err != nil {
 		return nil, err
 	}
 	if s.TemplatePatch != "" {
@@ -191,7 +218,7 @@ func appSet(n yaml.Node) ([]App, error) {
 			return nil, errors.New("a generator with its own template: it is not read")
 		}
 		for _, e := range list.Elements {
-			a, err := s.Template.Spec.app(s.Template.Metadata.Name, e)
+			a, err := spec.app(s.Template.Metadata.Name, e)
 			if err != nil {
 				return nil, err
 			}
@@ -212,6 +239,29 @@ func strictly(n *yaml.Node, out any) error {
 	return dec.Decode(out)
 }
 
+// readSpec is an application's spec, refused when it says something this
+// does not read, or leaves a live rule as it is, whatever the file says.
+func readSpec(n *yaml.Node) (appSpec, error) {
+	var lax struct {
+		Ignore []struct {
+			Kind string `yaml:"kind"`
+		} `yaml:"ignoreDifferences"`
+	}
+	if err := n.Decode(&lax); err != nil {
+		return appSpec{}, err
+	}
+	for _, i := range lax.Ignore {
+		if i.Kind == "" || strings.Contains(i.Kind, "*") || slices.Contains(ruleKinds, i.Kind) {
+			return appSpec{}, fmt.Errorf("it ignores differences of kind %q: a live rule may not be the one here", i.Kind)
+		}
+	}
+	var s appSpec
+	if err := strictly(n, &s); err != nil {
+		return appSpec{}, fmt.Errorf("a spec this does not read: %w", err)
+	}
+	return s, nil
+}
+
 // app is the application a spec declares, its {{parameters}} filled from e.
 func (s appSpec) app(name string, e map[string]string) (App, error) {
 	if !s.Sources.IsZero() {
@@ -227,7 +277,7 @@ func (s appSpec) app(name string, e map[string]string) (App, error) {
 	if src.RepoURL != RepoURL || src.TargetRevision != "HEAD" && src.TargetRevision != "main" {
 		return App{}, fmt.Errorf("it deploys %q at %q, not the main branch of %s: what it deploys is not here", src.RepoURL, src.TargetRevision, RepoURL)
 	}
-	a := App{Name: name, Path: src.Path, Namespace: s.Destination.Namespace, Directory: src.Directory != nil}
+	a := App{Name: name, Path: src.Path, Namespace: s.Destination.Namespace, Directory: src.Directory != nil, Project: s.Project}
 	if a.Directory {
 		a.Include = src.Directory.Include
 	}
@@ -370,6 +420,11 @@ func capabilities(root string, apps []App) (*chartutil.Capabilities, error) {
 	}
 	caps := chartutil.DefaultCapabilities.Copy()
 	caps.KubeVersion = *kv
+	// Helm's defaults name each group and version; Argo CD also passes each
+	// kind of them, which a template may ask for
+	for k := range scheme.Scheme.AllKnownTypes() {
+		caps.APIVersions = append(caps.APIVersions, k.GroupVersion().String()+"/"+k.Kind)
+	}
 	// the rule kinds' own APIs, whoever installs them
 	caps.APIVersions = append(caps.APIVersions, vmruleAPI, vmruleAPI+"/VMRule", "monitoring.coreos.com/v1", "monitoring.coreos.com/v1/PrometheusRule")
 	for _, a := range apps {

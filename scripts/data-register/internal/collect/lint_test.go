@@ -489,10 +489,13 @@ func (l *linter) function(body ast.Node) {
 					}
 				}
 			case *ast.BinaryExpr:
-				if (x.Op == token.EQL || x.Op == token.NEQ) && (l.fromResponse(x.X, tainted) || l.fromResponse(x.Y, tainted)) {
+				if compares[x.Op] && (l.fromResponse(x.X, tainted) || l.fromResponse(x.Y, tainted)) {
 					if tv, ok := l.info.Types[x.X]; ok && isString(tv.Type) {
 						l.report(x, "text-compare")
 					}
+				}
+				if compares[x.Op] && (l.lenOfText(x.X, tainted) || l.lenOfText(x.Y, tainted)) {
+					l.report(x, "text-compare")
 				}
 			case *ast.SwitchStmt:
 				if x.Tag != nil {
@@ -559,7 +562,7 @@ func (l *linter) textDecision(x *ast.CallExpr, tainted map[types.Object]bool) bo
 		}
 		name = "Contains"
 	}
-	if !textAsks[name] {
+	if !textAsks[name] && !strings.HasPrefix(name, "Contains") && !strings.HasPrefix(name, "Index") && !strings.HasPrefix(name, "LastIndex") {
 		return false
 	}
 	for _, a := range x.Args {
@@ -571,7 +574,21 @@ func (l *linter) textDecision(x *ast.CallExpr, tainted map[types.Object]bool) bo
 }
 
 var textAsks = map[string]bool{"EqualFold": true, "Equal": true, "Compare": true, "Contains": true, "ContainsAny": true, "HasPrefix": true, "HasSuffix": true,
-	"Index": true, "LastIndex": true, "Count": true, "MatchString": true, "BinarySearch": true}
+	"Index": true, "LastIndex": true, "Count": true, "MatchString": true, "BinarySearch": true,
+	"CutPrefix": true, "CutSuffix": true}
+
+// compares are the operators that decide between two texts.
+var compares = map[token.Token]bool{token.EQL: true, token.NEQ: true, token.LSS: true, token.GTR: true, token.LEQ: true, token.GEQ: true}
+
+// lenOfText is the length of one response text; a list's is a count.
+func (l *linter) lenOfText(e ast.Expr, tainted map[types.Object]bool) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || !l.isLen(c) || len(c.Args) != 1 {
+		return false
+	}
+	tv, ok := l.info.Types[c.Args[0]]
+	return ok && isString(tv.Type) && l.fromResponse(c.Args[0], tainted)
+}
 
 // collectImports are the packages the collector may use: none reads a
 // cluster, a file, the network or memory behind the read layer's back.
@@ -698,7 +715,7 @@ func (l *linter) call(x *ast.CallExpr) {
 }
 
 var (
-	reCoalesce = regexp.MustCompile(`\b(coalesce|ifnull|nullif)\s*\(`)
+	reCoalesce = regexp.MustCompile(`\b(coalesce|ifnull|nullif|greatest|least)\s*\(`)
 	// a window that ends now on a column, in either spelling of the
 	// interval; the column is the text before each operator, and the end is
 	// now() itself: "<= now() + interval '1 day'" lets in what has not
@@ -706,7 +723,7 @@ var (
 	// range, which the rule does not read
 	reWindow = regexp.MustCompile(`(\{[^}]+\}|(?:[a-z0-9_.]|"[^"]*")+)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)` +
 		`\s+and\s+(\{[^}]+\}|(?:[a-z0-9_.]|"[^"]*")+)\s*<=?\s*now\(\)(?:\s*(?:$|[),;]|and\b|group\b|order\b|limit\b))`)
-	reOr      = regexp.MustCompile(`\b(or|not)\b`)
+	reOr      = regexp.MustCompile(`\b(or|not|true|false|unknown)\b`)
 	reClock   = regexp.MustCompile(`\b(current_timestamp|localtimestamp|current_date|current_time|localtime|clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|between|age\s*\()|'(now|today|yesterday)'`)
 	reComment = regexp.MustCompile(`--[^\n]*|(?s:/\*.*?\*/)`)
 	reVerb    = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)

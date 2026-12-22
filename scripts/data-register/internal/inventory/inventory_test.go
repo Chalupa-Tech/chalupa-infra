@@ -198,10 +198,16 @@ func TestStreamsRegexMatcher(t *testing.T) {
 func TestStreamsReadWhatIsDeployed(t *testing.T) {
 	root := t.TempDir()
 	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`)+"---\n"+
-		rules(`nats_stream_total_messages{stream_name="SECOND"} > 0`))
+		strings.Replace(rules(`nats_stream_total_messages{stream_name="SECOND"} > 0`), "name: r", "name: second", 1))
 	s, err := Streams(root)
 	if err != nil || s["SECOND"] == "" {
 		t.Fatalf("a second document's stream is not read: %v %v", s, err)
+	}
+	// two rules of one name are one object: which is deployed is not known
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`)+"---\n"+
+		rules(`nats_stream_total_messages{stream_name="SECOND"} > 0`))
+	if s, err := Streams(root); err == nil {
+		t.Errorf("two rules of one name: %v", s)
 	}
 	head := ruleHead + "        - alert: A\n          expr: nats_stream_total_messages{stream_name=\"EVENTS\"} > 0\n"
 	hidden := "        - alert: H\n          expr: nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0\n"
@@ -251,7 +257,7 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 	ruleChart(t, root, "", map[string]string{
 		"a.yaml": "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: c\n",
 		"b.yaml": rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`),
-		"c.yaml": rules(`nats_stream_total_messages{stream_name="THIRD"} > 0`),
+		"c.yaml": strings.Replace(rules(`nats_stream_total_messages{stream_name="THIRD"} > 0`), "name: r", "name: third", 1),
 	})
 	if s, err := Streams(root); err != nil || s["THIRD"] == "" {
 		t.Errorf("a second rule file is not read: %v %v", s, err)

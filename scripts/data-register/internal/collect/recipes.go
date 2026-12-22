@@ -169,14 +169,17 @@ func (c *Collector) table(d *snapshot.Dataset, k *contract.Contract) {
 		d.RowsPerDay = value.Unread(value.PerDay, value.Partial)
 		return
 	}
-	if window > 0 {
+	if window < 1 {
+		// Its age is counted from the metrics' instant and its rows to the
+		// query's: minutes apart, which matter to a table hours old. Nor is
+		// part of a day a day's.
+		d.RowsPerDay = value.Unread(value.PerDay, value.UnderADay)
+	} else {
 		d.RowsPerDay = value.Scale(value.PerDay, last7, 1/window)
 		if window < 7 {
 			d.RowsPerDay = value.As(d.RowsPerDay, value.Estimate, value.Young)
 		}
-		d.Facts = append(d.Facts, value.F("rows.window", "days", value.Of(value.Days, window)))
-	} else {
-		d.RowsPerDay = value.NA(value.PerDay, value.Empty)
+		d.Facts = append(d.Facts, value.F("rows.window", "window", value.Of(value.Seconds, window*86400)))
 	}
 	if nt, ok := d.Newest.Time(); ok && nt.After(c.Now().Add(time.Hour)) {
 		d.Facts = append(d.Facts, value.F("time.future"))
@@ -371,6 +374,12 @@ func (c *Collector) natsStream(d *snapshot.Dataset, k *contract.Contract) {
 		// a queue's messages leave when they are taken: what is published
 		// a day is not what it grows by
 		d.Limit.DaysTo = value.NA(value.Days, value.Drains)
+	case !c.inv.sheds[name].Known():
+		d.Limit.DaysTo = value.Unread(value.Days, c.inv.sheds[name].Why)
+	case c.inv.sheds[name].True():
+		// a key-value bucket's new value replaces the old one: what is
+		// published a day is not what it grows by
+		d.Limit.DaysTo = value.Unread(value.Days, value.Replaces)
 	case !st.MaxAge.Known() && st.MaxAge.State != value.NotApplicable:
 		// an age limit not known is not one that is not there
 		d.Limit.DaysTo = value.Unread(value.Days, st.MaxAge.Why)
@@ -459,6 +468,11 @@ func (c *Collector) storeVolume(d *snapshot.Dataset, key string) {
 	v, l := c.s.Volume(key)
 	if l != value.Found {
 		problem(d, "kube:pvcs", lookupProblem(l))
+		return
+	}
+	if _, ok := c.storePod(key); !ok {
+		// the claim its name was given is one no pod, or more than one, holds
+		problem(d, "kube:pods", source.Missing)
 		return
 	}
 	c.volumeFacts(d, v)
@@ -553,6 +567,16 @@ func (c *Collector) served(d *snapshot.Dataset, s store) bool {
 	return true
 }
 
+// keptSince is the flag "a store's volume is older than t": a store holds
+// nothing from before the claim its data is on.
+func (c *Collector) keptSince(s store, t time.Time) value.Value {
+	v, l := c.s.Volume(s.claim)
+	if l != value.Found {
+		return value.Unread(value.Flag, l.Why())
+	}
+	return c.reaches(v.Created, time.Unix(c.src.At, 0).Sub(t).Hours()/24)
+}
+
 // through is one direct read through a store's Service, made only while the
 // Service's one endpoint is the store's pod: before the read, and still
 // after it, since the API server picks the endpoint again for each call
@@ -586,10 +610,14 @@ func (c *Collector) victoriaMetrics(d *snapshot.Dataset, k *contract.Contract) {
 	c.flag(d, vmJob)
 	c.storeVolume(d, "observability/vmsingle-vmstack")
 	// The series count over the last whole UTC day: today's is still filling.
-	day := c.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+	day := c.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
 	d.Rows = value.Unread(value.Count, value.ReadFailed)
+	if kept := c.keptSince(vmStoreOf, day); !kept.True() {
+		d.Rows = value.When(kept, d.Rows, value.Unread(value.Count, value.UnderADay))
+		return
+	}
 	t, ok := through(c, d, vmStoreOf, func() (*source.Doc, *source.Problem) {
-		return c.src.RawJSON("vm-tsdb", c.Cfg.VMBase+"/api/v1/status/tsdb?topN=10&date="+day)
+		return c.src.RawJSON("vm-tsdb", c.Cfg.VMBase+"/api/v1/status/tsdb?topN=10&date="+day.Format("2006-01-02"))
 	})
 	if !ok {
 		return
@@ -669,6 +697,10 @@ func (c *Collector) victoriaLogs(d *snapshot.Dataset, k *contract.Contract) {
 	// Every pod's count, not the ten largest: a total of the largest ten is
 	// no total. One more row than the bound means the answer was cut.
 	q := fmt.Sprintf(`_time:1d namespace:in(%s) | stats by (namespace, pod, container) count() rows | limit %d`, strings.Join(scope, ", "), maxLogRows+1)
+	if !c.keptSince(vlStoreOf, time.Unix(c.src.At, 0).AddDate(0, 0, -1)).True() {
+		problem(d, "logsql:workloads", source.Partial) // it does not hold a day
+		return
+	}
 	lines, ok := through(c, d, vlStoreOf, func() ([]*source.Doc, *source.Problem) {
 		return c.src.Lines("logsql:workloads", c.Cfg.VLBase+"/select/logsql/query?query="+url.QueryEscape(q))
 	})
@@ -764,14 +796,16 @@ func (c *Collector) victoriaTraces(d *snapshot.Dataset, k *contract.Contract) {
 		return
 	}
 	const otlp = "opentelemetry"
-	if upDays, ok := c.ageDays(start); ok && upDays > 0 {
+	// the counters are read minutes after the instant the age is counted to,
+	// and hours are not a day
+	if upDays, ok := c.ageDays(start); ok && c.reaches(start, 1).True() {
 		up := value.Of(value.Days, upDays)
 		d.RowsPerDay = value.As(value.Div(value.PerDay, fs.Sum("vt_rows_ingested_total", "type", otlp, value.Count), up), value.Estimate, value.SinceStart)
 		d.Facts = append(d.Facts,
 			value.F("store.ingest", "bytes", value.As(value.Div(value.BytesDay, fs.Sum("vt_bytes_ingested_total", "type", otlp, value.Bytes), up), value.Estimate, value.SinceStart)),
 			value.F("store.since-start", "days", up))
 	} else {
-		d.RowsPerDay = value.Unread(value.PerDay, value.Missing)
+		d.RowsPerDay = value.Unread(value.PerDay, value.UnderADay)
 	}
 	d.Facts = append(d.Facts, value.F("store.dropped-start", "rows", fs.Sum("vt_rows_dropped_total", "reason", "", value.Count)))
 	d.Facts = append(d.Facts, value.F("store.retention-flag", "flag", fs.LabelWord("flag", map[string]string{"name": "retentionPeriod"}, "value", "duration-flag")))
