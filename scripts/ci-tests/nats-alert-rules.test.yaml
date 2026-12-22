@@ -885,3 +885,47 @@ tests:
       - eval_time: 43m
         alertname: NatsMarketStoreSkippedMessage
         exp_alerts: []
+
+  # The first refusal ever: the series starts at 1 and stays there until Vector
+  # drops it. It fires at once and clears 15 minutes later.
+  - name: one refused login fires and clears
+    interval: 30s
+    input_series:
+      - series: 'vector_nats_refusals_total{kind="login", user="go-notify", pod="vector-a", node="dpi2"}'
+        values: '_x20 1x100'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NatsRefused
+        exp_alerts: []
+      - eval_time: 10m30s
+        alertname: NatsRefused
+        exp_alerts:
+          - exp_labels: {kind: login, user: go-notify, severity: warning}
+      - eval_time: 24m
+        alertname: NatsRefused
+        exp_alerts:
+          - exp_labels: {kind: login, user: go-notify, severity: warning}
+      - eval_time: 27m
+        alertname: NatsRefused
+        exp_alerts: []
+
+  # A series that is already there: another refusal fires again, on any node,
+  # as one alert per login and kind.
+  - name: another refusal on a known series fires
+    interval: 30s
+    input_series:
+      - series: 'vector_nats_refusals_total{kind="publish", user="go-event-feed", pod="vector-a", node="dpi2"}'
+        values: '3x60 4x60'
+      - series: 'vector_nats_refusals_total{kind="publish", user="go-event-feed", pod="vector-b", node="dpi3"}'
+        values: '5x60 7x60'
+    alert_rule_test:
+      - eval_time: 28m
+        alertname: NatsRefused
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: NatsRefused
+        exp_alerts:
+          - exp_labels: {kind: publish, user: go-event-feed, severity: warning}
+      - eval_time: 50m
+        alertname: NatsRefused
+        exp_alerts: []

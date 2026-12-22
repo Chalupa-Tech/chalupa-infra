@@ -251,7 +251,7 @@
      "name": "security_class",
      "type": "text",
      "nullable": false,
-     "comment": "common, preferred, warrant, unit, right, adr or other: from the name, and, where the name says nothing, from Schwab's asset type and the SEC's fund forms (go-market-store models.DecideClass, from market-data phase 54); other for every SEC row"
+     "comment": "common, preferred, warrant, unit, right, adr, other, fund (a closed-end fund's shares) or bdc (a business development company's): from the name, and from Schwab's asset type and the SEC's facts about the company where the name says nothing or hides a fund (go-market-store models.DecideClass); other for every SEC row"
     },
     {
      "name": "raw",
@@ -270,6 +270,18 @@
      "type": "boolean",
      "nullable": true,
      "comment": "SEC rows: whether the company's recent filings hold a form only a fund files (N-2, N-CSR, N-PORT ...); NULL on exchange rows and before the company was read"
+    },
+    {
+     "name": "is_registered_fund",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "SEC rows: whether the company is a registered investment company now: its newest fund report (N-CEN, N-CSR, N-CSRS, NPORT-P, N-PORT) is newer than any 10-K, 10-Q, 20-F or 40-F, and it is no business development company; NULL on exchange rows and before the company was read for it"
+    },
+    {
+     "name": "is_bdc",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "SEC rows: whether the company is a business development company now: by its newest N-54A (the election) or N-54C (the withdrawal), else as recorded before, else by a periodic report under an 814- file number; NULL on exchange rows and before the company was read for it"
     }
    ],
    "indexes": [
@@ -298,7 +310,7 @@
     {
      "name": "listing_snapshots_security_class_check",
      "type": "CHECK",
-     "def": "CHECK ((security_class = ANY (ARRAY['common'::text, 'preferred'::text, 'warrant'::text, 'unit'::text, 'right'::text, 'adr'::text, 'other'::text])))",
+     "def": "CHECK ((security_class = ANY (ARRAY['common'::text, 'preferred'::text, 'warrant'::text, 'unit'::text, 'right'::text, 'adr'::text, 'other'::text, 'fund'::text, 'bdc'::text])))",
      "table": "public.listing_snapshots",
      "referenced_table": "",
      "columns": [
@@ -574,7 +586,7 @@
      "name": "security_class",
      "type": "text",
      "nullable": true,
-     "comment": "common, preferred, warrant, unit, right, adr or other: from the name, and, where it says nothing, from Schwab's asset type and the SEC's fund forms"
+     "comment": "common, preferred, warrant, unit, right, adr, other, fund (a closed-end fund's shares) or bdc (a business development company's): from the name, Schwab's asset type and the SEC's facts about the company"
     },
     {
      "name": "raw",
@@ -593,9 +605,21 @@
      "type": "boolean",
      "nullable": true,
      "comment": "SEC rows: whether the company's recent filings hold a fund's form; NULL on exchange rows and before the company was read"
+    },
+    {
+     "name": "is_registered_fund",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "SEC rows: whether the company is a registered investment company now; NULL on exchange rows and before the company was read for it"
+    },
+    {
+     "name": "is_bdc",
+     "type": "boolean",
+     "nullable": true,
+     "comment": "SEC rows: whether the company is a business development company now; NULL on exchange rows and before the company was read for it"
     }
    ],
-   "def": "CREATE VIEW listing_snapshots_latest AS (\n SELECT s.run_id,\n    s.snapshot_date,\n    s.source,\n    s.symbol,\n    s.name,\n    s.exchange,\n    s.is_etf,\n    s.is_test_issue,\n    s.cik,\n    s.security_class,\n    s.raw,\n    s.received_at,\n    s.files_fund_forms\n   FROM (listing_snapshots s\n     JOIN ( SELECT DISTINCT ON (listing_snapshot_complete_runs.snapshot_date) listing_snapshot_complete_runs.run_id,\n            listing_snapshot_complete_runs.snapshot_date\n           FROM listing_snapshot_complete_runs\n          ORDER BY listing_snapshot_complete_runs.snapshot_date, listing_snapshot_complete_runs.completed_at DESC, listing_snapshot_complete_runs.run_id) r ON (((r.run_id = s.run_id) AND (r.snapshot_date = s.snapshot_date))))\n)",
+   "def": "CREATE VIEW listing_snapshots_latest AS (\n SELECT s.run_id,\n    s.snapshot_date,\n    s.source,\n    s.symbol,\n    s.name,\n    s.exchange,\n    s.is_etf,\n    s.is_test_issue,\n    s.cik,\n    s.security_class,\n    s.raw,\n    s.received_at,\n    s.files_fund_forms,\n    s.is_registered_fund,\n    s.is_bdc\n   FROM (listing_snapshots s\n     JOIN ( SELECT DISTINCT ON (listing_snapshot_complete_runs.snapshot_date) listing_snapshot_complete_runs.run_id,\n            listing_snapshot_complete_runs.snapshot_date\n           FROM listing_snapshot_complete_runs\n          ORDER BY listing_snapshot_complete_runs.snapshot_date, listing_snapshot_complete_runs.completed_at DESC, listing_snapshot_complete_runs.run_id) r ON (((r.run_id = s.run_id) AND (r.snapshot_date = s.snapshot_date))))\n)",
    "referenced_tables": [
     "public.listing_snapshots",
     "public.listing_snapshot_complete_runs"
@@ -1344,7 +1368,7 @@
      "name": "security_class",
      "type": "text",
      "nullable": false,
-     "comment": "common, preferred, warrant, unit, right, adr or other, guessed from the name (listing_snapshots); the last one told, when a new name tells none"
+     "comment": "common, preferred, warrant, unit, right, adr, other, fund (a closed-end fund's shares) or bdc (a business development company's), as listing_snapshots says; the last one told, when a new name tells none. A security that moves among common, fund and bdc keeps its id"
     },
     {
      "name": "is_etf",

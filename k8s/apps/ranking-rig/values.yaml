@@ -100,8 +100,9 @@ job:
 # and again from 04:15, which takes about 3 hours if every quote failed;
 # alert MonthlyRankingNotRecorded reads the log from 7:00 AM on the 1st.
 # Suspended until data-estate phase 1u freezes the first production model
-# (rig/production.yaml). Needs a rig later than v0.9.0: that one exits with an
-# error on a run after the first open.
+# (rig/production.yaml). Needs rig v0.12.0 or later: an earlier one exits with
+# an error on a run after the first open (py-ranking-rig #50), and migration 035
+# refuses its model entries.
 monthly:
   enabled: false
   schedule: "30 1,6,8 1-3 * *"

@@ -1,0 +1,137 @@
+---
+# Logins for NATS (data-boundaries phase 3a).
+#
+# One path per login, each with `username` and `password`:
+#   secret/schwab-ddowell/nats/<service>   read by the service, through the
+#                                          tenant's own role, and by NATS
+#   secret/platform/nats/operator          command line and sessions
+#   secret/platform/nats/cluster-route     member to member
+# The nats chart's ExternalSecret (k8s/platform/nats/templates/auth.yaml) reads
+# them all with its own ServiceAccount. The names are also the chart's
+# `auth.logins` and Vector's nats_refusal_kind list;
+# scripts/ci-tests/nats-config-test.py checks that the three agree.
+#
+# The passwords are generated here, once: the write carries `cas: 0`, which
+# OpenBao accepts only for a path that has never held a value, so a second run
+# changes nothing. To change one, write a new version by hand; never delete a
+# path (cas: 0 refuses a deleted one too, and the check below then fails).
+# cluster-route is the exception: the nats chart reads its version 1 and says
+# there what a change needs.
+# All tasks are idempotent.
+
+- name: List the NATS logins
+  ansible.builtin.set_fact:
+    openbao_setup_nats_logins:
+      - { name: go-schwab-feed, path: schwab-ddowell/nats/go-schwab-feed }
+      - { name: go-market-store, path: schwab-ddowell/nats/go-market-store }
+      - { name: go-event-feed, path: schwab-ddowell/nats/go-event-feed }
+      - { name: headline-tagger, path: schwab-ddowell/nats/headline-tagger }
+      - { name: go-notify, path: schwab-ddowell/nats/go-notify }
+      - { name: go-schwab-auth, path: schwab-ddowell/nats/go-schwab-auth }
+      - { name: go-paper-trader, path: schwab-ddowell/nats/go-paper-trader }
+      - { name: operator, path: platform/nats/operator }
+      - { name: cluster-route, path: platform/nats/cluster-route }
+
+- name: Write nats-auth-reader policy
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/sys/policies/acl/nats-auth-reader-policy"
+    method: PUT
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      policy: |
+        # The NATS logins, each by its exact path.
+        {% for login in openbao_setup_nats_logins %}
+        path "secret/data/{{ login.path }}" {
+          capabilities = ["read"]
+        }
+        {% endfor %}
+        # External Secrets validates its token with lookup-self and revokes
+        # it when done; the role has no default policy to grant these.
+        path "auth/token/lookup-self" {
+          capabilities = ["read"]
+        }
+        path "auth/token/revoke-self" {
+          capabilities = ["update"]
+        }
+    status_code: [200, 204]
+  no_log: true
+
+- name: Write nats-auth-reader K8s auth role
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/auth/kubernetes/role/nats-auth-reader-role"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      bound_service_account_names: [nats-auth-reader]
+      bound_service_account_namespaces: [nats]
+      token_policies: [nats-auth-reader-policy]
+      token_no_default_policy: true
+      token_ttl: 10m
+      token_max_ttl: 10m
+    status_code: [200, 204]
+  no_log: true
+
+# 400 is the refusal of a path that already has a value. It is also other
+# refusals, which is why the next task reads every path back.
+- name: Generate each NATS login that does not exist yet
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/secret/data/{{ item.path }}"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      options:
+        cas: 0
+      data:
+        username: "{{ item.name }}"
+        password: "{{ lookup('ansible.builtin.password', '/dev/null', length=64, chars=['0123456789abcdef']) }}"
+    status_code: [200, 204, 400]
+  loop: "{{ openbao_setup_nats_logins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: openbao_setup_nats_login_write
+  changed_when: openbao_setup_nats_login_write.status != 400
+  no_log: true
+
+# The version that is used: the nats chart pins cluster-route to 1.
+- name: Read each NATS login back
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/secret/data/{{ item.path }}{{ '?version=1' if item.name == 'cluster-route' else '' }}"
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    status_code: [200, 404]
+  loop: "{{ openbao_setup_nats_logins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: openbao_setup_nats_login_read
+  no_log: true
+
+# Names only: the values never leave the hidden result.
+- name: Find the NATS logins that are not usable
+  ansible.builtin.set_fact:
+    openbao_setup_nats_logins_bad: >-
+      {%- set bad = [] -%}
+      {%- for r in openbao_setup_nats_login_read.results -%}
+      {%- set v = ((r.json | default({}, true)).data | default({}, true)).data | default({}, true) -%}
+      {%- if r.status != 200 or v.username | default('', true) != r.item.name
+             or v.password | default('', true) | string | length != 64
+             or v.password | string is not match('^[0-9a-f]{64}$') -%}
+      {%- set _ = bad.append(r.item.name) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ bad }}
+  no_log: true
+
+- name: Check every NATS login is there
+  ansible.builtin.assert:
+    that: openbao_setup_nats_logins_bad | length == 0
+    fail_msg: >-
+      These NATS logins in OpenBao are missing, or do not hold their own name as
+      `username` and 64 hex characters as `password`:
+      {{ openbao_setup_nats_logins_bad | join(', ') }}
+    quiet: true

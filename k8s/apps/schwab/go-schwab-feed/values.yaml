@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-schwab-feed
-  tag: v0.28.0
+  tag: v0.29.0
 
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
@@ -73,12 +73,12 @@ prices:
   # one more request for each full refetch; 8 hours bounds it.
   activeDeadlineSeconds: 28800
   # The run around a month's last session (PRICES_MONTH_END, market-data phase
-  # 45), in timeZone. Suspended until a feed that knows it is deployed and its
-  # quotes were compared on a weekday night. The days hold every month's last
+  # 45), in timeZone. On since the weekday-night quote comparison of
+  # 2026-12-22 (5,329 of 5,334 bars equal). The days hold every month's last
   # session and the nights from it to the month's first open, after which no
   # ranking can use the load; on the others a run does nothing.
   monthEnd:
-    suspend: true
+    suspend: false
     schedule: "15 0,4 1-3,25-31 * *"
     # At most 15 minutes late and then 3 h 40 min: a 00:15 run that hangs is
     # gone before the 04:15 slot, and that one before the 08:30 ranking. The

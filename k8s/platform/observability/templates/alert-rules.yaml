@@ -939,6 +939,31 @@ spec:
             summary: "NATS stream {{ "{{" }} $labels.stream_name {{ "}}" }} is near its byte cap"
             description: "For 30 minutes the stream has held more than 95% of its max_bytes: low headroom, not yet proof of loss. With discard old, a first message (jsz) younger than max_age is a clue that the cap truncates the stream: check the stream's history (bytes and first sequence over the last days) before attributing it. With discard new, check the publisher's publish errors for refusals. To raise the cap, change its definition (go-platform streams for SCHWAB_MARKET, EVENTS, FINRA and LISTINGS, which take effect when the declaring service takes the release; go-schwab-feed for PRICES; data-contracts/nats/<stream>.yaml names the declarer), after checking NatsJetStreamReservedHigh headroom, or find what grew."
 
+        # A login, publish or subscription NATS refused, counted by Vector from
+        # the server's own log lines (data-boundaries phase 3a). A refused
+        # JetStream request is a timeout to its client, so this is the signal
+        # that names the cause. No basis from history: until NATS requires
+        # logins (phase 3c) it refuses nothing, so the counter has no series.
+        # One refusal is the signal: every login and its limits are ours, and
+        # an allowed client is never refused. A password changed on the server
+        # first fires it until the service's files follow, which is wanted.
+        # The counter's series starts at 1 or more with the first refusal, and
+        # Vector drops it after an hour without one, so the second clause reads
+        # a series that did not exist 15 minutes ago; increase() may take its
+        # first sample as the baseline.
+        # Tests: scripts/ci-tests/nats-alert-rules-test.sh (this rule) and
+        # nats-refusal-lines-test.sh (the counter, on lines the server wrote).
+        - alert: NatsRefused
+          expr: |
+            sum by (kind, user) (increase(vector_nats_refusals_total[15m])) > 0
+            or
+            sum by (kind, user) (vector_nats_refusals_total unless vector_nats_refusals_total offset 15m) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "NATS refused a {{ "{{" }} $labels.kind {{ "}}" }} (login: {{ "{{" }} $labels.user {{ "}}" }})"
+            description: "In the last 15 minutes the NATS server refused a login (kind login), or a subject outside a login's limits (kind publish or subscribe). user is the login it was sent with: none means the client sent no login, other a name that is not one of ours. Read the line in VictoriaLogs: namespace:nats container:nats \"authentication error\" or \"Violation\"; it names the client, its address and the subject. For login: compare the service's mounted login with the server's (both come from the same OpenBao path; External Secrets refreshes hourly) and natsconn_connected. For publish or subscribe: the login's permissions (set from phase 3d in the NATS chart's auth.conf, k8s/platform/nats/templates/auth.yaml) miss a subject the service uses."
+
     # The paper trader's reconciler compares each book's in-memory cash,
     # positions and orders with the fold of paper_fills and
     # paper_order_events every 60s, exactly and at a fill watermark
