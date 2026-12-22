@@ -268,7 +268,7 @@ func TestIntExact(t *testing.T) {
 // servers with one id, another account (e4#34).
 func TestNATSIdentity(t *testing.T) {
 	jsz := func(id, acc string) string {
-		return `{"server_id":"` + id + `","account_details":[{"name":"` + acc + `","stream_detail":[]}]}`
+		return `{"server_id":"` + id + `","accounts":1,"streams":0,"account_details":[{"name":"` + acc + `","stream_detail":[]}]}`
 	}
 	varz := func(name, id string) string { return `{"server_name":"` + name + `","server_id":"` + id + `"}` }
 	run := func(f *Fetcher, server, v, j string) *Problem {

@@ -259,6 +259,19 @@ func combine(vs ...Value) (State, Reason) {
 	return s, why
 }
 
+// UnixTime is the moment a number of seconds since 1970 names, kept to the
+// second as every time here is; a number that is no such moment is not read.
+func UnixTime(v Value) Value {
+	if !v.Known() || v.Num == nil {
+		return Value{State: v.State, Kind: Time, Why: v.Why}
+	}
+	sec, frac := math.Modf(*v.Num)
+	if sec <= 0 || sec >= 1<<33 {
+		return Unread(Time, Missing)
+	}
+	return keep(At(time.Unix(int64(sec), int64(frac*1e9))), v)
+}
+
 // Sum adds values of one kind. Any part not read makes the sum not read
 // (a partial sum would read as the whole); n/a parts are skipped.
 func Sum(k Kind, vs ...Value) Value {

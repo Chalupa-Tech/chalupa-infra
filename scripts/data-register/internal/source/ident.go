@@ -2,6 +2,7 @@ package source
 
 import (
 	"net/url"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -245,10 +246,39 @@ func SnapshotFile(d *Doc) (string, bool) {
 		// one file, one key: file:///a and /a are the same path (Codex
 		// review 466 entry 10 #2)
 		n, ok := d.str("spec.nodeName")
-		return "local\x00" + n + "\x00" + strings.TrimPrefix(loc, "file://"), ok && n != ""
+		return "local\x00" + n + "\x00" + path.Clean(strings.TrimPrefix(loc, "file://")), ok && n != ""
 	}
 	ep, ok := d.optStr("spec.s3.endpoint")
-	return "remote\x00" + ep + "\x00" + loc, ok
+	host, ok2 := endpoint(ep)
+	return "remote\x00" + host + "\x00" + loc, ok && ok2
+}
+
+// endpoint is an S3 endpoint's one spelling: K3s takes a host with or
+// without a scheme and port, a host name has no case, and 443 is what https
+// means. Two spellings of one store would list one snapshot twice (phase
+// 1ma). An empty endpoint is AWS's own.
+func endpoint(s string) (string, bool) {
+	if s == "" {
+		return "", true
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return "", false
+	}
+	scheme, port := strings.ToLower(u.Scheme), u.Port()
+	switch {
+	case port != "":
+	case scheme == "https":
+		port = "443"
+	case scheme == "http":
+		port = "80"
+	default:
+		return "", false
+	}
+	return scheme + "://" + strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") + ":" + port + strings.TrimSuffix(u.EscapedPath(), "/"), true
 }
 
 // ByNamespacedName keys objects by namespace/name.
@@ -635,6 +665,10 @@ func (f *Fetcher) NATS(read, base, server, acc string) (*Doc, *Problem) {
 	if n, ok := accts[0].str("name"); !ok || n != acc {
 		f.logf("%s: /jsz described another account", read)
 		return nil, f.failed(&Problem{Read: read, Kind: Mismatch})
+	}
+	if !streamsWhole(d, accts[0]) {
+		f.logf("%s: the account's streams are not the number the server says it holds", read)
+		return nil, f.failed(&Problem{Read: read, Kind: Partial})
 	}
 	return accts[0], nil
 }

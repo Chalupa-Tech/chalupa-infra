@@ -95,6 +95,10 @@ func routeOf(args []string) string {
 		return "logsql"
 	case strings.Contains(j, "/metrics"):
 		return "vt-metrics"
+	case strings.Contains(j, "get endpointslices.discovery.k8s.io"):
+		_, svc, _ := strings.Cut(j, "kubernetes.io/service-name=")
+		svc, _, _ = strings.Cut(svc, " ")
+		return "endpoints " + svc
 	case strings.HasPrefix(j, "get pods "):
 		return "pods"
 	case strings.HasPrefix(j, "get persistentvolumeclaims "):
@@ -200,6 +204,9 @@ func complete(r string, args []string, body []byte) []byte {
 		"backups": "Backup", "scheduled-backups": "ScheduledBackup", "cnpg-cluster": "Cluster", "cronjob": "CronJob", "jobs": "Job",
 		"etcd": "ETCDSnapshotFile", "db-primary": "Pod"}
 	kind, ok := kinds[r]
+	if strings.HasPrefix(r, "endpoints ") {
+		kind, ok = "EndpointSlice", true
+	}
 	if !ok {
 		return body
 	}
@@ -207,6 +214,9 @@ func complete(r string, args []string, body []byte) []byte {
 		"longhorn-nodes": "longhorn.io/v1beta2", "backups": "postgresql.cnpg.io/v1", "scheduled-backups": "postgresql.cnpg.io/v1",
 		"cnpg-cluster": "postgresql.cnpg.io/v1", "cronjob": "batch/v1", "jobs": "batch/v1", "etcd": "k3s.cattle.io/v1"}
 	apiVersion := apiVersions[r]
+	if kind == "EndpointSlice" {
+		apiVersion = "discovery.k8s.io/v1"
+	}
 	if apiVersion == "" {
 		apiVersion = "v1"
 	}
@@ -368,6 +378,25 @@ func natsRateLabels(stream, server string) []string {
 		"server_name", server, "server_id", "SRV" + server, "stream_name", stream, "stream_leader", server, "is_stream_leader", "true"}
 }
 
+// leaderSeries is the selector of a stream's own series on its leader.
+func leaderSeries(stream, server string) string {
+	return fmt.Sprintf(`nats_stream_last_seq{stream_name=%q,account="$G",server_name=%q,server_id=%q,is_stream_leader="true"}`, stream, server, "SRV"+server)
+}
+
+// usedOn is a kubelet's reading of a claim's volume, rootOn a node
+// exporter's of its root filesystem, diskOn a Longhorn manager's of a disk.
+func usedOn(v, ns, claim string) obj {
+	return sample(v, "job", "kubelet", "metrics_path", "/metrics", "instance", "10.0.0.1:10250", "node", "dpi1", "namespace", ns, "persistentvolumeclaim", claim)
+}
+
+func rootOn(v, instance string) obj {
+	return sample(v, "job", "node-exporter", "instance", instance, "device", "/dev/nvme0n1p2", "fstype", "ext4", "mountpoint", "/")
+}
+
+func diskOn(v, node, disk string) obj {
+	return sample(v, "job", "longhorn-backend", "node", node, "disk", disk)
+}
+
 // promAnswers maps a query substring to its answer; the first match wins.
 var promAnswers = []struct {
 	match string
@@ -383,31 +412,41 @@ var promAnswers = []struct {
 	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600-86400+60), vector(sample("172", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[1d] @ %d)`, now.Unix()-600), vector(sample("78802", "type", "quote"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"} offset 30d`, vector(
-		sample("1000000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
-		sample("4000000000", "namespace", "observability", "persistentvolumeclaim", "vmsingle-vmstack"),
-		sample("1000000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-logs-victoria-logs-single-server-0"),
-		sample("100000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-traces-vt-single-server-0"))},
+		usedOn("1000000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("4000000000", "observability", "vmsingle-vmstack"),
+		usedOn("1000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("100000000", "observability", "server-volume-victoria-traces-vt-single-server-0"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"} offset 7d`, vector(
-		sample("2000000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
-		sample("4500000000", "namespace", "observability", "persistentvolumeclaim", "vmsingle-vmstack"),
-		sample("1500000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-logs-victoria-logs-single-server-0"),
-		sample("150000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-traces-vt-single-server-0"))},
+		usedOn("2000000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("4500000000", "observability", "vmsingle-vmstack"),
+		usedOn("1500000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("150000000", "observability", "server-volume-victoria-traces-vt-single-server-0"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"}`, vector(
-		sample("2700000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
-		sample("4600000000", "namespace", "observability", "persistentvolumeclaim", "vmsingle-vmstack"),
-		sample("2000000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-logs-victoria-logs-single-server-0"),
-		sample("200000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-traces-vt-single-server-0"),
-		sample("50000000000", "namespace", "openbao", "persistentvolumeclaim", "data-openbao-0"))},
-	{`node_filesystem_size_bytes`, vector(sample("250000000000", "instance", "10.0.0.1:9100"), sample("250000000000", "instance", "10.0.0.2:9100"))},
-	{`node_filesystem_avail_bytes`, vector(sample("100000000000", "instance", "10.0.0.1:9100"), sample("90000000000", "instance", "10.0.0.2:9100"))},
-	{`longhorn_disk_capacity_bytes`, vector(sample("200000000000", "node", "tpi1"), sample("200000000000", "node", "dpi1"))},
-	{`longhorn_disk_usage_bytes`, vector(sample("50000000000", "node", "tpi1"), sample("60000000000", "node", "dpi1"))},
+		usedOn("2700000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("4600000000", "observability", "vmsingle-vmstack"),
+		usedOn("2000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("200000000", "observability", "server-volume-victoria-traces-vt-single-server-0"),
+		usedOn("50000000000", "openbao", "data-openbao-0"))},
+	{`node_filesystem_size_bytes`, vector(rootOn("250000000000", "10.0.0.1:9100"), rootOn("250000000000", "10.0.0.2:9100"))},
+	{`node_filesystem_avail_bytes`, vector(rootOn("100000000000", "10.0.0.1:9100"), rootOn("90000000000", "10.0.0.2:9100"))},
+	{`longhorn_disk_capacity_bytes`, vector(diskOn("200000000000", "tpi1", "disk-a"), diskOn("150000000000", "dpi1", "disk-a"), diskOn("50000000000", "dpi1", "disk-b"))},
+	{`longhorn_disk_usage_bytes`, vector(diskOn("50000000000", "tpi1", "disk-a"), diskOn("40000000000", "dpi1", "disk-a"), diskOn("20000000000", "dpi1", "disk-b"))},
+	// the store holds the kubelet's scrapes of 7 and 30 days back
+	{`up{job="kubelet"} offset`, vector(sample("4", "job", "kubelet"))},
 	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000", dbLabels...))},
 	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000", dbLabels...))},
-	// each stream's leader's own series (jszStreams below names the leaders)
-	{`nats_stream_last_seq{stream_name="EVENTS",account="$G",server_name="nats-0",server_id="SRVnats-0",is_stream_leader="true"}`, vector(sample("2000", natsRateLabels("EVENTS", "nats-0")...))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET",account="$G",server_name="nats-2",server_id="SRVnats-2",is_stream_leader="true"}`, vector(sample("500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS",account="$G",server_name="nats-1",server_id="SRVnats-1",is_stream_leader="true"}`, vector(sample("3", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	// each stream's leader's own series (jszStreams below names the
+	// leaders): what it counted over the day, and its sequence number at
+	// the day's two ends
+	{"increase(" + leaderSeries("EVENTS", "nats-0"), vector(sample("2000", natsRateLabels("EVENTS", "nats-0")...))},
+	{"increase(" + leaderSeries("SCHWAB_MARKET", "nats-2"), vector(sample("500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{"increase(" + leaderSeries("SCHWAB_TOKENS", "nats-1"), vector(sample("3", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	{leaderSeries("EVENTS", "nats-0") + " offset 1d", vector(sample("98000", natsRateLabels("EVENTS", "nats-0")...))},
+	{leaderSeries("SCHWAB_MARKET", "nats-2") + " offset 1d", vector(sample("8500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{leaderSeries("SCHWAB_TOKENS", "nats-1") + " offset 1d", vector(sample("37", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	{leaderSeries("EVENTS", "nats-0"), vector(sample("100000", natsRateLabels("EVENTS", "nats-0")...))},
+	{leaderSeries("SCHWAB_MARKET", "nats-2"), vector(sample("9000000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{leaderSeries("SCHWAB_TOKENS", "nats-1"), vector(sample("40", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
 	{`vm_data_size_bytes`, vector(sample("4000000000", vmStore...))},
 	{`vm_rows_added_to_storage_total`, vector(sample("90000000", vmStore...))},
 	{`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, vector(sample("1", "name", "retentionPeriod", "job", "vmsingle-vmstack", "instance", "10.42.5.93:8428", "value", "30d"))},
@@ -489,7 +528,7 @@ func jszConsumer(name, leader string, filters []string, pending int64) obj {
 }
 
 func jsz(server string) obj {
-	return obj{"server_id": "SRV" + server, "account_details": arr{obj{"name": "$G", "stream_detail": arr{
+	return obj{"server_id": "SRV" + server, "accounts": 1, "streams": 3, "account_details": arr{obj{"name": "$G", "stream_detail": arr{
 		jszStream(server, "EVENTS", "nats-0", []string{"events.>"}, 10000, 134000000, 134217728,
 			arr{jszConsumer("market-store-events", "nats-0", []string{"events.>"}, 0)}),
 		jszStream(server, "SCHWAB_MARKET", "nats-2", []string{"market.quote.>", "market.option.>"}, 900000, 290000000, 1073741824,
@@ -535,9 +574,13 @@ func node(name, ip string) obj {
 
 func pod(ns, name, phase, owner string, containers []string, claims ...string) obj {
 	cs, st := arr{}, arr{}
+	state := obj{"running": obj{"startedAt": ago(day)}}
+	if phase != "Running" {
+		state = obj{"terminated": obj{"exitCode": 0}}
+	}
 	for _, c := range containers {
 		cs = append(cs, obj{"name": c})
-		st = append(st, obj{"name": c, "ready": phase == "Running"})
+		st = append(st, obj{"name": c, "ready": phase == "Running", "state": state})
 	}
 	vols := arr{obj{"name": "tmp", "emptyDir": obj{}}}
 	for _, c := range claims {
@@ -548,13 +591,45 @@ func pod(ns, name, phase, owner string, containers []string, claims ...string) o
 		k, n, _ := strings.Cut(owner, "/")
 		md["ownerReferences"] = arr{obj{"kind": k, "name": n}}
 	}
-	return obj{"metadata": md, "status": obj{"phase": phase, "containerStatuses": st}, "spec": obj{"containers": cs, "volumes": vols}}
+	return obj{"metadata": md, "status": obj{"phase": phase, "podIP": podIP(name), "containerStatuses": st}, "spec": obj{"nodeName": "dpi1", "containers": cs, "volumes": vols}}
+}
+
+// podIP is a pod's address: the two stores' are the instances of their own
+// metrics (vmStore, vlStore).
+func podIP(name string) string {
+	switch {
+	case strings.HasPrefix(name, "vmsingle-vmstack-"):
+		return "10.42.5.93"
+	case strings.HasPrefix(name, "victoria-logs-"):
+		return "10.42.7.167"
+	}
+	n := 0
+	for _, b := range []byte(name) {
+		n = (n*31 + int(b)) % 250
+	}
+	return fmt.Sprintf("10.42.9.%d", n+1)
+}
+
+// endpointSlice is what a store's Service routes to: the store's one pod.
+func endpointSlice(service, pod string) obj {
+	return obj{"metadata": obj{"name": service + "-x1", "labels": obj{"kubernetes.io/service-name": service}}, "addressType": "IPv4",
+		"endpoints": arr{obj{"addresses": arr{podIP(pod)}, "conditions": obj{"ready": true, "serving": true, "terminating": false},
+			"targetRef": obj{"kind": "Pod", "namespace": "observability", "name": pod, "uid": uidOf("Pod", "observability", pod)}}}}
+}
+
+// lhNode is a node Longhorn manages, with its disks.
+func lhNode(name string, disks ...string) obj {
+	ds := obj{}
+	for _, d := range disks {
+		ds[d] = obj{"path": "/var/lib/longhorn", "allowScheduling": true}
+	}
+	return obj{"metadata": obj{"name": name}, "spec": obj{"disks": ds}}
 }
 
 func backup(cluster, phase string, stopped time.Duration) obj {
 	st := obj{"phase": phase}
 	if phase == "completed" {
-		st["stoppedAt"] = ago(stopped)
+		st["stoppedAt"], st["startedAt"], st["backupId"] = ago(stopped), ago(stopped+30*time.Minute), "id-"+cluster+"-"+ago(stopped)
 	}
 	return obj{"metadata": obj{"creationTimestamp": ago(stopped + time.Hour)}, "spec": obj{"cluster": obj{"name": cluster}}, "status": st}
 }
@@ -633,7 +708,7 @@ var fixed = map[string][]byte{
 	}}),
 	"nodes": js(obj{"items": arr{node("dpi1", "10.0.0.1"), node("tpi1", "10.0.0.2"), node("fw1", "10.0.0.3")}}),
 	// fw1 is a node Longhorn does not manage
-	"longhorn-nodes": js(obj{"items": arr{obj{"metadata": obj{"name": "dpi1"}}, obj{"metadata": obj{"name": "tpi1"}}}}),
+	"longhorn-nodes": js(obj{"items": arr{lhNode("dpi1", "disk-a", "disk-b"), lhNode("tpi1", "disk-a")}}),
 	"backups": js(obj{"items": arr{
 		backup("timescaledb", "completed", 2*day), backup("timescaledb", "completed", day), backup("timescaledb", "failed", 3*day),
 		backup("other", "completed", time.Hour),
@@ -658,9 +733,12 @@ var fixed = map[string][]byte{
 	}}),
 	"vm-tsdb": js(obj{"status": "success", "data": obj{"totalSeries": 120000,
 		"seriesCountByMetricName": arr{obj{"name": "kube_pod_status_phase", "value": 600}, obj{"name": "up", "value": 40}}}}),
-	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","container":"go-paper-trader"}
-{"rows":"92708","namespace":"observability","container":"vector"}
+	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","pod":"go-paper-trader-7d9f-abcde","container":"go-paper-trader"}
+{"rows":"92708","namespace":"observability","pod":"vector-x2x4z","container":"vector"}
 `),
+	"endpoints vmsingle-vmstack":                          js(obj{"items": arr{endpointSlice("vmsingle-vmstack", "vmsingle-vmstack-5c4-xyz")}}),
+	"endpoints victoria-logs-victoria-logs-single-server": js(obj{"items": arr{endpointSlice("victoria-logs-victoria-logs-single-server", "victoria-logs-victoria-logs-single-server-0")}}),
+	"endpoints victoria-traces-vt-single-server":          js(obj{"items": arr{endpointSlice("victoria-traces-vt-single-server", "victoria-traces-vt-single-server-0")}}),
 	"vt-metrics": []byte(fmt.Sprintf(vtMetrics, now.Add(-10*day).Unix())),
 }
 

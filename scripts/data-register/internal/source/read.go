@@ -235,14 +235,10 @@ func GuardFor(rels *Index, target, timeCol string) (*Guard, value.Lookup) {
 
 // ---- metrics
 
-// Values is each sample's value of kind k keyed by its labels (see KeyedBy).
-func (v *Vector) Values(k value.Kind, labels ...string) map[string]value.Value {
-	return asValues(k, v.keyedSamples(joined(labels), labels...))
-}
-
-// ValuesBy is KeyedBy with values of kind k.
-func (v *Vector) ValuesBy(k value.Kind, key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]value.Value {
-	return asValues(k, v.keyedSamples(key, labels...))
+// Values is each sample's value of kind k keyed by its labels (see
+// KeyedBy); every sample must carry want, the labels the selector named.
+func (v *Vector) Values(k value.Kind, want map[string]string, labels ...string) map[string]value.Value {
+	return asValues(k, v.samplesOf(want, joined(labels), labels...))
 }
 
 func asValues(k value.Kind, m map[string]vsample) map[string]value.Value {

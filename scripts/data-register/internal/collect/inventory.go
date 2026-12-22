@@ -22,9 +22,14 @@ type inventory struct {
 	// running: namespace/container of every container of a Running pod in
 	// the register's scope, as the API server lists them
 	// running is, per namespace/container, the owners whose pods may run
-	// a container of that name now: true when its status says ready,
-	// false when its readiness cannot be read (it may be running)
+	// a container of that name now: true when its state says running,
+	// false when its state cannot be read (it may be running)
 	running map[string]map[string]bool
+	// logPods is the owner behind each namespace/pod/container that runs
+	// or may run now: which lines of a log are a listed pod's
+	logPods map[string]string
+	// holders is the pods that may hold each claim now
+	holders map[string][]*source.Doc
 	// volumes: the volume list was read; volProblems are the problems of
 	// every read the volume table was built from, which each dataset
 	// measured from a volume carries.
@@ -161,14 +166,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		}
 		return s.Num(path, k)
 	}
-	var subjects []value.Value
-	for _, cp := range copies {
-		var subs []value.Value
-		for _, x := range cp.D.OptItems("config.subjects") {
-			subs = append(subs, x.SelfName(c.names, value.NSubject, name))
-		}
-		subjects = append(subjects, value.ListOf(subs...))
-	}
+	subjects := each(func(d *source.Doc) value.Value { return d.Subjects(c.names, name) })
 	st := snapshot.Stream{
 		Name:      c.names.N(value.NStream, name, ""),
 		Retention: value.Agree(value.Word, each(func(d *source.Doc) value.Value { return d.Enum("config.retention", "stream.retention") })...),
@@ -284,10 +282,24 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		roster = replicas
 	}
 	st.ConsumersListed = consumersListed(authoritative, conflict, mine, s.OptNum("state.consumer_count", value.Count, value.Unread(value.Count, value.Missing)), roster, copies, kidx)
-	for _, cname := range mine.Keys() {
+	// every consumer any copy lists: a consumer can live on some of the
+	// stream's servers only, and one the leader's own list lacks is a
+	// consumer all the same (phase 1ma)
+	listed := map[string]bool{}
+	for _, x := range append([]*source.Index{mine}, kidx...) {
+		for _, cname := range x.Keys() {
+			listed[cname] = true
+		}
+	}
+	cnames := make([]string, 0, len(listed))
+	for cname := range listed {
+		cnames = append(cnames, cname)
+	}
+	sort.Strings(cnames)
+	for _, cname := range cnames {
 		k, kl := mine.Get(cname)
 		var kc []source.Copy
-		kdup := kl != value.Found
+		kdup := kl != value.Found && kl != value.Absent
 		for i, cp := range copies {
 			switch x, l := kidx[i].Get(cname); l {
 			case value.Found:
@@ -295,6 +307,9 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 			case value.Ambiguous:
 				kdup = true
 			}
+		}
+		if kl == value.Absent && len(kc) > 0 {
+			k = kc[0].D
 		}
 		klead, _, kl2 := source.Leader(kc)
 		kconflict := conflict || kdup || kl2 == value.Ambiguous || kl2 == value.Incomplete
@@ -661,7 +676,8 @@ func (c *Collector) readPods() error {
 	rss := source.IndexBy(rsl.Items("items"), rsl.OK(), source.ByNamespacedName)
 	idx := source.IndexBy(pods.Items("items"), pods.OK(), source.ByNamespacedName)
 	held := map[string][]owned{}
-	running := map[string]map[string]bool{}
+	holders := map[string][]*source.Doc{}
+	running, logPods := map[string]map[string]bool{}, map[string]string{}
 	inScope := map[string]bool{}
 	for _, ns := range c.Cfg.Scope {
 		inScope[ns] = true
@@ -681,20 +697,11 @@ func (c *Collector) readPods() error {
 			return fmt.Errorf("pod %s: its volumes could not be read", key)
 		}
 		owner, uid := c.ownerOf(key, pod, rss)
-		phase := pod.Enum("status.phase", "pod.phase")
-		// Unknown: the node stopped reporting, and the pod may run
-		unsure := !phase.Known() || value.Is(phase, "Unknown").True()
-		if ns, _, _ := strings.Cut(key, "/"); inScope[ns] && (value.Is(phase, "Running").True() || unsure) {
-			// a container runs when its own status says ready: a Running
-			// pod may hold a container still waiting (Codex review 369 #2).
-			// Readiness that cannot be read (no status, two statuses, a
-			// phase not read) is not "not running": that owner may run it,
-			// so it still makes the name shared (entry 4 #4).
-			spec := source.IndexBy(pod.Items("spec.containers"), pod.OK(), source.ByField("name"))
-			if !spec.Whole() {
+		if ns, name, _ := strings.Cut(key, "/"); inScope[ns] {
+			cts, ok := containersOf(pod)
+			if !ok {
 				return fmt.Errorf("pod %s: its containers could not be read", key)
 			}
-			st := source.IndexBy(pod.OptItems("status.containerStatuses"), pod.OK(), source.ByField("name"))
 			// an owner that cannot be named counts as one of its own: it
 			// still makes the container name shared
 			// and two incarnations of one owner (one kind and name, two
@@ -703,52 +710,103 @@ func (c *Collector) readPods() error {
 			if !owner.Known() {
 				who = "pod " + key
 			}
-			// a status for a container the spec does not list: the answer
-			// contradicts itself, so every container of it may run
-			names := spec.Keys()
-			inSpec := map[string]bool{}
-			for _, ct := range names {
-				inSpec[ct] = true
-			}
-			for _, ct := range st.Keys() {
-				if !inSpec[ct] {
-					unsure = true
-					names = append(names, ct)
-				}
-			}
-			for _, ct := range names {
-				ready := false
-				s, l := st.Get(ct)
-				if l == value.Found && !unsure {
-					f := s.Flag("ready")
-					if f.Known() && !f.True() {
-						continue // confirmed not ready: not running it now
-					}
-					ready = f.True()
-				}
+			for ct, runs := range cts {
 				k := ns + "/" + ct
 				if running[k] == nil {
 					running[k] = map[string]bool{}
 				}
 				if prev, seen := running[k][who]; seen {
-					ready = ready && prev
+					runs = runs && prev
 				}
-				running[k][who] = ready
+				running[k][who] = runs
+				logPods[ns+"/"+name+"/"+ct] = who
 			}
 		}
 		for _, cl := range claims {
 			held[cl] = append(held[cl], owned{owner, uid})
+			holders[cl] = append(holders[cl], pod)
 		}
 	}
 	if ps := pods.Problems(); len(ps) > 0 {
 		return fmt.Errorf("%s", ps[0].Words())
 	}
-	c.inv.running = running
+	c.inv.running, c.inv.logPods, c.inv.holders = running, logPods, holders
 	c.inv.owners = map[string]value.Value{}
 	for cl, os := range held {
 		c.inv.owners[cl] = agreeOwners(os)
 	}
 	return nil
+}
+
+// containerLists are the three places a pod lists containers, and where
+// each one's status is: an init container that never ends is a sidecar, a
+// debug container is ephemeral, and all of them write logs.
+var containerLists = [][2]string{
+	{"spec.containers", "status.containerStatuses"},
+	{"spec.initContainers", "status.initContainerStatuses"},
+	{"spec.ephemeralContainers", "status.ephemeralContainerStatuses"},
+}
+
+// containersOf is the containers of a pod that run now (true) or may
+// (false), from each one's own state, whatever the pod's phase: a Pending
+// pod runs its init containers, and a Running one may hold a container
+// still waiting (Codex review 369 #2) or one that fails its readiness probe
+// and runs (phase 1ma). One whose state cannot be read is not "not
+// running" (entry 4 #4), nor is any container of a pod whose node stopped
+// reporting or whose statuses name a container its spec does not. ok is
+// false when the containers themselves could not be read.
+func containersOf(pod *source.Doc) (cts map[string]bool, ok bool) {
+	phase := pod.Enum("status.phase", "pod.phase")
+	unsure := !phase.Known() || value.Is(phase, "Unknown").True()
+	// a pod no node has taken runs nothing, and has no statuses yet
+	if value.Is(phase, "Pending").True() && value.Not(pod.NonEmpty("spec.nodeName")).True() {
+		return nil, true
+	}
+	cts = map[string]bool{}
+	for _, at := range containerLists {
+		items := pod.OptItems(at[0])
+		if at[0] == "spec.containers" {
+			items = pod.Items(at[0])
+		}
+		spec := source.IndexBy(items, pod.OK(), source.ByField("name"))
+		if !spec.Whole() {
+			return nil, false
+		}
+		st := source.IndexBy(pod.OptItems(at[1]), pod.OK(), source.ByField("name"))
+		for _, ct := range st.Keys() {
+			if _, l := spec.Get(ct); l == value.Absent {
+				// the answer contradicts itself
+				unsure = true
+				cts[ct] = false
+			}
+		}
+		for _, ct := range spec.Keys() {
+			runs := false
+			if s, l := st.Get(ct); l == value.Found {
+				f := s.Running()
+				if f.Known() && !f.True() && !unsure {
+					continue
+				}
+				runs = f.True()
+			}
+			cts[ct] = runs
+		}
+	}
+	if unsure {
+		for ct := range cts {
+			cts[ct] = false
+		}
+	}
+	return cts, true
+}
+
+// storePod is the one pod that holds a store's claim: the pod the store's
+// numbers must come from.
+func (c *Collector) storePod(claim string) (source.Pod, bool) {
+	if ps := c.inv.holders[claim]; len(ps) == 1 {
+		return source.PodOf(ps[0])
+	}
+	return source.Pod{}, false
 }
 
 // owned is an owner as rendered and the uid of the object it names.
@@ -912,18 +970,35 @@ func (c *Collector) readVolumes() {
 		}
 		engines = source.IndexBy(active, whole, source.ByField("spec.volumeName"))
 	}
+	// each claim's series as the kubelet exposes it, not a maximum by
+	// claim: two kubelets reporting one claim are two readings of which one
+	// is current is not known, never the larger (phase 1ma)
+	kubelet := map[string]string{"job": "kubelet"}
 	used := func(offset string) map[string]value.Value {
 		v, p := c.src.PromQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), c.Cfg.VMBase,
-			`max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job="kubelet"}`+offset+`)`)
+			`kubelet_volume_stats_used_bytes{job="kubelet"}`+offset)
 		if p != nil {
 			return nil
 		}
-		return v.Values(value.Bytes, "namespace", "persistentvolumeclaim")
+		return v.Values(value.Bytes, kubelet, "namespace", "persistentvolumeclaim")
 	}
 	now, d7, d30 := used(""), used(" offset 7d"), used(" offset 30d")
-	// No volume at all 30 days back is the metrics store's retention, not a
-	// failed read: the column does not apply.
-	noHistory30 := d30 != nil && len(d30) == 0
+	// Whether the metrics store reaches back that far is its own answer: it
+	// holds the kubelet's scrapes of that time or it does not. No volume's
+	// sample there says only that no volume's sample was read.
+	reaches := func(offset string) value.Value {
+		v, p := c.src.PromQL("promql:scraped"+strings.ReplaceAll(offset, " ", "-"), c.Cfg.VMBase,
+			`count by (job) (up{job="kubelet"}`+offset+`)`)
+		if p != nil {
+			return value.Unread(value.Flag, value.ReadFailed)
+		}
+		n := v.AggregateOf(value.Count, kubelet)
+		if n.State == value.NotRead && n.Why == value.NoSample {
+			return value.Bool(false)
+		}
+		return value.Positive(n)
+	}
+	held7, held30 := reaches(" offset 7d"), reaches(" offset 30d")
 	get := func(m map[string]value.Value, k string, absent value.Reason) value.Value {
 		if m == nil {
 			return value.Unread(value.Bytes, value.ReadFailed)
@@ -967,7 +1042,7 @@ func (c *Collector) readVolumes() {
 		// under the same name: growth reaches back only within this claim's
 		// own life, and a claim whose creation cannot be read has no known
 		// history (Codex review 345 #3, e2#66, e4#39).
-		past := func(m map[string]value.Value, days float64) value.Value {
+		past := func(m map[string]value.Value, days float64, reach value.Value) value.Value {
 			age, ok := c.ageDays(v.Created)
 			switch {
 			case !ok:
@@ -975,14 +1050,10 @@ func (c *Collector) readVolumes() {
 			case age < days:
 				return value.NA(value.Bytes, value.Young)
 			}
-			return get(m, k, value.NoSample)
+			return value.When(reach, get(m, k, value.NoSample), value.NA(value.Bytes, value.NoSample))
 		}
-		g30 := value.Minus(value.Bytes, v.Used, past(d30, 30))
-		if noHistory30 {
-			g30 = value.NA(value.Bytes, value.NoSample)
-		}
-		v.Growth7d = value.When(nominal, value.NA(value.Bytes, ""), value.Minus(value.Bytes, v.Used, past(d7, 7)))
-		v.Growth30d = value.When(nominal, value.NA(value.Bytes, ""), g30)
+		v.Growth7d = value.When(nominal, value.NA(value.Bytes, ""), value.Minus(value.Bytes, v.Used, past(d7, 7, held7)))
+		v.Growth30d = value.When(nominal, value.NA(value.Bytes, ""), value.Minus(value.Bytes, v.Used, past(d30, 30, held30)))
 		v.DaysToFull = value.When(nominal, value.NA(value.Days, value.NoGrowth),
 			value.When(value.Positive(v.Growth7d),
 				value.Div(value.Days, value.Minus(value.Bytes, v.Capacity, v.Used), value.Scale(value.BytesDay, v.Growth7d, 1.0/7)),
@@ -1049,6 +1120,23 @@ func (c *Collector) longhornOf(pvc *source.Doc, pvs, lh *source.Index, lp *sourc
 	return longhornVolume(v, engines, ep)
 }
 
+// kubeletImages is the kubelet's default nodeStatusMaxImages: the most
+// images a node's status lists.
+const kubeletImages = 50
+
+// longhornJob is the scrape job of Longhorn's managers.
+const longhornJob = "longhorn-backend"
+
+// hasNode reports a series keyed node/disk for the node.
+func hasNode(m map[string]value.Value, node string) bool {
+	for k := range m {
+		if n, _, _ := strings.Cut(k, "/"); n == node {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Collector) readNodes() {
 	mark := c.src.Mark()
 	defer func() {
@@ -1061,27 +1149,26 @@ func (c *Collector) readNodes() {
 		c.s.NodesNotRead = true
 		return
 	}
-	ip := func(get func(string) (string, bool)) (string, bool) {
-		s, ok := get("instance")
-		h, _, _ := strings.Cut(s, ":")
-		return h, ok && h != ""
-	}
-	by := func(read, q string, keyed func(*source.Vector) map[string]value.Value) map[string]value.Value {
-		v, p := c.src.PromQL(read, c.Cfg.VMBase, q)
+	// Each series as scraped, not a maximum by address: two exporters
+	// answering for one address are ambiguous, never the larger of the two
+	// (Codex review 345 #3). The size and the free space are of one
+	// filesystem: the one mounted at /, on one device.
+	rootSize, _ := c.src.PromQL("promql:root-size", c.Cfg.VMBase, `node_filesystem_size_bytes{mountpoint="/"}`)
+	rootAvail, _ := c.src.PromQL("promql:root-avail", c.Cfg.VMBase, `node_filesystem_avail_bytes{mountpoint="/"}`)
+	size, avail := source.PairByHost(value.Bytes, rootSize, rootAvail, map[string]string{"mountpoint": "/"}, "device", "fstype")
+	// Each disk's own series, summed over the disks the node's Longhorn
+	// object lists: a disk with no sample leaves the total not known, and
+	// one the manager reports twice is not counted twice (phase 1ma).
+	lh := map[string]string{"job": longhornJob}
+	disks := func(read, metric string) map[string]value.Value {
+		v, p := c.src.PromQL(read, c.Cfg.VMBase, metric+`{job="`+longhornJob+`"}`)
 		if p != nil {
 			return nil
 		}
-		return keyed(v)
+		return v.Values(value.Bytes, lh, "node", "disk")
 	}
-	byIP := func(v *source.Vector) map[string]value.Value { return v.ValuesBy(value.Bytes, ip, "instance") }
-	byNode := func(v *source.Vector) map[string]value.Value { return v.Values(value.Bytes, "node") }
-	// Each series as scraped, not a maximum by address: two exporters
-	// answering for one address are ambiguous, never the larger of the two
-	// (Codex review 345 #3).
-	size := by("promql:root-size", `node_filesystem_size_bytes{mountpoint="/"}`, byIP)
-	avail := by("promql:root-avail", `node_filesystem_avail_bytes{mountpoint="/"}`, byIP)
-	lcap := by("promql:longhorn-disk-cap", `sum by (node) (longhorn_disk_capacity_bytes)`, byNode)
-	luse := by("promql:longhorn-disk-used", `sum by (node) (longhorn_disk_usage_bytes)`, byNode)
+	lcap := disks("promql:longhorn-disk-cap", "longhorn_disk_capacity_bytes")
+	luse := disks("promql:longhorn-disk-used", "longhorn_disk_usage_bytes")
 	pick := func(m map[string]value.Value, k string, l value.Lookup) value.Value {
 		switch {
 		case l != value.Found:
@@ -1128,7 +1215,9 @@ func (c *Collector) readNodes() {
 		for _, im := range imgs {
 			sizes = append(sizes, im.Num("sizeBytes", value.Bytes))
 		}
-		nd.ImageCount = value.CountOf(len(groups), whole, int64(len(imgs)))
+		// the kubelet reports at most its nodeStatusMaxImages: a list that
+		// long may be cut short, and is not the node's count
+		nd.ImageCount = value.CountOf(len(groups), whole && len(imgs) < kubeletImages, int64(len(imgs)))
 		nd.ImageBytes = value.When(value.Positive(nd.ImageCount), value.Sum(value.Bytes, sizes...), value.Of(value.Bytes, 0))
 		addr, al := source.NodeIP(n)
 		if al == value.Found && byAddr[addr] > 1 {
@@ -1138,22 +1227,22 @@ func (c *Collector) readNodes() {
 		if lhNodes == nil {
 			nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, value.ReadFailed), value.Unread(value.Bytes, value.ReadFailed)
 		} else {
-			switch _, l := lhNodes.Get(name); l {
+			switch ln, l := lhNodes.Get(name); l {
 			case value.Absent:
 				// not a Longhorn node, unless Longhorn's own metrics report a
 				// disk on it: then the list and the metrics disagree
-				_, hasCap := lcap[name]
-				_, hasUse := luse[name]
 				switch {
-				case hasCap || hasUse:
+				case hasNode(lcap, name) || hasNode(luse, name):
 					nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, value.Conflict), value.Unread(value.Bytes, value.Conflict)
 				case lcap == nil || luse == nil:
 					nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, value.ReadFailed), value.Unread(value.Bytes, value.ReadFailed)
 				default:
 					nd.LonghornCap, nd.LonghornUsage = value.NA(value.Bytes, ""), value.NA(value.Bytes, "")
 				}
+			case value.Found:
+				nd.LonghornCap, nd.LonghornUsage = source.DiskTotal(lcap, name, ln), source.DiskTotal(luse, name, ln)
 			default:
-				nd.LonghornCap, nd.LonghornUsage = pick(lcap, name, l), pick(luse, name, l)
+				nd.LonghornCap, nd.LonghornUsage = value.Unread(value.Bytes, l.Why()), value.Unread(value.Bytes, l.Why())
 			}
 		}
 		c.s.Nodes = append(c.s.Nodes, nd)
@@ -1184,13 +1273,24 @@ func (c *Collector) readDatabase() {
 	if p != nil {
 		c.warn(*p)
 	}
-	db.Growth7d = value.Minus(value.Bytes, db.Bytes, old.ScalarOf(value.Bytes, asked))
+	then := old.ScalarOf(value.Bytes, asked)
+	// The pod's name outlives the pod: the size 7 days back is this
+	// database's only if the volume it is on is older than that. One
+	// created since holds another database, whatever its pod was called
+	// (phase 1ma, as a claim's growth above).
 	switch v, l := c.s.Volume(c.Cfg.DB.Namespace + "/" + c.Cfg.DB.Pod); l {
 	case value.Found:
 		db.DaysToFull = v.DaysToFull
+		switch age, ok := c.ageDays(v.Created); {
+		case !ok:
+			then = value.Unread(value.Bytes, value.Missing)
+		case age < 7:
+			then = value.NA(value.Bytes, value.Young)
+		}
 	default:
-		db.DaysToFull = value.Unread(value.Days, l.Why())
+		db.DaysToFull, then = value.Unread(value.Days, l.Why()), value.Unread(value.Bytes, l.Why())
 	}
+	db.Growth7d = value.Minus(value.Bytes, db.Bytes, then)
 	c.s.Database = db
 }
 

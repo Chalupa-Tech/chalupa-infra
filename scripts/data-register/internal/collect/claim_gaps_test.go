@@ -180,6 +180,7 @@ func TestRosterGatesConsumersAndLimits(t *testing.T) {
 				}
 			}
 			m["stream_detail"] = keep
+			v.(map[string]any)["streams"] = len(keep)
 		}
 		return json.Marshal(v)
 	}}

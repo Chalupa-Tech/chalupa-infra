@@ -74,8 +74,6 @@ type Collector struct {
 	names value.Names
 	s     *snapshot.Snapshot
 	inv   inventory
-	// storePins binds each store job's reads to one instance
-	storePins map[string]*source.Pin
 }
 
 // Calls is every call the last Collect made, in order (for tests).

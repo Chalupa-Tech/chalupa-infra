@@ -216,9 +216,9 @@ func TestKeyedMultiLabelAndBy(t *testing.T) {
 	if got := v.keyed("ns", "pod"); got["n/p"] != 7 {
 		t.Errorf("keyed: %v", got)
 	}
-	by := v.By("ns", value.Bytes)
-	if x := by["n"]; x.Kind != value.Bytes || x.F() != 7 {
-		t.Errorf("by: %v", by)
+	want := map[string]string{"pod": "p"}
+	if x := v.Values(value.Bytes, want, "ns")["n"]; x.Kind != value.Bytes || x.F() != 7 {
+		t.Errorf("values: %v", x)
 	}
 	if len(f.ProblemsSince(m)) != 0 {
 		t.Error("problems")
@@ -249,7 +249,7 @@ func TestFamiliesTimestampNotValue(t *testing.T) {
 	if p != nil {
 		t.Fatal(p)
 	}
-	if got := fs.Sum("vt_rows_ingested_total", nil, value.Count); got.F() != 5 || got.State != value.Measured {
+	if got := fs.Sum("vt_rows_ingested_total", "type", "", value.Count); got.F() != 5 || got.State != value.Measured {
 		t.Errorf("got %v", got)
 	}
 	// untyped, as in a body with no TYPE line
@@ -257,61 +257,96 @@ func TestFamiliesTimestampNotValue(t *testing.T) {
 	if p != nil {
 		t.Fatal(p)
 	}
-	if got := fs.Sum("vt_rows_ingested_total", map[string]string{"type": "a"}, value.Count); got.F() != 5 {
+	if got := fs.Sum("vt_rows_ingested_total", "type", "a", value.Count); got.F() != 5 {
 		t.Errorf("untyped: %v", got)
 	}
 }
 
 func TestFamiliesSumMatching(t *testing.T) {
-	text := `# TYPE m gauge
-m{type="alpha",x="1"} 1
-m{type="alpine",x="2"} 2
-m{type="beta",x="3"} 4
-`
-	fs, p, _, _ := fam(t, text)
+	fs, p, f, m := fam(t, "# TYPE m gauge\nm{type=\"alpha\"} 1\nm{type=\"alpine\"} 2\nm{type=\"beta\"} 4\n")
 	if p != nil {
 		t.Fatal(p)
 	}
-	if got := fs.Sum("m", nil, value.Count); got.F() != 7 {
+	if got := fs.Sum("m", "type", "", value.Count); got.F() != 7 {
 		t.Errorf("all: %v", got)
 	}
-	if got := fs.Sum("m", map[string]string{"type": "alpha"}, value.Count); got.F() != 1 {
-		t.Errorf("exact: %v", got)
-	}
-	if got := fs.Sum("m", map[string]string{"type~": "alp"}, value.Count); got.F() != 3 {
+	if got := fs.Sum("m", "type", "alp", value.Count); got.F() != 3 {
 		t.Errorf("substring: %v", got)
 	}
-	if got := fs.Sum("m", map[string]string{"type": "alp"}, value.Count); got.State != value.NotApplicable {
-		t.Errorf("exact must not match a substring: %v", got)
-	}
-	if got := fs.count("m", map[string]string{"type~": "alp"}); got != 2 {
-		t.Errorf("count: %d", got)
-	}
-	if l, good := fs.label("m", map[string]string{"x": "3"}, "type"); !good || l != "beta" {
+	if l, good := fs.label("m", map[string]string{"type": "beta"}, "type"); !good || l != "beta" {
 		t.Errorf("label: %q %v", l, good)
 	}
-	if _, good := fs.label("m", nil, "type"); good {
-		t.Error("label of several samples")
+	if ps := f.ProblemsSince(m); len(ps) != 0 {
+		t.Errorf("problems: %v", ps)
 	}
 }
 
-func TestFamiliesAbsentIsNotExposed(t *testing.T) {
-	fs, p, _, _ := fam(t, "# TYPE m gauge\nm 1\n")
-	if p != nil {
-		t.Fatal(p)
+// Phase 1ma, ranking: a sum is of the samples the recipe knows. A metric
+// split by another label, or by one more, is not that metric.
+func TestFamiliesSumNamesItsLabel(t *testing.T) {
+	for name, c := range map[string]struct{ body, by string }{
+		"another label":               {"m{kind=\"a\"} 1\n", "type"},
+		"one more label":              {"m{type=\"a\",x=\"1\"} 1\n", "type"},
+		"a label where none is known": {"m{type=\"a\"} 1\n", ""},
+		"no label":                    {"m 1\n", "type"},
+	} {
+		fs, p, f, m := fam(t, c.body)
+		if p != nil {
+			t.Fatal(p)
+		}
+		if got := fs.Sum("m", c.by, "", value.Count); got.Known() {
+			t.Errorf("%s: read as %v", name, got)
+		}
+		if ps := f.ProblemsSince(m); len(ps) != 1 || ps[0].Kind != Mismatch {
+			t.Errorf("%s: problems %v", name, ps)
+		}
 	}
-	got := fs.Sum("absent_metric", nil, value.Count)
-	if got.State != value.NotApplicable || got.Why != value.NotExposed {
-		t.Errorf("absent: %v", got)
-	}
-	// present family, no sample matching
-	got = fs.Sum("m", map[string]string{"nope": "x"}, value.Count)
-	if got.State != value.NotApplicable || got.Why != value.NotExposed {
-		t.Errorf("no match: %v", got)
+}
+
+// Phase 1ma, ranking: the recipe asks for metrics the store always has, so
+// one that is absent is not read, and the read says so; it is not "nothing
+// to count".
+func TestFamiliesAbsentIsNotRead(t *testing.T) {
+	for name, c := range map[string][3]string{
+		"no such metric":     {"absent_metric", "type", ""},
+		"no sample matching": {"m", "type", "x"},
+	} {
+		fs, p, f, m := fam(t, "# TYPE m gauge\nm{type=\"a\"} 1\n")
+		if p != nil {
+			t.Fatal(p)
+		}
+		if got := fs.Sum(c[0], c[1], c[2], value.Count); got.State != value.NotRead || got.Why != value.NotExposed {
+			t.Errorf("%s: %v", name, got)
+		}
+		if ps := f.ProblemsSince(m); len(ps) != 1 || ps[0].Kind != Missing {
+			t.Errorf("%s: problems %v", name, ps)
+		}
 	}
 	var nilf *Families
-	if got := nilf.Sum("m", nil, value.Count); got.State != value.NotRead {
+	if got := nilf.Sum("m", "", "", value.Count); got.State != value.NotRead {
 		t.Errorf("nil: %v", got)
+	}
+}
+
+// Phase 1ma, numeric: a sum is of the exporter's own text, exactly.
+func TestFamiliesSumIsExact(t *testing.T) {
+	for name, c := range map[string]struct {
+		body string
+		want float64
+		ok   bool
+	}{
+		"whole":                       {"m{type=\"a\"} 1e3\nm{type=\"b\"} 5\n", 1005, true},
+		"a value the float rounds":    {"m{type=\"a\"} 9007199254740993\n", 0, false},
+		"a sum the float rounds":      {"m{type=\"a\"} 9007199254740992\nm{type=\"b\"} 1\n", 0, false},
+		"a brace, a quote in a label": {"m{type=\"a}\\\" 9\"} 5 1764000000000\nm{type=\"b\"} 6\n", 11, true},
+	} {
+		fs, p, _, _ := fam(t, c.body)
+		if p != nil {
+			t.Fatal(p)
+		}
+		if got := fs.Sum("m", "type", "", value.Count); got.Known() != c.ok || c.ok && got.F() != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
 
@@ -422,7 +457,7 @@ func TestWholeNumbersFromTheWireText(t *testing.T) {
 	// and through a keyed read (Codex review 466 entry 10 #7)
 	for text, want := range map[string]bool{"5": true, "5.0000000000000001": false} {
 		v, _, _ := ok(t, body(sample(`"job":"j","instance":"i"`, text)))
-		if got := v.Values(value.Bytes, "instance")["i"]; got.Known() != want {
+		if got := v.Values(value.Bytes, map[string]string{"job": "j"}, "instance")["i"]; got.Known() != want {
 			t.Errorf("keyed bytes %q: %v, want known %v", text, got, want)
 		}
 	}

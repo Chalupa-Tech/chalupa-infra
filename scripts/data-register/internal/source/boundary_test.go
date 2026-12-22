@@ -47,6 +47,7 @@ var rawAllowed = map[string]string{
 	"Leader":               "named says whether the copies agree on a leader not among them: a state, not content",
 	"Literal":              "SQL quoting of this program's text",
 	"NodeIP":               "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
+	"PairByHost":           "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Problem.Read":         "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Problem.Valid":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Problem.Words":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
@@ -61,10 +62,8 @@ var rawAllowed = map[string]string{
 	"SQL.Database":         "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"SQL.Namespace":        "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"SQL.Pod":              "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
-	"Vector.By":            "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 	"Vector.Read":          "this program's own text or state (configuration, a read id, a log line, a flag), not a response's",
 	"Vector.Values":        "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
-	"Vector.ValuesBy":      "identity text from a response: collect's static check treats it as response text, so it may key a lookup but not decide by comparison",
 }
 
 func TestSourceExportsNoRawRead(t *testing.T) {
