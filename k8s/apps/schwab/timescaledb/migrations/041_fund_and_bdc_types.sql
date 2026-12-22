@@ -270,6 +270,18 @@ $function$;
 REVOKE ALL ON FUNCTION public.assign_security_ids(integer, jsonb) FROM PUBLIC;
 COMMENT ON COLUMN public.securities.security_class IS 'common, preferred, warrant, unit, right, adr, other, fund (a closed-end fund''s shares) or bdc (a business development company''s), as listing_snapshots says; the last one told, when a new name tells none. A security that moves among common, fund and bdc keeps its id';
 
+-- One made between the check at the top and the statement above would have kept its owner (as 031).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+              WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'assign_security_ids' AND r.rolname <> current_user) THEN
+    RAISE EXCEPTION '041: assign_security_ids is not owned by %', current_user;
+  END IF;
+END $$;
+
+-- The store completes a run by writing listing_snapshot_runs, whose trigger then reads listing_snapshots. The same
+-- order here, so this file waits for a completion under way, or it for this file, and never each for the other.
+LOCK TABLE public.listing_snapshot_runs IN SHARE ROW EXCLUSIVE MODE;
 LOCK TABLE public.listing_snapshots_latest IN ACCESS EXCLUSIVE MODE;
 ALTER TABLE public.listing_snapshots ADD COLUMN IF NOT EXISTS is_registered_fund boolean;
 ALTER TABLE public.listing_snapshots ADD COLUMN IF NOT EXISTS is_bdc boolean;

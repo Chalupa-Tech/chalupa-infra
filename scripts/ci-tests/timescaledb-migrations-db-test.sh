@@ -2617,8 +2617,9 @@ echo "== a company, a closed-end fund and a business development company are one
 class041() { sql "SELECT security_class FROM securities WHERE security_id = $(id031 "$1" "$2")"; }
 listing031 2090-04-11 "${keep[@]:1}" "ELLI|Ellington Credit|common|150" "AFCG|Advanced Flower|common|151" "ARCC|Ares Capital|other|153" "MEDL|Medallion|bdc|155" "OLDF|Old Fund|common|157" "HNDF|Handed Fund|fund|158" "PREF|Preferred Income Fund|preferred|154" "GONE|Gone Fund|fund|156" "TWIN|Twin Fund|fund|159"
 listing031 2090-04-12 "${keep[@]:1}" "ELLI|Ellington Credit|fund|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "NEWF|Old Fund|fund|157" "HNDF|Other Works|common|160" "PREF|Preferred Income Fund|fund|154"
-listing031 2090-04-13 "${keep[@]:1}" "ELLI|Ellington Credit|other|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "GONE|Gone Renamed|common|156" "TWIN|Twin Renamed|common|159" "TWIO|Twin Other|bdc|159"
+listing031 2090-04-13 "${keep[@]:1}" "ELLI|Ellington Credit|other|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "GONE|Gone Renamed|common|156" "TWIN|Twin Renamed|common|159" "TWIO|Twin Other|bdc|159" "MINT|New Fund|fund|161"
 assign031
+[ "$(class041 MINT 2090-04-13) $(class041 TWIO 2090-04-13)" = "fund bdc" ] || fail "041: a new fund and a new bdc are stored as $(class041 MINT 2090-04-13) and $(class041 TWIO 2090-04-13)"
 for want in "ELLI fund" "AFCG bdc" "ARCC bdc" "MEDL common"; do
   read -r s041 c041 <<<"$want"
   same031 "$s041" 2090-04-11 "$s041" 2090-04-13 "retyped among common, fund and bdc"
@@ -2629,6 +2630,11 @@ same031 GONE 2090-04-11 GONE 2090-04-13 "back under another type, by its number"
 other031 HNDF 2090-04-11 HNDF 2090-04-12 "a fund's symbol given to a company"
 other031 PREF 2090-04-11 PREF 2090-04-12 "preferred to fund, two kinds"
 other031 TWIN 2090-04-11 TWIN 2090-04-13 "a number that two of one kind have, of two types"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '041'"
+if out="$(migrate 2>&1)"; then fail "041 adopted a function marketstore owns"; fi
+grep -q "041: refusing to replace functions" <<<"$out" || fail "041: wrong refusal of marketstore's function: $out"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO CURRENT_USER"
+out="$(migrate 2>&1)" || fail "041 re-run: $out"
 run041="$(sql "SELECT gen_random_uuid()")"
 sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$run041', '2090-04-14', 'loading')"
 row041() { sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, security_class, is_registered_fund, is_bdc, raw, received_at)
