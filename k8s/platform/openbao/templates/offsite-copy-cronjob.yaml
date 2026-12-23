@@ -17,7 +17,7 @@
 # keeps every uploaded version for 30 days whatever this key does. Old
 # files expire by a B2 lifecycle rule on the bucket, not from here.
 #
-# Failure is caught by CronJobFailed; a job that stops running at all is
+# A failed scheduled run is caught by CronJobFailed; a job that stops running is
 # caught by the off-site clause in BackupsUnhealthy.
 apiVersion: v1
 kind: ServiceAccount

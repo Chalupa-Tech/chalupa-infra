@@ -969,10 +969,12 @@ tests:
         values: '0x82'
       - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960000", owner_kind="CronJob"}'
         values: '1x82'
-      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-backfill-1"}'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-backfill-29960000"}'
         values: '0x1 1x80'
-      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-backfill-1"}'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-backfill-29960000"}'
         values: '0x82'
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-backfill-29960000", owner_kind="CronJob"}'
+        values: '1x82'
     alert_rule_test:
       - eval_time: 30m
         alertname: PriceLoadFailed
@@ -984,7 +986,7 @@ tests:
               namespace: schwab-ddowell
               job_name: go-schwab-feed-prices-29960000
               severity: warning
-      - eval_time: 49h
+      - eval_time: 51h
         alertname: PriceLoadFailed
         exp_alerts: []
 
@@ -1020,10 +1022,12 @@ tests:
         values: '0x82'
       - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960000", owner_kind="CronJob"}'
         values: '1x82'
-      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-ok"}'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960001"}'
         values: '0x1 0x80'
-      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-ok"}'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960001"}'
         values: '0x82'
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960001", owner_kind="CronJob"}'
+        values: '1x82'
     alert_rule_test:
       - eval_time: 30m
         alertname: PriceLoadFailed
@@ -1035,7 +1039,7 @@ tests:
               namespace: schwab-ddowell
               job_name: go-schwab-feed-raw-daily-29960000
               severity: warning
-      - eval_time: 49h
+      - eval_time: 51h
         alertname: PriceLoadFailed
         exp_alerts: []
 
@@ -1071,10 +1075,12 @@ tests:
         values: '0x82'
       - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-log-29960000", owner_kind="CronJob"}'
         values: '1x82'
-      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-monthly-1"}'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-monthly-29960000"}'
         values: '0x1 1x80'
-      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-monthly-1"}'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-monthly-29960000"}'
         values: '0x82'
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-monthly-29960000", owner_kind="CronJob"}'
+        values: '1x82'
     alert_rule_test:
       - eval_time: 30m
         alertname: ForwardLogCheckFailed
@@ -1086,7 +1092,7 @@ tests:
               namespace: ranking-rig
               job_name: rig-verify-log-29960000
               severity: error
-      - eval_time: 49h
+      - eval_time: 51h
         alertname: ForwardLogCheckFailed
         exp_alerts: []
 

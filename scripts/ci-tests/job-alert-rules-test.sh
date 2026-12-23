@@ -47,26 +47,36 @@ for name in tested:
 (work / "rules.yaml").write_text(yaml.safe_dump({"groups": [{"name": "jobs", "rules": picked}]}, width=1000))
 
 # A Job ArgoCD applies has no owner, so CronJobFailed finds it by name.
-# Every manifest is listed here, with the names it can take.
+# Every Job document is listed here: its file, its metadata.name as written,
+# and the names that can become. Templates are not YAML, so this reads lines.
 decided = {
-    "apps/schwab/timescaledb/templates/migrate-job.yaml": ["timescaledb-migrate"],
-    "apps/schwab/go-market-store/templates/wait-for-migrations.yaml": ["go-market-store-wait-for-migrations"],
-    "apps/schwab/go-event-feed/templates/earnings-history.yaml": ["go-event-feed-earnings-history-1"],
-    "apps/sharadar/db/templates/migrate.yaml": ["sharadar-db-migrate", "sharadar-scratch-migrate"],
-    "apps/sharadar/canary.yaml": ["canary-seed"],
-    "platform/observability/templates/grafana-private-org.yaml": ["grafana-private-org-schwab-ddowell"],
-    "platform/observability/templates/grafana-sa-mint-claude-desktop-job.yaml": ["grafana-sa-mint-claude-desktop"],
-    "platform/observability/templates/gh-actions-telemetry-mint-job.yaml": ["gh-actions-telemetry-mint"],
+    ("apps/schwab/timescaledb/templates/migrate-job.yaml", "timescaledb-migrate"): ["timescaledb-migrate"],
+    ("apps/schwab/go-market-store/templates/wait-for-migrations.yaml", "go-market-store-wait-for-migrations"): ["go-market-store-wait-for-migrations"],
+    ("apps/schwab/go-event-feed/templates/earnings-history.yaml", "go-event-feed-earnings-history-{{ .Values.earningsHistory.run }}"): ["go-event-feed-earnings-history-1"],
+    ("apps/sharadar/db/templates/migrate.yaml", "{{ .Values.name }}-migrate"): ["sharadar-db-migrate", "sharadar-scratch-migrate"],
+    ("apps/sharadar/canary.yaml", "canary-seed"): ["canary-seed"],
+    ("platform/observability/templates/grafana-private-org.yaml", "grafana-private-org-schwab-ddowell"): ["grafana-private-org-schwab-ddowell"],
+    ("platform/observability/templates/grafana-sa-mint-claude-desktop-job.yaml", "grafana-sa-mint-claude-desktop"): ["grafana-sa-mint-claude-desktop"],
+    ("platform/observability/templates/gh-actions-telemetry-mint-job.yaml", "gh-actions-telemetry-mint"): ["gh-actions-telemetry-mint"],
     # Applied by hand: whoever applies it reads the result.
-    "apps/schwab/go-event-feed/jobs/filings-history.yaml": [],
+    ("apps/schwab/go-event-feed/jobs/filings-history.yaml", "go-event-feed-filings-history"): [],
 }
-found = {str(p.relative_to(root / "k8s")) for p in (root / "k8s").rglob("*.yaml")
-         if "charts" not in p.parts and re.search(r"(?m)^kind: Job\s*$", p.read_text())}
+found = set()
+for p in (root / "k8s").rglob("*"):
+    if p.suffix not in (".yaml", ".yml", ".tpl") or "charts" in p.parts:
+        continue
+    for doc in re.split(r"(?m)^---.*$", p.read_text()):
+        if not re.search(r"""(?m)^kind:[ \t]*["']?Job["']?[ \t]*(#.*)?$""", doc):
+            continue
+        name = re.search(r"(?m)^metadata:.*\n(?:[ \t]*#.*\n)*?  (?:generate)?[nN]ame:[ \t]*(.+?)[ \t]*$", doc)
+        found.add((str(p.relative_to(root / "k8s")), name.group(1).strip("\"'") if name else "?"))
 assert found == set(decided), "Job manifests not decided (add them here, and to CronJobFailed unless applied by hand): new %s, gone %s" % (
     sorted(found - set(decided)), sorted(set(decided) - found))
 ownerless = re.search(r'owner_kind="",job_name=~"([^"]+)"', rules["CronJobFailed"]["expr"]).group(1)
-for path, names in decided.items():
+for (path, written), names in decided.items():
+    shape = ".+".join(re.escape(part) for part in re.split(r"\{\{.*?\}\}", written))
     for n in names:
+        assert re.fullmatch(shape, n), "%s: %s is not a name of %s" % (path, n, written)
         assert re.fullmatch(ownerless, n), "%s: %s is not in CronJobFailed's list" % (path, n)
 
 def seconds(d):

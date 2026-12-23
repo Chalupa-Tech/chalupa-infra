@@ -1,5 +1,5 @@
 {{- define "jobs.notStartedByHand" -}}
-kube_job_owner{owner_kind="CronJob",job_name=~".+-[0-9]{8}"}
+kube_job_owner{owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
 or
 kube_job_owner{owner_kind=~"Cluster|HelmChart",namespace!~"db-(upgrade|replicas)-.+"}
 or
@@ -539,8 +539,8 @@ spec:
         #      upload, so "never" is absent_over_time over 48h; a plain
         #      absent() would fire after every k3s restart;
         #   4. OpenBao: the daily openbao-snapshot CronJob has not succeeded
-        #      in 48h, or has never succeeded. A failed run also fires
-        #      CronJobFailed; this clause catches a job that stops running.
+        #      in 48h, or has never succeeded. A failed scheduled run also
+        #      fires CronJobFailed; this clause catches a job that stops running.
         #   5. Off-site copy (phase-94a): the daily offsite-copy CronJob,
         #      which copies all three buckets to Backblaze B2, has not
         #      succeeded in 48h, or has never succeeded.
@@ -1140,7 +1140,8 @@ spec:
             and on (namespace, job_name)
             (time() - kube_job_created{namespace="schwab-ddowell"}) < 2 * 86400
             and on (namespace, job_name)
-            kube_job_owner{namespace="schwab-ddowell",owner_kind="CronJob",job_name=~".+-[0-9]{8}"}
+            kube_job_owner{namespace="schwab-ddowell",owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
+          keep_firing_for: 1h
           labels:
             severity: warning
           annotations:
@@ -1251,7 +1252,8 @@ spec:
             and on (namespace, job_name)
             (time() - kube_job_created{namespace="ranking-rig"}) < 2 * 86400
             and on (namespace, job_name)
-            kube_job_owner{namespace="ranking-rig",owner_kind="CronJob",job_name=~".+-[0-9]{8}"}
+            kube_job_owner{namespace="ranking-rig",owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
+          keep_firing_for: 1h
           labels:
             severity: error
           annotations:
@@ -1349,7 +1351,8 @@ spec:
         # One alert for a failed Job, and only for one nobody started by
         # hand. It counts:
         #   - a CronJob's own run, named <cronjob>-<scheduled minute>
-        #     (8 digits). The owner alone is not enough: `kubectl create job
+        #     (8 digits, 29000000 or more, so that a date appended by hand
+        #     is not one). The owner alone is not enough: `kubectl create job
         #     --from=cronjob/...` sets it too, as the sharadar runs do;
         #   - a Job an operator in the cluster made (CNPG, k3s Helm),
         #     outside the database rehearsal namespaces sessions create;
@@ -1363,7 +1366,12 @@ spec:
         # on a retry says nothing. This replaces the stock KubeJobFailed
         # (values.yaml). Price load and forward log Jobs have rules of their
         # own above and are left to them. keep_firing_for: a metrics gap must
-        # not resolve the alert and send it again.
+        # not resolve the alert and send it again. So a Job made again under
+        # the same name (an ArgoCD hook) that fails within that hour is not
+        # announced a second time.
+        # Sent once, with two exceptions (alertmanager-config.yaml): again
+        # every 30 days while the Job exists, and once more after Alertmanager
+        # restarts, which loses its record of what it sent.
         - alert: CronJobFailed
           expr: |
             max by (namespace, job_name) (kube_job_failed{condition="true"} > 0)
@@ -1380,7 +1388,7 @@ spec:
             severity: warning
           annotations:
             summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} failed"
-            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. This is sent once. It stays firing until the Job is deleted or its TTL removes it."
+            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, and is not repeated for 30 days."
 
         # The stock rule (switched off in values.yaml) without the Jobs
         # started by hand: a session's one-off may run for a day on purpose.

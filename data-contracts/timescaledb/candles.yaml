@@ -68,7 +68,7 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with WAL archiving; the offsite-copy CronJob copies the buckets to Backblaze B2 (k8s/apps/schwab/timescaledb/templates/scheduled-backup.yaml)
   - property: lossSignal
-    value: { signal: "candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter", alert: "none on rows; CronJobFailed for a failed backfill run" }
+    value: { signal: "candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter", alert: "none on rows; CronJobFailed for a failed scheduled backfill run" }
   - property: alerts
     value:
       - CronJobFailed, severity warning, sent once, covers a failed scheduled go-schwab-feed-backfill Job; one started by hand raises nothing (k8s/platform/observability/templates/alert-rules.yaml)

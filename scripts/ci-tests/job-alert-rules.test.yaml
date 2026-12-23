@@ -649,3 +649,15 @@ tests:
       - eval_time: 13h
         alertname: KubeJobNotCompleted
         exp_alerts: []
+
+  - name: 'a hand run named with a date does not alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="openbao", job_name="offsite-copy-20261223", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="openbao", job_name="offsite-copy-20261223", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []

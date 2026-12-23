@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (alert-triage phase 27: a failed Job alerts once, and only one nobody started by hand)
 
-- `CronJobFailed` replaces itself and the stock `KubeJobFailed`, which both fired for every failed Job. It is now a warning, and counts a CronJob's own run (`<cronjob>-<8 digits>`), a Job CNPG or k3s Helm made, and the ArgoCD hook and applied Jobs it names. A one-off Job, or one started by hand from a CronJob, alerts nobody.
+- `CronJobFailed` replaces itself and the stock `KubeJobFailed`, which both fired for every failed Job. It is now a warning, and counts a CronJob's own run (`<cronjob>-<scheduled minute>`), a Job CNPG or k3s Helm made, and the ArgoCD hook and applied Jobs it names. A one-off Job, or one started by hand from a CronJob, alerts nobody.
   `PriceLoadFailed` and `ForwardLogCheckFailed` count only the CronJob's own runs, and `CronJobFailed` leaves their Jobs to them.
-- Discord is told of a failed Job once: its own Alertmanager route, one group per Job, `repeat_interval: 720h` and no "resolved" message. vmalertmanager's retention goes from 120h to 744h so that the sent message is remembered that long.
+- Discord is told of a failed Job once, not every 4 hours: its own Alertmanager route, one group per Job, `repeat_interval: 720h` and no "resolved" message. A Job that still exists after 30 days is sent again, as is every failed one after Alertmanager restarts. vmalertmanager's retention goes from 120h to 744h so that the sent message is remembered that long.
 - `KubeJobNotCompleted` (a Job active over 12 hours) leaves out the same Jobs started by hand.
 - `KubeStatefulSetUpdateNotRolledOut` waits a day instead of 15 minutes, so a rollout held on purpose with a partition does not alert.
 - A new Job manifest fails `scripts/ci-tests/job-alert-rules-test.sh` until it is listed there.

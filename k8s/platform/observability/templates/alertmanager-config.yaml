@@ -41,6 +41,8 @@ stringData:
         # final, so a reminder says nothing new for as long as the Job
         # exists. One group per Job, so a second failure is its own message.
         # "resolved" would only mean the Job was deleted, so it is not sent.
+        # A Job that still exists after 30 days is sent again, and so is every
+        # failed one after Alertmanager restarts (its record is an emptyDir).
         # repeat_interval must not exceed vmalertmanager's retention
         # (values.yaml), or the message is sent again when that runs out.
         - matchers:
