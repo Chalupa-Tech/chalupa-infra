@@ -10,8 +10,8 @@ would have), and so are steps named with --skip.
 Only a subset of the expression language is supported, and anything outside it
 is a harness error: context paths (inputs, secrets, needs, github, steps),
 'single-quoted' strings, true/false/null, ==, !=, &&, ||, !, parentheses and
-the status functions success(), failure(), always() and cancelled() (never
-cancelled here), and toJSON(<context path>), where a path may end in
+the status functions success(), failure(), always() and cancelled() (a job
+run here is never cancelled), and toJSON(<context path>), where a path may end in
 `.*.<name>` over a list. As on GitHub, a step whose `if:` names no status function
 runs only while every step before it succeeded, and one that names one, such
 as `!cancelled()`, runs after a failure too. A step with `continue-on-error`
@@ -78,6 +78,8 @@ class Ctx:
         self.contexts = contexts
         # Whether a step of the job has failed: what the status functions read.
         self.failed = False
+        # Whether the run was cancelled: only a test that evaluates conditions sets it.
+        self.cancelled = False
 
     def lookup(self, path):
         root, *rest = path.split(".")
@@ -185,8 +187,8 @@ class Ctx:
                 operand_done()
             elif m["call"]:
                 # Function names are case-insensitive on GitHub.
-                status = {"success": not self.failed, "failure": self.failed,
-                          "always": True, "cancelled": False}
+                status = {"success": not (self.failed or self.cancelled), "failure": self.failed,
+                          "always": True, "cancelled": self.cancelled}
                 name = m["call"].lower()
                 if name not in status:
                     harness_error(f"unsupported function {m['call']}()")

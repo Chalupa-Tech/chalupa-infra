@@ -333,8 +333,8 @@ class PrChecks(Case):
         self.assertEqual((got["title"], got["changelog"]), ("bad", "bad"))
 
     def test_a_check_that_breaks_is_a_failure_and_hides_nothing(self):
-        got = self.run_step("x", env={"PR_LABELS": "{"})
-        self.assertEqual((got["title"], got["changelog"]), ("bad", "bad"))
+        got = self.run_step(env={"PR_LABELS": "{"})
+        self.assertEqual((got["title"], got["changelog"]), ("ok", "bad"))
         self.assertIn("The check itself failed", got["changelog_why"])
 
     def test_a_title_cannot_write_an_output_or_a_command(self):
@@ -342,16 +342,20 @@ class PrChecks(Case):
         self.assertEqual(got["title"], "bad")
         self.assertIn("x%0Atitle=ok%0A::error::mine %250A", got["title_why"])
         self.assertFalse([line for line in self.log.splitlines() if line.startswith("::")])
+        got = self.run_step("feat: x\ntitle=bad\n::error::mine")
+        self.assertEqual(got, {"title": "ok", "changelog": "ok"})
+        self.assertFalse([line for line in self.log.splitlines() if line.startswith("::")])
 
     def test_a_long_reason_still_fits_an_environment_variable(self):
-        # Every character at its longest once escaped or encoded.
+        # Every character at its longest once escaped or encoded. 20000 of them:
+        # the title is an environment variable itself, under the same limit.
         for char in ("%", "\U0001f600"):
             with self.subTest(char=char):
-                got = self.run_step(char * 60000)
+                got = self.run_step(char * 20000)
                 self.assertEqual(got["title"], "bad")
                 self.assertLess(len(got["title_why"].encode()), 128 * 1024 // 4)
                 self.assertTrue(got["title_why"].endswith("Change Scope job's log)"))
-                self.assertIn(pr_checks.escape(char) * 60000, self.log)
+                self.assertIn(pr_checks.escape(char) * 20000, self.log)
 
 
 class Workflows(unittest.TestCase):

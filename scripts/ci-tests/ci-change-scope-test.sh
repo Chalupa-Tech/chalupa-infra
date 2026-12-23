@@ -18,7 +18,8 @@
 #    cleared directory, with the call's configuration and the full history;
 #    the jobs that read more than the change never read Change Scope; Change
 #    Scope inherits the caller's permissions, and every other job of the
-#    Python and image workflows reads contents only (the Go jobs keep the
+#    Python and image workflows reads contents only, the two that
+#    report the title and the changelog nothing (the Go jobs keep the
 #    caller's, as before).
 # 3. Each workflow's Change Scope and the Python Tests job, run through
 #    workflow-job.py on a test merge commit: Change Scope answers "run" for
@@ -272,11 +273,12 @@ git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m mer
 
 json() { python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 
-# run_scope <workflow> [inputs JSON] [title]: Change Scope with the scope checkout put
+# run_scope <workflow> [inputs JSON] [title] [labels JSON]: Change Scope with the scope checkout put
 # where its checkout step would, an API it cannot read, and a stale scope
 # directory left in RUNNER_TEMP whose script would answer skip.
 run_scope() {
-  local wf="$1" inputs="${2:-}"
+  local wf="$1" inputs="${2:-}" labels="${4:-}"
+  [ -n "$labels" ] || labels='[{"name": "a"}]'
   [ -n "$inputs" ] || inputs='{"run_build": true}'
   # GitHub gives every declared input its default; `runner` is read by runs-on.
   inputs=$(python3 -c 'import json,sys; print(json.dumps({"runner": "", "changelog_files": False, "changelog_release_gate": False, **json.loads(sys.argv[1])}))' "$inputs")
@@ -287,7 +289,7 @@ run_scope() {
   cp -R "$ROOT/scripts" "$ROOT/lint" "$REPO/.ci-scope/"
   cp -R "$ROOT/.github/workflows" "$REPO/.ci-scope/.github/"
   cat > "$WORK/ctx.json" <<EOF
-{"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "base_ref": "main", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}, "title": $(json "${3:-docs: x}"), "labels": [{"name": "a"}]}}},
+{"inputs": $inputs, "github": {"event_name": "pull_request", "token": "x", "base_ref": "main", "event": {"pull_request": {"head": {"sha": "$HEAD_SHA"}, "title": $(json "${3:-docs: x}"), "labels": $labels}}},
  "runner": {"temp": $(json "$WORK/runner")}, "vars": {"CI_RUNNER": ""}, "secrets": {"GH_PAT": ""},
  "job": {"check_run_id": 7}}
 EOF
@@ -337,8 +339,11 @@ for name, expr in jobs["scope"]["outputs"].items():
     sid, key = re.fullmatch(r"\$\{\{ steps\.(\w+)\.outputs\.(\w+) \}\}", expr).groups()
     outs[name] = steps.get(sid, {}).get("outputs", {}).get(key, "")
 contexts = {"needs": {"scope": {"result": result, "outputs": outs}}, "github": {"event_name": "pull_request"}}
+# The scope job's own condition, with the inputs it was run with.
+if not wj.Ctx(json.load(open(f"{work}/ctx.json"))).condition(jobs["scope"]["if"]):
+    sys.exit("Change Scope would not run at all")
 ctx = wj.Ctx(contexts)
-ctx.failed = result != "success"
+ctx.failed, ctx.cancelled = result == "failure", result == "cancelled"
 said = []
 for jid, key in (("pr-title", "title"), ("check-changelog", "changelog")):
     if not ctx.condition(jobs[jid]["if"]):
@@ -370,7 +375,7 @@ for wf in $SHARED; do
   run_scope "$wf"; want_reports "a good title, no entry" "$wf" success "title skipped, changelog rejected"
   run_scope "$wf" "" "x"; want_reports "a bad title, no entry" "$wf" success "title rejected, changelog rejected"
 done
-git -C "$REPO" checkout -q pr; echo "- x" >> "$REPO/CHANGELOG.md"; git -C "$REPO" commit -qam "docs: entry"
+git -C "$REPO" checkout -q pr; printf '\n## [Unreleased]\n\n- x\n' >> "$REPO/CHANGELOG.md"; git -C "$REPO" commit -qam "docs: entry"
 OLD_HEAD=$HEAD_SHA; HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
 git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m merge pr
 for wf in $SHARED; do
@@ -391,6 +396,11 @@ for wf in $SHARED; do
   rm -f "$WORK/outputs.json"
   want_reports "no answer, Change Scope cancelled" "$wf" cancelled "title lost, changelog lost"
 done
+# The labels reach the check by name: the release gate wants `release-deferred`.
+run_scope go-ci-reusable.yml '{"run_build": true, "changelog_release_gate": true}'
+want_reports "release gate, another label" go-ci-reusable.yml success "title skipped, changelog rejected"
+run_scope go-ci-reusable.yml '{"run_build": true, "changelog_release_gate": true}' "" '[{"name": "a"}, {"name": "release-deferred"}]'
+want_reports "release gate, release-deferred" go-ci-reusable.yml success "title skipped, changelog skipped"
 # A caller with nothing to build (go-repo-template) is checked and decides nothing.
 run_scope go-ci-reusable.yml '{"run_build": false}' "x"
 want_reports "run_build off, a bad title" go-ci-reusable.yml success "title rejected, changelog skipped"

@@ -112,7 +112,8 @@ on:
         type: boolean
         default: false
 
-# Each job but Change Scope sets `permissions: contents: read`; Change Scope
+# Each job but Change Scope sets `permissions: contents: read`, or none at all
+# (the two that report the title and the changelog); Change Scope
 # inherits the caller's, so a caller that does not grant `checks: read` still
 # starts (and runs everything) rather than failing on a permission it lacks.
 
