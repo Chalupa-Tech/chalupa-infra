@@ -8,9 +8,23 @@
 # here too. `gh` and `curl` are stubs; `git` is the real one behind a wrapper
 # that logs each push and the credentials it would carry.
 #
-# Usage: scripts/ci-tests/release-deploy-test.sh
-# Needs: bash, git, python3 with PyYAML. Set TMPDIR to a writable dir.
+# Usage: scripts/ci-tests/release-deploy-test.sh [group]...
+# The cases are in groups, the functions group_* below. Without arguments every
+# group runs, several at once: each has its own folder.
+# Needs: bash, git, jq, yq, python3 with PyYAML. Set TMPDIR to a writable dir.
 set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  GROUPS_TO_RUN=("$@")
+  if [[ $# -eq 0 ]]; then
+    while read -r NAME; do GROUPS_TO_RUN+=("$NAME"); done < <(sed -nE 's/^group_([a-z_]+)\(\) \{$/\1/p' "$0")
+  fi
+  JOBS="$(getconf _NPROCESSORS_ONLN)"
+  # xargs exits non-zero when any of them does.
+  printf '%s\n' "${GROUPS_TO_RUN[@]}" | xargs -P "$((JOBS < 8 ? JOBS : 8))" -n 1 "$0"
+  echo "release-deploy: all ${#GROUPS_TO_RUN[@]} groups passed"
+  exit 0
+fi
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WF="${WF:-$ROOT/.github/workflows/release-reusable.yml}"
@@ -33,6 +47,15 @@ case "$1 $2" in
     json='[{"url":"https://github.com/fork/r/pull/99","isCrossRepository":true}'
     [[ -n "${GH_EXISTING_PR:-}" ]] && json+=',{"url":"'"$GH_EXISTING_PR"'","isCrossRepository":false}'
     json+=']'
+    # Deploys that wait (--label waiting): a fork's, plus GH_WAITING, as
+    # "number:branch ...".
+    if [[ " $* " == *" --label waiting "* ]]; then
+      json='[{"number":99,"headRefName":"ci/go-notify-v9.9.9","isCrossRepository":true}'
+      for w in ${GH_WAITING:-}; do
+        json+=',{"number":'"${w%%:*}"',"headRefName":"'"${w#*:}"'","isCrossRepository":false}'
+      done
+      json+=']'
+    fi
     # Like gh, return only the fields --json asks for, then apply --jq.
     args=("$@"); q="." fields=""
     for ((i = 0; i < ${#args[@]}; i++)); do
@@ -48,6 +71,9 @@ case "$1 $2" in
     set -o pipefail
     jq -c "map({$proj})" <<< "$json" | jq -r "$q" || exit 1 ;;
   "pr create") echo "https://github.com/o/r/pull/42" ;;
+  "pr edit")
+    # GH_LABEL_HOOK: a command run as the label goes on (main moving then).
+    if [[ "$*" == *"--add-label"* && -n "${GH_LABEL_HOOK:-}" ]]; then bash -c "$GH_LABEL_HOOK"; fi ;;
   "api repos/"*)
     # GH_RELEASE_MISSING: the release lookup answers 404.
     if [[ "$2" == */releases/tags/* && -n "${GH_RELEASE_MISSING:-}" ]]; then
@@ -132,6 +158,8 @@ BUILT_DIGEST="sha256:$(PATH="$WORK/bin:$PATH" sha256sum "$FAKE_MANIFEST" | cut -
 OTHER_DIGEST="sha256:$(printf other | PATH="$WORK/bin:$PATH" sha256sum | cut -d' ' -f1)"
 CLEAN_ERR="GraphQL: Pull request Pull request is in clean status (enablePullRequestAutoMerge)"
 VALUES=k8s/apps/schwab/go-notify/values.yaml
+NEEDS=k8s/apps/schwab/go-notify/needs.yaml
+MIGRATIONS=k8s/apps/schwab/timescaledb/migrations
 JOB_TOKEN=ghs_jobtoken
 PAT_HEADER="AUTHORIZATION: basic cGF0OnBhdA=="
 
@@ -177,7 +205,7 @@ run_job() {
 new_infra() {
   CASE_DIR="$WORK/$1"
   mkdir -p "$CASE_DIR"
-  git init -q --bare "$CASE_DIR/origin.git"
+  git init -q --bare -b main "$CASE_DIR/origin.git"
   git init -q -b main "$CASE_DIR/repo"
   cd "$CASE_DIR/repo"
   git config user.email t@example.com
@@ -187,9 +215,19 @@ new_infra() {
   printf 'image:\n  registry: gitea.tailbecff0.ts.net\n  repository: chalupa-tech/%s\n  tag: %s\n  pullPolicy: IfNotPresent\n' "${3:-go-notify}" "$2" > "$VALUES"
   # The build-push cases run in this checkout too, and check its Dockerfile on disk.
   printf 'FROM scratch\n' > Dockerfile
+  # What holds a deploy until its migrations are there, and a chart that uses it.
+  mkdir -p scripts "$(dirname "$VALUES")/templates" "$MIGRATIONS"
+  cp -R "$ROOT/scripts/deploy-needs" scripts/
+  echo 'name: go-notify' > "$(dirname "$VALUES")/Chart.yaml"
+  echo '{{ .Files.Get "needs.yaml" }}' > "$(dirname "$VALUES")/templates/wait.yaml"
+  : > "$MIGRATIONS/001_first.sql"
   git add -A
   git commit -qm base
   git push -q origin main
+  # The released version, which actions/checkout puts in source/. Excluded, so
+  # a case's own `git add -A` leaves it out; group_needs takes that away.
+  git init -q source
+  echo source/ >> .git/info/exclude
 }
 
 # new_service <name>: a service repo at v0.13.0 whose CHANGELOG names 0.14.0,
@@ -197,7 +235,7 @@ new_infra() {
 new_service() {
   CASE_DIR="$WORK/$1"
   mkdir -p "$CASE_DIR"
-  git init -q --bare "$CASE_DIR/origin.git"
+  git init -q --bare -b main "$CASE_DIR/origin.git"
   git init -q -b main "$CASE_DIR/repo"
   cd "$CASE_DIR/repo"
   git config user.email t@example.com
@@ -230,9 +268,23 @@ branch_tag_is() { git --git-dir="$CASE_DIR/origin.git" show "$1:$VALUES" | grep 
 no_branch() { ! git --git-dir="$CASE_DIR/origin.git" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 origin_has_tag() { git --git-dir="$CASE_DIR/origin.git" rev-parse -q --verify "refs/tags/$1" >/dev/null; }
 
+# One list for both workflows below (review round 3: build-push's direct cases had fallen behind).
+# <build_args>|<the refusal it must give>: each case names its own reason, so
+# one refusal cannot stand in for another (sweep after review round 3).
+REFUSED_ARGS=($'TARGETARCH=amd64|may not set TARGETARCH' $'BUILDPLATFORM=linux/amd64|may not set BUILDPLATFORM'
+              $'TARGETOSVERSION=1|may not set TARGETOSVERSION' $'TARGETSTAGE=prod|may not set TARGETSTAGE'
+              $'BUILDKIT_SYNTAX=x|may not set BUILDKIT_SYNTAX' $'GITHUB_PAT=x|may not set GITHUB_PAT'
+              $'HTTPS_PROXY=http://x|may not set HTTPS_PROXY' $'all_proxy=x|may not set all_proxy'
+              $'A=1\nA=2|sets A twice' 'A="x,B=y"|double quote or a carriage return'
+              $'A=1\rB=2|double quote or a carriage return' $'--file=/etc/passwd|is not KEY=VALUE')
+
+# The cases, in groups that share nothing but what is above. The bodies are not
+# indented: some hold text whose line starts matter.
+
 # ---------------------------------------------------------------------------
 # Problem 1: a rerun of an older release's deploy job lowers the deployed tag.
 # ---------------------------------------------------------------------------
+group_deployed_tag() {
 
 # 1. Main runs v0.6.0, this release is 0.7.0: bump, open the PR, merge it.
 new_infra deploy-newer-release v0.6.0
@@ -342,10 +394,12 @@ check "exit 1" rc_is 1
 check "says why" has log "tag:"
 check "no PR" lacks gh "gh pr create"
 check "no deploy branch" no_branch ci/go-notify-v0.7.0
+}
 
 # ---------------------------------------------------------------------------
 # Problem 2: caller inputs reach shell source.
 # ---------------------------------------------------------------------------
+group_release_inputs() {
 
 # 8. An image_name carrying a command substitution never runs it.
 new_infra deploy-image-name-injection v0.6.0
@@ -395,16 +449,9 @@ run_job "$WF" release
 check "exit 1" rc_is 1
 check "refused: not KEY=VALUE" has log "is not KEY=VALUE"
 check "no tag pushed" bash -c "! git --git-dir='$CASE_DIR/origin.git' rev-parse -q --verify refs/tags/v0.14.0"
+}
 
-# One list for both workflows below (review round 3: build-push's direct cases had fallen behind).
-# <build_args>|<the refusal it must give>: each case names its own reason, so
-# one refusal cannot stand in for another (sweep after review round 3).
-REFUSED_ARGS=($'TARGETARCH=amd64|may not set TARGETARCH' $'BUILDPLATFORM=linux/amd64|may not set BUILDPLATFORM'
-              $'TARGETOSVERSION=1|may not set TARGETOSVERSION' $'TARGETSTAGE=prod|may not set TARGETSTAGE'
-              $'BUILDKIT_SYNTAX=x|may not set BUILDKIT_SYNTAX' $'GITHUB_PAT=x|may not set GITHUB_PAT'
-              $'HTTPS_PROXY=http://x|may not set HTTPS_PROXY' $'all_proxy=x|may not set all_proxy'
-              $'A=1\nA=2|sets A twice' 'A="x,B=y"|double quote or a carriage return'
-              $'A=1\rB=2|double quote or a carriage return' $'--file=/etc/passwd|is not KEY=VALUE')
+group_release_refused_args() {
 for case in "${REFUSED_ARGS[@]}"; do
   args="${case%|*}"; reason="${case##*|}"
   new_service "release-refused-build-args-$(printf '%s' "$args" | tr -c 'A-Za-z0-9' '-')"
@@ -413,7 +460,9 @@ for case in "${REFUSED_ARGS[@]}"; do
   check "exit 1" rc_is 1
   check "refused: $reason" has log "$reason"
 done
+}
 
+group_release_context() {
 new_service release-missing-context
 CTX_CONTEXT="services/nothing-here" ctx go-notify "$VALUES" ""
 run_job "$WF" release
@@ -496,7 +545,9 @@ run_job "$WF" release
 check "context accepted" lacks log "::error::context"
 check "build_args accepted" lacks log "::error::build_args"
 check "past validation" has log "First changelog section"
+}
 
+group_build_inputs() {
 # 10b. build-push-reusable.yml, called directly, refuses the same build args.
 for case in "${REFUSED_ARGS[@]}"; do
   args="${case%|*}"; reason="${case##*|}"
@@ -506,7 +557,9 @@ for case in "${REFUSED_ARGS[@]}"; do
   check "exit 1" rc_is 1
   check "refused: $reason" has log "$reason"
 done
+}
 
+group_build_platforms_and_tags() {
 for platforms in "linux/amd64 --push" "--load" "linux/amd64,"; do
   new_service "build-push-refused-platforms-$(printf '%s' "$platforms" | tr -c 'A-Za-z0-9' '-')"
   CTX_PLATFORMS="$platforms" ctx go-notify "$VALUES" 0.7.0
@@ -559,7 +612,9 @@ for context in "--help" "../other-repo" "/etc" "a/../../b"; do
   check "exit 1" rc_is 1
   check "refused: not a path inside the repository" has log "is not a path inside the repository"
 done
+}
 
+group_build() {
 # 11. No run: block in either workflow expands an expression: every value
 # comes in through env.
 CASE_DIR="$WORK/static"; mkdir -p "$CASE_DIR"
@@ -693,10 +748,12 @@ ctx go__notify "$VALUES" 0.7
 run_job "$WF_BUILD" build-push
 check "exit 0" rc_is 0
 check "v-tag" bash -c "grep -qF 'chalupa-tech/go__notify:v0.7' '$CASE_DIR/outputs.json'"
+}
 
 # ---------------------------------------------------------------------------
 # Problem 3: two workflows build the same version.
 # ---------------------------------------------------------------------------
+group_tag_push() {
 
 # 16. The release job pushes its tag with the job's GITHUB_TOKEN, not the PAT
 # the checkout stored: a push made with GITHUB_TOKEN starts no workflow run,
@@ -759,7 +816,9 @@ run_job "$WF" release
 check "exit 0" rc_is 0
 check "no release" bash -c "grep -qF '\"exists\": \"true\"' '$CASE_DIR/outputs.json'"
 check "no tag push" lacks git "push:"
+}
 
+group_deploy_pr() {
 # 17. The registry tag points at an image this run did not build (a second
 # build replaced it): stop before the PR.
 new_infra deploy-digest-moved v0.6.0
@@ -845,6 +904,193 @@ GH_EXISTING_PR=https://github.com/o/r/pull/7 GH_AUTO_ERR="$CLEAN_ERR" run_job "$
 check "exit 0" rc_is 0
 check "no second PR" lacks gh "gh pr create"
 check "direct merge of the existing PR" has gh "gh pr merge https://github.com/o/r/pull/7 --squash --delete-branch"
+}
 
-echo "release-deploy: $PASS passed, $FAIL failed"
+# ---------------------------------------------------------------------------
+# A deploy waits for the migrations its version needs (docs/deploy-needs.md).
+# ---------------------------------------------------------------------------
+group_needs() {
+# needs <text>: the released version's deploy/needs.yaml.
+needs() { mkdir -p source/deploy; printf '%b' "$1" > source/deploy/needs.yaml; }
+# on_branch <path>: the file as the deploy branch has it.
+on_branch() { git --git-dir="$CASE_DIR/origin.git" show "ci/go-notify-v0.7.0:$1"; }
+changed() { git --git-dir="$CASE_DIR/origin.git" diff --name-only main ci/go-notify-v0.7.0 | tr '\n' ' '; }
+# land <path> [text]: a command that merges a new file to origin's main.
+land() {
+  echo "set -e; d=\$(mktemp -d '$CASE_DIR/land.XXXXXX'); git clone -q '$CASE_DIR/origin.git' \"\$d\"; cd \"\$d\";
+    printf '%s' '${2:-}' > '$1'; git add -A; git -c user.email=t@e -c user.name=t commit -qm land; git push -q origin HEAD:main"
+}
+release() { ctx go-notify "$VALUES" 0.7.0; run_job "$WF" deploy; }
+order() { [[ "$(grep -nF -- "$1" "$CASE_DIR/gh" | head -1 | cut -d: -f1)" -lt "$(grep -nF -- "$2" "$CASE_DIR/gh" | head -1 | cut -d: -f1)" ]]; }
+
+# 25. What it needs is there: the file goes along, and it merges as before.
+new_infra needs-met v0.6.0
+: > .git/info/exclude
+needs 'migrations:\n  - "001_first"\n'
+release
+check "exit 0" rc_is 0
+check "the commit holds the version and its needs, and nothing of source/" test "$(changed)" = "$NEEDS $VALUES "
+check "the file as the service has it" test "$(on_branch "$NEEDS")" = "$(cat source/deploy/needs.yaml)"
+check "merges" has gh "gh pr merge https://github.com/o/r/pull/42 --squash --auto"
+check "no label" lacks gh "--add-label"
+check "no comment" lacks gh "gh pr comment"
+
+# 26. A service without the file deploys as before, and an older version's file
+# does not stay behind.
+new_infra needs-none v0.6.0
+release
+check "exit 0" rc_is 0
+check "only the version" test "$(changed)" = "$VALUES "
+check "merges" has gh "gh pr merge"
+new_infra needs-no-longer v0.6.0
+printf 'migrations:\n  - "001_first"\n' > "$NEEDS"; git add -A; git commit -qm needs; git push -q origin main
+release
+check "exit 0" rc_is 0
+check "the old file is gone" test "$(changed)" = "$NEEDS $VALUES "
+
+# 27. The migration is not merged: the pull request waits, and the run is green.
+new_infra needs-unmet v0.6.0
+needs 'migrations:\n  - "001_first"\n  - "002_second"\n'
+release
+check "exit 0" rc_is 0
+check "PR created" has gh "gh pr create"
+check "the label exists before it is used" order "gh label create waiting --force" "gh pr edit https://github.com/o/r/pull/42 --add-label waiting"
+check "a comment" has gh "gh pr comment https://github.com/o/r/pull/42"
+check "says what it waits for" has gh "needs migration 002_second"
+check "and not what is there" lacks gh "needs migration 001_first"
+check "no merge" lacks gh "gh pr merge"
+check "the summary says so" has sum "needs migration 002_second"
+
+# 28. The migration lands between the look and the label. No push to main
+# follows, so nothing else would merge this.
+new_infra needs-lands-meanwhile v0.6.0
+needs 'migrations:\n  - "002_second"\n'
+GH_LABEL_HOOK="$(land "$MIGRATIONS/002_second.sql")" release
+check "exit 0" rc_is 0
+check "merges" has gh "gh pr merge https://github.com/o/r/pull/42 --squash --auto"
+check "the label stays until it is merged" lacks gh "--remove-label"
+check "no comment" lacks gh "gh pr comment"
+
+# 28b. The same while the image is checked, before the first look.
+new_infra needs-lands-before v0.6.0
+needs 'migrations:\n  - "002_second"\n'
+CURL_HOOK="$(land "$MIGRATIONS/002_second.sql")" release
+check "exit 0" rc_is 0
+check "merges" has gh "gh pr merge"
+check "never labelled" lacks gh "--add-label"
+
+# 29. A file that cannot be read fails the run before there is a pull request.
+for bad in '' 'migration:\n  - "001_first"\n' 'migrations:\n  - 001_first\n'; do
+  new_infra "needs-unreadable-${#bad}" v0.6.0
+  needs "$bad"
+  release
+  check "exit 1" rc_is 1
+  check "names the file" has log "cannot read $NEEDS"
+  check "no PR" lacks gh "gh pr create"
+  check "no branch" no_branch ci/go-notify-v0.7.0
+done
+
+# 30. A file that would not be read at all, or not from the version.
+new_infra needs-misnamed v0.6.0
+needs 'migrations:\n  - "001_first"\n'; mv source/deploy/needs.yaml source/deploy/needs.yml
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "must be named deploy/needs.yaml"
+new_infra needs-folder-in-capitals v0.6.0
+needs 'migrations:\n  - "001_first"\n'; mv source/deploy source/d; mv source/d source/Deploy
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "has Deploy/needs.yaml; the file must be named deploy/needs.yaml"
+new_infra needs-at-the-top v0.6.0
+needs 'migrations:\n  - "001_first"\n'; mv source/deploy/needs.yaml source/needs.yaml
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "has needs.yaml; the file must be named deploy/needs.yaml"
+new_infra needs-in-a-subfolder v0.6.0
+printf 'migrations:\n  - "001_first"\n' > "$NEEDS"; git add -A; git commit -qm needs; git push -q origin main
+needs 'migrations:\n  - "001_first"\n'; mkdir source/deploy/migrations; mv source/deploy/needs.yaml source/deploy/migrations/
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "has deploy/migrations/needs.yaml; the file must be named deploy/needs.yaml"
+new_infra needs-in-a-misspelled-folder v0.6.0
+needs '{"migrations": ["001_first"]}\n'; mv source/deploy source/deploys
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "has deploys/needs.yaml; the file must be named deploy/needs.yaml"
+new_infra needs-link v0.6.0
+mkdir -p source/deploy; ln -s ../nowhere source/deploy/needs.yaml
+release
+check "exit 1" rc_is 1
+check "says why" has log "not a regular file"
+new_infra needs-folder-link v0.6.0
+needs 'migrations:\n  - "001_first"\n'; mv source/deploy source/real; ln -s real source/deploy
+release
+check "exit 1" rc_is 1
+check "says why" has log "is a symbolic link"
+new_infra needs-copy-is-a-link v0.6.0
+ln -s values.yaml "$NEEDS"; git add -A; git commit -qm link; git push -q origin main
+needs 'migrations:\n  - "001_first"\n'
+release
+check "exit 1" rc_is 1
+check "says why" has log "is a symbolic link"
+new_infra needs-no-checkout v0.6.0
+rm -rf source
+release
+check "exit 1" rc_is 1
+check "no PR" lacks gh "gh pr create"
+
+# 31. An older deploy of this service still waits: this one replaces it. Another
+# service's, one with a longer name and a fork's are left alone.
+new_infra needs-replaces-older v0.6.0
+GH_WAITING="7:ci/go-notify-v0.6.5 8:ci/go-notify-extra-v0.1.0 9:ci/go-event-feed-v0.6.5" release
+check "exit 0" rc_is 0
+check "the older one is closed" has gh "gh pr close 7 --delete-branch"
+check "no other" test "$(grep -c 'gh pr close' "$CASE_DIR/gh")" = 1
+check "after its replacement exists" order "gh pr create" "gh pr close 7"
+check "merges" has gh "gh pr merge"
+# When this one waits too, one of the two is labelled at every moment.
+new_infra needs-replaces-and-waits v0.6.0
+needs 'migrations:\n  - "002_second"\n'
+GH_WAITING="7:ci/go-notify-v0.6.5" release
+check "exit 0" rc_is 0
+check "labelled before the older one is closed" order "--add-label waiting" "gh pr close 7"
+
+# 32. A newer one waits, and an older release's job is run again: it must not
+# go in front. v0.10.0 is newer than v0.7.0.
+new_infra needs-newer-waits v0.6.0
+GH_WAITING="7:ci/go-notify-v0.10.0" release
+check "exit 0" rc_is 0
+check "no PR" lacks gh "gh pr create"
+check "no branch" no_branch ci/go-notify-v0.7.0
+check "the newer one stays" lacks gh "gh pr close"
+check "says why" has sum "go-notify v0.10.0, newer than v0.7.0, already waits"
+
+# 33. The same version waits already, and its job is run again.
+new_infra needs-same-waits v0.6.0
+needs 'migrations:\n  - "002_second"\n'
+GH_WAITING="42:ci/go-notify-v0.7.0" GH_EXISTING_PR=https://github.com/o/r/pull/42 release
+check "exit 0" rc_is 0
+check "it does not close itself" lacks gh "gh pr close"
+check "it still waits" lacks gh "gh pr merge"
+check "it was looked at again" has gh "gh pr edit https://github.com/o/r/pull/42 --add-label waiting"
+
+# 34. Main changes the chart's needs while the image is checked: the commit
+# conflicts, and a rerun compares again.
+new_infra needs-conflict v0.6.0
+needs 'migrations:\n  - "001_first"\n'
+CURL_HOOK="$(land "$NEEDS" 'migrations: # by hand')" release
+check "exit 1" rc_is 1
+check "says why" has log "conflicts with chalupa-infra main; rerun"
+check "no PR" lacks gh "gh pr create"
+
+# 35. Main already has an unreadable file in another chart: not this deploy's.
+new_infra needs-other-chart-broken v0.6.0
+needs 'migrations:\n  - "001_first"\n'
+CURL_HOOK="$(land k8s/apps/needs.yaml)" release
+check "exit 0" rc_is 0
+check "merges" has gh "gh pr merge"
+}
+
+"group_$1"
+echo "release-deploy $1: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

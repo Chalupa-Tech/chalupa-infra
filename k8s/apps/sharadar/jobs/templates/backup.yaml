@@ -1,0 +1,178 @@
+{{- /*
+The pull files and the diffs, encrypted, to a bucket of their own on MinIO (platform phase 98b):
+`backup` every night, which checks every file against its recorded hash and then copies; and
+`restore-check`, a suspended template the operator starts, which fetches the backup into a scratch
+volume and checks every file there. README: "backup".
+*/}}
+{{- $v := .Values }}
+{{- $b := .Values.backup }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sharadar-backup
+  labels:
+    app.kubernetes.io/name: sharadar
+data:
+{{ (.Files.Glob "files/*").AsConfig | indent 2 }}
+---
+# The MinIO key and the encryption key. Ansible Vault holds the copy that survives losing OpenBao.
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: sharadar-backup
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: SecretStore
+  target:
+    name: sharadar-backup
+    creationPolicy: Owner
+  data:
+    {{- range list "access_key" "secret_key" "crypt_password" "crypt_salt" }}
+    - secretKey: {{ . }}
+      remoteRef:
+        key: {{ $b.secretPath }}
+        property: {{ . }}
+    {{- end }}
+{{- range $mode := list "backup" "restore" }}
+{{- $restore := eq $mode "restore" }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ ternary "restore-check" "backup" $restore }}
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: {{ $restore }}
+  schedule: {{ ternary "0 0 1 1 *" $b.schedule $restore | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      backoffLimit: 0
+      # The scratch volume of a restore goes with its pod.
+      ttlSecondsAfterFinished: {{ ternary 86400 $v.job.ttlSecondsAfterFinished $restore }}
+      activeDeadlineSeconds: {{ $b.deadline }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sharadar
+            sharadar/template: {{ ternary "restore-check" "backup" $restore }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sharadar-jobs
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml $v.nodeSelector | nindent 12 }}
+          {{- if not $restore }}
+          # The volume attaches to one node at a time: beside a Job that is using it, this can run.
+          affinity:
+            podAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    topologyKey: kubernetes.io/hostname
+                    labelSelector:
+                      matchExpressions:
+                        - {key: sharadar/template, operator: Exists}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          # The same two steps in either order: check then copy, or fetch then check.
+          initContainers:
+            {{- include (ternary "sharadar.rclone" "sharadar.check" $restore) (dict "v" $v "mode" $mode) | nindent 12 }}
+          containers:
+            {{- include (ternary "sharadar.check" "sharadar.rclone" $restore) (dict "v" $v "mode" $mode) | nindent 12 }}
+          volumes:
+            - name: scripts
+              configMap:
+                name: sharadar-backup
+            - name: creds
+              secret:
+                secretName: sharadar-backup
+                defaultMode: 0440
+            - name: data
+              {{- if $restore }}
+              # A volume of the pod's own, in the class that deletes: gone with the pod.
+              ephemeral:
+                volumeClaimTemplate:
+                  metadata:
+                    labels:
+                      app.kubernetes.io/name: sharadar
+                  spec:
+                    accessModes: ["ReadWriteOnce"]
+                    storageClassName: longhorn
+                    resources:
+                      requests:
+                        storage: {{ $b.restoreSize }}
+              {{- else }}
+              persistentVolumeClaim:
+                claimName: sharadar-data
+              {{- end }}
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}
+
+{{- define "sharadar.rclone" }}
+{{- $b := .v.backup }}
+- name: rclone
+  image: {{ $b.rcloneImage | quote }}
+  command: ["/bin/sh", "/scripts/backup.sh", {{ .mode | quote }}, {{ .v.storage.mountPath | quote }}{{ if eq .mode "backup" }}, /tmp/files.sha256{{ end }}]
+  env:
+    - name: BACKUP_STORE
+      value: "minio:{{ $b.bucket }}"
+    - name: RCLONE_CONFIG_MINIO_ENDPOINT
+      value: {{ $b.minioEndpoint | quote }}
+    - name: RCLONE_CONFIG
+      value: /tmp/rclone.conf
+    - name: RCLONE_CACHE_DIR
+      value: /tmp/rclone-cache
+    - name: HOME
+      value: /tmp
+  {{- include "sharadar.confined" . | nindent 2 }}
+    - {name: creds, mountPath: /creds, readOnly: true}
+    - {name: data, mountPath: {{ .v.storage.mountPath }}, readOnly: {{ eq .mode "backup" }}}
+{{- end }}
+
+{{- define "sharadar.check" }}
+- name: check
+  image: "{{ .v.image.registry }}/{{ .v.image.repository }}:{{ .v.image.tag }}"
+  imagePullPolicy: IfNotPresent
+  command: ["python", "/scripts/check_files.py"]
+  # The list goes to the rclone step through /tmp, one emptyDir for both.
+  args: {{ toJson (concat (ternary (list "list" "/tmp/files.sha256") (list "restored") (eq .mode "backup")) .v.backup.expectPulls) }}
+  env:
+    - name: SHARADAR_DATA_DIR
+      value: {{ .v.storage.mountPath | quote }}
+    - name: TMPDIR
+      value: /tmp
+  {{- include "sharadar.confined" . | nindent 2 }}
+    - {name: data, mountPath: {{ .v.storage.mountPath }}, readOnly: true}
+{{- end }}
+
+{{- define "sharadar.confined" }}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+resources:
+  {{- toYaml .v.backup.resources | nindent 2 }}
+volumeMounts:
+  - {name: scripts, mountPath: /scripts, readOnly: true}
+  - {name: tmp, mountPath: /tmp}
+{{- end }}

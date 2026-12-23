@@ -1201,6 +1201,31 @@ spec:
             summary: "Last night's raw daily prices were not recorded"
             description: "Neither run of CronJob go-schwab-feed-raw-daily succeeded last night. The last session's unadjusted bars can be recorded only until midnight New York at the end of the next trading day: read the last Job's log now, then start a Job from the CronJob after the 4:00 PM close (it refuses to run while the market is open and takes over 2 hours)."
 
+        # Slots at 18:45 and 20:45 New York, Monday to Friday (market-data phase
+        # 43a); on an NYSE closure the run does nothing and succeeds. Schwab
+        # serves the current values only, so the day can be recorded until
+        # midnight New York, 04:00 or 05:00 UTC. The first slot is never before
+        # 22:45 UTC, and the second has ended by 02:40 UTC. It goes on after
+        # midnight, when the day is lost, until 22:00 UTC, so that the cause is
+        # fixed before the next slot. Quiet until the CronJob exists. One that
+        # never succeeded is due once created before 00:45 UTC (9900 s after
+        # the cutoff), when the second slot is still ahead all year.
+        - alert: InstrumentSnapshotMissed
+          expr: |
+            (
+              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="schwab-ddowell",cronjob="go-schwab-feed-instruments"})
+              or
+              max by (namespace, cronjob) (kube_cronjob_created{namespace="schwab-ddowell",cronjob="go-schwab-feed-instruments"}) - 9900
+            ) < (time() - time() % 86400 - 2 * 3600)
+            and on ()
+            (hour() >= 2 and hour() < 22 and day_of_week() >= 2 and day_of_week() <= 6)
+          for: 45m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Last evening's Schwab fundamentals were not recorded whole"
+            description: "Neither run of CronJob go-schwab-feed-instruments (6:45 and 8:45 PM New York, Monday to Friday) succeeded last evening. Until midnight New York the day can still be recorded: read the last Job's log, fix the cause and start a Job from the CronJob, which publishes only the symbols still missing. After midnight New York that day's values cannot be had again: fix the cause before 6:45 PM New York. The run also fails, with its rows stored, when a field could not be read in over 10% of the snapshots, over 1% of the symbols had no usable answer or the listing universe was short; the log says which."
+
         # A date FINRA served short or with bad rows is pulled again on the
         # next daily run; short interest records a date with skipped rows as
         # whole, so for it the rows are lost unless someone looks.
@@ -1410,7 +1435,9 @@ spec:
               label_replace(label_replace(label_replace(
                 last_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim=~"vmsingle-vmstack|observability-grafana|server-volume-victoria-logs-victoria-logs-single-server-0|server-volume-victoria-traces-vt-single-server-0"}[6h])
                 or
-                last_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim=~"nats-js-nats-[0-2]"}[6h]),
+                last_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim=~"nats-js-nats-[0-2]"}[6h])
+                or
+                last_over_time(kube_persistentvolumeclaim_info{namespace="ranking-rig", persistentvolumeclaim=~"ranking-rig-data"}[6h]),
               "volume", "$1", "volumename", "(.+)"), "pvc", "$1", "persistentvolumeclaim", "(.+)"), "pvc_namespace", "$1", "namespace", "(.+)")
             )
             unless on (volume)
@@ -1430,10 +1457,9 @@ spec:
         # deleted or renamed, kube-state-metrics down) drops out of it after
         # 6h. This fires first, 2h after the series stops. Its own rule, not an
         # `or` in the one above, so that rule's tests can feed one claim at a
-        # time. Same seven claims: longhorn-backup-alert-test.sh fails if the
-        # two lists differ. sharadar/sharadar-data is out of both while it
-        # has no backup group; putting it back in one means adding it here, in
-        # LonghornBackupMissing and in the test (platform phase-98a).
+        # time. Same eight claims: longhorn-backup-alert-test.sh fails if the
+        # two lists differ. sharadar/sharadar-data is in neither: its backup is
+        # not Longhorn's (SharadarBackupMissing, below).
         - alert: LonghornBackupUnwatched
           expr: |
             absent_over_time(kube_persistentvolumeclaim_info{namespace="observability", persistentvolumeclaim="vmsingle-vmstack"}[1h])
@@ -1443,12 +1469,31 @@ spec:
             or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-0"}[1h])
             or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-1"}[1h])
             or absent_over_time(kube_persistentvolumeclaim_info{namespace="nats", persistentvolumeclaim="nats-js-nats-2"}[1h])
+            or absent_over_time(kube_persistentvolumeclaim_info{namespace="ranking-rig", persistentvolumeclaim="ranking-rig-data"}[1h])
           for: 1h
           labels:
             severity: warning
           annotations:
             summary: "Backups of {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.persistentvolumeclaim {{ "}}" }} are not being watched"
             description: "kube_persistentvolumeclaim_info has had no series for this claim for 2h, so LonghornBackupMissing cannot tell which volume to check; it drops the claim 6h after the series stops. Check that the claim exists under this name and that kube-state-metrics is scraped; if the claim was renamed, update both rules: docs/runbooks/longhorn-backups.md in chalupa-infra."
+
+        # The encrypted backup of the Sharadar files (platform phase 98b): the
+        # nightly Job `backup` in namespace sharadar. The Job reads every file
+        # against its recorded hash and reads the bucket back against it, so a
+        # success is a whole backup.
+        # 50h: one missed night is allowed, since a load can hold the volume.
+        # The `or` keeps a CronJob that is gone, or never ran, from being quiet;
+        # both sides carry the same labels, so losing the metric does not clear it.
+        - alert: SharadarBackupMissing
+          expr: |
+            (time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="backup"}) > 50 * 3600)
+            or absent(kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="backup"})
+          for: 2h
+          labels:
+            severity: warning
+          annotations:
+            summary: "The Sharadar files have had no whole backup in 50h"
+            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup that holds all of them. Read the newest `backup` Job as the operator. Container `check` failed: a file on the volume is damaged or missing, and its log names it: the backup still has it (README, Put files back). Container `rclone` failed: its ERROR lines say whether MinIO on fw1 could not be reached or a file differs. Never started: another Job holds the volume. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
 
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on

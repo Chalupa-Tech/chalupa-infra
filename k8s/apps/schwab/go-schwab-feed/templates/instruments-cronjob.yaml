@@ -1,0 +1,102 @@
+{{- if and .Values.instruments.enabled (semverCompare ">=0.30.0-0" .Values.image.tag) }}
+{{- /* The CronJob exists only beside a feed that knows `feed instruments`, v0.30.0
+or later (an older image exits on the unknown argument): left out and not refused,
+so that a rollback of the feed still renders. go-market-store stores its messages
+from its phase-43a release, into the table of migration 043.
+The database settings and the pricereader-db-secrets ExternalSecret are the
+prices CronJob's. */}}
+{{- if not (kindIs "bool" .Values.instruments.suspend) }}
+{{- fail (printf "instruments.suspend must be true or false, not %q: a string is always truthy in a template" (toString .Values.instruments.suspend)) }}
+{{- end }}
+{{- if not .Values.prices.enabled }}
+{{- fail "instruments.enabled needs prices.enabled: prices-cronjob.yaml holds the ExternalSecret pricereader-db-secrets that both use (prices.suspend stops the weekly run)" }}
+{{- end }}
+# Instrument snapshots: runs the feed image in its one-shot `feed instruments`
+# mode after the close. It asks Schwab for the fundamentals of the price
+# universe and the watchlist (about 5,400 symbols, 500 a request), publishes
+# one market.instrument.<symbol> message each, and waits until go-market-store
+# has them in instrument_snapshots (market-data phase 43a). Schwab serves the
+# current values only: a day without a run is lost.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-schwab-feed-instruments
+  labels:
+    app: go-schwab-feed-instruments
+spec:
+  schedule: {{ .Values.instruments.schedule | quote }}
+  timeZone: {{ .Values.instruments.timeZone | quote }}
+  suspend: {{ .Values.instruments.suspend }}
+  # A slot missed by more than 20 minutes is skipped: without this, setting
+  # suspend to false starts the last missed run at once, at any hour.
+  startingDeadlineSeconds: 1200
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 604800
+      # One retry: a second run publishes only the symbols the day still lacks.
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ .Values.instruments.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app: go-schwab-feed-instruments
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: instruments
+              image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              command: ["./main", "instruments"]
+              env:
+                - name: APP_VERSION
+                  value: {{ .Values.image.tag | quote }}
+                - name: HOST_IP
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: status.hostIP
+                - name: OTEL_EXPORTER_OTLP_ENDPOINT
+                  value: "http://$(HOST_IP):4317"
+                - name: NATS_URL
+                  value: {{ .Values.nats.url | quote }}
+                # This job declares SCHWAB_MARKET, as the poller does; keep them equal.
+                - name: NATS_STREAM_REPLICAS
+                  value: {{ .Values.nats.streamReplicas | quote }}
+                - name: SCHWAB_REGISTRATION
+                  value: {{ .Values.schwab.registration | quote }}
+                - name: VAULT_ADDR
+                  value: {{ .Values.vault.addr | quote }}
+                - name: VAULT_KUBE_ROLE
+                  value: {{ .Values.vault.kubeRole | quote }}
+                - name: VAULT_SECRET_PATH
+                  value: {{ .Values.vault.secretPath | quote }}
+                - name: VAULT_TOKEN_PATH
+                  value: {{ .Values.vault.tokenPath | quote }}
+                - name: RATE_LIMIT
+                  value: {{ .Values.instruments.rateLimit | quote }}
+                # The comparator funds and other watchlist ETFs join the universe.
+                - name: WATCHLIST
+                  value: {{ .Values.feed.watchlist | quote }}
+                # pgx reads the PG* variables, so the password is never part of a URL.
+                - name: PGHOST
+                  value: {{ .Values.prices.database.host | quote }}
+                - name: PGPORT
+                  value: {{ .Values.prices.database.port | quote }}
+                - name: PGDATABASE
+                  value: {{ .Values.prices.database.name | quote }}
+                - name: PGUSER
+                  value: {{ .Values.prices.database.user | quote }}
+                - name: PGSSLMODE
+                  value: {{ .Values.prices.database.sslMode | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: pricereader-db-secrets
+                      key: password
+              envFrom:
+                - secretRef:
+                    name: schwab-secrets
+              resources:
+                {{- toYaml .Values.instruments.resources | nindent 16 }}
+{{- end }}

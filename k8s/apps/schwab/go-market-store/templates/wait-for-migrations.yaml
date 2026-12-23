@@ -1,0 +1,113 @@
+{{- /*
+Holds the update until the migrations this version needs have run.
+
+needs.yaml comes with the version: the release run copies it here from the
+service's deploy/needs.yaml, in the commit that changes image.tag. No file, no
+Job. That a named migration is merged is checked before the deploy merges
+(scripts/deploy-needs/check.py); this checks that it has been applied.
+
+Argo CD runs a PreSync hook before it applies anything else in the app, and
+stops the sync when the hook fails, so the old version keeps running. The app
+retries on the newest commit (k8s/bootstrap/user-apps-appset.yaml). The wait
+is short because a running sync takes no newer commit, a rollback included:
+how long to wait is the retry's business. docs/deploy-needs.md.
+*/}}
+{{- if .Files.Glob "needs.yaml" }}
+{{- $needs := .Files.Get "needs.yaml" | fromYaml }}
+{{- if ne (keys $needs | sortAlpha | join " ") "migrations" }}
+{{- fail (printf "needs.yaml must hold the key migrations and no other: %s" (toJson $needs)) }}
+{{- end }}
+{{- if not (and (kindIs "slice" $needs.migrations) $needs.migrations) }}
+{{- fail "needs.yaml: migrations must be a list with at least one name" }}
+{{- end }}
+{{- range $needs.migrations }}
+{{- if not (and (kindIs "string" .) (regexMatch "^[0-9]{3}_[a-z0-9_]+$" (toString .))) }}
+{{- fail (printf "needs.yaml: %v is not a migration's name" .) }}
+{{- end }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: go-market-store-wait-for-migrations
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    # A failed Job stays for its log until the next attempt replaces it.
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 0
+  # Longer than WAIT_SECONDS, for the image pull; it also ends a pod that
+  # cannot start (a rebuilt cluster, before the database's Secret exists).
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: go-market-store-wait-for-migrations
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: wait
+          image: postgres:16-alpine
+          command:
+            - sh
+            - -c
+            - |
+              # Any answer but a full list is "not yet": the database may be
+              # down, and the login may read the list only once the migration
+              # that lets it has run ("permission denied" until then).
+              end=$(($(date +%s) + WAIT_SECONDS))
+              while :; do
+                if applied=$(psql -XAtq -c 'SELECT name FROM migrations.schema_migrations' 2>&1); then
+                  missing=""
+                  for name in $NEEDED; do
+                    printf '%s\n' "$applied" | grep -qxF "$name.sql" || missing="$missing $name"
+                  done
+                  if [ -z "$missing" ]; then
+                    echo "applied: $NEEDED"
+                    exit 0
+                  fi
+                  why="not applied yet:$missing"
+                else
+                  why="the applied migrations cannot be read yet: $applied"
+                fi
+                echo "$why"
+                if [ "$(date +%s)" -ge "$end" ]; then
+                  echo "stopping this attempt; Argo CD tries again"
+                  exit 1
+                fi
+                sleep 5
+              done
+          env:
+            - name: NEEDED
+              value: {{ join " " $needs.migrations | quote }}
+            - name: WAIT_SECONDS
+              value: "120"
+            - name: PGHOST
+              value: {{ .Values.database.host | quote }}
+            - name: PGPORT
+              value: {{ .Values.database.port | quote }}
+            - name: PGDATABASE
+              value: {{ .Values.database.name | quote }}
+            - name: PGUSER
+              value: {{ .Values.database.user | quote }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: timescaledb-secrets
+                  key: APP_PASSWORD
+            # A migration can hold the list locked; ask again rather than wait.
+            - name: PGCONNECT_TIMEOUT
+              value: "5"
+            - name: PGOPTIONS
+              value: "-c statement_timeout=5s"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+{{- end }}

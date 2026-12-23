@@ -76,6 +76,7 @@ bash scripts/bootstrap-appsets.sh
 
 - **GitOps**: All changes via PRs to `main`. ArgoCD auto-syncs on merge.
 - **ApplicationSets**: Use App-of-Apps pattern. Platform services in `k8s/bootstrap/core-apps-appset.yaml`, user apps in `k8s/bootstrap/user-apps-appset.yaml`.
+- **A service that needs a migration**: it says so in `deploy/needs.yaml` in its own repo, and its deploy waits until the migration is merged and has run (go-market-store so far). See `docs/deploy-needs.md`.
 - **Linting**: yamllint, ansible-lint (production profile), shellcheck. CI runs on all PRs.
 - **Secrets**: Vault variables prefixed with `vault_`, mapped to plaintext names in `vars.yml`.
 - **Resource limits**: Raspberry Pi nodes have 8 or 16 GB RAM. All deployments must specify resource requests/limits.

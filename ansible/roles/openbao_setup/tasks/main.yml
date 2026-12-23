@@ -194,6 +194,9 @@
     - name: Setup Longhorn backup credential (policy, K8s auth role, key)
       ansible.builtin.include_tasks: longhorn_backup_setup.yml
 
+    - name: Setup Sharadar backup keys
+      ansible.builtin.include_tasks: sharadar_backup_setup.yml
+
     - name: Setup NATS logins (policy, K8s auth role, generated values)
       ansible.builtin.include_tasks: nats_logins_setup.yml
 

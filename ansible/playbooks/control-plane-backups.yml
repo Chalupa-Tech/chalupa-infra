@@ -20,6 +20,11 @@
 #   cd ansible && ansible-playbook playbooks/minio.yml -l fw1 --tags minio-access
 #   cd ansible && ansible-playbook playbooks/control-plane-backups.yml --tags longhorn-backup
 #
+# Only the keys of the encrypted Sharadar backup (phase 98b), the same way:
+#
+#   cd ansible && ansible-playbook playbooks/minio.yml -l fw1 --tags minio-access
+#   cd ansible && ansible-playbook playbooks/control-plane-backups.yml --tags sharadar-backup
+#
 # This is deliberately narrower than bootstrap.yml, which re-applies every
 # role to every node. etcd servers restart one at a time; a server that
 # does not come back ready, or cannot upload a snapshot, stops the run
@@ -51,7 +56,7 @@
       register: control_plane_backups_cleanup
       changed_when: control_plane_backups_cleanup.stdout | length > 0
 
-- name: OpenBao snapshot writer, off-site copy job and Longhorn backup credential
+- name: OpenBao snapshot writer, off-site copy job, Longhorn and Sharadar backup credentials
   hosts: k3s_servers
   become: true
   tasks:
@@ -90,3 +95,16 @@
       vars:
         openbao_setup_root_token: "{{ openbao_root_token }}"
       tags: [longhorn-backup]
+
+    # Platform phase 98b. Runs on its own with --tags sharadar-backup.
+    # Needs minio.yml --tags minio-access first (the sharadar-backup MinIO
+    # user); see the header.
+    - name: Include Sharadar backup key setup from openbao_setup
+      ansible.builtin.include_role:
+        name: openbao_setup
+        tasks_from: sharadar_backup_setup
+        apply:
+          tags: [sharadar-backup]
+      vars:
+        openbao_setup_root_token: "{{ openbao_root_token }}"
+      tags: [sharadar-backup]

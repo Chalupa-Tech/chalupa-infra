@@ -72,16 +72,18 @@ type appSource struct {
 // appSpec is an application's spec. Known fields only, here and in the set
 // around it: SyncPolicy says when and how it is applied, not what.
 type appSpec struct {
-	Project     string    `yaml:"project"`
-	SyncPolicy  yaml.Node `yaml:"syncPolicy"`
-	Ignore      yaml.Node `yaml:"ignoreDifferences"` // readSpec reads it
-	Source      yaml.Node `yaml:"source"`
-	Sources     yaml.Node `yaml:"sources"`
-	Destination struct {
-		Server    string `yaml:"server"`
-		Name      string `yaml:"name"`
-		Namespace string `yaml:"namespace"`
-	} `yaml:"destination"`
+	Project     string         `yaml:"project"`
+	SyncPolicy  yaml.Node      `yaml:"syncPolicy"`
+	Ignore      yaml.Node      `yaml:"ignoreDifferences"` // readSpec reads it
+	Source      yaml.Node      `yaml:"source"`
+	Sources     yaml.Node      `yaml:"sources"`
+	Destination appDestination `yaml:"destination"`
+}
+
+type appDestination struct {
+	Server    string `yaml:"server"`
+	Name      string `yaml:"name"`
+	Namespace string `yaml:"namespace"`
 }
 
 type bootstrapDoc struct {
@@ -90,6 +92,58 @@ type bootstrapDoc struct {
 		Name string `yaml:"name"`
 	} `yaml:"metadata"`
 	Spec yaml.Node `yaml:"spec"`
+}
+
+// listTemplate is a list's own template, which Argo CD lays over the set's.
+// It has to state a project and a destination, so those are read, and a
+// field this does not know (a name, a source) is refused.
+type listTemplate struct {
+	Metadata struct{} `yaml:"metadata"`
+	Spec     struct {
+		Project     string         `yaml:"project"`
+		SyncPolicy  yaml.Node      `yaml:"syncPolicy"`
+		Destination appDestination `yaml:"destination"`
+	} `yaml:"spec"`
+}
+
+// onlyRetries: laid over s, the template changes how often a failed sync is
+// tried again, and nothing else. What it leaves empty is the set's. A sync
+// policy it states has to be the set's but for retry: the other fields can
+// change what is live (RespectIgnoreDifferences, managedNamespaceMetadata;
+// Codex review 598), and how Argo CD merges two of them is not read here.
+func (t listTemplate) onlyRetries(s appSpec) bool {
+	same := func(own, set string) bool { return own == "" || own == set }
+	d := t.Spec.Destination
+	if !same(t.Spec.Project, s.Project) || !same(d.Server, s.Destination.Server) ||
+		!same(d.Name, s.Destination.Name) || !same(d.Namespace, s.Destination.Namespace) {
+		return false
+	}
+	own, ok := withoutRetry(t.Spec.SyncPolicy)
+	if !ok {
+		return false
+	}
+	set, ok := withoutRetry(s.SyncPolicy)
+	return ok && (t.Spec.SyncPolicy.IsZero() || slices.EqualFunc(own, set, sameText))
+}
+
+// withoutRetry is a sync policy's keys and values but for retry, and whether
+// it is a map (one not given is an empty one).
+func withoutRetry(n yaml.Node) ([]*yaml.Node, bool) {
+	var out []*yaml.Node
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value != "retry" {
+			out = append(out, n.Content[i], n.Content[i+1])
+		}
+	}
+	return out, n.IsZero() || n.Kind == yaml.MappingNode
+}
+
+// sameText: two nodes are written alike, comments aside. Their decoded values
+// are not enough: Argo CD's decoder reads a key on as true and "on" as text,
+// and this one reads both as text (Codex review 598).
+func sameText(a, b *yaml.Node) bool {
+	return a.Kind == b.Kind && a.Kind != yaml.AliasNode && a.Tag == b.Tag && a.Style == b.Style &&
+		a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, sameText)
 }
 
 type appSetSpec struct {
@@ -228,13 +282,13 @@ func appSet(n yaml.Node) ([]App, error) {
 		}
 		var list struct {
 			Elements []map[string]string `yaml:"elements"`
-			Template yaml.Node           `yaml:"template"`
+			Template *listTemplate       `yaml:"template"`
 		}
 		if err := strictly(&l, &list); err != nil {
 			return nil, fmt.Errorf("a list this does not read: %w", err)
 		}
-		if !list.Template.IsZero() {
-			return nil, errors.New("a generator with its own template: it is not read")
+		if t := list.Template; t != nil && !t.onlyRetries(spec) {
+			return nil, errors.New("a generator whose own template changes more than the retry: it is not read")
 		}
 		for _, e := range list.Elements {
 			a, err := spec.app(s.Template.Metadata.Name, e)

@@ -7,7 +7,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/py-ranking-rig
-  tag: v0.16.0
+  tag: v0.17.0
 
 # One ReadWriteOnce volume holds the four storage roots, as subdirectories:
 # the counted ledger and the exports (eval), the cache, the state (revocations,
@@ -16,13 +16,16 @@ image:
 # 500 symbols over 20 years, about 2.5 million rows, a few hundred MB as Parquet
 # even with several pins cached; the ledger and state are kilobytes. 5Gi leaves
 # room for that several times over; the StorageClass can expand it.
-# StorageClass `longhorn`: two replicas within a site. Longhorn has no backup
-# target and no recurring backup job (read 2026-12-09), so this volume is in no
-# backup; the ledger's copy outside it is the Git copy `rig_job.py publish`
-# writes into py-ranking-rig. The cache needs none (it is rebuilt from pins).
+# StorageClass `longhorn`: two replicas within a site. backupGroup: Longhorn's
+# nightly backup to MinIO on fw1, 14 kept (platform phase 98b). Those backups are
+# not encrypted, which is allowed because this volume holds synthetic and free
+# data only: no Sharadar login here, and every Sharadar gate of the rig is
+# closed. Licensed rows on this volume would have to leave the group first.
+# `rig_job.py publish` still writes the ledger's Git copy into py-ranking-rig.
 storage:
   size: 5Gi
   storageClassName: longhorn
+  backupGroup: backup-14d
   mountPath: /rig
   # Which counted chain the rig writes: its four roots are <mountPath>/eval<suffix>,
   # cache<suffix>, state<suffix> and files<suffix>. The first chain (no suffix;
