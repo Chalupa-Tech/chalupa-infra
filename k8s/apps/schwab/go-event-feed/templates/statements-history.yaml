@@ -1,0 +1,110 @@
+{{- with .Values.statementsHistory }}
+{{- if .enabled }}
+# The load of statement values from the SEC's nightly bulk files (market-data phase 42a, chalupa-brain
+# workstreams/market-data/briefs/2026-12-history-backfills.md). Suspended: it never runs on its own, and
+# each run is started by hand, with the operator's yes, because it sends the declared SEC contact:
+#
+#   kubectl -n schwab-ddowell create job --from=cronjob/go-event-feed-statements-history statements-history-<n>
+#
+# It needs go-event-feed and go-market-store with their phase-42a releases and timescaledb migration 047.
+# It asks the SEC for two files (3 GB) and keeps them in /data/<fetch>. A second run with the same
+# statementsHistory.fetch asks for nothing and goes on with the companies the store has not counted whole;
+# another value is a new fetch. Run it outside market hours, away from the listing at 7:00 PM and the price
+# loads at 10:05 PM and 12:30 AM Mountain. It exits 1 naming the companies that are not whole.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: go-event-feed-sec-files
+  labels:
+    app: go-event-feed
+    component: statements-history
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  # One copy, no backup: the SEC serves the files again.
+  storageClassName: longhorn-single
+  resources:
+    requests:
+      storage: {{ .storage }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-event-feed-statements-history
+  labels:
+    app: go-event-feed
+    component: statements-history
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *" # required by the API; never used while suspended
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # a failed run is looked at and started again by hand
+      activeDeadlineSeconds: 43200 # 12 hours
+      ttlSecondsAfterFinished: 1209600 # 14 days, for its log
+      template:
+        metadata:
+          labels:
+            app: go-event-feed
+            component: statements-history
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          # Beside the database and NATS, and off tpi1, whose internet link the live Schwab feed uses.
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - { key: kubernetes.io/hostname, operator: In, values: [dpi2, dpi3] }
+          containers:
+            - name: statements-history
+              image: "{{ $.Values.image.registry }}/{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+              command: ["./statements-history"]
+              args:
+                - "-dir"
+                - "/data/{{ .fetch }}"
+                - "-max-mb-per-sec"
+                - {{ .maxMBPerSec | quote }}
+                - "-max-backlog"
+                - {{ .maxBacklog | quote }}
+                {{- with .ciks }}
+                - "-ciks"
+                - {{ . | quote }}
+                {{- end }}
+              env:
+                - name: NATS_URL
+                  value: {{ $.Values.nats.url | quote }}
+                - name: NATS_REPLICAS
+                  value: {{ $.Values.nats.replicas | quote }}
+                - name: SEC_USER_AGENT
+                  value: {{ $.Values.listings.secUserAgent | quote }}
+                - name: PGHOST
+                  value: {{ $.Values.newsWide.database.host | quote }}
+                - name: PGPORT
+                  value: {{ $.Values.newsWide.database.port | quote }}
+                - name: PGDATABASE
+                  value: {{ $.Values.newsWide.database.name | quote }}
+                - name: PGUSER
+                  value: {{ $.Values.newsWide.database.user | quote }}
+                - name: PGSSLMODE
+                  value: {{ $.Values.newsWide.database.sslMode | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: go-event-feed-db
+                      key: password
+                - name: GOMEMLIMIT
+                  value: {{ .goMemLimit | quote }}
+              resources: {{- toYaml .resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: go-event-feed-sec-files
+{{- end }}
+{{- end }}
