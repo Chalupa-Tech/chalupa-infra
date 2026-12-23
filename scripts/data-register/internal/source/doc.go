@@ -55,6 +55,9 @@ type sink struct {
 	read     string
 	problems map[string]string // path -> what was wrong
 	access   map[string]bool   // path pattern -> required by some access
+	// rows: the response is the rows of an SQL query, whose every column is
+	// there, null or not: one that is absent is a fault, never a null
+	rows bool
 }
 
 // Decode parses one JSON document. A body that is not JSON is a decode
@@ -181,7 +184,8 @@ func (d *Doc) fail(path, what string) {
 }
 
 // lookup walks a dotted path. ok is false when a key on the way is absent
-// or null; bad is true when something on the way is not an object.
+// or null; bad is true when something on the way is not an object, or when
+// an SQL row does not have the column.
 func (d *Doc) lookup(path string, required bool) (v any, full string, ok bool, bad bool) {
 	full = join(d.path, path)
 	pat := full
@@ -196,7 +200,7 @@ func (d *Doc) lookup(path string, required bool) (v any, full string, ok bool, b
 		}
 		x, has := m[k]
 		if !has || x == nil {
-			return nil, full, false, false
+			return nil, full, false, !has && d.s.rows
 		}
 		cur = x
 	}
@@ -222,7 +226,7 @@ func (d *Doc) opt(path string) (any, string, bool) {
 func (d *Doc) optBad(path string) (any, string, bool, bool) {
 	v, full, ok, bad := d.lookup(path, false)
 	if bad {
-		d.fail(full, "not an object on the way")
+		d.fail(full, "not an object on the way, or a column the row does not have")
 	}
 	return v, full, ok, bad
 }
@@ -388,9 +392,21 @@ func (d *Doc) float(path string) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	f, isNum := number(v)
+	// from the number's own text: a float that would write back another
+	// number is not that number
+	n, isNum := v.(json.Number)
 	if !isNum {
 		d.fail(full, "not a number")
+		return 0, false
+	}
+	r, ok := exactNumber(string(n))
+	if !ok {
+		d.fail(full, "not a number")
+		return 0, false
+	}
+	f, ok := value.Keeps(r)
+	if !ok {
+		d.fail(full, "more digits than a value keeps")
 		return 0, false
 	}
 	return f, true

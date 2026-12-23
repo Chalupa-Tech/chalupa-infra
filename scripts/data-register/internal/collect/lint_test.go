@@ -1,12 +1,11 @@
 package collect
 
 import (
-	"encoding/json"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/importer"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"os"
@@ -16,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/gosrc"
 )
 
 // The static check (brief 2026-12-read-layer-primitives, "The static
@@ -70,6 +71,7 @@ type allowed struct {
 var wantRe = regexp.MustCompile(`// want ([a-z -]+)$`)
 
 func TestStaticCheckFlagsBadCode(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("testdata", "lintbad")
 	got, err := lint(dir)
 	if err != nil {
@@ -106,6 +108,7 @@ func TestStaticCheckFlagsBadCode(t *testing.T) {
 }
 
 func TestStaticCheck(t *testing.T) {
+	t.Parallel()
 	got, err := lint(".")
 	if err != nil {
 		t.Fatal(err)
@@ -133,69 +136,10 @@ func TestStaticCheck(t *testing.T) {
 	}
 }
 
-// overlayEnv names a go test -overlay file whose replacements the static
-// check reads in place of the files on disk: a restored defect is then
-// seen by the check as it is by the compiler (restore_test.go).
-const overlayEnv = "DATA_REGISTER_OVERLAY"
-
-// parseDir parses the non-test Go files of dir, through the overlay when
-// one is named.
-func parseDir(fset *token.FileSet, dir string) ([]*ast.File, error) {
-	var ov struct{ Replace map[string]string }
-	if p := os.Getenv(overlayEnv); p != "" {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(b, &ov); err != nil {
-			return nil, err
-		}
-	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, err
-	}
-	names := map[string]bool{}
-	ents, err := os.ReadDir(abs)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range ents {
-		names[filepath.Join(abs, e.Name())] = true
-	}
-	for p := range ov.Replace {
-		if filepath.Dir(p) == abs {
-			names[p] = true // a file the overlay adds
-		}
-	}
-	var files []*ast.File
-	for p := range names {
-		// zz_restored.go is a restored defect's helper (restore_test.go),
-		// not the collector's code
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || filepath.Base(p) == "zz_restored.go" {
-			continue
-		}
-		src := p
-		if r, ok := ov.Replace[p]; ok {
-			src = r
-		}
-		b, err := os.ReadFile(src)
-		if err != nil {
-			return nil, err
-		}
-		f, err := parser.ParseFile(fset, p, b, 0)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, f)
-	}
-	return files, nil
-}
-
 // lint type-checks the package in dir and returns every finding.
 func lint(dir string) ([]lintFinding, error) {
 	fset := token.NewFileSet()
-	files, err := parseDir(fset, dir)
+	files, err := gosrc.ParseDir(fset, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +154,14 @@ func lint(dir string) ([]lintFinding, error) {
 	if _, err := conf.Check(filepath.Base(dir), fset, files, info); err != nil {
 		return nil, err
 	}
-	l := &linter{fset: fset, info: info}
+	l := &linter{fset: fset, info: info, lens: map[types.Object]bool{}}
 	for _, f := range files {
+		for _, im := range f.Imports {
+			if p, err := strconv.Unquote(im.Path.Value); err != nil || !importAllowed(p) {
+				l.fn = "import"
+				l.report(im, "import")
+			}
+		}
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
@@ -245,6 +195,7 @@ type linter struct {
 	info *types.Info
 	fn   string
 	out  []lintFinding
+	lens map[types.Object]bool // variables that hold a len
 }
 
 func (l *linter) report(n ast.Node, rule string) {
@@ -254,7 +205,7 @@ func (l *linter) report(n ast.Node, rule string) {
 
 // method is the package-local type name and method of a method call.
 func (l *linter) method(call *ast.CallExpr) (pkg, typ, name string) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return
 	}
@@ -344,7 +295,8 @@ func (l *linter) fromResponse(e ast.Expr, tainted map[types.Object]bool) bool {
 // ourText are the types and calls of source whose text is this program's
 // own (read ids, configuration, log lines, quoting), not a response's.
 var ourText = map[string]bool{
-	"Problem": true, "Call": true, "SQL": true, "Guard": true, "Kubectl": true, "Fetcher": true,
+	"Ident.String": true,
+	"Problem":      true, "Call": true, "SQL": true, "Guard": true, "Kubectl": true, "Fetcher": true,
 	"Literal": true, "Problem.Words": true, "Doc.Detail": true, "Families.Read": true, "Vector.Read": true,
 }
 
@@ -466,6 +418,17 @@ func (l *linter) function(body ast.Node) {
 						l.report(x, "func-value")
 					}
 				}
+			case *ast.SelectorExpr:
+				// a method of source taken as a value (f.Query) or as an
+				// expression ((*source.Fetcher).Query) is called where no
+				// rule sees it
+				if s, ok := l.info.Selections[x]; ok && s.Kind() != types.FieldVal && fromSource(s.Recv()) && (s.Kind() == types.MethodExpr || !called[x.Sel]) {
+					l.report(x, "func-value")
+				}
+			case *ast.CompositeLit:
+				if tv, ok := l.info.Types[x]; ok && isValueType(tv.Type) && len(x.Elts) > 0 {
+					l.report(x, "value-literal")
+				}
 			case *ast.RangeStmt:
 				if l.fromResponse(x.X, tainted) {
 					for _, kv := range []ast.Expr{x.Key, x.Value} {
@@ -501,7 +464,18 @@ func (l *linter) function(body ast.Node) {
 					called[f.Sel] = true
 				}
 				l.call(x)
+				if l.textDecision(x, tainted) {
+					l.report(x, "text-compare")
+				}
 			case *ast.AssignStmt:
+				for _, lhs := range x.Lhs {
+					// a field of a Value set by hand has no constructor
+					if sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr); ok {
+						if tv, ok := l.info.Types[sel.X]; ok && isValueType(tv.Type) {
+							l.report(x, "value-literal")
+						}
+					}
+				}
 				l.assign(x, tainted, knownInit, inRange)
 			case *ast.ValueSpec:
 				for i, name := range x.Names {
@@ -515,10 +489,13 @@ func (l *linter) function(body ast.Node) {
 					}
 				}
 			case *ast.BinaryExpr:
-				if (x.Op == token.EQL || x.Op == token.NEQ) && (l.fromResponse(x.X, tainted) || l.fromResponse(x.Y, tainted)) {
+				if compares[x.Op] && (l.fromResponse(x.X, tainted) || l.fromResponse(x.Y, tainted)) {
 					if tv, ok := l.info.Types[x.X]; ok && isString(tv.Type) {
 						l.report(x, "text-compare")
 					}
+				}
+				if compares[x.Op] && (l.lenOfText(x.X, tainted) || l.lenOfText(x.Y, tainted)) {
+					l.report(x, "text-compare")
 				}
 			case *ast.SwitchStmt:
 				if x.Tag != nil {
@@ -547,7 +524,7 @@ func (l *linter) function(body ast.Node) {
 // known reports an expression that makes a value reading as known: a
 // known constructor from value, or a bool or string literal.
 func (l *linter) known(e ast.Expr) bool {
-	switch x := e.(type) {
+	switch x := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
 		pkg, name := l.pkgFunc(x)
 		return pkg == valuePkg && knownCtors[name]
@@ -556,9 +533,80 @@ func (l *linter) known(e ast.Expr) bool {
 	case *ast.Ident:
 		// false is where an accumulator starts (found = found || ...), not
 		// a verdict
-		return x.Name == "true"
+		return l.info.Uses[x] == types.Universe.Lookup("true")
 	}
 	return false
+}
+
+// boolLit is the constant true or false itself, not a variable of that
+// name.
+func (l *linter) boolLit(e ast.Expr) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	return ok && (l.info.Uses[id] == types.Universe.Lookup("true") || l.info.Uses[id] == types.Universe.Lookup("false"))
+}
+
+func isFloat(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsFloat != 0
+}
+
+// textDecision is a call that compares or searches response text and
+// answers yes or no, or where: what == is refused for.
+func (l *linter) textDecision(x *ast.CallExpr, tainted map[types.Object]bool) bool {
+	pkg, name := l.pkgFunc(x)
+	switch pkg {
+	case "strings", "bytes", "slices", "regexp":
+	default:
+		if mpkg, typ, _ := l.method(x); mpkg != "regexp" || typ != "Regexp" {
+			return false
+		}
+		name = "Contains"
+	}
+	if !textAsks[name] && !strings.HasPrefix(name, "Contains") && !strings.HasPrefix(name, "Index") && !strings.HasPrefix(name, "LastIndex") {
+		return false
+	}
+	for _, a := range x.Args {
+		if l.fromResponse(a, tainted) {
+			return true
+		}
+	}
+	return false
+}
+
+var textAsks = map[string]bool{"EqualFold": true, "Equal": true, "Compare": true, "Contains": true, "ContainsAny": true, "HasPrefix": true, "HasSuffix": true,
+	"Index": true, "LastIndex": true, "Count": true, "MatchString": true, "BinarySearch": true,
+	"CutPrefix": true, "CutSuffix": true}
+
+// compares are the operators that decide between two texts.
+var compares = map[token.Token]bool{token.EQL: true, token.NEQ: true, token.LSS: true, token.GTR: true, token.LEQ: true, token.GEQ: true}
+
+// lenOfText is the length of one response text; a list's is a count.
+func (l *linter) lenOfText(e ast.Expr, tainted map[types.Object]bool) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || !l.isLen(c) || len(c.Args) != 1 {
+		return false
+	}
+	tv, ok := l.info.Types[c.Args[0]]
+	return ok && isString(tv.Type) && l.fromResponse(c.Args[0], tainted)
+}
+
+// collectImports are the packages the collector may use: none reads a
+// cluster, a file, the network or memory behind the read layer's back.
+var collectImports = map[string]bool{"fmt": true, "io": true, "math": true, "net/url": true, "slices": true, "sort": true, "strconv": true, "strings": true, "time": true,
+	"errors": true, "maps": true}
+
+func importAllowed(path string) bool {
+	return collectImports[path] || strings.HasPrefix(path, "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/")
+}
+
+// isLen is a call of the builtin len.
+func (l *linter) isLen(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	f, ok := ast.Unparen(c.Fun).(*ast.Ident)
+	return ok && l.info.Uses[f] == types.Universe.Lookup("len")
 }
 
 func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownInit map[string]bool, inRange bool) {
@@ -568,6 +616,11 @@ func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownI
 			rhs = x.Rhs[i]
 		} else if len(x.Rhs) == 1 {
 			rhs = x.Rhs[0]
+		}
+		if id, ok := lhs.(*ast.Ident); ok && rhs != nil && l.isLen(rhs) {
+			if o := cmp.Or(l.info.Defs[id], l.info.Uses[id]); o != nil {
+				l.lens[o] = true
+			}
 		}
 		key := types.ExprString(lhs)
 		if _, isIdent := lhs.(*ast.Ident); !isIdent {
@@ -612,16 +665,21 @@ func (l *linter) assign(x *ast.AssignStmt, tainted map[types.Object]bool, knownI
 func (l *linter) call(x *ast.CallExpr) {
 	pkg, name := l.pkgFunc(x)
 	if pkg == valuePkg && name == "Bool" {
-		if id, ok := x.Args[0].(*ast.Ident); !ok || (id.Name != "true" && id.Name != "false") {
+		if len(x.Args) != 1 || !l.boolLit(x.Args[0]) {
 			l.report(x, "lossy-flag")
 		}
 	}
+	// the checks' reads hand out what a row holds
+	if mpkg, typ, m := l.method(x); mpkg == sourcePkg && typ == "Fetcher" && m == "Rows" {
+		l.report(x, "raw-rows")
+	}
 	// float64(len(...))
-	if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "float64" && len(x.Args) == 1 {
-		if c, ok := x.Args[0].(*ast.CallExpr); ok {
-			if f, ok := c.Fun.(*ast.Ident); ok && f.Name == "len" {
-				l.report(x, "len-count")
-			}
+	if tv, ok := l.info.Types[ast.Unparen(x.Fun)]; ok && tv.IsType() && isFloat(tv.Type) && len(x.Args) == 1 {
+		if id, ok := ast.Unparen(x.Args[0]).(*ast.Ident); ok && l.lens[l.info.Uses[id]] {
+			l.report(x, "len-count")
+		}
+		if l.isLen(x.Args[0]) {
+			l.report(x, "len-count")
 		}
 	}
 	// query text: no coalesce, both bounds on a time window
@@ -634,23 +692,42 @@ func (l *linter) call(x *ast.CallExpr) {
 		if reCoalesce.MatchString(q) {
 			l.report(x, "query-coalesce")
 		}
-		for _, m := range reLowerBound.FindAllStringSubmatch(q, -1) {
-			upper := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `\s*<=?\s*now\(\)`)
-			if !upper.MatchString(q) {
-				l.report(x, "query-one-bound")
-				break
+		if reClock.MatchString(q) {
+			l.report(x, "query-clock")
+		}
+		// Every now() is one end of a window on one column, written
+		// "a > now() - interval '...' and a <= now()", so that the bounds
+		// are of one predicate: take those out, and no now() is left.
+		// A window beside an "or", or under a "not", bounds nothing.
+		if strings.Contains(q, "now()") && reOr.MatchString(strings.ReplaceAll(q, "is not null", "")) {
+			l.report(x, "query-one-bound")
+			return
+		}
+		for _, m := range reWindow.FindAllStringSubmatch(q, -1) {
+			if m[1] == m[2] {
+				q = strings.Replace(q, m[0], " ", 1)
 			}
+		}
+		if strings.Contains(q, "now()") {
+			l.report(x, "query-one-bound")
 		}
 	}
 }
 
 var (
-	reCoalesce = regexp.MustCompile(`\b(coalesce|ifnull|nullif)\s*\(`)
-	// a lower bound on a column relative to now, in either spelling of
-	// the interval; the column is the text before the operator
-	reLowerBound = regexp.MustCompile(`(\{[^}]+\}|[a-z_][a-z0-9_."]*)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)`)
-	reVerb       = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)
-	reSpace      = regexp.MustCompile(`\s+`)
+	reCoalesce = regexp.MustCompile(`\b(coalesce|ifnull|nullif|greatest|least)\s*\(`)
+	// a window that ends now on a column, in either spelling of the
+	// interval; the column is the text before each operator, and the end is
+	// now() itself: "<= now() + interval '1 day'" lets in what has not
+	// happened. reClock is the other ways to ask the time or bound a
+	// range, which the rule does not read
+	reWindow = regexp.MustCompile(`(\{[^}]+\}|(?:[a-z0-9_.]|"[^"]*")+)\s*>=?\s*now\(\)\s*-\s*(?:interval\s*'[^']*'|'[^']*'\s*::\s*interval)` +
+		`\s+and\s+(\{[^}]+\}|(?:[a-z0-9_.]|"[^"]*")+)\s*<=?\s*now\(\)(?:\s*(?:$|[),;]|and\b|group\b|order\b|limit\b))`)
+	reOr      = regexp.MustCompile(`\b(or|not|true|false|unknown)\b`)
+	reClock   = regexp.MustCompile(`\b(current_timestamp|localtimestamp|current_date|current_time|localtime|clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|between|age\s*\()|'(now|today|yesterday)'`)
+	reComment = regexp.MustCompile(`--[^\n]*|(?s:/\*.*?\*/)`)
+	reVerb    = regexp.MustCompile(`%(\[\d+\])?[sdvq%]`)
+	reSpace   = regexp.MustCompile(`\s+`)
 )
 
 // queryText is the text of a query as it is sent, lowercased with its
@@ -661,7 +738,13 @@ var (
 // variable is not a piece: what it holds is not checkable.
 func (l *linter) queryText(e ast.Expr) (string, bool) {
 	s, ok := l.piece(e)
-	return reSpace.ReplaceAllString(strings.ToLower(s), " "), ok
+	s = reComment.ReplaceAllString(s, " ") // a comment is not a bound
+	// "A" and "a" are two columns, A and a are one
+	parts := strings.Split(s, `"`)
+	for i := 0; i < len(parts); i += 2 {
+		parts[i] = strings.ToLower(parts[i])
+	}
+	return reSpace.ReplaceAllString(strings.Join(parts, `"`), " "), ok
 }
 
 func (l *linter) piece(e ast.Expr) (string, bool) {

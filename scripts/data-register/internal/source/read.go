@@ -1,6 +1,7 @@
 package source
 
 import (
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -95,8 +96,9 @@ func (d *Doc) EnumMap(path, set string) (vs []value.Value, ok bool) {
 
 // Cap is a limit the owner writes as an integer in its own unit, where 0
 // and -1 mean none (NATS max_age, max_bytes): none is the known value "unlimited",
-// another negative number is malformed. scale converts to the kind's unit.
-func (d *Doc) Cap(path string, k value.Kind, scale float64) value.Value {
+// another negative number is malformed. per is how many of the owner's unit
+// make one of the kind's; a limit a float64 cannot hold is not read.
+func (d *Doc) Cap(path string, k value.Kind, per int64) value.Value {
 	n, ok := d.integer(path)
 	switch {
 	case !ok:
@@ -107,7 +109,33 @@ func (d *Doc) Cap(path string, k value.Kind, scale float64) value.Value {
 		d.Fail(path, "a negative limit")
 		return value.Unread(k, value.Missing)
 	}
-	return d.state(value.Of(k, float64(n)*scale))
+	f, ok := value.Keeps(big.NewRat(n, per))
+	if !ok {
+		d.Fail(path, "more digits than a value keeps")
+		return value.Unread(k, value.Missing)
+	}
+	return d.state(value.Of(k, f))
+}
+
+// Interval is a policy setting read as {t: its JSON type, s: PostgreSQL's
+// canonical text}: null is unbounded where the policy may be (an offset of
+// a refresh window) and a fault anywhere else, a string that is an interval is that
+// interval, a number is an integer time column's and no interval. A string
+// that is not an interval is a fault in the read.
+func (d *Doc) Interval(kind, text string, mayBeOpen bool) value.Value {
+	t, ok := d.str(kind)
+	switch {
+	case !ok:
+		return value.UnreadWord("interval", value.Missing)
+	case t == "null" && mayBeOpen:
+		return d.state(value.Value{State: value.NotApplicable, Kind: value.Word, Set: "interval", Why: value.Unlimited})
+	case t == "number":
+		return value.UnreadWord("interval", value.Unrecognised)
+	case t == "string" && !d.null(text):
+		return d.Enum(text, "interval")
+	}
+	d.Fail(text, "not an interval")
+	return value.UnreadWord("interval", value.Missing)
 }
 
 // NumText is a whole number the owner writes as a string (LogsQL stats).
@@ -117,11 +145,12 @@ func (d *Doc) NumText(path string, k value.Kind) value.Value {
 		return value.Unread(k, value.Missing)
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || n < 0 {
-		d.Fail(path, "not a whole number")
+	f, kept := value.Keeps(new(big.Rat).SetInt64(n))
+	if err != nil || n < 0 || !kept {
+		d.Fail(path, "not a whole number a value keeps")
 		return value.Unread(k, value.Missing)
 	}
-	return d.state(value.Of(k, float64(n)))
+	return d.state(value.Of(k, f))
 }
 
 // JoinedName is the strings at paths joined with "/" as a checked name
@@ -182,16 +211,29 @@ func Filter(items []*Doc, path, want string) (out []*Doc, ok bool) {
 	return out, ok
 }
 
-// Claims is the namespace/name of every claim a pod mounts; ok is false
-// when a volume entry cannot be read.
-func Claims(pod *Doc) (out []string, ok bool) {
+// Claims is the namespace/name of every claim a pod names, and of every
+// claim Kubernetes makes for it under its own name (own): one of that name
+// is the pod's only if the pod controls it. ok is false when a volume entry
+// cannot be read.
+func Claims(pod *Doc) (out, own []string, ok bool) {
 	ns, ok := pod.str("metadata.namespace")
 	if _, _, spec := pod.req("spec"); !ok || !spec {
 		// every pod has a spec: one without is no answer, not a pod
 		// holding no volume
-		return nil, false
+		return nil, nil, false
 	}
 	for _, v := range pod.OptItems("spec.volumes") {
+		if v.has("ephemeral") {
+			// Kubernetes makes this pod's claim, named after both
+			pn, ok1 := pod.str("metadata.name")
+			vn, ok2 := v.str("name")
+			if !ok1 || !ok2 {
+				ok = false
+				continue
+			}
+			own = append(own, ns+"/"+pn+"-"+vn)
+			continue
+		}
 		if !v.has("persistentVolumeClaim") {
 			continue
 		}
@@ -202,7 +244,7 @@ func Claims(pod *Doc) (out []string, ok bool) {
 		}
 		out = append(out, ns+"/"+c)
 	}
-	return out, ok && pod.OK()
+	return out, own, ok && pod.OK()
 }
 
 // NodeIP is the node's one InternalIP address.
@@ -235,14 +277,10 @@ func GuardFor(rels *Index, target, timeCol string) (*Guard, value.Lookup) {
 
 // ---- metrics
 
-// Values is each sample's value of kind k keyed by its labels (see KeyedBy).
-func (v *Vector) Values(k value.Kind, labels ...string) map[string]value.Value {
-	return asValues(k, v.keyedSamples(joined(labels), labels...))
-}
-
-// ValuesBy is KeyedBy with values of kind k.
-func (v *Vector) ValuesBy(k value.Kind, key func(get func(string) (string, bool)) (string, bool), labels ...string) map[string]value.Value {
-	return asValues(k, v.keyedSamples(key, labels...))
+// Values is each sample's value of kind k keyed by its labels (see
+// KeyedBy); every sample must carry want, the labels the selector named.
+func (v *Vector) Values(k value.Kind, want map[string]string, labels ...string) map[string]value.Value {
+	return asValues(k, v.samplesOf(want, joined(labels), labels...))
 }
 
 func asValues(k value.Kind, m map[string]vsample) map[string]value.Value {
@@ -251,8 +289,8 @@ func asValues(k value.Kind, m map[string]vsample) map[string]value.Value {
 	}
 	out := make(map[string]value.Value, len(m))
 	for key, x := range m {
-		if (k == value.Count || k == value.Bytes) && !x.exact {
-			// a whole number from the server's text, as scalar reads it
+		if !x.kept {
+			// a number from the server's text, as scalar reads it
 			// (Codex review 466 entry 10 #7)
 			out[key] = value.Unread(k, value.Missing)
 			continue

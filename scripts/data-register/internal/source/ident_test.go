@@ -47,7 +47,7 @@ func TestKubeIdentity(t *testing.T) {
 		{"an empty continue token", `{"apiVersion":"v1","kind":"List","metadata":{"continue":""},"items":[` + ok + `]}`, ""},
 	}
 	for _, c := range cases {
-		f := &Fetcher{R: &fakeRunner{body: []byte(c.body)}}
+		f := &Fetcher{R: on(&fakeRunner{body: []byte(c.body)})}
 		d, p := f.Kube("kube:jobs", Jobs, "ns1")
 		switch {
 		case c.want == "" && (p != nil || d == nil):
@@ -65,7 +65,7 @@ func TestKubeGetIdentity(t *testing.T) {
 		job("ns2", "a", "u1", ""):                                   false, // another namespace
 		strings.Replace(job("ns1", "a", "u1", ""), "Job", "Pod", 1): false, // another kind
 	} {
-		f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
+		f := &Fetcher{R: on(&fakeRunner{body: []byte(body)})}
 		_, p := f.KubeGet("kube:job", Jobs, "ns1", "a")
 		if (p == nil) != want {
 			t.Errorf("%s: problem %v, want ok %v", body, p, want)
@@ -79,7 +79,7 @@ func TestKubeSelectChecksLabels(t *testing.T) {
 	good := job("ns1", "a", "u1", `,"labels":{"role":"primary"}`)
 	bad := job("ns1", "a", "u1", `,"labels":{"role":"replica"}`)
 	for body, want := range map[string]bool{list(good): true, list(bad): false} {
-		f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
+		f := &Fetcher{R: on(&fakeRunner{body: []byte(body)})}
 		if _, p := f.KubeSelect("kube:sel", Jobs, "ns1", sel); (p == nil) != want {
 			t.Errorf("%s: %v", body, p)
 		}
@@ -268,11 +268,11 @@ func TestIntExact(t *testing.T) {
 // servers with one id, another account (e4#34).
 func TestNATSIdentity(t *testing.T) {
 	jsz := func(id, acc string) string {
-		return `{"server_id":"` + id + `","account_details":[{"name":"` + acc + `","stream_detail":[]}]}`
+		return `{"server_id":"` + id + `","accounts":1,"streams":0,"account_details":[{"name":"` + acc + `","stream_detail":[]}]}`
 	}
 	varz := func(name, id string) string { return `{"server_name":"` + name + `","server_id":"` + id + `"}` }
 	run := func(f *Fetcher, server, v, j string) *Problem {
-		f.R = &fakeRunner{byArg: map[string][]byte{"/varz": []byte(v), "/jsz": []byte(j)}}
+		f.R = on(&fakeRunner{byArg: map[string][]byte{"/varz": []byte(v), "/jsz": []byte(j)}})
 		_, p := f.NATS("jsz", "/base", server, "$G")
 		return p
 	}
@@ -353,7 +353,7 @@ func TestCountsReadExactly(t *testing.T) {
 // from the number's text, so an answer 100 ns away is not the instant.
 func TestEvaluationTimeExact(t *testing.T) {
 	at := func(ts string) *Problem {
-		f := &Fetcher{R: &fakeRunner{body: []byte(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[` + ts + `,"1"]}]}}`)}, At: 1764000000}
+		f := &Fetcher{R: on(&fakeRunner{body: []byte(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[` + ts + `,"1"]}]}}`)}), At: 1764000000}
 		_, p := f.PromQL("q", "/base", "up")
 		return p
 	}

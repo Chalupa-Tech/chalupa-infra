@@ -10,11 +10,12 @@
 package report
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,20 +29,21 @@ import (
 const CapDays = 30
 
 // Declared is a policy the chart creates for a hypertable, as the CI
-// database test reads it from the catalog; Seconds is PostgreSQL's.
+// database test reads it from the catalog; Interval is PostgreSQL's text.
 // Setting is the config key that defines it, one of Others: a policy by
 // data age and one by creation age are different policies.
 type Declared struct {
 	Table, Policy, File, Setting string
 	Others                       []string
-	Seconds                      value.Value
+	Interval                     value.Value
+	Paused                       bool // created and left unscheduled
 }
 
 type Input struct {
 	Contracts []*contract.Contract
 	Wanted    []*wanted.Entry // datasets we intend to acquire; nothing of them is measured
 	Snapshot  *snapshot.Snapshot
-	Declared  []Declared // retention and compression the chart leaves scheduled
+	Declared  []Declared // the policies the chart creates
 	Uncovered []string   // datasets seen with no contract (from check)
 	// Marks wraps contract-derived text in ⟦ and ⟧: the provenance test.
 	Marks bool
@@ -66,6 +68,14 @@ func (r *rep) claimed(s string) string {
 	return s
 }
 
+// unsure is what follows a statement a figure that was not measured makes.
+func unsure(v value.Value) string {
+	if v.State == value.Measured {
+		return ""
+	}
+	return " (" + string(v.State) + ")"
+}
+
 func Render(in Input) string {
 	r := &rep{marks: in.Marks}
 	s := in.Snapshot
@@ -74,11 +84,19 @@ func Render(in Input) string {
 	}
 	// A dataset collected for another measure (the contract's target or
 	// kind changed since) is not this contract's: nothing of it is shown.
+	collected := func(c *contract.Contract) bool {
+		d := s.Datasets[c.ID]
+		return d != nil && d.Selector == c.Measure().Selector()
+	}
 	ds := func(c *contract.Contract) *snapshot.Dataset {
-		if d := s.Datasets[c.ID]; d != nil && d.Selector == c.Measure().Selector() {
-			return d
+		if collected(c) {
+			return s.Datasets[c.ID]
 		}
-		return snapshot.NewDataset(c.Measure().Selector())
+		d := snapshot.NewDataset(c.Measure().Selector())
+		for _, v := range []*value.Value{&d.Rows, &d.RowsPerDay, &d.Bytes, &d.BytesPerDay} {
+			v.Why = value.NotCollected
+		}
+		return d
 	}
 	cs := append([]*contract.Contract(nil), in.Contracts...)
 	sort.SliceStable(cs, func(i, j int) bool {
@@ -109,7 +127,7 @@ func Render(in Input) string {
 		if d.Limit != nil {
 			used, dtl = value.Cell(d.Limit.Used), value.Cell(d.Limit.DaysTo)
 			if d.Limit.AtCap.True() {
-				dtl = "**at cap**"
+				dtl = "**at cap**" + unsure(d.Limit.AtCap)
 			}
 		}
 		r.w("| [%s](#%s) | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
@@ -167,31 +185,43 @@ func Render(in Input) string {
 
 	// ---- measured: caps (case 10: at the cap is listed whatever the projection)
 	r.w("## A cap within %d days\n\n", CapDays)
-	r.w("Measured: a store at or over its limit now, or projected to reach it within %d days at its current growth.\n\n", CapDays)
+	r.w("Measured: a store at 98%% or more of its limit now (a stream that discards sits just under 100%%), or projected to reach it within %d days at its current growth: a volume's of the last 7 days, a stream's of the last day, so a stream read after a quiet day is projected to fill later than it will.\n\n", CapDays)
+	r.w("A volume's limit is what its filesystem can hold. A local-path volume has no limit of its own; the disk under it is in the Nodes table, and is not checked here.\n\n")
 	n := 0
 	var unchecked []string
 	for _, c := range cs {
+		if !collected(c) {
+			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): not collected since its contract was written or its measure changed", c.Name, anchor(c)))
+			continue
+		}
 		d := ds(c)
 		if d.Limit == nil {
+			if len(d.Problems) > 0 {
+				unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): whether it has a limit, some of its reads having failed", c.Name, anchor(c)))
+			}
 			continue
 		}
 		l := d.Limit
 		switch {
 		case l.AtCap.True():
-			r.w("- [%s](#%s): %s %s: at the cap now, %s used\n", c.Name, anchor(c), value.Format(l.Kind), value.Format(l.Bytes), value.Format(l.Used))
+			r.w("- [%s](#%s): %s %s: at the cap now%s, %s used\n", c.Name, anchor(c), value.Format(l.Kind), value.Format(l.Bytes), unsure(l.AtCap), value.Format(l.Used))
 			n++
 		case l.DaysTo.Known() && l.DaysTo.F() <= CapDays:
 			r.w("- [%s](#%s): %s %s, %s days\n", c.Name, anchor(c), value.Format(l.Kind), value.Format(l.Bytes), value.Format(l.DaysTo))
 			n++
 		case !l.Used.Known() && l.Used.State != value.NotApplicable:
 			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): limit used %s", c.Name, anchor(c), value.Format(l.Used)))
+		case l.DaysTo.State == value.NotApplicable && l.DaysTo.Why != value.NoGrowth && l.Used.State != value.NotApplicable:
+			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): %s used, and its growth is not projected: %s", c.Name, anchor(c), value.Format(l.Used), value.Format(l.DaysTo)))
+		case !l.DaysTo.Known() && l.DaysTo.State != value.NotApplicable:
+			unchecked = append(unchecked, fmt.Sprintf("[%s](#%s): days to its limit %s", c.Name, anchor(c), value.Format(l.DaysTo)))
 		}
 	}
 	for _, v := range s.Volumes {
-		full := value.Div(value.Fraction, v.Used, v.Capacity)
+		full := value.Div(value.Fraction, v.Used, v.Usable)
 		switch {
 		case full.Known() && full.F() >= 0.98:
-			r.w("- volume %s: full now, %s of %s used\n", value.Format(v.Name), value.Format(v.Used), value.Format(v.Capacity))
+			r.w("- volume %s: 98%% full or more now, %s of %s usable\n", value.Format(v.Name), value.Format(v.Used), value.Format(v.Usable))
 			n++
 		case v.DaysToFull.Known() && v.DaysToFull.F() <= CapDays:
 			note := ""
@@ -200,13 +230,24 @@ func Render(in Input) string {
 			}
 			r.w("- volume %s: full in %s days at its 7-day growth%s\n", value.Format(v.Name), daysCell(v.DaysToFull), note)
 			n++
+		case v.Nominal.True(): // it has no limit of its own
+		case full.State == value.NotRead:
+			unchecked = append(unchecked, fmt.Sprintf("volume %s: used %s, of %s usable", value.Format(v.Name), value.Format(v.Used), value.Format(v.Usable)))
+		case v.DaysToFull.State == value.NotRead, v.DaysToFull.State == value.NotApplicable && v.DaysToFull.Why != value.NoGrowth:
+			unchecked = append(unchecked, fmt.Sprintf("volume %s: days to full %s", value.Format(v.Name), value.Format(v.DaysToFull)))
 		}
 	}
-	if n == 0 {
+	if s.VolumesNotRead {
+		unchecked = append(unchecked, "the volumes: their list was not read whole")
+	}
+	switch {
+	case n == 0 && len(unchecked) == 0:
 		r.w("None.\n")
+	case n == 0:
+		r.w("None among those checked.\n")
 	}
 	if len(unchecked) > 0 {
-		r.w("\nNot checked, because how much of the limit is used was not read:\n\n")
+		r.w("\nNot checked:\n\n")
 		for _, u := range unchecked {
 			r.w("- %s\n", u)
 		}
@@ -228,14 +269,17 @@ func Render(in Input) string {
 	}
 	r.w("## Claims the cluster contradicts\n\n")
 	r.w("Each contract's `claims` compared with what was read.\n\n")
-	if len(differ) == 0 {
+	switch {
+	case len(differ) == 0 && len(unread) == 0:
 		r.w("%s\n", r.claimed("None."))
+	case len(differ) == 0:
+		r.w("%s\n", r.claimed("None among those checked."))
 	}
 	for _, l := range differ {
 		r.w("- %s\n", l)
 	}
 	if len(unread) > 0 {
-		r.w("\n%s\n\n", r.claimed("Not checked, because the value was not read:"))
+		r.w("\n%s\n\n", r.claimed("Not checked, because the value was not read, or is an estimate or provisional:"))
 		for _, l := range unread {
 			r.w("- %s\n", l)
 		}
@@ -244,12 +288,11 @@ func Render(in Input) string {
 
 	// ---- drift
 	r.w("## Declared policy not live\n\n")
-	r.w("Retention and compression the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs; intervals compared in seconds as PostgreSQL computes them.\n\n")
-	drift := Drift(in.Declared, s.Jobs)
-	stated := ContractDrift(in.Contracts, s.Jobs)
+	r.w("Retention, compression and refresh the repository's SQL declares, and retention the contracts state, against the live TimescaleDB jobs, and live jobs neither declares; intervals compared as PostgreSQL holds them, a month never as a number of days.\n\n")
+	var drift, stated []string
 	if len(s.Jobs) == 0 {
 		r.w("Not compared: no jobs in `measured.json`.\n")
-	} else if len(drift)+len(stated) == 0 {
+	} else if drift, stated = Drift(in.Declared, s.Jobs), ContractDrift(in.Contracts, s.Jobs); len(drift)+len(stated) == 0 {
 		r.w("%s\n", r.claimed("None."))
 	}
 	sort.Strings(drift)
@@ -322,7 +365,7 @@ func Render(in Input) string {
 			r.w("| Limit | %s %s, %s used |\n", value.Format(l.Kind), value.Format(l.Bytes), value.Format(l.Used))
 			at := value.Format(l.DaysTo)
 			if l.AtCap.True() {
-				at = "at the cap now"
+				at = "at the cap now" + unsure(l.AtCap)
 			}
 			r.w("| Days to limit | %s |\n", at)
 		}
@@ -350,7 +393,7 @@ func Render(in Input) string {
 	if s.VolumesNotRead {
 		r.w("**Not collected: the PersistentVolumeClaim list could not be read, so this table is empty or partial.**\n\n")
 	}
-	r.w("Every PersistentVolumeClaim in the cluster; used bytes from the kubelet; Longhorn's actual size counts snapshots and is per replica; healthy replicas are those in mode RW in the volume's engine.\n\n")
+	r.w("The PersistentVolumeClaims of the namespaces the register covers (%s), not every claim in the cluster; used bytes from the kubelet; Longhorn's actual size counts snapshots and is per replica; healthy replicas are those in mode RW in the volume's engine.\n\n", strings.Join(snapshot.Scope, ", "))
 	r.w("| Volume | Owner | Class | Created | Capacity | Used | Longhorn actual | Replicas (configured, healthy) | Growth 7 days | Growth 30 days | Days to full | Note |\n")
 	r.w("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|\n")
 	for _, v := range s.Volumes {
@@ -373,7 +416,7 @@ func Render(in Input) string {
 	if s.NodesNotRead {
 		r.w("**Not collected: the node list could not be read, so this table is empty or partial.**\n\n")
 	}
-	r.w("Image store is the sum of the images the node reports, which the kubelet caps at 50 by default, so it is a lower bound.\n\n")
+	r.w("Image store is the sum of the images the node reports, which the kubelet caps at 50 by default: a list that long may be cut short, and is not read as the whole.\n\n")
 	r.w("| Node | Ready | Root size | Root free | Images | Image store | Longhorn capacity | Longhorn used |\n")
 	r.w("|---|---|---:|---:|---:|---:|---:|---:|\n")
 	for _, nd := range s.Nodes {
@@ -441,19 +484,35 @@ func factLabel(k value.Key) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// Drift compares declared policies with live jobs, in seconds.
+// Drift compares declared policies with every live job of the same policy
+// and table, and lists the live jobs nothing declares.
 func Drift(declared []Declared, jobs []snapshot.Job) []string {
 	var out []string
+	known := map[string]bool{}
 	for _, d := range declared {
+		known[d.Table+" "+d.Policy] = true
 		key := d.Setting
-		j := liveJob(jobs, d.Table, d.Policy)
-		head := fmt.Sprintf("%s: %s %s %s declared in `%s`", d.Table, d.Policy, key, value.Format(d.Seconds), d.File)
+		head := fmt.Sprintf("%s: %s %s %s declared in `%s`", d.Table, d.Policy, key, value.Format(d.Interval), d.File)
+		on := jobsOn(jobs, d.Table, d.Policy)
+		for _, j := range on.unread {
+			out = append(out, head+", not compared: whether the live job is paused is "+value.Format(j.Paused))
+		}
+		if d.Paused {
+			// it does nothing here, so only a live job that runs differs
+			if len(on.running) > 0 {
+				out = append(out, head+" and left paused, and a live job runs it")
+			}
+			continue
+		}
 		switch {
-		case j == nil:
+		case len(on.running)+len(on.paused)+len(on.unread) == 0:
 			out = append(out, head+", no live job")
-		case j.Paused.Known():
-			out = append(out, head+", the live job is paused ("+value.Format(j.Paused)+") and does nothing")
-		default:
+		case len(on.running)+len(on.unread) == 0:
+			out = append(out, head+", "+pausedJobs(on.paused))
+		case len(on.running) > 1:
+			out = append(out, fmt.Sprintf("%s, %d live jobs run it", head, len(on.running)))
+		}
+		for _, j := range on.running {
 			got, ok := j.Settings[key]
 			var other string
 			for _, k := range d.Others {
@@ -470,71 +529,117 @@ func Drift(declared []Declared, jobs []snapshot.Job) []string {
 				out = append(out, head+", the live job is defined by "+other+" ("+value.Format(j.Settings[other])+")")
 			case !ok:
 				out = append(out, head+", the live job has no "+key)
-			case !got.Known() || !d.Seconds.Known():
+			case !got.Known() || !d.Interval.Known():
+				if got.State == value.NotApplicable && d.Interval.State == value.NotApplicable {
+					continue // both say there is no such bound
+				}
 				out = append(out, head+", not compared: live "+value.Format(got))
-			case got.F() != d.Seconds.F():
-				out = append(out, head+", live job has "+distinct(got, d.Seconds))
+			case !value.SameInterval(got.Text, d.Interval.Text):
+				out = append(out, head+", live job has "+value.Format(got))
 			}
 		}
+	}
+	for _, j := range jobs {
+		if p := j.Policy.Text; !(p == "retention" || p == "compression" || p == "refresh") || j.Paused.Known() ||
+			j.Hypertable.Known() && known[j.Hypertable.Text+" "+p] {
+			continue
+		}
+		var set []string
+		for _, k := range value.Words["job.setting"] {
+			if v, ok := j.Settings[k]; ok {
+				set = append(set, k+" "+value.Format(v))
+			}
+		}
+		what := ""
+		if j.Paused.State != value.NotApplicable {
+			what = ", whether it is paused " + value.Format(j.Paused) + ","
+		}
+		out = append(out, fmt.Sprintf("%s: a live %s job (%s)%s and the repository's SQL declares none", value.Format(j.Hypertable), j.Policy.Text, strings.Join(set, ", "), cmp.Or(what, ",")))
 	}
 	sort.Strings(out)
 	return out
 }
 
-// distinct writes got so that it reads differently from want: when the
-// report's rounding writes both alike, or rounds either, the exact seconds
-// follow.
-func distinct(got, want value.Value) string {
-	g := value.Format(got)
-	if g == value.Format(want) || value.Rounds(got.F()) || value.Rounds(want.F()) {
-		g += fmt.Sprintf(" (%s s, declared %s s)", strconv.FormatFloat(got.F(), 'f', -1, 64), strconv.FormatFloat(want.F(), 'f', -1, 64))
-	}
-	return g
-}
+// jobState is the policy's jobs on a table by what is known of each: it
+// runs, it is paused, or whether it is paused was not read. A sentence
+// about what a job does is about the first only.
+type jobState struct{ running, paused, unread []snapshot.Job }
 
-func liveJob(jobs []snapshot.Job, table, policy string) *snapshot.Job {
-	var found *snapshot.Job
-	for i := range jobs {
-		j := &jobs[i]
-		if j.Policy.Text == policy && j.Hypertable.Text == table {
-			if found == nil || (found.Paused.Known() && !j.Paused.Known()) {
-				found = j // an active job wins over a paused one
-			}
+func jobsOn(jobs []snapshot.Job, table, policy string) (on jobState) {
+	for _, j := range jobs {
+		switch {
+		case j.Policy.Text != policy || j.Hypertable.Text != table:
+		case j.Paused.Known():
+			on.paused = append(on.paused, j)
+		case j.Paused.State == value.NotApplicable:
+			on.running = append(on.running, j)
+		default:
+			on.unread = append(on.unread, j)
 		}
 	}
-	return found
+	return on
+}
+
+// pausedJobs says how many jobs are paused, and every way they are.
+func pausedJobs(js []snapshot.Job) string {
+	var how []string
+	for _, j := range js {
+		how = append(how, value.Format(j.Paused))
+	}
+	slices.Sort(how)
+	how = slices.Compact(how)
+	if len(js) == 1 {
+		return "the live job is paused (" + how[0] + ") and does nothing"
+	}
+	return fmt.Sprintf("the %d live jobs are paused (%s) and do nothing", len(js), strings.Join(how, ", "))
 }
 
 // ContractDrift compares the retention each TimescaleDB contract states with
-// the live retention job on its table.
+// every live retention job on its table, whichever age the job goes by.
 func ContractDrift(cs []*contract.Contract, jobs []snapshot.Job) []string {
 	var out []string
 	for _, c := range cs {
 		ms := c.Measure()
-		if ms.Kind != "hypertable" && ms.Kind != "table" {
+		if ms.Kind != "hypertable" && ms.Kind != "table" && ms.Kind != "cagg" {
 			continue
 		}
-		sec, unlimited, ok := c.RetentionSeconds()
+		want, unlimited, ok := c.RetentionInterval()
 		if !ok {
+			// nothing stated is nothing to compare; a retention that is
+			// stated and has no PostgreSQL interval (half a month) is not
+			if r := strings.TrimSpace(c.Retention()); r != "" && !contract.IsUnknown(r) {
+				out = append(out, ms.Target+": the retention the contract states is not a PostgreSQL interval, so it is not compared with the live job")
+			}
 			continue
 		}
-		j := liveJob(jobs, ms.Target, "retention")
-		active := j != nil && !j.Paused.Known()
-		var got value.Value
-		if active {
-			got = j.Settings["drop_after"]
-		}
-		switch {
-		case unlimited:
-			if active {
-				out = append(out, fmt.Sprintf("%s: contract states unlimited retention, live job drops after %s", ms.Target, value.Format(got)))
+		on := jobsOn(jobs, ms.Target, "retention")
+		head := ms.Target + ": contract states unlimited retention"
+		if !unlimited {
+			head = ms.Target + ": contract states retention " + want
+			if len(on.running)+len(on.unread) == 0 {
+				out = append(out, head+", no active job")
 			}
-		case !active:
-			out = append(out, fmt.Sprintf("%s: contract states retention %s, no active job", ms.Target, value.Duration(sec)))
-		case !got.Known():
-			out = append(out, fmt.Sprintf("%s: contract states retention %s, live drop_after %s", ms.Target, value.Duration(sec), value.Format(got)))
-		case got.F() != sec:
-			out = append(out, fmt.Sprintf("%s: contract states retention %s, live job drops after %s", ms.Target, value.Duration(sec), value.Format(got)))
+		}
+		for _, j := range on.unread {
+			out = append(out, head+", not compared: whether the live job is paused is "+value.Format(j.Paused))
+		}
+		for _, j := range on.running {
+			after, byData := j.Settings["drop_after"]
+			made, byMade := j.Settings["drop_created_before"]
+			switch {
+			case byData == byMade:
+				out = append(out, head+", not compared: the live job does not name one setting that defines it")
+			case byData && !after.Known():
+				out = append(out, head+", not compared: live drop_after "+value.Format(after))
+			case byMade && !made.Known():
+				out = append(out, head+", not compared: live drop_created_before "+value.Format(made))
+			case byMade && unlimited:
+				out = append(out, head+", live job drops what was created more than "+value.Format(made)+" ago")
+			case byMade:
+				out = append(out, head+", live job drops by creation age ("+value.Format(made)+"), not by the data's")
+			case unlimited, !value.SameInterval(after.Text, want):
+				out = append(out, head+", live job drops after "+value.Format(after))
+			}
 		}
 	}
 	sort.Strings(out)

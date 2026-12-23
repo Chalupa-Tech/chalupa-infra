@@ -3,6 +3,7 @@ package value
 import (
 	"github.com/VictoriaMetrics/metricsql"
 	"github.com/robfig/cron/v3"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -35,16 +36,10 @@ var Words = map[string][]string{
 	// What a dataset's limit is.
 	"limit": {"stream-max-bytes", "volume-capacity", "volume-nominal", "store-disk-cap", "database-volume"},
 	// A store's retention flag value, in its documented shape (checked as a
-	// pattern, see wordPatterns).
+	// parsed form, see canonical).
 	"duration-flag": nil,
 	"cron":          nil,
 	"interval":      nil,
-}
-
-// wordPatterns check the sets whose members are a shape rather than a list.
-var wordPatterns = map[string]*regexp.Regexp{
-	// PostgreSQL interval output.
-	"interval": regexp.MustCompile(`^(-?[0-9]+ (years?|mons?|days?|hours?|mins?|secs?)|[+-]?[0-9]+:[0-9]{2}:[0-9]{2}(\.[0-9]+)?)( (-?[0-9]+ (years?|mons?|days?|hours?|mins?|secs?)|[+-]?[0-9]+:[0-9]{2}:[0-9]{2}(\.[0-9]+)?))*$`),
 }
 
 // canonical parses the sets whose members are values rather than names:
@@ -54,6 +49,7 @@ var wordPatterns = map[string]*regexp.Regexp{
 var canonical = map[string]func(string) (string, bool){
 	"duration-flag": canonDuration,
 	"cron":          canonCron,
+	"interval":      canonInterval,
 }
 
 // canonDuration is a VictoriaMetrics retentionPeriod flag, read as the
@@ -63,7 +59,8 @@ var canonical = map[string]func(string) (string, bool){
 // port of the grammar covered a subset (Codex review 345 #11). The member
 // is the text Set keeps (valueString): months as given, a duration lower
 // cased. Empty, which Set reads as the default, is no member: the flag's
-// text is what is published.
+// text is what is published. NaN, which Set's two range checks let through,
+// is no duration and no member.
 func canonDuration(value string) (string, bool) {
 	const maxMonths = 12 * 100
 	const msecsPer31Days = 31 * 24 * 3600 * 1000
@@ -72,13 +69,13 @@ func canonDuration(value string) (string, bool) {
 	}
 	if cut, found := strings.CutSuffix(value, "M"); found {
 		months, err := strconv.ParseFloat(cut, 64)
-		if err != nil || months > maxMonths || months < 0 {
+		if err != nil || math.IsNaN(months) || months > maxMonths || months < 0 {
 			return "", false
 		}
 		return value, true
 	}
 	if months, err := strconv.ParseFloat(value, 64); err == nil {
-		if months > maxMonths || months < 0 {
+		if math.IsNaN(months) || months > maxMonths || months < 0 {
 			return "", false
 		}
 		return value, true
@@ -114,9 +111,6 @@ func InSet(set, s string) bool {
 	if c, ok := canonical[set]; ok {
 		_, ok := c(s)
 		return ok
-	}
-	if re, ok := wordPatterns[set]; ok {
-		return len(s) <= 100 && re.MatchString(s)
 	}
 	for _, w := range Words[set] {
 		if w == s {

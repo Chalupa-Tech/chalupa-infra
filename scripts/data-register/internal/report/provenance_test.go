@@ -131,7 +131,7 @@ func provenanceWorld(cs []*contract.Contract) *snapshot.Snapshot {
 		d.Facts = []value.Fact{value.F("view.stores-nothing")}
 		s.Datasets[c.ID] = d
 		if c.Measure().Kind == "hypertable" {
-			s.Jobs = append(s.Jobs, job("retention", c.Measure().Target, map[string]value.Value{"drop_after": sec(float64(86400 * (i + 1)))}, ""))
+			s.Jobs = append(s.Jobs, job("retention", c.Measure().Target, map[string]value.Value{"drop_after": iv(fmt.Sprintf("%d days", i+2))}, ""))
 		}
 	}
 	return s
@@ -151,7 +151,7 @@ func TestProvenance(t *testing.T) {
 	}
 	world := provenanceWorld(base)
 	in := Input{Contracts: base, Snapshot: world, Marks: true,
-		Declared: []Declared{{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(2592000), File: "catalog"}}}
+		Declared: []Declared{{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("30 days"), File: "catalog"}}}
 	orig := Render(in)
 	plain := Render(Input{Contracts: base, Snapshot: world, Declared: in.Declared})
 	if strings.NewReplacer(Open, "", Close, "").Replace(orig) != plain {

@@ -36,6 +36,7 @@ Our labels go in `customProperties`, each a `property` and a `value`.
 Every contract carries every label below.
 Write `unknown` when nobody has looked, and `none` when someone looked and there is none; never guess.
 Account data is personal financial data: no account number, balance, position or order value enters any file here.
+This repository is public, so of a table whose `sensitivity` is `personal financial` the register also writes no row count, no daily rate and no row's time: `collect` withholds them in `measured.json`, `check` fails a file that holds one, and a contract's own text states none, nor what the account did or did not do (an order, a trade, a position opened, changed or closed): such findings go in the private chalupa-brain.
 
 | Label | What it holds |
 |---|---|

@@ -238,6 +238,7 @@ echo "== schema catalog matches data-contracts/schema-catalog.json"
 catalog="$(cd "$(dirname "$0")/../.." && pwd)/data-contracts/schema-catalog.json"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/catalog.json" <<'SQL'
 SET search_path = pg_catalog;
+SET intervalstyle = 'postgres';
 SELECT jsonb_pretty(jsonb_build_object(
   'source', 'k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh',
   'timescaledb', (SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'),
@@ -261,25 +262,41 @@ SELECT jsonb_pretty(jsonb_build_object(
       AND n.nspname !~ '^(pg_|_timescaledb_)'),
   'policies', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
-             'table', j.hypertable_schema || '.' || j.hypertable_name,
-             'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' ELSE 'compression' END,
-             -- the config key that defines the policy: data age or creation age
+             -- a refresh job's table is its continuous aggregate, by whichever
+             -- of its two names this version's view gives
+             'table', t.name,
+             'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' WHEN 'policy_compression' THEN 'compression' ELSE 'refresh' END,
+             -- the config key that defines the policy: data age or creation
+             -- age; a refresh policy has a row for each end of its window
              'setting', k.setting,
-             'interval', j.config ->> k.setting,
-             -- PostgreSQL's own seconds, unrounded, by the same rule as the
-             -- register's live read: a string that is an interval, else null
-             'seconds', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
-                             THEN trim_scale(extract(epoch FROM (j.config ->> k.setting)::interval)) END,
-             'scheduled', j.scheduled)
-           ORDER BY j.hypertable_schema, j.hypertable_name, j.proc_name), '[]'::jsonb)
+             -- PostgreSQL's canonical text of the interval, by the same rule
+             -- as the register's live read: a string that is an interval, or
+             -- null for a setting that is null (an open end of a refresh
+             -- window). A setting that is missing, a number or no interval is
+             -- said in words, which the register refuses as an interval
+             'interval', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'null' THEN NULL
+                              WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
+                              THEN ((j.config ->> k.setting)::interval)::text
+                              ELSE 'not an interval: ' || coalesce(jsonb_typeof(j.config -> k.setting), 'missing') END,
+             -- paused by either of the two ways the live read knows
+             'scheduled', j.scheduled AND coalesce(j.next_start <> 'infinity'::timestamptz, true))
+           ORDER BY t.name, j.proc_name, k.setting), '[]'::jsonb)
     FROM timescaledb_information.jobs j
+    LEFT JOIN timescaledb_information.continuous_aggregates a
+           ON a.materialization_hypertable_schema = j.hypertable_schema AND a.materialization_hypertable_name = j.hypertable_name
+    CROSS JOIN LATERAL (SELECT coalesce(a.view_schema || '.' || a.view_name, j.hypertable_schema || '.' || j.hypertable_name) AS name) t
     -- the one defining key; null when there is none or more than one, and
     -- the register refuses a catalog with a null setting
-    CROSS JOIN LATERAL (SELECT CASE WHEN count(*) = 1 THEN min(key) END AS setting
+    CROSS JOIN LATERAL (
+             SELECT CASE WHEN count(*) = 1 THEN min(key) END AS setting
              FROM unnest(array['drop_after', 'drop_created_before', 'compress_after', 'compress_created_before']) AS key
-             WHERE j.config ? key) k
+             WHERE j.config ? key AND j.proc_name <> 'policy_refresh_continuous_aggregate'
+             HAVING j.proc_name <> 'policy_refresh_continuous_aggregate'
+             UNION ALL
+             SELECT key FROM unnest(array['start_offset', 'end_offset']) AS key
+             WHERE j.proc_name = 'policy_refresh_continuous_aggregate') k
     WHERE j.proc_schema = '_timescaledb_functions'
-      AND j.proc_name IN ('policy_retention', 'policy_compression'))));
+      AND j.proc_name IN ('policy_retention', 'policy_compression', 'policy_refresh_continuous_aggregate'))));
 SQL
 norm() { python3 -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1])), sys.stdout, indent=2, sort_keys=True); print()' "$1"; }
 norm "$work/catalog.json" >"$work/catalog.norm.json"
@@ -2094,6 +2111,39 @@ PY
   got="$(cut -d'|' -f"$5" "$work/at028.out" | paste -sd' ' -)"
   [ "$got" = "$6" ] || fail "028: $7: got '$got', not '$6'"
 }
+# The account's value: the liquidation value, the total for a cash account alone, and otherwise nothing.
+sql "INSERT INTO account_snapshots (time, source, origin, received_at, account_type, total_value, current_liquidation_value) VALUES
+  ('2103-01-05 15:00+00', 's28', 'stream', now(), 'MARGIN', 100, 130), ('2103-01-05 15:15+00', 's28', 'stream', now(), 'CASH', 200, NULL),
+  ('2103-01-05 15:30+00', 's28', 'stream', now(), NULL, 300, NULL), ('2103-01-05 15:35+00', 's28', 'stream', now(), 'CASH', 500, 520),
+  ('2103-01-05 15:45+00', 's28', 'stream', now(), 'MARGIN', 400, NULL), ('2103-01-05 15:55+00', 's28', 'stream', now(), 'CASH', 600, 540),
+  ('2020-01-07 15:00+00', 's28', 'stream', now(), NULL, 250, NULL), ('2020-01-07 15:01+00', 's28', 'stream', now(), NULL, 260, 270),
+  ('2020-01-07 15:02+00', 's28', 'stream', now(), 'MARGIN', 280, NULL), ('2026-12-18 23:59:59+00', 's28', 'stream', now(), NULL, 290, NULL),
+  ('2026-12-19 00:00:00+00', 's28', 'stream', now(), NULL, 295, NULL)"
+# A panel is named by its columns, which at028 does not read: the header of the query it ran last.
+header028() {  # the columns, what is being named
+  PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Aq -d "$db" -f "$work/at028.sql" >"$work/at028.out" \
+    || fail "028: $2: the query fails"
+  [ "$(head -n 1 "$work/at028.out")" = "$1" ] || fail "028: $2: $(head -n 1 "$work/at028.out")"
+}
+at028 "Account Value" "2103-01-05 15:05+00" 1 1 1 "130" "a margin account's value"
+at028 "Account Value" "2103-01-05 15:20+00" 1 1 1 "200" "a cash account's value without a liquidation value"
+at028 "Account Value" "2103-01-05 15:40+00" 1 1 1 "520" "a cash account's value with a liquidation value"
+at028 "Account Value" "2103-01-05 15:50+00" 1 1 1 "NULL" "a margin account's value without a liquidation value"
+at028 "Account Value" "2103-01-05 15:57+00" 1 1 1 "540" "a cash account's liquidation value below its total"
+header028 "Account Value" "the account value tile's column name"
+# The chart draws equity as a second series, only for a snapshot without either column from before they were recorded.
+at028 "Account Value Over Time" "2103-01-05 15:57+00" 1 1 2- "130|NULL 200|NULL NULL|NULL 520|NULL NULL|NULL 540|NULL" "the account's value over time"
+at028 "Account Value Over Time" "2020-01-07 15:05+00" 1 1 2- "NULL|250 270|NULL NULL|NULL" "the equity of an older snapshot"
+at028 "Account Value Over Time" "2026-12-19 00:05+00" 1 1 2- "NULL|290 NULL|NULL" "the older equity's cutoff"
+header028 "time|Account Value|Equity (older snapshots)" "the account value chart's column names"
+# A range with one point a series draws nothing without its point.
+DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" python3 -I - <<'PY' || fail "028: the account value chart's points are not shown in auto mode"
+import json, os, sys
+d = json.load(open(os.environ["DASH"]))
+[p] = [p for p in d["panels"] if p.get("title") == "Account Value Over Time"]
+sys.exit(p["fieldConfig"]["defaults"]["custom"]["showPoints"] != "auto")
+PY
+sql "DELETE FROM account_snapshots WHERE source = 's28' AND (time >= '2103-01-01' OR time < '2101-01-01')"
 chart028='$symbol Price, 20-bar Average and Bollinger Bands'
 sat='2101-01-08 17:00+00'
 at028 "Day P&L" "$sat" 1 1 1- "" "a day P&L without a snapshot"
@@ -2402,8 +2452,8 @@ other031 OMEX 2090-01-02 OMEX 2090-01-06 "a retired symbol taken by another comp
 state031() { sql "SELECT md5(string_agg(t::text, '' ORDER BY t::text)) FROM (SELECT y::text FROM security_symbols y UNION ALL SELECT s::text FROM securities s UNION ALL SELECT r::text FROM security_id_runs r) t"; }
 before031="$(state031)"; assign031
 job031() { sql "SELECT alter_job(job_id, scheduled => $1, schedule_interval => INTERVAL '$2') FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null; }
-# 041 replaces 031's function, so a re-run of 031 is followed by one of 041: every case here is read by 041's.
-again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041')"; migrate 2>&1; }
+# 041 and 044 replace 031's function, so a re-run of 031 is followed by one of each: every case here is read by 044's.
+again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041', '044')"; migrate 2>&1; }
 for odd in "false 1_hour" "true 1_day"; do   # a job someone paused or slowed is reported, not passed over
   read -r on every <<<"$odd"; job031 "$on" "${every/_/ }"
   if out="$(again031)"; then fail "031 ran over a job with scheduled $on, every $every"; fi
@@ -2487,11 +2537,11 @@ same031 OWN 2090-01-18 OWN 2090-01-21 "the first holder, back after the second"
 other031 ONE 2090-01-18 ONF 2090-01-19 "a number its company has on two securities"
 # KIND's ordinary share replaces its ADR, GUESS's class is only guessed anew. HOLD's number moves to a new symbol while
 # a company whose name starts the same takes HOLD. SOLE is back while its company lists a second common share.
-listing031 2090-01-22 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|adr|90" "GUESS|Guess Co|common|91" "HOLD|Holder One|common|92" "SOLE|Sole Co|common|93" "TURN|Turn Co PLC|common|95"
+listing031 2090-01-22 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co ADR|adr|90" "GUESS|Guess Co|common|91" "HOLD|Holder One|common|92" "SOLE|Sole Co|common|93" "TURN|Turn Co PLC|common|95"
 listing031 2090-01-23 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|common|90" "GUESS|Guess Co|other|91" "HOLD|Holder Two|common|94" "HOLE|Holder One|common|92" "TURN|Turn Co|other|95"
 listing031 2090-01-24 "${keep[@]}" "RB|Reb|common|41" "GUESS|Guess Co|common|91" "SOLE|Sole A|common|93" "SOLF|Sole B|common|93" "TURN|Turn Co ADS|adr|95" "HOLG|Holder One|other|92"
 assign031
-other031 KIND 2090-01-22 KIND 2090-01-23 "another class under one symbol"
+other031 KIND 2090-01-22 KIND 2090-01-23 "another class and another name under one symbol"
 same031 TURN 2090-01-22 TURN 2090-01-23 "a class the name no longer tells, again"
 other031 TURN 2090-01-23 TURN 2090-01-24 "another class after one the name did not tell"
 same031 HOLE 2090-01-23 HOLG 2090-01-24 "renamed while its class is not told"
@@ -2612,8 +2662,8 @@ same031 SLID 2090-03-01 SLID 2090-04-01 "two new names 27 days apart"
 other031 SLID 2090-04-01 SLID 2090-04-10 "a new number 9 days after the second"
 echo "== a company, a closed-end fund and a business development company are one kind of security (041)"
 # ELLI becomes a fund and AFCG a business development company; ARCC's name told no type before; MEDL gives the status up.
-# OLDF is renamed on the day it is retyped. HNDF's symbol goes to another company. PREF was typed preferred, another kind
-# (037 corrects those in place). GONE is back a day later, retyped; TWIN's number names two of the kind that day.
+# OLDF is renamed on the day it is retyped. HNDF's symbol goes to another company. PREF was typed preferred, another kind,
+# and keeps its id by its name (044). GONE is back a day later, retyped; TWIN's number names two of the kind that day.
 class041() { sql "SELECT security_class FROM securities WHERE security_id = $(id031 "$1" "$2")"; }
 listing031 2090-04-11 "${keep[@]:1}" "ELLI|Ellington Credit|common|150" "AFCG|Advanced Flower|common|151" "ARCC|Ares Capital|other|153" "MEDL|Medallion|bdc|155" "OLDF|Old Fund|common|157" "HNDF|Handed Fund|fund|158" "PREF|Preferred Income Fund|preferred|154" "GONE|Gone Fund|fund|156" "TWIN|Twin Fund|fund|159"
 listing031 2090-04-12 "${keep[@]:1}" "ELLI|Ellington Credit|fund|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "NEWF|Old Fund|fund|157" "HNDF|Other Works|common|160" "PREF|Preferred Income Fund|fund|154"
@@ -2628,9 +2678,9 @@ done
 same031 OLDF 2090-04-11 NEWF 2090-04-12 "renamed and retyped on one day"
 same031 GONE 2090-04-11 GONE 2090-04-13 "back under another type, by its number"
 other031 HNDF 2090-04-11 HNDF 2090-04-12 "a fund's symbol given to a company"
-other031 PREF 2090-04-11 PREF 2090-04-12 "preferred to fund, two kinds"
+same031 PREF 2090-04-11 PREF 2090-04-12 "preferred to fund under one name"
 other031 TWIN 2090-04-11 TWIN 2090-04-13 "a number that two of one kind have, of two types"
-sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '041'"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('041', '044')"
 if out="$(migrate 2>&1)"; then fail "041 adopted a function marketstore owns"; fi
 grep -q "041: refusing to replace functions" <<<"$out" || fail "041: wrong refusal of marketstore's function: $out"
 sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO CURRENT_USER"
@@ -2644,6 +2694,57 @@ if out="$(row041 BAD etf 2>&1)"; then fail "041: an unknown type was stored"; fi
 grep -q listing_snapshots_security_class_check <<<"$out" || fail "041: wrong refusal of an unknown type: $out"
 sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE run_id = '$run041'; DELETE FROM listing_snapshots WHERE run_id = '$run041'"
 [ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name IN ('listing_snapshots', 'listing_snapshots_latest') AND column_name IN ('is_registered_fund', 'is_bdc')")" = 4 ] || fail "041: the SEC's facts are not on the table and its view"
+echo "== a class that changes under one symbol and name is the same security (044)"
+# Names as the exchanges list them, with the class by name (LISTING_TYPES_FROM_SOURCES off) and by Schwab and the SEC (on).
+# CONV's kind changes with its name, NUMB's with its company number. LATE4's facts come a day after the others'. AWAY4 is gone the day the switch goes on.
+off044=("BP|BP p.l.c. Common Stock|common|313807" "AMX|America Movil, S.A.B. de C.V. American Depositary Shares (each representing the right to receive twenty)|right|1129137" "BNS|Bank Nova Scotia Halifax Pfd 3 Ordinary Shares|preferred|9631" "FFC|Flaherty Preferred and Income Securities Fund|preferred|1201935" "TVC|Tennessee Valley Authority Common Stock|common|1376986" "LATE4|Late Facts plc Common Stock|common|170")
+on044=("BP|BP p.l.c. Common Stock|adr|313807" "AMX|America Movil, S.A.B. de C.V. American Depositary Shares (each representing the right to receive twenty)|adr|1129137" "BNS|Bank Nova Scotia Halifax Pfd 3 Ordinary Shares|common|9631" "FFC|Flaherty Preferred and Income Securities Fund|fund|1201935" "TVC|Tennessee Valley Authority Common Stock|other|1376986")
+listing031 2090-04-20 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co 5% Preferred Stock|preferred|171" "NUMB|Number Co|preferred|173" "AWAY4|Away plc Common Stock|common|172"
+listing031 2090-04-21 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|common|170" "CONV|Convert Co Common Stock|common|171" "NUMB|Number Co|common|174"
+listing031 2090-04-22 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|adr|170" "CONV|Convert Co Common Stock|common|171" "NUMB|Number Co|common|174" "AWAY4|Away plc Common Stock|adr|172"
+# Without this migration the same listings mint new ids: the unread ones read under 041's function, and rolled back.
+file041="$(ls "$chart"/migrations/041_*.sql)"
+under041() { # under041 WHAT EXPECTED: symbols handed over in each unread listing after 2090-04-20
+  local out
+  out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <<SQL
+BEGIN;
+CREATE TEMP TABLE read044 ON COMMIT DROP AS SELECT snapshot_date FROM public.security_id_runs;
+\\i $file041
+SET LOCAL search_path = public, pg_temp;
+SELECT assign_security_ids(NULL, NULL);
+SELECT string_agg(handed_over::text, ' ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20' AND snapshot_date NOT IN (SELECT snapshot_date FROM read044);
+ROLLBACK;
+SQL
+)" || fail "044: 041's function on $1: $out"
+  [ "$(tail -1 <<<"$out")" = "$2" ] || fail "044: under 041 $1 hands over $(tail -1 <<<"$out") symbols, not $2"
+}
+classes044() { # classes044 WHAT EXPECTED: the stored class of each symbol, which follows the list while the id stays
+  local got
+  got="$(sql "SELECT string_agg(y.symbol || ' ' || s.security_class, ', ' ORDER BY y.symbol COLLATE \"C\") FROM securities s JOIN security_symbols y USING (security_id) WHERE y.source = 'listing' AND y.valid_to IS NULL AND y.symbol IN ('BP', 'AMX', 'BNS', 'FFC', 'LATE4', 'AWAY4')")"
+  [ "$got" = "$2" ] || fail "044: classes after $1: $got"
+}
+under041 "the switch on" "6 1"
+assign031
+classes044 "the switch on" "AMX adr, AWAY4 adr, BNS common, BP adr, FFC fund, LATE4 adr"
+listing031 2090-04-23 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co Common Stock|common|171" "NUMB|Number Co|common|174" "AWAY4|Away plc Common Stock|common|172"
+under041 "the switch off" "6"
+assign031
+classes044 "the switch off" "AMX right, AWAY4 common, BNS preferred, BP common, FFC preferred, LATE4 common"
+for s044 in BP AMX BNS FFC TVC LATE4 AWAY4; do
+  for day in 21 22 23; do
+    [ "$s044 $day" = "AWAY4 21" ] || same031 "$s044" 2090-04-20 "$s044" "2090-04-$day" "another class under one name"
+  done
+done
+other031 CONV 2090-04-20 CONV 2090-04-21 "another kind under another name"
+other031 NUMB 2090-04-20 NUMB 2090-04-21 "another kind with another company number"
+[ "$(sql "SELECT string_agg(minted || ' ' || handed_over, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20'")" = "2 2, 0 0, 0 0" ] || fail "044: ids minted and handed over"
+before044="$(state031)"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '044'"
+if out="$(migrate 2>&1)"; then fail "044 adopted a function marketstore owns"; fi
+grep -q "044: refusing to replace functions" <<<"$out" || fail "044: wrong refusal of marketstore's function: $out"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO CURRENT_USER"
+out="$(migrate 2>&1)" || fail "044 re-run: $out"
+[ "$(state031)" = "$before044" ] || fail "044 changed rows"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 tagged="INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02'"
 sql "BEGIN; $tagged, 'acme', 'sub-1' FROM securities; ROLLBACK" || fail "031: a licensed row with its subscription was refused"
@@ -2852,5 +2953,18 @@ if out="$(migrate 2>&1)"; then fail "040 adopted papertrader's table: $out"; fi
 grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for another reason: $out"
 sql "DROP TABLE nyse_closures"
 out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
+
+echo "== the data register's catalog queries run on this database, with a planned job on no table and two tables with no chunk"
+sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"
+probe="$(sql "SELECT add_job('public.register_probe', INTERVAL '1 hour', initial_start => now() + INTERVAL '10 years')")"
+[[ "$probe" =~ ^[0-9]+$ ]] || fail "add_job gave no job id: $probe"
+# Two hypertables with no chunk: one with compression on, one without.
+sql "CREATE TABLE public.register_on (at timestamptz NOT NULL); CREATE TABLE public.register_off (at timestamptz NOT NULL)"
+sql "SELECT create_hypertable('public.register_on', 'at'), create_hypertable('public.register_off', 'at')" >/dev/null
+sql "ALTER TABLE public.register_on SET (timescaledb.compress)"
+register="$(cd "$(dirname "$0")/../data-register" && DATA_REGISTER_DB="$db" DATA_REGISTER_PROBE="$probe" go test -count=1 -v -run '^TestCatalogOnARealDatabase$' ./internal/collect 2>&1)" \
+  || fail "the register's catalog queries: $register"
+# A skipped test passes: only a run that says PASS is one.
+grep -q -- '--- PASS: TestCatalogOnARealDatabase' <<<"$register" || fail "the register's catalog test did not run: $register"
 
 echo "ok"

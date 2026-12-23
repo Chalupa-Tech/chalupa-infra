@@ -1,0 +1,64 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.paper_order_terms
+name: paper_order_terms
+version: 1.0.0
+status: active
+domain: paper-trading
+description:
+  purpose: "What each filled order of a simulated paper book asked for: order type, time in force, limit and stop price, quantity and entry time."
+  usage: "Recovery rebuilds a filled order's projection from it when the order's own writes failed, and LookupOrderTerms reads one order's terms."
+  limitations: "Created by go-paper-trader's own schema (EnsureSchema, go-schwab-accounts-and-trading internal/store/schema.sql:413), not by a migration. A fill written before v0.24.0 (phase-20c, 2026-12-20) has no row. Paper books are simulated."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: paper_order_terms
+    physicalName: public.paper_order_terms
+    physicalType: table
+    properties:
+      - { name: book_id, physicalType: text, required: true }
+      - { name: client_order_id, physicalType: text, required: true }
+      - { name: order_type, physicalType: text, required: true } # MARKET, LIMIT, STOP or STOP_LIMIT
+      - { name: time_in_force, physicalType: text, required: true } # DAY or GTC
+      - { name: limit_price, physicalType: float8 }
+      - { name: stop_price, physicalType: float8 }
+      - { name: quantity, physicalType: float8, required: true }
+      - { name: entered_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: "no retention job in the live database" }
+customProperties:
+  - property: replaceability
+    value: "irreplaceable" # written because the projection can be lost: a fill alone does not say what its order asked for (schema.sql:404-412)
+  - property: producer
+    value: "go-paper-trader, Store.AppendFill, in the fill's own transaction (go-schwab-accounts-and-trading internal/store/store.go:319)"
+  - property: transport
+    value: "direct, pgx insert"
+  - property: readers
+    value:
+      - "go-paper-trader, Store.LookupOrderTerms, FillsWithoutFilledRecord, writeEventAndProjection and BackfillOrderProjectionFromFills (go-schwab-accounts-and-trading internal/store/store.go:409, :1077, :1191, :1706)"
+      - "none else; scripts/repair/phase-11l-cash-overdraft-reset.sql in go-schwab-accounts-and-trading, run by hand, deletes a book's rows with its fills"
+  - property: clock
+    value: { event: entered_at, receipt: none } # when the order was entered, on the trader's clock
+  - property: policy
+    value:
+      retention: "none"
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: never }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a fill and its terms commit together, so a fill written since v0.24.0 has a row", timeliness: "none", uniqueness: "primary key (book_id, client_order_id)", validity: "CHECK constraints: the order types and times in force listed, quantity finite and above 0, and the prices the type uses finite and above 0" }
+  - property: backup
+    value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
+  - property: lossSignal
+    value: { signal: "indirect: a failed terms insert fails the fill's transaction and the fill is held for a retry, paper_held_fills", alert: "PaperTraderFillsHeld, after 5 minutes (alert-rules.yaml:1016)" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: "operational" # a simulated book: no real account, order or money; decided from content
+  - property: measure
+    value: { kind: table, target: public.paper_order_terms, timeColumn: entered_at }

@@ -41,8 +41,12 @@ func (x Checked) Says() string {
 func CheckClaims(c *contract.Contract, d *snapshot.Dataset) []Checked {
 	cls, _ := c.Claims()
 	var out []Checked
+	missing := value.Missing
+	if d.Rows.Why == value.NotCollected {
+		missing = value.NotCollected
+	}
 	for _, cl := range cls {
-		x := Checked{Claim: cl, Verdict: NotChecked, Measured: value.Unread(value.Count, value.Missing)}
+		x := Checked{Claim: cl, Verdict: NotChecked, Measured: value.Unread(value.Count, missing)}
 		ph, ok := value.Phrases[value.Key(cl.Key())]
 		var slot *value.Slot
 		for i := range ph.Slots {
@@ -54,7 +58,7 @@ func CheckClaims(c *contract.Contract, d *snapshot.Dataset) []Checked {
 			out = append(out, x) // check refuses such a contract; the report still renders
 			continue
 		}
-		x.Measured = value.Unread(slot.Kind, value.Missing)
+		x.Measured = value.Unread(slot.Kind, missing)
 		var found []value.Value
 		for _, f := range d.Facts {
 			if string(f.Key) != cl.Key() {

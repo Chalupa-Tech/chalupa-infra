@@ -92,6 +92,7 @@ const (
 	Young          Reason = "young"            // younger than the window; divided by its age
 	ChunkSpan      Reason = "chunk-span"       // per day over the span of its compressed chunks
 	SinceStart     Reason = "since-start"      // a mean since the process started
+	Calendar       Reason = "calendar"         // a length in months, written in seconds
 	FilledVolume   Reason = "filling"          // a store created recently may still be filling
 	ZeroDenom      Reason = "zero-denominator" // divided by zero
 	NotScheduled   Reason = "not-scheduled"    // a job that will not run
@@ -102,14 +103,20 @@ const (
 	Indeterminate  Reason = "indeterminate"    // the owner itself says it does not know (a condition with status Unknown, or none)
 	Stale          Reason = "stale"            // describes an older generation of the object than the current one
 	Unlimited      Reason = "unlimited"        // a limit the owner records as none: known, and compared as such
+	Drains         Reason = "drains"           // a queue: a message leaves when it is taken, so its publish rate is not its growth
+	Expires        Reason = "expires"          // old messages reach the age limit on the way, at a rate not read
+	Replaces       Reason = "replaces"         // a stream whose messages can go before their age or its byte cap says
+	UnderADay      Reason = "under-a-day"      // less than a day of data: no day's figure
+	NotCollected   Reason = "not-collected"    // no collection has read it since its contract was written or its measure changed
+	Personal       Reason = "personal"         // of the account: counted here, never written
 	NotListed      Reason = "not-listed"       // a list read whole does not hold it
 )
 
 var reasons = map[Reason]bool{ReadFailed: true, NoSample: true, Missing: true, Partial: true, NotAnalyzed: true,
 	RowSecurity: true, PlannerStats: true, Follower: true, NotExposed: true, LocalPath: true, Unrecognised: true,
-	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, FilledVolume: true,
+	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, Calendar: true, FilledVolume: true,
 	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true, Conflict: true,
-	Indeterminate: true, Stale: true, Unlimited: true, NotListed: true}
+	Indeterminate: true, Stale: true, Unlimited: true, NotListed: true, Drains: true, Expires: true, Replaces: true, UnderADay: true, NotCollected: true, Personal: true}
 
 // ValidReason reports a reason above or none.
 func ValidReason(r Reason) bool { return r == "" || reasons[r] }
@@ -160,6 +167,9 @@ func reading(k Kind, s State, v float64, why Reason) Value {
 
 // Unread is a value of kind k that was not read, and why.
 func Unread(k Kind, why Reason) Value { return Value{State: NotRead, Kind: k, Why: why} }
+
+// Hide is a value of kind k that is of the account, and so not written.
+func Hide(k Kind) Value { return Value{State: Withheld, Kind: k, Why: Personal} }
 
 // NA is a value of kind k with nothing to measure.
 func NA(k Kind, why Reason) Value { return Value{State: NotApplicable, Kind: k, Why: why} }
@@ -259,6 +269,19 @@ func combine(vs ...Value) (State, Reason) {
 	return s, why
 }
 
+// UnixTime is the moment a number of seconds since 1970 names, kept to the
+// second as every time here is; a number that is no such moment is not read.
+func UnixTime(v Value) Value {
+	if !v.Known() || v.Num == nil {
+		return Value{State: v.State, Kind: Time, Why: v.Why}
+	}
+	sec, frac := math.Modf(*v.Num)
+	if sec <= 0 || sec >= 1<<33 {
+		return Unread(Time, Missing)
+	}
+	return keep(At(time.Unix(int64(sec), int64(frac*1e9))), v)
+}
+
 // Sum adds values of one kind. Any part not read makes the sum not read
 // (a partial sum would read as the whole); n/a parts are skipped.
 func Sum(k Kind, vs ...Value) Value {
@@ -279,6 +302,9 @@ func Sum(k Kind, vs ...Value) Value {
 	}
 	if !any {
 		return NA(k, Empty)
+	}
+	if (k == Count || k == Bytes) && total >= MaxExact {
+		return Unread(k, Missing) // past what a float adds exactly
 	}
 	return num(k, s, total, why)
 }
