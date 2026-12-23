@@ -2091,7 +2091,7 @@ Limitations: A date can have several complete runs (two polls on one New York da
 | Replaceability | derived |
 | Producer | none |
 | Transport | direct |
-| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016); go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms, is_registered_fund and is_bdc in the run with the latest snapshot_date before a new run's date, completed by the new row's received_at, whose declared row_counts name all three sources (the latest completed_at on that date), to type the new run's exchange rows (market-data phase 54); public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql): the newest complete run of each date after the latest date it has recorded (operator skips included), once, in date order: a date that completes after a later one is recorded is never read; go-schwab-feed's price universe and asset-type symbols (internal/feed/prices_db.go), as pricereader: the latest complete run; go-event-feed's wide headline list (internal/widelist/widelist.go), as pricereader: the latest complete run's common stocks; the view listing_snapshots_latest |
+| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016); go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms, is_registered_fund and is_bdc in the run with the latest snapshot_date before a new run's date, completed by the new row's received_at, whose declared row_counts name all three sources (the latest completed_at on that date), to type the new run's exchange rows (market-data phase 54); public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql): the newest complete run of each date after the latest date it has recorded (operator skips included), once, in date order: a date that completes after a later one is recorded is never read; go-schwab-feed's price universe and asset-type symbols (internal/feed/prices_db.go), as pricereader: the latest complete run; go-event-feed's wide headline list (internal/widelist/widelist.go), as pricereader: the latest complete run's common stocks; the view listing_snapshots_latest |
 | Clock | event: snapshot_date, inherited, receipt: completed_at, inherited |
 | Policy | retention: (declared: none, live: none), compression: none |
 | Aging | tier: hot, until: follows its tables |
@@ -2166,7 +2166,7 @@ Limitations: Rows of a run that never completed (a poller that died, a half-read
 | Replaceability | irreplaceable |
 | Producer | go-market-store, Store.InsertListingRow (internal/store/listings.go) from ListingsConsumer.Handle (internal/consumer/listings.go); originates in go-event-feed, poller listing_snapshots (internal/pollers/listings.go) |
 | Transport | NATS stream LISTINGS, subject listings.row, durable market-store-listings; published by go-event-feed |
-| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), one complete run per date; go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms, is_registered_fund and is_bdc in the run with the latest snapshot_date before a new run's date, completed by the new row's received_at, whose declared row_counts name all three sources (the latest completed_at on that date), to type the new run's exchange rows (market-data phase 54); public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql): the newest complete run of each date after the latest date it has recorded (operator skips included), once, in date order: a date that completes after a later one is recorded is never read; the views listing_snapshots_latest (and through it headline_tagger_names) and listing_snapshot_complete_runs |
+| Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig, rig/dbbackend.py; migration 016), one complete run per date; go-market-store's listings consumer (Store.ListingTypeFacts, internal/store/security_types.go): a symbol's class and its company's files_fund_forms, is_registered_fund and is_bdc in the run with the latest snapshot_date before a new run's date, completed by the new row's received_at, whose declared row_counts name all three sources (the latest completed_at on that date), to type the new run's exchange rows (market-data phase 54); public.assign_security_ids(), the hourly security id job (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql): the newest complete run of each date after the latest date it has recorded (operator skips included), once, in date order: a date that completes after a later one is recorded is never read; the views listing_snapshots_latest (and through it headline_tagger_names) and listing_snapshot_complete_runs |
 | Clock | event: snapshot_date, the New York date of the poll, receipt: received_at, the time go-event-feed received the file; each source file's own creation time is in listing_snapshot_runs.details |
 | Policy | retention: (declared: none (migrations/014_listing_snapshots.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -3299,7 +3299,7 @@ Limitations: Created by migration 036_security_types_from_sources.sql. Schwab's 
 
 Our own id for each listed US security, one row each.
 Minted from the daily listing snapshot and nothing else. Find a security through security_symbols by source, symbol and date; the forward log records the id of every pick and ranked name.
-Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. A security that moves among the types common, fund and bdc keeps its id (migration 041); a move to or from any other type but other is a new id. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql.
+Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. A security that moves among the types common, fund and bdc keeps its id (migration 041); so does one whose type changes in any way under the same symbol and name, unless its company number changes too (migration 044). name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -3307,7 +3307,7 @@ Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about wh
 |---|---|
 | Objects | securities (`public.securities`) |
 | Replaceability | irreplaceable |
-| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql) |
+| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql) |
 | Transport | direct |
 | Readers | the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031) |
 | Clock | event: first_seen, the snapshot date, receipt: recorded_at |
@@ -3345,7 +3345,7 @@ Limitations: A date is read once: a later complete run of the same date changes 
 |---|---|
 | Objects | security_id_runs (`public.security_id_runs`) |
 | Replaceability | irreplaceable |
-| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql) |
+| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql) |
 | Transport | direct |
 | Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); rig record, as rig_reader, for whether the listing of its entries' date was read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
 | Clock | event: snapshot_date, receipt: processed_at |
@@ -3383,7 +3383,7 @@ Limitations: Starts on 2026-12-08. The schwab and finra symbols are made by rule
 |---|---|
 | Objects | security_symbols (`public.security_symbols`) |
 | Replaceability | irreplaceable |
-| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql) |
+| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql) |
 | Transport | direct |
 | Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); the ranking rig's database backend, as rig_reader (Chalupa-Tech/py-ranking-rig; migration 031) |
 | Clock | event: valid_from and valid_to, snapshot dates, receipt: recorded_at |

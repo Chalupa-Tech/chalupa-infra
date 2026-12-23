@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Alert `InstrumentSnapshotMissed` (warning): neither run succeeded last evening. Schwab serves the current values only, so a day not recorded by midnight New York is lost.
 - Data contract `instrument_snapshots`, proposed until the table is live.
 
+### Changed (market-data phase 54a: a security keeps its id when only its type is read differently)
+
+- Market migration 044: the security id job takes one symbol under the same name for the same security whatever its type.
+  Before, a type that changed from one kind to another (common to adr) gave a new id, which typing from Schwab and the SEC would have caused for 49 securities, and again when turned off.
+  It changes nothing while types come from the name alone. Apply it before `LISTING_TYPES_FROM_SOURCES` is turned on.
+
+### Changed (market-data phase 54a: the SEC's facts of every listed company sooner)
+
+- Each attempt at the daily listing snapshot reads up to 6,000 companies' SEC submissions, up from go-event-feed's default of 1,500 (`listings.filerLookups`, new in the chart).
+  An attempt still stops looking up after 15 minutes, about 4,200 companies. A failed snapshot is tried up to three times, each with a fresh budget. The request rate to SEC is unchanged.
+
 ### Added (data-estate phase 3v: a rig trial can run beside the licensed rows)
 
 - The Sharadar database's login `sharadar_rig` (migration 005): SELECT on the schema `sharadar` and nothing else, named in `restricted-schemas.yaml`, so the grants check expects it.
