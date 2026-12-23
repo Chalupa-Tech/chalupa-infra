@@ -1,7 +1,7 @@
 ---
 # The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
-# moved here from k8s/apps/schwab/sharadar. Only `backup` (nightly) and `reconcile`
-# (Sundays) run on their own: every other CronJob is a suspended template, and the
+# moved here from k8s/apps/schwab/sharadar. Only `update` and `backup` (nightly) and
+# `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
 # operator starts a run with
 #   kubectl -n sharadar create job --from=cronjob/<template> <name>
 # No session can start one, or read its log or its volume.
@@ -28,16 +28,17 @@ diskMarginGb: 2
 # On our own servers only: the bucket is not in the off-site copy (openbao chart, offsiteCopy).
 backup:
   rcloneImage: rclone/rclone:1.76.0
-  # 4:30 AM Mountain standard time: after the update's deadline (11:00 UTC), so the two never overlap.
-  schedule: "30 11 * * *"
+  # 5:30 AM Mountain standard time: after the latest the update can end (it may start an hour
+  # late and then has six: 12:00 UTC), so the two never overlap.
+  schedule: "30 12 * * *"
   deadline: 14400
   minioEndpoint: http://192.168.2.51:9000
   bucket: sharadar-backup            # ansible/roles/minio_server
   # access_key, secret_key, crypt_password, crypt_salt, from Ansible Vault
   # (control-plane-backups.yml --tags sharadar-backup).
   secretPath: secret/data/sharadar/backup
-  # The pulls both Jobs must find finished, and the only pulls with the diffs that are backed up: they
-  # rebuild the database. The nightly and weekly pulls are left out (check_files.py).
+  # The pulls both Jobs must find finished. Backed up: every finished pull but the nightly and weekly
+  # ones (check_files.py), and every diff; the first pulls and the diffs rebuild the database.
   # restoreSize: restore-check's scratch volume. The files were 7.1 GB on 2026-12-20: raise it before
   # they pass 10, or the restore stops on a full disk. Two replicas of it are taken while it runs.
   expectPulls: [p1, x1, p2]

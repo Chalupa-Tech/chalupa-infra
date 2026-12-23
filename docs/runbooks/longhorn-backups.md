@@ -27,7 +27,7 @@ Jobs (UTC):
 
 `trim-weekly` gives the space of deleted files back to the disks.
 It also removes each volume's local snapshots, so after it runs the quick local revert is gone until the next 06:00 snapshot; the backups in MinIO stay.
-`trim-only` holds the licensed volumes (`sharadar/sharadar-data` and the `sharadar-db` claim): the trim and nothing else, never a backup or a snapshot.
+`trim-only` holds the `sharadar-db` claim, whose rows are licensed: the trim and nothing else, never a backup or a snapshot.
 The market database's volumes are in none of these groups, so nothing trims them.
 
 ## Reading the two kinds of space

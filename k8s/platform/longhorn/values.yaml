@@ -97,10 +97,10 @@ backup:
 #               ranking-rig/ranking-rig-data (its chart's storage.backupGroup).
 # Not sharadar/sharadar-data, nor any volume with licensed rows: these backups
 # are not encrypted. The sharadar chart's `backup` job encrypts those files.
-#   trim-only:  sharadar/sharadar-data and the sharadar database's claim
-#               (k8s/apps/sharadar db and jobs charts). Trimmed, never backed up
-#               or snapshotted: a label of a backup group there would copy
-#               licensed rows to MinIO.
+#   trim-only:  the sharadar database's claim (k8s/apps/sharadar/db). Trimmed,
+#               never backed up or snapshotted: a backup group's label there
+#               would copy licensed rows to MinIO. Not sharadar-data: a trim
+#               needs the filesystem mounted, and on Sunday no pod holds it.
 # A StatefulSet's claim template reaches only claims created after the
 # StatefulSet itself; LonghornBackupMissing fires for any listed PVC that
 # stops being backed up.

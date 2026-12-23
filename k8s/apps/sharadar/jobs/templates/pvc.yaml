@@ -9,8 +9,6 @@ metadata:
   labels:
     app.kubernetes.io/name: sharadar
     recurring-job.longhorn.io/source: enabled
-    # The weekly trim and nothing else: no Longhorn backup holds these files (longhorn chart).
-    recurring-job-group.longhorn.io/trim-only: enabled
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
