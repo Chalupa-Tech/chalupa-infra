@@ -74,12 +74,10 @@ case $mode in
     [ ! -s "$work/gone" ] || { cat "$work/gone"; die "the files above are in the backup and not on the volume"; }
     rclone copy "$dir" backup: --files-from-raw "$work/names" --immutable --transfers 2 --stats-one-line -v ||
       die "rclone's ERROR lines above say why: the store could not be written, or a file differs from its backup"
-    rclone check "$dir" backup: --files-from-raw "$work/names" --one-way --download --checkers 2 ||
-      die "what is stored is not what is on the volume: rclone's ERROR lines above name it"
-    # rclone passes over a listed file that is not there, on either side, without a word.
-    readable
-    grep -vxF -f "$work/held" "$work/names" >"$work/gone" || true
-    [ ! -s "$work/gone" ] || { cat "$work/gone"; die "the files above are on the list and not in the backup"; }
+    # What is stored, against the hashes on the list: not against the volume, which could have changed
+    # since they were read. rclone passes over a listed file that is not there; here its line is missing.
+    rclone hashsum sha256 backup: --download --files-from-raw "$work/names" --checkers 2 | sort >"$work/one"
+    sort "$list" | cmp - "$work/one" || die "what is stored is not what the list says"
     name=lists/$(sha256sum "$list" | cut -c1-64).sha256
     if ! grep -qxF "$name" "$work/held"; then
       rclone copyto "$list" "backup:$name" --immutable || die "the list was not stored"

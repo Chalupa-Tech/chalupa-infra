@@ -186,6 +186,11 @@ spoil rot "$src/pulls/p1/stocks.zip" "stocks file is not the one its manifest re
 spoil rm "$src/pulls/p1/stocks.zip" "stocks file" night
 spoil rm "$(diff_file "$src")" "names 1 diffs that are not there" night
 [ "$(stored)" = 9 ] || fail "a damaged volume added to the backup"
+# A file damaged after the check read it and before its first copy.
+cp -Rp "$work/store" "$work/store-before"; rm -rf "$work/store"; mkdir "$work/store"
+check list "$src" p1 x1
+spoil rot "$src/pulls/p1/stocks.zip" "what is stored is not what the list says" run backup "$src" "$work/list"
+rm -rf "$work/store"; mv "$work/store-before" "$work/store"
 # What a killed restore leaves in a pull: named, never backed up.
 printf 'half' >"$src/pulls/p1/stocks.zip.a1b2.partial"
 expect_fail "stocks.zip.a1b2.partial is not in its manifest" night
@@ -204,7 +209,7 @@ mv "$work/diffs" "$src/diffs"
 
 # In the store: damage of the same size and date, an object stored as it was.
 object="$(find "$work/store" -type f -size +100k | head -n 1)"
-spoil rot "$object" "what is stored is not what is on the volume" night
+spoil rot "$object" "what is stored is not what the list says" night
 spoil rot "$object" "the restore did not finish" fetch
 printf 'PLAIN' >"$work/store/readable"
 expect_fail "objects are stored and 9 can be decrypted" fetch
@@ -243,7 +248,7 @@ expect_fail "names 1 diffs that are not there" check list "$work/later" p1 x1
 cp -Rp "$work/store" "$work/store-before"
 (cd "$work/later" && find pulls/p1 pulls/x1 diffs -type f ! -name '*.writing' ! -name '*.pending' | sed 's/^/'"$(printf '%064d' 0)"'  /') >"$work/half"
 printf '%064d  %s\n' 0 "pulls/p1/not-yet-written.zip" >>"$work/half"
-expect_fail "are on the list and not in the backup" run backup "$work/later" "$work/half"
+expect_fail "what is stored is not what the list says" run backup "$work/later" "$work/half"
 [ "$(stored)" = 10 ] || fail "the stopped night should have left one object, not $(($(stored) - 9))"
 fetch && check restored "$back" p1 x1 || { cat "$work/out"; fail "a stopped night spoiled the backup before it"; }
 night || { cat "$work/out"; fail "what a stopped night left broke the night after a restore"; }
