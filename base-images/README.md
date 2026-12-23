@@ -84,9 +84,8 @@ tag and let Renovate propose upgrades.
 
 ## Cutting a New Release
 
-1. Update `CHANGELOG.md` — add an entry under `## [Unreleased]` describing the change, then rename
-   it to `## [x.y.z]` following semver rules.
-2. Merge to `main`.
+1. Say what changed in the pull request; this repository keeps no changelog.
+2. Merge to `main`, and pick the next version by semver rules.
 3. Push a semver git tag:
    ```bash
    git tag -a v1.0.1 -m "Release v1.0.1"
