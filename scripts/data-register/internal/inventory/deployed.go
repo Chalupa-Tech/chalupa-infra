@@ -72,16 +72,18 @@ type appSource struct {
 // appSpec is an application's spec. Known fields only, here and in the set
 // around it: SyncPolicy says when and how it is applied, not what.
 type appSpec struct {
-	Project     string    `yaml:"project"`
-	SyncPolicy  yaml.Node `yaml:"syncPolicy"`
-	Ignore      yaml.Node `yaml:"ignoreDifferences"` // readSpec reads it
-	Source      yaml.Node `yaml:"source"`
-	Sources     yaml.Node `yaml:"sources"`
-	Destination struct {
-		Server    string `yaml:"server"`
-		Name      string `yaml:"name"`
-		Namespace string `yaml:"namespace"`
-	} `yaml:"destination"`
+	Project     string         `yaml:"project"`
+	SyncPolicy  yaml.Node      `yaml:"syncPolicy"`
+	Ignore      yaml.Node      `yaml:"ignoreDifferences"` // readSpec reads it
+	Source      yaml.Node      `yaml:"source"`
+	Sources     yaml.Node      `yaml:"sources"`
+	Destination appDestination `yaml:"destination"`
+}
+
+type appDestination struct {
+	Server    string `yaml:"server"`
+	Name      string `yaml:"name"`
+	Namespace string `yaml:"namespace"`
 }
 
 type bootstrapDoc struct {
@@ -90,6 +92,27 @@ type bootstrapDoc struct {
 		Name string `yaml:"name"`
 	} `yaml:"metadata"`
 	Spec yaml.Node `yaml:"spec"`
+}
+
+// listTemplate is a list's own template, which Argo CD lays over the set's.
+// It has to state a project and a destination, so those are read, and a
+// field this does not know (a name, a source) is refused.
+type listTemplate struct {
+	Metadata struct{} `yaml:"metadata"`
+	Spec     struct {
+		Project     string         `yaml:"project"`
+		SyncPolicy  yaml.Node      `yaml:"syncPolicy"`
+		Destination appDestination `yaml:"destination"`
+	} `yaml:"spec"`
+}
+
+// onlySyncs: laid over s, the template changes when and how an application is
+// applied, not what or where. What it leaves empty is the set's.
+func (t listTemplate) onlySyncs(s appSpec) bool {
+	same := func(own, set string) bool { return own == "" || own == set }
+	d := t.Spec.Destination
+	return same(t.Spec.Project, s.Project) && same(d.Server, s.Destination.Server) &&
+		same(d.Name, s.Destination.Name) && same(d.Namespace, s.Destination.Namespace)
 }
 
 type appSetSpec struct {
@@ -228,13 +251,13 @@ func appSet(n yaml.Node) ([]App, error) {
 		}
 		var list struct {
 			Elements []map[string]string `yaml:"elements"`
-			Template yaml.Node           `yaml:"template"`
+			Template *listTemplate       `yaml:"template"`
 		}
 		if err := strictly(&l, &list); err != nil {
 			return nil, fmt.Errorf("a list this does not read: %w", err)
 		}
-		if !list.Template.IsZero() {
-			return nil, errors.New("a generator with its own template: it is not read")
+		if t := list.Template; t != nil && !t.onlySyncs(spec) {
+			return nil, errors.New("a generator whose own template changes more than the sync policy: it is not read")
 		}
 		for _, e := range list.Elements {
 			a, err := spec.app(s.Template.Metadata.Name, e)
