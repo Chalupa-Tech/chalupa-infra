@@ -52,11 +52,14 @@ cd ansible && BAO_ADDR=https://openbao.chalupatech.com bash -euo pipefail -c 't=
 
 It takes the admin token from Ansible Vault for that one call: no `bao login` may write under `secret/sharadar/`, so that no session can read it (`ansible/roles/openbao_setup/tasks/platform_setup.yml`).
 
-The volume `sharadar-rig` holds the ledger, the cache and the withheld records, and is in no backup; the ledger's copy is in py-ranking-rig's Git, so publish, commit and push after each counted trial, and before `ops.py delete all`, which deletes this volume too.
+The volume `sharadar-rig` holds the ledger, the cache and the withheld records, and is in no backup; the ledger's copy is in py-ranking-rig's Git, so publish, commit and push after each counted trial.
+`ops.py delete all` deletes this volume too: first let every rig Job here end and start no other, then publish, commit and push, or a line written after the publish is lost.
 `rig init-ledger --holdout-boundary 2019-12-31` marks it once as the counted chain.
 Two ledgers that count would each miss the other's looks, so the count moves here from the namespace `ranking-rig` in this order:
 
-1. Wait until none of `ranking-rig`'s Jobs is running or suspended (`kubectl -n ranking-rig get jobs`): a Job keeps the setting it was made with. Start no other.
-2. Publish its ledger a last time, commit and push. Once its chart says otherwise, that ledger is refused, and lines not published then can no longer reach Git.
-3. Merge the change of its chart from `counted` to `uncounted`, with a new `storage.chainSuffix`.
-4. Run `init-ledger` here, then publish. py-ranking-rig refuses the new chain until the pull request that brings it also moves the old one to `ledger/closed/<id>/` (its README, "A closed chain").
+1. Check that `ranking-rig` runs the release this checkout is at, v0.16.0 or later: an earlier one refuses `uncounted`, and its documents are refused by a later checkout.
+2. Wait until none of `ranking-rig`'s Jobs is running or suspended (`kubectl -n ranking-rig get jobs`): a Job keeps the setting it was made with. Start no other before step 5.
+3. Publish its ledger a last time, and merge that to py-ranking-rig's `main`. Once its chart says otherwise, that ledger is refused, and lines not published then can no longer reach Git.
+4. Merge the change of its chart from `counted` to `uncounted`, with a new `storage.chainSuffix`, and wait until its live CronJob `rig-task` shows both (`kubectl -n ranking-rig get cronjob rig-task -o yaml`).
+5. Run `init-ledger` in `ranking-rig`: free trials can go on there, uncounted.
+6. Run `init-ledger` here, then publish. py-ranking-rig refuses the new chain until the pull request that brings it also moves the old one to `ledger/closed/<id>/` (its README, "A closed chain").
