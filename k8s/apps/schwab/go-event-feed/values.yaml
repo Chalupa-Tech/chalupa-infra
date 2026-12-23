@@ -57,6 +57,12 @@ listings:
   # (Nasdaq Trader's site terms allow personal, non-commercial use; a purge is, in this order: leave the
   # source out here, let market-store-listings drain the stream, then one DELETE by source).
   sources: "nasdaqlisted,otherlisted,sec_company_tickers"
+  # At most this many companies' SEC submissions are read in one daily run, for the facts that type
+  # funds and business development companies (go-event-feed v0.14.0: 0 to 20000, its own default 1500).
+  # A run also stops looking up after 15 minutes, about 4,200 companies at secMaxPerSec 5, so 6000 lets
+  # the time limit decide. SEC's file names about 8,000 companies, and one is read again only once its
+  # facts are old (market-data phase 54a).
+  filerLookups: "6000"
 
 # The wide headline rotation (poller news_wide, market-data phase 35, go-event-feed v0.6.0 and later):
 # Finnhub company news for the listing snapshot's common stocks outside the S&P 500 and the watchlist,
