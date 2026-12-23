@@ -203,6 +203,10 @@ new_service() {
   git config user.email t@example.com
   git config user.name test
   git remote add origin "$CASE_DIR/origin.git"
+  # The changelog script where the workflow checks it out.
+  mkdir -p .ci-tools/scripts/ci
+  cp "$ROOT/scripts/ci/changelog.py" .ci-tools/scripts/ci/
+  echo .ci-tools >> .git/info/exclude
   printf '# Changelog\n\n## [0.13.0] - 2026-05-18\n- old\n' > CHANGELOG.md
   mkdir -p services/rig
   printf 'FROM scratch\n' > Dockerfile

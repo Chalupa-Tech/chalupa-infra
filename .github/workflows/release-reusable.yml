@@ -170,6 +170,16 @@ jobs:
             exit 1
           fi
 
+      # Its commit is this workflow's, in a directory no step below adds.
+      - name: Check out the changelog script
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci-tools
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
       - name: Auto-promote and detect version
         id: detect_version
         env:
@@ -178,8 +188,31 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Entries that are files of their own (changes/*.md, see
+          # docs/changelog-entries.md in chalupa-infra), beside any lines under
+          # '## [Unreleased]'. One that cannot be read stops the run here.
+          CHANGELOG_PY=.ci-tools/scripts/ci/changelog.py
+          if ! ENTRIES=$(python3 -I "$CHANGELOG_PY" entries); then
+            echo "$ENTRIES"
+            exit 1
+          fi
+          N_ENTRIES=$(grep -c . <<< "$ENTRIES" || true)
+
+          # Every version this run hands on to be tagged goes through here. A
+          # file still in changes/ is a merged change the version's notes do
+          # not name, so nothing is tagged while one is there.
+          cut_version() {
+            if [[ "$N_ENTRIES" -gt 0 ]]; then
+              echo "::error title=Entries missing from v$1::v$1 is ready to tag, but its notes do not have $N_ENTRIES merged entry file(s): ${ENTRIES//$'\n'/, }. Merge a pull request that moves their text under '## [$1]' in CHANGELOG.md and deletes them."
+              exit 1
+            fi
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "version=$1" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
           # Every exit that cuts no release says why in the job summary, and
-          # warns when '## [Unreleased]' holds entries that are not shipping.
+          # warns when entries wait that are not shipping.
           # A green run that released nothing once hid a six-month gap.
           summary() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
           unreleased_entries() {
@@ -200,8 +233,9 @@ jobs:
             summary ""
             summary "- Last tag: \`$since\`$age"
             summary "- Lines under \`[Unreleased]\`: $entries"
-            if [[ "$entries" -gt 0 && "$level" == "warning" ]]; then
-              echo "::warning title=Unreleased changes not released::$reason $entries line(s) under [Unreleased] since $since$age. Title the PR feat:/fix: or cut a release with a 'release: vX.Y.Z' PR."
+            summary "- Files in \`changes/\`: $N_ENTRIES"
+            if [[ $((entries + N_ENTRIES)) -gt 0 && "$level" == "warning" ]]; then
+              echo "::warning title=Unreleased changes not released::$reason $entries line(s) under [Unreleased] and $N_ENTRIES file(s) in changes/ since $since$age. Title the PR feat:/fix: or cut a release with a 'release: vX.Y.Z' PR."
             else
               echo "::notice title=No release::$reason"
             fi
@@ -229,9 +263,7 @@ jobs:
             fi
             echo "HEAD is the promotion commit for v$PROMOTED; releasing it."
             summary "Promotion commit for **v$PROMOTED**; releasing it."
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "version=$PROMOTED" >> "$GITHUB_OUTPUT"
-            exit 0
+            cut_version "$PROMOTED"
           fi
 
           # ---------------------------------------------------------------
@@ -245,17 +277,18 @@ jobs:
           FIRST_TOKEN=$(echo "$FIRST_HEADER" | sed -E 's/^##[[:space:]]+\[(.+)\]$/\1/')
           echo "First changelog section: [$FIRST_TOKEN]"
 
-          if [[ "$FIRST_TOKEN" != "Unreleased" ]]; then
+          if [[ "$FIRST_TOKEN" != "Unreleased" && ! "$FIRST_TOKEN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::First section '[$FIRST_TOKEN]' is not 'Unreleased' or X.Y.Z."
+            exit 1
+          fi
+          # A tagged version on top with files in changes/ is the release
+          # before, cut without leaving an '[Unreleased]' heading: Tier 2.
+          if [[ "$FIRST_TOKEN" != "Unreleased" ]] \
+             && ! { [[ "$N_ENTRIES" -gt 0 ]] && git rev-parse -q --verify "refs/tags/v$FIRST_TOKEN" >/dev/null; }; then
             # Tier 1: explicit version. Use as-is.
-            if [[ ! "$FIRST_TOKEN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::First section '[$FIRST_TOKEN]' is not 'Unreleased' or X.Y.Z."
-              exit 1
-            fi
             echo "Tier 1: explicit version $FIRST_TOKEN."
             summary "Tier 1: explicit version **$FIRST_TOKEN** from CHANGELOG.md."
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "version=$FIRST_TOKEN" >> "$GITHUB_OUTPUT"
-            exit 0
+            cut_version "$FIRST_TOKEN"
           fi
 
           # An empty '## [Unreleased]' kept above a version section that has no
@@ -266,14 +299,12 @@ jobs:
           # run pushed the tag and stopped, and 'Check if Tag Exists' decides
           # whether to resume it.
           NEXT_TOKEN=$(grep -oE '^##[[:space:]]+\[[^]]+\]' CHANGELOG.md | sed -n 2p | sed -E 's/^##[[:space:]]+\[(.+)\]$/\1/' || true)
-          if [[ "$(unreleased_entries)" -eq 0 && "$NEXT_TOKEN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+          if [[ "$FIRST_TOKEN" == "Unreleased" && "$(unreleased_entries)" -eq 0 && "$NEXT_TOKEN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
              && { ! git rev-parse -q --verify "refs/tags/v$NEXT_TOKEN" >/dev/null \
                   || [[ "$(git rev-parse "v$NEXT_TOKEN^{commit}")" == "$(git rev-parse HEAD)" ]]; }; then
             echo "Tier 1: '[Unreleased]' is empty above version $NEXT_TOKEN, untagged or tagged on this commit."
             summary "Tier 1: explicit version **$NEXT_TOKEN** from CHANGELOG.md ('[Unreleased]' header was empty, so the next section was taken)."
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "version=$NEXT_TOKEN" >> "$GITHUB_OUTPUT"
-            exit 0
+            cut_version "$NEXT_TOKEN"
           fi
 
           # ---------------------------------------------------------------
@@ -393,24 +424,9 @@ jobs:
             skip_release "v$PENDING is promoted in CHANGELOG.md and waits for its tag; commits after the promotion ship with the next release." warning
           fi
 
-          # Rewrite CHANGELOG.md: '## [Unreleased]' → '## [Unreleased]\n\n## [X.Y.Z] - DATE'.
-          # Preserves all body content; only inserts a new header above.
-          NEW_VERSION="$NEW_VERSION" TODAY="$TODAY" python3 - <<'PY'
-          import os, re
-          new_version = os.environ['NEW_VERSION']
-          today = os.environ['TODAY']
-          with open('CHANGELOG.md', 'r') as f:
-              content = f.read()
-          new_content, n = re.subn(
-              r'^## \[Unreleased\][^\n]*$',
-              f'## [Unreleased]\n\n## [{new_version}] - {today}',
-              content, count=1, flags=re.MULTILINE,
-          )
-          if n != 1:
-              raise SystemExit("could not find '## [Unreleased]' header to rewrite")
-          with open('CHANGELOG.md', 'w') as f:
-              f.write(new_content)
-          PY
+          # '## [Unreleased]' -> '## [Unreleased]\n\n## [X.Y.Z] - DATE', with the
+          # entry files joined under what stood there and deleted; staged.
+          python3 -I "$CHANGELOG_PY" promote --version "$NEW_VERSION" --date "$TODAY"
 
           # The org ruleset rejects a push to main, so promote through a PR.
           # It merges itself only where the repository allows auto-merge
@@ -423,7 +439,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git add CHANGELOG.md
           git commit -m "$TITLE"
           # Force: a rerun after a failed earlier attempt finds the branch.
           git push --force origin "HEAD:refs/heads/$BRANCH"
