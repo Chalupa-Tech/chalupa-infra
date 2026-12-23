@@ -8,8 +8,8 @@ name: Reusable Go CI
 #       uses: Chalupa-Tech/chalupa-infra/.github/workflows/go-ci-reusable.yml@main
 #
 # The caller must trigger on pull_request with
-# types: [opened, edited, synchronize, reopened], because the pr-title job
-# reads the title and has to run again when it is edited.
+# types: [opened, edited, synchronize, reopened], because the title
+# is checked and has to be checked again when it is edited.
 # A caller that sets changelog_release_gate: true must also list `labeled` and
 # `unlabeled`, because the gate reads the release-deferred label and has to run
 # again when it is added or removed.
@@ -18,6 +18,10 @@ name: Reusable Go CI
 # ("Build & Test", "Enforce Changelog"). GitHub reports a job of a called
 # workflow as "<caller job id> / <job name>", so a caller whose job id is
 # `ci` is reported as "ci / Build & Test".
+#
+# "Conventional PR Title" and "Enforce Changelog" are checked in the Change
+# Scope job (scripts/ci/pr_checks.py) and run as jobs only to fail: seconds of
+# work in a job of its own is billed a minute (platform phase 130).
 #
 # Runner: every job runs on the label in the calling repository's Actions
 # variable CI_RUNNER, or on ubuntu-latest when the variable is not set.
@@ -118,57 +122,23 @@ on:
         required: false
 
 jobs:
-  pr-title:
-    name: Conventional PR Title
-    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
-    if: github.event_name == 'pull_request'
-    # Reads the event only: no token permission at all.
-    permissions: {}
-    steps:
-      - name: Validate PR title
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          # Required by the auto-promote tier-2 logic in
-          # chalupa-infra/.github/workflows/release-reusable.yml: the
-          # squash-merge subject (which is the PR title by default) is
-          # what the reusable scans for conventional-commits prefixes
-          # to derive the next version. Untyped subjects classify as
-          # "none" and skip release silently, exactly the failure
-          # mode that motivated this gate.
-          #
-          # Accepted types: feat | fix | chore | docs | ci | test |
-          # refactor | perf | build | style | revert. Optional scope
-          # in parens; optional `!` for breaking changes.
-          # Also accepted: `release: vX.Y.Z`, optionally followed by a
-          # description (numeric version only, as the release workflow reads
-          # it), the subject release-reusable.yml tells people to use for a
-          # manual release.
-          RE='^(feat|fix|chore|docs|ci|test|refactor|perf|build|style|revert)(\([^)]+\))?!?:[[:space:]].+'
-          RELEASE_RE='^release:[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+([[:space:]].*)?$'
-          if [[ "$TITLE" =~ $RE || "$TITLE" =~ $RELEASE_RE ]]; then
-            echo "PR title OK: $TITLE"
-          else
-            echo "::error::PR title must follow Conventional Commits:"
-            echo "::error::  <type>[(scope)][!]: <subject>"
-            echo "::error::Accepted types: feat, fix, chore, docs, ci, test, refactor, perf, build, style, revert"
-            echo "::error::or, for a manual release: release: vX.Y.Z"
-            echo "::error::Got: $TITLE"
-            exit 1
-          fi
-
   # Decides which heavy jobs this change needs (header comment). No
   # permissions key: it inherits the caller's, so a caller without
   # `checks: read` still starts (and runs everything) rather than failing on a
   # permission it was not given.
   scope:
     name: Change Scope
+    timeout-minutes: 10   # two required checks wait for it
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
-    if: github.event_name == 'pull_request' && inputs.run_build
+    if: github.event_name == 'pull_request'
     outputs:
       config: ${{ steps.scope.outputs.config }}
       build: ${{ steps.scope.outputs.build }}
       lint: ${{ steps.scope.outputs.lint }}
+      title: ${{ steps.pr.outputs.title }}
+      title_why: ${{ steps.pr.outputs.title_why }}
+      changelog: ${{ steps.pr.outputs.changelog }}
+      changelog_why: ${{ steps.pr.outputs.changelog_why }}
     steps:
       # The test merge commit, its base and the pull request's commits (the
       # script counts them). Credentials stay: the script lists
@@ -196,8 +166,26 @@ jobs:
             .github/workflows
           persist-credentials: false
 
+      # Never fails for what it finds: the two jobs at the end of this file do.
+      # Before Decide, which reads GitHub's API: a fault there must not take the
+      # answer away. The script is of this workflow's commit, just checked out,
+      # and reads Git objects only.
+      - name: Check the title and the changelog entry
+        id: pr
+        timeout-minutes: 5
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.base_ref }}
+          CHANGELOG_FILES: ${{ inputs.changelog_files }}
+          RELEASE_GATE: ${{ inputs.changelog_release_gate }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: python3 -I .ci-scope/scripts/ci/pr_checks.py
+
+      # Only Build & Test and Lint read it, and run_build: false has neither.
       - name: Decide
         id: scope
+        timeout-minutes: 5   # the answers above leave this job only when it ends
+        if: inputs.run_build
         env:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -447,33 +435,44 @@ jobs:
           echo "::endgroup::"
           sg --severity ERROR --error --strict
 
+  # The names branch protection requires for what Change Scope's title
+  # and changelog step found. Each runs only to fail: skipped means its check passed, and bills
+  # nothing. No answer (Change Scope broke, or was cancelled, before it) is a
+  # failure too: always(), since a job skipped by a cancel could pass.
+  pr-title:
+    name: Conventional PR Title
+    needs: scope
+    if: ${{ always() && github.event_name == 'pull_request' && needs.scope.outputs.title != 'ok' }}
+    runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions: {}
+    steps:
+      - name: Say why it failed
+        env:
+          WHY: ${{ needs.scope.outputs.title_why }}
+        run: |
+          if [ -n "$WHY" ]; then
+            printf '::error::%s\n' "$WHY"
+            echo "A push or a new title starts a new run, and so does a label where this repository's ci.yml lists 'labeled'. If nothing needs fixing, re-run all jobs: 're-run failed jobs' repeats this answer."
+          else
+            echo "::error::Change Scope left no reason here. See its log, then re-run all jobs."
+          fi
+          exit 1
+
   check-changelog:
     name: Enforce Changelog
+    needs: scope
+    if: ${{ always() && github.event_name == 'pull_request' && needs.scope.outputs.changelog != 'ok' }}
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
-    if: github.event_name == 'pull_request'
-    # A read-only token, whatever the caller grants: the runner may be third-party.
-    permissions:
-      contents: read
+    permissions: {}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      # Its commit is this workflow's. It reads Git objects only, so what this
-      # directory replaces in the working tree does not matter.
-      - name: Check out the changelog script
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci-tools
-          sparse-checkout: scripts/ci
-          persist-credentials: false
-
-      - name: Check for a changelog entry
+      - name: Say why it failed
         env:
-          BASE_REF: ${{ github.base_ref }}
-          CHANGELOG_FILES: ${{ inputs.changelog_files }}
-          RELEASE_GATE: ${{ inputs.changelog_release_gate }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: python3 -I .ci-tools/scripts/ci/changelog.py check
+          WHY: ${{ needs.scope.outputs.changelog_why }}
+        run: |
+          if [ -n "$WHY" ]; then
+            printf '::error::%s\n' "$WHY"
+            echo "A push or a new title starts a new run, and so does a label where this repository's ci.yml lists 'labeled'. If nothing needs fixing, re-run all jobs: 're-run failed jobs' repeats this answer."
+          else
+            echo "::error::Change Scope left no reason here. See its log, then re-run all jobs."
+          fi
+          exit 1

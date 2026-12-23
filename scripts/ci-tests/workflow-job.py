@@ -10,8 +10,9 @@ would have), and so are steps named with --skip.
 Only a subset of the expression language is supported, and anything outside it
 is a harness error: context paths (inputs, secrets, needs, github, steps),
 'single-quoted' strings, true/false/null, ==, !=, &&, ||, !, parentheses and
-the status functions success(), failure(), always() and cancelled() (never
-cancelled here), and toJSON(<context path>). As on GitHub, a step whose `if:` names no status function
+the status functions success(), failure(), always() and cancelled() (a job
+run here is never cancelled), and toJSON(<context path>), where a path may end in
+`.*.<name>` over a list. As on GitHub, a step whose `if:` names no status function
 runs only while every step before it succeeded, and one that names one, such
 as `!cancelled()`, runs after a failure too. A step with `continue-on-error`
 is a harness error. The env context is the job's env, rendered (step env is not in it). String comparison ignores case, as GitHub's does; GitHub's coercion of null and numbers in a comparison (null == '' is true there) is not modelled. A `}}` inside a
@@ -66,7 +67,7 @@ STATUS_FUNCTIONS = ("success", "failure", "always", "cancelled")
 TOKEN = re.compile(r"""\s*(?:
     (?P<str>'(?:[^']|'')*')
   | (?P<op>==|!=|&&|\|\||!|\(|\))
-  | (?i:tojson)\(\s*(?P<tojson>[A-Za-z_][\w-]*(?:\.[\w-]+)*)\s*\)
+  | (?i:tojson)\(\s*(?P<tojson>[A-Za-z_][\w-]*(?:\.(?:[\w-]+|\*))*)\s*\)
   | (?P<call>[A-Za-z_]\w*)\s*\(\s*\)
   | (?P<ref>[A-Za-z_][\w-]*(?:\.[\w-]+)*)
 )""", re.X)
@@ -77,6 +78,8 @@ class Ctx:
         self.contexts = contexts
         # Whether a step of the job has failed: what the status functions read.
         self.failed = False
+        # Whether the run was cancelled: only a test that evaluates conditions sets it.
+        self.cancelled = False
 
     def lookup(self, path):
         root, *rest = path.split(".")
@@ -88,6 +91,11 @@ class Ctx:
             harness_error(f"unknown context {path!r}")
         value = self.contexts[root]
         for i, key in enumerate(rest):
+            if key == "*" and isinstance(value, list):
+                # The object filter: what follows, of each item that has it.
+                if len(rest) != i + 2:
+                    harness_error(f"{path!r}: one name after .* is supported")
+                return [item[rest[-1]] for item in value if rest[-1] in item]
             if not isinstance(value, dict):
                 harness_error(f"{path!r} is not an object")
             if key not in value:
@@ -179,8 +187,8 @@ class Ctx:
                 operand_done()
             elif m["call"]:
                 # Function names are case-insensitive on GitHub.
-                status = {"success": not self.failed, "failure": self.failed,
-                          "always": True, "cancelled": False}
+                status = {"success": not (self.failed or self.cancelled), "failure": self.failed,
+                          "always": True, "cancelled": self.cancelled}
                 name = m["call"].lower()
                 if name not in status:
                     harness_error(f"unsupported function {m['call']}()")
