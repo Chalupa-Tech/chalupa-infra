@@ -2452,8 +2452,8 @@ other031 OMEX 2090-01-02 OMEX 2090-01-06 "a retired symbol taken by another comp
 state031() { sql "SELECT md5(string_agg(t::text, '' ORDER BY t::text)) FROM (SELECT y::text FROM security_symbols y UNION ALL SELECT s::text FROM securities s UNION ALL SELECT r::text FROM security_id_runs r) t"; }
 before031="$(state031)"; assign031
 job031() { sql "SELECT alter_job(job_id, scheduled => $1, schedule_interval => INTERVAL '$2') FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids'" >/dev/null; }
-# 041 replaces 031's function, so a re-run of 031 is followed by one of 041: every case here is read by 041's.
-again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041')"; migrate 2>&1; }
+# 041 and 044 replace 031's function, so a re-run of 031 is followed by one of each: every case here is read by 044's.
+again031() { sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('031', '041', '044')"; migrate 2>&1; }
 for odd in "false 1_hour" "true 1_day"; do   # a job someone paused or slowed is reported, not passed over
   read -r on every <<<"$odd"; job031 "$on" "${every/_/ }"
   if out="$(again031)"; then fail "031 ran over a job with scheduled $on, every $every"; fi
@@ -2537,11 +2537,11 @@ same031 OWN 2090-01-18 OWN 2090-01-21 "the first holder, back after the second"
 other031 ONE 2090-01-18 ONF 2090-01-19 "a number its company has on two securities"
 # KIND's ordinary share replaces its ADR, GUESS's class is only guessed anew. HOLD's number moves to a new symbol while
 # a company whose name starts the same takes HOLD. SOLE is back while its company lists a second common share.
-listing031 2090-01-22 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|adr|90" "GUESS|Guess Co|common|91" "HOLD|Holder One|common|92" "SOLE|Sole Co|common|93" "TURN|Turn Co PLC|common|95"
+listing031 2090-01-22 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co ADR|adr|90" "GUESS|Guess Co|common|91" "HOLD|Holder One|common|92" "SOLE|Sole Co|common|93" "TURN|Turn Co PLC|common|95"
 listing031 2090-01-23 "${keep[@]}" "RB|Reb|common|41" "KIND|Kind Co|common|90" "GUESS|Guess Co|other|91" "HOLD|Holder Two|common|94" "HOLE|Holder One|common|92" "TURN|Turn Co|other|95"
 listing031 2090-01-24 "${keep[@]}" "RB|Reb|common|41" "GUESS|Guess Co|common|91" "SOLE|Sole A|common|93" "SOLF|Sole B|common|93" "TURN|Turn Co ADS|adr|95" "HOLG|Holder One|other|92"
 assign031
-other031 KIND 2090-01-22 KIND 2090-01-23 "another class under one symbol"
+other031 KIND 2090-01-22 KIND 2090-01-23 "another class and another name under one symbol"
 same031 TURN 2090-01-22 TURN 2090-01-23 "a class the name no longer tells, again"
 other031 TURN 2090-01-23 TURN 2090-01-24 "another class after one the name did not tell"
 same031 HOLE 2090-01-23 HOLG 2090-01-24 "renamed while its class is not told"
@@ -2662,8 +2662,8 @@ same031 SLID 2090-03-01 SLID 2090-04-01 "two new names 27 days apart"
 other031 SLID 2090-04-01 SLID 2090-04-10 "a new number 9 days after the second"
 echo "== a company, a closed-end fund and a business development company are one kind of security (041)"
 # ELLI becomes a fund and AFCG a business development company; ARCC's name told no type before; MEDL gives the status up.
-# OLDF is renamed on the day it is retyped. HNDF's symbol goes to another company. PREF was typed preferred, another kind
-# (037 corrects those in place). GONE is back a day later, retyped; TWIN's number names two of the kind that day.
+# OLDF is renamed on the day it is retyped. HNDF's symbol goes to another company. PREF was typed preferred, another kind,
+# and keeps its id by its name (044). GONE is back a day later, retyped; TWIN's number names two of the kind that day.
 class041() { sql "SELECT security_class FROM securities WHERE security_id = $(id031 "$1" "$2")"; }
 listing031 2090-04-11 "${keep[@]:1}" "ELLI|Ellington Credit|common|150" "AFCG|Advanced Flower|common|151" "ARCC|Ares Capital|other|153" "MEDL|Medallion|bdc|155" "OLDF|Old Fund|common|157" "HNDF|Handed Fund|fund|158" "PREF|Preferred Income Fund|preferred|154" "GONE|Gone Fund|fund|156" "TWIN|Twin Fund|fund|159"
 listing031 2090-04-12 "${keep[@]:1}" "ELLI|Ellington Credit|fund|150" "AFCG|Advanced Flower|bdc|151" "ARCC|Ares Capital|bdc|153" "MEDL|Medallion|common|155" "NEWF|Old Fund|fund|157" "HNDF|Other Works|common|160" "PREF|Preferred Income Fund|fund|154"
@@ -2678,9 +2678,9 @@ done
 same031 OLDF 2090-04-11 NEWF 2090-04-12 "renamed and retyped on one day"
 same031 GONE 2090-04-11 GONE 2090-04-13 "back under another type, by its number"
 other031 HNDF 2090-04-11 HNDF 2090-04-12 "a fund's symbol given to a company"
-other031 PREF 2090-04-11 PREF 2090-04-12 "preferred to fund, two kinds"
+same031 PREF 2090-04-11 PREF 2090-04-12 "preferred to fund under one name"
 other031 TWIN 2090-04-11 TWIN 2090-04-13 "a number that two of one kind have, of two types"
-sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '041'"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) IN ('041', '044')"
 if out="$(migrate 2>&1)"; then fail "041 adopted a function marketstore owns"; fi
 grep -q "041: refusing to replace functions" <<<"$out" || fail "041: wrong refusal of marketstore's function: $out"
 sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO CURRENT_USER"
@@ -2694,6 +2694,43 @@ if out="$(row041 BAD etf 2>&1)"; then fail "041: an unknown type was stored"; fi
 grep -q listing_snapshots_security_class_check <<<"$out" || fail "041: wrong refusal of an unknown type: $out"
 sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE run_id = '$run041'; DELETE FROM listing_snapshots WHERE run_id = '$run041'"
 [ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name IN ('listing_snapshots', 'listing_snapshots_latest') AND column_name IN ('is_registered_fund', 'is_bdc')")" = 4 ] || fail "041: the SEC's facts are not on the table and its view"
+echo "== a class that changes under one symbol and name is the same security (044)"
+# Names as the exchanges list them, with the class by name (LISTING_TYPES_FROM_SOURCES off) and by Schwab and the SEC (on).
+# CONV's kind changes with its name. LATE4's facts come a day after the others'. AWAY4 is gone the day the switch goes on.
+off044=("BP|BP p.l.c. Common Stock|common|313807" "AMX|America Movil, S.A.B. de C.V. American Depositary Shares (each representing the right to receive twenty)|right|1129137" "BNS|Bank Nova Scotia Halifax Pfd 3 Ordinary Shares|preferred|9631" "FFC|Flaherty Preferred and Income Securities Fund|preferred|1201935" "TVC|Tennessee Valley Authority Common Stock|common|1376986" "LATE4|Late Facts plc Common Stock|common|170")
+on044=("BP|BP p.l.c. Common Stock|adr|313807" "AMX|America Movil, S.A.B. de C.V. American Depositary Shares (each representing the right to receive twenty)|adr|1129137" "BNS|Bank Nova Scotia Halifax Pfd 3 Ordinary Shares|common|9631" "FFC|Flaherty Preferred and Income Securities Fund|fund|1201935" "TVC|Tennessee Valley Authority Common Stock|other|1376986")
+listing031 2090-04-20 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co 5% Preferred Stock|preferred|171" "AWAY4|Away plc Common Stock|common|172"
+listing031 2090-04-21 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|common|170" "CONV|Convert Co Common Stock|common|171"
+listing031 2090-04-22 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|adr|170" "CONV|Convert Co Common Stock|common|171" "AWAY4|Away plc Common Stock|adr|172"
+listing031 2090-04-23 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co Common Stock|common|171" "AWAY4|Away plc Common Stock|common|172"
+# Without this migration the same four listings mint new ids: read under 041's function, and rolled back.
+file041="$(ls "$chart"/migrations/041_*.sql)"
+out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <<SQL
+BEGIN;
+\\i $file041
+SET LOCAL search_path = public, pg_temp;
+SELECT assign_security_ids(NULL, NULL);
+SELECT string_agg(handed_over::text, ' ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20';
+ROLLBACK;
+SQL
+)" || fail "044: 041's function on the four listings: $out"
+[ "$(tail -1 <<<"$out")" = "5 1 6" ] || fail "044: under 041 the class changes hand over $(tail -1 <<<"$out") symbols, not 5 1 6"
+assign031
+for s044 in BP AMX BNS FFC TVC LATE4 AWAY4; do
+  for day in 21 22 23; do
+    [ "$s044 $day" = "AWAY4 21" ] || same031 "$s044" 2090-04-20 "$s044" "2090-04-$day" "another class under one name"
+  done
+done
+other031 CONV 2090-04-20 CONV 2090-04-21 "another kind under another name"
+[ "$(sql "SELECT string_agg(minted || ' ' || handed_over, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20'")" = "1 1, 0 0, 0 0" ] || fail "044: ids minted and handed over"
+[ "$(sql "SELECT string_agg(y.symbol || ' ' || s.security_class, ', ' ORDER BY y.symbol COLLATE \"C\") FROM securities s JOIN security_symbols y USING (security_id) WHERE y.source = 'listing' AND y.valid_to IS NULL AND y.symbol IN ('BP', 'AMX', 'BNS', 'FFC')")" = "AMX right, BNS preferred, BP common, FFC preferred" ] || fail "044: the classes do not follow the list back"
+before044="$(state031)"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '044'"
+if out="$(migrate 2>&1)"; then fail "044 adopted a function marketstore owns"; fi
+grep -q "044: refusing to replace functions" <<<"$out" || fail "044: wrong refusal of marketstore's function: $out"
+sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO CURRENT_USER"
+out="$(migrate 2>&1)" || fail "044 re-run: $out"
+[ "$(state031)" = "$before044" ] || fail "044 changed rows"
 # A licensed row is tagged; a free one is not; nobody but the owner writes, or runs the job's function.
 tagged="INSERT INTO security_symbols (security_id, source, symbol, valid_from, vendor, subscription_id) SELECT min(security_id), 'acme', 'Q', DATE '2090-01-02'"
 sql "BEGIN; $tagged, 'acme', 'sub-1' FROM securities; ROLLBACK" || fail "031: a licensed row with its subscription was refused"
