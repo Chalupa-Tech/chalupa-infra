@@ -223,6 +223,8 @@ jobs:
               - 'scripts/ci-tests/sharadar-backup-test.sh'
               # The backup test reads which buckets go off-site, and the MinIO user's rights.
               - 'k8s/platform/openbao/values.yaml'
+              - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
+              - 'scripts/ci-tests/offsite-copy-test.sh'
               - 'ansible/roles/minio_server/defaults/main.yml'
               - '.github/workflows/validate-infra.yml'
             openbaorehearsal:
@@ -249,6 +251,9 @@ jobs:
       # Same job (its name is a status check): platform phase 98b.
       - name: Back up and restore made-up files with the chart's scripts
         run: RCLONE_IMAGE=1 scripts/ci-tests/sharadar-backup-test.sh
+
+      - name: Copy made-up backups with the off-site job's script
+        run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test

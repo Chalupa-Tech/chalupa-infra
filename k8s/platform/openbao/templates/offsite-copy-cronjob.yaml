@@ -5,17 +5,19 @@
 #    through Kubernetes auth and write each key to its own file (mode 0600,
 #    in-memory volume), never to a command line. The token expires after
 #    10 minutes and can read secret/platform/offsite-copy only.
-# 2. copy (rclone image): `rclone copy` each MinIO bucket into a crypt
+# 2. copy (rclone image): `rclone copy` each MinIO bucket, or one folder
+#    of it, into a crypt
 #    remote on B2. Contents and names are encrypted before they leave the
 #    pod; the password and salt also live in Ansible Vault, which is how a
 #    restore gets them after losing the site.
 #
-# copy never deletes. The MinIO key can only read the three buckets; the B2
+# copy never deletes. The MinIO key can only read what is copied; the B2
 # key can only list and write the one bucket (no read, no delete), and a
 # write with an existing name adds a version in B2. The key can still hide
-# files, so the bucket's default Object Lock retention (governance, 30 days)
-# keeps every uploaded version for 30 days whatever this key does. Old
-# files expire by a B2 lifecycle rule on the bucket, not from here.
+# files, so the bucket's default Object Lock retention (governance, 21 days)
+# keeps every uploaded version for 21 days whatever this key does. Old
+# files expire by a B2 lifecycle rule on the bucket, not from here
+# (offsiteCopy.retention in values.yaml).
 #
 # Failure is caught by CronJobFailed; a job that stops running at all is
 # caught by the off-site clause in BackupsUnhealthy.
@@ -127,8 +129,17 @@ spec:
                   export RCLONE_CONFIG_OFFSITE_PASSWORD RCLONE_CONFIG_OFFSITE_PASSWORD2
                   rc=0
                   {{- range .Values.offsiteCopy.buckets }}
-                  echo "== {{ .name }}"
-                  rclone copy "minio:{{ .name }}" "offsite:{{ .name }}" \
+                  {{- $from := .name }}
+                  {{- with .path }}{{ $from = printf "%s/%s" $from . }}{{ end }}
+                  echo "== {{ $from }}"
+                  {{- with .newerThan }}
+                  # A folder that stopped getting files would be copied without an error.
+                  if [ -z "$(rclone lsf -R --files-only --use-server-modtime --max-age {{ . }} "minio:{{ $from }}")" ]; then
+                    echo "FAIL: nothing newer than {{ . }} in {{ $from }}"
+                    rc=1
+                  fi
+                  {{- end }}
+                  rclone copy "minio:{{ $from }}" "offsite:{{ $from }}" \
                     --max-duration {{ .maxDuration }} \
                     --bwlimit {{ $.Values.offsiteCopy.bwLimit }} \
                     --transfers 2 --b2-upload-concurrency 2 --b2-chunk-size 32M \

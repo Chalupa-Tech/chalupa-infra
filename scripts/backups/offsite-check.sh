@@ -8,12 +8,16 @@
 #      30h is in B2 with the same size. The newest database base backup is
 #      DONE and its first and last WAL are present. The newest OpenBao and
 #      etcd snapshots are fetched and decrypted; the OpenBao archive must
-#      list, and both must match the MinIO original (sha256).
+#      list, and both must match the MinIO original (sha256). The ranking
+#      rig's Longhorn backup is downloaded and compared byte for byte.
 #   2. Key scope: with the CronJob's write key, upload a canary file; it
 #      must carry the bucket's default Object Lock retention. Reading it and
 #      deleting it permanently must both be refused. A plain delete (B2
 #      "hide") is tried last; if it is allowed, the hidden canary must come
 #      back through --b2-version-at, the restore path for hidden files.
+#   3. Retention: the bucket's lock and lifecycle rule are the numbers in
+#      k8s/platform/openbao/values.yaml, and no version is older than they
+#      allow, nor any upload left unfinished that long.
 #
 # Needs: rclone, the b2 CLI and ansible-vault (the vault password, from the
 # Keychain via ansible/ansible.cfg or asked for). The B2 read key is in the
@@ -40,6 +44,7 @@ set -euo pipefail
 BUCKET=${OFFSITE_B2_BUCKET:-chalupa-offsite-27c70e32}
 MINIO_ENDPOINT=${MINIO_ENDPOINT:-http://192.168.2.51:9000}
 VAULT_FILE=ansible/inventory/group_vars/all/vault.yml
+VALUES_FILE=k8s/platform/openbao/values.yaml
 
 command -v rclone >/dev/null || { echo "rclone not found (brew install rclone)"; exit 2; }
 command -v b2 >/dev/null || { echo "b2 not found (brew install b2-tools)"; exit 2; }
@@ -86,6 +91,18 @@ RCLONE_CONFIG_MINIO_ACCESS_KEY_ID=$(s vault_minio_access_key)
 RCLONE_CONFIG_MINIO_SECRET_ACCESS_KEY=$(s vault_minio_secret_key)
 export RCLONE_CONFIG_MINIO_ACCESS_KEY_ID RCLONE_CONFIG_MINIO_SECRET_ACCESS_KEY
 
+# What the CronJob copies (a bucket, or a bucket and a folder in it), and the
+# retention set on the B2 bucket.
+sources=$(python3 -c '
+import sys, yaml
+for b in yaml.safe_load(open(sys.argv[1]))["offsiteCopy"]["buckets"]:
+    print(b["name"] + ("/" + b["path"] if b.get("path") else ""))' "$VALUES_FILE")
+[ -n "$sources" ] || { echo "no buckets in $VALUES_FILE"; exit 2; }
+read -r lock_days hide_days delete_days < <(python3 -c '
+import sys, yaml
+r = yaml.safe_load(open(sys.argv[1]))["offsiteCopy"]["retention"]
+print(r["lockDays"], r["hideDays"], r["deleteDays"])' "$VALUES_FILE")
+
 fail=0
 minio_ok=1
 rclone lsf --max-depth 1 minio:openbao-snapshots --contimeout 5s --low-level-retries 1 --retries 1 >/dev/null 2>&1 || {
@@ -95,7 +112,7 @@ echo "== 1. restore proof"
 # Every bucket must be non-empty and fresh: the newest file (its source
 # modification time, kept by rclone) within 50 hours. etcd uploads every
 # 12h, OpenBao and the base backup daily, WAL continuously.
-for b in cnpg-backups etcd-snapshots openbao-snapshots; do
+for b in $sources; do
   n=$(rclone lsf -R --files-only "offsite:$b" | wc -l | tr -d ' ')
   sz=$(rclone size --json "offsite:$b" | python3 -c 'import json,sys; print(round(json.load(sys.stdin)["bytes"]/1e9,2))')
   echo "offsite:$b  files=$n  GB=$sz"
@@ -106,10 +123,13 @@ for b in cnpg-backups etcd-snapshots openbao-snapshots; do
   # copy has run since it appeared) is in B2 with the same size. crypt
   # reports decrypted sizes, so nothing is downloaded.
   if [ "$minio_ok" = 1 ]; then
-    if rclone check --one-way --size-only --min-age 30h "minio:$b" "offsite:$b" >"$work/check-$b.txt" 2>&1; then
-      echo "  every MinIO file older than 30h is here, same size"
+    # The Longhorn folder is small and has no other proof below: compare bytes.
+    how=--size-only; what="same size"
+    case "$b" in longhorn-backups/*) how=--download; what="same bytes";; esac
+    if rclone check --one-way "$how" --min-age 30h "minio:$b" "offsite:$b" >"$work/check.txt" 2>&1; then
+      echo "  every MinIO file older than 30h is here, $what"
     else
-      echo "  FAIL: missing or different files:"; grep -E 'ERROR|differ|not found' "$work/check-$b.txt" | head -10; fail=1
+      echo "  FAIL: missing or different files:"; grep -E 'ERROR|differ|not found' "$work/check.txt" | head -10; fail=1
     fi
   fi
 done
@@ -246,7 +266,7 @@ if rb copy "$work/canary" "b2w:$BUCKET/key-scope-canary/" && listed; then
   echo "write: allowed (expected)"
   # The read key needs readFileRetentions to see retention. The b2 CLI and
   # the raw API nest it differently ({"mode"} or {"value": {"mode"}}):
-  # accept either, and require a retain-until at least 29 days out.
+  # accept either, and require a retain-until of lockDays, less a day.
   ret=$(B2_ACCOUNT_INFO="$work/b2-account-info" B2_APPLICATION_KEY_ID="$B2_READ_KEY_ID" B2_APPLICATION_KEY="$B2_READ_KEY" \
     b2 file info "b2://$BUCKET/$canary" 2>/dev/null | python3 -c '
 import json, sys, time
@@ -256,9 +276,9 @@ mode, until = r.get("mode") or "none", r.get("retainUntilTimestamp") or 0
 days = (int(until) / 1000 - time.time()) / 86400 if until else 0
 print(mode, int(days))' 2>/dev/null || echo "unknown 0")
   mode=${ret% *}; days=${ret#* }
-  if { [ "$mode" = governance ] || [ "$mode" = compliance ]; } && [ "$days" -ge 29 ]; then
+  if { [ "$mode" = governance ] || [ "$mode" = compliance ]; } && [ "$days" -ge $((lock_days - 1)) ] && [ "$days" -le "$lock_days" ]; then
     echo "retention on a job upload: $mode, $days days left (expected)"
-  else echo "FAIL: a job upload has retention '$mode' with $days days left, not the bucket default of 30"; fail=1; fi
+  else echo "FAIL: a job upload has retention '$mode' with $days days left, not the bucket default of $lock_days"; fail=1; fi
   if [ "$(rclone cat "b2w:$BUCKET/$canary" --retries 1 --low-level-retries 1 2>/dev/null)" = "offsite-check canary" ]; then
     echo "FAIL: write key can read"; fail=1
   else echo "read: refused (expected)"; fi
@@ -280,6 +300,49 @@ print(mode, int(days))' 2>/dev/null || echo "unknown 0")
 else
   echo "FAIL: write key cannot upload (retention, read and delete checks skipped)"; fail=1
 fi
+
+echo "== 3. retention"
+if python3 - "$work" "$BUCKET" "$lock_days" "$hide_days" "$delete_days" <<'RETENTION'
+import base64, json, os, sys, time, urllib.request
+work, bucket = sys.argv[1:3]
+lock, hide, delete = map(int, sys.argv[3:])
+def secret(env, name):
+    return (os.environ.get(env) or open(os.path.join(work, name)).read()).strip()
+kid, key = secret("B2_READ_KEY_ID", "vault_offsite_b2_read_key_id"), secret("B2_READ_KEY", "vault_offsite_b2_read_key")
+def get(url, auth, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    return json.load(urllib.request.urlopen(urllib.request.Request(url, data=data, headers={"Authorization": auth}), timeout=60))
+a = get("https://api.backblazeb2.com/b2api/v4/b2_authorize_account",
+        "Basic " + base64.b64encode(f"{kid}:{key}".encode()).decode())
+api = a["apiInfo"]["storageApi"]["apiUrl"] + "/b2api/v4/"
+call = lambda name, **body: get(api + name, a["authorizationToken"], body)
+b = call("b2_list_buckets", accountId=a["accountId"], bucketName=bucket)["buckets"][0]
+default = b["fileLockConfiguration"]["value"]["defaultRetention"]
+period = default.get("period") or {}
+rules = b["lifecycleRules"]
+ok = True
+if default.get("mode") != "governance" or (period.get("duration"), period.get("unit")) != (lock, "days"):
+    print(f"FAIL: the bucket's default lock is {default}, not governance for {lock} days"); ok = False
+if [(r["fileNamePrefix"], r["daysFromUploadingToHiding"], r["daysFromHidingToDeleting"]) for r in rules] != [("", hide, delete)]:
+    print(f"FAIL: the lifecycle rules are {rules}, not hide after {hide} days and delete {delete} days later"); ok = False
+now, limit = time.time() * 1000, hide + delete + 2  # rules run once a day; a locked version waits for its lock
+age = lambda f: (now - f["uploadTimestamp"]) / 86400000
+n = size = 0; oldest = 0.0; late = 0; start = {}
+while True:
+    page = call("b2_list_file_versions", bucketId=b["bucketId"], maxFileCount=10000, **start)
+    for f in page["files"]:
+        n += 1; size += f.get("contentLength") or 0; oldest = max(oldest, age(f)); late += age(f) > limit
+    if not page.get("nextFileName"): break
+    start = {"startFileName": page["nextFileName"], "startFileId": page["nextFileId"]}
+print(f"versions={n}  GB={size / 1e9:.1f}  oldest={oldest:.1f} days")
+if not n: print("FAIL: no version listed"); ok = False
+if late: print(f"FAIL: {late} versions are older than {limit} days"); ok = False
+left = [f for f in call("b2_list_unfinished_large_files", bucketId=b["bucketId"], maxFileCount=100)["files"] if age(f) > limit]
+if left: print(f"FAIL: {len(left)} uploads left unfinished for over {limit} days; no lifecycle rule removes them"); ok = False
+sys.exit(0 if ok else 1)
+RETENTION
+then echo "retention: as in $VALUES_FILE"
+else echo "FAIL: retention"; fail=1; fi
 
 # Without MinIO nothing was compared with the originals: a file missing from
 # B2 (an older snapshot, WAL outside the newest base) would go unnoticed.

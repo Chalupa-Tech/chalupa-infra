@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (platform phase 98b: the rig's ledger goes off-site, and off-site copies end within 30 days)
+
+- `offsite-copy` also sends Longhorn's backup of `ranking-rig/ranking-rig-data` to Backblaze B2, encrypted like the rest, and fails when that backup is over 50 hours old. The MinIO user `offsite-copy` may read that one folder of `longhorn-backups`.
+- `offsiteCopy.retention` records what the operator sets on the B2 bucket: locked for 21 days, hidden after 21, deleted 7 days later, where it was 30, 30 and 7.
+- `scripts/backups/offsite-check.sh` compares the ledger's copy byte for byte, and fails when the bucket's settings differ from the chart or a version is older than 30 days.
+
 ### Added (market-data phase 55: which companies issue Schedule K-1s)
 
 - Market migration 045: `listing_snapshots` and `listing_snapshots_latest` get `k1_status`, `k1_basis` and `k1_accession`.

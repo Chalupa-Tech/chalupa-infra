@@ -61,8 +61,10 @@ minio_server_scoped_users:
       - Effect: Allow
         Action: ["s3:PutObject"]
         Resource: ["arn:aws:s3:::openbao-snapshots/*"]
-  # The off-site copy job (platform phase-94a) reads all three backup
-  # buckets and writes nothing here.
+  # The off-site copy job (platform phase-94a) reads three backup buckets
+  # and, of longhorn-backups, the folder of the ranking rig's volume (platform
+  # phase 98b; offsiteCopy.buckets in k8s/platform/openbao/values.yaml). It can
+  # list the names in all of that bucket. It writes nothing here.
   - access_key: "{{ minio_offsite_copy_access_key }}"
     policy: offsite-copy-read
     statements:
@@ -72,12 +74,14 @@ minio_server_scoped_users:
           - "arn:aws:s3:::cnpg-backups"
           - "arn:aws:s3:::etcd-snapshots"
           - "arn:aws:s3:::openbao-snapshots"
+          - "arn:aws:s3:::longhorn-backups"
       - Effect: Allow
         Action: ["s3:GetObject"]
         Resource:
           - "arn:aws:s3:::cnpg-backups/*"
           - "arn:aws:s3:::etcd-snapshots/*"
           - "arn:aws:s3:::openbao-snapshots/*"
+          - "arn:aws:s3:::longhorn-backups/backupstore/volumes/db/b3/pvc-4d14ea88-aace-4e88-8231-85349de42771/*"
   # Longhorn's backup target (platform phase-98). Longhorn writes, reads
   # for restores, and deletes backups past each recurring job's retain
   # count, on its own bucket only.

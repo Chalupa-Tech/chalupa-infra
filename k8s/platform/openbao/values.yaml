@@ -89,9 +89,10 @@ snapshot:
   bucket: openbao-snapshots
   curlImage: curlimages/curl:8.11.1
 
-# Daily copy of the three fw1 backup buckets to Backblaze B2, encrypted
-# with rclone crypt (platform phase-94a). Runs after all three backups:
-# etcd 00:00/12:00, OpenBao 03:30, the database base backup 04:00.
+# Daily copy of three fw1 backup buckets and the ranking rig's ledger backup
+# to Backblaze B2, encrypted with rclone crypt (platform phases 94a and 98b).
+# Runs after etcd 00:00/12:00, OpenBao 03:30 and the database base backup
+# 04:00; the ledger's Longhorn backup (07:30) goes the next night.
 offsiteCopy:
   enabled: true
   schedule: "30 5 * * *"
@@ -102,11 +103,20 @@ offsiteCopy:
   minioEndpoint: http://192.168.2.51:9000
   # Zone of fw1 (MinIO); the job runs there.
   zone: site-dpi
-  # Private B2 bucket, made by the operator: Object Lock on, default
-  # retention governance 30 days, lifecycle hide after 30 days and delete
-  # 7 days after hiding. The lock is what keeps a hide by the job's key
-  # from destroying a version early.
+  # Private B2 bucket, made by the operator, with Object Lock on. The lock is
+  # what keeps a hide by the job's key from destroying a version early.
   b2Bucket: chalupa-offsite-27c70e32
+  # What the operator set on the bucket, in the B2 console; this chart does not
+  # set it. offsite-check.sh compares the bucket with these numbers. B2 applies
+  # lifecycle rules once a day, so a file is gone at most a day after
+  # hideDays + deleteDays: 30 days in all, the operator's limit (2026-12-23).
+  # Keep hideDays above the 14 days MinIO keeps its files, or the copy uploads
+  # the hidden ones again. After losing the site, turn the lifecycle rule off
+  # first: with no new copies, the last ones start to go after deleteDays.
+  retention:
+    lockDays: 21
+    hideDays: 21
+    deleteDays: 7
   rcloneImage: rclone/rclone:1.76.0
   # Upload limit in bytes a second: 1M is 1 MiB/s, about 8.4 Mbit/s.
   # Unlimited, the copy filled the site's uplink: cross-site pings failed
@@ -115,12 +125,22 @@ offsiteCopy:
   # each maxDuration below; raise those with the data, not this.
   bwLimit: 1M
   # Small, most important first. A copy cut short by --max-duration fails
-  # the job and resumes where it stopped on the next run.
+  # the job and resumes where it stopped on the next run. With `path`, only
+  # that folder of the bucket is copied; with `newerThan`, the job also fails
+  # when the folder has no file that new.
   buckets:
     - name: openbao-snapshots
       maxDuration: 30m
     - name: etcd-snapshots
       maxDuration: 1h
+    # Longhorn's backups of ranking-rig/ranking-rig-data only (about 0.4 GB).
+    # The folder is backupstore/volumes/<characters 1-2>/<3-4 of the volume
+    # name's sha512>/<volume>: a claim moved to another volume needs the new
+    # one here and in ansible/roles/minio_server (offsite-copy-read).
+    - name: longhorn-backups
+      path: backupstore/volumes/db/b3/pvc-4d14ea88-aace-4e88-8231-85349de42771
+      newerThan: 50h
+      maxDuration: 30m
     - name: cnpg-backups
       maxDuration: 4h
   activeDeadlineSeconds: 21600
