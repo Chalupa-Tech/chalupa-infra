@@ -52,7 +52,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal
-    value: { signal: "marketstore_asset_type_rows_written_total; a failed scheduled go-schwab-feed-asset-types run", alert: "CronJobFailed; AssetTypesStale after two nights without a message" }
+    value: { signal: "marketstore_asset_type_rows_written_total; marketstore_last_event_timestamp of type asset_types; a failed scheduled go-schwab-feed-asset-types run", alert: "CronJobFailed; AssetTypesStale after two nights without a message" }
   - property: alerts
     value:
       - "AssetTypesStale: no message handled for 50 hours, or none at all, which a run Kubernetes skipped also causes (alert-rules.yaml)"

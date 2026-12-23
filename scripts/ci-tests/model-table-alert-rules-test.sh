@@ -164,9 +164,9 @@ assert values["listings"]["at"] == "21:00", "ListingDayMissing asks at 10 PM for
 
 am = yaml.safe_load(open(os.path.join(root, "k8s/platform/observability/templates/alertmanager-config.yaml")))
 cfg = yaml.safe_load(am["stringData"]["alertmanager.yaml"])
-muted = [m for i in cfg["inhibit_rules"] if "alertname = MetricsPipelineStale" in i["source_matchers"] for m in i["target_matchers"]]
+muted = [m for i in cfg["inhibit_rules"] if {"alertname = MetricsPipelineStale", "cause = no-current-samples"} <= set(i["source_matchers"]) for m in i["target_matchers"]]
 for r in rules:
-    if "absent(" in r["expr"] or "vector(0)" in r["expr"]:
+    if re.search(r"\babsent(_over_time)?\(", r["expr"]) or "vector(0)" in r["expr"]:
         assert any(re.search(r"\b" + r["alert"] + r"\b", m) for m in muted), r["alert"] + " is not muted by MetricsPipelineStale"
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY

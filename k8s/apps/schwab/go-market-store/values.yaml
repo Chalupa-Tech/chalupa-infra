@@ -19,6 +19,8 @@ database:
 # LISTING_TYPES_FROM_SOURCES: a listed security's type from Schwab's asset type and the SEC's filings as well as its
 # name (market-data phase 54a). On or off, the next daily listing changes the type of some 300 securities; they keep
 # their ids because market migration 044 goes by the name. Without 044 about 49 would get new ids.
+# Merge a change of it only once the day's listing is complete (it starts at 9:00 PM New York): a restart during one
+# would type part of it each way.
 listings:
   typesFromSources: true
 
