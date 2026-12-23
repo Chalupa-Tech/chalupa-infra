@@ -64,7 +64,7 @@ customProperties:
   - property: producer
     value: go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35)
   - property: transport
-    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types from its phase-54 release and market.instrument.> from its phase-43a release, when the claim below gains them), market-store-options (market.options.>), market-store-account (market.account, market.orders)
+    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types from its phase-54 release, when the claim below gains it), market-store-options (market.options.>), market-store-account (market.account, market.orders), market-store-instruments (market.instrument.>, from go-market-store's phase-43a release)
   - property: readers
     value:
       - "go-market-store durable market-store (internal/consumer/consumer.go:63)"

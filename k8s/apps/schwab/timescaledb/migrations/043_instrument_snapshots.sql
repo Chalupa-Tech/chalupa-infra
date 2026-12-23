@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS public.instrument_snapshots (
   PRIMARY KEY (source, symbol, snapshot_date)
 );
 
+-- Held to the end, so the name stays with the table the check below reads.
+LOCK TABLE public.instrument_snapshots IN ACCESS EXCLUSIVE MODE;
 DO $$
 DECLARE
   bad text;
@@ -88,6 +90,12 @@ BEGIN
      AND c.relname = 'instrument_snapshots';
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
+  END IF;
+  -- The store's insert needs this key for its ON CONFLICT.
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conrelid = 'public.instrument_snapshots'::regclass AND contype = 'p'
+                    AND pg_get_constraintdef(oid) = 'PRIMARY KEY (source, symbol, snapshot_date)') THEN
+    RAISE EXCEPTION 'instrument_snapshots is there without the primary key (source, symbol, snapshot_date)';
   END IF;
 END $$;
 
@@ -101,12 +109,12 @@ GRANT SELECT ON public.instrument_snapshots TO pricereader;
 
 COMMENT ON TABLE public.instrument_snapshots IS
 'Used for: features and context from Schwab''s per-symbol fundamentals (market cap, float, margins, ratios, dividend dates); no reader yet.
-Schwab''s /instruments answer for a symbol, one row per symbol and session day; append-only, the first snapshot of a day is kept. Known from received_at and no earlier. snapshot_date is the day we asked, not the date of the values: on the evening of 2026-12-22 market_cap was at 2026-12-18''s close and pe_ratio at 2026-12-21''s. Values as Schwab sent them: 0 is its "none", and some are its own (BRK.B''s per-share figures are Class A''s).';
+Schwab''s /instruments answer for a symbol, one row per symbol and session day; append-only, the first snapshot of a day is kept. No row was readable before its received_at. snapshot_date is the day we asked, not the date of the values: on the evening of 2026-12-22 market_cap was at 2026-12-18''s close and pe_ratio at 2026-12-21''s. Values as Schwab sent them: 0 is its "none", and some are its own (BRK.B''s per-share figures are Class A''s).';
 COMMENT ON COLUMN public.instrument_snapshots.source IS 'the Schwab registration';
 COMMENT ON COLUMN public.instrument_snapshots.symbol IS 'the symbol as the listing snapshot writes it (BRK.B)';
 COMMENT ON COLUMN public.instrument_snapshots.snapshot_date IS 'the New York date the feed asked Schwab on; the values are older';
 COMMENT ON COLUMN public.instrument_snapshots.observed_at IS 'when go-schwab-feed published the message, within minutes of the answer';
-COMMENT ON COLUMN public.instrument_snapshots.received_at IS 'when go-market-store handled the message, before its insert committed: the row is known from here';
+COMMENT ON COLUMN public.instrument_snapshots.received_at IS 'when go-market-store handled the message, just before its insert committed: a reader could see the row moments later, or after a database outage much later than observed_at';
 COMMENT ON COLUMN public.instrument_snapshots.cusip IS 'CUSIP as sent';
 COMMENT ON COLUMN public.instrument_snapshots.description IS 'the security''s name as Schwab writes it';
 COMMENT ON COLUMN public.instrument_snapshots.exchange IS 'the exchange as Schwab names it (NASDAQ, NYSE Arca)';

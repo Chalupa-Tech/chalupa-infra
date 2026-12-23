@@ -2913,6 +2913,11 @@ sql "DELETE FROM migrations.schema_migrations WHERE name = '043_instrument_snaps
 if out="$(migrate 2>&1)"; then fail "043 adopted papertrader's table: $out"; fi
 grep -q 'refusing to adopt relations' <<<"$out" || fail "043 failed for another reason: $out"
 sql "DROP TABLE public.instrument_snapshots"
+echo "== 043 refuses a table without the key the store's insert names"
+sql "CREATE TABLE public.instrument_snapshots (source text, symbol text, snapshot_date date, PRIMARY KEY (symbol, source, snapshot_date))"
+if out="$(migrate 2>&1)"; then fail "043 took a table with another key: $out"; fi
+grep -q 'without the primary key' <<<"$out" || fail "043 failed for another reason: $out"
+sql "DROP TABLE public.instrument_snapshots"
 out="$(migrate 2>&1)" || fail "043 did not apply again: $out"
 
 echo "ok"

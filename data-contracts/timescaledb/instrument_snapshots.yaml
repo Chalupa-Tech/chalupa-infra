@@ -7,7 +7,7 @@ status: proposed
 domain: market-data
 description:
   purpose: Schwab's fundamentals of each stock of the price universe and each watched symbol (market cap, float, margins, ratios, dividend dates, average volumes), one row per symbol and session day, so that what we could know of a company on a day can be read back (market-data phase 43a).
-  usage: "Written by go-market-store from market.instrument.<symbol>, which go-schwab-feed's `feed instruments` publishes after the close on session days (6:45 PM New York, and 8:45 PM for what is still missing). No reader yet; meant as features and context for the ranking rig's training data. What was known at a time t is, for each symbol, the row with the newest snapshot_date among those with received_at <= t; received_at is taken before the insert commits, so a row that committed just after t can be included. The quote's own fundamental block, on change and for the watched symbols alone, is quote_fundamentals."
+  usage: "Written by go-market-store from market.instrument.<symbol>, which go-schwab-feed's `feed instruments` publishes after the close on session days (6:45 PM New York, and 8:45 PM for what is still missing). No reader yet; meant as features and context for the ranking rig's training data. What was known at a time t is, for each symbol, the row with the newest snapshot_date among those with received_at well before t: received_at is taken before the insert commits, so a reader at t may not have seen a row received just before it. Rows arrive in the evening, so a cut at the next session's open has hours to spare. The quote's own fundamental block, on change and for the watched symbols alone, is quote_fundamentals."
   limitations: "Created by migration 043_instrument_snapshots.sql. snapshot_date is the day we asked, not the date of the values: at 8:07 PM New York on Tuesday 2026-12-22 NVDA's market_cap was at Friday 2026-12-18's close, its pe_ratio at Monday's and its dtn_volume Friday's, so a price or volume is taken from price_daily and never from here. Values are as Schwab sends them, with its own errors: 0 is its \"none\", market_cap_float is a count of shares, and BRK.B carries some of Class A's per-share figures. Ten fields were 0 for all 5,404 stocks on that day and have no column, short interest among them (it is FINRA's, finra_short_interest): divGrowthRate3Year, epsChange, epsChangeYear, interestCoverage, revChangeIn, shortIntDayToCover, shortIntToFloat, vol10DayAvg, vol1DayAvg, vol3MonthAvg; raw has them. The reporting date of the accounts behind a ratio is not sent. ADRs outside the watchlist and other listed securities that are not in the price universe (common stock, closed-end funds, business development companies) have no rows. The first snapshot of a day is kept."
 servers:
   - server: timescaledb
@@ -83,11 +83,11 @@ customProperties:
   - property: replaceability
     value: irreplaceable # Schwab serves the current values only, no history of them
   - property: producer
-    value: go-market-store, Store.AppendInstrument (internal/store/instruments.go) from the market-store consumer (internal/consumer/consumer.go); originates in go-schwab-feed's `feed instruments` (internal/feed/instruments.go)
+    value: go-market-store, Store.AppendInstrument (internal/store/instruments.go) from the market-store-instruments consumer (internal/consumer/instruments.go); originates in go-schwab-feed's `feed instruments` (internal/feed/instruments.go)
   - property: transport
-    value: NATS stream SCHWAB_MARKET, subject market.instrument.<symbol>, durable market-store; published by go-schwab-feed's instruments CronJob, one message a symbol
+    value: NATS stream SCHWAB_MARKET, subject market.instrument.<symbol>, durable market-store-instruments; published by go-schwab-feed's instruments CronJob, one message a symbol
   - property: readers
-    value: none # no model or service reads it yet; go-schwab-feed's `feed instruments` reads the day's symbols (as pricereader) to ask for the missing ones and to confirm its run
+    value: "go-schwab-feed's `feed instruments` (as pricereader): the day's symbols and their raw, to publish only the missing ones and to judge its run; no model or service reads the values yet"
   - property: clock
     value: { event: "snapshot_date, the New York date the feed asked on (not the date of the values, which Schwab does not send), and observed_at, the feed's envelope time of the message", receipt: "received_at, when go-market-store handled the message, taken before the insert commits" }
   - property: policy
@@ -97,7 +97,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "every symbol of the price universe and the watchlist that Schwab answers for, each session day (5,404 of 5,404 on 2026-12-22); a run fails on a universe under 98% of its largest of the last 30 days, on a failed request, on more than 5% of the symbols left out, or when the table does not hold every symbol it published", timeliness: "InstrumentSnapshotMissed fires when neither evening run succeeded; Schwab's own values lag one or two sessions", uniqueness: "primary key (source, symbol, snapshot_date); a redelivery or a second run inserts nothing", validity: "a value that cannot be read is NULL and in raw, and one field unreadable for over 10% of the answers fails the run and its retry; a message without the block, raw or a date, or refused by the database, is kept in account_message_rejects" }
+    value: { completeness: "every symbol of the price universe and the watchlist that Schwab answers for, each session day (5,404 of 5,404 on 2026-12-22); a run fails on a universe under 98% of its largest of the last 30 days, on a failed request, on more than 1% of the symbols (or half of one request's) without a usable answer, or when the table does not hold every symbol it published", timeliness: "InstrumentSnapshotMissed fires when neither evening run succeeded; Schwab's own values lag one or two sessions", uniqueness: "primary key (source, symbol, snapshot_date); a redelivery inserts nothing, and a second run adds only the symbols the day lacks", validity: "a value that cannot be read is NULL and in raw, and one field unreadable in over 10% of the day's snapshots fails the run and its retry, which judges the stored rows; a message that is not a snapshot of its subject's symbol, or that the database refuses for its data (SQLSTATE 22, 23, 54), is kept in account_message_rejects and terminated, and any other database error delivers it again" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention"
   - property: lossSignal
@@ -105,7 +105,7 @@ customProperties:
   - property: alerts
     value:
       - "InstrumentSnapshotMissed (alert-rules.yaml)"
-      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsMarketStoreSkippedMessage: rules over durable market-store (alert-rules.yaml)"
+      - "NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsConsumerTerminatedMessage: rules over every durable, market-store-instruments among them (alert-rules.yaml)"
   - property: sensitivity
     value: public market data # Schwab's market data, held for the operator's personal use
   - property: measure
