@@ -305,7 +305,7 @@ tests:
       - eval_time: 54h
         alertname: SharadarBackupMissing
         exp_alerts:
-          - exp_labels: {severity: warning}
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}
 
   - name: one missed night of the Sharadar backup is quiet
     interval: 30m
@@ -330,6 +330,21 @@ tests:
         alertname: SharadarBackupMissing
         exp_alerts: []
       - eval_time: 3h
+        alertname: SharadarBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}
+
+  - name: an overdue Sharadar backup keeps firing when its metric is lost
+    interval: 30m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="backup"}'
+        values: '0x110'
+    alert_rule_test:
+      - eval_time: 54h
+        alertname: SharadarBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}
+      - eval_time: 56h
         alertname: SharadarBackupMissing
         exp_alerts:
           - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}

@@ -1,12 +1,14 @@
 """Every finished pull and every diff against the hash recorded when it was made (platform phase 98b).
 
-    check_files.py p1 x1 p2
+    check_files.py list FILE p1 x1 p2     over the volume, before each backup: writes FILE, one
+                                          "<sha256>  <path>" for each file the backup must hold
+    check_files.py restored p1 x1 p2      over a restored copy: also against the lists stored with it
 
-Runs in the py-ranking-rig image, over the volume before each backup and over a restored copy. The
-pulls named must be there and finished. Every finished pull is checked by the loader's own rule
-(common.complete_problem: each table on disk with its manifest's hash), each diff against the hash in
-its name, and each index (load.py publish_indexes) by the diffs it names. What backup.sh leaves out
-is left out here: unfinished pulls, and files still being written. Prints names and counts, never a row.
+Runs in the py-ranking-rig image. The pulls named must be there and finished. Every finished pull is
+checked by the loader's own rule (common.complete_problem: each table on disk with its manifest's
+hash), each diff against the hash in its name, and each index as the loader reads it (load.py
+find_index). FILE is the only answer to what a backup holds: backup.sh copies, compares and stores
+it. It leaves out unfinished pulls and files still being written. Prints names and counts, never a row.
 """
 import hashlib
 import json
@@ -18,8 +20,13 @@ sys.path.insert(0, os.environ.get("SHARADAR_CHECKS", "/app/scripts/sharadar_chec
 import common
 
 DIFF = re.compile(r"([a-z0-9_]+)\.([0-9a-f]{64})\.gz")
-INDEX = re.compile(r"index\.[0-9a-f]{64}\.json")
-WRITING = (".tmp", ".part", ".writing", ".pending")   # backup.sh's --exclude list
+INDEX = re.compile(r"index\.([0-9a-f]{64})\.json")
+WRITING = (".tmp", ".part", ".writing", ".pending")
+
+
+def sha256(path) -> str:
+    with open(path, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 def pull_problem(name: str, expected: bool) -> str | None:
@@ -35,39 +42,82 @@ def pull_problem(name: str, expected: bool) -> str | None:
         return str(e)
 
 
-def diff_problem(path) -> str | None:
-    if INDEX.fullmatch(path.name):
-        try:
-            tables = json.loads(path.read_text())["tables"]
-            gone = [t for t, v in tables.items() if v["diff_sha256"] and not (path.parent / f"{t}.{v['diff_sha256']}.gz").is_file()]
-        except (ValueError, KeyError, TypeError, AttributeError):
-            return "is not a readable index"
-        return f"names {len(gone)} diffs that are not there" if gone else None
-    name = DIFF.fullmatch(path.name)
-    if not name:
-        return "is neither a diff nor an index"
-    with open(path, "rb") as fh:
-        return None if hashlib.file_digest(fh, "sha256").hexdigest() == name[2] else "does not match its name"
+def index_problem(path, sha: str) -> str | None:
+    try:
+        index = json.loads(path.read_text())
+        rec = {k: v for k, v in index.items() if k not in ("format", "tables", "earlier")}
+        history = json.dumps([*index["earlier"], rec], sort_keys=True).encode()
+        if index["format"] != 1 or index["pull"] != path.parent.name or hashlib.sha256(history).hexdigest() != sha:
+            return "is not the index its name says"
+        gone = [t for t, v in index["tables"].items()
+                if v["diff_sha256"] and not (path.parent / f"{t}.{v['diff_sha256']}.gz").is_file()]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "is not a readable index"
+    return f"names {len(gone)} diffs that are not there" if gone else None
 
 
-def main(expected: list[str]) -> int:
-    root, bad = common.data_dir(), 0
+def stored_lists(root) -> tuple[dict[str, str], int]:
+    """What the backups said they hold. Nothing leaves the backup, so every list still counts."""
+    want, bad = {}, 0
+    lists = sorted((root / "lists").glob("*")) if (root / "lists").is_dir() else []
+    for path in lists:
+        if path.name != f"{sha256(path)}.sha256":
+            print(f"lists/{path.name}: does not match its name")
+            bad += 1
+            continue
+        want |= {name: sha for sha, name in (line.split("  ", 1) for line in path.read_text().splitlines())}
+    print(f"lists: {len(lists)} read, naming {len(want)} files")
+    return want, bad + (not want)
+
+
+def main(mode: str, *args: str) -> int:
+    root, bad, files = common.data_dir(), 0, {}
+    out, expected = (args[0], args[1:]) if mode == "list" else (None, args)
     found = {p.name for p in (root / "pulls").iterdir()} if (root / "pulls").is_dir() else set()
+
+    def add(path) -> str:
+        sha = files[path.relative_to(root).as_posix()] = sha256(path)
+        return sha
+
     for pull in sorted(found | set(expected)):
         problem = pull_problem(pull, pull in expected)
         good = f"{len(common.recorded_tables(pull))} tables match the manifest" if problem is None else "not finished, so not backed up"
         print(f"pull {pull}: {problem or good}")
         bad += bool(problem)
-    files = [p for p in (root / "diffs").rglob("*") if p.is_file() and not p.name.endswith(WRITING)]
-    for path in files:
-        if problem := diff_problem(path):
+        if problem is None:
+            for path in (root / "pulls" / pull).rglob("*"):
+                if path.is_file() and not path.name.endswith(WRITING):
+                    add(path)
+    diffs = [p for p in (root / "diffs").rglob("*") if p.is_file() and not p.name.endswith(WRITING)] if (root / "diffs").is_dir() else []
+    for path in sorted(diffs):
+        sha = add(path)
+        if name := INDEX.fullmatch(path.name):
+            problem = index_problem(path, name[1])
+        elif name := DIFF.fullmatch(path.name):
+            problem = None if name[2] == sha else "does not match its name"
+        else:
+            problem = "is neither a diff nor an index"
+        if problem:
             print(f"diffs/{path.parent.name}/{path.name}: {problem}")
             bad += 1
-    print(f"diffs and indexes: {len(files)} read")
+    print(f"diffs and indexes: {len(diffs)} read")
+
+    if mode == "restored":
+        want, wrong = stored_lists(root)
+        bad += wrong
+        for name, sha in sorted(want.items()):
+            if files.get(name) != sha:
+                print(f"{name}: {'not the file that was backed up' if name in files else 'was backed up and is not here'}")
+                bad += 1
     ok = expected and not bad
+    if ok and out:
+        with open(out, "w") as fh:
+            fh.writelines(f"{sha}  {name}\n" for name, sha in sorted(files.items()))
     print("FILES OK" if ok else "FILES CHECK FAILED")
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    if sys.argv[1:2] not in (["list"], ["restored"]) or len(sys.argv) < 3:
+        sys.exit(__doc__)
+    sys.exit(main(*sys.argv[1:]))

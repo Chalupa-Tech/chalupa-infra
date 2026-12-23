@@ -222,7 +222,7 @@ Restore into a **new** volume and look at it before touching the workload; the b
       Scale up and check the workload on the restored data, then resume the ArgoCD app.
    6. To go back: pause the app again, scale to 0, delete the claim, clear the original PV's `claimRef` (`kubectl patch pv "$PV" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'`), recreate the claim with `volumeName: $PV`, check it is `Bound`, scale up and resume.
 
-   `sharadar/sharadar-data` has no Longhorn backup to restore. After losing it, make the volume, PV and claim of this section empty (the Volume without `fromBackup`), put it in place as below, and fill it from the encrypted backup (`k8s/apps/sharadar/jobs/README.md`, "backup").
+   `sharadar/sharadar-data` has no Longhorn backup to restore. After losing it, fill a new, empty volume from the encrypted backup (`k8s/apps/sharadar/jobs/README.md`, "Put files back"), then put that one in place as below.
    Putting it in place differs: its app `sharadar-jobs` comes from ApplicationSet `sharadar`, which puts back a paused `syncPolicy` (`docs/runbooks/argocd-pause-app.md` covers `core-apps` only), the chart declares the claim with `storageClassName: longhorn-single`, which cannot change on a live claim, and every Job mounts that claim by name.
    So the claim's PV is chosen in git, and self-heal does the recreating:
    1. Give the restored Longhorn volume two replicas, as the class does (`kubectl -n longhorn-system patch volumes.longhorn.io restore-<what> --type merge -p '{"spec":{"numberOfReplicas":2}}'`), and the restored PV `storageClassName: longhorn-single`.

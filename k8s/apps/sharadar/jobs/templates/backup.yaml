@@ -131,7 +131,7 @@ spec:
 {{- $b := .v.backup }}
 - name: rclone
   image: {{ $b.rcloneImage | quote }}
-  command: ["/bin/sh", "/scripts/backup.sh", {{ .mode | quote }}, {{ .v.storage.mountPath | quote }}]
+  command: ["/bin/sh", "/scripts/backup.sh", {{ .mode | quote }}, {{ .v.storage.mountPath | quote }}{{ if eq .mode "backup" }}, /tmp/files.sha256{{ end }}]
   env:
     - name: BACKUP_STORE
       value: "minio:{{ $b.bucket }}"
@@ -153,7 +153,8 @@ spec:
   image: "{{ .v.image.registry }}/{{ .v.image.repository }}:{{ .v.image.tag }}"
   imagePullPolicy: IfNotPresent
   command: ["python", "/scripts/check_files.py"]
-  args: {{ toJson .v.backup.expectPulls }}
+  # The list goes to the rclone step through /tmp, one emptyDir for both.
+  args: {{ toJson (concat (ternary (list "list" "/tmp/files.sha256") (list "restored") (eq .mode "backup")) .v.backup.expectPulls) }}
   env:
     - name: SHARADAR_DATA_DIR
       value: {{ .v.storage.mountPath | quote }}

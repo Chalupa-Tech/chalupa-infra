@@ -33,8 +33,9 @@ WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
 rclone encrypts names and contents in the pod, so neither MinIO nor the NAS holds anything readable.
 Sharadar's written yes is for encrypted backups on our own servers, so the bucket is not in the off-site copy.
 
-- It first reads every file against its recorded hash (`files/check_files.py`: tables by their pull's manifest, diffs by their names), and copies nothing if one is damaged.
-- It never overwrites, and it fails when the volume and the bucket do not hold the same files, or when an object was written with another password. `SharadarBackupMissing` fires 50 hours after the last success.
+- `files/check_files.py` first reads every file against its recorded hash (tables by their pull's manifest, diffs by their names) and lists them; if one is damaged, nothing is copied.
+- `files/backup.sh` copies what the list names, reads all of it back from MinIO and compares every byte, then stores the list beside the files, so a restore can tell what should be there. It never overwrites, and it fails when a file in the backup is gone from the volume or was written with another password.
+- `SharadarBackupMissing` fires 50 hours after the last success.
 - `backup.expectPulls` in `values.yaml` names the pulls that must be there: add each new one.
 - The digests and results are not in it; they are made again from the pulls.
 - The keys are at `secret/sharadar/backup` in OpenBao, seeded from Ansible Vault (`vault_minio_sharadar_backup_secret_key`, `vault_sharadar_backup_crypt_password`, `vault_sharadar_backup_crypt_salt`). A restore after losing OpenBao takes them from Ansible Vault; after losing fw1, any MinIO over the same NAS directory serves the bucket. Losing the volume and the NAS together loses the pulls.
@@ -47,12 +48,16 @@ kubectl -n sharadar logs -f job/restore-check-1 -c rclone
 kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends FILES OK
 ```
 
-**Put files back.** The same Job on the real claim fetches every file again, over what is there, then checks it all.
-After losing the volume, first give the claim a new, empty one (`docs/runbooks/longhorn-backups.md`, "Restore", the part on `sharadar/sharadar-data`).
-It writes over the damaged file, so look at why that changed first:
+**Put files back** after losing or damaging the volume. Fill a new volume and swap it in, so that the old one stays as it is until the new one is proven:
 
-```
-kubectl -n sharadar create job --from=cronjob/restore-check put-back-1 --dry-run=client -o json \
-  | jq '(.spec.template.spec.volumes[] | select(.name == "data")) = {name: "data", persistentVolumeClaim: {claimName: "sharadar-data"}}' \
-  | kubectl apply -f -
-```
+1. Make an empty volume, PV and claim `restore-sharadar-data` in this namespace (`docs/runbooks/longhorn-backups.md`, "Restore", steps 2 and 3, without `fromBackup`, 40 GiB).
+2. Run the same Job on that claim, and go on only when it is `Complete`:
+
+   ```
+   kubectl -n sharadar create job --from=cronjob/restore-check put-back-1 --dry-run=client -o json \
+     | jq '(.spec.template.spec.volumes[] | select(.name == "data")) = {name: "data", persistentVolumeClaim: {claimName: "restore-sharadar-data"}}' \
+     | kubectl apply -f -
+   kubectl -n sharadar wait --for=condition=Complete job/put-back-1 --timeout=4h
+   ```
+
+3. Swap it in as that runbook's part on `sharadar/sharadar-data` says.
