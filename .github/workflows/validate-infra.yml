@@ -225,6 +225,8 @@ jobs:
               - 'k8s/platform/openbao/values.yaml'
               - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
               - 'scripts/ci-tests/offsite-copy-test.sh'
+              - 'ansible/roles/k3s_hardening/defaults/main.yml'
+              - 'k8s/apps/schwab/timescaledb/values.yaml'
               - 'ansible/roles/minio_server/defaults/main.yml'
               - '.github/workflows/validate-infra.yml'
             openbaorehearsal:

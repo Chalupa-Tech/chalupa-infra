@@ -31,7 +31,7 @@ schema:
   - name: longhorn-backups
     physicalName: offsite:longhorn-backups
     physicalType: object-prefix
-    description: Only the folder of ranking-rig/ranking-rig-data's volume; max 30m; fails when the folder has no file from the last 50h.
+    description: Only the folder of ranking-rig/ranking-rig-data's volume; one whole copy a week, in a folder named after the week; max 30m; fails when the volume has no completed backup from the last 50h.
   - name: cnpg-backups
     physicalName: offsite:cnpg-backups
     physicalType: object-prefix

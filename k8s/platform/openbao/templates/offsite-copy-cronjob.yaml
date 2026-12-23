@@ -128,18 +128,22 @@ spec:
                   RCLONE_CONFIG_OFFSITE_PASSWORD2=$(rclone obscure - < /creds/crypt_salt)
                   export RCLONE_CONFIG_OFFSITE_PASSWORD RCLONE_CONFIG_OFFSITE_PASSWORD2
                   rc=0
+                  week=$(date -u +%G-W%V)
                   {{- range .Values.offsiteCopy.buckets }}
                   {{- $from := .name }}
-                  {{- with .path }}{{ $from = printf "%s/%s" $from . }}{{ end }}
+                  {{- $to := .name }}
+                  {{- if .weekly }}{{ $to = printf "%s/$week" $to }}{{ end }}
+                  {{- with .path }}{{ $from = printf "%s/%s" $from . }}{{ $to = printf "%s/%s" $to . }}{{ end }}
+                  {{- $newest := .newest }}
                   echo "== {{ $from }}"
                   {{- with .newerThan }}
-                  # A folder that stopped getting files would be copied without an error.
-                  if [ -z "$(rclone lsf -R --files-only --use-server-modtime --max-age {{ . }} "minio:{{ $from }}")" ]; then
-                    echo "FAIL: nothing newer than {{ . }} in {{ $from }}"
+                  # A folder that stopped getting backups would be copied without an error.
+                  if [ -z "$(rclone lsf -R --files-only --use-server-modtime --max-age {{ . }} --include {{ $newest | quote }} "minio:{{ $from }}")" ]; then
+                    echo "FAIL: nothing newer than {{ . }} in {{ $from }}{{ $newest }}"
                     rc=1
                   fi
                   {{- end }}
-                  rclone copy "minio:{{ $from }}" "offsite:{{ $from }}" \
+                  rclone copy "minio:{{ $from }}" "offsite:{{ $to }}" \
                     --max-duration {{ .maxDuration }} \
                     --bwlimit {{ $.Values.offsiteCopy.bwLimit }} \
                     --transfers 2 --b2-upload-concurrency 2 --b2-chunk-size 32M \

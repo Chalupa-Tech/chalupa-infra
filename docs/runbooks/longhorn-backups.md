@@ -3,7 +3,11 @@
 Longhorn backs up every claim in the `backup-7d` and `backup-14d` groups (the table under "What runs") to MinIO on fw1 every night (platform phase-98).
 timescaledb is not in it: CloudNativePG backs it up to the `cnpg-backups` bucket (the timescaledb chart's `ScheduledBackup`, platform phase-93).
 Of the `longhorn-backups` bucket, the nightly B2 copy (`offsite-copy`, `k8s/platform/openbao/values.yaml`) takes only the folder of `ranking-rig/ranking-rig-data`; every other volume's backups stay on fw1.
-To restore that one from B2, first turn off the B2 bucket's lifecycle rule if the site is lost, then copy the folder back to the same path in a bucket named `longhorn-backups` on any MinIO (`rclone copy offsite:longhorn-backups/<path> minio:longhorn-backups/<path>`, with the remotes of `scripts/backups/offsite-check.sh`), point Longhorn's backup target at it, and go on with "Restore" below.
+On B2 each week has a folder of its own (`longhorn-backups/<year>-W<week>/`), and each is a whole copy, since B2 hides every file after 21 days and Longhorn keeps a block for as long as a backup uses it.
+To restore it from B2, first turn off the B2 bucket's lifecycle rule if the site is lost.
+Copy the newest week back to a bucket named `longhorn-backups` on any MinIO (`rclone copy offsite:longhorn-backups/<year>-W<week> minio:longhorn-backups`, with the remotes of `scripts/backups/offsite-check.sh`); if the last copy was cut short, take the week before.
+Then point Longhorn's backup target at it and go on with "Restore" below.
+When `ranking-rig-data` moves to another volume, change the folder in `offsiteCopy.buckets` and in `ansible/roles/minio_server/defaults/main.yml` in the same pull request.
 Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `ranking-rig/ranking-rig-data`, attached only while one of its Jobs runs, is backed up.
 These backups are not encrypted, so no volume with licensed rows may join a group. The Sharadar files have their own encrypted backup: `k8s/apps/sharadar/jobs/README.md`, "backup" (platform phase 98b).
 

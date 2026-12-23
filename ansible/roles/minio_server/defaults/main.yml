@@ -61,7 +61,7 @@ minio_server_scoped_users:
       - Effect: Allow
         Action: ["s3:PutObject"]
         Resource: ["arn:aws:s3:::openbao-snapshots/*"]
-  # The off-site copy job (platform phase-94a) reads three backup buckets
+  # The off-site copy job (platform phase-94a) reads three whole buckets
   # and, of longhorn-backups, the folder of the ranking rig's volume (platform
   # phase 98b; offsiteCopy.buckets in k8s/platform/openbao/values.yaml). It can
   # list the names in all of that bucket. It writes nothing here.

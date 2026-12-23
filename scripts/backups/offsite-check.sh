@@ -91,12 +91,12 @@ RCLONE_CONFIG_MINIO_ACCESS_KEY_ID=$(s vault_minio_access_key)
 RCLONE_CONFIG_MINIO_SECRET_ACCESS_KEY=$(s vault_minio_secret_key)
 export RCLONE_CONFIG_MINIO_ACCESS_KEY_ID RCLONE_CONFIG_MINIO_SECRET_ACCESS_KEY
 
-# What the CronJob copies (a bucket, or a bucket and a folder in it), and the
-# retention set on the B2 bucket.
+# What the CronJob copies: the bucket, a folder in it or "-", and whether each
+# week has a folder of its own. Then the retention set on the B2 bucket.
 sources=$(python3 -c '
 import sys, yaml
 for b in yaml.safe_load(open(sys.argv[1]))["offsiteCopy"]["buckets"]:
-    print(b["name"] + ("/" + b["path"] if b.get("path") else ""))' "$VALUES_FILE")
+    print(b["name"], b.get("path") or "-", "weekly" if b.get("weekly") else "-")' "$VALUES_FILE")
 [ -n "$sources" ] || { echo "no buckets in $VALUES_FILE"; exit 2; }
 read -r lock_days hide_days delete_days < <(python3 -c '
 import sys, yaml
@@ -112,7 +112,13 @@ echo "== 1. restore proof"
 # Every bucket must be non-empty and fresh: the newest file (its source
 # modification time, kept by rclone) within 50 hours. etcd uploads every
 # 12h, OpenBao and the base backup daily, WAL continuously.
-for b in $sources; do
+while read -r name path weekly <&3; do
+  src=$name; b=$name
+  if [ "$weekly" = weekly ]; then
+    b=$name/$(rclone lsf --dirs-only "offsite:$name" | sort | tail -n 1)
+    b=${b%/}
+  fi
+  if [ "$path" != - ]; then src=$src/$path; b=$b/$path; fi
   n=$(rclone lsf -R --files-only "offsite:$b" | wc -l | tr -d ' ')
   sz=$(rclone size --json "offsite:$b" | python3 -c 'import json,sys; print(round(json.load(sys.stdin)["bytes"]/1e9,2))')
   echo "offsite:$b  files=$n  GB=$sz"
@@ -125,14 +131,21 @@ for b in $sources; do
   if [ "$minio_ok" = 1 ]; then
     # The Longhorn folder is small and has no other proof below: compare bytes.
     how=--size-only; what="same size"
-    case "$b" in longhorn-backups/*) how=--download; what="same bytes";; esac
-    if rclone check --one-way "$how" --min-age 30h "minio:$b" "offsite:$b" >"$work/check.txt" 2>&1; then
+    [ "$name" != longhorn-backups ] || { how=--download; what="same bytes"; }
+    if rclone check --one-way "$how" --min-age 30h "minio:$src" "offsite:$b" >"$work/check.txt" 2>&1; then
       echo "  every MinIO file older than 30h is here, $what"
     else
       echo "  FAIL: missing or different files:"; grep -E 'ERROR|differ|not found' "$work/check.txt" | head -10; fail=1
     fi
   fi
-done
+done 3<<< "$sources"
+
+# The ledger's folder is named after its Longhorn volume: a claim moved to
+# another volume would leave the old one's backup going off-site.
+volume=$(kubectl -n ranking-rig get pvc ranking-rig-data -o 'jsonpath={.spec.volumeName}' 2>/dev/null || true)
+if [ -z "$volume" ]; then echo "note: no answer from the cluster; not checked that the ledger's volume is the one copied"
+elif grep -q "/$volume weekly\$" <<< "$sources"; then echo "ledger volume $volume is the one copied"
+else echo "FAIL: ranking-rig-data is on $volume, which offsiteCopy.buckets does not copy"; fail=1; fi
 
 # The newest database base backup must be complete: DONE, its data
 # present, and every WAL segment from begin_wal to end_wal in the copy
@@ -249,7 +262,7 @@ case "$caps" in
 esac
 # The write key can hide files (b2_hide_file is a writeFiles call), and the
 # lifecycle rule deletes hidden versions. What protects the copy is the
-# bucket's default Object Lock retention (governance, 30 days): a locked
+# bucket's default Object Lock retention (governance, lockDays): a locked
 # version cannot be deleted by a lifecycle rule or by a key without
 # bypassGovernance. So the canary, uploaded the way the job uploads, must
 # carry that retention.
@@ -336,7 +349,8 @@ while True:
     start = {"startFileName": page["nextFileName"], "startFileId": page["nextFileId"]}
 print(f"versions={n}  GB={size / 1e9:.1f}  oldest={oldest:.1f} days")
 if not n: print("FAIL: no version listed"); ok = False
-if late: print(f"FAIL: {late} versions are older than {limit} days"); ok = False
+if late: print(f"FAIL: {late} versions are older than {limit} days (expected until 31 days after the settings were shortened: "
+               "a file keeps the lock it was uploaded with)"); ok = False
 left = [f for f in call("b2_list_unfinished_large_files", bucketId=b["bucketId"], maxFileCount=100)["files"] if age(f) > limit]
 if left: print(f"FAIL: {len(left)} uploads left unfinished for over {limit} days; no lifecycle rule removes them"); ok = False
 sys.exit(0 if ok else 1)

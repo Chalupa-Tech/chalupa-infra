@@ -33,8 +33,19 @@ minio = load("ansible/roles/minio_server/defaults/main.yml")
 r = values["retention"]
 assert r["hideDays"] + r["deleteDays"] + 2 <= 30, r
 assert r["lockDays"] < r["hideDays"] + r["deleteDays"], r
-kept = [b["expire_days"] for b in minio["minio_server_buckets"] if b["expire_days"]] + [14]
-assert r["hideDays"] > max(kept), "MinIO keeps files longer than B2 shows them: each would be uploaded again"
+# A file MinIO keeps longer than hideDays goes missing from B2 for a night, unless each week is a whole copy.
+keeps = {b["name"]: b["expire_days"] for b in minio["minio_server_buckets"]}
+days = load("k8s/apps/schwab/timescaledb/values.yaml")["backup"]["retentionPolicy"]
+assert days.endswith("d"), days
+keeps["cnpg-backups"] = int(days[:-1])  # expired by CNPG, not by MinIO
+# By K3s: a count of snapshots over 3 servers, each taking one every 12 hours.
+etcd = load("ansible/roles/k3s_hardening/defaults/main.yml")
+assert etcd["k3s_etcd_snapshot_schedule"] == "0 */12 * * *", etcd["k3s_etcd_snapshot_schedule"]
+keeps["etcd-snapshots"] = etcd["k3s_hardening_etcd_s3_retention"] / 6
+for b in values["buckets"]:
+    kept = keeps[b["name"]]
+    assert b.get("weekly") or 0 < kept < r["hideDays"], (b["name"], kept, "needs weekly")
+    assert not b.get("weekly") or r["hideDays"] >= 14, "last week's whole copy must still be there on a week's first night"
 
 # The MinIO user reads what is copied and nothing else.
 want = {b["name"] + ("/" + b["path"] if b.get("path") else "") for b in values["buckets"]}
@@ -50,7 +61,7 @@ assert lists == {f"arn:aws:s3:::{b['name']}" for b in values["buckets"]}, lists
 volume = ledger["path"].rsplit("/", 1)[1]
 h = hashlib.sha512(volume.encode()).hexdigest()
 assert ledger["path"] == f"backupstore/volumes/{h[:2]}/{h[2:4]}/{volume}", ledger["path"]
-assert ledger["newerThan"]
+assert ledger["newerThan"] and ledger["weekly"]
 open(f"{work}/ledger", "w").write(f"longhorn-backups/{ledger['path']}")
 PY
 
@@ -81,6 +92,13 @@ exec "$REAL" --config "$WORK/none.conf" "${args[@]}"
 SH
 chmod +x "$work/bin/rclone"
 export WORK="$work" REAL="$real"
+cat >"$work/bin/date" <<'SH'
+#!/bin/sh
+[ "$*" = "-u +%G-W%V" ] || exit 9
+cat "$WORK/week"
+SH
+chmod +x "$work/bin/date"
+echo 2026-W52 >"$work/week"
 run() { PATH="$work/bin:$PATH" sh "$work/copy.sh" >"$work/out" 2>&1; }
 
 ledger="$work/minio/$(cat "$work/ledger")"
@@ -92,11 +110,19 @@ echo other >"$work/minio/longhorn-backups/backupstore/volumes/aa/bb/pvc-other/vo
 
 run || { cat "$work/out"; fail "the copy failed"; }
 for b in openbao-snapshots etcd-snapshots cnpg-backups; do cmp "$work/minio/$b/file" "$work/offsite/$b/file"; done
-diff -r "$ledger" "$work/offsite/$(cat "$work/ledger")" || fail "the ledger's copy differs"
+week() { echo "$work/offsite/longhorn-backups/$1/$(cut -d/ -f2- "$work/ledger")"; }
+diff -r "$ledger" "$(week 2026-W52)" || fail "the ledger's copy differs"
 [ "$(find "$work/offsite/longhorn-backups" -type f | wc -l | tr -d ' ')" = 2 ] || fail "another volume's backup went off-site"
 
-# A backup that stopped, or moved to another volume, fails the job; the other buckets are still copied.
+# A new week is a whole copy, old blocks included, whatever became of the last one.
+echo 2026-W53 >"$work/week"
+rm -r "$work/offsite/longhorn-backups/2026-W52"
+run || { cat "$work/out"; fail "the copy failed in a new week"; }
+diff -r "$ledger" "$(week 2026-W53)" || fail "a new week is not a whole copy"
+
+# A backup that stopped fails the job, new blocks of an unfinished one or not; the other buckets are still copied.
 touch -t 202001010000 "$ledger/backups/backup_1.cfg"
+echo unfinished >"$ledger/blocks/2.blk"
 echo later >"$work/minio/cnpg-backups/later"
 if run; then fail "passed with a stale ledger backup"; fi
 grep -q "FAIL: nothing newer than" "$work/out" || { cat "$work/out"; fail "did not say the ledger backup is stale"; }

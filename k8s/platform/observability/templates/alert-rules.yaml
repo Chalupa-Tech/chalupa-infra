@@ -535,7 +535,8 @@ spec:
         #      in 48h, or has never succeeded. A failed run also fires
         #      CronJobFailed; this clause catches a job that stops running.
         #   5. Off-site copy (phase-94a): the daily offsite-copy CronJob,
-        #      which copies all three buckets to Backblaze B2, has not
+        #      which copies three buckets and the rig's ledger backup to
+        #      Backblaze B2 and fails when that backup is stale, has not
         #      succeeded in 48h, or has never succeeded.
         - alert: BackupsUnhealthy
           expr: |
