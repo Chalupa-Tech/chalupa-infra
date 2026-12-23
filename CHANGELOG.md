@@ -92,6 +92,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Alert `LonghornRoomLow`: a node has under 15 GiB left to promise to new volumes, or its disk figures are missing. They come from Longhorn's node records through a new small exporter, `longhorn-state-metrics`.
 - Alert `LonghornDiskFilling`: a Longhorn disk is over 65% used, before the 75% at which Longhorn stops placing replicas.
 
+### Added (platform phase 159: a deploy waits for the migration it needs)
+
+- A service names the migrations a version needs in `deploy/needs.yaml` in its own repository, and the release run copies the file beside the chart's `values.yaml` in the commit that changes the version (`docs/deploy-needs.md`). A service without the file deploys as before.
+- `scripts/deploy-needs/check.py` checks that every migration named in the tree exists. It runs on every pull request, and in the release run before the deploy merges. A file it cannot read fails.
+- A deploy pull request whose migration is not merged stays open with the label `waiting`, and `deploy-waiting.yml` merges it after the push to `main` that brings the migration.
+- go-market-store's chart waits, before each update, until the migrations it names have run (a PreSync Job of at most two minutes). Its Argo CD app retries for about a day, on the newest commit.
+- `user-apps` apps can be paused as `core-apps` apps can (`docs/runbooks/argocd-pause-app.md`).
+- The data register reads an ApplicationSet list that has its own template when that template changes only the retry of a failed sync. Any other change in it is refused as before.
+
+### Fixed (platform phase 159)
+
+- The comments in `core-apps-appset.yaml` and `user-apps-appset.yaml` said that lower waves deploy first. They order nothing, because progressive syncs are off.
+
 ### Added (market-data phase 51: the market database records its slow queries)
 
 - The market database counts the statements its clients send in `pg_stat_statements` (the 5,000 most used, with their disk time; not `COPY`, `CALL` or other utility statements, whose text could hold a password), and logs one that runs over 5 seconds, without its bound parameters.
