@@ -323,7 +323,9 @@ func TestLonghornHealthNeedsActiveEngineAndKnownModes(t *testing.T) {
 	// two active engines for one volume: which one's modes count is not known
 	v, _ = run(t, &world{edit: rewrite("longhorn-engines", func(v any) any {
 		m := v.(map[string]any)
-		m["items"] = append(m["items"].([]any), engine("pvc-1", map[string]any{"r1": "RW", "r9": "RW", "r2": "RW"}))
+		second := engine("pvc-1", map[string]any{"r1": "RW", "r9": "RW", "r2": "RW"})
+		second["metadata"].(obj)["name"] = "pvc-1-e-1"
+		m["items"] = append(m["items"].([]any), second)
 		return v
 	})}).Volume("schwab-ddowell/timescaledb-1")
 	if v.Healthy.Known() {
@@ -410,7 +412,7 @@ func TestUnreadOldestGivesNoRate(t *testing.T) {
 func TestNeverRunJobReads(t *testing.T) {
 	w := &world{edit: rewrite("sql jobs", func(v any) any {
 		r := v.([]any)[0].(map[string]any)
-		r["has_stats"], r["failures"], r["last_success"], r["last_status"] = false, nil, nil, nil
+		r["has_run"], r["failures"], r["last_success"], r["last_status"] = false, nil, nil, nil
 		return v
 	})}
 	s := run(t, w)
@@ -533,10 +535,10 @@ func TestLogScope(t *testing.T) {
 			return b, nil
 		}}).Datasets["obs.vl"]
 	}
-	d = logs(`{"rows":"10","namespace":"schwab-ddowell","container":"go-paper-trader"}
-{"rows":"5","namespace":"argocd","container":"notifications-controller"}
+	d = logs(`{"rows":"10","namespace":"schwab-ddowell","pod":"go-paper-trader-7d9f-abcde","container":"go-paper-trader"}
+{"rows":"5","namespace":"argocd","pod":"n-1","container":"notifications-controller"}
 `)
-	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "mismatch") {
+	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:workloads", "mismatch") {
 		t.Errorf("a line from another namespace: facts %v problems %v", d.Facts, d.Problems)
 	}
 	// a declared workload in scope whose pod is not running: counted, not named
@@ -572,7 +574,7 @@ func TestLogScope(t *testing.T) {
 	}
 	d = edited(func(items []any) []any {
 		st := trader(items)["status"].(map[string]any)
-		st["containerStatuses"] = []any{map[string]any{"name": "go-paper-trader", "ready": false}}
+		st["containerStatuses"] = []any{map[string]any{"name": "go-paper-trader", "ready": false, "state": map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff"}}}}
 		return items
 	})
 	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
@@ -584,10 +586,10 @@ func TestLogScope(t *testing.T) {
 	if len(factsOf(d, "log.workload")) != 0 || len(factsOf(d, "log.other")) != 1 {
 		t.Errorf("a container name two owners share is named: %v", d.Facts)
 	}
-	d = logs(`{"rows":"10","namespace":"schwab-ddowell","container":"go-paper-trader"}
-{"rows":"5","container":"notifications-controller"}
+	d = logs(`{"rows":"10","namespace":"schwab-ddowell","pod":"go-paper-trader-7d9f-abcde","container":"go-paper-trader"}
+{"rows":"5","pod":"n-1","container":"notifications-controller"}
 `)
-	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "shape") {
+	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:workloads", "shape") {
 		t.Errorf("a line with no namespace: facts %v problems %v", d.Facts, d.Problems)
 	}
 }
@@ -698,7 +700,7 @@ func TestPolicyWithTwoDefiningSettings(t *testing.T) {
 		for _, j := range v.([]any) {
 			jm := j.(map[string]any)
 			if jm["proc"] == "policy_compression" {
-				jm["settings"] = []any{map[string]any{"k": "compress_after", "s": 604800}, map[string]any{"k": "compress_created_before", "s": 86400}}
+				jm["settings"] = []any{map[string]any(setting("compress_after", "7 days")), map[string]any(setting("compress_created_before", "1 day"))}
 			}
 		}
 		return v
@@ -751,15 +753,15 @@ func TestPolicyKeysOneRule(t *testing.T) {
 		t.Fatal("no compression job")
 		return nil
 	}
-	set := func(k string, s float64) any { return map[string]any{"k": k, "s": s} }
-	got := setJob([]any{set("compress_after", 604800), set("drop_after", 86400)})
+	set := func(k, s string) any { return map[string]any(setting(k, s)) }
+	got := setJob([]any{set("compress_after", "7 days"), set("drop_after", "1 day")})
 	if got["compress_after"].Known() {
 		t.Errorf("compression with a retention key: compress_after %v", got["compress_after"])
 	}
 	if _, published := got["drop_after"]; published {
 		t.Errorf("another policy's key is published: %v", got["drop_after"])
 	}
-	got = setJob([]any{set("compress_after", 604800), set("compress_after", 604800), set("compress_created_before", 86400)})
+	got = setJob([]any{set("compress_after", "7 days"), set("compress_after", "7 days"), set("compress_created_before", "1 day")})
 	if got["compress_created_before"].Known() || got["compress_after"].Known() {
 		t.Errorf("a repeated defining key beside another: %v", got)
 	}
@@ -777,22 +779,20 @@ func TestLogAndRankingEdges(t *testing.T) {
 		}}).Datasets["obs.vl"]
 	}
 	for name, body := range map[string]string{
-		"an empty container":           `{"rows":"10","namespace":"schwab-ddowell","container":""}` + "\n",
-		"a namespace with a separator": `{"rows":"10","namespace":"schwab-ddowell/other","container":"x"}` + "\n",
+		"an empty container":           `{"rows":"10","namespace":"schwab-ddowell","pod":"x-1","container":""}` + "\n",
+		"a namespace with a separator": `{"rows":"10","namespace":"schwab-ddowell/other","pod":"x-1","container":"x"}` + "\n",
 	} {
 		d := logs(body)
-		if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:top-workloads", "shape") {
+		if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:workloads", "shape") {
 			t.Errorf("%s: facts %v problems %v", name, d.Facts, d.Problems)
 		}
 	}
-	d := logs(`{"rows":"15","namespace":"schwab-ddowell","container":"x"}
-{"rows":"10","namespace":"schwab-ddowell","container":"x"}
-{"rows":"5","namespace":"schwab-ddowell","container":"y"}
+	d := logs(`{"rows":"15","namespace":"schwab-ddowell","pod":"x-1","container":"x"}
+{"rows":"10","namespace":"schwab-ddowell","pod":"x-1","container":"x"}
+{"rows":"5","namespace":"schwab-ddowell","pod":"y-1","container":"y"}
 `)
-	for _, f := range factsOf(d, "log.other") {
-		if f.Args["lines"].Known() {
-			t.Errorf("a total with a conflicting row in it is known: %v", f.Args["lines"])
-		}
+	if len(factsOf(d, "log.workload"))+len(factsOf(d, "log.other")) != 0 || !hasProblem(d, "logsql:workloads", "ambiguous") {
+		t.Errorf("two counts of one pod's container: facts %v problems %v", d.Facts, d.Problems)
 	}
 	// readiness that cannot be read is a possible owner
 	pods := func(f func(items []any) []any) *snapshot.Dataset {
@@ -848,7 +848,7 @@ func TestRound3Edges(t *testing.T) {
 		"a pod in phase Unknown": func(p obj) {
 			p["status"].(obj)["phase"] = "Unknown"
 			p["spec"].(obj)["containers"] = arr{obj{"name": "go-paper-trader"}}
-			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": false}}
+			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": false, "state": obj{"terminated": obj{"exitCode": 0}}}}
 		},
 		"a ready status the spec does not list": func(p obj) {
 			p["status"].(obj)["containerStatuses"] = arr{obj{"name": "go-paper-trader", "ready": true}}
@@ -877,7 +877,7 @@ func TestRound3Edges(t *testing.T) {
 	s := run(t, &world{edit: rewrite("sql jobs", func(v any) any {
 		for _, j := range v.([]any) {
 			if jm := j.(map[string]any); jm["proc"] == "policy_compression" {
-				jm["settings"] = []any{map[string]any{"k": "compress_after", "s": 604800}, map[string]any{"k": "start_offset", "s": 86400}}
+				jm["settings"] = []any{map[string]any(setting("compress_after", "7 days")), map[string]any(setting("start_offset", "1 day"))}
 			}
 		}
 		return v
@@ -1057,11 +1057,13 @@ func TestRecoveryEvidenceIsThisIncarnations(t *testing.T) {
 	}
 	earlier := backup("timescaledb", "completed", time.Hour)
 	earlier["metadata"] = obj{"creationTimestamp": ago(40 * day)}
+	earlier["status"].(obj)["startedAt"] = ago(40 * day)
 	if got := run(t, withBackup(earlier)).Datasets["backups.cnpg"].LastSuccess; got.Text != healthy.Text || !got.Known() {
 		t.Errorf("an earlier Cluster's backup: last success %v, want %v", got, healthy)
 	}
 	unknown := backup("timescaledb", "completed", time.Hour)
 	unknown["metadata"] = obj{}
+	delete(unknown["status"].(obj), "startedAt")
 	if got := run(t, withBackup(unknown)).Datasets["backups.cnpg"].LastSuccess; got.Known() {
 		t.Errorf("a backup of no known creation: last success %v", got)
 	}
@@ -1153,6 +1155,7 @@ func TestRecoveryIdentityAndAttempts(t *testing.T) {
 	}
 	same := backup("timescaledb", "completed", time.Hour)
 	same["metadata"] = obj{"creationTimestamp": ago(30 * day)} // the Cluster's own second
+	same["status"].(obj)["startedAt"] = ago(30 * day)
 	if d := run(t, withBackup(same)).Datasets["backups.cnpg"]; d.Rows.Known() || d.LastSuccess.Known() {
 		t.Errorf("a backup of the Cluster's own second: rows %v last %v", d.Rows, d.LastSuccess)
 	}
@@ -1231,6 +1234,7 @@ func TestRosterAgreesWithTheCopies(t *testing.T) {
 			}
 		}
 		ad["stream_detail"] = keep
+		v.(map[string]any)["streams"] = len(keep)
 		return v
 	})}
 	st, _ := run(t, w).Stream("EVENTS")
@@ -1288,7 +1292,7 @@ func TestSweepSites466(t *testing.T) {
 	c.Now = func() time.Time {
 		calls++
 		if calls == 1 {
-			return now
+			return now.Add(time.Minute)
 		}
 		return now.Add(11 * 24 * time.Hour)
 	}
@@ -1321,6 +1325,7 @@ func TestOneReplicaHeldByOneServer(t *testing.T) {
 				out = append(out, x)
 			}
 			ad["stream_detail"] = out
+			v.(map[string]any)["streams"] = len(out)
 			return v
 		})
 	}

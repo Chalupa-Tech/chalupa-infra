@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.schwab_asset_types
 name: schwab_asset_types
 version: 1.0.1
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row per observation, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54).

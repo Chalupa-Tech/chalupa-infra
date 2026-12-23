@@ -184,3 +184,21 @@ func TestByteCapClaimGrammar(t *testing.T) {
 		t.Error("unlimited does not fit an age")
 	}
 }
+
+// What the register reads by name it reads whole: a second retention would
+// be passed over, and a label it does not know read as one that is missing.
+func TestOneRetentionAndKnownLabels(t *testing.T) {
+	for want, edit := range map[string][2]string{
+		"a second retention":            {"  - { property: retention, value: unlimited }\n", "  - { property: retention, value: unlimited }\n  - { property: retention, value: 30, unit: d }\n"},
+		"or one of a single element":    {"value: unlimited }", "value: unlimited, element: t.a }"},
+		"label claim is not one the re": {"customProperties:\n", "customProperties:\n  - { property: claim, value: [x] }\n"},
+	} {
+		c, err := Load(write(t, strings.Replace(good, edit[0], edit[1], 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := strings.Join(Validate(c), "\n"); !strings.Contains(p, want) {
+			t.Errorf("want %q: %s", want, p)
+		}
+	}
+}

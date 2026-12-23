@@ -23,9 +23,10 @@ import (
 type vsample struct {
 	labels map[string]string
 	v      float64
-	// exact: the sample's text is exactly v, so a whole number read
-	// from it is the one the server wrote (Codex review 466 #6)
-	exact bool
+	// kept: v is the number the sample's text says, and is written back
+	// as it (value.Keeps), so a number read from it is the one the server
+	// wrote (Codex review 466 #6), of whatever kind (591 #6)
+	kept bool
 }
 
 // exactNumber is a number's decimal text as an exact rational, bounded
@@ -97,7 +98,11 @@ func decodeVector(f *Fetcher, read string, d *Doc) (*Vector, *Problem) {
 			continue
 		}
 		r, ok := exactNumber(s)
-		v.samples = append(v.samples, vsample{labels: labels, v: x, exact: ok && r.Cmp(new(big.Rat).SetFloat64(x)) == 0})
+		kept := false
+		if ok {
+			_, kept = value.Keeps(r)
+		}
+		v.samples = append(v.samples, vsample{labels: labels, v: x, kept: kept})
 	}
 	if ps := d.Problems(); len(ps) > 0 {
 		for _, l := range d.Detail() {
@@ -235,8 +240,8 @@ func (v *Vector) scalar(k value.Kind) value.Value {
 	case 0:
 		return value.Unread(k, value.NoSample)
 	case 1:
-		if (k == value.Count || k == value.Bytes) && !v.samples[0].exact {
-			// a whole number is read from the server's text, not from
+		if !v.samples[0].kept {
+			// a number is read from the server's text, not from
 			// the float its text rounded to (Codex review 466 #6)
 			v.extra = append(v.extra, Problem{Read: v.Read, Kind: Shape})
 			return value.Unread(k, value.Missing)
@@ -352,19 +357,41 @@ func (v *Vector) carries(i int, want map[string]string) bool {
 	return true
 }
 
-// By is each sample's value as kind k, keyed by the label (see Keyed).
-func (v *Vector) By(label string, k value.Kind) map[string]value.Value {
-	out := map[string]value.Value{}
-	for key, x := range v.keyed(label) {
-		out[key] = value.Of(k, x)
-	}
-	return out
-}
-
 // Families is a decoded Prometheus exposition (/metrics text).
 type Families struct {
 	Read string
 	fam  map[string]*dto.MetricFamily
+	// texts is each family's sample values as the exporter wrote them, in
+	// the parser's order: the parser hands out floats, and a count is read
+	// from its text (phase 1ma)
+	texts map[string][]string
+	extra []Problem
+}
+
+// Problems of an exposition: a metric a recipe needs that is not in it, or
+// one whose samples are not the ones asked for.
+func (fs *Families) Problems() []Problem {
+	if fs == nil {
+		return nil
+	}
+	return fs.extra
+}
+
+func (fs *Families) count() int {
+	if fs == nil {
+		return 0
+	}
+	return len(fs.extra)
+}
+
+func (fs *Families) bad(k ProblemKind) {
+	p := Problem{Read: fs.Read, Kind: k}
+	for _, x := range fs.extra {
+		if x == p {
+			return
+		}
+	}
+	fs.extra = append(fs.extra, p)
 }
 
 // Text reads a /metrics path and decodes it with the Prometheus text
@@ -397,7 +424,43 @@ func (f *Fetcher) Text(read, path string) (*Families, *Problem) {
 			seen[k] = true
 		}
 	}
-	return &Families{Read: read, fam: fam}, nil
+	fs := &Families{Read: read, fam: fam, texts: sampleTexts(out)}
+	f.track(fs)
+	return fs, nil
+}
+
+// sampleTexts is each metric's sample values as written, in order: the
+// first field after the name and its label set. The parser has accepted the
+// body, so only where a label set ends is found here.
+func sampleTexts(b []byte) map[string][]string {
+	out := map[string][]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || l[0] == '#' {
+			continue
+		}
+		end := strings.IndexAny(l, "{ \t")
+		if end < 0 {
+			continue
+		}
+		name, rest := l[:end], l[end:]
+		if rest = strings.TrimSpace(rest); strings.HasPrefix(rest, "{") {
+			quoted, i := false, 1
+			for ; i < len(rest) && (quoted || rest[i] != '}'); i++ {
+				switch {
+				case quoted && rest[i] == '\\':
+					i++
+				case rest[i] == '"':
+					quoted = !quoted
+				}
+			}
+			rest = rest[min(i+1, len(rest)):]
+		}
+		if fields := strings.Fields(rest); len(fields) > 0 {
+			out[name] = append(out[name], fields[0])
+		}
+	}
+	return out
 }
 
 // parseText runs the exposition parser, which can panic on malformed
@@ -434,61 +497,79 @@ func sampleValue(m *dto.Metric) (float64, bool) {
 	return 0, false
 }
 
-// Sum adds every sample of the metric whose labels include match, as kind
-// k. A metric absent from the exposition is not exposed (not applicable).
-func (fs *Families) Sum(name string, match map[string]string, k value.Kind) value.Value {
+// Sum adds every sample of the metric whose by label holds match (every
+// sample when match is empty), as kind k. Each sample must be told from the
+// others by that one label and carry no other: an exposition that splits
+// the metric another way is not the one the recipe knows. With by empty the
+// metric is one sample without labels.
+//
+// The recipe asks for metrics the store always exposes, so a metric that is
+// absent, or of which no sample matches, is not "none": it is not read, and
+// the read says so (phase 1ma: a renamed metric read as nothing to count).
+//
+// need names the label values the exporter always writes: a total without
+// one of them is a part (Codex review 591/3 #2).
+func (fs *Families) Sum(name, by, match string, k value.Kind, need ...string) value.Value {
 	if fs == nil {
 		return value.Unread(k, value.ReadFailed)
 	}
 	mf, ok := fs.fam[name]
 	if !ok {
-		return value.NA(k, value.NotExposed)
+		fs.bad(Missing)
+		return value.Unread(k, value.NotExposed)
 	}
-	total, n := 0.0, 0
-	for _, m := range mf.Metric {
-		if !labelsMatch(m, match) {
+	texts := fs.texts[name]
+	total, n, seen := new(big.Rat), 0, map[string]bool{}
+	for i, m := range mf.Metric {
+		if by == "" && len(m.Label) != 0 || by != "" && (len(m.Label) != 1 || m.Label[0].GetName() != by) {
+			fs.bad(Mismatch)
+			return value.Unread(k, value.Conflict)
+		}
+		if by != "" && !strings.Contains(m.Label[0].GetValue(), match) {
 			continue
 		}
-		v, ok := sampleValue(m)
-		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
+		if by != "" {
+			seen[m.Label[0].GetValue()] = true
+		}
+		// from the exporter's text, exactly: a float sum rounds
+		_, plain := sampleValue(m)
+		if !plain || len(texts) != len(mf.Metric) {
+			fs.bad(Shape)
 			return value.Unread(k, value.Missing)
 		}
-		total += v
+		x, ok := exactNumber(texts[i])
+		if !ok {
+			fs.bad(Shape)
+			return value.Unread(k, value.Missing)
+		}
+		total.Add(total, x)
 		n++
 	}
-	if n == 0 {
-		return value.NA(k, value.NotExposed)
+	if n == 0 || by == "" && n != 1 {
+		fs.bad(Missing)
+		return value.Unread(k, value.NotExposed)
 	}
-	return value.Of(k, total)
-}
-
-// One says whether exactly one sample of the metric has labels including
-// match: Found, Absent for none, Ambiguous for several.
-func (fs *Families) One(name string, match map[string]string) value.Lookup {
-	switch fs.count(name, match) {
-	case 0:
-		return value.Absent
-	case 1:
-		return value.Found
-	default:
-		return value.Ambiguous
-	}
-}
-
-// count is the number of samples of the metric whose labels include match.
-func (fs *Families) count(name string, match map[string]string) int {
-	if fs == nil {
-		return 0
-	}
-	n := 0
-	if mf, ok := fs.fam[name]; ok {
-		for _, m := range mf.Metric {
-			if labelsMatch(m, match) {
-				n++
-			}
+	for _, l := range need {
+		if !seen[l] {
+			fs.bad(Missing)
+			return value.Unread(k, value.Partial)
 		}
 	}
-	return n
+	f, kept := value.Keeps(total)
+	if (k == value.Count || k == value.Bytes) && !kept {
+		fs.bad(Shape)
+		return value.Unread(k, value.Missing)
+	}
+	return value.Of(k, f)
+}
+
+// SumOrNone is Sum of a metric the exporter writes only when there is
+// something to say: without it, not applicable.
+func (fs *Families) SumOrNone(name, by string, k value.Kind) value.Value {
+	if fs != nil && fs.fam[name] == nil {
+		return value.NA(k, value.Empty)
+	}
+	return fs.Sum(name, by, "", k)
 }
 
 // Label is the value of label key on the one sample of name whose labels

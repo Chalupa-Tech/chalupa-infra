@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.nyse_closures
 name: nyse_closures
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: Every weekday the NYSE does not trade, one row per date, so a service can tell a market day from a holiday without asking Schwab (notifications phase 3).

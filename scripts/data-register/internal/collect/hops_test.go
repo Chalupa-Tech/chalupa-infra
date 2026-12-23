@@ -65,7 +65,7 @@ func TestHopReadsOneWindow(t *testing.T) {
 			t.Errorf("hop SQL lacks %q:\n%s", want, q[0])
 		}
 	}
-	if strings.Contains(q[0], "now()") || strings.Contains(q[0], "interval") {
+	if strings.Contains(q[0], "now()") || strings.Contains(q[0], "interval '") {
 		t.Errorf("hop SQL reads the database's now: %s", q[0])
 	}
 	at := now.Unix() - 600
@@ -193,7 +193,7 @@ func TestHopsNameEveryColumn(t *testing.T) {
 // (entries 16 #1, 23 #1, 25 #1): here two series over the day and only one in
 // that minute, the other still healthy.
 func TestHopScrapeGapAtAnEndIsNotAVerdict(t *testing.T) {
-	for _, off := range []int64{-600, -600 + 60, -600 - 86400, -600 - 86400 + 60} {
+	for _, off := range []int64{0, -600, -600 + 60, -600 - 86400, -600 - 86400 + 60} {
 		at := fmt.Sprintf("[1m] @ %d)", now.Unix()+off)
 		w := &world{edit: func(r string, b []byte) ([]byte, error) {
 			if strings.HasPrefix(r, "promql ") && strings.Contains(r, "count_over_time(") {
@@ -205,6 +205,12 @@ func TestHopScrapeGapAtAnEndIsNotAVerdict(t *testing.T) {
 			return b, nil
 		}}
 		f := hopFact(t, w)
+		if off == 0 { // no minute the hop asks for: both series are in all of them
+			if !f.Args["covered"].True() || !f.Args["agrees"].Known() {
+				t.Fatalf("two series whole over the day: %+v", f)
+			}
+			continue
+		}
 		if c := f.Args["covered"]; !c.Known() || c.True() {
 			t.Errorf("%s: covered %s, want a known false", at, value.Format(c))
 		}

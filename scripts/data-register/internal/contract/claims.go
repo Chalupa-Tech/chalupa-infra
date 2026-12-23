@@ -2,9 +2,9 @@ package contract
 
 import (
 	"fmt"
+	"math/big"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
@@ -202,64 +202,81 @@ func EqualsFits(s value.Slot, eq any) string {
 	return "a " + string(s.Kind) + " cannot be claimed: it changes with every collection"
 }
 
-// durationUnits are the units a contract may write a duration in. A year
-// is 365.25 days and a month 30, the lengths PostgreSQL's extract(epoch)
-// gives them, so a contract's "1 y" equals a live "1 year" interval.
-var durationUnits = map[string]float64{
-	"s": 1, "sec": 1, "second": 1, "seconds": 1,
-	"min": 60, "minute": 60, "minutes": 60,
-	"h": 3600, "hour": 3600, "hours": 3600,
-	"d": 86400, "day": 86400, "days": 86400,
-	"w": 604800, "week": 604800, "weeks": 604800,
-	"mon": 2592000, "month": 2592000, "months": 2592000,
-	"y": 31557600, "year": 31557600, "years": 31557600,
+// durationUnits are the units a contract may write a duration in: the name
+// value.IntervalOf knows it by, and its seconds. A year is 365.25 days and a
+// month 30, the lengths PostgreSQL's extract(epoch) gives them.
+var durationUnits = map[string]struct {
+	unit string
+	sec  int64
+}{
+	"s": {"s", 1}, "sec": {"s", 1}, "second": {"s", 1}, "seconds": {"s", 1},
+	"min": {"min", 60}, "minute": {"min", 60}, "minutes": {"min", 60},
+	"h": {"h", 3600}, "hour": {"h", 3600}, "hours": {"h", 3600},
+	"d": {"d", 86400}, "day": {"d", 86400}, "days": {"d", 86400},
+	"w": {"w", 604800}, "week": {"w", 604800}, "weeks": {"w", 604800},
+	"mon": {"mon", 2592000}, "month": {"mon", 2592000}, "months": {"mon", 2592000},
+	"y": {"y", 31557600}, "year": {"y", 31557600}, "years": {"y", 31557600},
 }
 
-var reDuration = regexp.MustCompile(`^(\d+(?:\.\d+)?) ?([a-z]+)$`)
+var reDuration = regexp.MustCompile(`^(\d{1,15}(?:\.\d{1,15})?) ?([a-z]+)$`)
 
-// Seconds reads a duration in our contracts' grammar: one number and one
-// unit ("168h", "7 days", "0.25 d"), or "unlimited". It is the grammar of
-// our own files; a duration read from a source arrives in seconds.
-func Seconds(s string) (sec float64, unlimited bool, ok bool) {
+// duration reads our contracts' grammar: one number and one unit ("168h",
+// "7 days", "0.25 d"), or "unlimited".
+func duration(s string) (n *big.Rat, unit string, sec int64, unlimited, ok bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if s == "unlimited" {
-		return 0, true, true
+		return nil, "", 0, true, true
 	}
 	m := reDuration.FindStringSubmatch(s)
 	if m == nil {
-		return 0, false, false
+		return nil, "", 0, false, false
 	}
 	u, known := durationUnits[m[2]]
-	n, err := strconv.ParseFloat(m[1], 64)
-	if !known || err != nil {
-		return 0, false, false
-	}
-	return n * u, false, true
+	n, ok = new(big.Rat).SetString(m[1])
+	return n, u.unit, u.sec, false, known && ok
 }
 
-// RetentionSeconds is the slaProperties retention in seconds; ok is false
-// when the contract states none or states it outside the grammar.
-func (c *Contract) RetentionSeconds() (sec float64, unlimited bool, ok bool) {
+// Seconds is a duration in our contracts' grammar in seconds. It is the
+// grammar of our own files; a duration read from a source arrives in
+// seconds. One a float64 cannot hold is refused.
+func Seconds(s string) (sec float64, unlimited bool, ok bool) {
+	n, _, per, unlimited, ok := duration(s)
+	if !ok || unlimited {
+		return 0, unlimited, ok
+	}
+	sec, ok = value.Keeps(n.Mul(n, new(big.Rat).SetInt64(per)))
+	return sec, false, ok
+}
+
+// RetentionInterval is the slaProperties retention as PostgreSQL writes the
+// interval, to compare with a live policy's; ok is false when the contract
+// states none, states it outside the grammar, or states part of a month.
+func (c *Contract) RetentionInterval() (text string, unlimited bool, ok bool) {
 	r := strings.TrimSpace(c.Retention())
 	if r == "" || IsUnknown(r) {
-		return 0, false, false
+		return "", false, false
 	}
-	return Seconds(r)
+	n, unit, _, unlimited, ok := duration(r)
+	if !ok || unlimited {
+		return "", unlimited, ok
+	}
+	text, ok = value.IntervalOf(n, unit)
+	return text, false, ok
 }
 
-var reBytes = regexp.MustCompile(`^(\d+)(Ki|Mi|Gi|Ti|K|M|G|T)?$`)
+var reBytes = regexp.MustCompile(`^(\d{1,18})(Ki|Mi|Gi|Ti|K|M|G|T)?$`)
 
 // ParseBytes reads a byte count in a contract: an integer with an optional
-// Kubernetes-style suffix ("512Mi").
+// Kubernetes-style suffix ("512Mi"). One a float64 cannot hold is refused.
 func ParseBytes(s string) (float64, bool) {
 	m := reBytes.FindStringSubmatch(strings.TrimSpace(s))
 	if m == nil {
 		return 0, false
 	}
-	n, err := strconv.ParseFloat(m[1], 64)
-	if err != nil {
+	n, ok := new(big.Rat).SetString(m[1])
+	if !ok {
 		return 0, false
 	}
-	mult := map[string]float64{"": 1, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40}[m[2]]
-	return n * mult, true
+	mult := map[string]int64{"": 1, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40}[m[2]]
+	return value.Keeps(n.Mul(n, new(big.Rat).SetInt64(mult)))
 }

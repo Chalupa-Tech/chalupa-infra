@@ -7,9 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added (platform phase 159: go-market-store can read which migrations have run)
+### Changed (market-data phase 54a: a security keeps its id when only its type is read differently)
 
-- Market migration 042: go-market-store's login reads the names in `migrations.schema_migrations`, and nothing else in that schema, so its update can wait for the migrations it needs (`docs/deploy-needs.md`).
+- Market migration 044: the security id job takes one symbol under the same name for the same security whatever its type.
+  Before, a type that changed from one kind to another (common to adr) gave a new id, which typing from Schwab and the SEC would have caused for 49 securities, and again when turned off.
+  It changes nothing while types come from the name alone. Apply it before `LISTING_TYPES_FROM_SOURCES` is turned on.
+
+### Changed (market-data phase 54a: the SEC's facts of every listed company sooner)
+
+- Each attempt at the daily listing snapshot reads up to 6,000 companies' SEC submissions, up from go-event-feed's default of 1,500 (`listings.filerLookups`, new in the chart).
+  An attempt still stops looking up after 15 minutes, about 4,200 companies. A failed snapshot is tried up to three times, each with a fresh budget. The request rate to SEC is unchanged.
+
+### Added (data-estate phase 3v: a rig trial can run beside the licensed rows)
+
+- The Sharadar database's login `sharadar_rig` (migration 005): SELECT on the schema `sharadar` and nothing else, named in `restricted-schemas.yaml`, so the grants check expects it.
+  Its password is seeded by hand before the merge (`k8s/apps/sharadar/jobs/README.md`).
+- The suspended Job template `rig-task` and the volume `sharadar-rig` in namespace `sharadar`, for py-ranking-rig's `rig_job.py` run by the operator. Nothing starts by itself.
 
 ### Changed (data-boundaries phase 3a: NATS mounts its login files)
 
@@ -25,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vector counts each login, publish and subscription the NATS server refuses in `vector_nats_refusals_total` (`kind`, `user`), and the alert `NatsRefused` (warning) fires on any.
   NATS refuses nothing until it requires logins (phase 3c), so both are silent until then.
   `scripts/ci-tests/nats-refusal-lines-test.sh` feeds the counter lines that nats-server 2.12.15 wrote.
+
+### Added (platform phase 159: go-market-store can read which migrations have run)
+
+- Market migration 042: go-market-store's login reads the names in `migrations.schema_migrations`, and nothing else in that schema, so its update can wait for the migrations it needs (`docs/deploy-needs.md`).
 
 ### Changed (data-estate phase 3w: two layout flaws of the Sharadar database)
 
