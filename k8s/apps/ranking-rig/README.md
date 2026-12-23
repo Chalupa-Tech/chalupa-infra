@@ -60,7 +60,10 @@ Before the timescaledb chart first syncs the role, Ansible's `openbao_setup` (`p
 bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/practice_ranking_writer password=-'
 ```
 
-Rotation and removal follow the reader's steps above, with this writer's names (`timescaledb-practice-ranking-writer-secret`, `practice-ranking-writer-db`, `ranking-rig-practice-policy`).
+Rotation follows the reader's steps above, with this writer's names (`timescaledb-practice-ranking-writer-secret`, `practice-ranking-writer-db`, `ranking-rig-practice-policy`).
+Removal follows the reader's steps 1 to 3 and 5 with those names; the rows stay.
+In step 4 take away only what is this writer's: its two ExternalSecrets, its policy (out of `ranking-rig-role`'s list in `platform_setup.yml` first, then `bao policy delete ranking-rig-practice-policy`), and `bao kv metadata delete secret/schwab-ddowell/timescaledb/practice_ranking_writer`.
+The SecretStore `openbao-rig` and the role `ranking-rig-role` stay: the reader and the forward log's writer use them.
 
 ## Known limits
 

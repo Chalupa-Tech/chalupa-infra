@@ -3114,9 +3114,11 @@ start046="$(run046 $P2 1 1); $(list046 $P2 1 2); $(model046 $P2 1 1); $(score046
 bad046 "a list one name short" "another number of names" "$start046"
 bad046 "a list one name long" "place 3 of 2" "$start046; $(score046 $P2 1 2 BBB); $(score046 $P2 1 3 CCC)"
 bad046 "a name added once the whole was checked" "place 3 of 2" "$start046; $(score046 $P2 1 2 BBB); SET CONSTRAINTS ALL IMMEDIATE; $(score046 $P2 1 3 CCC)"
+bad046 "a score before its list, in one statement" "a list that is not there" "$(run046 $P2 1 1); WITH l AS ($(list046 $P2 1 1)) $(score046 $P2 1 1 AAA)"
+bad046 "a list with a place left out" "another number of names" "$(run046 $P2 1 1); $(list046 $P2 1 2); $(model046 $P2 1 1); $(score046 $P2 1 2 AAA)"
 bad046 "a run without its model" "another number of lists or models" "$(run046 $P2 1 1); $(list046 $P2 1 1); $(score046 $P2 1 1 AAA)"
 bad046 "a second list of one" "place 2 of 1" "$(run046 $P2 1 1); $(list046 $P2 1 1); $(list046 $P2 2 1)"
-bad046 "a score of a list that is not there" "foreign key" "$(run046 $P2 1 1); $(score046 $P2 1 1 AAA)"
+bad046 "a score of a list that is not there" "a list that is not there" "$(run046 $P2 1 1); $(score046 $P2 1 1 AAA)"
 bad046 "a row for a run already stored" "in the transaction that inserted it" "$(score046 $P1 1 2 CCC)"
 bad046 "a licensed row's run" "practice_ranking_runs_free" "$(run046 $P2 0 0 NULL "ARRAY['licensed:acme']" "ARRAY['acme/1']")"
 bad046 "a time of its own" "own time" "$(run046 $P2 0 0 NULL '' '' "'2020-01-01'")"
@@ -3143,6 +3145,7 @@ pw046 "$(run046 $P3 1 1 "'2091-01-01'"); $(list046 $P3 1 4); $(model046 $P3 1 1)
 pw046 "$(run046 $P4 1 1 "'2091-01-02'"); $(list046 $P4 1 4); $(model046 $P4 1 1); $(score046 $P4 1 1 STAY 4 "$s46"); $(score046 $P4 1 2 RENB 3 "$r46"); $(score046 $P4 1 3 JOIN 2); $(score046 $P4 1 4 HAND 1 "$u46")" \
   || fail "046: the later run with its symbols' own ids was refused"
 bad046 "an id of the day before" "did not have on 2091-01-02" "$(run046 $P2 1 1 "'2091-01-02'"); $(list046 $P2 1 1); $(model046 $P2 1 1); $(score046 $P2 1 1 HAND 1 "$t46")"
+bad046 "an id left out" "leaves out the security id its symbol had on 2091-01-02" "$(run046 $P2 1 1 "'2091-01-02'"); $(list046 $P2 1 2); $(model046 $P2 1 1); $(score046 $P2 1 1 STAY 1 "$s46"); $(score046 $P2 1 2 HAND 1)"
 moved046="$(sql "SELECT concat_ws(' ', in_both, rank_correlation, kept_top_10, joined, gone) FROM practice_ranking_change('$P3', '$P4')")"
 [ "$moved046" = "2 -1 2 {JOIN,HAND} {LEFT,HAND}" ] || fail "046: the change between two runs reads as $moved046"
 for write in "UPDATE practice_ranking_runs SET image = 'x'" "DELETE FROM practice_ranking_scores" "TRUNCATE practice_ranking_runs CASCADE"; do

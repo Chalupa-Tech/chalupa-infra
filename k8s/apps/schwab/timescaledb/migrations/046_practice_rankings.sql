@@ -139,8 +139,8 @@ BEGIN
       place := NEW.rank;
       SELECT l.names INTO places FROM public.practice_ranking_lists l WHERE l.run_id = NEW.run_id AND l.list_no = NEW.list_no;
   END CASE;
-  IF place > places THEN   -- no list at all is the foreign key's to refuse
-    RAISE EXCEPTION '%: place % of %', TG_TABLE_NAME, place, places USING ERRCODE = 'check_violation';
+  IF places IS NULL OR place > places THEN   -- no list yet: the foreign key would let one made later in the same statement pass
+    RAISE EXCEPTION '%: place % of %', TG_TABLE_NAME, place, coalesce(places::text, 'a list that is not there') USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
 END;
@@ -158,7 +158,8 @@ BEGIN
   END IF;
   SELECT string_agg(l.list_id, ', ') INTO bad FROM public.practice_ranking_lists l
    WHERE l.run_id = NEW.run_id
-     AND l.names <> (SELECT count(*) FROM public.practice_ranking_scores s WHERE s.run_id = l.run_id AND s.list_no = l.list_no);
+     AND (l.names, l.names) <> (SELECT count(*)::integer, coalesce(max(s.rank), 0)::integer
+                               FROM public.practice_ranking_scores s WHERE s.run_id = l.run_id AND s.list_no = l.list_no);
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'a practice ranking holds another number of names than it says, in %', bad USING ERRCODE = 'check_violation';
   END IF;
@@ -175,6 +176,15 @@ BEGIN
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'a practice ranking gives a security id its symbol did not have on %: %', coalesce(NEW.ids_as_of::text, 'no day'), left(bad, 200)
       USING ERRCODE = 'check_violation';
+  END IF;
+  -- A name without an id is matched by its symbol. A list has ids or has none, so one left out cannot pass for one not known.
+  SELECT string_agg(DISTINCT s.symbol, ', ') INTO bad FROM public.practice_ranking_scores s
+    JOIN public.security_symbols y ON y.source = 'schwab' AND y.vendor = 'free' AND y.symbol = s.symbol
+     AND y.valid_from <= NEW.ids_as_of AND (y.valid_to IS NULL OR y.valid_to >= NEW.ids_as_of)
+   WHERE s.run_id = NEW.run_id AND s.security_id IS NULL
+     AND s.list_no IN (SELECT i.list_no FROM public.practice_ranking_scores i WHERE i.run_id = NEW.run_id AND i.security_id IS NOT NULL);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'a practice ranking leaves out the security id its symbol had on %: %', NEW.ids_as_of, left(bad, 200) USING ERRCODE = 'check_violation';
   END IF;
   RETURN NULL;
 END;
@@ -255,6 +265,23 @@ AS $$
    ORDER BY p.place
 $$;
 
+-- Asked again now that each exists and is locked by this transaction: one made by another role after the first look was kept as it was.
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(o.name || ' owned by ' || o.owner, ', ') INTO bad FROM (
+    SELECT c.relname::text AS name, pg_get_userbyid(c.relowner)::text AS owner FROM pg_class c
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'practice\_ranking\_%'
+    UNION ALL
+    SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
+     WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'practice\_ranking\_%') o
+   WHERE o.owner <> current_user AND (o.name, o.owner) <> ('practice_ranking_whole', 'practice_ranking_checker');
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION '046: refusing to adopt objects not owned by %: %', current_user, bad;
+  END IF;
+END $$;
+
 -- 020's default privileges give the store every write on a new table.
 REVOKE ALL ON public.practice_ranking_runs, public.practice_ranking_lists, public.practice_ranking_models,
   public.practice_ranking_scores FROM marketstore;
@@ -310,5 +337,5 @@ COMMENT ON COLUMN public.practice_ranking_scores.run_id IS 'the run';
 COMMENT ON COLUMN public.practice_ranking_scores.list_no IS 'the score list';
 COMMENT ON COLUMN public.practice_ranking_scores.rank IS '1 is the best; ties go by symbol';
 COMMENT ON COLUMN public.practice_ranking_scores.symbol IS 'the symbol, as the stock list writes it';
-COMMENT ON COLUMN public.practice_ranking_scores.security_id IS 'our id of the security on the run''s ids_as_of; NULL when the symbol had none';
+COMMENT ON COLUMN public.practice_ranking_scores.security_id IS 'our id of the security on the run''s ids_as_of; NULL when the symbol had none, and for a whole list ranked from another day''s stock list';
 COMMENT ON COLUMN public.practice_ranking_scores.score IS 'the model''s score, comparable only within its list';
