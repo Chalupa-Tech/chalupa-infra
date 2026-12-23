@@ -1,0 +1,72 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.statement_values
+name: statement_values
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "Company fundamentals as they were first reported: every value of every annual and quarterly report since 2009 that the SEC's companyfacts lists, each under the filing that reported it."
+  usage: "Read through the view statement_facts or the function statement_facts_as_of(cik, as_of), never directly: when a value was public is decided there (statements-check alone compares the stored values with the SEC's data sets, whatever their time). securities.cik joins a filer to its securities."
+  limitations: "Created by migration 047_statement_values.sql. Standard taxonomies only, no segment values. Loaded for the filers with a security id, which are companies listed since 2026-12-08: a test over earlier years sees no company that had left the market by then. A row whose filing is not in statement_submissions has a NULL known_at and must not be used."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: statement_values
+    physicalName: public.statement_values
+    physicalType: hypertable # partitioned by period_end, a year a chunk; about 70 million rows after the bulk load, then some hundreds a report
+    properties:
+      - { name: cik, physicalType: int8, required: true, primaryKey: true, description: "the filer's SEC company number" }
+      - { name: accession, physicalType: int8, required: true, primaryKey: true, description: "the reporting filing: its accession number without the dashes" }
+      - { name: concept_id, physicalType: int4, required: true, primaryKey: true, description: "the concept (statement_concepts)" }
+      - { name: unit, physicalType: text, required: true, primaryKey: true, description: "unit as filed (USD, shares, USD/shares)" }
+      - { name: period_start, physicalType: date, required: true, primaryKey: true, description: "first day of the period; -infinity for a value at a point in time" }
+      - { name: period_end, physicalType: date, required: true, primaryKey: true, description: "last day of the period, or the day of a value at a point in time" }
+      - { name: seq, physicalType: int2, required: true, primaryKey: true, description: "0, or the entry's place among those the file lists under the same filing, concept, unit and period" }
+      - { name: fetch_no, physicalType: int4, required: true, primaryKey: true, description: "the fetch that first held this version" }
+      - { name: value, physicalType: numeric, description: "the value exactly as the file spells it; NULL when it holds null, or removed" }
+      - { name: fy, physicalType: int2, description: "fiscal year of the filing, not of the value" }
+      - { name: fp, physicalType: text, description: "fiscal period of the filing (FY, Q1, Q2, Q3), not of the value" }
+      - { name: form, physicalType: text, description: "form type of the filing as companyfacts gives it" }
+      - { name: filed, physicalType: date, required: true, description: "filing date as companyfacts gives it" }
+      - { name: frame, physicalType: text, description: "the SEC's calendar frame (CY2024Q3I) as of the fetch; it moves to the newest filing of a period, so it is no version of its own" }
+      - { name: revised, physicalType: bool, required: true, description: "first seen in a later fetch than the filing's first: known from that fetch, not from the filing" }
+      - { name: removed, physicalType: bool, required: true, description: "the SEC no longer lists this fact" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; append-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # the SEC serves its files again, but not a value it has since changed or withdrawn
+  - property: producer
+    value: "go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed)"
+  - property: transport
+    value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
+  - property: readers
+    value:
+      - go-event-feed statements-check, as pricereader (internal/statements/db.go)
+      - "through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet"
+  - property: clock
+    value: { event: "period_end; accepted_at of its filing is when it was reported", receipt: "the fetch's received_at (fetch_no)" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/047_statement_values.sql), live: none }
+      compression: { declared: "7 days (migrations/047_statement_values.sql add_compression_policy on period_end, segmentby cik, checked every hour)", live: unknown }
+  - property: aging
+    value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "(cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report", alert: "the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage)" }
+  - property: alerts
+    value: "none of its own"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: hypertable, target: public.statement_values, timeColumn: period_end }

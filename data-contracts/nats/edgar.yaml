@@ -1,0 +1,66 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.edgar
+name: EDGAR
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "The values reported in SEC filings, one filing a message, on their way from go-event-feed to the statement tables."
+  usage: "One durable consumer, market-store-edgar, writes the statement tables. Nothing else reads the stream; what reacts to a new filing reads EDGAR_LIVE."
+  limitations: "Declared by go-event-feed from go-platform's streams.EdgarConfig, and only when absent: an existing stream with other settings stops the load and is changed by hand. Work-queue retention with no age limit; the byte cap with discard new makes a publish fail, and the load stop, instead of dropping a filing. The bulk load waits while the store has more than 300 messages to settle."
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: EDGAR
+schema:
+  - name: edgar.statements.filing
+    physicalName: edgar.statements.filing
+    physicalType: subject
+    description: "One filing with every value the SEC's companyfacts lists under it, gzip of JSON; published by go-event-feed (internal/statements/message.go, FilingMessage)."
+  - name: edgar.statements.filer
+    physicalName: edgar.statements.filer
+    physicalType: subject
+    description: "Closes one filer of a fetch with the counts declared for it (FilerMessage)."
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 268435456 with discard new" }
+customProperties:
+  - property: replaceability
+    value: buffer # the statement tables are the store
+  - property: producer
+    value: "go-event-feed statements-history (a Job made from the suspended CronJob go-event-feed-statements-history) and the Deployment statements-live; both declare the stream (internal/publisher/history.go DeclareEdgar)"
+  - property: transport
+    value: "stream EDGAR, subjects edgar.>, durable market-store-edgar (DeliverAll, explicit ack, batches; go-market-store internal/consumer/edgar.go); message ID dedup window 2 minutes"
+  - property: readers
+    value:
+      - "go-market-store, market-store-edgar (internal/consumer/edgar.go)"
+  - property: clock
+    value: { event: "accepted_at of the filing in the message", receipt: "received_at of the fetch in the message" }
+  - property: policy
+    value:
+      retention: { declared: "work-queue retention, no max_age, max_bytes 268435456, discard new (go-platform streams.EdgarConfig)", live: unknown }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "acknowledged by market-store-edgar" }, { tier: deleted, after: "acknowledgement" }]
+  - property: quality
+    value: { completeness: "a filer closes only when the store has the facts declared for it", timeliness: none, uniqueness: "Nats-Msg-Id over the fetch, the filer and the filing, dedup window 2 minutes; the store counts each filing of a fetch once", validity: "the consumer terminates a message it cannot read, with its reason" }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: "marketstore_edgar_messages_skipped_total{reason}; a filer that stays without a statement_fetch_counts row", alert: "NatsConsumerTerminatedMessage" }
+  - property: alerts
+    value: "the generic rules on streams and consumers (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsStreamAtByteCap)"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: nats-stream, target: EDGAR }
+  - property: claims
+    value:
+      - { measure: stream.subjects.subjects, equals: ["edgar.>"] }
+      - { measure: stream.config.retention, equals: workqueue }
+      - { measure: stream.config.maxAge, equals: unlimited }
+      - { measure: stream.config.maxBytes, equals: 256Mi }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }

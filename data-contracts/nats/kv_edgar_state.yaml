@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kv_edgar_state
+name: KV_EDGAR_STATE
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "The key-value bucket EDGAR_STATE, in which go-event-feed's SEC loads record what the store has counted whole."
+  usage: "Written by statements-history at the end of a load: key statements.<cik>, value the fetch's id. A record for people and checks; the load itself asks the database."
+  limitations: "After a restore of the database from backup the bucket can name filers the restored tables do not hold: statement_fetch_counts is the truth. History 1, file storage, no age limit."
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KV_EDGAR_STATE
+schema:
+  - name: statements.<cik>
+    physicalName: statements.*
+    physicalType: subject # a key of the bucket; its subject on the stream is $KV.EDGAR_STATE.<key>
+    description: "One key per filer held whole, with the last fetch that has it so."
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; one small key per filer" }
+customProperties:
+  - property: replaceability
+    value: derived # statement_fetch_counts holds the same
+  - property: producer
+    value: "go-event-feed statements-history, RecordStatements (internal/publisher/history.go)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "none"
+  - property: clock
+    value: { event: none, receipt: "the entry's own time" }
+  - property: policy
+    value:
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/history.go)", live: unknown }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }]
+  - property: quality
+    value: { completeness: "written after the store has counted the filer whole", timeliness: none, uniqueness: "one value per key", validity: none }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: "none: the database holds the same", alert: "none" }
+  - property: alerts
+    value: "none"
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: nats-stream, target: KV_EDGAR_STATE }
+  - property: claims
+    value:
+      - { measure: stream.subjects.subjects, equals: ["$KV.EDGAR_STATE.>"] }
+      - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.maxAge, equals: unlimited }
+      - { measure: stream.config.maxBytes, equals: unlimited }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }

@@ -1,0 +1,105 @@
+{{- if .Values.statementsLive.enabled }}
+# statements-live (market-data phase 42a): for each annual or quarterly report the feed puts on EVENTS, reads
+# the values it reported from the SEC and publishes them to EDGAR, for the statement tables, and to
+# EDGAR_LIVE, for whatever reacts to one. A process of its own from go-event-feed's image because the
+# largest company's file takes about 300 MiB to read; idle it holds next to nothing.
+# Switched on once go-market-store's market-store-edgar runs: until then its messages would wait on EDGAR.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: statements-live
+  labels:
+    app: statements-live
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: statements-live
+  template:
+    metadata:
+      labels:
+        app: statements-live
+    spec:
+      # No token: the namespace's default one logs in to OpenBao and reads every secret of the tenant.
+      automountServiceAccountToken: false
+      {{- with .Values.statementsLive.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: statements-live
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["./statements-live"]
+          env:
+            - name: APP_VERSION
+              value: {{ .Values.image.tag | quote }}
+            # The node's OTel collector; HOST_IP must come before its use below.
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://$(HOST_IP):4317"
+            - name: NATS_URL
+              value: {{ .Values.nats.url | quote }}
+            - name: METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
+            - name: GOMEMLIMIT
+              value: {{ .Values.statementsLive.goMemLimit | quote }}
+            - name: NATS_REPLICAS
+              value: {{ .Values.nats.replicas | quote }}
+            # sec.gov only. The process sends at most one request a second, beside the feed's.
+            - name: SEC_USER_AGENT
+              value: {{ .Values.listings.secUserAgent | quote }}
+          ports:
+            - containerPort: {{ .Values.metrics.port }}
+              name: metrics
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.statementsLive.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: statements-live
+  labels:
+    app: statements-live
+spec:
+  type: ClusterIP
+  selector:
+    app: statements-live
+  ports:
+    - name: metrics
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: statements-live
+  labels:
+    app: statements-live
+spec:
+  selector:
+    matchLabels:
+      app: statements-live
+  endpoints:
+    - port: metrics
+      interval: 30s
+      path: /metrics
+{{- end }}
