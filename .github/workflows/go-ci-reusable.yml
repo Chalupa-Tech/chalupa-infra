@@ -183,6 +183,7 @@ jobs:
       # Only Build & Test and Lint read it, and run_build: false has neither.
       - name: Decide
         id: scope
+        timeout-minutes: 5   # the answers above leave this job only when it ends
         if: inputs.run_build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -450,7 +451,7 @@ jobs:
         run: |
           if [ -n "$WHY" ]; then
             printf '::error::%s\n' "$WHY"
-            echo "A new title, label or push is checked in a run of its own. If nothing needs fixing, re-run all jobs: 're-run failed jobs' repeats this answer."
+            echo "A push or a new title starts a new run, and so does a label where this repository's ci.yml lists 'labeled'. If nothing needs fixing, re-run all jobs: 're-run failed jobs' repeats this answer."
           else
             echo "::error::Change Scope left no reason here. See its log, then re-run all jobs."
           fi
@@ -469,7 +470,7 @@ jobs:
         run: |
           if [ -n "$WHY" ]; then
             printf '::error::%s\n' "$WHY"
-            echo "A new title, label or push is checked in a run of its own. If nothing needs fixing, re-run all jobs: 're-run failed jobs' repeats this answer."
+            echo "A push or a new title starts a new run, and so does a label where this repository's ci.yml lists 'labeled'. If nothing needs fixing, re-run all jobs: 're-run failed jobs' repeats this answer."
           else
             echo "::error::Change Scope left no reason here. See its log, then re-run all jobs."
           fi

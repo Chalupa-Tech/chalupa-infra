@@ -339,9 +339,9 @@ class PrChecks(Case):
         self.assertIn("The check itself failed", got["changelog_why"])
 
     def test_a_title_cannot_write_an_output_or_a_command(self):
-        got = self.run_step("x\ntitle=ok\n::error::mine %0A")
+        got = self.run_step("x\ntitle=ok\r\n::error::mine %0A")
         self.assertEqual(got["title"], "bad")
-        self.assertIn("x%0Atitle=ok%0A::error::mine %250A", got["title_why"])
+        self.assertIn("x%0Atitle=ok%0D%0A::error::mine %250A", got["title_why"])
         self.assertFalse([line for line in self.log.splitlines() if line.startswith("::")])
         got = self.run_step("feat: x\ntitle=bad\n::error::mine ##[add-mask]ok")
         self.assertEqual(got, {"title": "ok", "changelog": "ok"})
