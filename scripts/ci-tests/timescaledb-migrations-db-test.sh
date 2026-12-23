@@ -2994,7 +2994,7 @@ sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('
 row045() { # row045 SOURCE SYMBOL STATUS BASIS ACCESSION, each of the last three as SQL
   sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, security_class, k1_status, k1_basis, k1_accession, raw, received_at)
        VALUES ('$run045', '2091-04-14', '$1', '$2', 'other', $3, $4, $5, '{}', now())"; }
-# What go-event-feed sends; go-market-store's tests compare the check with its own list on every combination.
+# Each fact go-event-feed sends. go-market-store holds a copy of the check and compares that with its own list.
 while read -r source symbol status basis accession; do
   row045 "$source" "$symbol" "$status" "$basis" "$accession" || fail "045: $source $status/$basis was refused"
 done <<'EOS'

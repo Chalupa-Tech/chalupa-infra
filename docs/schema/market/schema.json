@@ -293,7 +293,7 @@
      "name": "k1_basis",
      "type": "text",
      "nullable": true,
-     "comment": "what k1_status rests on: report (the latest annual report read says so), reviewed (go-event-feed internal/listings/k1_reviewed.csv answers, because the report says nothing either way or there is none), silent (the report says nothing either way), unclear (its statements conflict), no_report, not_read, name or no_sign; NULL with no k1_status"
+     "comment": "what k1_status rests on: report (the latest annual report read says so), reviewed (go-event-feed internal/listings/k1_reviewed.csv answers, because the report says nothing either way, there is none, or it is unclear and is the very one reviewed), silent (the report says nothing either way), unclear (its statements conflict or are not enough), no_report, not_read (not read yet, or not confirmed for 30 days), name or no_sign; NULL with no k1_status"
     },
     {
      "name": "k1_accession",
@@ -328,11 +328,13 @@
     {
      "name": "listing_snapshots_k1_status_check",
      "type": "CHECK",
-     "def": "CHECK (((k1_status IS NULL) OR (k1_status = 'none'::text) OR ((source = 'sec_company_tickers'::text) AND (k1_status = ANY (ARRAY['issuer'::text, 'corporation'::text, 'undecided'::text]))) OR ((source <> 'sec_company_tickers'::text) AND (k1_status = 'candidate'::text))))",
+     "def": "CHECK ((((k1_status IS NULL) AND (k1_basis IS NULL) AND (k1_accession IS NULL)) OR COALESCE(\nCASE ((k1_status || '/'::text) || k1_basis)\n    WHEN 'none/no_sign'::text THEN (k1_accession IS NULL)\n    WHEN 'candidate/name'::text THEN ((source <> 'sec_company_tickers'::text) AND (k1_accession IS NULL))\n    WHEN 'issuer/report'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession <> ''::text))\n    WHEN 'corporation/report'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession <> ''::text))\n    WHEN 'issuer/reviewed'::text THEN ((source = 'sec_company_tickers'::text) AND COALESCE((k1_accession <> ''::text), true))\n    WHEN 'corporation/reviewed'::text THEN ((source = 'sec_company_tickers'::text) AND COALESCE((k1_accession <> ''::text), true))\n    WHEN 'undecided/silent'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession <> ''::text))\n    WHEN 'undecided/unclear'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession <> ''::text))\n    WHEN 'undecided/no_report'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession IS NULL))\n    WHEN 'undecided/not_read'::text THEN ((source = 'sec_company_tickers'::text) AND (k1_accession IS NULL))\n    ELSE NULL::boolean\nEND, false)))",
      "table": "public.listing_snapshots",
      "referenced_table": "",
      "columns": [
       "k1_status",
+      "k1_basis",
+      "k1_accession",
       "source"
      ]
     },
