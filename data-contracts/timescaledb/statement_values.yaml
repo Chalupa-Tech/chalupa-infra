@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.statement_values
 name: statement_values
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "Company fundamentals as they were first reported: every value of every annual and quarterly report since 2009 that the SEC's companyfacts lists, each under the filing that reported it."

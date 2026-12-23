@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.practice_ranking_lists
 name: practice_ranking_lists
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The score lists of a practice run, each with its size."

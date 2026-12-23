@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.statement_submissions
 name: statement_submissions
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "Each filing that has statement values: its form, dates and when the SEC accepted it (acceptanceDateTime), which says when its values were public."

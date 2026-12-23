@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.practice_ranking_runs
 name: practice_ranking_runs
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "One practice run of the monthly ranking (`rig preview`), so that one can be looked back at and compared with the next."

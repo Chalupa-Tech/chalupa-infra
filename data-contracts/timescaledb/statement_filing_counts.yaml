@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.statement_filing_counts
 name: statement_filing_counts
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "What one fetch brought of one filing (facts listed, stored, unchanged, no longer listed), written in the transaction that stores them, so a message delivered twice adds nothing."

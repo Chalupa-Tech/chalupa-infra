@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_fetch_fingerprints
 name: price_fetch_fingerprints
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The sha256 of each complete price fetch's rows as the ranking rig reads them, computed once, with what the rig counts beside it."

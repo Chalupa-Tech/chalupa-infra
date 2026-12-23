@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.statement_facts
 name: statement_facts
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "Every version of every value in statement_values with its concept's name, its filing's accession number, when the SEC accepted it, and known_at, when a reader could first have had it."

@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.statement_fetch_counts
 name: statement_fetch_counts
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The filers each fetch has whole: every fact the source file lists was stored or already there."

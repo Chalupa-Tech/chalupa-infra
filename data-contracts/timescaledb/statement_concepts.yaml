@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.statement_concepts
 name: statement_concepts
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "A number for each concept of the standard taxonomies companyfacts holds (us-gaap, ifrs-full, dei and the SEC's small ones), with the SEC's words for it."

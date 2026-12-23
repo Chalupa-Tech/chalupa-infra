@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.practice_ranking_models
 name: practice_ranking_models
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "What each model, and the equal-weight mix of its inputs, ranked and would hold in a practice run."

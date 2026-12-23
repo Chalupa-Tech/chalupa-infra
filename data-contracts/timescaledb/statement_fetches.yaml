@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.statement_fetches
 name: statement_fetches
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "One read of the SEC's companyfacts and submissions files, with each file's address, size and digest, so that a stored value leads back to the file it came from."

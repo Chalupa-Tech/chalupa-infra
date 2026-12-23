@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.price_superseded_days
 name: price_superseded_days
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "For each replaced price fetch, the days it holds that the full fetch that replaced it does not."
