@@ -3,7 +3,7 @@
 restricted_sets:
   - schema: sharadar
     owner: sharadar_owner
-    readers: [sharadar_checks, sharadar_derived]
+    readers: [sharadar_checks, sharadar_derived, sharadar_rig]
     writers: [sharadar_loader]
     why: Licensed Sharadar tables; a breach of the licence means deleting every copy within 30 days
   - schema: sharadar_findings
