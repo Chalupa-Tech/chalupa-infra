@@ -1,0 +1,54 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.statement_facts
+name: statement_facts
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "Every version of every value in statement_values with its concept's name, its filing's accession number, when the SEC accepted it, and known_at, when a reader could first have had it."
+  usage: "Read company fundamentals here. For one filer at one time call the function statement_facts_as_of(cik, as_of), which keeps the newest filing's value for each concept, unit and period."
+  limitations: "known_at is NULL for a filing its filer's submissions files do not list: such a row must not be used. Filter by cik: the table is compressed by filer, and a read without it decompresses everything."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: statement_facts
+    physicalName: public.statement_facts
+    physicalType: view # over statement_values and the tables it names
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its table }
+customProperties:
+  - property: replaceability
+    value: derived # from statement_values (migrations/047_statement_values.sql)
+  - property: producer
+    value: none # a view
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - "the ranking rig may (rig_reader); no feature reads it yet"
+  - property: clock
+    value: { event: "period_end; accepted_at is when it was reported", receipt: "known_at" }
+  - property: policy
+    value:
+      retention: { declared: none, live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its table" }]
+  - property: quality
+    value: { completeness: "a filer is whole when it has a row in statement_fetch_counts", timeliness: none, uniqueness: "(cik, accession, taxonomy, concept, unit, period_start, period_end, seq, fetch_no)", validity: none }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention" # the definition travels with the database
+  - property: lossSignal
+    value: { signal: "derived: a view; statement_values holds the rows", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.statement_facts }
