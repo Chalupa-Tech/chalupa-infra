@@ -41,7 +41,7 @@ customProperties:
   - property: readers
     value:
       - "go-paper-trader, Store.LookupOrderTerms, FillsWithoutFilledRecord, writeEventAndProjection and BackfillOrderProjectionFromFills (go-schwab-accounts-and-trading internal/store/store.go:409, :1077, :1191, :1706)"
-      - "scripts/repair SQL in go-schwab-accounts-and-trading, run by hand (scripts/repair/phase-11l-cash-overdraft-reset.sql)"
+      - "none else; scripts/repair/phase-11l-cash-overdraft-reset.sql in go-schwab-accounts-and-trading, run by hand, deletes a book's rows with its fills"
   - property: clock
     value: { event: entered_at, receipt: none } # when the order was entered, on the trader's clock
   - property: policy
@@ -55,7 +55,7 @@ customProperties:
   - property: backup
     value: timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention
   - property: lossSignal
-    value: { signal: "none: a failed terms insert fails the fill's transaction", alert: "none" }
+    value: { signal: "indirect: a failed terms insert fails the fill's transaction and the fill is held for a retry, paper_held_fills", alert: "PaperTraderFillsHeld, after 5 minutes (alert-rules.yaml:1016)" }
   - property: alerts
     value: none
   - property: sensitivity

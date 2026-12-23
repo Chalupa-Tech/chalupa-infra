@@ -40,7 +40,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "reset, or dropped as one of the least used" }]
   - property: quality
-    value: { completeness: "the 5,000 most used statements", timeliness: "none", uniqueness: "one row", validity: "none" }
+    value: { completeness: "the last reset of all counters and how often entries were dropped; an entry dropped and made again since is younger than the reset", timeliness: "none", uniqueness: "one row", validity: "none" }
   - property: backup
     value: none # the counters are not in a backup
   - property: lossSignal

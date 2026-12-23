@@ -67,7 +67,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [paper_equity](#timescaledb-market-public-paper-equity) | timescaledb | derived | 1,712,169 | 7,200 | 22 MiB | ~42 KiB | unlimited | - | - | 2 | **none** |
 | [paper_fills](#timescaledb-market-public-paper-fills) | timescaledb | irreplaceable | ~101,508 | 1,687 | 67 MiB | ~1.1 MiB | unlimited | - | - | 5 | **none** |
 | [paper_order_events](#timescaledb-market-public-paper-order-events) | timescaledb | irreplaceable | ~1,124,331 | 6,429 | 556 MiB | ~3.2 MiB | unlimited | - | - | 2 | **none** |
-| [paper_order_terms](#timescaledb-market-public-paper-order-terms) | timescaledb | irreplaceable | 4,723 | ~3,241 | 1.1 MiB | ~758 KiB | unlimited | - | - | 2 | **none** |
+| [paper_order_terms](#timescaledb-market-public-paper-order-terms) | timescaledb | irreplaceable | 4,723 | ~3,241 | 1.1 MiB | ~758 KiB | unlimited | - | - | 2 | alerted |
 | [paper_orders](#timescaledb-market-public-paper-orders) | timescaledb | derived | ~559,047 | 2,371 | 301 MiB | ~1.3 MiB | unlimited | - | - | 2 | **none** |
 | [paper_positions](#timescaledb-market-public-paper-positions) | timescaledb | derived | ~13,343,263 | 46,906 | 373 MiB | ~1.3 MiB | unlimited | - | - | 4 | **none** |
 | [pg_stat_statements](#timescaledb-market-public-pg-stat-statements) | timescaledb | operational | - | - | - | - | until reset | - | - | **none** | **none** |
@@ -383,7 +383,6 @@ By its contract, nothing would show rows or messages lost; not checked against t
 - [paper_equity](#timescaledb-market-public-paper-equity) (timescaledb)
 - [paper_fills](#timescaledb-market-public-paper-fills) (timescaledb)
 - [paper_order_events](#timescaledb-market-public-paper-order-events) (timescaledb)
-- [paper_order_terms](#timescaledb-market-public-paper-order-terms) (timescaledb)
 - [paper_orders](#timescaledb-market-public-paper-orders) (timescaledb)
 - [paper_positions](#timescaledb-market-public-paper-positions) (timescaledb)
 - [pg_stat_statements](#timescaledb-market-public-pg-stat-statements) (timescaledb)
@@ -1117,7 +1116,7 @@ Limitations: Created by migration 009_live_account_history.sql (k8s/apps/schwab/
 | Clock | event: time, receipt: received_at |
 | Policy | retention: (declared: none (009_live_account_history.sql:2), live: none), compression: none |
 | Aging | tier: hot, until: never; tier: deleted, after: never |
-| Quality | completeness: checked 2026-12-15 (data-estate phase 2, session 483): every market.account message of 2026-12-13 19:00 to 2026-12-15 18:00 UTC has its row; in the table's rows written from the stream (origin stream, from 2026-12-02 04:08 UTC; the stream itself keeps two days) three gaps exceed 16 minutes (2026-12-06 01:08 to 02:08, 2026-12-10 08:10 to 08:40, 2026-12-12 01:40 to 02:55 UTC), each with schwab_feed_errors_total{type=positions} rising in the same quarter hours: the poll failed at Schwab and nothing was published, 8 polls in 13 days; the collector's hop.day compares the producer's counter (schwab_feed_nats_publishes_total) over the day to 10 minutes before the collection with what the table holds of that day, within what was published in the two minutes around each end (a loss of up to twice that can go unseen, since messages published after the counter's last scrape before the end are in the slack and not in the day; not read on a day the feed rolled out, when its pods' series start and end inside the day), and counts rows written twice under one identity, claimed true, timeliness: one row per message; no alert, uniqueness: primary key (source, time), validity: NOT NULL columns only |
+| Quality | completeness: checked 2026-12-15 (data-estate phase 2, session 483): every market.account message the stream held has its row, and each gap in the rows written from the stream falls where schwab_feed_errors_total{type=positions} rises: the poll failed at Schwab and nothing was published; the collector's hop.day compares the producer's counter (schwab_feed_nats_publishes_total) over the day to 10 minutes before the collection with what the table holds of that day, within what was published in the two minutes around each end (a loss of up to twice that can go unseen, since messages published after the counter's last scrape before the end are in the slack and not in the day; not read on a day the feed rolled out, when its pods' series start and end inside the day), and counts rows written twice under one identity, claimed true, timeliness: one row per message; no alert, uniqueness: primary key (source, time), validity: NOT NULL columns only |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
 | Loss signal | signal: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects, alert: none |
 | Alerts | none on the table; transport only, durable market-store-account: NatsConsumerNotPulling (alert-rules.yaml:475) and NatsConsumerBacklog (alert-rules.yaml:490) |
@@ -2744,13 +2743,13 @@ Limitations: Created by go-paper-trader's own schema (EnsureSchema, go-schwab-ac
 | Replaceability | irreplaceable |
 | Producer | go-paper-trader, Store.AppendFill, in the fill's own transaction (go-schwab-accounts-and-trading internal/store/store.go:319) |
 | Transport | direct, pgx insert |
-| Readers | go-paper-trader, Store.LookupOrderTerms, FillsWithoutFilledRecord, writeEventAndProjection and BackfillOrderProjectionFromFills (go-schwab-accounts-and-trading internal/store/store.go:409, :1077, :1191, :1706); scripts/repair SQL in go-schwab-accounts-and-trading, run by hand (scripts/repair/phase-11l-cash-overdraft-reset.sql) |
+| Readers | go-paper-trader, Store.LookupOrderTerms, FillsWithoutFilledRecord, writeEventAndProjection and BackfillOrderProjectionFromFills (go-schwab-accounts-and-trading internal/store/store.go:409, :1077, :1191, :1706); none else; scripts/repair/phase-11l-cash-overdraft-reset.sql in go-schwab-accounts-and-trading, run by hand, deletes a book's rows with its fills |
 | Clock | event: entered_at, receipt: none |
 | Policy | retention: none, compression: none |
 | Aging | tier: hot, until: never; tier: deleted, after: never |
 | Quality | completeness: a fill and its terms commit together, so a fill written since v0.24.0 has a row, timeliness: none, uniqueness: primary key (book_id, client_order_id), validity: CHECK constraints: the order types and times in force listed, quantity finite and above 0, and the prices the type uses finite and above 0 |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: none: a failed terms insert fails the fill's transaction, alert: none |
+| Loss signal | signal: indirect: a failed terms insert fails the fill's transaction and the fill is held for a retry, paper_held_fills, alert: PaperTraderFillsHeld, after 5 minutes (alert-rules.yaml:1016) |
 | Alerts | none |
 | Sensitivity | operational |
 | Retention | unlimited |
@@ -2872,7 +2871,7 @@ Limitations: A view of the PostgreSQL extension pg_stat_statements, created by C
 | Clock | event: none, receipt: none |
 | Policy | retention: none, compression: none |
 | Aging | tier: hot, until: reset, or dropped as one of the least used |
-| Quality | completeness: the 5,000 most used statements, timeliness: none, uniqueness: one row per user, database, statement and nesting level, validity: none |
+| Quality | completeness: none: a cache of up to 5,000 entries that drops little-used ones in batches, and a statement dropped and run again starts from zero, timeliness: none, uniqueness: one row per user, database, query id and whether it ran at top level, validity: none |
 | Backup | none |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |
@@ -2909,7 +2908,7 @@ Limitations: A view of the PostgreSQL extension pg_stat_statements, created by C
 | Clock | event: none, receipt: none |
 | Policy | retention: none, compression: none |
 | Aging | tier: hot, until: reset, or dropped as one of the least used |
-| Quality | completeness: the 5,000 most used statements, timeliness: none, uniqueness: one row, validity: none |
+| Quality | completeness: the last reset of all counters and how often entries were dropped; an entry dropped and made again since is younger than the reset, timeliness: none, uniqueness: one row, validity: none |
 | Backup | none |
 | Loss signal | signal: none, alert: none |
 | Alerts | none |

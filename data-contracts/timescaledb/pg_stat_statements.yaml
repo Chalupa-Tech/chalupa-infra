@@ -40,7 +40,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "reset, or dropped as one of the least used" }]
   - property: quality
-    value: { completeness: "the 5,000 most used statements", timeliness: "none", uniqueness: "one row per user, database, statement and nesting level", validity: "none" }
+    value: { completeness: "none: a cache of up to 5,000 entries that drops little-used ones in batches, and a statement dropped and run again starts from zero", timeliness: "none", uniqueness: "one row per user, database, query id and whether it ran at top level", validity: "none" }
   - property: backup
     value: none # the counters are not in a backup
   - property: lossSignal
