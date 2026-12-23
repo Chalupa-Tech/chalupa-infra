@@ -29,6 +29,8 @@ include:
   - public.securities
   - public.security_id_runs
   - public.security_symbols
+  - public.statement_facts
+  - public.statement_fetch_counts
 
 er:
   skip: true

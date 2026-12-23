@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-event-feed
-  tag: v0.14.0
+  tag: v0.15.0
 
 metrics:
   port: 9090
@@ -141,3 +141,46 @@ earningsHistory:
   run: ""
   # Empty loads the universe and the account's holdings; a comma-separated list loads only those.
   symbols: ""
+
+# The load of statement values from the SEC's bulk files (templates/statements-history.yaml, market-data
+# phase 42a): a suspended CronJob and the volume its files stay on. Nothing runs until a Job is made from it.
+statementsHistory:
+  enabled: true
+  # Folder of the files on the volume, by the day they are asked for. The same value goes on with the same
+  # files and asks the SEC for nothing; a new value downloads them again (the SEC rebuilds them every night).
+  fetch: "2026-12-23"
+  # Empty: every company with a security id. A comma-separated list of company numbers loads only those.
+  ciks: ""
+  # MB a second, both files one after the other: about 17 minutes at 3.
+  maxMBPerSec: 3
+  # Filings the store may have waiting before the load pauses.
+  maxBacklog: 300
+  # The quarterly check runs by itself while this is true; set it once the history is loaded. A report not
+  # stored and filed since a week before its company's last load is counted (filings_not_loaded) and fails nothing.
+  check:
+    enabled: false
+  # Two fetches of about 3 GB and room for growth.
+  storage: 10Gi
+  # The index of submissions.zip alone (a million files) takes about 220 MiB (measured 2026-12-23).
+  goMemLimit: 800MiB
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# The live path of the statement values (templates/statements-live.yaml, market-data phase 42a). It needs
+# go-event-feed's phase-42a release, timescaledb migration 047 and a go-market-store that runs market-store-edgar.
+statementsLive:
+  enabled: false
+  goMemLimit: 400MiB
+  affinity: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
