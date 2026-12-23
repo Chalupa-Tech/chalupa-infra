@@ -8,7 +8,8 @@
 -- divGrowthRate3Year, epsChange, epsChangeYear, interestCoverage, revChangeIn, shortIntDayToCover,
 -- shortIntToFloat, vol10DayAvg, vol1DayAvg, vol3MonthAvg. Short interest is FINRA's (finra_short_interest).
 --
--- Numbers are double precision: Schwab sends them as doubles, and raw keeps the digits it sent.
+-- Numbers are double precision, as Schwab sends them, except dividend_freq and the four average volumes, which
+-- are bigint (a fraction or a negative is NULL). raw keeps the digits it sent.
 -- quote_fundamentals (026) is another thing: the quote's own 17 fields, on change, for the watched symbols.
 --
 -- The primary key keeps the first snapshot of a day; a run repeated that day adds what the first one lacked.
