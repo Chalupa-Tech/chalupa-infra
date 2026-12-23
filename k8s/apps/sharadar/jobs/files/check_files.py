@@ -65,7 +65,11 @@ def stored_lists(root) -> tuple[dict[str, str], int]:
             print(f"lists/{path.name}: does not match its name")
             bad += 1
             continue
-        want |= {name: sha for sha, name in (line.split("  ", 1) for line in path.read_text().splitlines())}
+        for line in path.read_text().splitlines():
+            sha, name = line.split("  ", 1)
+            if want.setdefault(name, sha) != sha:
+                print(f"{name}: is on two lists with different hashes")
+                bad += 1
     print(f"lists: {len(lists)} read, naming {len(want)} files")
     return want, bad + (not want)
 

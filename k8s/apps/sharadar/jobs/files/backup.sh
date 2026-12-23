@@ -72,7 +72,9 @@ case $mode in
     lists
     grep -v '^lists/' "$work/listed" | grep -vxF -f "$work/names" >"$work/gone" || true
     [ ! -s "$work/gone" ] || { cat "$work/gone"; die "the files above are in the backup and not on the volume"; }
-    rclone copy "$dir" backup: --files-from-raw "$work/names" --immutable --transfers 2 --stats-one-line -v ||
+    # --size-only: a database rebuild writes a diff again, the same bytes with a new date. Other bytes
+    # of the same size are found below, by their hash.
+    rclone copy "$dir" backup: --files-from-raw "$work/names" --immutable --size-only --transfers 2 --stats-one-line -v ||
       die "rclone's ERROR lines above say why: the store could not be written, or a file differs from its backup"
     # What is stored, against the hashes on the list: not against the volume, which could have changed
     # since they were read. rclone passes over a listed file that is not there; here its line is missing.
@@ -100,7 +102,7 @@ case $mode in
     sort -u "$work/listed" >"$work/names"
     grep -vxF -f "$work/held" "$work/names" >"$work/gone" || true
     [ ! -s "$work/gone" ] || { cat "$work/gone"; die "the files above were backed up and are not in the store"; }
-    rclone copy backup: "$dir" --files-from-raw "$work/names" --transfers 2 --stats-one-line -v ||
+    rclone copy backup: "$dir" --files-from-raw "$work/names" --inplace --transfers 2 --stats-one-line -v ||
       die "the restore did not finish (on a full disk, raise backup.restoreSize in values.yaml)"
     ;;
   *) echo "usage: backup.sh backup DIR LIST | restore DIR"; exit 2 ;;

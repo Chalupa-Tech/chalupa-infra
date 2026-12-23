@@ -168,6 +168,10 @@ spoil rot "$back/pulls/p1/tickers.zip" "tickers file is not the one its manifest
 spoil rot "$(diff_file "$back")" "does not match its name" check restored "$back" p1 x1
 spoil rm "$(diff_file "$back")" "names 1 diffs that are not there" check restored "$back" p1 x1
 spoil rot "$(index_file "$back")" "is not a readable index" check restored "$back" p1 x1
+cp "$(find "$back/lists" -type f)" "$work/list-a"; sed 's/^.\{64\}/'"$(printf '%064d' 0)"'/' "$work/list-a" >"$work/list-b"
+list_b="$back/lists/$(shasum -a 256 "$work/list-b" | cut -c1-64).sha256"; cp "$work/list-b" "$list_b"
+expect_fail "is on two lists with different hashes" check restored "$back" p1 x1
+rm "$list_b"
 spoil rm "$back/pulls/x1/manifest.json" "pulls/x1/manifest.json: was backed up and is not here" check restored "$back" p1
 spoil rot "$(find "$back/lists" -type f)" "does not match its name" check restored "$back" p1 x1
 mv "$back/diffs" "$work/diffs"      # the index and its diffs together, which only the list can tell
@@ -186,6 +190,9 @@ spoil rot "$src/pulls/p1/stocks.zip" "stocks file is not the one its manifest re
 spoil rm "$src/pulls/p1/stocks.zip" "stocks file" night
 spoil rm "$(diff_file "$src")" "names 1 diffs that are not there" night
 [ "$(stored)" = 9 ] || fail "a damaged volume added to the backup"
+# A database rebuild writes a diff again: the same bytes, a new date.
+touch "$(diff_file "$src")"
+night || { cat "$work/out"; fail "a diff written again with the same bytes failed the night"; }
 # A file damaged after the check read it and before its first copy.
 cp -Rp "$work/store" "$work/store-before"; rm -rf "$work/store"; mkdir "$work/store"
 check list "$src" p1 x1
