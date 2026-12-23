@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 55: which companies issue Schedule K-1s)
+
+- Market migration 045: `listing_snapshots` and `listing_snapshots_latest` get `k1_status`, `k1_basis` and `k1_accession`.
+  They say whether a listed company sends its holders a Schedule K-1, what said so, and the annual report it was read from.
+  Every row reads NULL (not known) until go-market-store's and go-event-feed's phase-55 releases write them: merge this first, then the store, then the poller.
+
 ### Added (platform phase 98b: backups for the Sharadar files and the rig's ledger)
 
 - CronJob `backup` in namespace `sharadar` copies the Sharadar pulls and diffs, encrypted by rclone in the pod, to a new MinIO bucket `sharadar-backup` every night. It cannot delete, never overwrites, and fails when a file differs from its backup or a pull is missing. The bucket is not in the off-site copy.
@@ -54,6 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NATS refuses nothing until it requires logins (phase 3c), so both are silent until then.
   `scripts/ci-tests/nats-refusal-lines-test.sh` feeds the counter lines that nats-server 2.12.15 wrote.
 
+### Added (platform phase 159: go-market-store can read which migrations have run)
+
+- Market migration 042: go-market-store's login reads the names in `migrations.schema_migrations`, and nothing else in that schema, so its update can wait for the migrations it needs (`docs/deploy-needs.md`).
+
 ### Changed (data-estate phase 3w: two layout flaws of the Sharadar database)
 
 - Sharadar migration 004: an index on `actions` by security and date, since the rig reads it for 50 securities at a time and each read scanned all 735,000 rows; and `metrics` is compressed across securities, since batches by security held one row each and made it four times larger than uncompressed (37.5 MB against 9.6 MB, measured on the live database on 2026-12-21). No row changes.
@@ -98,6 +108,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two Longhorn settings that were live but set by hand are in the chart: `remove-snapshots-during-filesystem-trim` and `snapshot-max-count`.
 - Alert `LonghornRoomLow`: a node has under 15 GiB left to promise to new volumes, or its disk figures are missing. They come from Longhorn's node records through a new small exporter, `longhorn-state-metrics`.
 - Alert `LonghornDiskFilling`: a Longhorn disk is over 65% used, before the 75% at which Longhorn stops placing replicas.
+
+### Added (platform phase 159: a deploy waits for the migration it needs)
+
+- A service names the migrations a version needs in `deploy/needs.yaml` in its own repository, and the release run copies the file beside the chart's `values.yaml` in the commit that changes the version (`docs/deploy-needs.md`). A service without the file deploys as before.
+- `scripts/deploy-needs/check.py` checks that every migration named in the tree exists. It runs on every pull request, and in the release run before the deploy merges. A file it cannot read fails.
+- A deploy pull request whose migration is not merged stays open with the label `waiting`, and `deploy-waiting.yml` merges it after the push to `main` that brings the migration.
+- go-market-store's chart waits, before each update, until the migrations it names have run (a PreSync Job of at most two minutes). Its Argo CD app retries for about a day, on the newest commit.
+- `user-apps` apps can be paused as `core-apps` apps can (`docs/runbooks/argocd-pause-app.md`).
+- The data register reads an ApplicationSet list that has its own template when that template changes only the retry of a failed sync. Any other change in it is refused as before.
+
+### Fixed (platform phase 159)
+
+- The comments in `core-apps-appset.yaml` and `user-apps-appset.yaml` said that lower waves deploy first. They order nothing, because progressive syncs are off.
 
 ### Added (market-data phase 51: the market database records its slow queries)
 
