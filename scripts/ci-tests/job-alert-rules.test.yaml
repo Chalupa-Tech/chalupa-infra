@@ -19,6 +19,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: openbao
               job_name: openbao-snapshot-29966610
               severity: warning
@@ -45,6 +46,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: lockout-probe
               job_name: lockout-probe-29964360
               severity: warning
@@ -345,6 +347,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: schwab-ddowell
               job_name: timescaledb-migrate
               severity: warning
@@ -371,6 +374,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: sharadar
               job_name: sharadar-db-migrate
               severity: warning
@@ -397,6 +401,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: schwab-ddowell
               job_name: go-market-store-wait-for-migrations
               severity: warning
@@ -423,6 +428,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: sharadar
               job_name: canary-seed
               severity: warning
@@ -449,6 +455,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: cert-manager
               job_name: cert-manager-startupapicheck
               severity: warning
@@ -475,6 +482,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: schwab-ddowell
               job_name: timescaledb-3-join
               severity: warning
@@ -523,6 +531,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: kube-system
               job_name: helm-install-traefik
               severity: warning
@@ -593,6 +602,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: openbao
               job_name: openbao-snapshot-29966610
               severity: warning
@@ -659,6 +669,8 @@ tests:
         values: '1x180'
       - series: 'kube_job_failed{namespace="openbao", job_name="offsite-copy-20261223", condition="true"}'
         values: '1x180'
+      - series: 'kube_job_created{namespace="openbao", job_name="offsite-copy-20261223"}'
+        values: '0x180'
     alert_rule_test:
       - eval_time: 90m
         alertname: CronJobFailed
@@ -678,6 +690,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: schwab-ddowell
               job_name: go-market-store-wait-for-migrations
               severity: warning
@@ -685,6 +698,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: schwab-ddowell
               job_name: go-market-store-wait-for-migrations
               severity: warning
@@ -692,6 +706,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created_day: '0'
               namespace: schwab-ddowell
               job_name: go-market-store-wait-for-migrations
               severity: warning
@@ -731,6 +746,8 @@ tests:
         values: '1x180'
       - series: 'kube_job_failed{namespace="ranking-rig", job_name="canary-seed", condition="true"}'
         values: '1x180'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="canary-seed"}'
+        values: '0x180'
     alert_rule_test:
       - eval_time: 90m
         alertname: CronJobFailed
@@ -742,6 +759,46 @@ tests:
       - series: 'kube_job_owner{namespace="observability", job_name="grafana-private-org-debug"}'
         values: '1x180'
       - series: 'kube_job_failed{namespace="observability", job_name="grafana-private-org-debug", condition="true"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="observability", job_name="grafana-private-org-debug"}'
+        values: '0x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a later deploy that replaces a failed hook and fails again is announced'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '100x59 90000x120'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="timescaledb-migrate", condition="true"}'
+        values: '1x59 _x5 1x114'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: schwab-ddowell
+              job_name: timescaledb-migrate
+              severity: warning
+          - exp_labels:
+              created_day: '1'
+              namespace: schwab-ddowell
+              job_name: timescaledb-migrate
+              severity: warning
+
+  - name: 'a hook name in a tenant namespace that runs no hooks: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-tbigelow", job_name="timescaledb-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-tbigelow", job_name="timescaledb-migrate"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="schwab-tbigelow", job_name="timescaledb-migrate", condition="true"}'
         values: '1x180'
     alert_rule_test:
       - eval_time: 90m

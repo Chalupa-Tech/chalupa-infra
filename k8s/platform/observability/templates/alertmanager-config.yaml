@@ -49,7 +49,7 @@ stringData:
         - matchers:
             - alertname =~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed"
           receiver: discord-job-warning
-          group_by: ['alertname', 'namespace', 'job_name']
+          group_by: ['alertname', 'namespace', 'job_name', 'created_day']
           repeat_interval: 8760h
           routes:
             - matchers:

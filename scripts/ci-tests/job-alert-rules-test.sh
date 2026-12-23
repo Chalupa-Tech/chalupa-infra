@@ -92,7 +92,7 @@ routes = am["route"]["routes"]
 route = next(r for r in routes if r["receiver"] == "discord-job-warning")
 matcher = re.fullmatch(r'alertname =~ "([^"]+)"', route["matchers"][0]).group(1)
 assert sorted(matcher.split("|")) == sorted(job_alerts), matcher
-assert "job_name" in route["group_by"], "one group per Job"
+assert {"job_name", "created_day"} <= set(route["group_by"]), "one group per failure, or an old one is repeated beside a new one"
 # The first route that matches wins: none above may take these alerts.
 for earlier in routes[:routes.index(route)]:
     assert not any(m.startswith("severity") for m in earlier["matchers"]), "a severity route precedes the Job route"
@@ -110,6 +110,14 @@ for stock in ["KubeJobFailed", "KubeJobNotCompleted", "KubeStatefulSetUpdateNotR
     assert values["defaultRules"]["rules"][stock]["create"] is False, stock + " is on: it would alert twice"
 PY
 
+python3 -I - "$root/scripts/ci-tests/job-alert-rules.test.yaml" <<'PY' || fail "a test case cannot fail"
+import re, sys, yaml
+for case in yaml.safe_load(open(sys.argv[1]))["tests"]:
+    series = [s["series"] for s in case["input_series"]]
+    labels = lambda metric: {tuple(re.findall(r'(?:namespace|job_name)="[^"]+"', s)) for s in series if s.startswith(metric + "{")}
+    missing = labels("kube_job_failed") - labels("kube_job_created")
+    assert not missing, "%s: no kube_job_created for %s" % (case["name"], missing)
+PY
 cp "$root/scripts/ci-tests/job-alert-rules.test.yaml" "$work/test.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml"
