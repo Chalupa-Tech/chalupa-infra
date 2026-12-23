@@ -155,6 +155,9 @@ statementsHistory:
   maxMBPerSec: 3
   # Filings the store may have waiting before the load pauses.
   maxBacklog: 300
+  # The quarterly check runs by itself while this is true; set it once the history is loaded.
+  check:
+    enabled: false
   # Two fetches of about 3 GB and room for growth.
   storage: 10Gi
   # The index of submissions.zip alone (a million files) takes about 220 MiB (measured 2026-12-23).

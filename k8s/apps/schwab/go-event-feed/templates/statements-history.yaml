@@ -106,5 +106,83 @@ spec:
             - name: data
               persistentVolumeClaim:
                 claimName: go-event-feed-sec-files
+---
+# The quarterly comparison of what is stored with the SEC's Financial Statement Data Set of the last quarter
+# (one request to the SEC, about 130 MB). It changes nothing, and fails when over one value in a thousand is
+# missing or differs; its log names up to 50 of them.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: go-event-feed-statements-check
+  labels:
+    app: go-event-feed
+    component: statements-check
+spec:
+  suspend: {{ not .check.enabled }}
+  # 11 AM New York on the 20th of the first month of a quarter: the SEC posts a quarter's file early in the next.
+  schedule: "0 11 20 1,4,7,10 *"
+  timeZone: America/New_York
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # a failed run is looked at and started again by hand
+      activeDeadlineSeconds: 7200
+      ttlSecondsAfterFinished: 1209600 # 14 days, for its log
+      template:
+        metadata:
+          labels:
+            app: go-event-feed
+            component: statements-check
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          # Beside the database and NATS, and off tpi1, whose internet link the live Schwab feed uses.
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - { key: kubernetes.io/hostname, operator: In, values: [dpi2, dpi3] }
+          containers:
+            - name: statements-check
+              image: "{{ $.Values.image.registry }}/{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+              command: ["./statements-check"]
+              args:
+                - "-dir"
+                - "/data/data-sets"
+                - "-max-mb-per-sec"
+                - {{ .maxMBPerSec | quote }}
+              env:
+                - name: NATS_URL
+                  value: {{ $.Values.nats.url | quote }}
+                - name: NATS_REPLICAS
+                  value: {{ $.Values.nats.replicas | quote }}
+                - name: SEC_USER_AGENT
+                  value: {{ $.Values.listings.secUserAgent | quote }}
+                - name: PGHOST
+                  value: {{ $.Values.newsWide.database.host | quote }}
+                - name: PGPORT
+                  value: {{ $.Values.newsWide.database.port | quote }}
+                - name: PGDATABASE
+                  value: {{ $.Values.newsWide.database.name | quote }}
+                - name: PGUSER
+                  value: {{ $.Values.newsWide.database.user | quote }}
+                - name: PGSSLMODE
+                  value: {{ $.Values.newsWide.database.sslMode | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: go-event-feed-db
+                      key: password
+                - name: GOMEMLIMIT
+                  value: {{ .goMemLimit | quote }}
+              resources: {{- toYaml .resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: go-event-feed-sec-files
 {{- end }}
 {{- end }}

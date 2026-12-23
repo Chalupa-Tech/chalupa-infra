@@ -19,7 +19,7 @@ servers:
 schema:
   - name: statement_values
     physicalName: public.statement_values
-    physicalType: table # tens of millions of rows after the bulk load, then some hundreds a report
+    physicalType: hypertable # partitioned by period_end, a year a chunk; about 70 million rows after the bulk load, then some hundreds a report
     properties:
       - { name: cik, physicalType: int8, required: true, primaryKey: true, description: "the filer's SEC company number" }
       - { name: accession, physicalType: int8, required: true, primaryKey: true, description: "the reporting filing: its accession number without the dashes" }
@@ -54,9 +54,9 @@ customProperties:
   - property: policy
     value:
       retention: { declared: none (migrations/047_statement_values.sql), live: none }
-      compression: none
+      compression: { declared: "7 days (migrations/047_statement_values.sql add_compression_policy on period_end, segmentby cik, checked every hour)", live: unknown }
   - property: aging
-    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+    value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
     value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts); a filer without that row is not", timeliness: "statements-live reads a report within an hour of its acceptance, when the SEC lists it", uniqueness: "(cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
@@ -68,4 +68,4 @@ customProperties:
   - property: sensitivity
     value: public market data
   - property: measure
-    value: { kind: table, target: public.statement_values }
+    value: { kind: hypertable, target: public.statement_values }

@@ -489,6 +489,11 @@ Retention, compression and refresh the repository's SQL declares, and retention 
 - public.paper_cash: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_equity: a live compression job (compress_after 7 days), and the repository's SQL declares none
 - public.paper_positions: a live compression job (compress_after 7 days), and the repository's SQL declares none
+- public.statement_values: compression compress_after 7 days declared in `data-contracts/schema-catalog.json`, no live job
+
+## Seen with no contract
+
+- table or view public.statement_facts (the chart creates it: data-contracts/schema-catalog.json)
 
 ## Datasets
 
@@ -3780,7 +3785,7 @@ Limitations: Created by migration 047_statement_values.sql. Company-specific tag
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | the ranking rig may (rig_reader); no feature reads it yet |
+| Readers | through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
 | Clock | event: none, receipt: none |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -3852,7 +3857,7 @@ Limitations: Created by migration 047_statement_values.sql. The same files read 
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | go-event-feed statements-history, as pricereader (internal/statements/db.go); the ranking rig may (rig_reader); no feature reads it yet |
+| Readers | go-event-feed statements-history, as pricereader (internal/statements/db.go); through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
 | Clock | event: none, receipt: received_at |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -3888,7 +3893,7 @@ Limitations: Created by migration 047_statement_values.sql. Counts only.
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | the ranking rig may (rig_reader); no feature reads it yet |
+| Readers | through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
 | Clock | event: none, receipt: the fetch's received_at |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -3924,7 +3929,7 @@ Limitations: Created by migration 047_statement_values.sql. Only filings that co
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | the ranking rig may (rig_reader); no feature reads it yet |
+| Readers | through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
 | Clock | event: accepted_at, receipt: the fetch's received_at (first_fetch_no) |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -3960,10 +3965,10 @@ Limitations: Created by migration 047_statement_values.sql. Standard taxonomies 
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | the ranking rig may (rig_reader); no feature reads it yet |
+| Readers | through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
 | Clock | event: period_end; accepted_at of its filing is when it was reported, receipt: the fetch's received_at (fetch_no) |
-| Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
-| Aging | tier: hot, until: forever; tier: deleted, after: never |
+| Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: (declared: 7 days (migrations/047_statement_values.sql add_compression_policy on period_end, segmentby cik, checked every hour), live: unknown) |
+| Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |
 | Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts); a filer without that row is not, timeliness: statements-live reads a report within an hour of its acceptance, when the SEC lists it, uniqueness: (cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report, alert: the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage) |

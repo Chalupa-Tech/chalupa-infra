@@ -83,6 +83,13 @@
       "scheduled": true,
       "setting": "compress_after",
       "table": "public.quotes"
+    },
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.statement_values"
     }
   ],
   "relations": [
@@ -343,7 +350,7 @@
       "name": "public.statement_submissions"
     },
     {
-      "kind": "table",
+      "kind": "hypertable",
       "name": "public.statement_values"
     },
     {

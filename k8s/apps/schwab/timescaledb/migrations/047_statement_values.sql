@@ -100,7 +100,73 @@ CREATE TABLE IF NOT EXISTS public.statement_fetch_counts (
   CHECK (stored + unchanged = declared)
 );
 
--- STORAGE
+DO $$
+DECLARE
+  bad text;
+BEGIN
+  SELECT string_agg(o.name || ' owned by ' || o.owner, ', ') INTO bad FROM (
+    SELECT c.relname::text AS name, pg_get_userbyid(c.relowner)::text AS owner FROM pg_class c
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'statement\_%'
+    UNION ALL
+    SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
+     WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'statement\_%') o
+   WHERE o.owner <> current_user;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
+  END IF;
+END $$;
+
+-- statement_values is compressed by filer: 13.5 bytes a row against 181 in a plain table, measured on 290
+-- filers' 3.5 million rows of 2026-12-23, so about 1 GB for the 69.6 million rows of the filers with a
+-- security id, not 12.6. value stays the exact decimal: floating point would save 5%. A new filing is still
+-- added in some 40 ms. The policy runs every hour so that the bulk load is compressed as it goes.
+-- The two TimescaleDB functions take "any" arguments, so they are bound once with public out of the search
+-- path, checked, run and dropped, as in 007 and 009.
+CREATE FUNCTION migrations.make_hypertable_047(target regclass) RETURNS void
+  LANGUAGE sql
+BEGIN ATOMIC
+  SELECT public.create_hypertable(target, 'period_end'::name, chunk_time_interval => '1 year'::interval,
+    create_default_indexes => false, if_not_exists => true);
+END;
+
+CREATE FUNCTION migrations.add_policy_047(target regclass) RETURNS integer
+  LANGUAGE sql
+BEGIN ATOMIC
+  SELECT public.add_compression_policy(target, '7 days'::interval, if_not_exists => true, schedule_interval => '1 hour'::interval);
+END;
+
+DO $$
+DECLARE
+  wrapper text;
+BEGIN
+  FOREACH wrapper IN ARRAY ARRAY['migrations.make_hypertable_047(regclass)', 'migrations.add_policy_047(regclass)'] LOOP
+    IF (SELECT count(*) FILTER (WHERE x.extname = 'timescaledb') || '/' || count(*)
+          FROM pg_depend d
+          LEFT JOIN pg_depend m ON m.classid = d.refclassid AND m.objid = d.refobjid AND m.deptype = 'e'
+          LEFT JOIN pg_extension x ON m.refclassid = 'pg_extension'::regclass AND x.oid = m.refobjid
+         WHERE d.classid = 'pg_proc'::regclass AND d.objid = wrapper::regprocedure
+           AND d.refclassid = 'pg_proc'::regclass) IS DISTINCT FROM '1/1' THEN
+      RAISE EXCEPTION '% did not resolve to the timescaledb function: refusing to run it', wrapper;
+    END IF;
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM timescaledb_information.hypertables
+                  WHERE hypertable_schema = 'public' AND hypertable_name = 'statement_values') THEN
+    PERFORM migrations.make_hypertable_047('public.statement_values'::regclass);
+  END IF;
+  -- A re-run must not try to change settings under compressed chunks.
+  IF NOT (SELECT compression_enabled FROM timescaledb_information.hypertables
+           WHERE hypertable_schema = 'public' AND hypertable_name = 'statement_values') THEN
+    ALTER TABLE public.statement_values SET (
+      timescaledb.compress,
+      timescaledb.compress_segmentby = 'cik',
+      timescaledb.compress_orderby = 'concept_id, unit, period_end, period_start, accession, seq, fetch_no'
+    );
+  END IF;
+  PERFORM migrations.add_policy_047('public.statement_values'::regclass);
+END $$;
+
+DROP FUNCTION migrations.make_hypertable_047(regclass);
+DROP FUNCTION migrations.add_policy_047(regclass);
 
 -- Every version of every fact, with names, and known_at: when a reader could have had it.
 --   A filing accepted by 5:30 PM New York is public when the SEC accepts it. One accepted later is published
@@ -148,22 +214,6 @@ BEGIN ATOMIC
   ORDER BY x.taxonomy, x.concept, x.unit, x.period_start, x.period_end, x.accepted_at DESC, x.accession DESC, x.seq;
 END;
 
-DO $$
-DECLARE
-  bad text;
-BEGIN
-  SELECT string_agg(o.name || ' owned by ' || o.owner, ', ') INTO bad FROM (
-    SELECT c.relname::text AS name, pg_get_userbyid(c.relowner)::text AS owner FROM pg_class c
-     WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'statement\_%'
-    UNION ALL
-    SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
-     WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'statement\_%') o
-   WHERE o.owner <> current_user;
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'refusing to adopt relations not owned by %: %', current_user, bad;
-  END IF;
-END $$;
-
 -- 020's default privileges give the store every write and grafana SELECT; the store only appends, and
 -- gives a concept its words once.
 REVOKE UPDATE, DELETE ON public.statement_fetches, public.statement_submissions, public.statement_concepts,
@@ -172,10 +222,10 @@ REVOKE INSERT, UPDATE, DELETE ON public.statement_facts FROM marketstore;
 GRANT UPDATE (label, description) ON public.statement_concepts TO marketstore;
 
 -- The rig reads values through the view only, and which filers are whole; go-event-feed's loader (as
--- pricereader) reads which companies have a security id and which filers are whole. Its quarterly check
--- compares values as filed, so it reads the view too.
+-- pricereader) reads which companies have a security id and which filers are whole, and its quarterly check
+-- (statements-check) the values as they were filed.
 GRANT SELECT ON public.statement_facts, public.statement_fetch_counts TO rig_reader;
-GRANT SELECT ON public.statement_fetches, public.statement_fetch_counts, public.statement_facts TO pricereader;
+GRANT SELECT ON public.statement_fetches, public.statement_fetch_counts, public.statement_values, public.statement_concepts TO pricereader;
 GRANT SELECT (cik) ON public.securities TO pricereader;
 
 COMMENT ON TABLE public.statement_fetches IS 'One read of the SEC''s companyfacts and submissions files. The same files read again are the same fetch.';
@@ -195,7 +245,7 @@ COMMENT ON COLUMN public.statement_submissions.raw IS 'the filing''s whole row o
 COMMENT ON COLUMN public.statement_submissions.first_fetch_no IS 'the fetch this row came from';
 COMMENT ON TABLE public.statement_concepts IS 'A number for each concept of the standard taxonomies companyfacts holds, with the SEC''s words for it.';
 COMMENT ON COLUMN public.statement_concepts.concept_id IS 'stands for the concept in statement_values';
-COMMENT ON COLUMN public.statement_concepts.taxonomy IS 'us-gaap, dei, ifrs-full, srt, invest';
+COMMENT ON COLUMN public.statement_concepts.taxonomy IS 'us-gaap, ifrs-full, dei and the SEC''s small ones (ecd, ffd, srt, invest, cef)';
 COMMENT ON COLUMN public.statement_concepts.concept IS 'the concept''s name (Assets)';
 COMMENT ON COLUMN public.statement_concepts.label IS 'the SEC''s label; NULL when it gives none';
 COMMENT ON COLUMN public.statement_concepts.description IS 'the SEC''s description; NULL when it gives none';
@@ -238,7 +288,7 @@ COMMENT ON COLUMN public.statement_fetch_counts.removed IS 'facts stored earlier
 COMMENT ON COLUMN public.statement_fetch_counts.counted_at IS 'when the counts were found to add up';
 COMMENT ON VIEW public.statement_facts IS 'statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.';
 COMMENT ON COLUMN public.statement_facts.cik IS 'the filer''s SEC company number';
-COMMENT ON COLUMN public.statement_facts.taxonomy IS 'us-gaap, dei, ifrs-full, srt, invest';
+COMMENT ON COLUMN public.statement_facts.taxonomy IS 'us-gaap, ifrs-full, dei and the SEC''s small ones (ecd, ffd, srt, invest, cef)';
 COMMENT ON COLUMN public.statement_facts.concept IS 'the concept''s name (Assets)';
 COMMENT ON COLUMN public.statement_facts.unit IS 'unit as filed (USD, shares, USD/shares)';
 COMMENT ON COLUMN public.statement_facts.period_start IS 'first day of the period; NULL for a value at a point in time';
