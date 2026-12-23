@@ -82,6 +82,7 @@ jobs:
             release:
               - '.github/workflows/release-reusable.yml'
               - '.github/workflows/build-push-reusable.yml'
+              - 'scripts/ci/changelog.py'
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
               - 'scripts/ci-tests/gitea-hosts-test.sh'
@@ -104,6 +105,7 @@ jobs:
               - 'scripts/ci/**'
               - 'scripts/ci-tests/ci-change-scope-test.sh'
               - 'scripts/ci-tests/change_scope_test.py'
+              - 'scripts/ci-tests/changelog_test.py'
               - 'scripts/ci-tests/workflow-job.py'
               - 'lint/**'
               - '.github/workflows/validate-infra.yml'
@@ -400,6 +402,9 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/ci-change-scope-test.sh
+
+      - name: Test changelog.py, the check behind Enforce Changelog
+        run: python3 scripts/ci-tests/changelog_test.py
 
   # The reusable Python CI's Tests and Lint jobs, run through workflow-job.py
   # with the ruff and Semgrep versions the workflow pins. Its real run is a

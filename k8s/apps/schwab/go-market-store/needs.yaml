@@ -10,3 +10,5 @@ migrations:
   - "042_read_applied_migrations"
   # The table that market-store-instruments writes.
   - "043_instrument_snapshots"
+  # Every listing row is written with k1_status, k1_basis and k1_accession.
+  - "045_k1_issuers"

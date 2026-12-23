@@ -226,6 +226,33 @@ CODE = {"main.go": "package main\n// x\n"}
 
 
 class Classes(Case):
+    def promotion(self, **change):
+        """A pull request that promotes two entry files, as changelog.py does
+        it but for `change`."""
+        entries = {"changes/a.md": "### Added\n\n- a\n", "changes/b.md": "### Fixed\n\n- b\n"}
+        promoted = cs.changelog.join(CHANGELOG, entries, "0.2.0", "2026-12-13")
+        self.build({"CHANGELOG.md": promoted, **dict.fromkeys(entries), **change},
+                   base_files={"main.go": "package main\n", "CHANGELOG.md": CHANGELOG, **entries})
+        return promoted
+
+    def test_a_promotion_of_entry_files(self):
+        self.promotion()
+        self.assertEqual(self.klass(), "version-only")
+
+    def test_a_promotion_that_does_anything_else_is_code(self):
+        promoted = self.promotion()
+        for change in ({"CHANGELOG.md": promoted.replace("- b", "- c")}, {"changes/b.md": "### Fixed\n\n- b2\n"}, CODE,
+                       {"CHANGELOG.md": promoted + "\n"}):
+            with self.subTest(change=change):
+                self.tearDown()
+                self.setUp()
+                self.promotion(**change)
+                self.assertEqual(self.klass(), "code")
+
+    def test_a_new_entry_file_is_code(self):
+        self.build({"changes/a.md": "### Added\n\n- a\n"})
+        self.assertEqual(self.klass(), "code")
+
     def test_version_heading_inserted_under_unreleased(self):
         self.build({"CHANGELOG.md": CHANGELOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.2.0] - 2026-12-13\n")})
         self.assertEqual(self.klass(), "version-only")

@@ -68,11 +68,19 @@ new_case() {
   git config user.email t@example.com
   git config user.name test
   git remote add origin "$CASE_DIR/origin.git"
+  tools
   changelog "" "## [0.13.0] - 2026-05-18
 - old"
   git add -A
   git commit -qm "release: v0.13.0"
   git tag -a v0.13.0 -m v0.13.0
+}
+
+# The changelog script where the workflow checks it out, left out of `git add -A`.
+tools() {
+  mkdir -p .ci-tools/scripts/ci
+  cp "$ROOT/scripts/ci/changelog.py" .ci-tools/scripts/ci/
+  echo .ci-tools >> .git/info/exclude
 }
 
 # changelog <unreleased body> <rest>
@@ -213,6 +221,7 @@ git init -q --bare "$CASE_DIR/origin.git"
 git init -q -b main "$CASE_DIR/repo"; cd "$CASE_DIR/repo"
 git config user.email t@example.com; git config user.name test
 git remote add origin "$CASE_DIR/origin.git"
+tools
 changelog "- new" "## [0.1.0] - 2026-01-01
 - old"
 commit "feat: first (#1)"
@@ -495,6 +504,177 @@ run_step
 check "exit 1" rc_is 1
 check "names the tag that does not resolve" has log "::error::Release tag v0.14.0 does not resolve to a commit"
 check "no PR from the older tag" lacks gh "gh pr create"
+
+# --- Entries that are files (platform phase 174) ------------------------------
+
+entry() { mkdir -p changes; printf '%s\n' "$2" > "changes/$1.md"; }
+promoted() { git --git-dir="$CASE_DIR/origin.git" show "ci/promote-v$1:CHANGELOG.md"; }
+today=$(date -u +%Y-%m-%d)
+same() { diff "$CASE_DIR/want" "$CASE_DIR/got"; }
+
+# F1. Two branches cut from the same main, each with an entry, merge one after
+# the other with no conflict; the promotion holds both and deletes the files.
+new_case files-two-branches
+git switch -qc one; entry one "### Added
+
+- one"; commit "one"
+git switch -q main; git switch -qc two; entry two "### Fixed
+
+- two"; commit "two"
+git switch -q main
+for b in one two; do
+  check "$b merges" git merge -q --squash "$b"
+  commit "feat: $b"
+done
+run_step
+check "exit 0" rc_is 0
+check "this run tags nothing" has out "skip=true"
+promoted 0.14.0 > "$CASE_DIR/got"
+cat > "$CASE_DIR/want" <<EOF2
+# Changelog
+
+## [Unreleased]
+
+## [0.14.0] - $today
+
+### Added
+
+- one
+
+### Fixed
+
+- two
+
+## [0.13.0] - 2026-05-18
+- old
+EOF2
+check "the changelog is what lines under [Unreleased] would have given" same
+check "the files are gone" bash -c "! git --git-dir='$CASE_DIR/origin.git' cat-file -e ci/promote-v0.14.0:changes 2>/dev/null"
+check "nothing else changed" bash -c "[[ \$(git diff --name-only HEAD~1 | sort | tr '\n' ' ') == 'CHANGELOG.md changes/one.md changes/two.md ' ]]"
+
+# F2. The promotion merged: its version is tagged.
+git switch -q main; git merge -q --squash ci/promote-v0.14.0 >/dev/null
+commit "chore: promote Unreleased to v0.14.0 (#42)"
+run_step
+check "exit 0" rc_is 0
+check "releases it" has out "version=0.14.0"
+
+# F3. An entry merged after the promotion was made and before it merged: no
+# tag, since the notes do not have it. Moving it under the version releases.
+new_case files-left-behind
+entry late "### Added
+
+- late"
+changelog "" "## [0.14.0] - 2026-11-16
+- thing
+
+## [0.13.0] - 2026-05-18"
+commit "chore: promote Unreleased to v0.14.0 (#42)"
+run_step
+check "exit 1" rc_is 1
+check "hands on no version" lacks out "version="
+check "names the entry" has log "changes/late.md"
+commit "docs: later"
+run_step
+check "the next push stops too" rc_is 1
+check "hands on no version" lacks out "version="
+git rm -qr changes
+changelog "" "## [0.14.0] - 2026-11-16
+- thing
+
+### Added
+
+- late
+
+## [0.13.0] - 2026-05-18"
+commit "docs: move the entry under 0.14.0"
+run_step
+check "released once it is moved" has out "version=0.14.0"
+
+# F4. The same for a version cut by hand.
+new_case files-explicit-version
+entry late "### Added
+
+- late"
+printf '# Changelog\n\n## [0.15.0] - 2026-11-16\n- x\n' > CHANGELOG.md
+commit "release: v0.15.0"
+run_step
+check "exit 1" rc_is 1
+check "hands on no version" lacks out "version="
+
+# F5. Both forms at once: the lines under [Unreleased] first.
+new_case files-both-forms
+entry new "### Fixed
+
+- new form"
+changelog "- old form" "## [0.13.0] - 2026-05-18
+- old"
+commit "fix: both"
+run_step
+check "exit 0" rc_is 0
+promoted 0.13.1 | sed -n '3,12p' > "$CASE_DIR/got"
+cat > "$CASE_DIR/want" <<EOF2
+## [Unreleased]
+
+## [0.13.1] - $today
+
+- old form
+
+### Fixed
+
+- new form
+
+EOF2
+check "holds both" same
+
+# F6. Anything in changes/ that is no plain entry stops the release.
+bad_entry() {
+  new_case "files-bad-$1"
+  entry good "### Added
+
+- good"
+  eval "$2"
+  commit "feat: thing"
+  run_step
+  check "exit 1" rc_is 1
+  check "hands on no version" lacks out "version="
+  check "opens no promotion" lacks gh "pr create"
+  check "says which file" has log "$3"
+}
+bad_entry not-text 'printf "### Added\n\n- \xff\n" > changes/bad.md' "changes/bad.md is not UTF-8"
+bad_entry link 'ln -s good.md changes/bad.md' "changes/bad.md"
+bad_entry folder 'mkdir changes/bad; echo x > changes/bad/x.md' "changes/bad"
+bad_entry empty ': > changes/bad.md' "changes/bad.md is empty"
+bad_entry name 'echo x > changes/bad.txt' "changes/bad.txt"
+
+# F7. Entries wait, and nothing since the tag cuts a release: a warning.
+new_case files-untyped
+entry one "### Added
+
+- one"
+commit "chore: thing"
+run_step
+check "exit 0" rc_is 0
+check "warns" has log "0 line(s) under [Unreleased] and 1 file(s) in changes/"
+
+# F8. The last release left no [Unreleased] heading: the next one adds it.
+new_case files-no-heading
+printf '# Changelog\n\n## [0.13.0] - 2026-05-18\n- old\n' > CHANGELOG.md
+entry one "### Added
+
+- one"
+commit "feat: thing"
+run_step
+check "exit 0" rc_is 0
+promoted 0.14.0 | grep '^#' > "$CASE_DIR/got"
+cat > "$CASE_DIR/want" <<EOF2
+# Changelog
+## [Unreleased]
+## [0.14.0] - $today
+### Added
+## [0.13.0] - 2026-05-18
+EOF2
+check "promotes" same
 
 echo "release-detect-version: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]
