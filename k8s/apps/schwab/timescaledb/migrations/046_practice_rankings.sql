@@ -59,8 +59,8 @@ CREATE TABLE IF NOT EXISTS public.practice_ranking_runs (
   ids_as_of        date,
   vendor_tags      text[]      NOT NULL CHECK (cardinality(vendor_tags) > 0),
   subscription_ids text[]      NOT NULL DEFAULT '{}',
-  document         jsonb       NOT NULL CHECK (jsonb_typeof(document) = 'object' AND document ->> 'kind' = 'preview'
-                                               AND document -> 'practice' = 'true' AND NOT document ? 'scores'),
+  document         jsonb       NOT NULL CHECK (coalesce(jsonb_typeof(document) = 'object' AND document ->> 'kind' = 'preview'
+                                               AND document -> 'practice' = 'true' AND NOT document ? 'scores', false)),
   document_sha256  bytea       NOT NULL CHECK (length(document_sha256) = 32) UNIQUE,
   CONSTRAINT practice_ranking_runs_free CHECK (public.forward_log_tags_free(vendor_tags, subscription_ids))
 );

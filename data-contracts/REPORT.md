@@ -410,10 +410,10 @@ By its contract, something would show the loss, but only to someone who looks; n
 - [order_status_history](#timescaledb-market-public-order-status-history) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [orders](#timescaledb-market-public-orders) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerTerminatedMessage for a message market-store-account terminates, and NatsMarketStoreSkippedMessage for one the shared market-store consumer refuses or cannot read (it acknowledges it as skipped); NatsConsumerBacklog for a message redelivered for ever
 - [position_snapshots](#timescaledb-market-public-position-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
-- [practice_ranking_lists](#timescaledb-market-public-practice-ranking-lists) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows
-- [practice_ranking_models](#timescaledb-market-public-practice-ranking-models) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows
-- [practice_ranking_runs](#timescaledb-market-public-practice-ranking-runs) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows
-- [practice_ranking_scores](#timescaledb-market-public-practice-ranking-scores) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows
+- [practice_ranking_lists](#timescaledb-market-public-practice-ranking-lists) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows
+- [practice_ranking_models](#timescaledb-market-public-practice-ranking-models) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows
+- [practice_ranking_runs](#timescaledb-market-public-practice-ranking-runs) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows
+- [practice_ranking_scores](#timescaledb-market-public-practice-ranking-scores) (timescaledb): the contract records the signal as: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows
 - [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) (timescaledb): the contract records the signal as: marketstore_fundamental_messages_total{outcome}; schwab_feed_nats_publish_errors_total
 - [quotes](#timescaledb-market-public-quotes) (timescaledb): the contract records its alerts as: none on the counters; NatsMarketStoreSkippedMessage for a message the market-store consumer refuses or cannot read; NatsConsumerBacklog for a message redelivered for ever
 - [securities](#timescaledb-market-public-securities) (timescaledb): the contract records its alerts as: none; ListingDayMissing watches the snapshot it is made from, not this job
@@ -3042,7 +3042,7 @@ Limitations: Created by migration 046_practice_rankings.sql. PRACTICE ONLY. list
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a run whole at commit: its number of lists and models and each list's number of names are checked by the database, and the rig compares the sha256 of the document made again from the rows, timeliness: written as the run ends; runs are on request, on no schedule, uniqueness: (run_id, list_no), validity: a run and every child row in one transaction (trigger on the run row's xmin); never updated or deleted (triggers); free data only |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows, alert: none |
+| Loss signal | signal: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows, alert: none |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -3078,7 +3078,7 @@ Limitations: Created by migration 046_practice_rankings.sql. PRACTICE ONLY. A mo
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a run whole at commit: its number of lists and models and each list's number of names are checked by the database, and the rig compares the sha256 of the document made again from the rows, timeliness: written as the run ends; runs are on request, on no schedule, uniqueness: (run_id, place), validity: a run and every child row in one transaction (trigger on the run row's xmin); never updated or deleted (triggers); free data only |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows, alert: none |
+| Loss signal | signal: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows, alert: none |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -3114,7 +3114,7 @@ Limitations: Created by migration 046_practice_rankings.sql. It proves nothing a
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a run whole at commit: its number of lists and models and each list's number of names are checked by the database, and the rig compares the sha256 of the document made again from the rows, timeliness: written as the run ends; runs are on request, on no schedule, uniqueness: (run_id); document_sha256, validity: a run and every child row in one transaction (trigger on the run row's xmin); never updated or deleted (triggers); free data only |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows, alert: none |
+| Loss signal | signal: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows, alert: none |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -3150,7 +3150,7 @@ Limitations: Created by migration 046_practice_rankings.sql. PRACTICE ONLY. A sc
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: a run whole at commit: its number of lists and models and each list's number of names are checked by the database, and the rig compares the sha256 of the document made again from the rows, timeliness: written as the run ends; runs are on request, on no schedule, uniqueness: (run_id, list_no, rank), validity: a run and every child row in one transaction (trigger on the run row's xmin); never updated or deleted (triggers); free data only |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
-| Loss signal | signal: the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows, alert: none |
+| Loss signal | signal: the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows, alert: none |
 | Alerts | none |
 | Sensitivity | public market data |
 | Retention | unlimited |

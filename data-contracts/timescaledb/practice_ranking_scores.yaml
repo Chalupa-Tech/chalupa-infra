@@ -53,7 +53,7 @@ customProperties:
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows", alert: "none" }
+    value: { signal: "the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows", alert: "none" }
   - property: alerts
     value: none
   - property: sensitivity

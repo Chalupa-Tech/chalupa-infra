@@ -1348,6 +1348,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^schwab_asset_types:(UPDATE
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^instrument_snapshots:(UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 040 takes every write on the NYSE closures away from the store: only a migration writes the calendar.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^nyse_closures:(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
+# 046 takes the practice rankings away from the store, reading included.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^practice_ranking_(runs|lists|models|scores):' | paste -sd ' ' -)"
 # 033 takes the live account's tables away from grafana (checked in its own section).
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
@@ -3068,6 +3070,26 @@ bad046 "ids of a listing that was not read" "was not read" "$(run046 $P2 0 0 "'2
 some_id="$(sql "SELECT min(security_id) FROM securities")" read046="$(sql "SELECT max(snapshot_date) FROM security_id_runs WHERE NOT skipped")"
 bad046 "an id with no day" "did not have on no day" "$start046; $(score046 $P2 1 2 BBB 0.4 "$some_id")"
 bad046 "an id its symbol did not have" "did not have on" "$(run046 $P2 1 1 "'$read046'"); $(list046 $P2 1 1); $(model046 $P2 1 1); $(score046 $P2 1 1 NOSUCH46 0.5 "$some_id")"
+bad046 "a run whose document is no preview" "violates check constraint" "$(run046 $P2 0 0 | sed 's/{"kind": "preview", "practice": true}/{}/')"
+# Two runs on two listing days: one company renamed, one symbol handed to another company, one name gone and one new.
+P3=46000000-0000-0000-0000-000000000003 P4=46000000-0000-0000-0000-000000000004
+sql "INSERT INTO security_id_runs (snapshot_date, run_id, listed, minted, renamed, returned, gone, new_number, handed_over, ambiguous)
+     SELECT d, gen_random_uuid(), 3, 0, 0, 0, 0, 0, 0, 0 FROM unnest(ARRAY[DATE '2091-01-01', DATE '2091-01-02']) d"
+made046() { sql "INSERT INTO securities (name, security_class, first_seen, first_run_id, minted_for) VALUES ('$1', 'common', '2091-01-01', gen_random_uuid(), 'new_symbol') RETURNING security_id"; }
+named046() { sql "INSERT INTO security_symbols (security_id, source, symbol, valid_from, valid_to) VALUES ($1, 'schwab', '$2', '$3', $4)"; }
+r46="$(made046 R)" s46="$(made046 S)" t46="$(made046 T)" u46="$(made046 U)"
+named046 "$r46" RENA 2091-01-01 "'2091-01-01'"
+named046 "$r46" RENB 2091-01-02 NULL
+named046 "$s46" STAY 2091-01-01 NULL
+named046 "$t46" HAND 2091-01-01 "'2091-01-01'"
+named046 "$u46" HAND 2091-01-02 NULL
+pw046 "$(run046 $P3 1 1 "'2091-01-01'"); $(list046 $P3 1 4); $(model046 $P3 1 1); $(score046 $P3 1 1 RENA 4 "$r46"); $(score046 $P3 1 2 STAY 3 "$s46"); $(score046 $P3 1 3 LEFT 2); $(score046 $P3 1 4 HAND 1 "$t46")" \
+  || fail "046: a run with its symbols' own ids was refused"
+pw046 "$(run046 $P4 1 1 "'2091-01-02'"); $(list046 $P4 1 4); $(model046 $P4 1 1); $(score046 $P4 1 1 STAY 4 "$s46"); $(score046 $P4 1 2 RENB 3 "$r46"); $(score046 $P4 1 3 JOIN 2); $(score046 $P4 1 4 HAND 1 "$u46")" \
+  || fail "046: the later run with its symbols' own ids was refused"
+bad046 "an id of the day before" "did not have on 2091-01-02" "$(run046 $P2 1 1 "'2091-01-02'"); $(list046 $P2 1 1); $(model046 $P2 1 1); $(score046 $P2 1 1 HAND 1 "$t46")"
+moved046="$(sql "SELECT concat_ws(' ', in_both, rank_correlation, kept_top_10, joined, gone) FROM practice_ranking_change('$P3', '$P4')")"
+[ "$moved046" = "2 -1 2 {JOIN,HAND} {LEFT,HAND}" ] || fail "046: the change between two runs reads as $moved046"
 for write in "UPDATE practice_ranking_runs SET image = 'x'" "DELETE FROM practice_ranking_scores" "TRUNCATE practice_ranking_runs CASCADE"; do
   if out="$(sql "$write" 2>&1)"; then fail "046: the owner may run: $write"; fi
   grep -q 'insert-only' <<<"$out" || fail "046: $write failed for another reason: $out"
@@ -3080,7 +3102,7 @@ done
              AND NOT attisdropped AND col_description(attrelid, attnum) IS NULL")" ] || fail "046: a column has no comment"
 sql "DELETE FROM migrations.schema_migrations WHERE name = '046_practice_rankings.sql'"
 out="$(migrate 2>&1)" || fail "046 re-run: $out"
-[ "$(sql "SELECT (SELECT count(*) FROM practice_ranking_runs) || ' ' || (SELECT count(*) FROM practice_ranking_scores)")" = "1 2" ] || fail "046 re-run changed the rows"
+[ "$(sql "SELECT (SELECT count(*) FROM practice_ranking_runs) || ' ' || (SELECT count(*) FROM practice_ranking_scores)")" = "3 10" ] || fail "046 re-run changed the rows"
 
 echo "== the data register's catalog queries run on this database, with a planned job on no table and two tables with no chunk"
 sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"

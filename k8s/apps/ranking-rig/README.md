@@ -54,7 +54,7 @@ It finds a changed row, and a missing one anywhere but at the end of the log: wi
 `rig preview` and `rig import-preview` store practice rankings (migration 046) as `practice_ranking_writer`: INSERT and SELECT on the four `practice_ranking_` tables, and nothing else.
 No Job template names it. `rig_job.py preview` and `rig_job.py import-preview` add the Secret `practice-ranking-writer-db` to their own Jobs, and take out the forward log's login, the rig's storage settings and its volume.
 The SecretStore reads it through a third policy, `ranking-rig-practice-policy`, for one path, `secret/data/schwab-ddowell/timescaledb/practice_ranking_writer`; the timescaledb chart gives CloudNativePG the same value.
-It is seeded before the timescaledb chart first syncs the role:
+Before the timescaledb chart first syncs the role, Ansible's `openbao_setup` (`platform_setup.yml`) writes the policy and adds it to `ranking-rig-role`, and the password is seeded:
 
 ```
 bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/practice_ranking_writer password=-'
