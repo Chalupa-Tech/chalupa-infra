@@ -11,7 +11,8 @@
 --
 -- So one symbol under the same name keeps its id whatever its class, from one listing to the next and when it comes back
 -- after an absence. The numbers still decide as before: another kind with another company number is another security, and so
--- is a company matched by name whose number turns out to be another. Another kind under another name is still a new id, and so is a symbol renamed on the very day its kind changes.
+-- is a company matched by name whose number turns out to be another. Another kind under another name is still a new id,
+-- and so is a symbol renamed on the very day its kind changes.
 -- Nothing changes while the class comes from the name alone. This replaces the correction in place that the comments of
 -- 036 and 041 call migration 037: there is none, and the number stays unused.
 --
