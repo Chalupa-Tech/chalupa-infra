@@ -81,7 +81,7 @@ groups = [g for g in rule["spec"]["groups"] if g["name"] == "model-tables"]
 assert len(groups) == 1, "model-tables group missing"
 rules = groups[0]["rules"]
 names = [r["alert"] for r in rules]
-assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "PriceFetchFailed", "PriceRowsSkipped",
+assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "AssetTypesStale", "PriceFetchFailed", "PriceRowsSkipped",
                  "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
                  "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing"], names
@@ -123,7 +123,9 @@ monthly = rig["rig-monthly"]
 assert (monthly["schedule"], monthly["timeZone"]) == ("30 1,6,8 1-3 * *", "America/New_York"), monthly["schedule"]
 assert "go-schwab-feed-prices-month-end" not in cronjobs("feed-old.yaml"), "a feed that does not know PRICES_MONTH_END has the month-end CronJob"
 assert "go-schwab-feed-asset-types" not in cronjobs("feed-new.yaml"), "a feed that does not know asset-types has its CronJob"
-assert not feed["go-schwab-feed-asset-types"].get("suspend"), "go-schwab-feed-asset-types is suspended"
+types = feed["go-schwab-feed-asset-types"]
+assert not types.get("suspend"), "go-schwab-feed-asset-types is suspended"
+assert (types["schedule"], types["timeZone"]) == ("15 20 * * *", "America/New_York"), "AssetTypesStale allows for a nightly run"
 load = cronjobs("feed-new.yaml")["go-schwab-feed-prices-month-end"]
 assert feed["go-schwab-feed-prices-month-end"]["suspend"] is False, "the month-end load is suspended"
 # A run that starts as late as it may and then hangs must be gone, with its

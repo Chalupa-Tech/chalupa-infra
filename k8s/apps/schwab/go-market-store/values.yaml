@@ -16,6 +16,12 @@ database:
   name: market
   user: marketstore
 
+# LISTING_TYPES_FROM_SOURCES: a listed security's type from Schwab's asset type and the SEC's filings as well as its
+# name (market-data phase 54a; on with migration 037). Do not just turn it off: typed by name again, 49 securities
+# would get new ids within the hour. scripts/timescaledb/undo-037-security-classes.sql has the steps, in order.
+listings:
+  typesFromSources: true
+
 # A market-store-prices batch (20 messages of up to 2,000 rows each) is decoded and staged at once:
 # 64Mi was OOMKilled on the first watchlist load (session 397), with 11Mi in use at rest.
 resources:

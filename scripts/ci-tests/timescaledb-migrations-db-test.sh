@@ -2380,6 +2380,72 @@ sql "SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.j
 sql "DELETE FROM security_symbols; DELETE FROM security_id_runs; DELETE FROM securities"
 [ "$(sql "SELECT count(*) FROM listing_snapshot_complete_runs WHERE snapshot_date >= DATE '2090-01-01'")" = 0 ] || fail "031 fixture: listing runs after 2090 are there already"
 sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs; DELETE FROM listing_snapshots"
+
+echo "== 49 classes corrected in place (037): no new ids when the snapshot takes the new types, and back again"
+[ "$(sql "SELECT count(*) FROM migrations.schema_migrations WHERE left(name, 3) = '037'")" = 1 ] || fail "037 is not recorded on a database built anew"
+file037="$(ls "$chart"/migrations/037_*.sql)" undo037="$chart/../../../../scripts/timescaledb/undo-037-security-classes.sql"
+list037() { grep -oE "\([0-9]+, '[A-Z.]+', '[a-z]+', '[a-z]+'\)" "$1" | paste -sd, -; }
+[ "$(list037 "$file037")" = "$(list037 "$undo037")" ] || fail "037 and its undo list different securities"
+[ "$(list037 "$file037" | grep -o "([0-9]" | wc -l | tr -d ' ')" = 49 ] || fail "037 does not list 49 securities"
+# Each case runs in a transaction that is rolled back: the 49 as they were on 2026-12-21, read by the job, with the facts stored.
+cat >"$work/037-setup.sql" <<SQL
+\\set ON_ERROR_STOP on
+SET client_min_messages = notice;
+BEGIN;
+SET LOCAL search_path = public, pg_temp;
+CREATE TEMP TABLE m037 ON COMMIT DROP AS SELECT * FROM (VALUES $(list037 "$file037")) v(security_id, symbol, was, becomes);
+-- One listing run: the 49 under the classes of a column of m037, with the SEC's word on each company.
+CREATE FUNCTION pg_temp.list037(day date, run uuid, cls text) RETURNS void LANGUAGE plpgsql AS \$f\$
+BEGIN
+  INSERT INTO public.listing_snapshot_runs (run_id, snapshot_date, status) VALUES (run, day, 'loading');
+  INSERT INTO public.listing_snapshots (run_id, snapshot_date, source, symbol, name, is_etf, is_test_issue, security_class, raw, received_at)
+    SELECT run, day, CASE WHEN m.symbol = 'AMX' THEN 'nasdaqlisted' ELSE 'otherlisted' END, m.symbol, m.symbol || ' Company', false, false,
+           CASE cls WHEN 'was' THEN m.was ELSE m.becomes END, '{}', now() FROM m037 m;
+  INSERT INTO public.listing_snapshots (run_id, snapshot_date, source, symbol, name, cik, security_class, files_fund_forms, is_registered_fund, is_bdc, raw, received_at)
+    SELECT run, day, 'sec_company_tickers', replace(m.symbol, '.', '-'), m.symbol || ' Company', 900000 + m.security_id, 'other',
+           m.becomes = 'fund', m.becomes = 'fund', false, '{}', now() FROM m037 m
+     WHERE m.symbol <> current_setting('m037.unread', true) OR current_setting('m037.unread', true) IS NULL;
+  INSERT INTO public.listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
+    SELECT run, day, (SELECT jsonb_object_agg(c.source, c.n) FROM (SELECT source, count(*) n FROM public.listing_snapshots WHERE run_id = run GROUP BY 1) c), 'complete', now();
+END \$f\$;
+INSERT INTO securities (security_id, name, security_class, is_etf, cik, first_seen, first_run_id, minted_for) OVERRIDING SYSTEM VALUE
+  SELECT security_id, symbol || ' Company', was, false, 900000 + security_id, '2090-01-01', '00000000-0000-0000-0000-000000000371', 'first_run' FROM m037;
+INSERT INTO security_symbols (security_id, source, symbol, valid_from) SELECT security_id, 'listing', symbol, '2090-01-01' FROM m037;
+INSERT INTO security_id_runs (snapshot_date, run_id, listed, minted, renamed, returned, gone, new_number, handed_over, ambiguous)
+  VALUES ('2090-01-01', '00000000-0000-0000-0000-000000000371', 49, 49, 0, 0, 0, 0, 0, 0);
+INSERT INTO schwab_asset_types (symbol, asset_main_type, asset_sub_type, observed_at, received_at, source)
+  SELECT symbol, 'EQUITY', CASE becomes WHEN 'adr' THEN 'ADR' WHEN 'fund' THEN 'CEF' ELSE 'COE' END, now() - INTERVAL '1 hour', now(), 't037' FROM m037;
+SQL
+listed037="SELECT pg_temp.list037('2090-01-01', '00000000-0000-0000-0000-000000000371', 'was');"
+next037="SELECT pg_temp.list037('2090-01-02', '00000000-0000-0000-0000-000000000372', 'becomes');"
+minted037="SELECT assign_security_ids(NULL, NULL); SELECT 'minted ' || minted || ' handed ' || handed_over FROM security_id_runs WHERE snapshot_date = '2090-01-02';"
+run037="SET LOCAL search_path = public, pg_temp; \\i $file037
+DROP TABLE IF EXISTS pg_temp.fix;
+SET LOCAL search_path = public, pg_temp;"
+undone037="SET LOCAL search_path = public, pg_temp; \\i $undo037
+DROP TABLE pg_temp.fix;
+SET LOCAL search_path = public, pg_temp;"
+classes037="SELECT count(*) FILTER (WHERE s.security_class = m.becomes) || ' new, ' || count(*) FILTER (WHERE s.security_class = m.was) || ' old' FROM m037 m JOIN securities s USING (security_id);"
+case037() { { cat "$work/037-setup.sql"; printf '%s\n' "$@" 'ROLLBACK;'; } >"$work/037.sql"; psql --no-psqlrc -Atq -d "$db" -f "$work/037.sql" 2>&1; }
+gives037() { local what="$1" want="$2" out; shift 2; out="$(case037 "$@")" || fail "037: $what: $out"; grep -qF "$want" <<<"$out" || fail "037: $what gives no '$want': $out"; }
+stops037() { local what="$1" want="$2" out; shift 2; if out="$(case037 "$@")"; then fail "037: $what was taken: $out"; fi; grep -qF "$want" <<<"$out" || fail "037: wrong refusal of $what: $out"; }
+gives037 "the switch without 037" "minted 49 handed 49" "$listed037" "$next037" "$minted037"
+gives037 "037" "49 new, 0 old" "$listed037" "$run037" "$classes037"
+gives037 "the switch after 037" "minted 0 handed 0" "$listed037" "$run037" "$next037" "$minted037"
+gives037 "037 run twice" "49 new, 0 old" "$listed037" "$run037" "$next037" "$run037" "$classes037"
+stops037 "a run the id job has not read" "is not read by the id job yet" "$listed037" "$next037" "$run037"
+stops037 "a class that is another by now" "measure again: BP" "$listed037" "UPDATE securities SET security_class = 'unit' WHERE security_id = 1667;" "$run037"
+stops037 "a symbol that moved on" "measure again: BP" "$listed037" "UPDATE security_symbols SET valid_to = '2090-01-01' WHERE symbol = 'BP';" "$run037"
+stops037 "another type at Schwab" "measure again: BNS, HSBC" "$listed037" "UPDATE schwab_asset_types SET asset_sub_type = 'PRF' WHERE symbol IN ('HSBC', 'BNS') AND source = 't037';" "$run037"
+stops037 "a type Schwab gave 8 days ago" "measure again: TM" "$listed037" "UPDATE schwab_asset_types SET observed_at = now() - INTERVAL '8 days' WHERE symbol = 'TM' AND source = 't037';" "$run037"
+stops037 "a fund the SEC's facts do not name yet" "measure again: LDP" "SET LOCAL m037.unread = 'LDP';" "$listed037" "$run037"
+stops037 "BNS without the SEC's facts" "measure again: BNS" "SET LOCAL m037.unread = 'BNS';" "$listed037" "$run037"
+gives037 "the undo" "0 new, 49 old" "$listed037" "$run037" "$undone037" "$classes037"
+gives037 "the undo of 48" "48 classes put back; left as they are: BP unit" "$listed037" "$run037" "UPDATE securities SET security_class = 'unit' WHERE security_id = 1667;" "$undone037"
+stops037 "the undo while the job runs" "pause the job" "$listed037" "$run037" "SELECT alter_job(job_id, scheduled => true) FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids';" "$undone037"
+[ "$(sql "SELECT count(*) FROM securities")" = 0 ] || fail "037's cases left rows behind"
+
+echo "== security ids (031), the matching rules"
 listing031() {  # date, then each row as symbol|name|class|cik ("" for none); T_ is a test issue
   local day="$1" run p symbol name class cik test src; shift
   run="$(sql "SELECT gen_random_uuid()")"

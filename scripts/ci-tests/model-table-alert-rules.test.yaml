@@ -338,6 +338,97 @@ tests:
         alertname: ListingRowsSkipped
         exp_alerts: []
 
+  - name: 'AssetTypesStale: one night missed is quiet, two fire, however fresh other messages are'
+    interval: 5m
+    input_series:
+      - series: 'marketstore_last_event_timestamp{namespace="schwab-ddowell", type="asset_types", pod="ms-1"}'
+        values: '3600x1200'
+      - series: 'marketstore_last_event_timestamp{namespace="schwab-ddowell", type="quote", pod="ms-1"}'
+        values: '0+300x2400'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: AssetTypesStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: AssetTypesStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+
+  - name: 'AssetTypesStale: a nightly message keeps it quiet, and its return ends it'
+    interval: 5m
+    input_series:
+      - series: 'marketstore_last_event_timestamp{namespace="schwab-ddowell", type="asset_types", pod="ms-1"}'
+        values: '3600x287 90000x287 176400x864 432000x100'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: AssetTypesStale
+        exp_alerts: []
+      - eval_time: 98h
+        alertname: AssetTypesStale
+        exp_alerts: []
+      - eval_time: 102h
+        alertname: AssetTypesStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+      - eval_time: 121h
+        alertname: AssetTypesStale
+        exp_alerts: []
+
+  - name: 'AssetTypesStale: a restart of the store hides neither the last time nor its age'
+    interval: 5m
+    input_series:
+      - series: 'marketstore_last_event_timestamp{namespace="schwab-ddowell", type="asset_types", pod="ms-1"}'
+        values: '3600x300'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: AssetTypesStale
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: AssetTypesStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+
+  - name: 'AssetTypesStale: no message in 3 days, or never, fires'
+    interval: 5m
+    input_series:
+      - series: 'marketstore_last_event_timestamp{namespace="schwab-ddowell", type="asset_types", pod="ms-1"}'
+        values: '3600x12'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: AssetTypesStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: AssetTypesStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+      - eval_time: 75h
+        alertname: AssetTypesStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+
+  - name: 'AssetTypesStale: only other messages'
+    interval: 5m
+    input_series:
+      - series: 'marketstore_last_event_timestamp{namespace="schwab-ddowell", type="quote", pod="ms-1"}'
+        values: '0+300x2400'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: AssetTypesStale
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              severity: warning
+
   - name: 'PriceFetchFailed, a first count of any size in an old process (marketstore_price_fetches_total)'
     interval: 1m
     input_series:

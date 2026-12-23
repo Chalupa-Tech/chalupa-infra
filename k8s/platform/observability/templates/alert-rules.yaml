@@ -1101,6 +1101,25 @@ spec:
             summary: "No complete listing snapshot for today: it is lost at midnight New York"
             description: "Since 9:00 PM New York either go-event-feed has finished no listing run or go-market-store has completed none, and the files of a past day cannot be fetched again. Before midnight New York: check the go-event-feed log for 'listing snapshot', then restart go-event-feed, which takes a day that is due and not recorded as soon as it starts. If the log says 'listing snapshot already published', go-event-feed sent the day and go-market-store did not complete it: check go-market-store and the market-store-listings consumer first; a fresh run needs the day's key deleted from bucket LISTINGS_STATE before the restart."
 
+        # Schwab's asset types come every night at 8:15 PM New York and type the
+        # listing snapshot; the store reads none older than 7 days. A run
+        # Kubernetes skips leaves no Job, so CronJobFailed says nothing. 50
+        # hours is two nights missed. max_over_time keeps the time across a
+        # restart of the store, which drops the series until the next message.
+        - alert: AssetTypesStale
+          expr: |
+            (
+              time() - max by (namespace) (max_over_time(marketstore_last_event_timestamp{namespace="schwab-ddowell",type="asset_types"}[3d]))
+            ) > 50 * 3600
+            or
+            max by (namespace) (absent_over_time(marketstore_last_event_timestamp{namespace="schwab-ddowell",type="asset_types"}[3d]))
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Schwab's asset types have not been stored for two nights"
+            description: "go-market-store has stored no market.asset_types message for over 50 hours. After 7 days without one, new listings are typed by their names alone, and a security whose type then changes gets a new id. `kubectl -n schwab-ddowell get cronjob,jobs | grep asset-types` (daily, 8:15 PM New York): it failed, missed its slot, is suspended, or is gone, as after a rollback of go-schwab-feed below v0.28.0. If its last Job succeeded, look at go-market-store and its consumer market-store. Starting a Job from the CronJob at any hour repairs it."
+
         - alert: PriceFetchFailed
           expr: |
             {{- include "modelTables.counted" (dict "s" "marketstore_price_fetches_total{outcome=\"failed\"}" "by" "namespace, kind") | nindent 12 }}
