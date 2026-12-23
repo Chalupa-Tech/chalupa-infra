@@ -43,6 +43,12 @@ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'practice_ranking_checker') THEN
     CREATE ROLE practice_ranking_checker NOLOGIN;
   END IF;
+  -- It is given reads below: one that exists must be the role this file makes, which nobody can become.
+  IF EXISTS (SELECT FROM pg_roles r WHERE r.rolname = 'practice_ranking_checker'
+               AND (r.rolcanlogin OR r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls
+                    OR EXISTS (SELECT FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid)))) THEN
+    RAISE EXCEPTION '046: the role practice_ranking_checker can log in, has a power or a membership: it is not this file''s';
+  END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'practice_ranking_writer') THEN
     BEGIN
       CREATE ROLE practice_ranking_writer NOLOGIN;
@@ -177,6 +183,14 @@ BEGIN
     RAISE EXCEPTION 'a practice ranking gives a security id its symbol did not have on %: %', coalesce(NEW.ids_as_of::text, 'no day'), left(bad, 200)
       USING ERRCODE = 'check_violation';
   END IF;
+  -- One day's ids on a list of another day would name whoever took a symbol over in between.
+  SELECT string_agg(m.file, ', ') INTO bad FROM public.practice_ranking_models m
+   WHERE m.run_id = NEW.run_id AND m.stock_list IS DISTINCT FROM NEW.ids_as_of
+     AND m.list_no IN (SELECT i.list_no FROM public.practice_ranking_scores i WHERE i.run_id = NEW.run_id AND i.security_id IS NOT NULL);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'a practice ranking has ids of % on a list ranked from another day''s stock list, in %', NEW.ids_as_of, left(bad, 200)
+      USING ERRCODE = 'check_violation';
+  END IF;
   -- A name without an id is matched by its symbol. A list has ids or has none, so one left out cannot pass for one not known.
   SELECT string_agg(DISTINCT s.symbol, ', ') INTO bad FROM public.practice_ranking_scores s
     JOIN public.security_symbols y ON y.source = 'schwab' AND y.vendor = 'free' AND y.symbol = s.symbol
@@ -190,6 +204,15 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public.practice_ranking_whole() FROM PUBLIC;
+-- Replaced above, so it is locked: one that another role made keeps its owner and its grants through that.
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_proc p WHERE p.oid = 'public.practice_ranking_whole()'::regprocedure
+               AND (pg_get_userbyid(p.proowner) NOT IN (current_user, 'practice_ranking_checker')
+                    OR EXISTS (SELECT FROM aclexplode(p.proacl) g WHERE g.grantee <> p.proowner))) THEN
+    RAISE EXCEPTION '046: practice_ranking_whole() was made by, or is granted to, another role';
+  END IF;
+END $$;
 ALTER FUNCTION public.practice_ranking_whole() OWNER TO practice_ranking_checker;
 
 DO $$

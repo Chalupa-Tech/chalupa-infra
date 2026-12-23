@@ -3100,7 +3100,9 @@ run046() {  # id lists models [ids_as_of] [tags] [subscriptions] [stored_at]
   echo "INSERT INTO practice_ranking_runs (run_id, session, made_at, code_sha, lists, models, ids_as_of, vendor_tags, subscription_ids, document, document_sha256, stored_at)
     VALUES ('$1', '2099-01-05', now(), 'c0de', $2, $3, ${4:-NULL}, ${5:-ARRAY['free:schwab']}, ${6:-ARRAY[]::text[]}, '{\"kind\": \"preview\", \"practice\": true}', sha256('$1'), ${7:-now()})"; }
 list046() { echo "INSERT INTO practice_ranking_lists (run_id, list_no, list_id, names) VALUES ('$1', $2, 'l$2', $3)"; }
-model046() { echo "INSERT INTO practice_ranking_models (run_id, place, file, mix, model_id, model, price_basis, list_no, names) VALUES ('$1', $2, 'f$2', false, 'f$2', 'elastic_net', '{split}', $3, '{AAA}')"; }
+model046() {  # id place list_no [stock_list]
+  echo "INSERT INTO practice_ranking_models (run_id, place, file, mix, model_id, model, price_basis, list_no, names, stock_list)
+    VALUES ('$1', $2, 'f$2', false, 'f$2', 'elastic_net', '{split}', $3, '{AAA}', ${4:-NULL})"; }
 score046() { echo "INSERT INTO practice_ranking_scores (run_id, list_no, rank, symbol, score, security_id) VALUES ('$1', $2, $3, '$4', ${5:-0.5}, ${6:-NULL})"; }
 pw046() { sql "SET ROLE practice_ranking_writer; BEGIN; $1; COMMIT"; }
 bad046() {  # what, expected text, statements
@@ -3140,12 +3142,13 @@ named046 "$r46" RENB 2091-01-02 NULL
 named046 "$s46" STAY 2091-01-01 NULL
 named046 "$t46" HAND 2091-01-01 "'2091-01-01'"
 named046 "$u46" HAND 2091-01-02 NULL
-pw046 "$(run046 $P3 1 1 "'2091-01-01'"); $(list046 $P3 1 4); $(model046 $P3 1 1); $(score046 $P3 1 1 RENA 4 "$r46"); $(score046 $P3 1 2 STAY 3 "$s46"); $(score046 $P3 1 3 LEFT 2); $(score046 $P3 1 4 HAND 1 "$t46")" \
+pw046 "$(run046 $P3 1 1 "'2091-01-01'"); $(list046 $P3 1 4); $(model046 $P3 1 1 "'2091-01-01'"); $(score046 $P3 1 1 RENA 4 "$r46"); $(score046 $P3 1 2 STAY 3 "$s46"); $(score046 $P3 1 3 LEFT 2); $(score046 $P3 1 4 HAND 1 "$t46")" \
   || fail "046: a run with its symbols' own ids was refused"
-pw046 "$(run046 $P4 1 1 "'2091-01-02'"); $(list046 $P4 1 4); $(model046 $P4 1 1); $(score046 $P4 1 1 STAY 4 "$s46"); $(score046 $P4 1 2 RENB 3 "$r46"); $(score046 $P4 1 3 JOIN 2); $(score046 $P4 1 4 HAND 1 "$u46")" \
+pw046 "$(run046 $P4 1 1 "'2091-01-02'"); $(list046 $P4 1 4); $(model046 $P4 1 1 "'2091-01-02'"); $(score046 $P4 1 1 STAY 4 "$s46"); $(score046 $P4 1 2 RENB 3 "$r46"); $(score046 $P4 1 3 JOIN 2); $(score046 $P4 1 4 HAND 1 "$u46")" \
   || fail "046: the later run with its symbols' own ids was refused"
-bad046 "an id of the day before" "did not have on 2091-01-02" "$(run046 $P2 1 1 "'2091-01-02'"); $(list046 $P2 1 1); $(model046 $P2 1 1); $(score046 $P2 1 1 HAND 1 "$t46")"
-bad046 "an id left out" "leaves out the security id its symbol had on 2091-01-02" "$(run046 $P2 1 1 "'2091-01-02'"); $(list046 $P2 1 2); $(model046 $P2 1 1); $(score046 $P2 1 1 STAY 1 "$s46"); $(score046 $P2 1 2 HAND 1)"
+bad046 "an id of the day before" "did not have on 2091-01-02" "$(run046 $P2 1 1 "'2091-01-02'"); $(list046 $P2 1 1); $(model046 $P2 1 1 "'2091-01-02'"); $(score046 $P2 1 1 HAND 1 "$t46")"
+bad046 "an id left out" "leaves out the security id its symbol had on 2091-01-02" "$(run046 $P2 1 1 "'2091-01-02'"); $(list046 $P2 1 2); $(model046 $P2 1 1 "'2091-01-02'"); $(score046 $P2 1 1 STAY 1 "$s46"); $(score046 $P2 1 2 HAND 1)"
+bad046 "ids of another day than the list's" "ranked from another day's stock list" "$(run046 $P2 1 1 "'2091-01-02'"); $(list046 $P2 1 1); $(model046 $P2 1 1 "'2091-01-01'"); $(score046 $P2 1 1 HAND 1 "$u46")"
 moved046="$(sql "SELECT concat_ws(' ', in_both, rank_correlation, kept_top_10, joined, gone) FROM practice_ranking_change('$P3', '$P4')")"
 [ "$moved046" = "2 -1 2 {JOIN,HAND} {LEFT,HAND}" ] || fail "046: the change between two runs reads as $moved046"
 for write in "UPDATE practice_ranking_runs SET image = 'x'" "DELETE FROM practice_ranking_scores" "TRUNCATE practice_ranking_runs CASCADE"; do
@@ -3161,6 +3164,17 @@ done
 sql "DELETE FROM migrations.schema_migrations WHERE name = '046_practice_rankings.sql'"
 out="$(migrate 2>&1)" || fail "046 re-run: $out"
 [ "$(sql "SELECT (SELECT count(*) FROM practice_ranking_runs) || ' ' || (SELECT count(*) FROM practice_ranking_scores)")" = "3 10" ] || fail "046 re-run changed the rows"
+# A checker role that something can become is refused, and so is its function with a grant of its own.
+for given in "GRANT practice_ranking_checker TO marketstore|REVOKE practice_ranking_checker FROM marketstore|has a power or a membership" \
+             "GRANT EXECUTE ON FUNCTION practice_ranking_whole() TO marketstore|REVOKE EXECUTE ON FUNCTION practice_ranking_whole() FROM marketstore|is granted to, another role"; do
+  IFS='|' read -r do046 undo046 why046 <<<"$given"
+  sql "$do046"
+  sql "DELETE FROM migrations.schema_migrations WHERE name = '046_practice_rankings.sql'"
+  if out="$(migrate 2>&1)"; then fail "046 ran after: $do046"; fi
+  grep -q "$why046" <<<"$out" || fail "046 refused for another reason after $do046: $out"
+  sql "$undo046"
+done
+out="$(migrate 2>&1)" || fail "046 did not apply again: $out"
 
 echo "== the data register's catalog queries run on this database, with a planned job on no table and two tables with no chunk"
 sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"
