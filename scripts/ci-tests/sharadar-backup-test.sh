@@ -76,6 +76,7 @@ def data_dir(): return pathlib.Path(os.environ["SHARADAR_DATA_DIR"])
 def read_manifest(p):
     try: return json.loads((data_dir() / "pulls" / p / "manifest.json").read_text())
     except ValueError: return None
+def table_file(p, t): return data_dir() / "pulls" / p / f"{t}.zip"
 def recorded_tables(p): return set(read_manifest(p)["tables"])
 def complete_problem(p):
     m = read_manifest(p)
@@ -185,6 +186,10 @@ spoil rot "$src/pulls/p1/stocks.zip" "stocks file is not the one its manifest re
 spoil rm "$src/pulls/p1/stocks.zip" "stocks file" night
 spoil rm "$(diff_file "$src")" "names 1 diffs that are not there" night
 [ "$(stored)" = 9 ] || fail "a damaged volume added to the backup"
+# What a killed restore leaves in a pull: named, never backed up.
+printf 'half' >"$src/pulls/p1/stocks.zip.a1b2.partial"
+expect_fail "stocks.zip.a1b2.partial is not in its manifest" night
+rm "$src/pulls/p1/stocks.zip.a1b2.partial"
 # A listed file that changed after its backup: refused, and the backup keeps the good one.
 check list "$src" p1 x1; cp "$work/list" "$work/kept-list"
 cp -p "$src/pulls/p1/stocks.zip" "$work/good"
@@ -241,6 +246,7 @@ printf '%064d  %s\n' 0 "pulls/p1/not-yet-written.zip" >>"$work/half"
 expect_fail "are on the list and not in the backup" run backup "$work/later" "$work/half"
 [ "$(stored)" = 10 ] || fail "the stopped night should have left one object, not $(($(stored) - 9))"
 fetch && check restored "$back" p1 x1 || { cat "$work/out"; fail "a stopped night spoiled the backup before it"; }
+night || { cat "$work/out"; fail "what a stopped night left broke the night after a restore"; }
 rm -rf "$work/store"; mv "$work/store-before" "$work/store"
 
 # Another password: neither a restore nor a backup may pass over what it cannot decrypt.

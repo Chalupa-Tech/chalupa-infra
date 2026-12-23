@@ -85,9 +85,14 @@ def main(mode: str, *args: str) -> int:
         print(f"pull {pull}: {problem or good}")
         bad += bool(problem)
         if problem is None:
-            for path in (root / "pulls" / pull).rglob("*"):
-                if path.is_file() and not path.name.endswith(WRITING):
+            # As verify_pulls.py: nothing the manifest does not record goes in with the pull.
+            known = {root / "pulls" / pull / "manifest.json"} | {common.table_file(pull, t) for t in common.recorded_tables(pull)}
+            for path in sorted((root / "pulls" / pull).rglob("*")):
+                if path in known:
                     add(path)
+                elif not path.is_dir() and not path.name.endswith(WRITING):
+                    print(f"pull {pull}: {path.name} is not in its manifest")
+                    bad += 1
     diffs = [p for p in (root / "diffs").rglob("*") if p.is_file() and not p.name.endswith(WRITING)] if (root / "diffs").is_dir() else []
     for path in sorted(diffs):
         sha = add(path)

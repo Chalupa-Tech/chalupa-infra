@@ -51,15 +51,14 @@ readable() {
 # Every list, read back whole: a restore reads them all, and each is named by its own hash.
 lists() {
   : >"$work/listed"
-  rclone lsf --files-only backup:lists >"$work/lists" 2>/dev/null || true
-  while IFS= read -r name; do
-    rclone cat "backup:lists/$name" >"$work/one" || die "lists/$name could not be read"
-    [ "$(sha256sum "$work/one" | cut -c1-64).sha256" = "$name" ] || die "lists/$name does not match its name"
+  sed -n 's|^lists/||p' "$work/held" >"$work/lists"
+  while IFS= read -r each; do
+    rclone cat "backup:lists/$each" >"$work/one" || die "lists/$each could not be read"
+    [ "$(sha256sum "$work/one" | cut -c1-64).sha256" = "$each" ] || die "lists/$each does not match its name"
     cut -c67- "$work/one" >>"$work/listed"
-    echo "lists/$name" >>"$work/listed"
-    echo "list $name names $(count "$work/one") files"
+    echo "lists/$each" >>"$work/listed"
+    echo "list $each names $(count "$work/one") files"
   done <"$work/lists"
-  [ -s "$work/listed" ] || die "the backup has no list of its files"
 }
 
 readable
@@ -68,8 +67,10 @@ case $mode in
     list=${3:?the list check_files.py wrote}
     [ -s "$list" ] || die "$list names no file"
     cut -c67- "$list" >"$work/names"      # after the hash and two spaces
-    # Before anything is copied: what is in the backup must still be on the volume.
-    grep -v '^lists/' "$work/held" | grep -vxF -f "$work/names" >"$work/gone" || true
+    # Before anything is copied: what an earlier backup listed must still be on the volume. What a
+    # stopped night left is in no list, so it cannot stop the nights after a restore.
+    lists
+    grep -v '^lists/' "$work/listed" | grep -vxF -f "$work/names" >"$work/gone" || true
     [ ! -s "$work/gone" ] || { cat "$work/gone"; die "the files above are in the backup and not on the volume"; }
     rclone copy "$dir" backup: --files-from-raw "$work/names" --immutable --transfers 2 --stats-one-line -v ||
       die "rclone's ERROR lines above say why: the store could not be written, or a file differs from its backup"
@@ -83,7 +84,9 @@ case $mode in
     if ! grep -qxF "$name" "$work/held"; then
       rclone copyto "$list" "backup:$name" --immutable || die "the list was not stored"
     fi
+    readable
     lists
+    grep -qxF "$name" "$work/listed" || die "$name was stored and is not in the store"
     echo "$(count "$work/names") files are in the backup, read back and equal"
     ;;
   restore)
@@ -95,6 +98,7 @@ case $mode in
     done <"$work/stored"
     echo "$(count "$work/stored") stored objects are encrypted"
     lists
+    [ -s "$work/listed" ] || die "the backup has no list of its files"
     sort -u "$work/listed" >"$work/names"
     grep -vxF -f "$work/held" "$work/names" >"$work/gone" || true
     [ ! -s "$work/gone" ] || { cat "$work/gone"; die "the files above were backed up and are not in the store"; }
