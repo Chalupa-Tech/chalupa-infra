@@ -196,8 +196,8 @@ CREATE OR REPLACE VIEW public.statement_facts AS
   LEFT JOIN LATERAL (SELECT CASE
       WHEN t.ny::time <= '17:30' THEN s.accepted_at
       WHEN s.filing_date > t.ny::date THEN (s.filing_date + time '09:30') AT TIME ZONE 'America/New_York'
-      -- A filing date that is not after the acceptance: the second weekday after it, as the first can be a holiday.
-      ELSE (t.ny::date + CASE extract(isodow FROM t.ny) WHEN 4 THEN 4 WHEN 5 THEN 4 WHEN 6 THEN 3 ELSE 2 END + time '09:30') AT TIME ZONE 'America/New_York'
+      -- A filing date that is not after the acceptance: a week later, longer than any run of days the SEC was closed.
+      ELSE (t.ny::date + 7 + time '09:30') AT TIME ZONE 'America/New_York'
     END AS public_at) p ON true;
 
 -- What a filer had reported by p_as_of: for each concept, unit and period the value of the newest filing

@@ -127,6 +127,43 @@
           }
         }
       }
+    },
+    "statementsLive": {
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "A string such as \"false\" would test true in the template, so it is refused."
+        }
+      }
+    },
+    "statementsHistory": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "check"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "A string such as \"false\" would test true in the template, so it is refused."
+        },
+        "check": {
+          "type": "object",
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "A string such as \"false\" would test true in the template, so it is refused."
+            }
+          }
+        }
+      }
     }
   },
   "required": [

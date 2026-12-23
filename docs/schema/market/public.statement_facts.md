@@ -41,13 +41,7 @@ CREATE VIEW statement_facts AS (
                 CASE
                     WHEN ((t.ny)::time without time zone <= '17:30:00'::time without time zone) THEN s.accepted_at
                     WHEN (s.filing_date > (t.ny)::date) THEN ((s.filing_date + '09:30:00'::time without time zone) AT TIME ZONE 'America/New_York'::text)
-                    ELSE ((((t.ny)::date +
-                    CASE EXTRACT(isodow FROM t.ny)
-                        WHEN 4 THEN 4
-                        WHEN 5 THEN 4
-                        WHEN 6 THEN 3
-                        ELSE 2
-                    END) + '09:30:00'::time without time zone) AT TIME ZONE 'America/New_York'::text)
+                    ELSE ((((t.ny)::date + 7) + '09:30:00'::time without time zone) AT TIME ZONE 'America/New_York'::text)
                 END AS public_at) p ON (true))
 )
 ```

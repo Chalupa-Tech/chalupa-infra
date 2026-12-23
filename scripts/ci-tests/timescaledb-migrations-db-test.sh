@@ -3188,7 +3188,7 @@ st047 "INSERT INTO statement_fetches (fetch_id, source, files, received_at) VALU
        INSERT INTO statement_submissions (cik, accession, form, filing_date, accepted_at, raw, first_fetch_no) VALUES
          (47, 4725000001, '10-Q', '2025-01-31', '2025-01-31 22:30+00', '{}', 1),   -- Friday 5:30 PM New York: public then
          (47, 4725000002, '10-Q', '2025-02-03', '2025-01-31 22:30:01+00', '{}', 1), -- a second later: Monday's open
-         (47, 4725000003, '10-Q', '2025-01-31', '2025-01-31 23:00+00', '{}', 1),   -- late, filing date not moved: the second weekday, Tuesday
+         (47, 4725000003, '10-Q', '2025-01-31', '2025-01-31 23:00+00', '{}', 1),   -- late, filing date not moved: a week later
          (47, 4725000004, '10-Q', '2025-07-07', '2025-07-03 22:00+00', '{}', 1)    -- before a holiday weekend, in summer time
       " >/dev/null || fail "047: the store cannot add rows"
 val047() { # val047 ACCESSION PERIOD_END FETCH_NO VALUE REVISED REMOVED
@@ -3203,13 +3203,13 @@ known047() { sql "SET timezone = 'UTC'; SELECT coalesce(to_char(known_at, 'YYYY-
 [ "$(known047 0000000047-25-000004)" = "2025-07-07 13:30:00" ] || fail "047: one before a holiday is known $(known047 0000000047-25-000004)"
 [ "$(known047 0000000047-25-000009)" = never ] || fail "047: a filing with no acceptance time is known $(known047 0000000047-25-000009)"
 [ "$(known047 0000000047-25-000003)" = "2026-02-05 12:00:00" ] || fail "047: a later version is known before its fetch: $(known047 0000000047-25-000003)"
-[ "$(sql "SET timezone = 'UTC'; SELECT min(known_at) = '2025-02-04 14:30+00' FROM statement_facts WHERE cik = 47 AND accession = '0000000047-25-000003'")" = t ] \
-  || fail "047: a late filing whose date did not move is not known at the second weekday's open"
+[ "$(sql "SET timezone = 'UTC'; SELECT min(known_at) = '2025-02-07 14:30+00' FROM statement_facts WHERE cik = 47 AND accession = '0000000047-25-000003'")" = t ] \
+  || fail "047: a late filing whose date did not move is not known a week later"
 asof047() { sql "SET ROLE rig_reader; SELECT coalesce(string_agg(period_end || '=' || value, ' ' ORDER BY period_end), 'nothing') FROM statement_facts_as_of(47, '$1')"; }
 [ "$(asof047 '2025-01-31 22:29:59+00')" = "nothing" ] || fail "047: known before it was accepted: $(asof047 '2025-01-31 22:29:59+00')"
 [ "$(asof047 '2025-01-31 22:30+00')" = "2024-12-31=10.50" ] || fail "047: $(asof047 '2025-01-31 22:30+00')"
 [ "$(asof047 '2025-02-03 14:30+00')" = "2024-12-31=11" ] || fail "047: the newer filing does not replace the value: $(asof047 '2025-02-03 14:30+00')"
-[ "$(asof047 '2025-02-04 14:30+00')" = "2023-12-31=9 2024-12-31=11" ] || fail "047: $(asof047 '2025-02-04 14:30+00')"
+[ "$(asof047 '2025-02-07 14:30+00')" = "2023-12-31=9 2024-12-31=11" ] || fail "047: $(asof047 '2025-02-07 14:30+00')"
 [ "$(asof047 '2026-02-05 12:00+00')" = "2024-12-31=11 2025-06-30=12" ] || fail "047: a fact the SEC withdrew is still there, or an undated one appeared: $(asof047 '2026-02-05 12:00+00')"
 # A load read before the live path's fetch and stored after it: the higher number is the older reading.
 st047 "INSERT INTO statement_fetches (fetch_id, source, files, received_at) VALUES ('00000000-0000-8000-8000-000000000473', 'bulk', '[]', '2026-02-04 12:00+00')" >/dev/null \
@@ -3226,13 +3226,14 @@ for words in "label = 'Other'" "description = NULL"; do
   if out="$(st047 "UPDATE statement_concepts SET $words WHERE concept = 'Assets'" 2>&1)"; then fail "047: a concept's words were replaced: $words"; fi
   grep -q 'already has its words' <<<"$out" || fail "047: $words refused for another reason: $out"
 done
-# Each weekday's late filing with an unmoved date is known at an open that no single holiday can precede.
+# A late filing with an unmoved date is known after every closure that could follow it: in 2020 the SEC was
+# closed from Thursday December 24 to Sunday the 27th.
 late047() { sql "INSERT INTO statement_submissions (cik, accession, form, filing_date, accepted_at, raw, first_fetch_no) VALUES (48, $1, '10-K', '$2', '$2 23:00+00', '{}', 1);
   INSERT INTO statement_values (cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no, value, filed, revised, removed)
     SELECT 48, $1, concept_id, 'USD', '-infinity', '2024-12-31', 0, 1, 1, '$2', false, false FROM statement_concepts WHERE concept = 'Assets';
   SELECT to_char(known_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD HH24:MI') FROM statement_facts WHERE cik = 48 AND accession LIKE '%' || lpad('$1', 6, '0')"; }
 n=0
-for days in "2025-06-30 2025-07-02" "2025-07-01 2025-07-03" "2025-07-02 2025-07-04" "2025-07-03 2025-07-07" "2025-06-27 2025-07-01" "2025-06-28 2025-07-01" "2025-06-29 2025-07-01"; do
+for days in "2020-12-23 2020-12-30" "2025-07-03 2025-07-10" "2025-06-28 2025-07-05"; do
   n=$((n + 1)); got="$(late047 "$n" "${days% *}")"
   [ "$got" = "${days#* } 09:30" ] || fail "047: accepted late on ${days% *}, known $got"
 done
