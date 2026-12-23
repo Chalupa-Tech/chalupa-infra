@@ -10,8 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed (platform phase 98b: off-site copies end within 30 days)
 
 - `offsiteCopy.retention` records what the operator sets on the B2 bucket: locked for 21 days, hidden after 21, deleted 7 days later, where it was 30, 30 and 7.
-- `offsite-copy` cancels uploads that were left unfinished for over a day, which the bucket's lifecycle rule does not remove.
-- `scripts/backups/offsite-check.sh` fails when the bucket's settings differ from the chart, a version is older than 30 days, an upload was left unfinished, or a folder other than the three buckets is there.
+- `scripts/backups/offsite-check.sh` fails when the bucket's settings differ from the chart, a version is older than 30 days, an upload was left unfinished, or anything but the three buckets is there.
 
 ### Added (market-data phase 55: which companies issue Schedule K-1s)
 

@@ -16,7 +16,8 @@
 #      back through --b2-version-at, the restore path for hidden files.
 #   3. Retention: the bucket's lock and lifecycle rule are the numbers in
 #      k8s/platform/openbao/values.yaml, and no version is older than they
-#      allow. No upload was left unfinished for over 2 days.
+#      allow. No upload was left unfinished for over 2 days, and nothing but
+#      the three buckets (and this script's canaries) is there, hidden or not.
 #
 # Needs: rclone, the b2 CLI and ansible-vault (the vault password, from the
 # Keychain via ansible/ansible.cfg or asked for). The B2 read key is in the
@@ -123,10 +124,6 @@ for b in cnpg-backups etcd-snapshots openbao-snapshots; do
     fi
   fi
 done
-
-# Nothing else may be there: the copy takes these three buckets only.
-if ! rclone lsf --dirs-only offsite: >"$work/folders.txt" 2>/dev/null; then echo "FAIL: cannot list the folders off-site"; fail=1
-elif other=$(grep -vxE '(cnpg-backups|etcd-snapshots|openbao-snapshots)/' "$work/folders.txt"); then echo "FAIL: unexpected folders off-site: $other"; fail=1; fi
 
 # The newest database base backup must be complete: DONE, its data
 # present, and every WAL segment from begin_wal to end_wal in the copy
@@ -296,10 +293,14 @@ else
 fi
 
 echo "== 3. retention"
-if python3 - "$work" "$BUCKET" "$lock_days" "$hide_days" "$delete_days" <<'RETENTION'
+# The three folders' encrypted names, as they stand on B2.
+folders=$(rclone backend encode offsite: cnpg-backups etcd-snapshots openbao-snapshots | tr -d '[]", ' | xargs)
+if python3 - "$work" "$BUCKET" "$lock_days" "$hide_days" "$delete_days" "$folders" <<'RETENTION'
 import base64, json, os, sys, time, urllib.request
 work, bucket = sys.argv[1:3]
-lock, hide, delete = map(int, sys.argv[3:])
+lock, hide, delete = map(int, sys.argv[3:6])
+folders = sys.argv[6].split()
+assert len(folders) == 3, folders
 def secret(env, name):
     return (os.environ.get(env) or open(os.path.join(work, name)).read()).strip()
 kid, key = secret("B2_READ_KEY_ID", "vault_offsite_b2_read_key_id"), secret("B2_READ_KEY", "vault_offsite_b2_read_key")
@@ -321,19 +322,21 @@ if [(r["fileNamePrefix"], r["daysFromUploadingToHiding"], r["daysFromHidingToDel
     print(f"FAIL: the lifecycle rules are {rules}, not hide after {hide} days and delete {delete} days later"); ok = False
 now, limit = time.time() * 1000, hide + delete + 2  # rules run once a day; a locked version waits for its lock
 age = lambda f: (now - f["uploadTimestamp"]) / 86400000
-n = size = 0; oldest = 0.0; late = 0; start = {}
+n = size = other = 0; oldest = 0.0; late = 0; start = {}
 while True:
     page = call("b2_list_file_versions", bucketId=b["bucketId"], maxFileCount=10000, **start)
     for f in page["files"]:
         n += 1; size += f.get("contentLength") or 0; oldest = max(oldest, age(f)); late += age(f) > limit
+        other += f["fileName"].partition("/")[0] not in (*folders, "key-scope-canary")
     if not page.get("nextFileName"): break
     start = {"startFileName": page["nextFileName"], "startFileId": page["nextFileId"]}
 print(f"versions={n}  GB={size / 1e9:.1f}  oldest={oldest:.1f} days")
 if not n: print("FAIL: no version listed"); ok = False
 if late: print(f"FAIL: {late} versions are older than {limit} days (expected until 31 days after the settings were shortened: "
                "a file keeps the lock it was uploaded with)"); ok = False
+if other: print(f"FAIL: {other} versions are in none of the three buckets' folders"); ok = False
 left = [f for f in call("b2_list_unfinished_large_files", bucketId=b["bucketId"], maxFileCount=100)["files"] if age(f) > 2]
-if left: print(f"FAIL: {len(left)} uploads left unfinished for over 2 days; the job cancels them after one"); ok = False
+if left: print(f"FAIL: {len(left)} uploads left unfinished for over 2 days, which no lifecycle rule removes: cancel them in the B2 console"); ok = False
 sys.exit(0 if ok else 1)
 RETENTION
 then echo "retention: as in $VALUES_FILE"

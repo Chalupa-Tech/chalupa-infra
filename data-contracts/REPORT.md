@@ -3751,7 +3751,7 @@ Limitations: The S3 limit is one count shared by all three servers and by name p
 
 Keeps a second copy of the three fw1 MinIO backup buckets (openbao-snapshots, etcd-snapshots, cnpg-backups) off-site in Backblaze B2, encrypted with rclone crypt.
 Recovery source if fw1 and the cluster are both lost. Checked by scripts/backups/offsite-check.sh with a read-only key.
-Limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it; the job cancels its own uploads left unfinished for over a day. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
+Limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it. Uploads left unfinished are not removed by it; offsite-check.sh reports them. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

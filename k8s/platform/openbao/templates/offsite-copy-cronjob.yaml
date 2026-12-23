@@ -16,9 +16,9 @@
 # files, so the bucket's default Object Lock retention (governance, 21 days)
 # keeps every uploaded version for 21 days whatever this key does. Old
 # files expire by a B2 lifecycle rule on the bucket, not from here
-# (offsiteCopy.retention in values.yaml). That rule does not remove the parts
-# of an upload that never finished (a pod killed in the middle), so the job
-# cancels those more than a day old.
+# (offsiteCopy.retention in values.yaml). Do not add `rclone backend cleanup`
+# for uploads left unfinished: it also deletes every older version of a file,
+# and this key may not delete. offsite-check.sh reports them.
 #
 # Failure is caught by CronJobFailed; a job that stops running at all is
 # caught by the off-site clause in BackupsUnhealthy.
@@ -137,8 +137,6 @@ spec:
                     --transfers 2 --b2-upload-concurrency 2 --b2-chunk-size 32M \
                     --stats 10m --stats-one-line -v || rc=1
                   {{- end }}
-                  echo "== uploads left unfinished"
-                  rclone backend cleanup -o max-age=24h {{ printf "b2:%s" .Values.offsiteCopy.b2Bucket | quote }} -v || rc=1
                   exit "$rc"
               env:
                 - name: HOME

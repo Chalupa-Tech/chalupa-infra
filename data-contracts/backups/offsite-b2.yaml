@@ -8,7 +8,7 @@ domain: backups
 description:
   purpose: Keeps a second copy of the three fw1 MinIO backup buckets (openbao-snapshots, etcd-snapshots, cnpg-backups) off-site in Backblaze B2, encrypted with rclone crypt.
   usage: Recovery source if fw1 and the cluster are both lost. Checked by scripts/backups/offsite-check.sh with a read-only key.
-  limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it; the job cancels its own uploads left unfinished for over a day. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
+  limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it. Uploads left unfinished are not removed by it; offsite-check.sh reports them. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
 servers:
   - server: backblaze-b2
     type: custom

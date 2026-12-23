@@ -24,9 +24,9 @@ root, work = os.environ["ROOT"], os.environ["WORK"]
 load = lambda p: yaml.safe_load(open(os.path.join(root, p)))
 job = [d for d in yaml.safe_load_all(open(f"{work}/render.yaml")) if d and d["kind"] == "CronJob"][0]
 copy = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+assert "rclone cleanup" not in copy["args"][0] and "backend cleanup" not in copy["args"][0], "it deletes older versions"
 open(f"{work}/copy.sh", "w").write(copy["args"][0].replace("/creds/", f"{work}/creds/"))
 open(f"{work}/image", "w").write(copy["image"])
-open(f"{work}/bucket", "w").write(load("k8s/platform/openbao/values.yaml")["offsiteCopy"]["b2Bucket"])
 values = load("k8s/platform/openbao/values.yaml")["offsiteCopy"]
 minio = load("ansible/roles/minio_server/defaults/main.yml")
 
@@ -71,7 +71,6 @@ cat >"$work/bin/rclone" <<'SH'
 #!/usr/bin/env bash
 # minio:X and offsite:X become directories; every other word goes to the real rclone as it is.
 unset "${!RCLONE_CONFIG_@}"
-if [ "$1 $2" = "backend cleanup" ]; then echo "$*" >>"$WORK/cleanup"; exit "$(cat "$WORK/cleanup-exit")"; fi
 args=()
 for a in "$@"; do
   case "$a" in
@@ -84,19 +83,12 @@ exec "$REAL" --config "$WORK/none.conf" "${args[@]}"
 SH
 chmod +x "$work/bin/rclone"
 export WORK="$work" REAL="$real"
-echo 0 >"$work/cleanup-exit"
 run() { PATH="$work/bin:$PATH" sh "$work/copy.sh" >"$work/out" 2>&1; }
 
 for b in openbao-snapshots etcd-snapshots cnpg-backups longhorn-backups sharadar-backup; do mkdir -p "$work/minio/$b"; echo "$b" >"$work/minio/$b/file"; done
 run || { cat "$work/out"; fail "the copy failed"; }
 for b in openbao-snapshots etcd-snapshots cnpg-backups; do cmp "$work/minio/$b/file" "$work/offsite/$b/file"; done
 [ "$(find "$work/offsite" -type f | wc -l | tr -d ' ')" = 3 ] || fail "something else went off-site"
-
-# Parts of unfinished uploads are cancelled after a day, on this bucket, and a refusal fails the job.
-[ "$(cat "$work/cleanup")" = "backend cleanup -o max-age=24h b2:$(cat "$work/bucket") -v" ] || fail "cleanup ran as: $(cat "$work/cleanup")"
-echo 1 >"$work/cleanup-exit"
-if run; then fail "passed when the cleanup failed"; fi
-echo 0 >"$work/cleanup-exit"
 
 # A bucket that cannot be read fails the job, and the others are still copied.
 rm -r "$work/minio/openbao-snapshots"; echo later >"$work/minio/cnpg-backups/later"
