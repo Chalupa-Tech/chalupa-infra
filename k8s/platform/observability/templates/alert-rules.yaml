@@ -1,9 +1,9 @@
 {{- define "jobs.notStartedByHand" -}}
 kube_job_owner{owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
 or
-kube_job_owner{owner_kind=~"Cluster|HelmChart",namespace!~"db-(upgrade|replicas)-.+"}
+kube_job_owner{owner_kind=~"Cluster|HelmChart",namespace!~"db-(upgrade|replicas)-.+",job_name!~"sharadar-scratch-.+"}
 or
-kube_job_owner{owner_kind="",job_name=~"timescaledb-migrate|sharadar-(db|scratch)-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-.+|grafana-private-org-.+|grafana-sa-mint-claude-desktop|gh-actions-telemetry-mint|canary-seed|cert-manager-startupapicheck|longhorn-post-upgrade|argocd-redis-secret-init"}
+kube_job_owner{owner_kind="",job_name=~"timescaledb-migrate|sharadar-db-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-.+|grafana-private-org-.+|grafana-sa-mint-claude-desktop|gh-actions-telemetry-mint|canary-seed|cert-manager-startupapicheck|longhorn-post-upgrade|argocd-redis-secret-init"}
 {{- end }}
 {{- /* A counter (s, a selector) that counted anything in the last 30 minutes,
 summed by the labels in "by". Three clauses, because the counter's series
@@ -1355,7 +1355,8 @@ spec:
         #     is not one). The owner alone is not enough: `kubectl create job
         #     --from=cronjob/...` sets it too, as the sharadar runs do;
         #   - a Job an operator in the cluster made (CNPG, k3s Helm),
-        #     outside the database rehearsal namespaces sessions create;
+        #     outside the database rehearsals run by hand (their namespaces,
+        #     and the sharadar scratch database of scripts/sharadar/ops.py);
         #   - a Job ArgoCD applies, which has no owner, by name. A new Job
         #     manifest fails scripts/ci-tests/job-alert-rules-test.sh until
         #     it is decided. canary-seed has no other signal.
@@ -1366,15 +1367,16 @@ spec:
         # on a retry says nothing. This replaces the stock KubeJobFailed
         # (values.yaml). Price load and forward log Jobs have rules of their
         # own above and are left to them. keep_firing_for: a metrics gap must
-        # not resolve the alert and send it again. So a Job made again under
-        # the same name (an ArgoCD hook) that fails within that hour is not
-        # announced a second time.
-        # Sent once, with two exceptions (alertmanager-config.yaml): again
-        # every 30 days while the Job exists, and once more after Alertmanager
+        # not resolve the alert and send it again. The label "created" is the
+        # Job's creation time: an ArgoCD hook is made again under the same
+        # name, and its next failure is another alert.
+        # Sent once (alertmanager-config.yaml), and once more if Alertmanager
         # restarts, which loses its record of what it sent.
         - alert: CronJobFailed
           expr: |
-            max by (namespace, job_name) (kube_job_failed{condition="true"} > 0)
+            count_values by (namespace, job_name) ("created", max by (namespace, job_name) (kube_job_created))
+            and on (namespace, job_name)
+            (kube_job_failed{condition="true"} > 0)
             and on (namespace, job_name) (
               {{- include "jobs.notStartedByHand" . | nindent 14 }}
             )
@@ -1388,7 +1390,7 @@ spec:
             severity: warning
           annotations:
             summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} failed"
-            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, and is not repeated for 30 days."
+            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, and is not sent again."
 
         # The stock rule (switched off in values.yaml) without the Jobs
         # started by hand: a session's one-off may run for a day on purpose.

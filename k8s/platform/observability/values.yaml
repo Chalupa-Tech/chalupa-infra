@@ -367,7 +367,7 @@ victoria-metrics-k8s-stack:
       replicaCount: 1
       # A sent notification is remembered this long at most (default 120h),
       # so it must not be shorter than the failed-Job route's repeat_interval.
-      retention: 744h
+      retention: 8784h
       resources:
         requests:
           cpu: 10m

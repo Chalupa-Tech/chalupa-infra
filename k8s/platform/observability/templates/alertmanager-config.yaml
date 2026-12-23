@@ -41,15 +41,15 @@ stringData:
         # final, so a reminder says nothing new for as long as the Job
         # exists. One group per Job, so a second failure is its own message.
         # "resolved" would only mean the Job was deleted, so it is not sent.
-        # A Job that still exists after 30 days is sent again, and so is every
-        # failed one after Alertmanager restarts (its record is an emptyDir).
+        # Every failed Job that still exists is sent again after Alertmanager
+        # restarts (its record is an emptyDir), and after a year.
         # repeat_interval must not exceed vmalertmanager's retention
         # (values.yaml), or the message is sent again when that runs out.
         - matchers:
             - alertname =~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed"
           receiver: discord-job-warning
           group_by: ['alertname', 'namespace', 'job_name']
-          repeat_interval: 720h
+          repeat_interval: 8760h
           routes:
             - matchers:
                 - severity = error

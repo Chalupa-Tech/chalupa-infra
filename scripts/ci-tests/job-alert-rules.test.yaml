@@ -19,6 +19,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: openbao
               job_name: openbao-snapshot-29966610
               severity: warning
@@ -45,6 +46,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: lockout-probe
               job_name: lockout-probe-29964360
               severity: warning
@@ -345,6 +347,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: schwab-ddowell
               job_name: timescaledb-migrate
               severity: warning
@@ -371,6 +374,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: sharadar
               job_name: sharadar-db-migrate
               severity: warning
@@ -397,6 +401,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: schwab-ddowell
               job_name: go-market-store-wait-for-migrations
               severity: warning
@@ -423,6 +428,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: sharadar
               job_name: canary-seed
               severity: warning
@@ -449,6 +455,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: cert-manager
               job_name: cert-manager-startupapicheck
               severity: warning
@@ -475,6 +482,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: schwab-ddowell
               job_name: timescaledb-3-join
               severity: warning
@@ -523,6 +531,7 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: kube-system
               job_name: helm-install-traefik
               severity: warning
@@ -586,11 +595,14 @@ tests:
         values: '1x60 _x30 1x60'
       - series: 'kube_job_failed{namespace="openbao", job_name="openbao-snapshot-29966610", condition="true"}'
         values: '1x60 _x30 1x60'
+      - series: 'kube_job_created{namespace="openbao", job_name="openbao-snapshot-29966610"}'
+        values: '0x60 _x30 0x60'
     alert_rule_test:
       - eval_time: 80m
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
+              created: '0'
               namespace: openbao
               job_name: openbao-snapshot-29966610
               severity: warning
@@ -656,6 +668,58 @@ tests:
       - series: 'kube_job_owner{namespace="openbao", job_name="offsite-copy-20261223", owner_kind="CronJob"}'
         values: '1x180'
       - series: 'kube_job_failed{namespace="openbao", job_name="offsite-copy-20261223", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a hook made again and failing within the hour is a second alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '100x60 2000x120'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="timescaledb-migrate", condition="true"}'
+        values: '1x60 _x10 1x110'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              job_name: timescaledb-migrate
+              severity: warning
+              created: '100'
+          - exp_labels:
+              namespace: schwab-ddowell
+              job_name: timescaledb-migrate
+              severity: warning
+              created: '2000'
+
+  - name: 'the scratch migration made by hand fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="sharadar-scratch-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="sharadar-scratch-migrate"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="sharadar-scratch-migrate", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'the scratch database made by hand fails to start: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="sharadar-scratch-1-initdb", owner_kind="Cluster"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="sharadar-scratch-1-initdb"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="sharadar-scratch-1-initdb", condition="true"}'
         values: '1x180'
     alert_rule_test:
       - eval_time: 90m

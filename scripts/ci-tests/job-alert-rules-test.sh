@@ -53,7 +53,7 @@ decided = {
     ("apps/schwab/timescaledb/templates/migrate-job.yaml", "timescaledb-migrate"): ["timescaledb-migrate"],
     ("apps/schwab/go-market-store/templates/wait-for-migrations.yaml", "go-market-store-wait-for-migrations"): ["go-market-store-wait-for-migrations"],
     ("apps/schwab/go-event-feed/templates/earnings-history.yaml", "go-event-feed-earnings-history-{{ .Values.earningsHistory.run }}"): ["go-event-feed-earnings-history-1"],
-    ("apps/sharadar/db/templates/migrate.yaml", "{{ .Values.name }}-migrate"): ["sharadar-db-migrate", "sharadar-scratch-migrate"],
+    ("apps/sharadar/db/templates/migrate.yaml", "{{ .Values.name }}-migrate"): ["sharadar-db-migrate"],  # sharadar-scratch-migrate is made by hand (scripts/sharadar/ops.py)
     ("apps/sharadar/canary.yaml", "canary-seed"): ["canary-seed"],
     ("platform/observability/templates/grafana-private-org.yaml", "grafana-private-org-schwab-ddowell"): ["grafana-private-org-schwab-ddowell"],
     ("platform/observability/templates/grafana-sa-mint-claude-desktop-job.yaml", "grafana-sa-mint-claude-desktop"): ["grafana-sa-mint-claude-desktop"],
