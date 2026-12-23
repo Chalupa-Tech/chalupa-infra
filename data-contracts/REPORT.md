@@ -96,7 +96,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [grafana](#grafana-observability-grafana-observability-sqlite) | platform | derived | - | - | 541 MiB | - | unlimited | 5% | 145556 | 1 | **none** |
 | [openbao](#openbao-openbao-raft-secrets) | platform | irreplaceable | - | - | not read | - | unlimited | not read | - | 4 | **none** |
 | [etcd-snapshots](#etcd-snapshots-k3s-control-plane-snapshots) | backups | derived | 94 | - | 6.9 GiB | - | 7 d | - | - | 3 | alerted |
-| [offsite-b2](#cronjob-openbao-offsite-copy-b2) | backups | derived | - | - | - | - | 30 d | - | - | 2 | alerted |
+| [offsite-b2](#cronjob-openbao-offsite-copy-b2) | backups | derived | - | - | - | - | 28 d | - | - | 2 | alerted |
 | [openbao-snapshots](#cronjob-openbao-openbao-snapshot-snapshots) | backups | derived | - | - | - | - | 14 d | - | - | 2 | alerted |
 | [timescaledb-cnpg-backup](#cnpg-backup-schwab-ddowell-timescaledb-daily) | backups | derived | 18 | - | - | - | 14 d | - | - | 2 | alerted |
 
@@ -3907,7 +3907,7 @@ Limitations: The S3 limit is one count shared by all three servers and by name p
 
 Keeps a second copy of the three fw1 MinIO backup buckets (openbao-snapshots, etcd-snapshots, cnpg-backups) off-site in Backblaze B2, encrypted with rclone crypt.
 Recovery source if fw1 and the cluster are both lost. Checked by scripts/backups/offsite-check.sh with a read-only key.
-Limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
+Limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it. Uploads left unfinished are not removed by it; offsite-check.sh reports them. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -3915,18 +3915,18 @@ Limitations: rclone copy never deletes, so B2 holds what MinIO later expired unt
 |---|---|
 | Objects | openbao-snapshots (`offsite:openbao-snapshots`), etcd-snapshots (`offsite:etcd-snapshots`), cnpg-backups (`offsite:cnpg-backups`) |
 | Replaceability | derived |
-| Producer | CronJob offsite-copy, schedule "30 5 * * *" (k8s/platform/openbao/values.yaml:82, templates/offsite-copy-cronjob.yaml), pinned to zone site-dpi next to fw1 |
+| Producer | CronJob offsite-copy, schedule "30 5 * * *" (k8s/platform/openbao/values.yaml, templates/offsite-copy-cronjob.yaml), pinned to zone site-dpi next to fw1 |
 | Transport | direct, rclone copy MinIO to B2 over HTTPS, --transfers 2 |
 | Readers | scripts/backups/offsite-check.sh, run by hand with the read-only key; restore by hand |
 | Clock | event: object modification time, receipt: none |
-| Policy | retention: (declared: Object Lock 30d, lifecycle hide 30d then delete 7d (comment at k8s/platform/openbao/values.yaml:90-93), live: unknown), compression: (declared: none, live: none) |
-| Aging | tier: hot, until: 30d; tier: hidden, after: 30d; tier: deleted, after: 37d |
+| Policy | retention: (declared: Object Lock 21d, lifecycle hide 21d then delete 7d (offsiteCopy.retention in k8s/platform/openbao/values.yaml), live: Object Lock 30d, lifecycle hide 30d then delete 7d, read from B2 on 2026-12-23, before the operator changed it), compression: (declared: none, live: none) |
+| Aging | tier: hot, until: 21d; tier: hidden, after: 21d; tier: deleted, after: 28d |
 | Quality | completeness: the job exits non-zero if any bucket copy fails, timeliness: BackupsUnhealthy needs a success in 48h, uniqueness: none, validity: offsite-check.sh by hand |
 | Backup | none |
 | Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="offsite-copy"}, alert: BackupsUnhealthy; CronJobFailed for a failed run |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380); CronJobFailed (alert-rules.yaml:517) |
 | Sensitivity | secret |
-| Retention | 30 d |
+| Retention | 28 d |
 
 **Measured** (read from the cluster at the collection above)
 
