@@ -179,8 +179,10 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: python3 -I .ci-scope/scripts/ci/pr_checks.py
 
+      # Only Build & Test and Lint read it, and run_build: false has neither.
       - name: Decide
         id: scope
+        if: inputs.run_build
         env:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}

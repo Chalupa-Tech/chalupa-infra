@@ -343,19 +343,15 @@ class PrChecks(Case):
         self.assertIn("x%0Atitle=ok%0A::error::mine %250A", got["title_why"])
         self.assertFalse([line for line in self.log.splitlines() if line.startswith("::")])
 
-    def test_the_jobs_fail_with_the_reason(self):
-        for name in ("go", "python"):
-            jobs = yaml.safe_load((ROOT / f".github/workflows/{name}-ci-reusable.yml").read_text())["jobs"]
-            for jid in ("pr-title", "check-changelog"):
-                [step] = jobs[jid]["steps"]
-                for why, want, again in (("a%0Ab \\n", "::error::a%0Ab \\n\n", "re-run all jobs"),
-                                         ("", "::error::Change Scope ended before", "re-run the failed jobs")):
-                    with self.subTest(name=name, jid=jid, why=why):
-                        p = subprocess.run(["bash", "-e", "-c", step["run"]], text=True, capture_output=True,
-                                           env={"PATH": os.environ["PATH"], "WHY": why})
-                        self.assertEqual(p.returncode, 1)
-                        self.assertTrue(p.stdout.startswith(want), p.stdout)
-                        self.assertIn(again, p.stdout)
+    def test_a_long_reason_still_fits_an_environment_variable(self):
+        # Every character at its longest once escaped or encoded.
+        for char in ("%", "\U0001f600"):
+            with self.subTest(char=char):
+                got = self.run_step(char * 60000)
+                self.assertEqual(got["title"], "bad")
+                self.assertLess(len(got["title_why"].encode()), 128 * 1024 // 4)
+                self.assertTrue(got["title_why"].endswith("Change Scope job's log)"))
+                self.assertIn(pr_checks.escape(char) * 60000, self.log)
 
 
 class Workflows(unittest.TestCase):

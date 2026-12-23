@@ -315,52 +315,87 @@ for case in "go-ci-reusable.yml build lint" "python-ci-reusable.yml tests lint" 
   fi
 done
 
-# The title and changelog checks, run in the real job: what it answers decides
-# whether the two required jobs run (they run only to fail). reports <workflow>
-# <Change Scope's result> prints `<job>=run|skip` for the outputs it left.
+# The title and changelog checks, end to end: Change Scope runs, and from what
+# it left the two required jobs are run or skipped as GitHub would.
+# reports <workflow> <Change Scope's result> prints for each job `skipped`,
+# `rejected` (it failed with Change Scope's reason), `lost` (it failed for want
+# of an answer) or `PASSED`, which is never right: they run only to fail.
 reports() {
-  python3 -B - "$ROOT" "$1" "$2" "$WORK/outputs.json" <<'PY'
-import importlib.util, json, os, re, sys, yaml
-root, wf, result, path = sys.argv[1:]
+  python3 -B - "$ROOT" "$1" "$2" "$WORK" <<'PY'
+import importlib.util, json, os, re, subprocess, sys, yaml
+root, wf, result, work = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("workflow_job", f"{root}/scripts/ci-tests/workflow-job.py")
 wj = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wj)
-jobs = yaml.safe_load(open(f"{root}/.github/workflows/{wf}"))["jobs"]
-steps = json.load(open(path)) if os.path.exists(path) else {}
+path = f"{root}/.github/workflows/{wf}"
+jobs = yaml.safe_load(open(path))["jobs"]
+left = f"{work}/outputs.json"
+steps = json.load(open(left)) if os.path.exists(left) else {}
 # As GitHub does: the job's declared outputs, empty where a step left none.
 outs = {}
 for name, expr in jobs["scope"]["outputs"].items():
     sid, key = re.fullmatch(r"\$\{\{ steps\.(\w+)\.outputs\.(\w+) \}\}", expr).groups()
     outs[name] = steps.get(sid, {}).get("outputs", {}).get(key, "")
-ctx = wj.Ctx({"needs": {"scope": {"result": result, "outputs": outs}}, "github": {"event_name": "pull_request"}})
+contexts = {"needs": {"scope": {"result": result, "outputs": outs}}, "github": {"event_name": "pull_request"}}
+ctx = wj.Ctx(contexts)
 ctx.failed = result != "success"
-print(" ".join(f"{j}={'run' if ctx.condition(jobs[j]['if']) else 'skip'}" for j in ("pr-title", "check-changelog")))
+said = []
+for jid, key in (("pr-title", "title"), ("check-changelog", "changelog")):
+    if not ctx.condition(jobs[jid]["if"]):
+        said.append("skipped"); continue
+    json.dump(contexts, open(f"{work}/report.json", "w"))
+    env = {k: v for k, v in os.environ.items() if k not in ("JOB_OUTPUTS", "WHY")}
+    p = subprocess.run([sys.executable, f"{root}/scripts/ci-tests/workflow-job.py", path, jid, f"{work}/report.json"],
+                       text=True, capture_output=True, env=env)
+    why = outs[f"{key}_why"]
+    if p.returncode == 1 and why and f"\n::error::{why}\n" in p.stdout and "re-run all jobs" in p.stdout:
+        said.append("rejected")
+    elif p.returncode == 1 and not why and "\n::error::Change Scope ended before this check." in p.stdout:
+        said.append("lost")
+    else:
+        said.append("PASSED" if p.returncode == 0 else f"rc {p.returncode}: {p.stdout}{p.stderr}")
+print(f"title {said[0]}, changelog {said[1]}")
 PY
 }
-want_reports() {  # <what> <workflow> <result> <expected>
+want_reports() {  # <what> <workflow> <Change Scope's result> <expected>
   local got; got=$(reports "$2" "$3" || true)
   if [ "$got" = "$4" ]; then ok "$2: $1: $4"; else bad "$2: $1: got '$got', want '$4'"; cat "$WORK/log"; fi
 }
+# broken <workflow> <sed expression>: a copy whose Change Scope ends early.
+broken() { sed "$2" "$ROOT/.github/workflows/$1" > "$WORK/broken.yml"; }
 git -C "$REPO" update-ref refs/remotes/origin/main main
-for wf in go-ci-reusable.yml python-ci-reusable.yml; do
-  # The test's branch changes README.md and no changelog.
-  run_scope "$wf"; want_reports "a good title, no entry" "$wf" success "pr-title=skip check-changelog=run"
-  run_scope "$wf" "" "x"; want_reports "a bad title, no entry" "$wf" success "pr-title=run check-changelog=run"
-  # Decide breaks after the checks (its script is gone): their answers stand.
-  sed 's|scripts/ci/change_scope.py" |scripts/ci/gone.py" |' "$ROOT/.github/workflows/$wf" > "$WORK/broken.yml"
-  WF_FILE="$WORK/broken.yml" run_scope "$wf"
-  if [ "$RC" = 1 ]; then ok "$wf: Decide was made to break"; else bad "$wf: Decide did not break (rc $RC)"; fi
-  want_reports "Decide broke" "$wf" failure "pr-title=skip check-changelog=run"
-  rm -f "$WORK/outputs.json"
-  want_reports "no answer, Change Scope failed" "$wf" failure "pr-title=run check-changelog=run"
-  want_reports "no answer, Change Scope cancelled" "$wf" cancelled "pr-title=run check-changelog=run"
+SHARED="go-ci-reusable.yml python-ci-reusable.yml"
+# The test's branch changes README.md and no changelog.
+for wf in $SHARED; do
+  run_scope "$wf"; want_reports "a good title, no entry" "$wf" success "title skipped, changelog rejected"
+  run_scope "$wf" "" "x"; want_reports "a bad title, no entry" "$wf" success "title rejected, changelog rejected"
 done
 git -C "$REPO" checkout -q pr; echo "- x" >> "$REPO/CHANGELOG.md"; git -C "$REPO" commit -qam "docs: entry"
 OLD_HEAD=$HEAD_SHA; HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
 git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m merge pr
-for wf in go-ci-reusable.yml python-ci-reusable.yml; do
-  run_scope "$wf"; want_reports "a good title and an entry" "$wf" success "pr-title=skip check-changelog=skip"
+for wf in $SHARED; do
+  run_scope "$wf"; want_reports "a good title and an entry" "$wf" success "title skipped, changelog skipped"
+  run_scope "$wf" "" "x"; want_reports "a bad title and an entry" "$wf" success "title rejected, changelog skipped"
+  # Decide breaks after the checks (its script is gone): their answers stand.
+  broken "$wf" 's|scripts/ci/change_scope.py" |scripts/ci/gone.py" |'
+  WF_FILE="$WORK/broken.yml" run_scope "$wf"
+  if [ "$RC" = 1 ]; then ok "$wf: Decide was made to break"; else bad "$wf: Decide did not break (rc $RC)"; fi
+  want_reports "Decide broke, all in order" "$wf" failure "title skipped, changelog skipped"
+  WF_FILE="$WORK/broken.yml" run_scope "$wf" "" "x"
+  want_reports "Decide broke, a bad title" "$wf" failure "title rejected, changelog skipped"
+  # The checks' own script is gone: no answer, though all is in order.
+  broken "$wf" 's|scripts/ci/pr_checks.py|scripts/ci/gone.py|'
+  WF_FILE="$WORK/broken.yml" run_scope "$wf"
+  want_reports "no answer, Change Scope failed" "$wf" failure "title lost, changelog lost"
+  # Cancelled before a step ran.
+  rm -f "$WORK/outputs.json"
+  want_reports "no answer, Change Scope cancelled" "$wf" cancelled "title lost, changelog lost"
 done
+# A caller with nothing to build (go-repo-template) is checked and decides nothing.
+run_scope go-ci-reusable.yml '{"run_build": false}' "x"
+want_reports "run_build off, a bad title" go-ci-reusable.yml success "title rejected, changelog skipped"
+if [ "$RC" = 0 ] && grep -q "not run (if): Decide" "$WORK/log"; then ok "go: run_build off, Decide does not run"
+else bad "go: run_build off"; cat "$WORK/log"; fi
 git -C "$REPO" checkout -q pr; git -C "$REPO" reset -q --hard "$OLD_HEAD"; HEAD_SHA=$OLD_HEAD
 git -C "$REPO" checkout -q --detach main; git -C "$REPO" merge -q --no-ff -m merge pr
 

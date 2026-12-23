@@ -14,7 +14,10 @@ Change Scope, whose failure would run every heavy job again.
 
 Writes to $GITHUB_OUTPUT, for `title` and `changelog`:
   <check>=ok|bad
-  <check>_why=<the reason, on one line, escaped for a workflow command>
+  <check>_why=<the reason, on one line, escaped for a workflow command, and
+               cut to MAX_WHY characters: it becomes an environment variable
+               of the job that fails, and Linux starts no process with one over
+               128 KiB. The whole reason is in this step's log.>
 
 Environment: TITLE, and what changelog.py check reads.
 """
@@ -36,6 +39,9 @@ TITLE_RE = re.compile(rf"(?:{'|'.join(TYPES)})(?:\([^)]+\))?!?:{SPACE}.+", re.S)
 # The subject release-reusable.yml tells people to use for a manual release, as
 # it reads it: a numeric version, optionally followed by a description.
 RELEASE_RE = re.compile(rf"release:{SPACE}v[0-9]+\.[0-9]+\.[0-9]+(?:{SPACE}.*)?", re.S)
+
+
+MAX_WHY = 4000
 
 
 def title(env):
@@ -66,6 +72,8 @@ def main():
                 traceback.print_exc()
                 why = f"The check itself failed ({type(e).__name__}: {e}); see the Change Scope job."
             print(f"{name}: {escape(why)}")
+            if len(why) > MAX_WHY:
+                why = why[:MAX_WHY] + " ... (the rest is in the Change Scope job's log)"
             lines += [f"{name}=bad", f"{name}_why={escape(why)}"]
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", errors="backslashreplace") as f:
         f.write("\n".join(lines) + "\n")
