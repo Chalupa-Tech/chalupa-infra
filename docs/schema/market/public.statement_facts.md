@@ -25,24 +25,30 @@ CREATE VIEW statement_facts AS (
     v.frame,
     s.accepted_at,
         CASE
-            WHEN (v.revised AND (p.public_at IS NOT NULL)) THEN GREATEST(p.public_at, f.received_at)
-            ELSE p.public_at
+            WHEN (v.revised AND (q.public_at IS NOT NULL)) THEN GREATEST(q.public_at, f.received_at)
+            ELSE q.public_at
         END AS known_at,
     v.revised,
     v.removed,
     v.fetch_no,
     f.received_at
-   FROM (((((statement_values v
+   FROM (((((((statement_values v
      JOIN statement_concepts k ON ((k.concept_id = v.concept_id)))
      JOIN statement_fetches f ON ((f.fetch_no = v.fetch_no)))
      LEFT JOIN statement_submissions s ON (((s.cik = v.cik) AND (s.accession = v.accession))))
+     LEFT JOIN statement_fetches r ON ((r.fetch_no = s.first_fetch_no)))
      LEFT JOIN LATERAL ( SELECT (s.accepted_at AT TIME ZONE 'America/New_York'::text) AS ny) t ON (true))
      LEFT JOIN LATERAL ( SELECT
                 CASE
-                    WHEN ((t.ny)::time without time zone <= '17:30:00'::time without time zone) THEN s.accepted_at
                     WHEN (s.filing_date > (t.ny)::date) THEN ((s.filing_date + '09:30:00'::time without time zone) AT TIME ZONE 'America/New_York'::text)
+                    WHEN ((t.ny)::time without time zone <= '17:30:00'::time without time zone) THEN s.accepted_at
                     ELSE ((((t.ny)::date + 7) + '09:30:00'::time without time zone) AT TIME ZONE 'America/New_York'::text)
                 END AS public_at) p ON (true))
+     LEFT JOIN LATERAL ( SELECT
+                CASE
+                    WHEN (s.accepted_at > (r.received_at - '120 days'::interval)) THEN GREATEST(p.public_at, LEAST(((s.accepted_at AT TIME ZONE 'UTC'::text) AT TIME ZONE 'America/New_York'::text), r.received_at))
+                    ELSE p.public_at
+                END AS public_at) q ON (true))
 )
 ```
 

@@ -70,7 +70,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [price_fetch_fingerprints](timescaledb/price_fetch_fingerprints.yaml) | proving that a price fetch still holds the rows a pin names, without reading them. | - |
 | [price_superseded_days](timescaledb/price_superseded_days.yaml) | finding days that a symbol's newer full price fetch lacks and an older one holds. | - |
 | [statement_concepts](timescaledb/statement_concepts.yaml) | A number for each concept of the standard taxonomies companyfacts holds (us-gaap, ifrs-full, dei and the SEC's small ones), with the SEC's words for it. | - |
-| [statement_fetch_counts](timescaledb/statement_fetch_counts.yaml) | The filers each fetch has whole: every fact the source file lists was stored or already there. | - |
+| [statement_fetch_counts](timescaledb/statement_fetch_counts.yaml) | which filers a fetch has whole. A row says that every fact its source file lists was stored or already there. A filer without a row is not whole. | - |
 | [statement_fetches](timescaledb/statement_fetches.yaml) | One read of the SEC's companyfacts and submissions files, with each file's address, size and digest, so that a stored value leads back to the file it came from. | - |
 | [statement_filing_counts](timescaledb/statement_filing_counts.yaml) | What one fetch brought of one filing (facts listed, stored, unchanged, no longer listed), written in the transaction that stores them, so a message delivered twice adds nothing. | - |
 | [statement_submissions](timescaledb/statement_submissions.yaml) | Each filing that has statement values: its form, dates and when the SEC accepted it (acceptanceDateTime), which says when its values were public. | - |

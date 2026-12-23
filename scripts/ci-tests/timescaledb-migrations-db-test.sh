@@ -3457,6 +3457,7 @@ done <<'CASES'
 2026-02-03|2026-02-02 22:31|2026-02-03 14:30
 2026-02-03|2026-02-02 18:00|2026-02-03 14:30
 2025-10-01|2025-10-01 16:30|2025-10-01 16:30
+2025-10-02|2025-10-01 18:00|2025-10-02 13:30
 CASES
 if out="$(st047 "INSERT INTO statement_fetch_counts (fetch_no, cik, whole, filings, declared, stored, unchanged, removed) VALUES (1, 47, true, 1, 5, 4, 0, 0)" 2>&1)"; then
   fail "047: a filer one fact short was taken as whole"; fi

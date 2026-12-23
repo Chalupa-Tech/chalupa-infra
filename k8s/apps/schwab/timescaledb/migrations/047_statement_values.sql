@@ -173,6 +173,7 @@ DROP FUNCTION migrations.add_policy_047(regclass);
 -- Every version of every fact, with names, and known_at: when a reader could have had it.
 --   A filing accepted by 5:30 PM New York is public when the SEC accepts it. One accepted later is published
 --   the next business day, which is its filing date; it counts from that day's open, 9:30 AM New York.
+--   A filing date later than the acceptance day always counts so, whatever the time given.
 --   A version first seen in a later fetch than the filing's first (revised) was not public as of the filing,
 --   so it counts from that fetch.
 --   What a first fetch holds counts from the filing: a change the SEC made under the same accession number
@@ -183,7 +184,6 @@ DROP FUNCTION migrations.add_policy_047(regclass);
 --   hours too early (iangow.github.io/sec_submissions/audit: 54 of 4,153 rows of 2026, all at most 90 days old
 --   when read, none of 10,264 older ones). So a filing first read within 120 days of its acceptance counts from
 --   the later of the two readings, or from when it had been read if that came first.
---   One whose filing date is a later day than the time given counts from that day's open, as above.
 --   known_at is NULL when the filer's submissions files do not list the filing: such a row has no date and
 --   must not be used.
 CREATE OR REPLACE VIEW public.statement_facts AS
@@ -200,15 +200,13 @@ CREATE OR REPLACE VIEW public.statement_facts AS
   LEFT JOIN public.statement_fetches r ON r.fetch_no = s.first_fetch_no
   LEFT JOIN LATERAL (SELECT s.accepted_at AT TIME ZONE 'America/New_York' AS ny) t ON true
   LEFT JOIN LATERAL (SELECT CASE
-      WHEN t.ny::time <= '17:30' THEN s.accepted_at
       WHEN s.filing_date > t.ny::date THEN (s.filing_date + time '09:30') AT TIME ZONE 'America/New_York'
+      WHEN t.ny::time <= '17:30' THEN s.accepted_at
       -- A filing date that is not after the acceptance: a week later, longer than any run of days the SEC was closed.
       ELSE (t.ny::date + 7 + time '09:30') AT TIME ZONE 'America/New_York'
     END AS public_at) p ON true
   LEFT JOIN LATERAL (SELECT CASE WHEN s.accepted_at > r.received_at - interval '120 days'
-      THEN greatest(p.public_at, CASE WHEN s.filing_date > (s.accepted_at AT TIME ZONE 'UTC')::date
-        THEN (s.filing_date + time '09:30') AT TIME ZONE 'America/New_York'
-        ELSE least((s.accepted_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York', r.received_at) END)
+      THEN greatest(p.public_at, least((s.accepted_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York', r.received_at))
       ELSE p.public_at END AS public_at) q ON true;
 
 -- What a filer had reported by p_as_of: for each concept, unit and period the value of the newest filing
