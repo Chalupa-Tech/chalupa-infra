@@ -167,7 +167,9 @@ cfg = yaml.safe_load(am["stringData"]["alertmanager.yaml"])
 muted = [m for i in cfg["inhibit_rules"] if {"alertname = MetricsPipelineStale", "cause = no-current-samples"} <= set(i["source_matchers"]) for m in i["target_matchers"]]
 for r in rules:
     if re.search(r"\babsent(_over_time)?\(", r["expr"]) or "vector(0)" in r["expr"]:
-        assert any(re.search(r"\b" + r["alert"] + r"\b", m) for m in muted), r["alert"] + " is not muted by MetricsPipelineStale"
+        # As Alertmanager matches: the whole name, and only by =~.
+        names = [m.group(1) for m in (re.fullmatch(r'alertname =~ "(.*)"', t) for t in muted) if m]
+        assert any(re.fullmatch(n, r["alert"]) for n in names), r["alert"] + " is not muted by MetricsPipelineStale"
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 
