@@ -1,3 +1,24 @@
+{{- define "jobs.notStartedByHand" -}}
+kube_job_owner{owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
+or
+(
+  kube_job_owner{owner_kind=~"Cluster|HelmChart",namespace!~"db-(upgrade|replicas)-.+"}
+  unless
+  kube_job_owner{namespace="sharadar",job_name=~"sharadar-scratch-.+"}
+)
+or
+kube_job_owner{owner_kind="",namespace="schwab-ddowell",job_name=~"timescaledb-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-[0-9]+"}
+or
+kube_job_owner{owner_kind="",namespace="sharadar",job_name=~"sharadar-db-migrate|canary-seed"}
+or
+kube_job_owner{owner_kind="",namespace="observability",job_name=~"grafana-private-org-schwab-ddowell|grafana-sa-mint-claude-desktop|gh-actions-telemetry-mint"}
+or
+kube_job_owner{owner_kind="",namespace="cert-manager",job_name="cert-manager-startupapicheck"}
+or
+kube_job_owner{owner_kind="",namespace="longhorn-system",job_name="longhorn-post-upgrade"}
+or
+kube_job_owner{owner_kind="",namespace="argocd",job_name="argocd-redis-secret-init"}
+{{- end }}
 {{- /* A counter (s, a selector) that counted anything in the last 30 minutes,
 summed by the labels in "by". Three clauses, because the counter's series
 begins with its first count: a rise; a series seen in those 30 minutes that
@@ -532,8 +553,8 @@ spec:
         #      upload, so "never" is absent_over_time over 48h; a plain
         #      absent() would fire after every k3s restart;
         #   4. OpenBao: the daily openbao-snapshot CronJob has not succeeded
-        #      in 48h, or has never succeeded. A failed run also fires
-        #      CronJobFailed; this clause catches a job that stops running.
+        #      in 48h, or has never succeeded. A failed scheduled run also
+        #      fires CronJobFailed; this clause catches a job that stops running.
         #   5. Off-site copy (phase-94a): the daily offsite-copy CronJob,
         #      which copies all three buckets to Backblaze B2, has not
         #      succeeded in 48h, or has never succeeded.
@@ -1121,8 +1142,8 @@ spec:
             summary: "go-market-store dropped price rows ({{ "{{" }} $labels.reason {{ "}}" }})"
             description: "Price rows or messages were dropped instead of stored. reason fetch_closed: rows arrived after their fetch was closed, as when a load is stopped part way (61,009 on 2026-12-17, all fetched again later). Check that each symbol concerned has a later complete row in price_fetches; do not read price_daily across all symbols, which has run the database out of memory."
 
-        # CronJobFailed sees these too, at info severity, which Alertmanager
-        # mutes while any warning fires in the namespace.
+        # CronJobFailed leaves these Jobs to this rule, so a failure is told
+        # once. Only a CronJob's own run counts, as in that rule.
         - alert: PriceLoadFailed
           expr: |
             max by (namespace, job_name) (
@@ -1132,11 +1153,14 @@ spec:
             )
             and on (namespace, job_name)
             (time() - kube_job_created{namespace="schwab-ddowell"}) < 2 * 86400
+            and on (namespace, job_name)
+            kube_job_owner{namespace="schwab-ddowell",owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
+          keep_firing_for: 1h
           labels:
             severity: warning
           annotations:
             summary: "Price load {{ "{{" }} $labels.job_name {{ "}}" }} failed"
-            description: "The Job exited with an error or ran past its deadline, so some symbols were not fetched. Its log names them. The weekly load resumes where it stopped: start it again from CronJob go-schwab-feed-prices while the market is closed. A month-end load (go-schwab-feed-prices-month-end) has a second slot at 4:15 AM New York: if that failed too, start it again from its own CronJob at once, since the month's ranking needs it before 9:30 AM on the first weekday. A raw-daily run has a second slot at 6:05 AM New York; after that the session can be recorded by a Job started while the market is closed, until midnight New York at the end of the next trading day. Fires for two days after the Job was created."
+            description: "The Job exited with an error or ran past its deadline, so some symbols were not fetched. Its log names them. The weekly load resumes where it stopped: start it again from CronJob go-schwab-feed-prices while the market is closed. A month-end load (go-schwab-feed-prices-month-end) has a second slot at 4:15 AM New York: if that failed too, start it again from its own CronJob at once, since the month's ranking needs it before 9:30 AM on the first weekday. A raw-daily run has a second slot at 6:05 AM New York; after that the session can be recorded by a Job started while the market is closed, until midnight New York at the end of the next trading day. Fires for two days after the Job was created. A Job started by hand does not alert."
 
         # Weekly, up to 8 hours long. A CronJob that has never succeeded is
         # timed from its creation; a suspended or deleted one fires too.
@@ -1241,6 +1265,9 @@ spec:
             )
             and on (namespace, job_name)
             (time() - kube_job_created{namespace="ranking-rig"}) < 2 * 86400
+            and on (namespace, job_name)
+            kube_job_owner{namespace="ranking-rig",owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
+          keep_firing_for: 1h
           labels:
             severity: error
           annotations:
@@ -1272,7 +1299,7 @@ spec:
         # database takes nothing after 9:30 AM on the first weekday. It goes on
         # for a day after that, so a month that was missed does not look solved.
         # The first month to be ranked is $firstRanked, and only here.
-        {{- $firstRanked := 202702 }}
+        {{- $firstRanked := 202701 }}
         - alert: MonthlyRankingNotRecorded
           expr: |
             max by (namespace, period) (
@@ -1332,17 +1359,107 @@ spec:
             summary: "The 3:45 PM option run is missing or short"
             description: "No finished 3:45 PM New York option run published 480 chains today, and go-schwab-feed did not say none was due. The chains of that time cannot be fetched again. Check the go-schwab-feed log for 'options run finished' and 'option chain fetch failed' (trigger 1545), schwab_feed_option_chains_failed_total by reason, and whether the pod is up or restarted during the run. It clears at midnight New York whether or not anything was done."
 
-    # ── Info ─────────────────────────────────────────────────────────
-    - name: info
+    # ── Failed Jobs and held rollouts (alert-triage phase-27) ────────
+    - name: failed-jobs-and-rollouts
       rules:
+        # One alert for a failed Job, and only for one nobody started by
+        # hand. It counts:
+        #   - a CronJob's own run, named <cronjob>-<scheduled minute>
+        #     (8 digits, 29000000 or more, so that a date appended by hand
+        #     is not one). The owner alone is not enough: `kubectl create job
+        #     --from=cronjob/...` sets it too, as the sharadar runs do;
+        #   - a Job an operator in the cluster made (CNPG, k3s Helm),
+        #     outside the database rehearsals run by hand (their namespaces,
+        #     and the sharadar scratch database of scripts/sharadar/ops.py);
+        #   - a Job ArgoCD applies, which has no owner, by namespace and name. A new Job
+        #     manifest fails scripts/ci-tests/job-alert-rules-test.sh until
+        #     it is decided. canary-seed has no other signal.
+        # A one-off Job alerts nobody: it stays listed until its TTL, and
+        # whoever started it reads its result.
+        #
+        # kube_job_failed is the Job's Failed condition, so a Job that passed
+        # on a retry says nothing. This replaces the stock KubeJobFailed
+        # (values.yaml). Price load and forward log Jobs have rules of their
+        # own above and are left to them. keep_firing_for: a metrics gap must
+        # not resolve the alert and send it again.
+        #
+        # A hook has one name for ever, so the label "created_day" (the UTC
+        # day the Job was made, counted from 1970) tells failures apart:
+        # ArgoCD makes a failing hook again on every retry
+        # (go-market-store-wait-for-migrations: for up to a day), and those
+        # are one message a day; a deploy on a later day that fails again is
+        # a new one, even where the old Job stood until then (a failed
+        # timescaledb-migrate does). A second failure of one hook on the same
+        # day is not announced.
+        # Sent once (alertmanager-config.yaml). Sent again if Alertmanager
+        # restarts, which loses its record, or if vmalert or the metrics store
+        # is away long enough for the alert to resolve.
         - alert: CronJobFailed
-          expr: kube_job_status_failed > 0
-          for: 0m
+          expr: |
+            count_values by (namespace, job_name) ("created_day", floor(max by (namespace, job_name) (kube_job_created) / 86400))
+            and on (namespace, job_name)
+            (kube_job_failed{condition="true"} > 0)
+            and on (namespace, job_name) (
+              {{- include "jobs.notStartedByHand" . | nindent 14 }}
+            )
+            unless on (namespace, job_name) (
+              kube_job_owner{namespace="schwab-ddowell",job_name=~"go-schwab-feed-(prices|raw-daily)-.+"}
+              or
+              kube_job_owner{namespace="ranking-rig",job_name=~"rig-verify-log-.+"}
+            )
+          keep_firing_for: 1h
           labels:
-            severity: info
+            severity: warning
           annotations:
             summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} failed"
-            description: "A Job has failed."
+            description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. It stays firing until the Job is deleted or its TTL removes it, and is not sent again."
+
+        # The stock rule (switched off in values.yaml) without the Jobs
+        # started by hand: a session's one-off may run for a day on purpose.
+        - alert: KubeJobNotCompleted
+          expr: |
+            (
+              time() - max by (namespace, job_name, cluster) (
+                kube_job_status_start_time{job="kube-state-metrics"}
+                and
+                (kube_job_status_active{job="kube-state-metrics"} > 0)
+              )
+            ) > 43200
+            and on (namespace, job_name) (
+              {{- include "jobs.notStartedByHand" . | nindent 14 }}
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} has run for over 12 hours"
+            description: "A scheduled or ArgoCD-applied Job is still running after 12 hours: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`."
+
+        # The stock rule (switched off in values.yaml) after 15 minutes, held
+        # for a day instead: a StatefulSet rolled by hand keeps a partition
+        # above 0 on purpose, and kube-state-metrics does not export the
+        # partition. A pod that is not ready still pages within 15 minutes
+        # (KubeStatefulSetReplicasMismatch).
+        - alert: KubeStatefulSetUpdateNotRolledOut
+          expr: |
+            (
+              max by (namespace, statefulset, job, cluster) (
+                kube_statefulset_status_current_revision{job="kube-state-metrics"}
+                unless
+                kube_statefulset_status_update_revision{job="kube-state-metrics"}
+              )
+              * on (namespace, statefulset, job, cluster)
+              (
+                kube_statefulset_replicas{job="kube-state-metrics"}
+                !=
+                kube_statefulset_status_replicas_updated{job="kube-state-metrics"}
+              )
+            )
+          for: 24h
+          labels:
+            severity: warning
+          annotations:
+            summary: "StatefulSet {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.statefulset {{ "}}" }} not rolled out for a day"
+            description: "Not every pod runs the new revision after 24 hours. A partition may have been left above 0: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} get sts {{ "{{" }} $labels.statefulset {{ "}}" }} -o jsonpath='{.spec.updateStrategy}'`."
 
     # ── Storage and log pipeline (platform phase-95) ─────────────────
     # On 2026-11-17 a longhorn-manager on tpi1 replayed an old engine log

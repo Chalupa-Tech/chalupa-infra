@@ -71,7 +71,7 @@ customProperties:
   - property: alerts
     value:
       - "ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml)"
-      - "MonthlyRankingNotRecorded, MonthlyRankingCheckMissing: the database exporter's forward_log_month count, from 2027-02 (alert-rules.yaml)"
+      - "MonthlyRankingNotRecorded, MonthlyRankingCheckMissing: the database exporter's forward_log_month count, from 2027-01 (alert-rules.yaml)"
   - property: sensitivity
     value: public market data
   - property: measure

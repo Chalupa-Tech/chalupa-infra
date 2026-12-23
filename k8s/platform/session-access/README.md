@@ -11,7 +11,7 @@ Sessions use the identity `claude-session`, a client certificate signed through 
 | `rig-trial.yaml` | `create` on ConfigMaps in `ranking-rig` only, so `rig_job.py trial` can send its criteria; the probe fails on any other ConfigMap write |
 | `namespaces.yaml` | Pod Security `baseline` enforced on the write set |
 | `observability-proxy.yaml` | GET through the service proxy to VictoriaMetrics, vmalert and VictoriaLogs (`bin/brain health`) |
-| `lockout-probe.yaml` | the weekly cluster half of the lockout probe; a failure fires `KubeJobFailed` |
+| `lockout-probe.yaml` | the weekly cluster half of the lockout probe; a failed scheduled run fires `CronJobFailed` |
 
 The write set is the namespaces where no ServiceAccount reaches beyond the namespace (the audit in the design's section 8): `schwab-ddowell`, `nats`, `ranking-rig`, `telemetry-mesh`, `go-notify`, `ci`, `ddowell`, `default`.
 Adding one: check its ServiceAccounts first, then add it to `rolebindings.yaml`, `namespaces.yaml` and the probe's `WRITE_NAMESPACES` in the same change.
