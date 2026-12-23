@@ -1807,6 +1807,212 @@
      ]
     }
    ]
+  },
+  {
+   "name": "public.price_fetch_fingerprints",
+   "type": "BASE TABLE",
+   "comment": "Used for: proving that a price fetch still holds the rows a pin names, without reading them.\nOne row per complete full or append fetch and rule, stored within minutes of the fetch by the job price_fingerprints_fill. No row means not computed yet, or rows that are not the number declared: compute it from price_daily. Never updated.",
+   "columns": [
+    {
+     "name": "fetch_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the fetch (price_fetches)"
+    },
+    {
+     "name": "rule",
+     "type": "text",
+     "nullable": false,
+     "comment": "the formula: price-row/1 is _PRICE_ROW and _digest of py-ranking-rig rig/dbbackend.py as of 2026-12-23"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "the fetch's source; a purge deletes by it"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the fetch's symbol"
+    },
+    {
+     "name": "digest",
+     "type": "text",
+     "nullable": false,
+     "comment": "sha256, in hex, over the sha256 of each row's text in date order"
+    },
+    {
+     "name": "row_count",
+     "type": "bigint",
+     "nullable": false,
+     "comment": "rows counted when it was computed; equal to the number the fetch declared"
+    },
+    {
+     "name": "first_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the first trade date of its rows"
+    },
+    {
+     "name": "last_date",
+     "type": "date",
+     "nullable": false,
+     "comment": "the last trade date of its rows"
+    },
+    {
+     "name": "vendors",
+     "type": "text[]",
+     "nullable": false,
+     "comment": "the distinct pairs of vendor and subscription id among its rows; an empty string for no subscription"
+    },
+    {
+     "name": "latest_known_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "comment": "the latest time any of its rows was known, as the rig reads it: at or before a cutoff, every row is visible then"
+    },
+    {
+     "name": "computed_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "clock_timestamp()",
+     "comment": "when it was computed"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "price_fetch_fingerprints_pkey",
+     "def": "CREATE UNIQUE INDEX price_fetch_fingerprints_pkey ON public.price_fetch_fingerprints USING btree (fetch_id, rule)",
+     "table": "public.price_fetch_fingerprints",
+     "columns": [
+      "fetch_id",
+      "rule"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "price_fetch_fingerprints_digest_check",
+     "type": "CHECK",
+     "def": "CHECK ((digest ~ '^[0-9a-f]{64}$'::text))",
+     "table": "public.price_fetch_fingerprints",
+     "referenced_table": "",
+     "columns": [
+      "digest"
+     ]
+    },
+    {
+     "name": "price_fetch_fingerprints_row_count_check",
+     "type": "CHECK",
+     "def": "CHECK ((row_count > 0))",
+     "table": "public.price_fetch_fingerprints",
+     "referenced_table": "",
+     "columns": [
+      "row_count"
+     ]
+    },
+    {
+     "name": "price_fetch_fingerprints_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (fetch_id, rule)",
+     "table": "public.price_fetch_fingerprints",
+     "referenced_table": "",
+     "columns": [
+      "fetch_id",
+      "rule"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "price_fetch_fingerprints_no_update",
+     "def": "CREATE TRIGGER price_fetch_fingerprints_no_update BEFORE UPDATE ON public.price_fetch_fingerprints FOR EACH ROW EXECUTE FUNCTION price_no_update()"
+    },
+    {
+     "name": "price_fetch_fingerprints_no_delete",
+     "def": "CREATE TRIGGER price_fetch_fingerprints_no_delete BEFORE DELETE OR TRUNCATE ON public.price_fetch_fingerprints FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete()"
+    }
+   ]
+  },
+  {
+   "name": "public.price_superseded_days",
+   "type": "BASE TABLE",
+   "comment": "Used for: finding days that a symbol's newer full price fetch lacks and an older one holds.\nOne row per replaced fetch (a full fetch, or an append on it) and the full fetch that replaced it, stored with the newer one's fingerprint: a newer fetch with a fingerprint has all its rows here. Never updated.",
+   "columns": [
+    {
+     "name": "older_fetch_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the replaced fetch"
+    },
+    {
+     "name": "newer_fetch_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the symbol's next full fetch with rows"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "the source of both; a purge deletes by it"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the symbol of both"
+    },
+    {
+     "name": "days",
+     "type": "date[]",
+     "nullable": false,
+     "comment": "every date with a row in the older and none in the newer, days the exchange was closed included; empty when there is none"
+    },
+    {
+     "name": "computed_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "clock_timestamp()",
+     "comment": "when it was computed"
+    }
+   ],
+   "indexes": [
+    {
+     "name": "price_superseded_days_pkey",
+     "def": "CREATE UNIQUE INDEX price_superseded_days_pkey ON public.price_superseded_days USING btree (older_fetch_id, newer_fetch_id)",
+     "table": "public.price_superseded_days",
+     "columns": [
+      "older_fetch_id",
+      "newer_fetch_id"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "price_superseded_days_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (older_fetch_id, newer_fetch_id)",
+     "table": "public.price_superseded_days",
+     "referenced_table": "",
+     "columns": [
+      "older_fetch_id",
+      "newer_fetch_id"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "price_superseded_days_no_update",
+     "def": "CREATE TRIGGER price_superseded_days_no_update BEFORE UPDATE ON public.price_superseded_days FOR EACH ROW EXECUTE FUNCTION price_no_update()"
+    },
+    {
+     "name": "price_superseded_days_no_delete",
+     "def": "CREATE TRIGGER price_superseded_days_no_delete BEFORE DELETE OR TRUNCATE ON public.price_superseded_days FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete()"
+    }
+   ]
   }
  ],
  "relations": [

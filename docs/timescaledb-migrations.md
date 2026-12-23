@@ -141,6 +141,9 @@ The owner deletes it by hand, what was computed from the prices first (`inferred
 
 ```sql
 SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
+-- Run this until it returns no row: a run under way goes on after the pause, and could store a fetch being purged.
+SELECT pg_cancel_backend(a.pid) FROM pg_stat_activity a JOIN timescaledb_information.jobs j ON a.application_name = j.application_name
+ WHERE j.proc_name = 'price_fingerprints_fill' AND a.datname = current_database();
 SET price.allow_delete = on;
 DELETE FROM price_superseded_days    WHERE source = 'schwab';
 DELETE FROM price_fetch_fingerprints WHERE source = 'schwab';
@@ -150,8 +153,9 @@ DELETE FROM price_fetches            WHERE source = 'schwab';
 SELECT alter_job(job_id, scheduled => true) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
 ```
 
-A migration that changes rows of a finished fetch, as 019 did, deletes that fetch's rows from the first two tables in the same transaction.
-The job `price_fingerprints_fill` (migration 049) then computes them again; without the delete, the stored fingerprint no longer matches the rows.
+A migration that changes rows of a finished fetch, as 019 did, deletes every row of that source and symbol from the first two tables in the same transaction, not only the changed fetch's: a pair of fetches is stored with the newer one's fingerprint, so it comes back only when that one is computed again.
+The job `price_fingerprints_fill` (migration 049) then computes them; without the delete, the stored fingerprint no longer matches the rows.
+It pauses the job first and cancels a run under way, as above.
 The first statement above pauses that job and the last resumes it, whenever the database needs to be quiet.
 
 ## What stays in the bootstrap SQL

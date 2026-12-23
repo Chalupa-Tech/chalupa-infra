@@ -36,7 +36,7 @@ slaProperties:
   - { property: retention, value: unlimited, description: no retention; never updated }
 customProperties:
   - property: replaceability
-    value: derived # computed again from price_daily by the job, about 10 minutes for all
+    value: derived # computed again from price_daily by the job, about 45 minutes for all (about 10 of work)
   - property: producer
     value: the TimescaleDB job price_fingerprints_fill, every 5 minutes, through price_fingerprint_store (migrations/049_price_fingerprints.sql)
   - property: transport

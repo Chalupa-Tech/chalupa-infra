@@ -24,7 +24,8 @@
 -- Resume: the same with true. A run under way goes on to its end: pg_cancel_backend stops it, and what it stored stays.
 --
 -- A purge of a source deletes its rows here first, under SET price.allow_delete = on (docs/timescaledb-migrations.md).
--- So does a migration that changes a complete fetch's rows, as 019 did: the job then computes them again.
+-- A migration that changes a complete fetch's rows, as 019 did, deletes all of that symbol's rows here: a pair comes
+-- back only with the newer fetch's fingerprint. The job then computes them again.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
@@ -291,6 +292,7 @@ BEGIN
     RAISE EXCEPTION '049: price_fingerprints_fill has another job than this file''s (one, owned by %)', current_user;
   END IF;
 END $$;
+-- squawk-ignore ban-drop-function
 DROP FUNCTION migrations.price_fingerprints_job(regproc);
 
 COMMENT ON FUNCTION public.price_series_fetches(text, timestamptz, text) IS
