@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Before the merge**: seed its password in OpenBao and write policy `ranking-rig-practice-policy` (`k8s/apps/ranking-rig/README.md`). A managed role whose Secret is missing stops CloudNativePG's reconcile of every role.
 - Data contracts for the four tables, proposed until they are live.
 
+### Added (market-data phase 55: which companies issue Schedule K-1s)
+
+- Market migration 045: `listing_snapshots` and `listing_snapshots_latest` get `k1_status`, `k1_basis` and `k1_accession`.
+  They say whether a listed company sends its holders a Schedule K-1, what said so, and the annual report it was read from.
+  Every row reads NULL (not known) until go-market-store's and go-event-feed's phase-55 releases write them: merge this first, then the store, then the poller.
+
 ### Added (platform phase 98b: backups for the Sharadar files and the rig's ledger)
 
 - CronJob `backup` in namespace `sharadar` copies the Sharadar pulls and diffs, encrypted by rclone in the pod, to a new MinIO bucket `sharadar-backup` every night. It cannot delete, never overwrites, and fails when a file differs from its backup or a pull is missing. The bucket is not in the off-site copy.

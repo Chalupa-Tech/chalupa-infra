@@ -15,11 +15,12 @@ was given):
   title or description edit, or a re-push of the same head, does not run the
   job again;
 - for a change no build or test reads, the base's tree, on the head of the
-  pull request whose squash made the base. Only one change qualifies: a
-  CHANGELOG.md whose changed lines are all version headings, their link
-  references or blank lines, in a pull request of one commit (a second commit,
-  even an empty one, could follow a failure on this tree that the base's pass
-  would otherwise hide).
+  pull request whose squash made the base. Two changes qualify: a CHANGELOG.md
+  whose changed lines are all version headings, their link references or blank
+  lines, and one that is, byte for byte, what changelog.py makes of the base
+  (the entries in changes/ moved under a version's heading), in a pull request
+  of one commit (a second commit, even an empty one, could follow a failure on
+  this tree that the base's pass would otherwise hide).
 
 Evidence is GitHub's check runs of this caller's own job: the exact name
 "<caller prefix>/ <job name>", the prefix read from this job's own check run
@@ -83,6 +84,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I leaves it out
+import changelog
+
 RECORD_TITLE = "ci-tested-tree"
 SCOPE_NAME = "Change Scope"  # the job's name in all three workflows
 RECORD_RE = re.compile(r"^(?P<job>[a-z][a-z0-9_]*) tree=(?P<tree>[0-9a-f]{40}) config=(?P<config>[0-9a-f]{64})$")
@@ -91,6 +95,8 @@ RECORD_RE = re.compile(r"^(?P<job>[a-z][a-z0-9_]*) tree=(?P<tree>[0-9a-f]{40}) c
 HEADING_RE = re.compile(r"^##[ \t]+\[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]([ \t]+-[ \t]+[0-9]{4}-[0-9]{2}-[0-9]{2})?[ \t]*$")
 # A Keep a Changelog link reference for one of those headings.
 LINK_RE = re.compile(r"^\[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]:[ \t]+\S+[ \t]*$")
+# The first version heading under [Unreleased], as changelog.py writes it.
+PROMOTED_RE = re.compile(r"^## \[Unreleased\]\n\n## \[([0-9]+\.[0-9]+\.[0-9]+)\] - ([0-9]{4}-[0-9]{2}-[0-9]{2})$", re.M)
 # The squash-merge subject GitHub writes: "<title> (#<number>)".
 SQUASH_RE = re.compile(r"\(#([0-9]+)\)$")
 
@@ -164,6 +170,24 @@ def is_version_only(base, head, paths):
     return headings > 0
 
 
+def is_promotion(base, head, paths):
+    """The change is exactly the release's own: every entry in changes/ moved
+    under one new version heading of CHANGELOG.md, by changelog.py."""
+    try:
+        entries = changelog.read_entries(base)
+        if not entries or sorted(paths) != sorted(["CHANGELOG.md", *entries]):
+            return False
+        if mode(base, "CHANGELOG.md") != REGULAR or mode(head, "CHANGELOG.md") != REGULAR:
+            return False
+        if changelog.read_entries(head):
+            return False
+        new = changelog.read_changelog(head)
+        cut = PROMOTED_RE.search(new)
+        return bool(cut) and new == changelog.join(changelog.read_changelog(base), entries, *cut.groups())
+    except changelog.Bad:
+        return False
+
+
 def classify(base, head):
     """(class, reason). Classes: unchanged, version-only, code."""
     paths = changed_paths(base, head)
@@ -171,6 +195,8 @@ def classify(base, head):
         return "unchanged", "the pull request changes no file"
     if is_version_only(base, head, paths):
         return "version-only", "only CHANGELOG.md's version headings change"
+    if is_promotion(base, head, paths):
+        return "version-only", "the entries in changes/ move under a version heading of CHANGELOG.md"
     return "code", f"changes {', '.join(paths[:5])}" + (" ..." if len(paths) > 5 else "")
 
 

@@ -29,7 +29,7 @@ name: Reusable Image Check
 # is skipped when it already passed on the exact tree it would build, with
 # the same configuration (this file, the inputs, the runner label, whether
 # GH_PAT was given): the pull request's own tree, or the base's for a release
-# PR's version headings. The release builds the image again from main either
+# PR (as in go-ci-reusable.yml). The release builds the image again from main either
 # way. The caller grants `checks: read` (with `contents: read`); without it the
 # check always runs. When skipped, the outputs `built` and `tested` are empty.
 #
