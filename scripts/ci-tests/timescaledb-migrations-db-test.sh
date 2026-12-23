@@ -1472,6 +1472,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^instrument_snapshots:(UPDA
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^nyse_closures:(INSERT|UPDATE|DELETE)$' | paste -sd ' ' -)"
 # 046 takes the practice rankings away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^practice_ranking_(runs|lists|models|scores):' | paste -sd ' ' -)"
+# 049 takes the price fingerprints away from the store, reading included.
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 033 takes the live account's tables away from grafana (checked in its own section).
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
