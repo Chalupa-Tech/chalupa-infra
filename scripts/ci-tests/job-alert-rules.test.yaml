@@ -19,7 +19,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: openbao
               job_name: openbao-snapshot-29966610
               severity: warning
@@ -46,7 +45,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: lockout-probe
               job_name: lockout-probe-29964360
               severity: warning
@@ -347,7 +345,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: schwab-ddowell
               job_name: timescaledb-migrate
               severity: warning
@@ -374,7 +371,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: sharadar
               job_name: sharadar-db-migrate
               severity: warning
@@ -401,7 +397,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: schwab-ddowell
               job_name: go-market-store-wait-for-migrations
               severity: warning
@@ -428,7 +423,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: sharadar
               job_name: canary-seed
               severity: warning
@@ -455,7 +449,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: cert-manager
               job_name: cert-manager-startupapicheck
               severity: warning
@@ -482,7 +475,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: schwab-ddowell
               job_name: timescaledb-3-join
               severity: warning
@@ -531,7 +523,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: kube-system
               job_name: helm-install-traefik
               severity: warning
@@ -602,7 +593,6 @@ tests:
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
-              created: '0'
               namespace: openbao
               job_name: openbao-snapshot-29966610
               severity: warning
@@ -674,29 +664,37 @@ tests:
         alertname: CronJobFailed
         exp_alerts: []
 
-  - name: 'a hook made again and failing within the hour is a second alert'
+  - name: 'a hook ArgoCD keeps retrying is one alert'
     interval: 1m
     input_series:
-      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations"}'
         values: '1x180'
-      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
-        values: '100x60 2000x120'
-      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="timescaledb-migrate", condition="true"}'
-        values: '1x60 _x10 1x110'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations"}'
+        values: '100x9 700x9 1300x45 4000x120'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations", condition="true"}'
+        values: '1x5 _x4 1x5 _x4 1x5 _x40 1x5'
     alert_rule_test:
-      - eval_time: 90m
+      - eval_time: 12m
         alertname: CronJobFailed
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
-              job_name: timescaledb-migrate
+              job_name: go-market-store-wait-for-migrations
               severity: warning
-              created: '100'
+      - eval_time: 22m
+        alertname: CronJobFailed
+        exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
-              job_name: timescaledb-migrate
+              job_name: go-market-store-wait-for-migrations
               severity: warning
-              created: '2000'
+      - eval_time: 60m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              job_name: go-market-store-wait-for-migrations
+              severity: warning
 
   - name: 'the scratch migration made by hand fails: none'
     interval: 1m
@@ -720,6 +718,30 @@ tests:
       - series: 'kube_job_created{namespace="sharadar", job_name="sharadar-scratch-1-initdb"}'
         values: '0x180'
       - series: 'kube_job_failed{namespace="sharadar", job_name="sharadar-scratch-1-initdb", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a hand-made canary-seed in another namespace: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="canary-seed"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="canary-seed", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a hand-made Job named like a hook: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="observability", job_name="grafana-private-org-debug"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="observability", job_name="grafana-private-org-debug", condition="true"}'
         values: '1x180'
     alert_rule_test:
       - eval_time: 90m

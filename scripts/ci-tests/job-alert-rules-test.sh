@@ -72,12 +72,18 @@ for p in (root / "k8s").rglob("*"):
         found.add((str(p.relative_to(root / "k8s")), name.group(1).strip("\"'") if name else "?"))
 assert found == set(decided), "Job manifests not decided (add them here, and to CronJobFailed unless applied by hand): new %s, gone %s" % (
     sorted(found - set(decided)), sorted(set(decided) - found))
-ownerless = re.search(r'owner_kind="",job_name=~"([^"]+)"', rules["CronJobFailed"]["expr"]).group(1)
+ownerless = re.findall(r'owner_kind="",namespace(=~?)"([^"]+)",job_name(=~?)"([^"]+)"', rules["CronJobFailed"]["expr"])
+assert ownerless and len(ownerless) == rules["CronJobFailed"]["expr"].count('owner_kind=""'), "an ownerless selector without a namespace"
+def is_match(op, pattern, value):
+    return bool(re.fullmatch(pattern, value)) if op == "=~" else pattern == value
+# The namespace each app's Jobs are made in (k8s/bootstrap).
+namespaces = {"apps/schwab/": "schwab-ddowell", "apps/sharadar/": "sharadar", "platform/observability/": "observability"}
 for (path, written), names in decided.items():
     shape = ".+".join(re.escape(part) for part in re.split(r"\{\{.*?\}\}", written))
     for n in names:
         assert re.fullmatch(shape, n), "%s: %s is not a name of %s" % (path, n, written)
-        assert re.fullmatch(ownerless, n), "%s: %s is not in CronJobFailed's list" % (path, n)
+        ns = next(v for k, v in namespaces.items() if path.startswith(k))
+        assert any(is_match(o1, p1, ns) and is_match(o2, p2, n) for o1, p1, o2, p2 in ownerless), "%s: %s/%s is not in CronJobFailed's list" % (path, ns, n)
 
 def seconds(d):
     return int(d[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[d[-1]]

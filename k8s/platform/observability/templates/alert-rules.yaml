@@ -1,9 +1,23 @@
 {{- define "jobs.notStartedByHand" -}}
 kube_job_owner{owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
 or
-kube_job_owner{owner_kind=~"Cluster|HelmChart",namespace!~"db-(upgrade|replicas)-.+",job_name!~"sharadar-scratch-.+"}
+(
+  kube_job_owner{owner_kind=~"Cluster|HelmChart",namespace!~"db-(upgrade|replicas)-.+"}
+  unless
+  kube_job_owner{namespace="sharadar",job_name=~"sharadar-scratch-.+"}
+)
 or
-kube_job_owner{owner_kind="",job_name=~"timescaledb-migrate|sharadar-db-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-.+|grafana-private-org-.+|grafana-sa-mint-claude-desktop|gh-actions-telemetry-mint|canary-seed|cert-manager-startupapicheck|longhorn-post-upgrade|argocd-redis-secret-init"}
+kube_job_owner{owner_kind="",namespace=~"schwab-.+",job_name=~"timescaledb-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-.+"}
+or
+kube_job_owner{owner_kind="",namespace="sharadar",job_name=~"sharadar-db-migrate|canary-seed"}
+or
+kube_job_owner{owner_kind="",namespace="observability",job_name=~"grafana-private-org-schwab-ddowell|grafana-sa-mint-claude-desktop|gh-actions-telemetry-mint"}
+or
+kube_job_owner{owner_kind="",namespace="cert-manager",job_name="cert-manager-startupapicheck"}
+or
+kube_job_owner{owner_kind="",namespace="longhorn-system",job_name="longhorn-post-upgrade"}
+or
+kube_job_owner{owner_kind="",namespace="argocd",job_name="argocd-redis-secret-init"}
 {{- end }}
 {{- /* A counter (s, a selector) that counted anything in the last 30 minutes,
 summed by the labels in "by". Three clauses, because the counter's series
@@ -1357,7 +1371,7 @@ spec:
         #   - a Job an operator in the cluster made (CNPG, k3s Helm),
         #     outside the database rehearsals run by hand (their namespaces,
         #     and the sharadar scratch database of scripts/sharadar/ops.py);
-        #   - a Job ArgoCD applies, which has no owner, by name. A new Job
+        #   - a Job ArgoCD applies, which has no owner, by namespace and name. A new Job
         #     manifest fails scripts/ci-tests/job-alert-rules-test.sh until
         #     it is decided. canary-seed has no other signal.
         # A one-off Job alerts nobody: it stays listed until its TTL, and
@@ -1367,16 +1381,16 @@ spec:
         # on a retry says nothing. This replaces the stock KubeJobFailed
         # (values.yaml). Price load and forward log Jobs have rules of their
         # own above and are left to them. keep_firing_for: a metrics gap must
-        # not resolve the alert and send it again. The label "created" is the
-        # Job's creation time: an ArgoCD hook is made again under the same
-        # name, and its next failure is another alert.
-        # Sent once (alertmanager-config.yaml), and once more if Alertmanager
-        # restarts, which loses its record of what it sent.
+        # not resolve the alert and send it again, and ArgoCD makes a failing
+        # hook again on every retry (go-market-store-wait-for-migrations: for
+        # up to a day), which is one failure. So a hook that fails anew within
+        # the hour is not announced twice; ArgoCDOutOfSync still shows it.
+        # Sent once (alertmanager-config.yaml). Sent again if Alertmanager
+        # restarts, which loses its record, or if vmalert or the metrics store
+        # is away long enough for the alert to resolve.
         - alert: CronJobFailed
           expr: |
-            count_values by (namespace, job_name) ("created", max by (namespace, job_name) (kube_job_created))
-            and on (namespace, job_name)
-            (kube_job_failed{condition="true"} > 0)
+            max by (namespace, job_name) (kube_job_failed{condition="true"} > 0)
             and on (namespace, job_name) (
               {{- include "jobs.notStartedByHand" . | nindent 14 }}
             )
