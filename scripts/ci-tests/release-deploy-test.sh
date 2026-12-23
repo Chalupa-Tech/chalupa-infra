@@ -996,6 +996,20 @@ needs 'migrations:\n  - "001_first"\n'; mv source/deploy/needs.yaml source/deplo
 release
 check "exit 1" rc_is 1
 check "says the right name" has log "must be named deploy/needs.yaml"
+new_infra needs-folder-in-capitals v0.6.0
+needs 'migrations:\n  - "001_first"\n'; mv source/deploy source/d; mv source/d source/Deploy
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "has Deploy/needs.yaml; the file must be named deploy/needs.yaml"
+new_infra needs-at-the-top v0.6.0
+needs 'migrations:\n  - "001_first"\n'; mv source/deploy/needs.yaml source/needs.yaml
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "has needs.yaml; the file must be named deploy/needs.yaml"
+new_infra needs-of-something-else v0.6.0
+mkdir -p source/docs; echo 'x: 1' > source/docs/needs.yaml
+release
+check "another folder's file is not ours" rc_is 0
 new_infra needs-link v0.6.0
 mkdir -p source/deploy; ln -s ../nowhere source/deploy/needs.yaml
 release
