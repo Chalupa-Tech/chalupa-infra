@@ -1186,13 +1186,15 @@ spec:
         # midnight New York, 04:00 or 05:00 UTC. The first slot is never before
         # 22:45 UTC, and the second has ended by 02:40 UTC. It goes on after
         # midnight, when the day is lost, until 22:00 UTC, so that the cause is
-        # fixed before the next slot. Quiet until the CronJob exists.
+        # fixed before the next slot. Quiet until the CronJob exists. One that
+        # never succeeded is due once created before 00:45 UTC (9900 s after
+        # the cutoff), when the second slot is still ahead all year.
         - alert: InstrumentSnapshotMissed
           expr: |
             (
               max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="schwab-ddowell",cronjob="go-schwab-feed-instruments"})
               or
-              max by (namespace, cronjob) (kube_cronjob_created{namespace="schwab-ddowell",cronjob="go-schwab-feed-instruments"})
+              max by (namespace, cronjob) (kube_cronjob_created{namespace="schwab-ddowell",cronjob="go-schwab-feed-instruments"}) - 9900
             ) < (time() - time() % 86400 - 2 * 3600)
             and on ()
             (hour() >= 2 and hour() < 22 and day_of_week() >= 2 and day_of_week() <= 6)

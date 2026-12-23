@@ -1349,6 +1349,44 @@ tests:
               cronjob: go-schwab-feed-instruments
               severity: warning
 
+  - name: 'instruments: created at 23:30 UTC, before the slots of a winter evening, and never succeeded'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '-1800x1500'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              cronjob: go-schwab-feed-instruments
+              severity: warning
+
+  - name: 'instruments: created at 00:40 UTC, before the second slot of a summer evening, and never succeeded'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '2400x1500'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              cronjob: go-schwab-feed-instruments
+              severity: warning
+
+  - name: 'instruments: created at 02:00 UTC, after the last slot, owes nothing yet'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '7200x1500'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+
   - name: 'instruments: Monday evening is missed'
     interval: 1m
     start_timestamp: 1797897600
