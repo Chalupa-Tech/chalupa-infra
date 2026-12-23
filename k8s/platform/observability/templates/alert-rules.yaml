@@ -1120,7 +1120,7 @@ spec:
             severity: warning
           annotations:
             summary: "No asset types from Schwab for two nights"
-            description: "go-market-store has handled no market.asset_types message for over 50 hours. After 7 days without one, new listings are typed by their names alone, and a security whose type then changes gets a new id. `kubectl -n schwab-ddowell get cronjob,jobs | grep asset-types` (daily, 8:15 PM New York): it failed, missed its slot or is suspended: fix that and start a Job from the CronJob, at any hour. If it is gone, go-schwab-feed was rolled back below v0.28.0 and has to go forward again. If its last Job succeeded, look at go-market-store and its consumer market-store."
+            description: "go-market-store has handled no market.asset_types message for over 50 hours. After 7 days without one, new listings are typed by their names alone; the others keep the type they had. `kubectl -n schwab-ddowell get cronjob,jobs | grep asset-types` (daily, 8:15 PM New York): it failed, missed its slot or is suspended: fix that and start a Job from the CronJob, at any hour. If it is gone, go-schwab-feed was rolled back below v0.28.0 and has to go forward again. If its last Job succeeded, look at go-market-store and its consumer market-store."
 
         - alert: PriceFetchFailed
           expr: |
