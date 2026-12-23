@@ -26,7 +26,7 @@ schema:
       - { name: form, physicalType: text, required: true, description: "form type (10-K, 10-Q, 10-K/A, 8-K)" }
       - { name: filing_date, physicalType: date, required: true, description: "the SEC's filing date: the next business day for a filing accepted after 5:30 PM New York" }
       - { name: report_date, physicalType: date, description: "end of the period reported; NULL when the SEC gives none" }
-      - { name: accepted_at, physicalType: timestamptz, required: true, description: "acceptanceDateTime: when the SEC accepted the filing" }
+      - { name: accepted_at, physicalType: timestamptz, required: true, description: "acceptanceDateTime as the SEC gives it, in UTC; a few recent rows are New York time marked as UTC, which known_at in statement_facts allows for" }
       - { name: raw, physicalType: jsonb, required: true, description: "the filing's whole row of the submissions file" }
       - { name: first_fetch_no, physicalType: int4, required: true, description: "the fetch this row came from" }
 slaProperties:

@@ -82,7 +82,6 @@ CREATE VIEW statement_facts AS (
 | [public.statement_fetches](public.statement_fetches.md) | 5 | One read of the SEC's companyfacts and submissions files. The same files read again are the same fetch. | BASE TABLE |
 | [public.statement_submissions](public.statement_submissions.md) | 8 | One filing that has statement values, from its filer's submissions file; first reading kept. | BASE TABLE |
 | [LATERAL](LATERAL.md) | 0 |  |  |
-| [t.ny](t.ny.md) | 0 |  |  |
 
 ---
 

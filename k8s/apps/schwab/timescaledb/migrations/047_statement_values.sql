@@ -179,6 +179,10 @@ DROP FUNCTION migrations.add_policy_047(regclass);
 --   before our first fetch cannot be seen. The SEC's quarterly data sets, made in the filing's own quarter,
 --   bound it: 207,897 values were in both and none differed (the contract's section 3), and go-event-feed's
 --   statements-check compares them again each quarter.
+--   The SEC's acceptance time is UTC, but some recent rows hold New York time marked as UTC, four or five
+--   hours too early (iangow.github.io/sec_submissions/audit: 54 of 4,153 rows of 2026, all at most 90 days old
+--   when read, none of 10,264 older ones). So a filing first read within 120 days of its acceptance counts from
+--   the later of the two readings, or from when it had been read if that came first.
 --   known_at is NULL when the filer's submissions files do not list the filing: such a row has no date and
 --   must not be used.
 CREATE OR REPLACE VIEW public.statement_facts AS
@@ -186,19 +190,23 @@ CREATE OR REPLACE VIEW public.statement_facts AS
     substr(lpad(v.accession::text, 18, '0'), 1, 10) || '-' || substr(lpad(v.accession::text, 18, '0'), 11, 2)
       || '-' || substr(lpad(v.accession::text, 18, '0'), 13, 6) AS accession,
     v.seq, v.value, v.fy, v.fp, v.form, v.filed, v.frame, s.accepted_at,
-    CASE WHEN v.revised AND p.public_at IS NOT NULL THEN greatest(p.public_at, f.received_at) ELSE p.public_at END AS known_at,
+    CASE WHEN v.revised AND q.public_at IS NOT NULL THEN greatest(q.public_at, f.received_at) ELSE q.public_at END AS known_at,
     v.revised, v.removed, v.fetch_no, f.received_at
   FROM public.statement_values v
   JOIN public.statement_concepts k ON k.concept_id = v.concept_id
   JOIN public.statement_fetches f ON f.fetch_no = v.fetch_no
   LEFT JOIN public.statement_submissions s ON s.cik = v.cik AND s.accession = v.accession
+  LEFT JOIN public.statement_fetches r ON r.fetch_no = s.first_fetch_no
   LEFT JOIN LATERAL (SELECT s.accepted_at AT TIME ZONE 'America/New_York' AS ny) t ON true
   LEFT JOIN LATERAL (SELECT CASE
       WHEN t.ny::time <= '17:30' THEN s.accepted_at
       WHEN s.filing_date > t.ny::date THEN (s.filing_date + time '09:30') AT TIME ZONE 'America/New_York'
       -- A filing date that is not after the acceptance: a week later, longer than any run of days the SEC was closed.
       ELSE (t.ny::date + 7 + time '09:30') AT TIME ZONE 'America/New_York'
-    END AS public_at) p ON true;
+    END AS public_at) p ON true
+  LEFT JOIN LATERAL (SELECT CASE WHEN s.accepted_at > r.received_at - interval '120 days'
+      THEN greatest(p.public_at, least((s.accepted_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York', r.received_at))
+      ELSE p.public_at END AS public_at) q ON true;
 
 -- What a filer had reported by p_as_of: for each concept, unit and period the value of the newest filing
 -- known by then, a restated value replacing the earlier one and a fact the SEC withdrew left out.
@@ -255,7 +263,7 @@ COMMENT ON COLUMN public.statement_submissions.accession IS 'the accession numbe
 COMMENT ON COLUMN public.statement_submissions.form IS 'form type (10-K, 10-Q, 10-K/A, 8-K)';
 COMMENT ON COLUMN public.statement_submissions.filing_date IS 'the SEC''s filing date: the next business day for a filing accepted after 5:30 PM New York';
 COMMENT ON COLUMN public.statement_submissions.report_date IS 'end of the period reported; NULL when the SEC gives none';
-COMMENT ON COLUMN public.statement_submissions.accepted_at IS 'acceptanceDateTime: when the SEC accepted the filing';
+COMMENT ON COLUMN public.statement_submissions.accepted_at IS 'acceptanceDateTime as the SEC gives it, in UTC; a few recent rows are New York time marked as UTC, which known_at in statement_facts allows for';
 COMMENT ON COLUMN public.statement_submissions.raw IS 'the filing''s whole row of the submissions file';
 COMMENT ON COLUMN public.statement_submissions.first_fetch_no IS 'the fetch this row came from';
 COMMENT ON TABLE public.statement_concepts IS 'A number for each concept of the standard taxonomies companyfacts holds, with the SEC''s words for it.';

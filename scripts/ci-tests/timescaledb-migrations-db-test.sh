@@ -3237,6 +3237,26 @@ for days in "2020-12-23 2020-12-30" "2025-07-03 2025-07-10" "2025-06-28 2025-07-
   n=$((n + 1)); got="$(late047 "$n" "${days% *}")"
   [ "$got" = "${days#* } 09:30" ] || fail "047: accepted late on ${days% *}, known $got"
 done
+# A recent filing's acceptance time may be New York time marked as UTC: it counts from the later reading, or from
+# when it had been read. An older one is UTC.
+st047 "INSERT INTO statement_fetches (fetch_id, source, files, received_at) VALUES ('00000000-0000-8000-8000-000000000474', 'filer', '[]', '2026-03-02 22:00+00')" >/dev/null
+clock047() { sql "SET timezone = 'UTC';
+  INSERT INTO statement_submissions (cik, accession, form, filing_date, accepted_at, raw, first_fetch_no)
+    SELECT 49, $1, '10-Q', '$2', '$3+00', '{}', fetch_no FROM statement_fetches WHERE fetch_id = '00000000-0000-8000-8000-000000000474';
+  INSERT INTO statement_values (cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no, value, filed, revised, removed)
+    SELECT 49, $1, concept_id, 'USD', '-infinity', '2025-12-31', 0, fetch_no, 1, '$2', false, false FROM statement_concepts, statement_fetches
+    WHERE concept = 'Assets' AND fetch_id = '00000000-0000-8000-8000-000000000474';
+  SELECT to_char(known_at, 'YYYY-MM-DD HH24:MI') FROM statement_facts WHERE cik = 49 AND accession LIKE '%' || lpad('$1', 6, '0')"; }
+n=0
+while IFS='|' read -r filed accepted known; do
+  n=$((n + 1)); got="$(clock047 "$n" "$filed" "$accepted" </dev/null)"
+  [ "$got" = "$known" ] || fail "047: accepted $accepted, known $got, not $known"
+done <<'CASES'
+2026-03-02|2026-03-02 21:30|2026-03-02 22:00
+2026-02-02|2026-02-02 16:30|2026-02-02 21:30
+2026-02-03|2026-02-02 22:31|2026-02-03 14:30
+2025-10-01|2025-10-01 16:30|2025-10-01 16:30
+CASES
 if out="$(st047 "INSERT INTO statement_fetch_counts (fetch_no, cik, whole, filings, declared, stored, unchanged, removed) VALUES (1, 47, true, 1, 5, 4, 0, 0)" 2>&1)"; then
   fail "047: a filer one fact short was taken as whole"; fi
 [ "$(sql "SELECT has_column_privilege('pricereader', 'securities', 'cik', 'SELECT')::text || has_column_privilege('pricereader', 'securities', 'security_id', 'SELECT')

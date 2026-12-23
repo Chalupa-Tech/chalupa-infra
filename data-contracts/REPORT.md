@@ -3810,7 +3810,7 @@ Limitations: Created by migration 047_statement_values.sql. Company-specific tag
 
 Every version of every value in statement_values with its concept's name, its filing's accession number, when the SEC accepted it, and known_at, when a reader could first have had it.
 Read company fundamentals here. For one filer at one time call the function statement_facts_as_of(cik, as_of), which keeps the newest filing's value for each concept, unit and period.
-Limitations: known_at is NULL for a filing its filer's submissions files do not list: such a row must not be used. A value of a filing's first fetch counts from the filing: a change the SEC made under the same accession number before our first fetch cannot be seen. Filter by cik: the table is compressed by filer, and a read without it decompresses everything.
+Limitations: known_at is NULL for a filing its filer's submissions files do not list: such a row must not be used. A value of a filing's first fetch counts from the filing: a change the SEC made under the same accession number before our first fetch cannot be seen. A filing first read within 120 days of its acceptance can be dated up to five hours late, never after we had it, because a few recent acceptance times are New York time marked as UTC. Filter by cik: the table is compressed by filer, and a read without it decompresses everything.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 

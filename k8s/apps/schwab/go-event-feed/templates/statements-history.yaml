@@ -38,6 +38,7 @@ metadata:
 spec:
   suspend: true
   schedule: "0 0 1 1 *" # required by the API; never used while suspended
+  startingDeadlineSeconds: 60 # a run missed while suspended is not made up
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
@@ -122,6 +123,7 @@ spec:
   # 11 AM New York on the 20th of the first month of a quarter: the SEC posts a quarter's file early in the next.
   schedule: "0 11 20 1,4,7,10 *"
   timeZone: America/New_York
+  startingDeadlineSeconds: 21600 # switched on later than that, the run missed while suspended is not made up
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
