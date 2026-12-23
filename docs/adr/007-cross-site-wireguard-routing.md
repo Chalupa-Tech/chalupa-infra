@@ -89,9 +89,24 @@ Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
    Then revert the change in the repo. Until that merges, a deploy stops at the gateway whose wg0 is down and does not start it.
    The old playbook also reported failed pings without failing, so check by hand: from dpi3, oracle1 and tpi1, `ping` the others' node addresses, and `kubectl get --raw /readyz/etcd` on each server.
 
+**A tunnel that repairs itself (fw-infra phase 19)**
+
+WireGuard sends to the address a peer's last valid packet came from, so a port rewritten by the router between them sticks.
+On 2026-12-21 `dpi2` ended up sending to `oracle1` at port 2451, and on 2026-12-23 `tpi1` to `dpi3` at `dpi2`'s port; both stayed dead until someone ran `wg set` by hand.
+
+`wg-tunnel-check` runs on every gateway every 30 seconds.
+When a peer with an `Endpoint` in `/etc/wireguard/wg0.conf` has had no handshake for 180 seconds, it sets that endpoint again.
+180 seconds is WireGuard's own limit for using a session, so a tunnel that still works is never touched, whatever address it runs at.
+It reads the file on the host, not the repo, sets nothing while that file is newer than the running `wg0`, and never starts an interface.
+`journalctl -u wg-tunnel-check` shows each repair; the alerts are `WireGuardTunnelDown`, `WireGuardTunnelRepaired`, `WireGuardTunnelElsewhere` and `WireGuardCheckStopped`.
+To stop it while working on a tunnel by hand: `sudo systemctl stop wg-tunnel-check.timer wg-tunnel-check.service`, and `start` the timer afterwards.
+
+CI cannot reach `tpi1`, so a change to the check needs a run by hand there: `ansible-playbook playbooks/wireguard.yml --limit tpi1`.
+
 **A tunnel stuck on a site's backup internet line**
 
 The Dustin router fails over to a second line, and a tunnel that moved there does not come back by itself: its keepalive every 25 s keeps the router's record of the connection alive (seen 2026-12-18, unplugging the second line for two minutes did not clear it).
+`WireGuardTunnelElsewhere` fires after 30 minutes there.
 On oracle1, `sudo wg show wg0 endpoints` shows which address each peer comes from.
 To move it back, let oracle1 call the main address from another port, wait ten minutes for the router to forget the old record, and return; nothing is written to disk:
 
