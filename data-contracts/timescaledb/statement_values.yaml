@@ -7,7 +7,7 @@ status: proposed
 domain: market-data
 description:
   purpose: "Company fundamentals as they were first reported: every value of every annual and quarterly report since 2009 that the SEC's companyfacts lists, each under the filing that reported it."
-  usage: "Read through the view statement_facts or the function statement_facts_as_of(cik, as_of), never directly: when a value was public is decided there. securities.cik joins a filer to its securities."
+  usage: "Read through the view statement_facts or the function statement_facts_as_of(cik, as_of), never directly: when a value was public is decided there (statements-check alone compares the stored values with the SEC's data sets, whatever their time). securities.cik joins a filer to its securities."
   limitations: "Created by migration 047_statement_values.sql. Standard taxonomies only, no segment values. Loaded for the filers with a security id, which are companies listed since 2026-12-08: a test over earlier years sees no company that had left the market by then. A row whose filing is not in statement_submissions has a NULL known_at and must not be used."
 servers:
   - server: timescaledb
@@ -48,6 +48,7 @@ customProperties:
     value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
   - property: readers
     value:
+      - go-event-feed statements-check, as pricereader (internal/statements/db.go)
       - "through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet"
   - property: clock
     value: { event: "period_end; accepted_at of its filing is when it was reported", receipt: "the fetch's received_at (fetch_no)" }
@@ -58,7 +59,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: 7d }, { tier: compressed, after: 7d }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load", uniqueness: "(cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "(cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

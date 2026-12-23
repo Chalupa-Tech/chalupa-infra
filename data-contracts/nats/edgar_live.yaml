@@ -41,7 +41,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "7 days" }, { tier: deleted, after: "7 days" }]
   - property: quality
-    value: { completeness: "every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values", timeliness: "within an hour of the acceptance, when the SEC lists it", uniqueness: "Nats-Msg-Id over the fetch and the message, dedup window 2 minutes", validity: none }
+    value: { completeness: "every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values; given up when it has not 48 hours after the acceptance, or after 6 days of failures", timeliness: "within an hour of the SEC listing it", uniqueness: "Nats-Msg-Id over the fetch and the message, dedup window 2 minutes", validity: none }
   - property: backup
     value: none
   - property: lossSignal

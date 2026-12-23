@@ -7,7 +7,7 @@ status: proposed
 domain: market-data
 description:
   purpose: "A number for each concept of the standard taxonomies companyfacts holds (us-gaap, ifrs-full, dei and the SEC's small ones), with the SEC's words for it."
-  usage: "Joined by statement_facts."
+  usage: "Joined by statement_facts, and by statements-check."
   limitations: "Created by migration 047_statement_values.sql. Company-specific tags are not in companyfacts and so not here."
 servers:
   - server: timescaledb
@@ -37,6 +37,7 @@ customProperties:
     value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
   - property: readers
     value:
+      - go-event-feed statements-check, as pricereader (internal/statements/db.go)
       - "through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet"
   - property: clock
     value: { event: "none", receipt: "none" }
@@ -47,7 +48,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load", uniqueness: "(taxonomy, concept)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "(taxonomy, concept)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

@@ -92,13 +92,13 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [security_id_runs](#timescaledb-market-public-security-id-runs) | timescaledb | irreplaceable | 14 | - | 40 KiB | - | unlimited | - | - | 2 | not alerted |
 | [security_symbols](#timescaledb-market-public-security-symbols) | timescaledb | irreplaceable | 46,477 | - | 8.8 MiB | - | unlimited | - | - | 2 | not alerted |
 | [sharadar_checks](#timescaledb-market-derived-sharadar-checks) | timescaledb | irreplaceable | 4,247 | - | 1.7 MiB | - | unlimited | - | - | **none** | alerted |
-| [statement_concepts](#timescaledb-market-public-statement-concepts) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | alerted |
+| [statement_concepts](#timescaledb-market-public-statement-concepts) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | alerted |
 | [statement_facts](#timescaledb-market-public-statement-facts) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 1 | not alerted |
 | [statement_fetch_counts](#timescaledb-market-public-statement-fetch-counts) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | alerted |
 | [statement_fetches](#timescaledb-market-public-statement-fetches) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | alerted |
 | [statement_filing_counts](#timescaledb-market-public-statement-filing-counts) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | alerted |
 | [statement_submissions](#timescaledb-market-public-statement-submissions) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | alerted |
-| [statement_values](#timescaledb-market-public-statement-values) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 1 | alerted |
+| [statement_values](#timescaledb-market-public-statement-values) | timescaledb | irreplaceable | not read | not read | not read | not read | unlimited | - | - | 2 | alerted |
 | [transactions](#timescaledb-market-public-transactions) | timescaledb | refetchable-until 30 days after the trade | withheld | withheld | 72 KiB | withheld | unlimited | - | - | 1 | not alerted |
 | [victorialogs](#victorialogs-victoria-logs-single-observability-logs) | observability | operational | - | 1,087,727 | 139 MiB | - | 14 d | 2% | 4467 | 3 | not alerted |
 | [victoriametrics](#victoriametrics-vmsingle-vmstack-observability-metrics) | observability | operational | 381,235 | 1,387,624,291 | 8.8 GiB | - | 14 d | 45% | - | 3 | alerted |
@@ -563,7 +563,7 @@ Limitations: The oldest filings go after seven days or past 128 MiB, whichever c
 | Clock | event: accepted_at of the filing in the message, receipt: received_at of the fetch in the message |
 | Policy | retention: (declared: limits retention, max_age 7 days, max_bytes 134217728, discard old (go-platform streams.EdgarLiveConfig), live: unknown), compression: none |
 | Aging | tier: hot, until: 7 days; tier: deleted, after: 7 days |
-| Quality | completeness: every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values, timeliness: within an hour of the acceptance, when the SEC lists it, uniqueness: Nats-Msg-Id over the fetch and the message, dedup window 2 minutes, validity: none |
+| Quality | completeness: every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values; given up when it has not 48 hours after the acceptance, or after 6 days of failures, timeliness: within an hour of the SEC listing it, uniqueness: Nats-Msg-Id over the fetch and the message, dedup window 2 minutes, validity: none |
 | Backup | none |
 | Loss signal | signal: statements_live_filings_total by outcome, alert: none: the tables are the record |
 | Alerts | NatsStreamAtByteCap |
@@ -3773,7 +3773,7 @@ Limitations: Created by migration 038_sharadar_checks.sql, widened by 039_sharad
 <a id="timescaledb-market-public-statement-concepts"></a>`timescaledb.market.public.statement_concepts` · `data-contracts/timescaledb/statement_concepts.yaml` · proposed
 
 A number for each concept of the standard taxonomies companyfacts holds (us-gaap, ifrs-full, dei and the SEC's small ones), with the SEC's words for it.
-Joined by statement_facts.
+Joined by statement_facts, and by statements-check.
 Limitations: Created by migration 047_statement_values.sql. Company-specific tags are not in companyfacts and so not here.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -3784,11 +3784,11 @@ Limitations: Created by migration 047_statement_values.sql. Company-specific tag
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
+| Readers | go-event-feed statements-check, as pricereader (internal/statements/db.go); through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
 | Clock | event: none, receipt: none |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load, uniqueness: (taxonomy, concept), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
+| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id, uniqueness: (taxonomy, concept), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report, alert: the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage) |
 | Alerts | none of its own |
@@ -3845,7 +3845,7 @@ Limitations: known_at is NULL for a filing its filer's submissions files do not 
 <a id="timescaledb-market-public-statement-fetch-counts"></a>`timescaledb.market.public.statement_fetch_counts` · `data-contracts/timescaledb/statement_fetch_counts.yaml` · proposed
 
 The filers each fetch has whole: every fact the source file lists was stored or already there.
-go-event-feed's statements-history reads it to know which filers are done.
+go-event-feed's statements-history reads it to know which filers are done, and statements-check when each was last loaded.
 Limitations: Created by migration 047_statement_values.sql. A filer without a row for a fetch is not whole. whole is false for a fetch of one filing.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -3856,11 +3856,11 @@ Limitations: Created by migration 047_statement_values.sql. A filer without a ro
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | go-event-feed statements-history, as pricereader (internal/statements/db.go); the ranking rig may (rig_reader); no feature reads it yet |
+| Readers | go-event-feed statements-history and statements-check, as pricereader (internal/statements/db.go); the ranking rig may (rig_reader); no feature reads it yet |
 | Clock | event: none, receipt: counted_at |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load, uniqueness: (fetch_no, cik), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
+| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id, uniqueness: (fetch_no, cik), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report, alert: the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage) |
 | Alerts | none of its own |
@@ -3881,8 +3881,8 @@ Limitations: Created by migration 047_statement_values.sql. A filer without a ro
 <a id="timescaledb-market-public-statement-fetches"></a>`timescaledb.market.public.statement_fetches` · `data-contracts/timescaledb/statement_fetches.yaml` · proposed
 
 One read of the SEC's companyfacts and submissions files, with each file's address, size and digest, so that a stored value leads back to the file it came from.
-Join on fetch_no. A reader needs it only through statement_facts, whose known_at uses received_at for a version first seen after its filing.
-Limitations: Created by migration 047_statement_values.sql. Files with the same contents are the same fetch, whenever they are read. received_at, not fetch_no, says which fetch is newer. A live filing is a fetch of its own (source filer).
+Join on fetch_no. A reader of values needs it only through statement_facts, whose known_at uses received_at for a version first seen after its filing.
+Limitations: Created by migration 047_statement_values.sql. Files with the same contents, read for the same source and scope (every filer, or one filing), are the same fetch, whenever they are read. received_at, not fetch_no, says which fetch is newer. A live filing is a fetch of its own (source filer).
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -3892,11 +3892,11 @@ Limitations: Created by migration 047_statement_values.sql. Files with the same 
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | go-event-feed statements-history, as pricereader (internal/statements/db.go); through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
+| Readers | go-event-feed statements-history and statements-check, as pricereader (internal/statements/db.go); through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
 | Clock | event: none, receipt: received_at |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load, uniqueness: fetch_id, validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
+| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id, uniqueness: fetch_id, validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report, alert: the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage) |
 | Alerts | none of its own |
@@ -3928,11 +3928,11 @@ Limitations: Created by migration 047_statement_values.sql. Counts only.
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
+| Readers | go-market-store itself (internal/store/edgar.go); no other |
 | Clock | event: none, receipt: the fetch's received_at |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load, uniqueness: (cik, accession, fetch_no), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
+| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id, uniqueness: (cik, accession, fetch_no), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report, alert: the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage) |
 | Alerts | none of its own |
@@ -3968,7 +3968,7 @@ Limitations: Created by migration 047_statement_values.sql. Only filings that co
 | Clock | event: accepted_at, receipt: the fetch's received_at (first_fetch_no) |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
-| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load, uniqueness: (cik, accession), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
+| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id, uniqueness: (cik, accession), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report, alert: the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage) |
 | Alerts | none of its own |
@@ -3989,7 +3989,7 @@ Limitations: Created by migration 047_statement_values.sql. Only filings that co
 <a id="timescaledb-market-public-statement-values"></a>`timescaledb.market.public.statement_values` · `data-contracts/timescaledb/statement_values.yaml` · proposed
 
 Company fundamentals as they were first reported: every value of every annual and quarterly report since 2009 that the SEC's companyfacts lists, each under the filing that reported it.
-Read through the view statement_facts or the function statement_facts_as_of(cik, as_of), never directly: when a value was public is decided there. securities.cik joins a filer to its securities.
+Read through the view statement_facts or the function statement_facts_as_of(cik, as_of), never directly: when a value was public is decided there (statements-check alone compares the stored values with the SEC's data sets, whatever their time). securities.cik joins a filer to its securities.
 Limitations: Created by migration 047_statement_values.sql. Standard taxonomies only, no segment values. Loaded for the filers with a security id, which are companies listed since 2026-12-08: a test over earlier years sees no company that had left the market by then. A row whose filing is not in statement_submissions has a NULL known_at and must not be used.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
@@ -4000,11 +4000,11 @@ Limitations: Created by migration 047_statement_values.sql. Standard taxonomies 
 | Replaceability | irreplaceable |
 | Producer | go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed) |
 | Transport | stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar |
-| Readers | through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
+| Readers | go-event-feed statements-check, as pricereader (internal/statements/db.go); through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet |
 | Clock | event: period_end; accepted_at of its filing is when it was reported, receipt: the fetch's received_at (fetch_no) |
 | Policy | retention: (declared: none (migrations/047_statement_values.sql), live: none), compression: (declared: 7 days (migrations/047_statement_values.sql add_compression_policy on period_end, segmentby cik, checked every hour), live: unknown) |
 | Aging | tier: hot, until: 7d; tier: compressed, after: 7d; tier: deleted, after: never |
-| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load, uniqueness: (cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
+| Quality | completeness: a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not, timeliness: for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id, uniqueness: (cik, accession, concept_id, unit, period_start, period_end, seq, fetch_no), validity: the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report, alert: the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage) |
 | Alerts | none of its own |
