@@ -110,7 +110,7 @@ reconcile:
 # it with py-ranking-rig's rig_job.py (README, "rig-task").
 rig:
   # Moved by hand, with the operator's checkout (README). `check-login` needs v0.16.0 or later.
-  tag: v0.16.0
+  tag: v0.19.0
   # The one chain of counted trials belongs on this volume, whatever data a trial uses: a
   # counted trial elsewhere would be a look the family's count never sees. It can count
   # nothing until `init-ledger` has run (README: when).
