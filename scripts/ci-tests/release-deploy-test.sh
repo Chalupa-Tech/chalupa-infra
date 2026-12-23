@@ -1013,14 +1013,10 @@ release
 check "exit 1" rc_is 1
 check "says the right name" has log "has deploy/migrations/needs.yaml; the file must be named deploy/needs.yaml"
 new_infra needs-in-a-misspelled-folder v0.6.0
-needs 'migrations:\n  - "001_first"\n'; mv source/deploy source/deploys
+needs '{"migrations": ["001_first"]}\n'; mv source/deploy source/deploys
 release
 check "exit 1" rc_is 1
 check "says the right name" has log "has deploys/needs.yaml; the file must be named deploy/needs.yaml"
-new_infra needs-of-something-else v0.6.0
-mkdir -p source/docs; echo 'x: 1' > source/docs/needs.yaml
-release
-check "another folder's file is not ours" rc_is 0
 new_infra needs-link v0.6.0
 mkdir -p source/deploy; ln -s ../nowhere source/deploy/needs.yaml
 release

@@ -783,11 +783,9 @@ jobs:
             echo "::error::deploy/ in $SOURCE_REPO or $NEEDS_PATH in chalupa-infra is a symbolic link."
             exit 1
           fi
-          # A name or a place close to the right one would be a need nobody
-          # checks: at the top, anywhere in deploy/ in any case of letters, or
-          # in another folder (deploys/) when it names migrations.
-          WRONG=$(find source \( -iname 'need.y*ml' -o -iname 'needs.y*ml' \) ! -path source/deploy/needs.yaml \
-            \( ! -path 'source/*/*' -o -ipath 'source/deploy/*' -o -exec grep -q '^migration' {} \; \) -print)
+          # The name is kept for this one file: another place or a name close
+          # to it would be a need nobody checks.
+          WRONG=$(find source \( -iname 'need.y*ml' -o -iname 'needs.y*ml' \) ! -path source/deploy/needs.yaml)
           if [[ -n "$WRONG" ]]; then
             echo "::error::$SOURCE_REPO has ${WRONG#source/}; the file must be named deploy/needs.yaml."
             exit 1
