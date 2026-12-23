@@ -14,7 +14,8 @@ changes/ that is not a plain entry is an error, and so stops the check that
 found it and the release: an entry skipped quietly would be a change released
 with no note.
 
-  changelog.py check     the pull request has an entry (Enforce Changelog)
+  changelog.py check     the pull request has an entry (Enforce Changelog,
+                         through pr_checks.py)
   changelog.py entries   print each entry waiting at HEAD, one per line
   changelog.py promote --version X.Y.Z --date YYYY-MM-DD
                          put what waits under a heading for that version, in
@@ -249,6 +250,12 @@ def check(base, files, release_gate, labels, branch):
     return f"Changelog: {own if mine else CHANGELOG}."
 
 
+def check_env(env):
+    """check() with what the workflow's step sets."""
+    return check(base_of(env["BASE_REF"]), env["CHANGELOG_FILES"] == "true", env["RELEASE_GATE"] == "true",
+                 json.loads(env["PR_LABELS"]) or [], env.get("GITHUB_HEAD_REF", ""))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -260,9 +267,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         if args.command == "check":
-            env = os.environ
-            print(check(base_of(env["BASE_REF"]), env["CHANGELOG_FILES"] == "true", env["RELEASE_GATE"] == "true",
-                        json.loads(env["PR_LABELS"]) or [], env.get("GITHUB_HEAD_REF", "")))
+            print(check_env(os.environ))
         elif args.command == "entries":
             print("".join(f"{path}\n" for path in read_entries("HEAD")), end="")
         else:
