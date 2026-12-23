@@ -58,7 +58,7 @@ customProperties:
   - property: backup
     value: none # this is the last copy
   - property: lossSignal
-    value: { signal: "kube_cronjob_status_last_successful_time{cronjob=\"offsite-copy\"}", alert: "BackupsUnhealthy; CronJobFailed for a failed run" }
+    value: { signal: "kube_cronjob_status_last_successful_time{cronjob=\"offsite-copy\"}", alert: "BackupsUnhealthy; CronJobFailed for a failed scheduled run" }
   - property: alerts
     value:
       - BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380)

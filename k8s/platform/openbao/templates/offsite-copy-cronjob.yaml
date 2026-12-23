@@ -20,7 +20,7 @@
 # for uploads left unfinished: it also deletes every older version of a file,
 # and this key may not delete. offsite-check.sh reports them.
 #
-# Failure is caught by CronJobFailed; a job that stops running at all is
+# A failed scheduled run is caught by CronJobFailed; a job that stops running is
 # caught by the off-site clause in BackupsUnhealthy.
 apiVersion: v1
 kind: ServiceAccount
