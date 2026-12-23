@@ -183,6 +183,7 @@ DROP FUNCTION migrations.add_policy_047(regclass);
 --   hours too early (iangow.github.io/sec_submissions/audit: 54 of 4,153 rows of 2026, all at most 90 days old
 --   when read, none of 10,264 older ones). So a filing first read within 120 days of its acceptance counts from
 --   the later of the two readings, or from when it had been read if that came first.
+--   One whose filing date is a later day than the time given counts from that day's open, as above.
 --   known_at is NULL when the filer's submissions files do not list the filing: such a row has no date and
 --   must not be used.
 CREATE OR REPLACE VIEW public.statement_facts AS
@@ -205,7 +206,9 @@ CREATE OR REPLACE VIEW public.statement_facts AS
       ELSE (t.ny::date + 7 + time '09:30') AT TIME ZONE 'America/New_York'
     END AS public_at) p ON true
   LEFT JOIN LATERAL (SELECT CASE WHEN s.accepted_at > r.received_at - interval '120 days'
-      THEN greatest(p.public_at, least((s.accepted_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York', r.received_at))
+      THEN greatest(p.public_at, CASE WHEN s.filing_date > (s.accepted_at AT TIME ZONE 'UTC')::date
+        THEN (s.filing_date + time '09:30') AT TIME ZONE 'America/New_York'
+        ELSE least((s.accepted_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York', r.received_at) END)
       ELSE p.public_at END AS public_at) q ON true;
 
 -- What a filer had reported by p_as_of: for each concept, unit and period the value of the newest filing
