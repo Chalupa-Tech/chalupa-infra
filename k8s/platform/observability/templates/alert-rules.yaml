@@ -226,9 +226,9 @@ spec:
           annotations:
             summary: "Tunnel {{ "{{" }} $labels.gateway {{ "}}" }} to {{ "{{" }} $labels.peer {{ "}}" }} is down"
             description: >-
-              No WireGuard handshake between {{ "{{" }} $labels.gateway {{ "}}" }} and {{ "{{" }} $labels.peer {{ "}}" }} for over 5 minutes, and
-              setting the configured endpoint back did not help. Run `wg show wg0` on both and compare the
-              endpoints with ansible/inventory/host_vars/*/wireguard.yml; then the site's internet line, and the
+              No WireGuard handshake between {{ "{{" }} $labels.gateway {{ "}}" }} and {{ "{{" }} $labels.peer {{ "}}" }} for over 5 minutes. A peer at
+              another endpoint than its configured one has been set back by now, so the cause is likely
+              elsewhere. Run `wg show wg0` on both and compare the endpoints with ansible/inventory/host_vars/*/wireguard.yml; then the site's internet line, and the
               router's port forward. docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
 
         - alert: WireGuardTunnelRepaired
@@ -257,22 +257,34 @@ spec:
               line, which is slower. `wg show wg0 endpoints` on {{ "{{" }} $labels.gateway {{ "}}" }} shows where; "A tunnel stuck on a
               site's backup internet line" in docs/adr/007-cross-site-wireguard-routing.md moves it back.
 
-        # Covers a check that fails (wg0 is down), a stopped timer, and metrics
-        # that are no longer collected; the last for a day. Not a gateway that
-        # is not Ready: NodeNotReady says that.
+        # Covers a check that fails (wg0 is down), a stopped timer, metrics that
+        # are no longer collected, and a gateway where the check never ran: every
+        # peer is itself a gateway, so the others' metrics name it. Not a gateway
+        # that is not Ready: NodeNotReady says that.
         - alert: WireGuardCheckStopped
           expr: |
-            time() - max by (gateway) (last_over_time(wireguard_check_last_run_timestamp_seconds[1d])) > 600
+            (
+              time() - max by (gateway) (last_over_time(wireguard_check_last_run_timestamp_seconds[1d])) > 600
+              or
+              (
+                group by (gateway) (
+                  label_replace(wireguard_peer_last_handshake_timestamp_seconds, "gateway", "$1", "peer", "(.+)")
+                )
+                unless
+                group by (gateway) (last_over_time(wireguard_check_last_run_timestamp_seconds[1d]))
+              )
+            )
             and on (gateway)
             label_replace(kube_node_status_condition{condition="Ready",status="true"} == 1, "gateway", "$1", "node", "(.+)")
           for: 5m
           labels:
             severity: warning
           annotations:
-            summary: "The tunnel check on {{ "{{" }} $labels.gateway {{ "}}" }} has stopped"
+            summary: "No recent tunnel check from {{ "{{" }} $labels.gateway {{ "}}" }}"
             description: >-
-              wg-tunnel-check on {{ "{{" }} $labels.gateway {{ "}}" }} has not finished for over 10 minutes, so its tunnels are neither
-              repaired nor watched from there. `systemctl status wg-tunnel-check.timer wg-tunnel-check.service`
+              No run of wg-tunnel-check on {{ "{{" }} $labels.gateway {{ "}}" }} has been seen for over 10 minutes. Either it does
+              not finish, and then its tunnels are not repaired from there, or its node-exporter is not
+              scraped (TargetDown). `systemctl status wg-tunnel-check.timer wg-tunnel-check.service`
               and `wg show wg0` on {{ "{{" }} $labels.gateway {{ "}}" }}.
 
         - alert: DeploymentReplicasUnavailable

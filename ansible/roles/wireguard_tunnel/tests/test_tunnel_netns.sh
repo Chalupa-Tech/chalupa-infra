@@ -15,7 +15,12 @@
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "needs root" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
+umask 077
 work=$(mktemp -d)
+# A copy, because Ubuntu's AppArmor profile keeps /usr/bin/wg out of $work.
+mkdir "$work/bin"
+cp "$(command -v wg)" "$work/bin/wg"
+PATH="$work/bin:$PATH"
 spaces=(far router one two)
 cleanup() { for n in "${spaces[@]}"; do ip netns del "wgt-$n" 2>/dev/null || true; done; rm -rf "$work"; }
 trap cleanup EXIT
@@ -84,7 +89,7 @@ mesh() {
 }
 state() { echo "far->one $(endpoint far one), far->two $(endpoint far two), one->far $(endpoint one far), two->far $(endpoint two far)"; }
 
-echo "== 1. listening on 51821, dialled on 51822 (the setup until fw-infra phase 19)"
+echo "== 1. listening on 51821, dialled on 51822 (dpi3 on 2026-12-21 and 2026-12-23)"
 drifted=0
 for order in "two one far" "one two far" "far two one" "far one two"; do
   # shellcheck disable=SC2086

@@ -25,6 +25,7 @@ metrics=${WG_CHECK_METRICS:-/var/lib/node_exporter/textfile}
 dead_after=${WG_CHECK_DEAD_AFTER:-180}
 gateway=$(hostname -s)
 
+# Endpoints are compared as text: tests/test_mesh.py admits only IPv4:port.
 # wg0.conf.j2 writes each peer as [Peer], "# name", PublicKey, maybe Endpoint.
 peers=$(awk '
   function out() { if (key != "") print name, key, (endpoint == "" ? "-" : endpoint) }

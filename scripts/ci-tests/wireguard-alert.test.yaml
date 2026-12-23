@@ -80,6 +80,29 @@ tests:
           - exp_labels: {severity: warning, gateway: dpi2}
           - exp_labels: {severity: warning, gateway: tpi1}
 
+  - name: a gateway where the check never ran is named by its peers
+    interval: 1m
+    input_series:
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="dpi3"}'
+        values: '0+60x20'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi3", peer="tpi1"}'
+        values: '0+60x20'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi3", peer="oracle1"}'
+        values: '0+60x20'
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="oracle1"}'
+        values: '0+60x20'
+      - series: 'kube_node_status_condition{node="dpi3", condition="Ready", status="true"}'
+        values: '1x20'
+      - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
+        values: '1x20'
+      - series: 'kube_node_status_condition{node="tpi1", condition="Ready", status="true"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: WireGuardCheckStopped
+        exp_alerts:
+          - exp_labels: {severity: warning, gateway: tpi1}
+
   - name: a repair is told for 15 minutes, no repair never
     interval: 1m
     input_series:
