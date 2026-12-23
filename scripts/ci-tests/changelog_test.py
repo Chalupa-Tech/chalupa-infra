@@ -348,12 +348,14 @@ class PrChecks(Case):
             jobs = yaml.safe_load((ROOT / f".github/workflows/{name}-ci-reusable.yml").read_text())["jobs"]
             for jid in ("pr-title", "check-changelog"):
                 [step] = jobs[jid]["steps"]
-                for why, want in (("a%0Ab \\n", "::error::a%0Ab \\n\n"), ("", "::error::Change Scope did not get")):
+                for why, want, again in (("a%0Ab \\n", "::error::a%0Ab \\n\n", "re-run all jobs"),
+                                         ("", "::error::Change Scope ended before", "re-run the failed jobs")):
                     with self.subTest(name=name, jid=jid, why=why):
                         p = subprocess.run(["bash", "-e", "-c", step["run"]], text=True, capture_output=True,
                                            env={"PATH": os.environ["PATH"], "WHY": why})
                         self.assertEqual(p.returncode, 1)
                         self.assertTrue(p.stdout.startswith(want), p.stdout)
+                        self.assertIn(again, p.stdout)
 
 
 class Workflows(unittest.TestCase):
@@ -365,7 +367,10 @@ class Workflows(unittest.TestCase):
             scope = wf["jobs"]["scope"]
             self.assertEqual(scope["if"], "github.event_name == 'pull_request'")
             [step] = [s for s in scope["steps"] if s.get("id") == "pr"]
-            self.assertIs(step, scope["steps"][-1])
+            # Right after the script's checkout, before the step that reads the API.
+            i = scope["steps"].index(step)
+            self.assertEqual([s.get("id") or s["with"]["path"] for s in scope["steps"][i - 1:]],
+                             [".ci-scope", "pr", "scope"])
             steps.append(step)
             for jid, check, title in (("pr-title", "title", "Conventional PR Title"),
                                       ("check-changelog", "changelog", "Enforce Changelog")):
@@ -379,7 +384,7 @@ class Workflows(unittest.TestCase):
                 for out in (check, f"{check}_why"):
                     self.assertEqual(scope["outputs"][out], f"${{{{ steps.pr.outputs.{out} }}}}")
         self.assertEqual(*steps)
-        # After a failed step the script's directory can be an earlier run's.
+        # After a failed checkout there is no script to trust.
         self.assertNotIn("if", steps[0])
         self.assertEqual(steps[0]["env"], {
             "TITLE": "${{ github.event.pull_request.title }}",
@@ -387,7 +392,7 @@ class Workflows(unittest.TestCase):
             "CHANGELOG_FILES": "${{ inputs.changelog_files }}",
             "RELEASE_GATE": "${{ inputs.changelog_release_gate }}",
             "PR_LABELS": "${{ toJSON(github.event.pull_request.labels.*.name) }}"})
-        self.assertEqual(steps[0]["run"], 'python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/pr_checks.py"')
+        self.assertEqual(steps[0]["run"], "python3 -I .ci-scope/scripts/ci/pr_checks.py")
 
 
 if __name__ == "__main__":

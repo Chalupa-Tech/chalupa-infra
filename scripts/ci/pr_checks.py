@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a pull request's title and its changelog entry.
 
-The last step of the "Change Scope" job of go-ci-reusable.yml and
+A step of the "Change Scope" job of go-ci-reusable.yml and
 python-ci-reusable.yml, in the caller's checkout. The two were jobs of their
 own: seconds of work each, billed a minute each on every run (platform
 phase 130). A repository's branch protection requires their names, so
