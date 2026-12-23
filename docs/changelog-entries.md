@@ -1,7 +1,8 @@
 # A changelog entry is a file of its own
 
 In a repository that has moved, a pull request does not edit `CHANGELOG.md`.
-It adds one file, `changes/<branch>.md`, with each `/` of the branch name written as `-`.
+It adds one file named after its branch, `changes/<branch>.md`: each `/`, and any run of characters other than letters, digits, `.`, `_` and `-`, is written as `-`.
+`Enforce Changelog` prints the name it expects when the file is missing.
 Two pull requests that each add a file never conflict; two that each add lines under `## [Unreleased]` always did (platform phase 174).
 
 ## An entry
@@ -16,6 +17,9 @@ The file holds what would have stood under `## [Unreleased]`, starting with a `#
 
 It is plain UTF-8 text with headings of `###` or deeper, directly in `changes/`; a line starting `## ` is refused in a code block too.
 Nothing else may be in that folder: `Enforce Changelog` refuses the pull request, and the release stops, on anything it cannot read as an entry.
+
+A pull request that deletes another change's entry is refused unless `CHANGELOG.md` then has its text.
+To withdraw one on purpose (its change was reverted before a release), label the pull request `changelog-entry-withdrawn`.
 
 ## What the release does
 

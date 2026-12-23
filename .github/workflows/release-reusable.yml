@@ -202,7 +202,7 @@ jobs:
           # file still in changes/ is a merged change the version's notes do
           # not name, so nothing is tagged while one is there.
           cut_version() {
-            if [[ "$N_ENTRIES" -gt 0 ]]; then
+            if [[ -n "$ENTRIES" ]]; then
               echo "::error title=Entries missing from v$1::v$1 is ready to tag, but its notes do not have $N_ENTRIES merged entry file(s): ${ENTRIES//$'\n'/, }. Merge a pull request that moves their text under '## [$1]' in CHANGELOG.md and deletes them."
               exit 1
             fi
@@ -284,7 +284,7 @@ jobs:
           # A tagged version on top with files in changes/ is the release
           # before, cut without leaving an '[Unreleased]' heading: Tier 2.
           if [[ "$FIRST_TOKEN" != "Unreleased" ]] \
-             && ! { [[ "$N_ENTRIES" -gt 0 ]] && git rev-parse -q --verify "refs/tags/v$FIRST_TOKEN" >/dev/null; }; then
+             && ! { [[ -n "$ENTRIES" ]] && git rev-parse -q --verify "refs/tags/v$FIRST_TOKEN" >/dev/null; }; then
             # Tier 1: explicit version. Use as-is.
             echo "Tier 1: explicit version $FIRST_TOKEN."
             summary "Tier 1: explicit version **$FIRST_TOKEN** from CHANGELOG.md."

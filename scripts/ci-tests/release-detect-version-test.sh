@@ -579,6 +579,14 @@ run_step
 check "the next push stops too" rc_is 1
 check "hands on no version" lacks out "version="
 git rm -qr changes
+changelog "" "## [0.14.0] - 2026-11-16
+- thing
+
+### Added
+
+- late
+
+## [0.13.0] - 2026-05-18"
 commit "docs: move the entry under 0.14.0"
 run_step
 check "released once it is moved" has out "version=0.14.0"

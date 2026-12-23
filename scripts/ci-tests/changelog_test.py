@@ -23,6 +23,8 @@ ENTRY = "### Added\n\n- second\n"
 OLD_FORM = BASE.replace("## [Unreleased]\n", "## [Unreleased]\n\n- second\n")
 CUT = BASE.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.2.0] - 2026-02-01\n\n- second\n")
 CODE = {"app.py": "x = 2\n"}
+OTHER = "### Fixed\n\n- other\n"
+OWN = "changes/a.md"  # the entry of the branch `a`
 
 
 class Case(unittest.TestCase):
@@ -52,7 +54,7 @@ class Case(unittest.TestCase):
 
 
 class Check(Case):
-    def run_check(self, change, base=None, files=True, gate=False, labels="[]", branch="session-1/a-change"):
+    def run_check(self, change, base=None, files=True, gate=False, labels="[]", branch="a"):
         self.fresh()
         self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n", **(base or {})})
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -86,10 +88,13 @@ class Check(Case):
         self.fails("must be modified", {**CODE, "docs/CHANGELOG.md": "x\n"}, files=False)
 
     def test_a_file_where_the_release_may_not_read_it(self):
-        self.fails("go under", {**CODE, "changes/a.md": ENTRY}, files=False)
+        self.fails("go under", {**CODE, OWN: ENTRY}, files=False)
 
     def test_a_file_beside_an_old_form_entry(self):
-        self.fails("go under", {**CODE, "CHANGELOG.md": OLD_FORM, "changes/a.md": ENTRY}, files=False)
+        self.fails("go under", {**CODE, "CHANGELOG.md": OLD_FORM, OWN: ENTRY}, files=False)
+
+    def test_a_folder_of_that_name_that_was_there(self):
+        self.passes({**CODE, "CHANGELOG.md": OLD_FORM}, base={"changes/notes.txt": "x\n"}, files=False)
 
     def test_only_ci_files(self):
         for files in (True, False):
@@ -101,16 +106,17 @@ class Check(Case):
 
     # A repository that has.
     def test_file(self):
-        self.passes({**CODE, "changes/a.md": ENTRY})
+        self.passes({**CODE, OWN: ENTRY})
 
     def test_no_entry(self):
-        self.fails("add changes/session-1-a-change.md", CODE)
+        self.fails("add changes/a.md,", CODE)
 
     def test_an_entry_already_there_is_not_this_changes(self):
         self.fails("Every PR needs", CODE, base={"changes/other.md": ENTRY})
 
-    def test_deleting_an_entry_is_not_an_entry(self):
-        self.fails("Every PR needs", {**CODE, "changes/other.md": None}, base={"changes/other.md": ENTRY})
+    def test_withdrawing_an_entry_is_not_an_entry(self):
+        self.fails("Every PR needs", {**CODE, "changes/other.md": None}, base={"changes/other.md": ENTRY},
+                   labels='["changelog-entry-withdrawn"]')
 
     def test_a_touched_changelog_is_not_an_entry(self):
         self.fails("Every PR needs", {**CODE, "CHANGELOG.md": BASE.replace("first", "First")})
@@ -119,24 +125,41 @@ class Check(Case):
         self.fails("Move them to a file", {**CODE, "CHANGELOG.md": OLD_FORM})
 
     def test_both_forms_after_the_move(self):
-        self.fails("Move them to a file", {**CODE, "CHANGELOG.md": OLD_FORM, "changes/a.md": ENTRY})
+        self.fails("Move them to a file", {**CODE, "CHANGELOG.md": OLD_FORM, OWN: ENTRY})
 
     def test_lines_left_from_before_the_move(self):
-        self.passes({**CODE, "changes/a.md": ENTRY}, base={"CHANGELOG.md": OLD_FORM})
+        self.passes({**CODE, OWN: ENTRY}, base={"CHANGELOG.md": OLD_FORM})
 
     def test_an_entry_reworded_or_withdrawn_alone(self):
-        for text in (ENTRY + "- more\n", None):
-            with self.subTest(text=text):
-                self.passes({"changes/other.md": text}, base={"changes/other.md": ENTRY})
+        self.passes({"changes/other.md": ENTRY + "- more\n"}, base={"changes/other.md": ENTRY})
+        for change in ({}, CODE):
+            with self.subTest(change=change):
+                gone = {**change, OWN: ENTRY, "changes/other.md": None}
+                self.fails("released with no note", gone, base={"changes/other.md": OTHER})
+                self.passes(gone, base={"changes/other.md": OTHER}, labels='["changelog-entry-withdrawn"]')
+
+    def test_an_entry_moved_under_its_version(self):
+        # The recovery the failed release asks for, and the same without the text.
+        moved = CUT.replace("- second\n", "- second\n\n" + OTHER)
+        self.passes({"CHANGELOG.md": moved, "changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
+        self.fails("released with no note", {"changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
+
+    def test_the_same_text_as_another_entry(self):
+        self.passes({**CODE, OWN: ENTRY}, base={"changes/other.md": ENTRY})
+
+    def test_an_older_version_added_is_not_a_release(self):
+        self.fails("Every PR needs", {**CODE, "CHANGELOG.md": BASE + "\n## [0.0.9] - 2025-01-01\n\n- x\n"})
 
     def test_a_promotion(self):
-        self.passes({"CHANGELOG.md": CUT, "changes/a.md": None}, base={"changes/a.md": ENTRY})
+        text = cl.join(BASE, {"changes/other.md": OTHER, OWN: ENTRY}, "0.2.0", "2026-02-01")
+        self.passes({"CHANGELOG.md": text, "changes/other.md": None, OWN: None}, base={"changes/other.md": OTHER, OWN: ENTRY},
+                    branch="ci/promote-v0.2.0")
 
     def test_a_version_cut_by_hand(self):
         self.passes({**CODE, "CHANGELOG.md": CUT})
 
     def test_a_version_cut_over_a_waiting_entry(self):
-        self.fails("changes/a.md", {**CODE, "CHANGELOG.md": CUT}, base={"changes/a.md": ENTRY})
+        self.fails(OWN, {**CODE, "CHANGELOG.md": CUT}, base={OWN: ENTRY})
 
     def test_a_file_that_is_no_entry(self):
         for why, name, text in (
@@ -152,39 +175,54 @@ class Check(Case):
                 self.fails(why, {**CODE, f"changes/{name}": text})
 
     def test_a_line_that_starts_with_a_number_sign(self):
-        self.passes({**CODE, "changes/a.md": ENTRY + "  Follows\n#82.\n\n```bash\n# a comment\nls\n```\n"})
+        self.passes({**CODE, OWN: ENTRY + "  Follows\n#82.\n\n```bash\n# a comment\nls\n```\n"})
 
     def test_another_changes_entry_reworded_or_renamed(self):
-        for change in ({"changes/other.md": ENTRY + "- more\n"}, {"changes/other.md": None, "changes/mine.md": ENTRY}):
-            with self.subTest(change=change):
-                self.fails("Every PR needs", {**CODE, **change}, base={"changes/other.md": ENTRY})
+        self.fails("Every PR needs", {**CODE, "changes/other.md": ENTRY + "- more\n"}, base={"changes/other.md": ENTRY})
+        for text in (ENTRY, ENTRY + "- more\n"):
+            with self.subTest(text=text):
+                self.fails("released with no note", {**CODE, "changes/other.md": None, OWN: text},
+                           base={"changes/other.md": ENTRY})
 
     def test_the_name_it_suggests_is_one_it_accepts(self):
         for branch in ("_wip", "feat/a b", "-.x."):
             with self.subTest(branch=branch):
                 _, out = self.run_check(CODE, branch=branch)
                 name = out.split("add changes/")[1].split(",")[0]
-                self.passes({**CODE, f"changes/{name}": ENTRY})
+                self.passes({**CODE, f"changes/{name}": ENTRY}, branch=branch)
 
     # The release gate, in both forms.
     def test_release_gate(self):
-        for files, entry in ((True, {"changes/a.md": ENTRY}), (False, {"CHANGELOG.md": OLD_FORM})):
+        for files, entry in ((True, {OWN: ENTRY}), (False, {"CHANGELOG.md": OLD_FORM})):
             with self.subTest(files=files):
                 self.fails("release-deferred", {**CODE, **entry}, files=files, gate=True)
                 self.passes({**CODE, **entry}, files=files, gate=True, labels='["release-deferred"]')
                 self.passes({**CODE, "CHANGELOG.md": CUT}, files=files, gate=True)
 
     def test_a_test_merge_is_judged_against_its_own_base(self):
-        # origin/main moved on; the entry merged since is not this change's.
+        # What merged since the last fetch of main is not this change's.
         self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n"})
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("switch", "-qc", "pr")
         self.commit(CODE)
         self.git("switch", "-q", "main")
-        self.commit({"changes/other.md": ENTRY})
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD~1")
+        self.commit({OWN: ENTRY})
+        tip = cl.git("rev-parse", "HEAD").decode().strip()
         self.git("merge", "-q", "--no-ff", "-m", "m", "pr")
+        self.assertEqual(cl.base_of("main"), tip)
         with self.assertRaisesRegex(cl.Bad, "Every PR needs"):
-            cl.check(cl.base_of("main"), True, False, [], "pr")
+            cl.check(tip, True, False, [], "a")
+
+    def test_an_entry_an_earlier_pull_request_of_the_branch_left(self):
+        self.fails("Every PR needs", CODE, base={OWN: ENTRY})
+        self.passes({**CODE, OWN: ENTRY + "- more\n"}, base={OWN: ENTRY})
+
+    def test_an_executable_is_no_entry(self):
+        self.commit({"CHANGELOG.md": BASE, OWN: ENTRY})
+        self.git("update-index", "--chmod=+x", OWN)
+        self.git("commit", "-qm", "x")
+        with self.assertRaisesRegex(cl.Bad, "must be a plain file"):
+            cl.read_entries("HEAD")
 
 
 class Promote(Case):
@@ -198,17 +236,24 @@ class Promote(Case):
         for blanks in ("  ", "\t"):
             with self.subTest(blanks=blanks):
                 self.fresh()
-                self.commit({"CHANGELOG.md": OLD_FORM.replace("## [Unr", f"##{blanks}[Unr"), "changes/a.md": "### Fixed\n\n- a\n"})
+                self.commit({"CHANGELOG.md": OLD_FORM.replace("## [Unr", f"##{blanks}[Unr"), OWN: "### Fixed\n\n- a\n"})
                 self.assertEqual(self.promote(), (0, ""))
                 self.assertEqual(Path("CHANGELOG.md").read_text(),
                                  CUT.replace("- second\n", "- second\n\n### Fixed\n\n- a\n"))
                 self.assertFalse(Path("changes").exists())
 
+    def test_a_version_already_there(self):
+        self.commit({"CHANGELOG.md": CUT, OWN: ENTRY})
+        rc, out = self.promote()
+        self.assertEqual(rc, 1)
+        self.assertIn("already has a section for 0.2.0", out)
+        self.assertTrue(Path(OWN).exists())
+
     def test_an_edit_not_committed_is_not_lost(self):
-        for path in ("CHANGELOG.md", "changes/a.md", "changes/new.md"):
+        for path in ("CHANGELOG.md", OWN, "changes/new.md"):
             with self.subTest(path=path):
                 self.fresh()
-                self.commit({"CHANGELOG.md": BASE, "changes/a.md": ENTRY})
+                self.commit({"CHANGELOG.md": BASE, OWN: ENTRY})
                 Path(path).write_text("mine\n")
                 rc, out = self.promote()
                 self.assertEqual(rc, 1)
