@@ -406,9 +406,11 @@ victoria-metrics-k8s-stack:
   defaultRules:
     rules:
       # Replaced by rules of our own in templates/alert-rules.yaml
-      # (alert-triage phase-27): one alert for a failed Job, and a held
-      # rollout gets a day.
+      # (alert-triage phase-27): one alert for a failed Job, none about a
+      # Job started by hand, and a held rollout gets a day.
       KubeJobFailed:
+        create: false
+      KubeJobNotCompleted:
         create: false
       KubeStatefulSetUpdateNotRolledOut:
         create: false

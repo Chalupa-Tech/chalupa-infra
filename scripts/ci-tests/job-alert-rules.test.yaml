@@ -594,3 +594,58 @@ tests:
               namespace: openbao
               job_name: openbao-snapshot-29966610
               severity: warning
+
+  - name: 'a scheduled Job running 13 hours alerts'
+    interval: 5m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475", owner_kind="CronJob"}'
+        values: '1x200'
+      - series: 'kube_job_status_start_time{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475", job="kube-state-metrics"}'
+        values: '0x200'
+      - series: 'kube_job_status_active{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475", job="kube-state-metrics"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 11h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+      - eval_time: 13h
+        alertname: KubeJobNotCompleted
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              job_name: go-schwab-feed-prices-29966475
+              severity: warning
+
+  - name: 'a one-off sampler running 13 hours does not'
+    interval: 5m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="instr-sampler-600"}'
+        values: '1x200'
+      - series: 'kube_job_status_start_time{namespace="schwab-ddowell", job_name="instr-sampler-600", job="kube-state-metrics"}'
+        values: '0x200'
+      - series: 'kube_job_status_active{namespace="schwab-ddowell", job_name="instr-sampler-600", job="kube-state-metrics"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 11h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+      - eval_time: 13h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+
+  - name: 'a long load started by hand from a CronJob does not'
+    interval: 5m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="load-first-1", owner_kind="CronJob"}'
+        values: '1x200'
+      - series: 'kube_job_status_start_time{namespace="sharadar", job_name="load-first-1", job="kube-state-metrics"}'
+        values: '0x200'
+      - series: 'kube_job_status_active{namespace="sharadar", job_name="load-first-1", job="kube-state-metrics"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 11h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+      - eval_time: 13h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []

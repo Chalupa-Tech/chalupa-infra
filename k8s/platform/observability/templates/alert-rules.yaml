@@ -1,3 +1,10 @@
+{{- define "jobs.notStartedByHand" -}}
+kube_job_owner{owner_kind="CronJob",job_name=~".+-[0-9]{8}"}
+or
+kube_job_owner{owner_kind=~"Cluster|HelmChart",namespace!~"db-(upgrade|replicas)-.+"}
+or
+kube_job_owner{owner_kind="",job_name=~"timescaledb-migrate|sharadar-(db|scratch)-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-.+|grafana-private-org-.+|grafana-sa-mint-claude-desktop|gh-actions-telemetry-mint|canary-seed|cert-manager-startupapicheck|longhorn-post-upgrade|argocd-redis-secret-init"}
+{{- end }}
 {{- /* A counter (s, a selector) that counted anything in the last 30 minutes,
 summed by the labels in "by". Three clauses, because the counter's series
 begins with its first count: a rise; a series seen in those 30 minutes that
@@ -1361,11 +1368,7 @@ spec:
           expr: |
             max by (namespace, job_name) (kube_job_failed{condition="true"} > 0)
             and on (namespace, job_name) (
-              kube_job_owner{owner_kind="CronJob",job_name=~".+-[0-9]{8}"}
-              or
-              kube_job_owner{owner_kind=~"Cluster|HelmChart",namespace!~"db-(upgrade|replicas)-.+"}
-              or
-              kube_job_owner{owner_kind="",job_name=~"timescaledb-migrate|sharadar-(db|scratch)-migrate|go-market-store-wait-for-migrations|go-event-feed-earnings-history-.+|grafana-private-org-.+|grafana-sa-mint-claude-desktop|gh-actions-telemetry-mint|canary-seed|cert-manager-startupapicheck|longhorn-post-upgrade|argocd-redis-secret-init"}
+              {{- include "jobs.notStartedByHand" . | nindent 14 }}
             )
             unless on (namespace, job_name) (
               kube_job_owner{namespace="schwab-ddowell",job_name=~"go-schwab-feed-(prices|raw-daily)-.+"}
@@ -1378,6 +1381,26 @@ spec:
           annotations:
             summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} failed"
             description: "A scheduled or ArgoCD-applied Job failed: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`. This is sent once. It stays firing until the Job is deleted or its TTL removes it."
+
+        # The stock rule (switched off in values.yaml) without the Jobs
+        # started by hand: a session's one-off may run for a day on purpose.
+        - alert: KubeJobNotCompleted
+          expr: |
+            (
+              time() - max by (namespace, job_name, cluster) (
+                kube_job_status_start_time{job="kube-state-metrics"}
+                and
+                (kube_job_status_active{job="kube-state-metrics"} > 0)
+              )
+            ) > 43200
+            and on (namespace, job_name) (
+              {{- include "jobs.notStartedByHand" . | nindent 14 }}
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "Job {{ "{{" }} $labels.namespace {{ "}}" }}/{{ "{{" }} $labels.job_name {{ "}}" }} has run for over 12 hours"
+            description: "A scheduled or ArgoCD-applied Job is still running after 12 hours: `kubectl -n {{ "{{" }} $labels.namespace {{ "}}" }} logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`."
 
         # The stock rule (switched off in values.yaml) after 15 minutes, held
         # for a day instead: a StatefulSet rolled by hand keeps a partition

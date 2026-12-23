@@ -34,7 +34,7 @@ am = yaml.safe_load(next(d for d in docs if d["kind"] == "Secret")["stringData"]
 
 rules = {r["alert"]: r for g in vmrule["spec"]["groups"] for r in g["rules"] if "alert" in r}
 job_alerts = ["CronJobFailed", "PriceLoadFailed", "ForwardLogCheckFailed"]
-tested = job_alerts + ["KubeStatefulSetUpdateNotRolledOut"]
+tested = job_alerts + ["KubeJobNotCompleted", "KubeStatefulSetUpdateNotRolledOut"]
 # Every rule that reads a Job's failure must be one that is sent once.
 reads = sorted(n for n, r in rules.items() if re.search(r"kube_job_(status_)?failed", r["expr"]))
 assert reads == sorted(job_alerts), "a rule about failed Jobs is new or gone: %s" % reads
@@ -90,7 +90,7 @@ assert seconds(retention) > repeat, "Alertmanager forgets the sent message after
 receivers = {r["name"]: r for r in am["receivers"]}
 for name in [route["receiver"]] + [r["receiver"] for r in route["routes"]]:
     assert receivers[name]["webhook_configs"][0]["send_resolved"] is False, name
-for stock in ["KubeJobFailed", "KubeStatefulSetUpdateNotRolledOut"]:
+for stock in ["KubeJobFailed", "KubeJobNotCompleted", "KubeStatefulSetUpdateNotRolledOut"]:
     assert values["defaultRules"]["rules"][stock]["create"] is False, stock + " is on: it would alert twice"
 PY
 
