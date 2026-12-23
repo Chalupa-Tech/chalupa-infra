@@ -49,6 +49,19 @@ The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New Yor
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
 It finds a changed row, and a missing one anywhere but at the end of the log: without its newest entries the chain still verifies, so after a restore compare the head hash in the Job's log with an earlier one.
 
+## The practice rankings' writer (data-estate phase 3zl)
+
+`rig preview` and `rig import-preview` store practice rankings (migration 046) as `practice_ranking_writer`: INSERT and SELECT on the four `practice_ranking_` tables, and nothing else.
+No Job template names it. `rig_job.py preview` and `rig_job.py import-preview` add the Secret `practice-ranking-writer-db` to their own Jobs, and take out the forward log's login, the rig's storage settings and its volume.
+The SecretStore reads it through a third policy, `ranking-rig-practice-policy`, for one path, `secret/data/schwab-ddowell/timescaledb/practice_ranking_writer`; the timescaledb chart gives CloudNativePG the same value.
+It is seeded before the timescaledb chart first syncs the role:
+
+```
+bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/practice_ranking_writer password=-'
+```
+
+Rotation and removal follow the reader's steps above, with this writer's names (`timescaledb-practice-ranking-writer-secret`, `practice-ranking-writer-db`, `ranking-rig-practice-policy`).
+
 ## Known limits
 
 - `rig_reader` holds what every login role in the database holds by default (PUBLIC): it can read TimescaleDB's job views (`timescaledb_information.job_errors` lists failed background jobs' error text), in a transaction it sets read-write create large objects, and execute TimescaleDB's SECURITY DEFINER routines that PUBLIC may execute, among them one that writes continuous-aggregate watermarks (where the candle views switch from materialized to live rows); its default read-only transaction is not a privilege. Every other login role (notify, pricereader, grafana, the services) has the same. It reads no account, order or position table (the migrations DB test checks the six relations it can SELECT). Revoking PUBLIC defaults is a change for every role, not this chart's.

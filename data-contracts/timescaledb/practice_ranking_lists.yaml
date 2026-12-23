@@ -1,0 +1,60 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.practice_ranking_lists
+name: practice_ranking_lists
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The score lists of a practice run, each with its size."
+  usage: "Join on (run_id, list_no). Models that differ only in their book share a list."
+  limitations: "Created by migration 046_practice_rankings.sql. PRACTICE ONLY. list_id is a key inside the run's document, not an id across runs."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: practice_ranking_lists
+    physicalName: public.practice_ranking_lists
+    physicalType: table # plain table: about 5 rows a run
+    properties:
+      - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "the run" }
+      - { name: list_no, physicalType: int2, required: true, primaryKey: true, description: "the list's number in its run, from 1" }
+      - { name: list_id, physicalType: text, required: true, description: "its key in the document: the first model that has it" }
+      - { name: names, physicalType: int4, required: true, description: "how many names it ranks; checked at commit" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # a new run reads the prices and the stock list stored by then
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig/practice.py (rig preview, rig import-preview), as practice_ranking_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - rig previews, as practice_ranking_writer (through practice_ranking_change for two runs)
+      - the main Grafana's login (operator, 2026-12-23); no dashboard yet
+  - property: clock
+    value: { event: "the run's session", receipt: "the run's stored_at; made_at is when the rig read its inputs" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/046_practice_rankings.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a run whole at commit: its number of lists and models and each list's number of names are checked by the database, and the rig compares the sha256 of the document made again from the rows", timeliness: "written as the run ends; runs are on request, on no schedule", uniqueness: "(run_id, list_no)", validity: "a run and every child row in one transaction (trigger on the run row's xmin); never updated or deleted (triggers); free data only" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "the Job of a preview that could not be stored fails and keeps the document in its log; nothing watches the stored rows", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.practice_ranking_lists }

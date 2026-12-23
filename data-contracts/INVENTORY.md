@@ -63,6 +63,10 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | Table | Used for | Rows |
 |---|---|---:|
 | [instrument_snapshots](timescaledb/instrument_snapshots.yaml) | Schwab's fundamentals of each stock of the price universe and each watched symbol (market cap, float, margins, ratios, dividend dates, average volumes), one row per symbol and session day, so that what we could know of a company on a day can be read back (market-data phase 43a). | - |
+| [practice_ranking_lists](timescaledb/practice_ranking_lists.yaml) | The score lists of a practice run, each with its size. | - |
+| [practice_ranking_models](timescaledb/practice_ranking_models.yaml) | What each model, and the equal-weight mix of its inputs, ranked and would hold in a practice run. | - |
+| [practice_ranking_runs](timescaledb/practice_ranking_runs.yaml) | One practice run of the monthly ranking (`rig preview`), so that one can be looked back at and compared with the next. | - |
+| [practice_ranking_scores](timescaledb/practice_ranking_scores.yaml) | The place and score of every name in a practice run's score lists. | - |
 
 ## Bought, and not in a database this register reads
 
