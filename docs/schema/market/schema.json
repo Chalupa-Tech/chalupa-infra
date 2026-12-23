@@ -293,7 +293,7 @@
      "name": "k1_basis",
      "type": "text",
      "nullable": true,
-     "comment": "what k1_status rests on: report (the latest annual report read says so), reviewed (go-event-feed internal/listings/k1_reviewed.csv answers, because the report says nothing either way, there is none, or it is unclear and is the very one reviewed), silent (the report says nothing either way), unclear (its statements conflict or are not enough), no_report, not_read (not read yet, or not confirmed for 30 days), name or no_sign; NULL with no k1_status"
+     "comment": "what k1_status rests on: report (the latest annual report read says so), reviewed (go-event-feed internal/listings/k1_reviewed.csv answers, because the report says nothing either way, or there is none), silent (the report says nothing either way), unclear (its statements conflict or are not enough), no_report, not_read (not read yet, or not confirmed for 30 days), name or no_sign; NULL with no k1_status"
     },
     {
      "name": "k1_accession",
