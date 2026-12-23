@@ -336,7 +336,7 @@ if late: print(f"FAIL: {late} versions are older than {limit} days (expected unt
                "a file keeps the lock it was uploaded with)"); ok = False
 if other: print(f"FAIL: {other} versions are in none of the three buckets' folders"); ok = False
 left = [f for f in call("b2_list_unfinished_large_files", bucketId=b["bucketId"], maxFileCount=100)["files"] if age(f) > 2]
-if left: print(f"FAIL: {len(left)} uploads left unfinished for over 2 days, which no lifecycle rule removes: cancel them in the B2 console"); ok = False
+if left: print(f"FAIL: {len(left)} uploads left unfinished for over 2 days, which the bucket's rule does not remove: cancel them in the B2 console"); ok = False
 sys.exit(0 if ok else 1)
 RETENTION
 then echo "retention: as in $VALUES_FILE"
