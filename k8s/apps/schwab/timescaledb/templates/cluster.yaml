@@ -200,6 +200,15 @@ spec:
         connectionLimit: {{ .Values.database.forwardLogWriterConnectionLimit }}
         passwordSecret:
           name: timescaledb-forward-log-writer-secret
+      # Practice rankings (data-estate phase 3zl). Grants and session settings
+      # are in migration 046, which also creates the role if this reconcile
+      # has not yet; no inRoles.
+      - name: {{ .Values.database.practiceRankingWriterUser }}
+        ensure: present
+        login: true
+        connectionLimit: {{ .Values.database.practiceRankingWriterConnectionLimit }}
+        passwordSecret:
+          name: timescaledb-practice-ranking-writer-secret
       - name: {{ .Values.database.monthlyReportUser }}
         ensure: present
         login: true

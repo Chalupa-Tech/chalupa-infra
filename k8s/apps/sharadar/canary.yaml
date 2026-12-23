@@ -12,7 +12,7 @@
 # for), repairs a missing or differing ConfigMap or file from the Secret,
 # then reads all three again and exits 0 only when they agree. It prints
 # nothing, and both Jobs discard its output: their logs are not shipped,
-# and a failure is told by the exit code alone (KubeJobFailed).
+# and a failure is told by the exit code alone (CronJobFailed).
 apiVersion: v1
 kind: ServiceAccount
 metadata:

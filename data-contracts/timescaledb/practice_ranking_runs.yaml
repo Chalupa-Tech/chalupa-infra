@@ -1,0 +1,69 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.practice_ranking_runs
+name: practice_ranking_runs
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "One practice run of the monthly ranking (`rig preview`), so that one can be looked back at and compared with the next."
+  usage: "Read document -> 'faults' and 'notes' before using a run. practice_ranking_change(from, to) says what changed between two. PRACTICE ONLY: never an entry of the forward log."
+  limitations: "Created by migration 046_practice_rankings.sql. It proves nothing about returns. A run reads what was stored when it was made (made_at), prices adjusted as of their fetch and a stock list that can be newer than the session. ids_as_of is the listing day its security ids were looked up on, which can be after the session."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: practice_ranking_runs
+    physicalName: public.practice_ranking_runs
+    physicalType: table # plain table: a few rows a month
+    properties:
+      - { name: run_id, physicalType: uuid, required: true, primaryKey: true, description: "this run's id" }
+      - { name: session, physicalType: date, required: true, description: "the session at whose close the ranking stands" }
+      - { name: made_at, physicalType: timestamptz, required: true, description: "when the rig made it: what it read was stored by then, and can be newer than the session" }
+      - { name: stored_at, physicalType: timestamptz, required: true, description: "when it was stored here: long after made_at for one imported from a Job's log" }
+      - { name: code_sha, physicalType: text, required: true, description: "the rig's commit" }
+      - { name: image, physicalType: text, description: "the image it ran on, or NULL when not told" }
+      - { name: lists, physicalType: int2, required: true, description: "how many score lists it has; checked at commit" }
+      - { name: models, physicalType: int2, required: true, description: "how many models and mixes it ranked; checked at commit" }
+      - { name: ids_as_of, physicalType: date, description: "the listing day its security ids were looked up on, which can be after the session (2026-12-22 for the run of 2026-11-30); NULL when it has none" }
+      - { name: vendor_tags, physicalType: text, required: true, description: "where its inputs came from; free sources only" }
+      - { name: subscription_ids, physicalType: text, required: true, description: "always empty: nothing a subscription gave is stored here" }
+      - { name: document, physicalType: jsonb, required: true, description: "the rig's JSON document without its scores: faults, notes, refusals, and per model the inputs read (panels) and any field without a column" }
+      - { name: document_sha256, physicalType: bytea, required: true, description: "sha256 of the whole document as printed, scores included; a run is stored once" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; insert-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # a new run reads the prices and the stock list stored by then
+  - property: producer
+    value: Chalupa-Tech/py-ranking-rig rig/practice.py (rig preview, rig import-preview), as practice_ranking_writer
+  - property: transport
+    value: direct # SQL insert by the writer role
+  - property: readers
+    value:
+      - rig previews, as practice_ranking_writer (through practice_ranking_change for two runs)
+      - the main Grafana's login (operator, 2026-12-23); no dashboard yet
+  - property: clock
+    value: { event: "the run's session", receipt: "the run's stored_at; made_at is when the rig read its inputs" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/046_practice_rankings.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a run whole at commit: its number of lists and models and each list's number of names are checked by the database, and the rig compares the sha256 of the document made again from the rows", timeliness: "written as the run ends; runs are on request, on no schedule", uniqueness: "(run_id); document_sha256", validity: "a run and every child row in one transaction (trigger on the run row's xmin); never updated or deleted (triggers); free data only" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "the Job of a preview that could not be stored fails, and its document is lost with the Job's log after 30 days unless rig import-preview stores it; nothing watches the stored rows", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.practice_ranking_runs }

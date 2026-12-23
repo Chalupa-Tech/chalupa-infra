@@ -144,6 +144,9 @@ jobs:
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
+              - 'scripts/ci-tests/job-alert-rules*'
+              # job-alert-rules-test.sh reads every Job manifest and TTL.
+              - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
               - 'scripts/ci-tests/option-run-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
@@ -223,6 +226,10 @@ jobs:
               - 'scripts/ci-tests/sharadar-backup-test.sh'
               # The backup test reads which buckets go off-site, and the MinIO user's rights.
               - 'k8s/platform/openbao/values.yaml'
+              - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
+              - 'scripts/ci-tests/offsite-copy-test.sh'
+              - 'ansible/roles/k3s_hardening/defaults/main.yml'
+              - 'k8s/apps/schwab/timescaledb/values.yaml'
               - 'ansible/roles/minio_server/defaults/main.yml'
               - '.github/workflows/validate-infra.yml'
             openbaorehearsal:
@@ -249,6 +256,9 @@ jobs:
       # Same job (its name is a status check): platform phase 98b.
       - name: Back up and restore made-up files with the chart's scripts
         run: RCLONE_IMAGE=1 scripts/ci-tests/sharadar-backup-test.sh
+
+      - name: Copy made-up backups with the off-site job's script
+        run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
@@ -566,6 +576,12 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/market-database-alert-test.sh
           scripts/ci-tests/replace-replica-test.sh
+
+      # Same job (its name is a status check): alert-triage phase-27.
+      - name: Test the failed-Job and held-rollout rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/job-alert-rules-test.sh
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
