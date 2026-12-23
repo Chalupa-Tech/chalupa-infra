@@ -20,6 +20,9 @@ work=$(mktemp -d)
 # A copy, because Ubuntu's AppArmor profile keeps /usr/bin/wg out of $work.
 mkdir "$work/bin"
 cp "$(command -v wg)" "$work/bin/wg"
+# wg0 here has no wg-quick unit: it started now.
+printf '#!/bin/bash\necho "@$(date +%%s)"\n' >"$work/bin/systemctl"
+chmod +x "$work/bin/systemctl"
 PATH="$work/bin:$PATH"
 spaces=(far router one two)
 cleanup() { for n in "${spaces[@]}"; do ip netns del "wgt-$n" 2>/dev/null || true; done; rm -rf "$work"; }

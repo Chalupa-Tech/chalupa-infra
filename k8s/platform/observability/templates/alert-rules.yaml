@@ -211,8 +211,8 @@ spec:
         #
         # Five minutes: a live tunnel shakes hands every two to three, and
         # wg-tunnel-check has by then tried the configured endpoint. The age is
-        # taken at the check's last run, so a check that stopped does not look
-        # like a dead tunnel. No `node` label: NodeNotReady would inhibit the
+        # taken at the check's last run, and only while the check runs, so one
+        # that stopped does not look like a dead tunnel. No `node` label: NodeNotReady would inhibit the
         # alert that says why the node is not ready.
         - alert: WireGuardTunnelDown
           expr: |
@@ -220,13 +220,15 @@ spec:
             - on (gateway) group_right ()
             max by (gateway, peer) (wireguard_peer_last_handshake_timestamp_seconds)
             > 300
+            and on (gateway)
+            time() - max by (gateway) (wireguard_check_last_run_timestamp_seconds) < 600
           for: 1m
           labels:
             severity: critical
           annotations:
             summary: "Tunnel {{ "{{" }} $labels.gateway {{ "}}" }} to {{ "{{" }} $labels.peer {{ "}}" }} is down"
             description: >-
-              No WireGuard handshake between {{ "{{" }} $labels.gateway {{ "}}" }} and {{ "{{" }} $labels.peer {{ "}}" }} for over 5 minutes. A peer at
+              No WireGuard handshake between {{ "{{" }} $labels.gateway {{ "}}" }} and {{ "{{" }} $labels.peer {{ "}}" }} for over 5 minutes, or none since wg0 started. A peer at
               another endpoint than its configured one has been set back by now, so the cause is likely
               elsewhere. Run `wg show wg0` on both and compare the endpoints with ansible/inventory/host_vars/*/wireguard.yml; then the site's internet line, and the
               router's port forward. docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
@@ -245,7 +247,10 @@ spec:
         # A working tunnel at another address: at the Dustin site that is the
         # backup (T-Mobile) line, which a tunnel does not leave by itself.
         - alert: WireGuardTunnelElsewhere
-          expr: max by (gateway, peer) (wireguard_peer_endpoint_as_configured) == 0
+          expr: |
+            max by (gateway, peer) (wireguard_peer_endpoint_as_configured) == 0
+            and on (gateway, peer)
+            time() - max by (gateway, peer) (wireguard_peer_last_handshake_timestamp_seconds) < 300
           for: 30m
           labels:
             severity: warning
@@ -268,14 +273,17 @@ spec:
               or
               (
                 group by (gateway) (
-                  label_replace(wireguard_peer_last_handshake_timestamp_seconds, "gateway", "$1", "peer", "(.+)")
+                  label_replace(
+                    group by (peer) (wireguard_peer_last_handshake_timestamp_seconds),
+                    "gateway", "$1", "peer", "(.+)"
+                  )
                 )
                 unless
                 group by (gateway) (last_over_time(wireguard_check_last_run_timestamp_seconds[1d]))
               )
             )
-            and on (gateway)
-            label_replace(kube_node_status_condition{condition="Ready",status="true"} == 1, "gateway", "$1", "node", "(.+)")
+            unless on (gateway)
+            label_replace(kube_node_status_condition{condition="Ready",status="true"} == 0, "gateway", "$1", "node", "(.+)")
           for: 5m
           labels:
             severity: warning

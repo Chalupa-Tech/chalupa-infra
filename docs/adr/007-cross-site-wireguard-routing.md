@@ -97,9 +97,9 @@ On 2026-12-21 `dpi2` ended up sending to `oracle1` at port 2451, and on 2026-12-
 `wg-tunnel-check` runs on every gateway every 30 seconds.
 When a peer with an `Endpoint` in `/etc/wireguard/wg0.conf` has had no handshake for 180 seconds, it sets that endpoint again.
 180 seconds is WireGuard's own limit for using a session, so a tunnel that still works is never touched, whatever address it runs at.
-It reads the file on the host, not the repo, and it never starts an interface.
+It reads the file on the host, not the repo, sets nothing while that file is newer than the running `wg0`, and never starts an interface.
 `journalctl -u wg-tunnel-check` shows each repair; the alerts are `WireGuardTunnelDown`, `WireGuardTunnelRepaired`, `WireGuardTunnelElsewhere` and `WireGuardCheckStopped`.
-To stop it while working on a tunnel by hand: `sudo systemctl stop wg-tunnel-check.timer`, and `start` afterwards.
+To stop it while working on a tunnel by hand: `sudo systemctl stop wg-tunnel-check.timer wg-tunnel-check.service`, and `start` the timer afterwards.
 
 CI cannot reach `tpi1`, so a change to the check needs a run by hand there: `ansible-playbook playbooks/wireguard.yml --limit tpi1`.
 
