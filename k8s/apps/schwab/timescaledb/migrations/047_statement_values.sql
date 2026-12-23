@@ -291,7 +291,7 @@ COMMENT ON COLUMN public.statement_filing_counts.facts IS 'facts the fetch liste
 COMMENT ON COLUMN public.statement_filing_counts.stored IS 'facts stored as new versions';
 COMMENT ON COLUMN public.statement_filing_counts.unchanged IS 'facts already stored as they are';
 COMMENT ON COLUMN public.statement_filing_counts.removed IS 'facts stored earlier and no longer listed';
-COMMENT ON TABLE public.statement_fetch_counts IS 'A filer one fetch has whole: every fact its source file lists was stored or already there. A filer without a row is not whole.';
+COMMENT ON TABLE public.statement_fetch_counts IS 'Used for: which filers a fetch has whole. A row says that every fact its source file lists was stored or already there. A filer without a row is not whole.';
 COMMENT ON COLUMN public.statement_fetch_counts.fetch_no IS 'the fetch';
 COMMENT ON COLUMN public.statement_fetch_counts.cik IS 'the filer';
 COMMENT ON COLUMN public.statement_fetch_counts.whole IS 'the fetch read everything the SEC lists for the filer; false when it read some filings';

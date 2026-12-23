@@ -2,7 +2,7 @@
 
 ## Description
 
-A filer one fetch has whole: every fact its source file lists was stored or already there. A filer without a row is not whole.
+Used for: which filers a fetch has whole. A row says that every fact its source file lists was stored or already there. A filer without a row is not whole.
 
 ## Columns
 

@@ -1811,7 +1811,7 @@
   {
    "name": "public.statement_fetch_counts",
    "type": "BASE TABLE",
-   "comment": "A filer one fetch has whole: every fact its source file lists was stored or already there. A filer without a row is not whole.",
+   "comment": "Used for: which filers a fetch has whole. A row says that every fact its source file lists was stored or already there. A filer without a row is not whole.",
    "columns": [
     {
      "name": "fetch_no",
