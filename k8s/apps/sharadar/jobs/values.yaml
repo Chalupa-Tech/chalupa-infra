@@ -1,7 +1,7 @@
 ---
 # The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
-# moved here from k8s/apps/schwab/sharadar. Only `backup` (nightly) and `reconcile`
-# (Sundays) run on their own: every other CronJob is a suspended template, and the
+# moved here from k8s/apps/schwab/sharadar. Only `update` and `backup` (nightly) and
+# `reconcile` (Sundays) run on their own: every other CronJob is a suspended template, and the
 # operator starts a run with
 #   kubectl -n sharadar create job --from=cronjob/<template> <name>
 # No session can start one, or read its log or its volume.
@@ -28,15 +28,17 @@ diskMarginGb: 2
 # On our own servers only: the bucket is not in the off-site copy (openbao chart, offsiteCopy).
 backup:
   rcloneImage: rclone/rclone:1.76.0
-  # 2:00 AM Mountain (1:00 in winter): after Longhorn's backups of 06:30 and 07:30 UTC.
-  schedule: "0 8 * * *"
+  # 5:30 AM Mountain standard time: after the latest the update can end (it may start an hour
+  # late and then has six: 12:00 UTC), so the two never overlap.
+  schedule: "30 12 * * *"
   deadline: 14400
   minioEndpoint: http://192.168.2.51:9000
   bucket: sharadar-backup            # ansible/roles/minio_server
   # access_key, secret_key, crypt_password, crypt_salt, from Ansible Vault
   # (control-plane-backups.yml --tags sharadar-backup).
   secretPath: secret/data/sharadar/backup
-  # The pulls both Jobs must find finished; they check every other finished one too. Add each new pull.
+  # The pulls both Jobs must find finished. Backed up: every finished pull but the nightly and weekly
+  # ones (check_files.py), and every diff; the first pulls and the diffs rebuild the database.
   # restoreSize: restore-check's scratch volume. The files were 7.1 GB on 2026-12-20: raise it before
   # they pass 10, or the restore stops on a full disk. Two replicas of it are taken while it runs.
   expectPulls: [p1, x1, p2]
@@ -65,6 +67,15 @@ database:
   # design's section 4) plus that table's 17 (load.py FIRST_LOAD_GB); the first
   # load prints the real figure as database_bytes.
   scratchVolumeGb: 30
+
+# The nightly update (data-estate phase 3fb, templates/update.yaml): 10:00 PM Mountain standard
+# time. It must be over before `backup` starts: started an hour late at most, it ends by 12:00 UTC.
+update:
+  # The first release with scripts/sharadar_load/daily.py.
+  tag: v0.19.0
+  schedule: "0 5 * * *"
+  deadline: 21600
+  suspend: false
 
 # The weekly comparison with our own data (data-estate phase 3m; py-ranking-rig
 # scripts/sharadar_reconcile). Counts go to the market database's
@@ -99,7 +110,7 @@ reconcile:
 # it with py-ranking-rig's rig_job.py (README, "rig-task").
 rig:
   # Moved by hand, with the operator's checkout (README). `check-login` needs v0.16.0 or later.
-  tag: v0.16.0
+  tag: v0.19.0
   # The one chain of counted trials belongs on this volume, whatever data a trial uses: a
   # counted trial elsewhere would be a look the family's count never sees. It can count
   # nothing until `init-ledger` has run (README: when).

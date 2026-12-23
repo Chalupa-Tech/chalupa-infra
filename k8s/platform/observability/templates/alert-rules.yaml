@@ -1589,7 +1589,29 @@ spec:
             severity: warning
           annotations:
             summary: "The Sharadar files have had no whole backup in 50h"
-            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup that holds all of them. Read the newest `backup` Job as the operator. Container `check` failed: a file on the volume is damaged or missing, and its log names it: the backup still has it (README, Put files back). Container `rclone` failed: its ERROR lines say whether MinIO on fw1 could not be reached or a file differs. Never started: another Job holds the volume. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
+            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup of the first pulls and of the diffs that rebuild the database. Read the newest `backup` Job as the operator. Container `check` failed: a file on the volume is damaged or missing, and its log names it: the backup still has it (README, Put files back). Container `rclone` failed: its ERROR lines say whether MinIO on fw1 could not be reached or a file differs. Never started: another Job holds the volume. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
+
+        # The nightly Sharadar update (data-estate phase 3fb), 05:00 UTC. By 08:00 a run must have
+        # succeeded since 05:00: a success means every pull on the volume that can be loaded is
+        # verified, so this is also the alert for a pull not verified. A failed run is
+        # CronJobFailed's too; this one also covers a run that never started or still runs.
+        # 08:00 is an estimate until the first nights are measured.
+        - alert: SharadarUpdateMissing
+          expr: |
+            max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+              < (time() - 8 * 3600 - ((time() - 8 * 3600) % 86400) + 5 * 3600)
+            or (
+              (max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="update"})
+                < (time() - 8 * 3600 - ((time() - 8 * 3600) % 86400) + 5 * 3600))
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+            )
+            or absent(kube_cronjob_created{namespace="sharadar",cronjob="update"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No Sharadar pull has been loaded today"
+            description: "CronJob sharadar/update has not succeeded since the last 05:00 UTC run that was due by 08:00, has never succeeded, or is gone. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
 
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on

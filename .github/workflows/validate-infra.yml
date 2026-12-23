@@ -158,6 +158,11 @@ jobs:
               - 'scripts/ci-tests/mesh-path-alert*'
               - 'scripts/ci-tests/deployment-replicas-alert*'
               - 'scripts/ci-tests/market-database-alert*'
+              - 'scripts/ci-tests/sharadar-update-alert*'
+              # The update alert's test reads the jobs chart's schedules, the Longhorn backup
+              # test both charts' claim labels.
+              - 'k8s/apps/sharadar/jobs/**'
+              - 'k8s/apps/sharadar/db/**'
               - 'scripts/ci-tests/replace-replica-test.sh'
               - 'scripts/timescaledb/replace-replica.sh'
               # The replica-lag alert's threshold is checked against this chart.
@@ -577,6 +582,12 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/market-database-alert-test.sh
           scripts/ci-tests/replace-replica-test.sh
+
+      # Same job (its name is a status check): data-estate phase 3fb.
+      - name: Test the Sharadar update's alert
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/sharadar-update-alert-test.sh
 
       # Same job (its name is a status check): alert-triage phase-27.
       - name: Test the failed-Job and held-rollout rules
