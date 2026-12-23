@@ -164,10 +164,9 @@ def newest(changelog):
 # --- the pull request's check ----------------------------------------------
 
 def paths(rev):
-    """The paths directly in changes/ at a revision, whatever they are."""
-    if tree(rev).get(FOLDER, ("",))[0] != "040000":
-        return set()
-    return {f"{FOLDER}/{name}" for name in tree(rev, FOLDER)}
+    """Every path at or under changes/ at a revision, as `git diff` names them."""
+    out = git("ls-tree", "-r", "-z", "--name-only", rev, "--", FOLDER)
+    return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p}
 
 
 def base_of(base_ref):
@@ -228,16 +227,19 @@ def check(base, files, release_gate, labels, branch):
     if files:
         entries = read_entries("HEAD")
         own = f"{FOLDER}/{re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('-._') or 'entry'}.md"
-        mine = own in entries and own in changed
+        # With something in it that was not there: an earlier PR of the branch
+        # can have left the file.
+        there = text_at(base, own).split("\n") if own in before_there else []
+        mine = says_something("\n".join(line for line in entries.get(own, "").split("\n") if line not in there))
         if added:
             raise Bad(f"This PR adds lines under '## [Unreleased]' in {CHANGELOG}, which conflict with every other "
                       f"PR that does. Move them to a file of their own in {FOLDER}/.")
-        # A release cut in this PR.
-        cut = version and version not in VERSION_RE.findall(before) and says_something(notes)
-        if cut and entries:
+        if version and version not in VERSION_RE.findall(before) and entries:
             raise Bad(f"This PR adds version {version} to {CHANGELOG} and leaves {len(entries)} waiting in {FOLDER}/ "
                       f"({', '.join(entries)}): the release would not name them. Move them under the version.")
-        if others and not mine and not cut:
+        # A version is cut in a PR that changes nothing else, so there is no
+        # other way for a change to be noted.
+        if others and not mine:
             raise Bad(f"Every PR needs a changelog entry of its own: add {own}, starting with a section such as "
                       "'### Added'. If the file is there already, add to what it says.")
     if release_gate and (added or mine) and "release-deferred" not in labels:

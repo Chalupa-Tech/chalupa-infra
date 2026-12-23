@@ -38,16 +38,18 @@ To cut a version by hand, from a checkout of the repository beside chalupa-infra
 python3 ../chalupa-infra/scripts/ci/changelog.py promote --version X.Y.Z --date YYYY-MM-DD
 ```
 
-It changes `CHANGELOG.md` and the index; commit it as `release: vX.Y.Z`.
+It changes `CHANGELOG.md` and the index; commit it as `release: vX.Y.Z`, in a pull request that changes nothing else.
 
 ## Moving a repository
 
 1. Its releases must be cut by `release-reusable.yml`; another release workflow would not read the files.
 2. Merge or close its open promote pull request first.
 3. In `ci.yml`, give the call to `go-ci-reusable.yml` or `python-ci-reusable.yml` the input `changelog_files: true`, and put that pull request's own entry in `changes/`.
+   Let the workflow run on `labeled` and `unlabeled` too, or a label added or taken off changes nothing until the next push.
    From then on lines added under `[Unreleased]` are refused, so an open pull request with an entry there moves it to a file when it next takes in `main`.
 4. If the repository's image is built from `COPY . .`, add `changes` to `.dockerignore`.
-5. `/release` and `bin/brain release-check` in chalupa-brain must know the files before a service released with them moves.
+5. `/release` and `bin/brain release-check` in chalupa-brain must know the files before a service released with them moves (platform phase 175).
+   Until then `release-check` stops on py-ranking-rig, saying there is nothing to release or that the promote pull request is not a plain one: read that pull request, which must change `CHANGELOG.md` and delete files in `changes/` and nothing else, and merge it with `bin/brain merge`.
 
 Until a repository sets the input, `Enforce Changelog` asks for a change to `CHANGELOG.md` and refuses a file in `changes/`.
 

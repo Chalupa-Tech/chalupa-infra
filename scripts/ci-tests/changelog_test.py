@@ -90,7 +90,9 @@ class Check(Case):
         self.fails("must be modified", {**CODE, "docs/CHANGELOG.md": "x\n"}, files=False)
 
     def test_a_file_where_the_release_may_not_read_it(self):
-        self.fails("go under", {**CODE, OWN: ENTRY}, files=False)
+        for path in (OWN, "changes/a/b.md", "changes"):
+            with self.subTest(path=path):
+                self.fails("go under", {**CODE, "CHANGELOG.md": OLD_FORM, path: ENTRY}, files=False)
 
     def test_a_file_beside_an_old_form_entry(self):
         self.fails("go under", {**CODE, "CHANGELOG.md": OLD_FORM, OWN: ENTRY}, files=False)
@@ -152,10 +154,6 @@ class Check(Case):
         self.fails("released without its note", {"CHANGELOG.md": moved, "changes/other.md": None},
                    base={"CHANGELOG.md": CUT, "changes/other.md": OTHER}, tag="v0.2.0")
 
-    def test_a_version_with_no_notes_is_not_a_release(self):
-        empty = BASE.replace("## [0.1.0]", "## [0.2.0] - 2026-02-01\n\n### Added\n\n## [0.1.0]")
-        self.fails("Every PR needs", {**CODE, "CHANGELOG.md": empty})
-
     def test_undoing_the_move(self):
         back = {".github/workflows/ci.yml": "on: push\n", "CHANGELOG.md": BASE + "\n", OWN: None}
         self.fails("released without its note", back, base={OWN: ENTRY}, files=False)
@@ -165,14 +163,8 @@ class Check(Case):
         self.fails("released without its note", {**CODE, OWN: ENTRY, "changes/other.md": ENTRY},
                    base={"changes/other.md": OTHER})
 
-    def test_a_version_already_tagged_is_not_a_release(self):
-        self.fails("Every PR needs", {**CODE, "CHANGELOG.md": CUT}, tag="v0.2.0")
-
     def test_the_same_text_as_another_entry(self):
         self.passes({**CODE, OWN: ENTRY}, base={"changes/other.md": ENTRY})
-
-    def test_an_older_version_added_is_not_a_release(self):
-        self.fails("Every PR needs", {**CODE, "CHANGELOG.md": BASE + "\n## [0.0.9] - 2025-01-01\n\n- x\n"})
 
     def test_a_promotion(self):
         text = cl.join(BASE, {"changes/other.md": OTHER, OWN: ENTRY}, "0.2.0", "2026-02-01")
@@ -180,7 +172,8 @@ class Check(Case):
                     branch="ci/promote-v0.2.0")
 
     def test_a_version_cut_by_hand(self):
-        self.passes({**CODE, "CHANGELOG.md": CUT})
+        self.passes({"CHANGELOG.md": CUT})
+        self.fails("Every PR needs", {**CODE, "CHANGELOG.md": CUT})
 
     def test_a_version_cut_over_a_waiting_entry(self):
         self.fails(OWN, {**CODE, "CHANGELOG.md": CUT}, base={OWN: ENTRY})
@@ -222,7 +215,7 @@ class Check(Case):
             with self.subTest(files=files):
                 self.fails("release-deferred", {**CODE, **entry}, files=files, gate=True)
                 self.passes({**CODE, **entry}, files=files, gate=True, labels='["release-deferred"]')
-                self.passes({**CODE, "CHANGELOG.md": CUT}, files=files, gate=True)
+                self.passes({**({} if files else CODE), "CHANGELOG.md": CUT}, files=files, gate=True)
 
     def test_a_test_merge_is_judged_against_its_own_base(self):
         # Neither what merged before it nor what merged after is this change's.
@@ -254,6 +247,7 @@ class Check(Case):
     def test_an_entry_an_earlier_pull_request_of_the_branch_left(self):
         self.fails("Every PR needs", CODE, base={OWN: ENTRY})
         self.passes({**CODE, OWN: ENTRY + "- more\n"}, base={OWN: ENTRY})
+        self.fails("Every PR needs", {**CODE, OWN: ENTRY + "\n### Fixed\n"}, base={OWN: ENTRY})
         self.fails("released without its note", {**CODE, OWN: OTHER}, base={OWN: ENTRY})
 
     def test_an_executable_is_no_entry(self):
