@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Alert `SharadarBackupMissing` (warning): no successful `backup` in 50 hours, or none on record.
 - `ranking-rig/ranking-rig-data`, the rig's counted ledger, joins Longhorn's `backup-14d` group, and `LonghornBackupMissing` and `LonghornBackupUnwatched` watch it.
 
+### Added (data-estate phase 3v: a rig trial can run beside the licensed rows)
+
+- The Sharadar database's login `sharadar_rig` (migration 005): SELECT on the schema `sharadar` and nothing else, named in `restricted-schemas.yaml`, so the grants check expects it.
+  Its password is seeded by hand before the merge (`k8s/apps/sharadar/jobs/README.md`).
+- The suspended Job template `rig-task` and the volume `sharadar-rig` in namespace `sharadar`, for py-ranking-rig's `rig_job.py` run by the operator. Nothing starts by itself.
+
 ### Changed (data-boundaries phase 3a: NATS mounts its login files)
 
 - NATS includes `auth.conf` and `cluster.conf` from the Secret `nats-auth`, which an ExternalSecret renders from the nine login paths.

@@ -95,6 +95,33 @@ reconcile:
     limits:
       memory: 1Gi
 
+# A ranking-rig trial on the licensed rows (data-estate phase 3v). The operator starts
+# it with py-ranking-rig's rig_job.py (README, "rig-task").
+rig:
+  # Moved by hand, with the operator's checkout (README). `check-login` needs v0.16.0 or later.
+  tag: v0.16.0
+  # The one chain of counted trials belongs on this volume, whatever data a trial uses: a
+  # counted trial elsewhere would be a look the family's count never sees. It can count
+  # nothing until `init-ledger` has run (README: when).
+  ledger: counted
+  loginSecret: sharadar-db-rig
+  # The ledger is kilobytes and has its copy in Git; the cache is the largest user, and
+  # holds licensed rows once the operator opens its gate. In no backup, as the pulls.
+  storage:
+    size: 5Gi
+    storageClassName: longhorn-single
+    mountPath: /rig
+  deadline: 21600
+  tmpSizeLimit: 2Gi
+  # As in ranking-rig, measured there on 5,371 names. A run on Sharadar's securities has
+  # not been measured: phase 3g's first one sets these.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 1536Mi
+    limits:
+      memory: 3Gi
+
 nodeSelector:
   compute-class: pi5
   topology.kubernetes.io/zone: site-dpi
