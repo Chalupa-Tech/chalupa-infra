@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (market-data phase 54a: the SEC's facts of every listed company sooner)
+
+- go-event-feed reads up to 6,000 companies' SEC submissions a night, up from its default of 1,500 (`listings.filerLookups`, new in the chart).
+  A run still stops looking up after 15 minutes, about 4,200 companies, and the request rate to SEC is unchanged.
+
 ### Added (data-estate phase 3v: a rig trial can run beside the licensed rows)
 
 - The Sharadar database's login `sharadar_rig` (migration 005): SELECT on the schema `sharadar` and nothing else, named in `restricted-schemas.yaml`, so the grants check expects it.
