@@ -108,6 +108,7 @@ const (
 	Replaces       Reason = "replaces"         // a stream whose messages can go before their age or its byte cap says
 	UnderADay      Reason = "under-a-day"      // less than a day of data: no day's figure
 	NotCollected   Reason = "not-collected"    // no collection has read it since its contract was written or its measure changed
+	Personal       Reason = "personal"         // of the account: counted here, never written
 	NotListed      Reason = "not-listed"       // a list read whole does not hold it
 )
 
@@ -115,7 +116,7 @@ var reasons = map[Reason]bool{ReadFailed: true, NoSample: true, Missing: true, P
 	RowSecurity: true, PlannerStats: true, Follower: true, NotExposed: true, LocalPath: true, Unrecognised: true,
 	Unreviewed: true, NoGrowth: true, Empty: true, Young: true, ChunkSpan: true, SinceStart: true, Calendar: true, FilledVolume: true,
 	ZeroDenom: true, NotScheduled: true, Mixed: true, UsedNotLimited: true, PerRow: true, Conflict: true,
-	Indeterminate: true, Stale: true, Unlimited: true, NotListed: true, Drains: true, Expires: true, Replaces: true, UnderADay: true, NotCollected: true}
+	Indeterminate: true, Stale: true, Unlimited: true, NotListed: true, Drains: true, Expires: true, Replaces: true, UnderADay: true, NotCollected: true, Personal: true}
 
 // ValidReason reports a reason above or none.
 func ValidReason(r Reason) bool { return r == "" || reasons[r] }
@@ -166,6 +167,9 @@ func reading(k Kind, s State, v float64, why Reason) Value {
 
 // Unread is a value of kind k that was not read, and why.
 func Unread(k Kind, why Reason) Value { return Value{State: NotRead, Kind: k, Why: why} }
+
+// Hide is a value of kind k that is of the account, and so not written.
+func Hide(k Kind) Value { return Value{State: Withheld, Kind: k, Why: Personal} }
 
 // NA is a value of kind k with nothing to measure.
 func NA(k Kind, why Reason) Value { return Value{State: NotApplicable, Kind: k, Why: why} }

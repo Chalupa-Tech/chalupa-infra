@@ -380,6 +380,9 @@ func build(root string) (*state, error) {
 	if n := snapshot.Seal(s.measured, collect.Declared(cs, cat.Names(), site), io.Discard); n > 0 {
 		s.problems = append(s.problems, fmt.Sprintf("data-contracts/measured.json holds %d values that failed the checks: run collect", n))
 	}
+	if n := collect.Private(s.measured, cs); n > 0 {
+		s.problems = append(s.problems, fmt.Sprintf("data-contracts/measured.json holds %d values of personal financial tables that are not published: run collect", n))
+	}
 	// Service-created tables and every stream are known only from the
 	// snapshot, so check cannot pass without one.
 	if len(s.measured.Streams) == 0 || len(s.measured.Relations) == 0 {

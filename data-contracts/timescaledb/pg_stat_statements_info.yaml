@@ -1,0 +1,53 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.pg_stat_statements_info
+name: pg_stat_statements_info
+version: 1.0.0
+status: active
+domain: platform
+description:
+  purpose: "When the pg_stat_statements counters were last reset, and how often its least-used entries were dropped."
+  usage: "Read by hand beside pg_stat_statements: it says how far back the counts go."
+  limitations: "A view of the PostgreSQL extension pg_stat_statements, created by CloudNativePG because the cluster sets the extension's parameters (k8s/apps/schwab/timescaledb/templates/cluster.yaml), not by a migration. At most 5,000 statements are kept and the least used are dropped. Utility statements are not tracked. The counts are the server's own, not data the platform produces."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: pg_stat_statements_info
+    physicalName: public.pg_stat_statements_info
+    physicalType: view
+slaProperties:
+  - { property: retention, value: "until reset", description: "counters held by the server, not a table" }
+customProperties:
+  - property: replaceability
+    value: operational # the server's own counters: once reset they are gone, and nothing depends on them
+  - property: producer
+    value: "PostgreSQL, the pg_stat_statements extension"
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value: none # by hand only
+  - property: clock
+    value: { event: "none", receipt: "none" }
+  - property: policy
+    value:
+      retention: "none"
+      compression: "none"
+  - property: aging
+    value: [{ tier: hot, until: "reset, or dropped as one of the least used" }]
+  - property: quality
+    value: { completeness: "the 5,000 most used statements", timeliness: "none", uniqueness: "one row", validity: "none" }
+  - property: backup
+    value: none # the counters are not in a backup
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: operational # normalised statement texts, constants replaced
+  - property: measure
+    value: { kind: view, target: public.pg_stat_statements_info }

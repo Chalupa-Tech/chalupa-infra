@@ -238,6 +238,7 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if !value.Agree(value.Count, after.restarts, before.restarts).Known() {
 		return nil, fmt.Errorf("STOP: database pod %s restart count went from %s to %s during collection; nothing written", before.pod, value.Format(before.restarts), value.Format(after.restarts))
 	}
+	Private(c.s, c.Contracts)
 	if n := snapshot.Seal(c.s, c.names.D, c.Log); n > 0 {
 		c.logf("sealed %d values that failed the checks", n)
 	}

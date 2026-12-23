@@ -33,6 +33,9 @@ func Format(v Value) string {
 		}
 		return "-"
 	case Withheld:
+		if v.Why == Personal {
+			return "withheld"
+		}
 		if v.Kind == Name {
 			return "(unreviewed " + v.Set + " name)"
 		}
