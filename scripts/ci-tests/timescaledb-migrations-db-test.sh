@@ -2702,20 +2702,34 @@ on044=("BP|BP p.l.c. Common Stock|adr|313807" "AMX|America Movil, S.A.B. de C.V.
 listing031 2090-04-20 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co 5% Preferred Stock|preferred|171" "AWAY4|Away plc Common Stock|common|172"
 listing031 2090-04-21 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|common|170" "CONV|Convert Co Common Stock|common|171"
 listing031 2090-04-22 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|adr|170" "CONV|Convert Co Common Stock|common|171" "AWAY4|Away plc Common Stock|adr|172"
-listing031 2090-04-23 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co Common Stock|common|171" "AWAY4|Away plc Common Stock|common|172"
-# Without this migration the same four listings mint new ids: read under 041's function, and rolled back.
+# Without this migration the same listings mint new ids: the unread ones read under 041's function, and rolled back.
 file041="$(ls "$chart"/migrations/041_*.sql)"
-out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <<SQL
+under041() { # under041 WHAT EXPECTED: symbols handed over in each unread listing after 2090-04-20
+  local out
+  out="$(psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" <<SQL
 BEGIN;
+CREATE TEMP TABLE read044 ON COMMIT DROP AS SELECT snapshot_date FROM public.security_id_runs;
 \\i $file041
 SET LOCAL search_path = public, pg_temp;
 SELECT assign_security_ids(NULL, NULL);
-SELECT string_agg(handed_over::text, ' ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20';
+SELECT string_agg(handed_over::text, ' ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20' AND snapshot_date NOT IN (SELECT snapshot_date FROM read044);
 ROLLBACK;
 SQL
-)" || fail "044: 041's function on the four listings: $out"
-[ "$(tail -1 <<<"$out")" = "5 1 6" ] || fail "044: under 041 the class changes hand over $(tail -1 <<<"$out") symbols, not 5 1 6"
+)" || fail "044: 041's function on $1: $out"
+  [ "$(tail -1 <<<"$out")" = "$2" ] || fail "044: under 041 $1 hands over $(tail -1 <<<"$out") symbols, not $2"
+}
+classes044() { # classes044 WHAT EXPECTED: the stored class of each symbol, which follows the list while the id stays
+  local got
+  got="$(sql "SELECT string_agg(y.symbol || ' ' || s.security_class, ', ' ORDER BY y.symbol COLLATE \"C\") FROM securities s JOIN security_symbols y USING (security_id) WHERE y.source = 'listing' AND y.valid_to IS NULL AND y.symbol IN ('BP', 'AMX', 'BNS', 'FFC', 'LATE4', 'AWAY4')")"
+  [ "$got" = "$2" ] || fail "044: classes after $1: $got"
+}
+under041 "the switch on" "5 1"
 assign031
+classes044 "the switch on" "AMX adr, AWAY4 adr, BNS common, BP adr, FFC fund, LATE4 adr"
+listing031 2090-04-23 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co Common Stock|common|171" "AWAY4|Away plc Common Stock|common|172"
+under041 "the switch off" "6"
+assign031
+classes044 "the switch off" "AMX right, AWAY4 common, BNS preferred, BP common, FFC preferred, LATE4 common"
 for s044 in BP AMX BNS FFC TVC LATE4 AWAY4; do
   for day in 21 22 23; do
     [ "$s044 $day" = "AWAY4 21" ] || same031 "$s044" 2090-04-20 "$s044" "2090-04-$day" "another class under one name"
@@ -2723,7 +2737,6 @@ for s044 in BP AMX BNS FFC TVC LATE4 AWAY4; do
 done
 other031 CONV 2090-04-20 CONV 2090-04-21 "another kind under another name"
 [ "$(sql "SELECT string_agg(minted || ' ' || handed_over, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20'")" = "1 1, 0 0, 0 0" ] || fail "044: ids minted and handed over"
-[ "$(sql "SELECT string_agg(y.symbol || ' ' || s.security_class, ', ' ORDER BY y.symbol COLLATE \"C\") FROM securities s JOIN security_symbols y USING (security_id) WHERE y.source = 'listing' AND y.valid_to IS NULL AND y.symbol IN ('BP', 'AMX', 'BNS', 'FFC')")" = "AMX right, BNS preferred, BP common, FFC preferred" ] || fail "044: the classes do not follow the list back"
 before044="$(state031)"
 sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '044'"
 if out="$(migrate 2>&1)"; then fail "044 adopted a function marketstore owns"; fi
