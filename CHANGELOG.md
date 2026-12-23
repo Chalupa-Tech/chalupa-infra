@@ -10,9 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (market-data phase 54a: security types from Schwab and the SEC, switched on)
 
 - go-market-store types the daily listing snapshot by Schwab's asset type and the SEC's filings as well as the name (`listings.typesFromSources`, `LISTING_TYPES_FROM_SOURCES`): closed-end funds are `fund`, business development companies `bdc`, and AT&T, Visa and about 40 other companies are `common` instead of `other`.
-- Market migration 037 corrects 49 securities whose type changes from one kind to another, so they keep their ids.
-  Pause the security id job before this merges; it is turned on again after the first snapshot is checked.
-- `scripts/timescaledb/undo-037-security-classes.sql`, for turning the switch off again: by itself that would give the 49 new ids.
+  About 49 securities change from one kind to another and keep their ids, on and off again, by market migration 044: it must have run first.
 - Alert `AssetTypesStale` (warning): no asset types from Schwab for two nights.
 
 ### Changed (market-data phase 54a: the SEC's facts of every listed company sooner)

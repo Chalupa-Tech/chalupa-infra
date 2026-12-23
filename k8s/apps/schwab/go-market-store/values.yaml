@@ -17,8 +17,8 @@ database:
   user: marketstore
 
 # LISTING_TYPES_FROM_SOURCES: a listed security's type from Schwab's asset type and the SEC's filings as well as its
-# name (market-data phase 54a; on with migration 037). Do not just turn it off: typed by name again, 49 securities
-# would get new ids within the hour. scripts/timescaledb/undo-037-security-classes.sql has the steps, in order.
+# name (market-data phase 54a). On or off, the next daily listing changes the type of some 300 securities; they keep
+# their ids because market migration 044 goes by the name. Without 044 about 49 would get new ids.
 listings:
   typesFromSources: true
 
