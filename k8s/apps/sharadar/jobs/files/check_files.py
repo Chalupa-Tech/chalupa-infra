@@ -90,10 +90,12 @@ def main(mode: str, *args: str) -> int:
         bad += bool(problem)
         if problem is None:
             # As verify_pulls.py: nothing the manifest does not record goes in with the pull.
-            known = {root / "pulls" / pull / "manifest.json"} | {common.table_file(pull, t) for t in common.recorded_tables(pull)}
+            # A table is listed by its manifest's hash, not by a second reading of the file.
+            tables = common.read_manifest(pull)["tables"]
+            known = {common.table_file(pull, t): v["sha256"] for t, v in tables.items()} | {root / "pulls" / pull / "manifest.json": None}
             for path in sorted((root / "pulls" / pull).rglob("*")):
                 if path in known:
-                    add(path)
+                    files[path.relative_to(root).as_posix()] = known[path] or sha256(path)
                 elif not path.is_dir() and not path.name.endswith(WRITING):
                     print(f"pull {pull}: {path.name} is not in its manifest")
                     bad += 1
