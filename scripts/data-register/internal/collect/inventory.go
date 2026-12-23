@@ -365,8 +365,8 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		// stream's own leader: which one is current is not known, and the
 		// first is only the first (Codex review 591 #7)
 		kconflict := conflict || kdup || kl2 == value.Ambiguous || kl2 == value.Incomplete || (kl == value.Absent || !authoritative) && kl2 != value.Found && len(kc) > 1
-		// the copies are of one consumer of this stream: one deleted and made
-		// again has its name and another creation (Codex review 591/3 #5)
+		// the copies are of a consumer of this stream; their created times may
+		// differ: a server restarted before an update keeps its own (live, 591)
 		same := []value.Value{}
 		one := k // any copy: they are all compared with it
 		if one == nil && len(kc) > 0 {
@@ -374,7 +374,7 @@ func (c *Collector) stream(name string, copies []source.Copy, dup bool) snapshot
 		}
 		for _, cp := range append([]source.Copy{{D: k}}, kc...) {
 			if cp.D != nil {
-				same = append(same, source.SameText(cp.D, "stream_name", s, "name"), source.SameTime(cp.D, one, "created"))
+				same = append(same, source.SameText(cp.D, "stream_name", s, "name"))
 			}
 		}
 		kconflict = kconflict || !value.And(same...).True()
@@ -1146,7 +1146,7 @@ func (c *Collector) readVolumes() {
 		return v.Values(value.Bytes, kubelet, "namespace", "persistentvolumeclaim")
 	}
 	used := func(offset string) map[string]value.Value {
-		return stats(c.promQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), `kubelet_volume_stats_used_bytes{job="kubelet"}`+offset))
+		return stats(c.promQL("promql:volume-used"+strings.ReplaceAll(offset, " ", "-"), `round(kubelet_volume_stats_used_bytes{job="kubelet"}`+offset+")"))
 	}
 	now, d7, d30 := used(""), used(" offset 7d"), used(" offset 30d")
 	// added by the store, series by series: both figures are one kubelet's
@@ -1450,12 +1450,12 @@ func (c *Collector) readDatabase() {
 	sel := fmt.Sprintf(`cnpg_pg_database_size_bytes{datname=%q,namespace=%q,pod=%q}`, c.Cfg.DB.Database, c.Cfg.DB.Namespace, c.Cfg.DB.Pod)
 	// the answer must be the series asked for, not any singleton
 	asked := map[string]string{"datname": c.Cfg.DB.Database, "namespace": c.Cfg.DB.Namespace, "pod": c.Cfg.DB.Pod}
-	now, p := c.promQL("promql:database-size", sel)
+	now, p := c.promQL("promql:database-size", "round("+sel+")")
 	if p != nil {
 		c.warn(*p)
 	}
 	db.Bytes = now.ScalarOf(value.Bytes, asked)
-	old, p := c.promQL("promql:database-size-7d", sel+" offset 7d")
+	old, p := c.promQL("promql:database-size-7d", "round("+sel+" offset 7d)")
 	if p != nil {
 		c.warn(*p)
 	}

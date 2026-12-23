@@ -1066,9 +1066,32 @@ func TestCopiesOfTwoStreams(t *testing.T) {
 		t.Fatal("no consumer")
 	}
 	for _, f := range fs {
-		if f.Args["pending"].Known() {
-			t.Errorf("a consumer made again in the one second: %v pending", f.Args["pending"])
+		// one consumer, whose servers do not agree when it was made: a server
+		// restarted before an update of it keeps a time of its own (live, 591)
+		if !f.Args["pending"].Known() || !f.Args["filters"].Known() {
+			t.Errorf("a consumer with two created times: %v pending, filters %v", f.Args["pending"], f.Args["filters"])
 		}
+	}
+}
+
+// The store keeps a float to so many digits: a size it gives back a millionth
+// of a byte off is that size (live, 591).
+func TestSizesTheStoreRounds(t *testing.T) {
+	w := &world{edit: func(r string, b []byte) ([]byte, error) {
+		if strings.HasPrefix(r, "promql ") && !strings.Contains(r, "round(") {
+			switch {
+			case strings.Contains(r, "cnpg_pg_database_size_bytes"), strings.HasPrefix(r, `promql kubelet_volume_stats_used_bytes{job="kubelet"}`) && !strings.Contains(r, "available"):
+				return regexp.MustCompile(`"(\d{6,})"`).ReplaceAll(b, []byte(`"$1.000001"`)), nil
+			}
+		}
+		return b, nil
+	}}
+	s := run(t, w)
+	if !s.Database.Bytes.Known() || !s.Database.Growth7d.Known() {
+		t.Errorf("the database: %v bytes, %v in 7 days", s.Database.Bytes, s.Database.Growth7d)
+	}
+	if v := volumeOf(t, s, "schwab-ddowell/timescaledb-1"); !v.Used.Known() || !v.Growth7d.Known() {
+		t.Errorf("its volume: %v used, %v in 7 days", v.Used, v.Growth7d)
 	}
 }
 
@@ -1315,10 +1338,10 @@ func TestCompressionIsTheHypertablesWord(t *testing.T) {
 	}
 }
 
-// A name is not the object: a consumer, an engine and a claim made again
-// keep theirs (591/3 #5).
+// A name is not the object: another stream's consumer, and an engine and a
+// claim made again (591/3 #5).
 func TestNamesOfAnEarlierObject(t *testing.T) {
-	for k, v := range map[string]any{"created": ago(time.Hour), "stream_name": "OTHER"} {
+	for k, v := range map[string]any{"stream_name": "OTHER"} {
 		w := editStreamOn([]string{"nats-1"}, "EVENTS", func(sd map[string]any) {
 			sd["consumer_detail"].([]any)[0].(map[string]any)[k] = v
 		})
