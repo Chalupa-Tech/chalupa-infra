@@ -8,8 +8,7 @@
 #      30h is in B2 with the same size. The newest database base backup is
 #      DONE and its first and last WAL are present. The newest OpenBao and
 #      etcd snapshots are fetched and decrypted; the OpenBao archive must
-#      list, and both must match the MinIO original (sha256). The ranking
-#      rig's Longhorn backup is downloaded and compared byte for byte.
+#      list, and both must match the MinIO original (sha256).
 #   2. Key scope: with the CronJob's write key, upload a canary file; it
 #      must carry the bucket's default Object Lock retention. Reading it and
 #      deleting it permanently must both be refused. A plain delete (B2
@@ -17,7 +16,7 @@
 #      back through --b2-version-at, the restore path for hidden files.
 #   3. Retention: the bucket's lock and lifecycle rule are the numbers in
 #      k8s/platform/openbao/values.yaml, and no version is older than they
-#      allow, nor any upload left unfinished that long.
+#      allow. No upload was left unfinished for over 2 days.
 #
 # Needs: rclone, the b2 CLI and ansible-vault (the vault password, from the
 # Keychain via ansible/ansible.cfg or asked for). The B2 read key is in the
@@ -91,13 +90,7 @@ RCLONE_CONFIG_MINIO_ACCESS_KEY_ID=$(s vault_minio_access_key)
 RCLONE_CONFIG_MINIO_SECRET_ACCESS_KEY=$(s vault_minio_secret_key)
 export RCLONE_CONFIG_MINIO_ACCESS_KEY_ID RCLONE_CONFIG_MINIO_SECRET_ACCESS_KEY
 
-# What the CronJob copies: the bucket, a folder in it or "-", and whether each
-# week has a folder of its own. Then the retention set on the B2 bucket.
-sources=$(python3 -c '
-import sys, yaml
-for b in yaml.safe_load(open(sys.argv[1]))["offsiteCopy"]["buckets"]:
-    print(b["name"], b.get("path") or "-", "weekly" if b.get("weekly") else "-")' "$VALUES_FILE")
-[ -n "$sources" ] || { echo "no buckets in $VALUES_FILE"; exit 2; }
+# The retention the operator set on the B2 bucket, as the chart records it.
 read -r lock_days hide_days delete_days < <(python3 -c '
 import sys, yaml
 r = yaml.safe_load(open(sys.argv[1]))["offsiteCopy"]["retention"]
@@ -112,13 +105,7 @@ echo "== 1. restore proof"
 # Every bucket must be non-empty and fresh: the newest file (its source
 # modification time, kept by rclone) within 50 hours. etcd uploads every
 # 12h, OpenBao and the base backup daily, WAL continuously.
-while read -r name path weekly <&3; do
-  src=$name; b=$name
-  if [ "$weekly" = weekly ]; then
-    b=$name/$(rclone lsf --dirs-only "offsite:$name" | sort | tail -n 1)
-    b=${b%/}
-  fi
-  if [ "$path" != - ]; then src=$src/$path; b=$b/$path; fi
+for b in cnpg-backups etcd-snapshots openbao-snapshots; do
   n=$(rclone lsf -R --files-only "offsite:$b" | wc -l | tr -d ' ')
   sz=$(rclone size --json "offsite:$b" | python3 -c 'import json,sys; print(round(json.load(sys.stdin)["bytes"]/1e9,2))')
   echo "offsite:$b  files=$n  GB=$sz"
@@ -129,23 +116,17 @@ while read -r name path weekly <&3; do
   # copy has run since it appeared) is in B2 with the same size. crypt
   # reports decrypted sizes, so nothing is downloaded.
   if [ "$minio_ok" = 1 ]; then
-    # The Longhorn folder is small and has no other proof below: compare bytes.
-    how=--size-only; what="same size"
-    [ "$name" != longhorn-backups ] || { how=--download; what="same bytes"; }
-    if rclone check --one-way "$how" --min-age 30h "minio:$src" "offsite:$b" >"$work/check.txt" 2>&1; then
-      echo "  every MinIO file older than 30h is here, $what"
+    if rclone check --one-way --size-only --min-age 30h "minio:$b" "offsite:$b" >"$work/check-$b.txt" 2>&1; then
+      echo "  every MinIO file older than 30h is here, same size"
     else
-      echo "  FAIL: missing or different files:"; grep -E 'ERROR|differ|not found' "$work/check.txt" | head -10; fail=1
+      echo "  FAIL: missing or different files:"; grep -E 'ERROR|differ|not found' "$work/check-$b.txt" | head -10; fail=1
     fi
   fi
-done 3<<< "$sources"
+done
 
-# The ledger's folder is named after its Longhorn volume: a claim moved to
-# another volume would leave the old one's backup going off-site.
-volume=$(kubectl -n ranking-rig get pvc ranking-rig-data -o 'jsonpath={.spec.volumeName}' 2>/dev/null || true)
-if [ -z "$volume" ]; then echo "note: no answer from the cluster; not checked that the ledger's volume is the one copied"
-elif grep -q "/$volume weekly\$" <<< "$sources"; then echo "ledger volume $volume is the one copied"
-else echo "FAIL: ranking-rig-data is on $volume, which offsiteCopy.buckets does not copy"; fail=1; fi
+# Nothing else may be there: the copy takes these three buckets only.
+if ! rclone lsf --dirs-only offsite: >"$work/folders.txt" 2>/dev/null; then echo "FAIL: cannot list the folders off-site"; fail=1
+elif other=$(grep -vxE '(cnpg-backups|etcd-snapshots|openbao-snapshots)/' "$work/folders.txt"); then echo "FAIL: unexpected folders off-site: $other"; fail=1; fi
 
 # The newest database base backup must be complete: DONE, its data
 # present, and every WAL segment from begin_wal to end_wal in the copy
@@ -351,8 +332,8 @@ print(f"versions={n}  GB={size / 1e9:.1f}  oldest={oldest:.1f} days")
 if not n: print("FAIL: no version listed"); ok = False
 if late: print(f"FAIL: {late} versions are older than {limit} days (expected until 31 days after the settings were shortened: "
                "a file keeps the lock it was uploaded with)"); ok = False
-left = [f for f in call("b2_list_unfinished_large_files", bucketId=b["bucketId"], maxFileCount=100)["files"] if age(f) > limit]
-if left: print(f"FAIL: {len(left)} uploads left unfinished for over {limit} days; no lifecycle rule removes them"); ok = False
+left = [f for f in call("b2_list_unfinished_large_files", bucketId=b["bucketId"], maxFileCount=100)["files"] if age(f) > 2]
+if left: print(f"FAIL: {len(left)} uploads left unfinished for over 2 days; the job cancels them after one"); ok = False
 sys.exit(0 if ok else 1)
 RETENTION
 then echo "retention: as in $VALUES_FILE"

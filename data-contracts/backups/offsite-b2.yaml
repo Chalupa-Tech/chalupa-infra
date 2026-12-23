@@ -6,9 +6,9 @@ version: 1.0.0
 status: active
 domain: backups
 description:
-  purpose: Keeps a second copy of three fw1 MinIO backup buckets (openbao-snapshots, etcd-snapshots, cnpg-backups) and of the ranking rig's Longhorn backup off-site in Backblaze B2, encrypted with rclone crypt.
+  purpose: Keeps a second copy of the three fw1 MinIO backup buckets (openbao-snapshots, etcd-snapshots, cnpg-backups) off-site in Backblaze B2, encrypted with rclone crypt.
   usage: Recovery source if fw1 and the cluster are both lost. Checked by scripts/backups/offsite-check.sh with a read-only key.
-  limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
+  limitations: rclone copy never deletes, so B2 holds what MinIO later expired until B2's own lifecycle removes it; the job cancels its own uploads left unfinished for over a day. A copy cut short by max-duration fails the job and resumes next run. B2 account has a daily storage cap, so a full day can fail with storage_cap_exceeded.
 servers:
   - server: backblaze-b2
     type: custom
@@ -28,10 +28,6 @@ schema:
     physicalName: offsite:etcd-snapshots
     physicalType: object-prefix
     description: Max 1h.
-  - name: longhorn-backups
-    physicalName: offsite:longhorn-backups
-    physicalType: object-prefix
-    description: Only the folder of ranking-rig/ranking-rig-data's volume; one whole copy a week, in a folder named after the week; max 30m; fails when the volume has no completed backup from the last 50h.
   - name: cnpg-backups
     physicalName: offsite:cnpg-backups
     physicalType: object-prefix

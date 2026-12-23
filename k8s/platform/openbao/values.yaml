@@ -89,10 +89,9 @@ snapshot:
   bucket: openbao-snapshots
   curlImage: curlimages/curl:8.11.1
 
-# Daily copy of three fw1 backup buckets and the ranking rig's ledger backup
-# to Backblaze B2, encrypted with rclone crypt (platform phases 94a and 98b).
-# Runs after etcd 00:00/12:00, OpenBao 03:30 and the database base backup
-# 04:00; the ledger's Longhorn backup (07:30) goes the next night.
+# Daily copy of the three fw1 backup buckets to Backblaze B2, encrypted
+# with rclone crypt (platform phase-94a). Runs after all three backups:
+# etcd 00:00/12:00, OpenBao 03:30, the database base backup 04:00.
 offsiteCopy:
   enabled: true
   schedule: "30 5 * * *"
@@ -110,10 +109,10 @@ offsiteCopy:
   # set it. offsite-check.sh compares the bucket with these numbers. B2 applies
   # lifecycle rules once a day, so a file is gone at most a day after
   # hideDays + deleteDays: 30 days in all, the operator's limit (2026-12-23).
-  # A file MinIO keeps longer than hideDays is missing from B2 from its hide to
-  # the next copy: the three whole buckets keep 14 days, and a folder that keeps
-  # files longer needs `weekly`. After losing the site, turn the lifecycle rule
-  # off first: with no new copies, the last ones go too.
+  # Keep hideDays above the time MinIO keeps its files (about 14 days): a longer
+  # kept one is missing from B2 from its hide to the next copy. After losing the
+  # site, turn the lifecycle rule off first: with no new copies, the last ones
+  # go too.
   retention:
     lockDays: 21
     hideDays: 21
@@ -126,28 +125,12 @@ offsiteCopy:
   # each maxDuration below; raise those with the data, not this.
   bwLimit: 1M
   # Small, most important first. A copy cut short by --max-duration fails
-  # the job and resumes where it stopped on the next run. With `path`, only
-  # that folder of the bucket is copied; with `newerThan`, the job also fails
-  # when no file matching `newest` in it is that new; with `weekly`, each week's
-  # copies go to a folder of their own (offsite:<name>/<year>-W<week>/<path>),
-  # so the first one of a week uploads everything and each folder is whole.
+  # the job and resumes where it stopped on the next run.
   buckets:
     - name: openbao-snapshots
       maxDuration: 30m
     - name: etcd-snapshots
       maxDuration: 1h
-    # Longhorn's backups of ranking-rig/ranking-rig-data only (about 0.4 GB).
-    # The folder is backupstore/volumes/<characters 1-2>/<3-4 of the volume
-    # name's sha512>/<volume>: a claim moved to another volume needs the new
-    # one here and in ansible/roles/minio_server (offsite-copy-read). Longhorn
-    # writes backups/backup_<id>.cfg last, when a backup is complete, and keeps a
-    # block for as long as a backup uses it, which has no limit: hence `weekly`.
-    - name: longhorn-backups
-      path: backupstore/volumes/db/b3/pvc-4d14ea88-aace-4e88-8231-85349de42771
-      newest: /backups/backup_*.cfg
-      newerThan: 50h
-      weekly: true
-      maxDuration: 30m
     - name: cnpg-backups
       maxDuration: 4h
   activeDeadlineSeconds: 21600
