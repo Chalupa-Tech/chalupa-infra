@@ -405,7 +405,7 @@ By its contract, something would show the loss, but only to someone who looks; n
 - [account_message_rejects](#timescaledb-market-public-account-message-rejects) (timescaledb): the contract records the signal as: the table itself; marketstore_account_messages_skipped_total{reason} counts each quarantine (go-market-store internal/consumer/account.go)
 - [account_snapshots](#timescaledb-market-public-account-snapshots) (timescaledb): the contract records the signal as: marketstore_account_rows_written_total{table}, marketstore_account_messages_failed_total, marketstore_account_messages_skipped_total{reason} (go-market-store internal/metrics/metrics.go); an unstorable message lands in account_message_rejects
 - [candle_backfill_gaps](#timescaledb-market-public-candle-backfill-gaps) (timescaledb): the contract records the signal as: the view itself, quote bars with no Schwab counterpart, on the Schwab Trading dashboard
-- [candles](#timescaledb-market-public-candles) (timescaledb): the contract records its alerts as: none on rows; CronJobFailed for a failed backfill run
+- [candles](#timescaledb-market-public-candles) (timescaledb): the contract records its alerts as: none on rows; CronJobFailed for a failed scheduled backfill run
 - [events](#timescaledb-market-public-events) (timescaledb): the contract records its alerts as: none for decode, version, missing_field, bad_hash, rejected and stale; EventsKeyCollision (alert-rules.yaml) reads marketstore_event_last_collision_timestamp_seconds, which covers same_received_at only
 - [movers](#timescaledb-market-public-movers) (timescaledb): the contract records its alerts as: none on the counters; NatsMarketStoreSkippedMessage for a message the market-store consumer refuses or cannot read; NatsConsumerBacklog for a message redelivered for ever
 - [option_snapshots](#timescaledb-market-public-option-snapshots) (timescaledb): the contract records its alerts as: none on the counters; NatsConsumerTerminatedMessage for a message market-store-options terminates; NatsConsumerBacklog for a message redelivered for ever
@@ -557,8 +557,8 @@ Limitations: Declared by the filings-history Job (go-event-feed v0.9.0, internal
 | Aging | tier: hot, until: acknowledged by market-store-events-history; tier: deleted, after: acknowledgement |
 | Quality | completeness: none on the stream; the Job's last log line, history load summary, gives the publishes JetStream acknowledged, and once the durable has drained (pending and awaiting-ack both 0) the count of rows with source sec_history received since the Job started is the check against it, where natsconn_messages_settled_total{outcome=terminated}, marketstore_event_messages_skipped_total and marketstore_event_messages_unchanged_total are clues to a shortfall, not an account of it (a termination is counted when it is sent and a redelivered message can be counted again), so a shortfall is reconciled with row counts and confirmed advisories before any replay (the Job's comments), timeliness: none, uniqueness: Nats-Msg-Id is the event's id, dedup window 2 minutes; the store drops a row it already holds unchanged by (source, source_event_id), validity: none on the stream; the consumer rejects bad messages by reason |
 | Backup | the three NATS volumes (nats-js-nats-0, -1, -2) are Longhorn PVCs in the nightly backup-14d group (docs/runbooks/longhorn-backups.md); a volume restore returns the queue as it was at the backup, and a load restored that way is reconciled against the store's row count as the Job's comments say; there is no stream-level backup. BackupsUnhealthy covers TimescaleDB, etcd and OpenBao only |
-| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; the Job's log; natsconn_messages_settled_total{consumer="market-store-events-history",outcome="terminated"} (settlement attempts under go-platform v0.8.0, not confirmed losses), marketstore_event_messages_skipped_total, alert: a terminated message: NatsConsumerTerminatedMessage (warning) fires when that counter rises for any consumer, this one included, and the log, and the advisory if something was listening, give the reason; a full stream: none that names it as a refusal, because a full discard-new stream refuses a publish, which stops the Job, and the Job's failure shows in its log and, once the Job has failed, in CronJobFailed (info severity, any Job with a failed pod), which says nothing of the cause (NatsStreamAtByteCap warns of low headroom, see alerts) |
-| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-events-history; CronJobFailed (info) fires for the Job when it fails (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the Job's log (alert-rules.yaml) |
+| Loss signal | signal: nats_stream_total_bytes against nats_stream_limit_bytes; the Job's log; natsconn_messages_settled_total{consumer="market-store-events-history",outcome="terminated"} (settlement attempts under go-platform v0.8.0, not confirmed losses), marketstore_event_messages_skipped_total, alert: a terminated message: NatsConsumerTerminatedMessage (warning) fires when that counter rises for any consumer, this one included, and the log, and the advisory if something was listening, give the reason; a full stream: none that names it as a refusal, because a full discard-new stream refuses a publish, which stops the Job, and the Job's failure shows in its log; CronJobFailed (warning) fires too for the earnings load ArgoCD applies, and not for the filings load applied by hand, and says nothing of the cause (NatsStreamAtByteCap warns of low headroom, see alerts) |
+| Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules, none names market-store-events-history; CronJobFailed (warning) fires once for a failed earnings load, which ArgoCD applies; a load applied by hand raises nothing (alert-rules.yaml); NatsStreamAtByteCap: over 95% of the byte cap for 30 minutes, low headroom; with discard new, refusals are checked in the Job's log (alert-rules.yaml) |
 | Sensitivity | public |
 | Retention | unlimited |
 
@@ -1260,8 +1260,8 @@ Limitations: Two series for the same instant can coexist under different `source
 | Aging | tier: hot, until: 30d; tier: compressed, after: 30d; tier: deleted, after: never |
 | Quality | completeness: checked 2026-12-15 (data-estate phase 2, session 483): the 1,727 market.history messages held (1,186,954 distinct bars: 5m and 30m from 2026-03-30, 1d from 1985) are all in the table with equal open, high, low, close and volume; over the same ranges the table holds 35,415 bars more, bars Schwab no longer serves (5m extended-hours bars before 2026-05-26, off-hours 30m bars of thinly traded symbols) and the 54 daily copies under uniqueness; the quote rows equal candles_from_quotes, candles_1h and candles_1d (see those contracts); candle_backfill_gaps views list quote bars with no Schwab bar (dashboard panel only), timeliness: unknown, uniqueness: unique index idx_candles_unique on (time, symbol, frequency, source); 54 source ddowell-individual daily rows, 28 symbols on 2026-11-16 and 26 on 2026-12-02, are a second bar for the date stamped 05:00 UTC beside the 06:00 one, with equal open, high, low and close and volume up to 2.5% lower: the midnight copy go-schwab-feed v0.20.2 drops from new fetches (market-data phase 28f); they stay stored, validity: NOT NULL on time symbol frequency only; Schwab daily bars are split-adjusted in price and volume (no step across NVDA 2024-06-10, AMZN 2022-06-06 or GOOG 2022-07-18; split dates not sourced here); candle_source_variance views compare quote and Schwab bars (dashboard panel only) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with WAL archiving; the offsite-copy CronJob copies the buckets to Backblaze B2 (k8s/apps/schwab/timescaledb/templates/scheduled-backup.yaml) |
-| Loss signal | signal: candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter, alert: none on rows; CronJobFailed for a failed backfill run |
-| Alerts | CronJobFailed, kube_job_status_failed > 0, severity info, covers a failed go-schwab-feed-backfill Job (k8s/platform/observability/templates/alert-rules.yaml:517); transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml); nothing alerts on the gap or variance views |
+| Loss signal | signal: candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter, alert: none on rows; CronJobFailed for a failed scheduled backfill run |
+| Alerts | CronJobFailed, severity warning, sent once, covers a failed scheduled go-schwab-feed-backfill Job; one started by hand raises nothing (k8s/platform/observability/templates/alert-rules.yaml); transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml); nothing alerts on the gap or variance views |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -1696,7 +1696,7 @@ Limitations: entry_hash is computed and checked by the rig, not the database; th
 | Quality | completeness: a model entry has its lines and ranking at commit (deferred trigger), timeliness: a model entry after its first open is refused, uniqueness: (period, book, model_id, comparator); prev_hash unique, validity: an entry and every child row in one transaction (trigger on the entry row's xmin); free vendor tags only; ticker-syntax symbols; never updated, deleted or truncated, by anyone (triggers); a model entry says its model, whether it is counted, its price basis and its place, and a counted one ranks on split, split_dividend, none or not_named only (check constraints) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: rig verify-log, daily (CronJob rig-verify-log): recomputes every entry's hash from the stored rows; not seen: the newest entries gone, as after an old backup is restored, because the shorter chain still verifies (compare the head hash in the Job's log), alert: ForwardLogCheckFailed, ForwardLogCheckMissed; a month with no model ranking: MonthlyRankingNotRecorded |
-| Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml); MonthlyRankingNotRecorded, MonthlyRankingCheckMissing: the database exporter's forward_log_month count, from 2027-02 (alert-rules.yaml) |
+| Alerts | ForwardLogCheckFailed, ForwardLogCheckMissed: the daily Job rig-verify-log (k8s/apps/ranking-rig) (alert-rules.yaml); MonthlyRankingNotRecorded, MonthlyRankingCheckMissing: the database exporter's forward_log_month count, from 2027-01 (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -3473,7 +3473,7 @@ Limitations: Row-level security is on. go-market-store's login may read the colu
 | Quality | completeness: unknown, timeliness: none, uniqueness: primary key on name, validity: a recorded file whose checksum differs fails the run, and a number recorded under another name fails it (migrate.sh) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, with the rest of the database |
 | Loss signal | signal: none, alert: none |
-| Alerts | none on the table; CronJobFailed, kube_job_status_failed > 0, would match a failed migrate Job (alert-rules.yaml:517), not confirmed for a hook Job |
+| Alerts | none on the table; CronJobFailed fires once for a failed timescaledb-migrate hook Job, named in the rule (alert-rules.yaml; tested in scripts/ci-tests/job-alert-rules.test.yaml) |
 | Sensitivity | operational |
 | Retention | unlimited |
 
@@ -3511,7 +3511,7 @@ Limitations: Created by migration 036_security_types_from_sources.sql. Schwab's 
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
 | Quality | completeness: every symbol of the snapshot's exchange files Schwab answers for, each evening, except the requests answered for under half their symbols (20 or more), which publish nothing; a failed or short request, or more than a quarter of the answered requests' symbols without a type, fails the Job after the rest, and the store reads a symbol's last row of the 7 days before or decides as for no answer; ETFs and test issues are not asked, and a symbol answered without a main type has no row, timeliness: none; the CronJob runs daily and its failure fires CronJobFailed, uniqueness: primary key (symbol, observed_at); a redelivery inserts nothing, and every other observation is a row, a type equal to the last one included, validity: an undecodable message or one of another version is kept in account_message_rejects and acked; a row without a symbol is refused |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention |
-| Loss signal | signal: marketstore_asset_type_rows_written_total; a failed go-schwab-feed-asset-types Job, alert: CronJobFailed |
+| Loss signal | signal: marketstore_asset_type_rows_written_total; a failed scheduled go-schwab-feed-asset-types run, alert: CronJobFailed |
 | Alerts | NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing: generic rules over durable market-store (alert-rules.yaml) |
 | Sensitivity | public market data |
 | Retention | unlimited |
@@ -3664,7 +3664,7 @@ Limitations: Created by migration 038_sharadar_checks.sql, widened by 039_sharad
 | Quality | completeness: a run's counts are written in one transaction, after its findings: they are whole or absent, timeliness: weekly, Sunday 10:00 New York, uniqueness: primary key (run_id, measure, grouping), validity: for unit securities a population of 10 to 99,999; for unit days securities of 10 to 99,999 and a population from that number to 1,000,000,000; value from 0 to the population, every text from a fixed list of words (constraint sharadar_checks_words) |
 | Backup | timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2 |
 | Loss signal | signal: a failed reconcile Job: a check that could not run exits 1, alert: CronJobFailed |
-| Alerts | CronJobFailed: any failed Job of the cluster (alert-rules.yaml); a run that never started raises nothing |
+| Alerts | CronJobFailed: a failed scheduled run, sent once (alert-rules.yaml); a run started by hand, or one that never started, raises nothing |
 | Sensitivity | public market data |
 | Retention | unlimited |
 
@@ -4001,7 +4001,7 @@ Limitations: rclone copy never deletes, so B2 holds what MinIO later expired unt
 | Aging | tier: hot, until: 21d; tier: hidden, after: 21d; tier: deleted, after: 28d |
 | Quality | completeness: the job exits non-zero if any bucket copy fails, timeliness: BackupsUnhealthy needs a success in 48h, uniqueness: none, validity: offsite-check.sh by hand |
 | Backup | none |
-| Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="offsite-copy"}, alert: BackupsUnhealthy; CronJobFailed for a failed run |
+| Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="offsite-copy"}, alert: BackupsUnhealthy; CronJobFailed for a failed scheduled run |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380); CronJobFailed (alert-rules.yaml:517) |
 | Sensitivity | secret |
 | Retention | 28 d |
@@ -4040,7 +4040,7 @@ Limitations: The snapshot is encrypted only by OpenBao's own seal; the MinIO use
 | Aging | tier: hot, until: 14d; tier: deleted, after: 14d |
 | Quality | completeness: the job lists the archive with tar -tzf before upload, timeliness: BackupsUnhealthy needs a success in 48h, uniqueness: none, validity: tar listing only, no restore test recorded |
 | Backup | offsite-copy CronJob to Backblaze B2 (backups/offsite-b2.yaml) |
-| Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="openbao-snapshot"}, alert: BackupsUnhealthy; CronJobFailed for a failed run |
+| Loss signal | signal: kube_cronjob_status_last_successful_time{cronjob="openbao-snapshot"}, alert: BackupsUnhealthy; CronJobFailed for a failed scheduled run |
 | Alerts | BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380); CronJobFailed (alert-rules.yaml:517) |
 | Sensitivity | secret |
 | Retention | 14 d |

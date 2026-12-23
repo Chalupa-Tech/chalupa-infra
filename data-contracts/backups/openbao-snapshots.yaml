@@ -46,7 +46,7 @@ customProperties:
   - property: backup
     value: offsite-copy CronJob to Backblaze B2 (backups/offsite-b2.yaml)
   - property: lossSignal
-    value: { signal: "kube_cronjob_status_last_successful_time{cronjob=\"openbao-snapshot\"}", alert: "BackupsUnhealthy; CronJobFailed for a failed run" }
+    value: { signal: "kube_cronjob_status_last_successful_time{cronjob=\"openbao-snapshot\"}", alert: "BackupsUnhealthy; CronJobFailed for a failed scheduled run" }
   - property: alerts
     value:
       - BackupsUnhealthy (k8s/platform/observability/templates/alert-rules.yaml:380)
