@@ -7,6 +7,8 @@ Runs the two "change together" tasks of tasks/preflight.yml, the "Compare the
 running tunnel" task of playbooks/wireguard.yml and the "Stop on a gateway config
 change" and reload-or-restart tasks of tasks/gateway.yml on localhost, one fake host per
 gateway, with the repo's host_vars and a stub `wg` that prints a sample state.
+Runs the "took its config" check of tasks/gateway.yml, and the commands of the
+handlers around the reload, on files in a temporary folder.
 
 Run from anywhere: python3 ansible/roles/wireguard_tunnel/tests/test_apply_guard.py
 Needs ansible-playbook and PyYAML. Exits 1 on any mismatch.
@@ -73,6 +75,7 @@ HOW = {
     "a new port and endpoint": ("current", [
         ("ListenPort = 51823", "ListenPort = 51821"),
         ("Endpoint = 161.153.114.165:51821", "Endpoint = 161.153.114.165:51999")], "reloaded"),
+    "an endpoint where there was none": ("current", [("Endpoint = 161.153.114.165:51821\n", "")], "restarted"),
     "a new prefix": ("current", [("AllowedIPs = 10.100.0.3/32", "AllowedIPs = 10.100.0.9/32")], "restarted"),
     "a new MTU": ("current", [("MTU = 1420", "MTU = 1400")], "restarted"),
     "a new port, on a file never applied": ("stale", [("ListenPort = 51823", "ListenPort = 51821")], "restarted"),
@@ -98,6 +101,58 @@ def how(live, changes):
                           wireguard_tunnel_wg_live={"stdout": live})
         assert not failed and out.count("changed: [dpi3]") >= 1 + 2 * bool(changes), out
         return re.search(r"HOW=(\w+)", out)[1], out
+
+
+def took():
+    """What gateway.yml says of wg0 for each order of start, write and reload: (name, got, want)."""
+    [task] = named(yaml.safe_load((ROLE / "tasks/gateway.yml").read_text()), "Check wg0 took its config after it was last written")
+    before, apply, after = [h for h in yaml.safe_load((ROLE / "handlers/main.yml").read_text())
+                            if h.get("listen") == "Apply the wg0 config"]
+    assert apply["ansible.builtin.systemd"]["state"] == "{{ wireguard_tunnel_wg_how }}", apply
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+
+        def here(text):
+            return (text.replace("{{ wg_interface }}", "wg0").replace("/etc/wireguard", str(tmp)).replace("/run", str(tmp)))
+
+        # GNU stat and date, and a wg0 that started at $STARTED.
+        for name, body in {
+            "stat": f'{sys.executable} -c "import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))" "$3" 2>/dev/null',
+            "date": '[ "$1 $3" = "-d +%s" ] && echo "${2#@}"',
+            "systemctl": 'case "$*" in "is-active --quiet wg-quick@wg0") [ -n "$STARTED" ] ;;'
+                         ' "show -p ActiveEnterTimestamp --value wg-quick@wg0") echo "@$STARTED" ;; *) exit 2 ;; esac',
+        }.items():
+            (tmp / name).write_text(f"#!/bin/bash\n{body}\n")
+            (tmp / name).chmod(0o755)
+        conf = tmp / "wg0.conf"
+
+        def write(when):
+            conf.touch()
+            os.utime(conf, (when, when))
+
+        def says(started):
+            return subprocess.run(["bash", "-c", here(task["ansible.builtin.shell"])], capture_output=True, text=True, check=True,
+                                  env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "STARTED": started}).stdout.strip()
+
+        def handler(task):
+            subprocess.run(here(task["ansible.builtin.command"]).split(), check=True)
+
+        yield "no config yet", says("1000"), "absent"
+        write(900)
+        yield "a config from before the start", says("1000"), "current"
+        yield "wg0 is down", says(""), "inactive"
+        write(1100)
+        yield "a config written since the start", says("1000"), "stale"
+        handler(before)
+        yield "a reload that did not finish", says("1000"), "stale"
+        handler(after)
+        yield "a reload", says("1000"), "current"
+        write(1200)
+        handler(before)
+        write(1300)
+        handler(after)
+        yield "a config written during the reload", says("1000"), "stale"
+        yield "a start after all of it", says("1400"), "current"
 
 
 def named(tasks, *names):
@@ -150,6 +205,9 @@ def main():
         got, out = run(stop, REPO, {}, ["dpi3"], wg_gateway_apply=False,
                        wireguard_tunnel_wg_conf={"changed": False}, wireguard_tunnel_wg_live={"stdout": state})
         print(f"{'ok  ' if got == want else 'FAIL'} push: wg0 is {state}" + ("" if got == want else f"\n{out}"))
+        bad += got != want
+    for name, got, want in took():
+        print(f"{'ok  ' if got == want else 'FAIL'} took: {name}: {want}" + ("" if got == want else f", got {got}"))
         bad += got != want
     for name, (live, changes, want) in HOW.items():
         got, out = how(live, changes)

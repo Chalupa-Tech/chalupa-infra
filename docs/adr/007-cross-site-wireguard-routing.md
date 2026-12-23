@@ -31,7 +31,7 @@ No gateway, no double encapsulation, no additional software.
 
 ### Temporary workaround (current)
 
-**wg0 site-to-site tunnels** between the gateway nodes, on port 51821.
+**wg0 site-to-site tunnels** between the gateway nodes, on port 51821 (dpi3: 51823).
 
 **Topology: one direct tunnel per pair of sites, and dpi3 with its own (fw-infra phase 13)**
 
@@ -97,12 +97,17 @@ The other ends learn a new port from the gateway's next packet, 25 seconds at th
 For dpi3's move from 51821 behind forward 51822 to 51823:
 
 1. On the router, add the forward UDP 51823 to 192.168.2.250 port 51823. Keep the old one.
-2. The gateway itself: `ansible-playbook playbooks/wireguard.yml --limit dpi3 -e wg_gateway_apply=true`.
-   Before going on, `sudo wg show wg0` on oracle1 and tpi1 must show dpi3 at port 51823 with a handshake under two minutes old.
-3. Those that dial it, one at a time: the same with `--limit oracle1`, then `--limit tpi1`.
-4. A day later, remove the forward for 51822.
+   Check that it works before anything moves: `sudo tcpdump -ni any -c 1 udp dst port 51823` on dpi3 while oracle1 sends `echo x | nc -u -w1 73.95.229.48 51823`.
+2. No other tunnel may be away from its endpoint: `wireguard_peer_endpoint_as_configured` is 1 everywhere but on the pair that moves.
+   A reload sets every endpoint of the file again, so on a gateway where a second tunnel has drifted it moves that one too.
+3. dpi3 and tpi1 in one batch: `ansible-playbook playbooks/wireguard.yml --limit dpi3,tpi1 -e wg_gateway_apply=true -e wg_serial=2`.
+   tpi1 is behind a NAT that lets in only the port it has sent to, so from dpi3's reload until tpi1's own the tunnel between them is dead.
+   Before going on, `sudo wg show wg0` on dpi3 must show oracle1 and tpi1 with a handshake under two minutes old.
+4. oracle1, which has a public address and follows dpi3 by itself: the same with `--limit oracle1` and no `wg_serial`.
+5. A day later, remove the forward for 51822.
 
-To go back at any step, run the same from the commit before the change; the old forward still works.
+To go back at any step, put the old values back in the checkout (`git checkout <commit before the change> -- ansible/inventory/host_vars`) and run the same commands: a reload again, and the old forward still works.
+Do not run the whole commit from before the change: its role knows no reload and restarts wg0.
 
 **A server that is not advertised**
 

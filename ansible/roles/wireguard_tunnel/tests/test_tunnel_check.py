@@ -26,7 +26,7 @@ GATEWAYS = {d.name: yaml.safe_load((d / "wireguard.yml").read_text())
 STUB = """#!/bin/bash
 case "$1 $3" in
   "show listen-port") [ ! -f "$WG_DIR/down" ] ;;
-  "show dump") cat "$WG_DIR/dump" ;;
+  "show dump") cat "$WG_DIR/dump"; [ ! -f "$WG_DIR/rewrite" ] || touch -t 203001010000 "$WG_DIR/wg0.conf" ;;
   "set peer") [ "$4" != "$(cat "$WG_DIR/refuse" 2>/dev/null)" ] || exit 1; echo "$4 $6" >>"$WG_DIR/sets" ;;
   *) echo "stub wg: $*" >&2; exit 2 ;;
 esac
@@ -48,7 +48,8 @@ class Host:
         (self.tmp / "wg0.conf").write_text(render(name))
         (self.tmp / "bin/wg").write_text(STUB)
         (self.tmp / "bin/hostname").write_text(f"#!/bin/bash\necho {name}\n")
-        (self.tmp / "bin/systemctl").write_text('#!/bin/bash\ncat "$WG_DIR/started"\n')
+        (self.tmp / "bin/systemctl").write_text(
+            '#!/bin/bash\n[ "$*" = "show --timestamp=unix -p ActiveEnterTimestamp --value wg-quick@wg0" ] || exit 2\ncat "$WG_DIR/started"\n')
         (self.tmp / "started").write_text(f"@{int(time.time())}\n")
         # GNU stat on the gateways, BSD stat on a Mac.
         (self.tmp / "bin/stat").write_text(f'#!/bin/bash\n{sys.executable} -c "import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))" "$3"\n')
@@ -151,9 +152,19 @@ def main():
                 rc, sets, metrics, out = host.run({n: (200, e) for n, e in wrong.items()})
                 check(f"{name}: a config newer than the running wg0 is not applied (started '{started[:1]}')",
                       (rc, sets) == (0, {}) and "is newer than" in out and (moved, gone) in metrics, (rc, sets, out))
-            (host.tmp / "applied").touch()  # by the role, after a reload that worked
+            stamped = (host.tmp / "wg0.conf").stat().st_mtime
+            (host.tmp / "applied").touch()
+            os.utime(host.tmp / "applied", (stamped - 60, stamped - 60))  # an earlier config was reloaded
+            rc, sets, metrics, out = host.run({n: (200, e) for n, e in wrong.items()})
+            check(f"{name}: nor one written since the last reload", (rc, sets) == (0, {}) and "is newer than" in out, (rc, sets, out))
+            os.utime(host.tmp / "applied", (stamped, stamped))  # by the role, after a reload that worked
             rc, sets, metrics, out = host.run({n: (200, e) for n, e in wrong.items()})
             check(f"{name}: and is after a reload", (rc, sets) == (0, {n: e for n, e in want.items() if e}), (rc, sets, out))
+            (host.tmp / "rewrite").touch()
+            rc, sets, metrics, out = host.run({n: (200, e) for n, e in wrong.items()})
+            check(f"{name}: a config written while the check runs stops it", (rc, sets) == (0, {}), (rc, sets, out))
+            (host.tmp / "rewrite").unlink()
+            os.utime(host.tmp / "wg0.conf", (stamped, stamped))
             (host.tmp / "applied").unlink()
             (host.tmp / "started").write_text(f"@{int(time.time())}")
             check(f"{name}: no temporary file is left", [p.name for p in (host.tmp / "metrics").iterdir()] == ["wireguard.prom"])

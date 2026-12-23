@@ -3,6 +3,11 @@
 # the tunnels keep running. A restart otherwise: only `wg-quick up` installs the
 # routes for each peer's AllowedIPs and applies Address and MTU. Both run only
 # when wg_gateway_apply let the config be written (tasks/gateway.yml).
+- name: Note which config wg0 is about to take
+  ansible.builtin.command: "touch -r /etc/wireguard/{{ wg_interface }}.conf /run/{{ wg_interface }}-applied.new"
+  changed_when: true
+  listen: Apply the wg0 config
+
 - name: Reload or restart wg-quick
   ansible.builtin.systemd:
     name: "wg-quick@{{ wg_interface }}"
@@ -10,13 +15,9 @@
   listen: Apply the wg0 config
 
 # After the one above, and not when it failed.
-- name: Note that wg0 runs its config
-  ansible.builtin.file:
-    path: "/run/{{ wg_interface }}-applied"
-    state: touch
-    owner: root
-    group: root
-    mode: "0644"
+- name: Note that wg0 runs that config
+  ansible.builtin.command: "mv -f /run/{{ wg_interface }}-applied.new /run/{{ wg_interface }}-applied"
+  changed_when: true
   listen: Apply the wg0 config
 
 - name: Save iptables

@@ -13,7 +13,8 @@
 # before the template tasks, so this run's own write is not counted.
 # A reload leaves ActiveEnterTimestamp alone, and a failed one still moves
 # systemd's other timestamps, so the handler leaves a file behind instead; /run
-# is empty after a reboot, which starts wg0. wg-tunnel-check asks the same.
+# is empty after a reboot, which starts wg0. Its time is that of the config wg0
+# took, so one written since is still seen. wg-tunnel-check asks the same.
 - name: Check wg0 took its config after it was last written
   ansible.builtin.shell: |
     set -eu
@@ -38,13 +39,14 @@
   when: wg_gateway_apply | bool
 
 # What `wg syncconf` can change under a running tunnel is left out; a change of
-# anything else (address, MTU, keys, peers, their prefixes) needs a restart.
+# anything else (address, MTU, keys, peers, their prefixes) needs a restart. The
+# names stay: syncconf does not take away an endpoint whose line is gone.
 - name: Read the settings only a restart applies, before the change
   ansible.builtin.shell: &wg_restart_settings |
     set -euo pipefail
     conf=/etc/wireguard/{{ wg_interface }}.conf
     [ -f "$conf" ] || { echo absent; exit 0; }
-    grep -vE '^(ListenPort|Endpoint|PersistentKeepalive) = ' "$conf" | sha256sum
+    sed -E 's/^(ListenPort|Endpoint|PersistentKeepalive) = .*/\1/' "$conf" | sha256sum
   args: &wg_bash
     executable: /bin/bash
   register: wireguard_tunnel_wg_before
