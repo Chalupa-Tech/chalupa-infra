@@ -30,7 +30,7 @@ WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
 ## rig-task: a ranking-rig trial on the licensed rows
 
 The suspended CronJob `rig-task` is what py-ranking-rig's `rig_job.py` copies into each Job, as it does in the namespace `ranking-rig` (data-estate phase 3v).
-Here only the operator can run it, from a checkout of py-ranking-rig at the image's release (`rig.tag` in `values.yaml`, moved by hand; both must be later than v0.15.2, whose wrapper prints a Job's whole log and whose image has no `check-login`).
+Here only the operator can run it, from a checkout of py-ranking-rig at the image's release (`rig.tag` in `values.yaml`, moved by hand; both must be v0.16.0 or later: an earlier wrapper prints a Job's whole log, and an earlier image has no `check-login`).
 The wrapper then uses `sudo -u k8sadmin kubectl` and prints ids, counts and statuses, never a row:
 
 ```
