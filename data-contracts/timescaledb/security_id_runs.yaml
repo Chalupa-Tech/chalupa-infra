@@ -39,7 +39,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # says how the ids came to be
   - property: producer
-    value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql)
+    value: public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql)
   - property: transport
     value: direct # SQL inside the database, from listing_snapshots
   - property: readers
