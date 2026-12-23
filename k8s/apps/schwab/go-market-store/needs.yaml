@@ -1,0 +1,12 @@
+# What must be in place before this version runs. Its deploy waits until each
+# migration is merged in chalupa-infra, and its update until each has run:
+# chalupa-infra docs/deploy-needs.md. Names are the files in
+# k8s/apps/schwab/timescaledb/migrations, without .sql.
+migrations:
+  # Every listing row is written with is_registered_fund and is_bdc.
+  - "041_fund_and_bdc_types"
+  # Lets this service's login read which migrations have run, which is how the
+  # update knows.
+  - "042_read_applied_migrations"
+  # The table that market-store-instruments writes.
+  - "043_instrument_snapshots"
