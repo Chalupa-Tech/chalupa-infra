@@ -19,6 +19,8 @@
 -- list's the ranking used and can be after the session: ids start with the listing of 2026-12-08.
 --
 -- practice_ranking_writer (LOGIN, a CloudNativePG managed role): INSERT and SELECT on these four tables, nothing else.
+-- practice_ranking_checker (no login) owns the check made at commit, which reads the security ids the writer cannot: these
+-- four tables, security_symbols and security_id_runs, read only.
 -- grafana reads them by 020's default privileges (operator, 2026-12-23: public market data); marketstore gets nothing.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
@@ -34,9 +36,12 @@ BEGIN
     UNION ALL
     SELECT p.proname::text, pg_get_userbyid(p.proowner)::text FROM pg_proc p
      WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'practice\_ranking\_%') o
-   WHERE o.owner <> current_user;
+   WHERE o.owner <> current_user AND (o.name, o.owner) <> ('practice_ranking_whole', 'practice_ranking_checker');
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION '046: refusing to adopt objects not owned by %: %', current_user, bad;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'practice_ranking_checker') THEN
+    CREATE ROLE practice_ranking_checker NOLOGIN;
   END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'practice_ranking_writer') THEN
     BEGIN
@@ -175,6 +180,7 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public.practice_ranking_whole() FROM PUBLIC;
+ALTER FUNCTION public.practice_ranking_whole() OWNER TO practice_ranking_checker;
 
 DO $$
 DECLARE
@@ -252,7 +258,9 @@ $$;
 -- 020's default privileges give the store every write on a new table.
 REVOKE ALL ON public.practice_ranking_runs, public.practice_ranking_lists, public.practice_ranking_models,
   public.practice_ranking_scores FROM marketstore;
-GRANT USAGE ON SCHEMA public TO practice_ranking_writer;
+GRANT USAGE ON SCHEMA public TO practice_ranking_writer, practice_ranking_checker;
+GRANT SELECT ON public.practice_ranking_runs, public.practice_ranking_lists, public.practice_ranking_models,
+  public.practice_ranking_scores, public.security_symbols, public.security_id_runs TO practice_ranking_checker;
 GRANT SELECT, INSERT ON public.practice_ranking_runs, public.practice_ranking_lists, public.practice_ranking_models,
   public.practice_ranking_scores TO practice_ranking_writer;
 ALTER ROLE practice_ranking_writer SET statement_timeout = '120s';

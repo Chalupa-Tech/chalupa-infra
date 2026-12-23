@@ -3087,10 +3087,14 @@ pr="practice_ranking_lists practice_ranking_models practice_ranking_runs practic
 [ "$(reads practice_ranking_writer 'UPDATE, DELETE, TRUNCATE')" = "" ] || fail "046: practice_ranking_writer can change something"
 [ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = 'practice_ranking_writer'")" = 0 ] || fail "046: practice_ranking_writer is a member of a role"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('practice_ranking_writer', oid, 'CREATE')")" = 0 ] || fail "046: practice_ranking_writer can create in a schema"
+[ "$(reads practice_ranking_checker SELECT)" = "$pr security_id_runs security_symbols" ] || fail "046: practice_ranking_checker reads $(reads practice_ranking_checker SELECT)"
+[ "$(reads practice_ranking_checker 'INSERT, UPDATE, DELETE, TRUNCATE')" = "" ] || fail "046: practice_ranking_checker can write"
+[ "$(sql "SELECT rolcanlogin OR rolsuper OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid) FROM pg_roles r WHERE rolname = 'practice_ranking_checker'")" = f ] \
+  || fail "046: practice_ranking_checker can log in, is a superuser or is a member of a role"
 # The main Grafana reads them; no other login does, the private Grafana's and the store's included.
 who046="$(sql "SELECT string_agg(DISTINCT r.rolname, ' ' ORDER BY r.rolname) FROM pg_roles r CROSS JOIN unnest(string_to_array('$pr', ' ')) t
   WHERE NOT r.rolsuper AND r.rolname !~ '^pg_' AND has_table_privilege(r.oid, 'public.' || t, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')")"
-[ "$who046" = "grafana practice_ranking_writer" ] || fail "046: the tables are reached by $who046"
+[ "$who046" = "grafana practice_ranking_checker practice_ranking_writer" ] || fail "046: the tables are reached by $who046"
 [ "$(sql "SELECT bool_or(has_table_privilege('grafana', 'public.' || t, 'INSERT, UPDATE, DELETE, TRUNCATE')) FROM unnest(string_to_array('$pr', ' ')) t")" = f ] || fail "046: grafana can write"
 run046() {  # id lists models [ids_as_of] [tags] [subscriptions] [stored_at]
   echo "INSERT INTO practice_ranking_runs (run_id, session, made_at, code_sha, lists, models, ids_as_of, vendor_tags, subscription_ids, document, document_sha256, stored_at)
