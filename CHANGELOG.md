@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-estate phase 3zl: practice rankings are kept in the database)
+
+- Market migration 046: tables `practice_ranking_runs`, `_lists`, `_models` and `_scores`, one run of `rig preview` whole or not at all, insert-only, free data only, and with no key to or from the forward log. `practice_ranking_change(from, to)` says what changed between two runs.
+- Login `practice_ranking_writer`, which can insert into and read those four tables and nothing else. The rig's Job template does not name it: `rig_job.py` adds it to the Jobs that store a preview.
+  **Before the merge**: seed its password in OpenBao (`k8s/apps/ranking-rig/README.md`). The merge's own deploy (Ansible, `openbao_setup`) writes policy `ranking-rig-practice-policy`. A managed role whose Secret is missing stops CloudNativePG's reconcile of every role.
+- Data contracts for the four tables, proposed until they are live.
+
 ### Added (market-data phase 55: which companies issue Schedule K-1s)
 
 - Market migration 045: `listing_snapshots` and `listing_snapshots_latest` get `k1_status`, `k1_basis` and `k1_accession`.
