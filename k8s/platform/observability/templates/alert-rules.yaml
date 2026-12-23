@@ -1201,7 +1201,7 @@ spec:
             severity: warning
           annotations:
             summary: "Last evening's Schwab fundamentals were not recorded whole"
-            description: "Neither run of CronJob go-schwab-feed-instruments (6:45 and 8:45 PM New York, Monday to Friday) succeeded last evening. Until midnight New York the day can still be recorded: read the last Job's log, fix the cause and start a Job from the CronJob, which asks only for the symbols still missing. After midnight that day's values cannot be had again: fix the cause before 6:45 PM New York."
+            description: "Neither run of CronJob go-schwab-feed-instruments (6:45 and 8:45 PM New York, Monday to Friday) succeeded last evening. Until midnight New York the day can still be recorded: read the last Job's log, fix the cause and start a Job from the CronJob, which publishes only the symbols still missing. After midnight New York that day's values cannot be had again: fix the cause before 6:45 PM New York. The run also fails, with its rows stored, when a field could not be read or the listing universe was short; the log says which."
 
         # A date FINRA served short or with bad rows is pulled again on the
         # next daily run; short interest records a date with skipped rows as

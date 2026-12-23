@@ -157,8 +157,8 @@ instruments:
   enabled: true
   suspend: false
   # After the close on weekdays; a run on an NYSE closure does nothing. The
-  # second slot is the retry: it asks for the symbols the day still lacks and,
-  # after a whole first run, for none. The first is dead by 19:40 at the latest
+  # second slot is the retry: it publishes the symbols the day still lacks and,
+  # after a whole first run, none. The first is dead by 19:40 at the latest
   # (20 minutes late, then the limit below), the second by 21:40, which leaves
   # over two hours before midnight New York, when the day can no longer be
   # recorded. InstrumentSnapshotMissed rests on these slots. Clear of the asset

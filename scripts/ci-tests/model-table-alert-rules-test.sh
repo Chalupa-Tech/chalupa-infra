@@ -118,6 +118,9 @@ inst = cronjobs("feed-30.yaml")["go-schwab-feed-instruments"]
 assert (inst["schedule"], inst["timeZone"]) == ("45 18,20 * * 1-5", "America/New_York"), "InstrumentSnapshotMissed rests on these slots"
 assert inst["suspend"] is False, "go-schwab-feed-instruments is suspended"
 assert inst["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"] == ["./main", "instruments"]
+env = {e["name"]: e.get("value") for e in inst["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+watchlist = yaml.safe_load(open(os.path.join(root, "k8s/apps/schwab/go-schwab-feed/values.yaml")))["feed"]["watchlist"]
+assert "SPY" in watchlist and env["WATCHLIST"] == watchlist, "the watchlist's funds are not in the universe: without it they are never recorded"
 # The second run, as late as it may start, is over before the alert's 02:45 UTC.
 assert inst["startingDeadlineSeconds"] + inst["jobTemplate"]["spec"]["activeDeadlineSeconds"] <= 55 * 60
 check = rig["rig-verify-log"]

@@ -36,7 +36,7 @@ spec:
   jobTemplate:
     spec:
       ttlSecondsAfterFinished: 604800
-      # One retry: a second run asks only for the symbols the day still lacks.
+      # One retry: a second run publishes only the symbols the day still lacks.
       backoffLimit: 1
       activeDeadlineSeconds: {{ .Values.instruments.activeDeadlineSeconds }}
       template:
@@ -75,6 +75,9 @@ spec:
                   value: {{ .Values.vault.tokenPath | quote }}
                 - name: RATE_LIMIT
                   value: {{ .Values.instruments.rateLimit | quote }}
+                # The comparator funds and other watchlist ETFs join the universe.
+                - name: WATCHLIST
+                  value: {{ .Values.feed.watchlist | quote }}
                 # pgx reads the PG* variables, so the password is never part of a URL.
                 - name: PGHOST
                   value: {{ .Values.prices.database.host | quote }}

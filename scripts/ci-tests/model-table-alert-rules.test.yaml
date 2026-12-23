@@ -1349,6 +1349,36 @@ tests:
               cronjob: go-schwab-feed-instruments
               severity: warning
 
+  - name: 'instruments: Monday evening is missed'
+    interval: 1m
+    start_timestamp: 1797897600
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '1797807600x300'
+    alert_rule_test:
+      - eval_time: 2h50m
+        alertname: InstrumentSnapshotMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              cronjob: go-schwab-feed-instruments
+              severity: warning
+
+  - name: 'instruments: Friday evening is missed'
+    interval: 1m
+    start_timestamp: 1798243200
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '1798153200x300'
+    alert_rule_test:
+      - eval_time: 2h50m
+        alertname: InstrumentSnapshotMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              cronjob: go-schwab-feed-instruments
+              severity: warning
+
   - name: 'instruments: no run is due on Sunday evening or Sunday'
     interval: 1m
     start_timestamp: 1797724800
