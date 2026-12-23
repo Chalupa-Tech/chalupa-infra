@@ -206,7 +206,42 @@ expect_fail "objects are stored and 9 can be decrypted" fetch
 rm "$work/store/readable"
 plain() { printf 'PLAIN' >"$1"; }
 spoil plain "$object" "is not encrypted" fetch
+spoil rm "$object" "were backed up and are not in the store" fetch
 night || { cat "$work/out"; fail "a backup with everything put back"; }
+
+# The stored list, damaged: the next night says so, and so does a restore.
+only_list() { # the encrypted object that holds the list: the one whose folder holds a single file named by hash
+  local o
+  while read -r o; do
+    cp -p "$o" "$work/kept"; rm "$o"
+    if fetch; then cp -p "$work/kept" "$o"; continue; fi
+    cp -p "$work/kept" "$o"
+    if grep -q "has no list of its files" "$work/out"; then echo "$o"; return; fi
+  done < <(find "$work/store" -type f)
+}
+list_object="$(only_list)"
+[ -n "$list_object" ] || fail "the stored list was not found"
+spoil rot "$list_object" "lists/" night
+spoil rot "$list_object" "lists/" fetch
+
+# A night stopped halfway: a new index is stored, its diff and the list are not. The backup before it
+# still restores whole.
+cp -Rp "$src" "$work/later"
+LATER="$work/later" python3 -I - <<'PY'
+import hashlib, json, os, pathlib
+d = pathlib.Path(os.environ["LATER"]) / "diffs" / "p1"; d.mkdir()
+rec = {"pull_no": 1, "pull": "p1"}
+name = hashlib.sha256(json.dumps([rec], sort_keys=True).encode()).hexdigest()
+(d / f"index.{name}.json").write_text(json.dumps({"format": 1, **rec, "tables": {"stocks": {"diff_sha256": "0" * 64}}, "earlier": []}))
+PY
+expect_fail "names 1 diffs that are not there" check list "$work/later" p1 x1
+cp -Rp "$work/store" "$work/store-before"
+(cd "$work/later" && find pulls/p1 pulls/x1 diffs -type f ! -name '*.writing' ! -name '*.pending' | sed 's/^/'"$(printf '%064d' 0)"'  /') >"$work/half"
+printf '%064d  %s\n' 0 "pulls/p1/not-yet-written.zip" >>"$work/half"
+expect_fail "are on the list and not in the backup" run backup "$work/later" "$work/half"
+[ "$(stored)" = 10 ] || fail "the stopped night should have left one object, not $(($(stored) - 9))"
+fetch && check restored "$back" p1 x1 || { cat "$work/out"; fail "a stopped night spoiled the backup before it"; }
+rm -rf "$work/store"; mv "$work/store-before" "$work/store"
 
 # Another password: neither a restore nor a backup may pass over what it cannot decrypt.
 printf 'another password' >"$work/creds/crypt_password"

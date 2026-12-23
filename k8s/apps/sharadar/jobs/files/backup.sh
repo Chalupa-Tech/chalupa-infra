@@ -3,7 +3,8 @@
 #
 #   backup.sh backup DIR LIST   copy the files LIST names from DIR to the bucket, read them back from
 #                               it and compare every byte, then store LIST beside them
-#   backup.sh restore DIR       check that every stored object is encrypted, then fetch all of it into DIR
+#   backup.sh restore DIR       check that every stored object is encrypted, then fetch into DIR the
+#                               lists and every file they name: what a stopped upload left is in no list
 #
 # LIST is what check_files.py wrote after reading every file against its recorded hash, so nothing
 # damaged is copied, and a file a load adds meanwhile waits for the next night.
@@ -47,6 +48,20 @@ readable() {
     die "$(count "$work/stored") objects are stored and $(count "$work/held") can be decrypted: this is not the password they were written with"
 }
 
+# Every list, read back whole: a restore reads them all, and each is named by its own hash.
+lists() {
+  : >"$work/listed"
+  rclone lsf --files-only backup:lists >"$work/lists" 2>/dev/null || true
+  while IFS= read -r name; do
+    rclone cat "backup:lists/$name" >"$work/one" || die "lists/$name could not be read"
+    [ "$(sha256sum "$work/one" | cut -c1-64).sha256" = "$name" ] || die "lists/$name does not match its name"
+    cut -c67- "$work/one" >>"$work/listed"
+    echo "lists/$name" >>"$work/listed"
+    echo "list $name names $(count "$work/one") files"
+  done <"$work/lists"
+  [ -s "$work/listed" ] || die "the backup has no list of its files"
+}
+
 readable
 case $mode in
   backup)
@@ -60,10 +75,15 @@ case $mode in
       die "rclone's ERROR lines above say why: the store could not be written, or a file differs from its backup"
     rclone check "$dir" backup: --files-from-raw "$work/names" --one-way --download --checkers 2 ||
       die "what is stored is not what is on the volume: rclone's ERROR lines above name it"
+    # rclone passes over a listed file that is not there, on either side, without a word.
+    readable
+    grep -vxF -f "$work/held" "$work/names" >"$work/gone" || true
+    [ ! -s "$work/gone" ] || { cat "$work/gone"; die "the files above are on the list and not in the backup"; }
     name=lists/$(sha256sum "$list" | cut -c1-64).sha256
     if ! grep -qxF "$name" "$work/held"; then
       rclone copyto "$list" "backup:$name" --immutable || die "the list was not stored"
     fi
+    lists
     echo "$(count "$work/names") files are in the backup, read back and equal"
     ;;
   restore)
@@ -74,7 +94,11 @@ case $mode in
       [ "$start" = RCLONE ] || die "$object is not encrypted"
     done <"$work/stored"
     echo "$(count "$work/stored") stored objects are encrypted"
-    rclone copy backup: "$dir" --transfers 2 --stats-one-line -v ||
+    lists
+    sort -u "$work/listed" >"$work/names"
+    grep -vxF -f "$work/held" "$work/names" >"$work/gone" || true
+    [ ! -s "$work/gone" ] || { cat "$work/gone"; die "the files above were backed up and are not in the store"; }
+    rclone copy backup: "$dir" --files-from-raw "$work/names" --transfers 2 --stats-one-line -v ||
       die "the restore did not finish (on a full disk, raise backup.restoreSize in values.yaml)"
     ;;
   *) echo "usage: backup.sh backup DIR LIST | restore DIR"; exit 2 ;;

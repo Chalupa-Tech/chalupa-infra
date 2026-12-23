@@ -34,7 +34,7 @@ rclone encrypts names and contents in the pod, so neither MinIO nor the NAS hold
 Sharadar's written yes is for encrypted backups on our own servers, so the bucket is not in the off-site copy.
 
 - `files/check_files.py` first reads every file against its recorded hash (tables by their pull's manifest, diffs by their names) and lists them; if one is damaged, nothing is copied.
-- `files/backup.sh` copies what the list names, reads all of it back from MinIO and compares every byte, then stores the list beside the files, so a restore can tell what should be there. It never overwrites, and it fails when a file in the backup is gone from the volume or was written with another password.
+- `files/backup.sh` copies what the list names, reads all of it back from MinIO and compares every byte, then stores the list beside the files and reads that back too. A restore fetches what the lists name, so an upload that was stopped halfway cannot spoil it. It never overwrites, and it fails when a file in the backup is gone from the volume or was written with another password.
 - `SharadarBackupMissing` fires 50 hours after the last success.
 - `backup.expectPulls` in `values.yaml` names the pulls that must be there: add each new one.
 - The digests and results are not in it; they are made again from the pulls.
