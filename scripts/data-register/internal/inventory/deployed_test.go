@@ -175,6 +175,46 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 			t.Errorf("%s: read as %v", name, a)
 		}
 	}
+	// a list's own template may say how often a failed sync is tried again,
+	// and restate what the set says: Argo CD lays it over the set's template
+	const restated = "        template:\n          metadata: {}\n          spec:\n            project: default\n            destination: {server: " + ThisCluster + ", namespace: '{{namespace}}'}\n            syncPolicy: {automated: {prune: true}, syncOptions: [CreateNamespace=true], managedNamespaceMetadata: {labels: {a: 'on'}}, retry: {limit: 300}}\n"
+	for name, c := range map[string]struct {
+		edit [2]string
+		read bool
+	}{
+		"a retry":             {read: true},
+		"no sync policy":      {[2]string{"            syncPolicy: {automated: {prune: true}, syncOptions: [CreateNamespace=true], managedNamespaceMetadata: {labels: {a: 'on'}}, retry: {limit: 300}}\n", ""}, true},
+		"a sync option":       {[2]string{"[CreateNamespace=true]", "[CreateNamespace=true, RespectIgnoreDifferences=true]"}, false},
+		"namespace metadata":  {[2]string{"{a: 'on'}", "{a: 'on', b: c}"}, false},
+		"a key unquoted":      {[2]string{"a: 'on'", "a: on"}, false},
+		"an alias":            {[2]string{"prune: true", "prune: *x"}, false},
+		"no pruning":          {[2]string{"prune: true", "prune: false"}, false},
+		"a policy in part":    {[2]string{"automated: {prune: true}, ", ""}, false},
+		"a policy as text":    {[2]string{"{automated: {prune: true}, syncOptions: [CreateNamespace=true], managedNamespaceMetadata: {labels: {a: 'on'}}, retry: {limit: 300}}", "none"}, false},
+		"no project":          {[2]string{"            project: default\n", ""}, true},
+		"another project":     {[2]string{"project: default", "project: other"}, false},
+		"another namespace":   {[2]string{"'{{namespace}}'", "other"}, false},
+		"another cluster":     {[2]string{"server: " + ThisCluster, "server: https://example.com"}, false},
+		"a cluster by name":   {[2]string{"{server: ", "{name: other, server: "}, false},
+		"a name":              {[2]string{"metadata: {}", "metadata: {name: other}"}, false},
+		"a source":            {[2]string{"            project: default\n", "            project: default\n            source: {path: k8s/other}\n"}, false},
+		"differences ignored": {[2]string{"            project: default\n", "            project: default\n            ignoreDifferences: [{kind: VMRule}]\n"}, false},
+	} {
+		root, b := good(t)
+		if strings.Count(restated, c.edit[0]) != 1 && c.edit[0] != "" || strings.Count(b, "    - list:\n") != 1 || strings.Count(b, "      source:\n") != 1 {
+			t.Fatalf("%s: the edit does not match one place", name)
+		}
+		b = strings.Replace(b, "      source:\n", "      project: default\n      syncPolicy: {automated: {prune: true}, syncOptions: [CreateNamespace=true], managedNamespaceMetadata: {labels: {a: 'on'}}, retry: {limit: 5}}\n      source:\n", 1)
+		b = strings.Replace(b, "    - list:\n", "    - list:\n"+strings.Replace(restated, c.edit[0], c.edit[1], 1), 1)
+		write(t, root, BootstrapDir+"/core-apps-appset.yaml", b)
+		apps, err := Apps(root)
+		if c.read && (err != nil || len(apps) != 1 || apps[0] != (App{Name: "observability", Path: obs, Namespace: "observability", Project: "default"})) {
+			t.Errorf("a list's template with %s: %v %v", name, apps, err)
+		}
+		if !c.read && err == nil {
+			t.Errorf("a list's template with %s: read as %v", name, apps)
+		}
+	}
 	// a project says which kinds may be applied, and is not read here
 	root, b := good(t)
 	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))

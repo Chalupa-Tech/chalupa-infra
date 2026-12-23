@@ -4,13 +4,24 @@
 # Repo URL hardcoded for true GitOps — merge to main and ArgoCD deploys.
 # See core-apps-appset.yaml header for rationale.
 #
-# Sync waves: base (secrets/PVC) deploys before services.
+# The `wave` labels and the RollingSync steps order nothing: Argo CD reads them
+# only with progressive syncs on, and they are off, so every app here syncs by
+# itself as soon as main changes (measured 2026-12-19: apps changed by one
+# commit synced half a minute to two minutes apart, in no fixed order).
+# What makes a service wait for a migration is its chart's needs.yaml
+# (docs/deploy-needs.md).
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
   name: user-apps
   namespace: argocd
 spec:
+  # Pause one app's auto-sync here as in core-apps: the template never sets
+  # automated.enabled, so the controller keeps what the live app has there.
+  # docs/runbooks/argocd-pause-app.md.
+  ignoreApplicationDifferences:
+    - jsonPointers:
+        - /spec/syncPolicy/automated/enabled
   strategy:
     type: RollingSync
     rollingSync:
@@ -50,10 +61,6 @@ spec:
             path: k8s/apps/schwab/go-schwab-feed
             namespace: schwab-ddowell
             wave: "1"
-          - name: schwab-ddowell-go-market-store
-            path: k8s/apps/schwab/go-market-store
-            namespace: schwab-ddowell
-            wave: "1"
           - name: schwab-ddowell-go-event-feed
             path: k8s/apps/schwab/go-event-feed
             namespace: schwab-ddowell
@@ -68,6 +75,44 @@ spec:
             path: k8s/apps/ranking-rig
             namespace: ranking-rig
             wave: "1"
+    # Apps whose chart waits for the migrations its version needs: a PreSync
+    # Job that looks for two minutes and then fails the sync
+    # (docs/deploy-needs.md). An app moves here with its first needs.yaml.
+    # Apart from the list above because of the retry: a day of it would also
+    # run a failing migration again every few minutes.
+    - list:
+        elements:
+          - name: schwab-ddowell-go-market-store
+            path: k8s/apps/schwab/go-market-store
+            namespace: schwab-ddowell
+            wave: "1"
+        # Argo CD fills what this leaves out from the template below. The
+        # syncPolicy is whole, so it does not rest on how the two merge.
+        template:
+          metadata: {}
+          spec:
+            project: default
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: "{{namespace}}"
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true
+              syncOptions:
+                - CreateNamespace=true
+              retry:
+                # An attempt and the pause after it take up to 5 minutes, so
+                # 300 is about a day. ArgoCDOutOfSync fires after 15 minutes.
+                limit: 300
+                # Each retry takes the newest commit. Without this it repeats
+                # the one that failed, and a rollback merged meanwhile waits
+                # until the retries end.
+                refresh: true
+                backoff:
+                  duration: 30s
+                  factor: 2
+                  maxDuration: 3m
   template:
     metadata:
       name: "{{name}}"

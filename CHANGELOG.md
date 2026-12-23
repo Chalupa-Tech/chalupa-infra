@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (data-estate phase 3zl: practice rankings are kept in the database)
+
+- Market migration 046: tables `practice_ranking_runs`, `_lists`, `_models` and `_scores`, one run of `rig preview` whole or not at all, insert-only, free data only, and with no key to or from the forward log. `practice_ranking_change(from, to)` says what changed between two runs.
+- Login `practice_ranking_writer`, which can insert into and read those four tables and nothing else. The rig's Job template does not name it: `rig_job.py` adds it to the Jobs that store a preview.
+  **Before the merge**: seed its password in OpenBao (`k8s/apps/ranking-rig/README.md`). The merge's own deploy (Ansible, `openbao_setup`) writes policy `ranking-rig-practice-policy`. A managed role whose Secret is missing stops CloudNativePG's reconcile of every role.
+- Data contracts for the four tables, proposed until they are live.
+
+### Added (market-data phase 55: which companies issue Schedule K-1s)
+
+- Market migration 045: `listing_snapshots` and `listing_snapshots_latest` get `k1_status`, `k1_basis` and `k1_accession`.
+  They say whether a listed company sends its holders a Schedule K-1, what said so, and the annual report it was read from.
+  Every row reads NULL (not known) until go-market-store's and go-event-feed's phase-55 releases write them: merge this first, then the store, then the poller.
+
+### Added (platform phase 98b: backups for the Sharadar files and the rig's ledger)
+
+- CronJob `backup` in namespace `sharadar` copies the Sharadar pulls and diffs, encrypted by rclone in the pod, to a new MinIO bucket `sharadar-backup` every night. It cannot delete, never overwrites, and fails when a file differs from its backup or a pull is missing. The bucket is not in the off-site copy.
+  `restore-check`, a suspended template, fetches the backup into a scratch volume and checks every file. `scripts/ci-tests/sharadar-backup-test.sh` runs both on made-up files.
+- Alert `SharadarBackupMissing` (warning): no successful `backup` in 50 hours, or none on record.
+- `ranking-rig/ranking-rig-data`, the rig's counted ledger, joins Longhorn's `backup-14d` group, and `LonghornBackupMissing` and `LonghornBackupUnwatched` watch it.
+
 ### Added (market-data phase 43a: Schwab's fundamentals, every session day)
 
 - Market migration 043: table `instrument_snapshots`, Schwab's `/instruments` fundamentals of each stock of the price universe and each watched symbol, one row per symbol and session day (about 5,400 a day), with the answer as sent in `raw`.
@@ -46,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vector counts each login, publish and subscription the NATS server refuses in `vector_nats_refusals_total` (`kind`, `user`), and the alert `NatsRefused` (warning) fires on any.
   NATS refuses nothing until it requires logins (phase 3c), so both are silent until then.
   `scripts/ci-tests/nats-refusal-lines-test.sh` feeds the counter lines that nats-server 2.12.15 wrote.
+
+### Added (platform phase 159: go-market-store can read which migrations have run)
+
+- Market migration 042: go-market-store's login reads the names in `migrations.schema_migrations`, and nothing else in that schema, so its update can wait for the migrations it needs (`docs/deploy-needs.md`).
 
 ### Changed (data-estate phase 3w: two layout flaws of the Sharadar database)
 
@@ -91,6 +115,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two Longhorn settings that were live but set by hand are in the chart: `remove-snapshots-during-filesystem-trim` and `snapshot-max-count`.
 - Alert `LonghornRoomLow`: a node has under 15 GiB left to promise to new volumes, or its disk figures are missing. They come from Longhorn's node records through a new small exporter, `longhorn-state-metrics`.
 - Alert `LonghornDiskFilling`: a Longhorn disk is over 65% used, before the 75% at which Longhorn stops placing replicas.
+
+### Added (platform phase 159: a deploy waits for the migration it needs)
+
+- A service names the migrations a version needs in `deploy/needs.yaml` in its own repository, and the release run copies the file beside the chart's `values.yaml` in the commit that changes the version (`docs/deploy-needs.md`). A service without the file deploys as before.
+- `scripts/deploy-needs/check.py` checks that every migration named in the tree exists. It runs on every pull request, and in the release run before the deploy merges. A file it cannot read fails.
+- A deploy pull request whose migration is not merged stays open with the label `waiting`, and `deploy-waiting.yml` merges it after the push to `main` that brings the migration.
+- go-market-store's chart waits, before each update, until the migrations it names have run (a PreSync Job of at most two minutes). Its Argo CD app retries for about a day, on the newest commit.
+- `user-apps` apps can be paused as `core-apps` apps can (`docs/runbooks/argocd-pause-app.md`).
+- The data register reads an ApplicationSet list that has its own template when that template changes only the retry of a failed sync. Any other change in it is refused as before.
+
+### Fixed (platform phase 159)
+
+- The comments in `core-apps-appset.yaml` and `user-apps-appset.yaml` said that lower waves deploy first. They order nothing, because progressive syncs are off.
 
 ### Added (market-data phase 51: the market database records its slow queries)
 

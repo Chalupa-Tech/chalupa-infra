@@ -345,7 +345,8 @@ def delete_data(mode: str) -> int:
     for handle, vol in known.items():
         print(f"Look on {', '.join(vol.get('nodes', [])) or 'each node'}: sudo ls /var/lib/longhorn/replicas | grep {handle}   (nothing is right)")
     if mode == "all":
-        print("Still to do by hand: ~/sharadar-data on the operator's laptop; secret/sharadar and secret/schwab-ddowell/sharadar\n"
+        print("Still to do by hand: the encrypted backup on fw1, `sudo mc -C /etc/minio/mc rb --force local/sharadar-backup`;\n"
+              "~/sharadar-data on the operator's laptop; secret/sharadar and secret/schwab-ddowell/sharadar\n"
               "in OpenBao; derived data, with py-ranking-rig's `rig delete-subscription sharadar <id>`.")
     return 0
 

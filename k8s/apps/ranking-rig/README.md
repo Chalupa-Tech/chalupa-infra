@@ -49,6 +49,23 @@ The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New Yor
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
 It finds a changed row, and a missing one anywhere but at the end of the log: without its newest entries the chain still verifies, so after a restore compare the head hash in the Job's log with an earlier one.
 
+## The practice rankings' writer (data-estate phase 3zl)
+
+`rig preview` and `rig import-preview` store practice rankings (migration 046) as `practice_ranking_writer`: INSERT and SELECT on the four `practice_ranking_` tables, and nothing else.
+No Job template names it. `rig_job.py preview` and `rig_job.py import-preview` add the Secret `practice-ranking-writer-db` to their own Jobs, and take out the forward log's login, the rig's storage settings and its volume.
+The SecretStore reads it through a third policy, `ranking-rig-practice-policy`, for one path, `secret/data/schwab-ddowell/timescaledb/practice_ranking_writer`; the timescaledb chart gives CloudNativePG the same value.
+The deploy workflow writes the policy and adds it to `ranking-rig-role` (Ansible's `openbao_setup`, `platform_setup.yml`) when the change merges; until it has, `practice-ranking-writer-db` does not sync.
+The password is seeded by hand before the merge, since the timescaledb chart needs it at its first sync of the role:
+
+```
+bash -euo pipefail -c 'pw=$(openssl rand -hex 24); [[ $pw =~ ^[0-9a-f]{48}$ ]]; printf %s "$pw" | bao kv put -cas=0 secret/schwab-ddowell/timescaledb/practice_ranking_writer password=-'
+```
+
+Rotation follows the reader's steps above, with this writer's names (`timescaledb-practice-ranking-writer-secret`, `practice-ranking-writer-db`, `ranking-rig-practice-policy`).
+Removal follows the reader's steps 1 to 3 and 5 with those names; the rows stay.
+In step 4 take away only what is this writer's: its two ExternalSecrets, its policy (out of `ranking-rig-role`'s list in `platform_setup.yml` first, then `bao policy delete ranking-rig-practice-policy`), and `bao kv metadata delete secret/schwab-ddowell/timescaledb/practice_ranking_writer`.
+The SecretStore `openbao-rig` and the role `ranking-rig-role` stay: the reader and the forward log's writer use them.
+
 ## Known limits
 
 - `rig_reader` holds what every login role in the database holds by default (PUBLIC): it can read TimescaleDB's job views (`timescaledb_information.job_errors` lists failed background jobs' error text), in a transaction it sets read-write create large objects, and execute TimescaleDB's SECURITY DEFINER routines that PUBLIC may execute, among them one that writes continuous-aggregate watermarks (where the candle views switch from materialized to live rows); its default read-only transaction is not a privilege. Every other login role (notify, pricereader, grafana, the services) has the same. It reads no account, order or position table (the migrations DB test checks the six relations it can SELECT). Revoking PUBLIC defaults is a change for every role, not this chart's.
@@ -59,5 +76,5 @@ Carried from the 2rb reviews (stopped at round 6 by the operator), for a later p
 - The rig pods' affinity prefers the node of other rig pods, finished ones included, rather than the node the volume is attached to; a Job placed elsewhere waits for the attach within its deadline.
 - `image-check-reusable.yml`'s secret scan reads gzip layers and refuses plain zstd ones, but does not walk the OCI index by media type, so a zstd layer that opens with a skippable frame would be left unread.
 - The NetworkPolicy is not enforced: the K3s servers run with `disable-network-policy` (`ansible/roles/k3s_config/templates/config.yaml.j2`, since #168), and in the 2rb live check a rig pod resolved DNS and connected out. Phase 2s gave the rig its first credential (`rig_reader`, read-only, free price and listing data) before enforcement, by the operator's choice (2026-12-09); the egress rule is written for when policies are enforced, a cluster-wide change for its own prompt, needed before licensed data reaches the cluster.
-- The volume is not backed up: the counted ledger's copy is in the rig's Git repository, and the cache is rebuilt from free sources.
+- The volume is in Longhorn's nightly `backup-14d` group (platform phase 98b), which is not encrypted: it may hold no licensed row. The counted ledger's other copy is in the rig's Git repository.
 - The first counted chain's four directories (`eval`, `cache`, `state`, `files`) stay on the volume beside the second's (`storage.chainSuffix`), and `rig delete-subscription` sweeps only the chain in use. They hold synthetic panels and free Schwab prices, and nothing writes to them any more.

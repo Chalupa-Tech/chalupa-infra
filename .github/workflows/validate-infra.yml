@@ -82,6 +82,7 @@ jobs:
             release:
               - '.github/workflows/release-reusable.yml'
               - '.github/workflows/build-push-reusable.yml'
+              - 'scripts/ci/changelog.py'
               - 'scripts/ci-tests/release-detect-version-test.sh'
               - 'scripts/ci-tests/release-deploy-test.sh'
               - 'scripts/ci-tests/gitea-hosts-test.sh'
@@ -104,6 +105,7 @@ jobs:
               - 'scripts/ci/**'
               - 'scripts/ci-tests/ci-change-scope-test.sh'
               - 'scripts/ci-tests/change_scope_test.py'
+              - 'scripts/ci-tests/changelog_test.py'
               - 'scripts/ci-tests/workflow-job.py'
               - 'lint/**'
               - '.github/workflows/validate-infra.yml'
@@ -163,6 +165,8 @@ jobs:
               - 'k8s/platform/nats/**'
               # The model-tables rules name these charts' CronJobs and poll hour.
               - 'k8s/apps/ranking-rig/**'
+              # SharadarBackupMissing names this chart's CronJob.
+              - 'k8s/apps/sharadar/jobs/**'
               - 'k8s/apps/schwab/go-schwab-feed/**'
               - 'k8s/apps/schwab/go-event-feed/values.yaml'
               - '.github/workflows/validate-infra.yml'
@@ -216,6 +220,14 @@ jobs:
               - 'k8s/apps/sharadar/db/**'
               - 'k8s/apps/sharadar/jobs/**'
               - 'scripts/ci-tests/sharadar_ops_test.py'
+              - 'scripts/ci-tests/sharadar-backup-test.sh'
+              # The backup test reads which buckets go off-site, and the MinIO user's rights.
+              - 'k8s/platform/openbao/values.yaml'
+              - 'k8s/platform/openbao/templates/offsite-copy-cronjob.yaml'
+              - 'scripts/ci-tests/offsite-copy-test.sh'
+              - 'ansible/roles/k3s_hardening/defaults/main.yml'
+              - 'k8s/apps/schwab/timescaledb/values.yaml'
+              - 'ansible/roles/minio_server/defaults/main.yml'
               - '.github/workflows/validate-infra.yml'
             openbaorehearsal:
               - 'scripts/openbao-rehearsal/**'
@@ -237,6 +249,13 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           python3 scripts/ci-tests/sharadar_ops_test.py
+
+      # Same job (its name is a status check): platform phase 98b.
+      - name: Back up and restore made-up files with the chart's scripts
+        run: RCLONE_IMAGE=1 scripts/ci-tests/sharadar-backup-test.sh
+
+      - name: Copy made-up backups with the off-site job's script
+        run: RCLONE_IMAGE=1 scripts/ci-tests/offsite-copy-test.sh
 
   openbao-rehearsal-test:
     name: OpenBao Rehearsal Test
@@ -387,6 +406,9 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/ci-change-scope-test.sh
+
+      - name: Test changelog.py, the check behind Enforce Changelog
+        run: python3 scripts/ci-tests/changelog_test.py
 
   # The reusable Python CI's Tests and Lint jobs, run through workflow-job.py
   # with the ruff and Semgrep versions the workflow pins. Its real run is a

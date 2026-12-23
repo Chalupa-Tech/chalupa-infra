@@ -45,6 +45,9 @@ database:
   # SELECT on forward_log_* and kalshi_trade_log only, granted in migration 018.
   forwardLogWriterUser: forward_log_writer
   forwardLogWriterConnectionLimit: 2
+  # Practice rankings (`rig preview`): INSERT and SELECT on practice_ranking_* only, granted in migration 046.
+  practiceRankingWriterUser: practice_ranking_writer
+  practiceRankingWriterConnectionLimit: 2
   # go-notify's monthly message: SELECT on monthly_report_v (migration 018) and nyse_closures (040).
   monthlyReportUser: monthly_report
   monthlyReportConnectionLimit: 2
@@ -93,6 +96,8 @@ vault:
   rigReaderSecretPath: "secret/data/schwab-ddowell/timescaledb/rig_reader"
   # Read by this chart and by the ranking-rig chart's SecretStore (policy ranking-rig-writer-policy).
   forwardLogWriterSecretPath: "secret/data/schwab-ddowell/timescaledb/forward_log_writer"
+  # Read by this chart and by the ranking-rig chart's SecretStore (policy ranking-rig-practice-policy).
+  practiceRankingWriterSecretPath: "secret/data/schwab-ddowell/timescaledb/practice_ranking_writer"
   # Read by this chart and by go-notify's monthly CronJob (both through this namespace's vault-backend).
   monthlyReportSecretPath: "secret/data/schwab-ddowell/timescaledb/monthly_report"
   # Read by this chart (the managed role) and by go-event-feed's chart for the headline tagger's Deployment.

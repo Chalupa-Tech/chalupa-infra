@@ -267,6 +267,22 @@
       "name": "public.position_snapshots"
     },
     {
+      "kind": "table",
+      "name": "public.practice_ranking_lists"
+    },
+    {
+      "kind": "table",
+      "name": "public.practice_ranking_models"
+    },
+    {
+      "kind": "table",
+      "name": "public.practice_ranking_runs"
+    },
+    {
+      "kind": "table",
+      "name": "public.practice_ranking_scores"
+    },
+    {
       "kind": "hypertable",
       "name": "public.price_daily"
     },

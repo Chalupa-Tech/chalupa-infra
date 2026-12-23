@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Changelog entries as files: one Markdown file per change under changes/.
+
+Two pull requests that each add lines under `## [Unreleased]` in CHANGELOG.md
+conflict; two that each add a file do not (platform phase 174). An entry is
+`changes/<name>.md`, named after its branch, and holds what would have been
+written under `## [Unreleased]`: one or more `### ` sections. The release joins
+the files under the new version's heading and deletes them, so CHANGELOG.md
+reads as before. Lines under `[Unreleased]` still work beside them.
+
+Everything is read from Git objects, never from the working tree: a symbolic
+link, a directory or an executable has a mode of its own there. Anything in
+changes/ that is not a plain entry is an error, and so stops the check that
+found it and the release: an entry skipped quietly would be a change released
+with no note.
+
+  changelog.py check     the pull request has an entry (Enforce Changelog)
+  changelog.py entries   print each entry waiting at HEAD, one per line
+  changelog.py promote --version X.Y.Z --date YYYY-MM-DD
+                         put what waits under a heading for that version, in
+                         the working tree and the index, and delete the files
+
+change_scope.py uses join() to know a promotion when it sees one.
+How a repository moves to files: docs/changelog-entries.md.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+CHANGELOG = "CHANGELOG.md"
+FOLDER = "changes"
+WITHDRAWN = "changelog-entry-withdrawn"
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
+# Headings, as the release workflow finds them: any blanks after the ##.
+UNRELEASED_RE = re.compile(r"^##[ \t]+\[Unreleased\][^\n]*$", re.M)
+SECTION_RE = re.compile(r"^##[ \t]+\[", re.M)
+VERSION_RE = re.compile(r"^##[ \t]+\[([0-9]+\.[0-9]+\.[0-9]+)\]", re.M)
+
+
+class Bad(Exception):
+    """Something that is not a changelog, or not an entry."""
+
+
+def git(*args):
+    p = subprocess.run(["git", *args], capture_output=True)
+    if p.returncode != 0:
+        raise Bad(f"git {' '.join(args)}: {p.stderr.decode(errors='replace').strip()}")
+    return p.stdout
+
+
+def tree(rev, path=""):
+    """{name: (mode, object id)} of one directory at a revision."""
+    out = {}
+    for item in filter(None, git("ls-tree", "-z", f"{rev}:{path}").split(b"\0")):
+        meta, name = item.split(b"\t", 1)
+        mode, _, oid = meta.decode().split()
+        out[name.decode("utf-8", "surrogateescape")] = (mode, oid)
+    return out
+
+
+def text_of(oid, path):
+    try:
+        text = git("cat-file", "blob", oid).decode("utf-8")
+    except UnicodeDecodeError:
+        raise Bad(f"{path} is not UTF-8 text.") from None
+    if "\0" in text:
+        raise Bad(f"{path} holds a NUL byte, so it is not text.")
+    return text
+
+
+def text_at(rev, path):
+    return text_of(f"{rev}:{path}", path)
+
+
+def says_something(text):
+    """Whether there is a line that is neither blank nor a heading."""
+    return any(line.strip() and not line.startswith("#") for line in text.split("\n"))
+
+
+def read_changelog(rev):
+    mode, oid = tree(rev).get(CHANGELOG, (None, None))
+    if mode not in ("100644", "100755"):
+        raise Bad(f"{CHANGELOG} must be a regular file.")
+    return text_of(oid, CHANGELOG)
+
+
+def read_entries(rev):
+    """{path: text} of every entry at a revision, by name. Raises on anything
+    in changes/ that is not one."""
+    mode, _ = tree(rev).get(FOLDER, (None, None))
+    if mode is None:
+        return {}
+    if mode != "040000":
+        raise Bad(f"{FOLDER} must be a directory of changelog entries.")
+    out = {}
+    for name, (mode, oid) in sorted(tree(rev, FOLDER).items()):
+        path = f"{FOLDER}/{name}"
+        if mode != "100644":
+            raise Bad(f"{path!r} must be a plain file, not a directory, a link or an executable.")
+        if not NAME_RE.fullmatch(name):
+            raise Bad(f"{path!r} is not an entry's name: letters, digits, '.', '_' and '-', ending in .md.")
+        text = text_of(oid, path)
+        if "\r" in text:
+            raise Bad(f"{path} has carriage returns: save it with LF line ends.")
+        if not says_something(text):
+            raise Bad(f"{path} is empty, or has headings alone.")
+        # Joined entries follow each other: text above the first `### ` would
+        # land in the section before it, and a `## ` would end the version's.
+        if not re.match(r"### +\S", text.lstrip("\n")):
+            raise Bad(f"{path} must start with a section, such as '### Added'.")
+        if re.search(r"^##([ \t]|$)", text, re.M):
+            raise Bad(f"{path} has a '##' heading, or a line in a code block that reads as one: use '###' or deeper.")
+        out[path] = text
+    return out
+
+
+def join(changelog, entries, version, date):
+    """CHANGELOG.md with a heading for `version` over what waits: first the
+    lines under [Unreleased], then each entry in the order of its name."""
+    if entries and version in VERSION_RE.findall(changelog):
+        raise Bad(f"{CHANGELOG} already has a section for {version}.")
+    heading = f"## [Unreleased]\n\n## [{version}] - {date}"
+    m = UNRELEASED_RE.search(changelog)
+    if m:
+        head, rest = changelog[:m.start()], changelog[m.end():]
+    else:
+        # A release cut by hand can leave no [Unreleased] heading behind.
+        m = SECTION_RE.search(changelog)
+        if not m or not entries:
+            raise Bad(f"{CHANGELOG} has no '## [Unreleased]' heading.")
+        head, rest = changelog[:m.start()], "\n\n" + changelog[m.start():]
+    if not entries:
+        return head + heading + rest
+    m = SECTION_RE.search(rest)
+    waiting, older = (rest[:m.start()], rest[m.start():]) if m else (rest, "")
+    parts = [heading] + ([waiting.strip("\n")] if waiting.strip() else [])
+    parts += [text.strip("\n") for text in entries.values()]
+    return head + "\n\n".join(parts) + "\n" + (f"\n{older}" if older else "")
+
+
+def unreleased(changelog):
+    """The non-blank lines under [Unreleased]."""
+    out, inside = [], False
+    for line in changelog.split("\n"):
+        if SECTION_RE.match(line):
+            inside = bool(UNRELEASED_RE.match(line))
+        elif inside and line.strip():
+            out.append(line)
+    return out
+
+
+def newest(changelog):
+    """(version, text) of the newest version's section, or (None, "")."""
+    m = VERSION_RE.search(changelog)
+    if not m:
+        return None, ""
+    end = SECTION_RE.search(changelog, m.end())
+    return m[1], changelog[m.end():end.start() if end else len(changelog)].partition("\n")[2]
+
+
+# --- the pull request's check ----------------------------------------------
+
+def paths(rev):
+    """Every path at or under changes/ at a revision, as `git diff` names them."""
+    out = git("ls-tree", "-r", "-z", "--name-only", rev, "--", FOLDER)
+    return {p for p in out.decode("utf-8", "surrogateescape").split("\0") if p}
+
+
+def base_of(base_ref):
+    """What the pull request is judged against. The test merge commit's first
+    parent is the base tip that commit was built on, so a rerun or a queued run
+    judges the same tree whatever merged since. On a branch, whose own merges
+    of the base have the branch as first parent, it is the merge base."""
+    base = f"origin/{base_ref}"
+    parents = git("rev-list", "--parents", "-n", "1", "HEAD").decode().split()[1:]
+    if len(parents) > 1 and git("merge-base", parents[0], base).decode().strip() == parents[0]:
+        return parents[0]
+    return git("merge-base", base, "HEAD").decode().strip()
+
+
+def check(base, files, release_gate, labels, branch):
+    """What Enforce Changelog says of HEAD; raises Bad when it fails.
+
+    `files`: the repository has moved, so an entry is a file, named after the
+    branch: what tells it from another change's. Elsewhere one is refused: a
+    repository whose release does not read changes/ would lose it."""
+    # --no-renames lists both sides of a move, so a file moved into .github/
+    # still counts as a change to its old path.
+    changed = [p for p in git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", base, "HEAD")
+               .decode("utf-8", "surrogateescape").split("\0") if p]
+    changed = [p for p in changed if not p.startswith(".github/") and p != ".gitignore"]
+    if not changed:
+        return "Only CI/config files changed, skipping changelog requirement."
+
+    before_there, now_there = paths(base), paths("HEAD")
+    if not files and any(p in now_there for p in changed):
+        raise Bad(f"This repository's entries go under '## [Unreleased]' in {CHANGELOG}, not in {FOLDER}/ "
+                  "(its CI does not set changelog_files).")
+    if not files and CHANGELOG not in changed:
+        raise Bad(f"{CHANGELOG} must be modified in every PR.")
+
+    now = read_changelog("HEAD")
+    try:
+        before = read_changelog(base)
+    except Bad:
+        before = ""
+    added = [line for line in unreleased(now) if line not in unreleased(before)]
+    others = [p for p in changed if p != CHANGELOG and not p.startswith(f"{FOLDER}/")]
+    # The version the release tags next: the newest one, while it has no tag.
+    version, notes = newest(now)
+    if version and git("tag", "-l", f"v{version}"):
+        version, notes = None, ""
+
+    # A waiting entry leaves only for that version's notes. Rewording one is a
+    # pull request of its own; one with other changes may only add to it.
+    lost = [p for p in changed if p in before_there and text_at(base, p).strip("\n") not in notes
+            and (p not in now_there or (others and text_at(base, p).strip("\n") not in text_at("HEAD", p)))]
+    if lost and WITHDRAWN not in labels:
+        raise Bad(f"This PR deletes or rewrites {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
+                  "that waits for its tag: the change would be released without its note. Put the text back, or, to "
+                  f"withdraw it on purpose, label the PR '{WITHDRAWN}'.")
+
+    mine = False
+    if files:
+        entries = read_entries("HEAD")
+        own = f"{FOLDER}/{re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('-._') or 'entry'}.md"
+        # With something in it that was not there: an earlier PR of the branch
+        # can have left the file.
+        there = text_at(base, own).split("\n") if own in before_there else []
+        mine = says_something("\n".join(line for line in entries.get(own, "").split("\n") if line not in there))
+        if added:
+            raise Bad(f"This PR adds lines under '## [Unreleased]' in {CHANGELOG}, which conflict with every other "
+                      f"PR that does. Move them to a file of their own in {FOLDER}/.")
+        if version and version not in VERSION_RE.findall(before) and entries:
+            raise Bad(f"This PR adds version {version} to {CHANGELOG} and leaves {len(entries)} waiting in {FOLDER}/ "
+                      f"({', '.join(entries)}): the release would not name them. Move them under the version.")
+        # A version is cut in a PR that changes nothing else, so there is no
+        # other way for a change to be noted.
+        if others and not mine:
+            raise Bad(f"Every PR needs a changelog entry of its own: add {own}, starting with a section such as "
+                      "'### Added'. If the file is there already, add to what it says.")
+    if release_gate and (added or mine) and "release-deferred" not in labels:
+        here = "" if files else "Put it under a numbered '## [X.Y.Z] - YYYY-MM-DD' heading in this PR. "
+        raise Bad(f"This PR adds a changelog entry that waits for a release, and does not cut one. {here}"
+                  "Label the PR 'release-deferred' if the entry is to wait on purpose.")
+    return f"Changelog: {own if mine else CHANGELOG}."
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("check")
+    sub.add_parser("entries")
+    p = sub.add_parser("promote")
+    p.add_argument("--version", required=True)
+    p.add_argument("--date", required=True)
+    args = ap.parse_args(argv)
+    try:
+        if args.command == "check":
+            env = os.environ
+            print(check(base_of(env["BASE_REF"]), env["CHANGELOG_FILES"] == "true", env["RELEASE_GATE"] == "true",
+                        json.loads(env["PR_LABELS"]) or [], env.get("GITHUB_HEAD_REF", "")))
+        elif args.command == "entries":
+            print("".join(f"{path}\n" for path in read_entries("HEAD")), end="")
+        else:
+            # It writes what HEAD holds, so an edit not committed would be lost.
+            if git("status", "--porcelain", "--", CHANGELOG, FOLDER):
+                raise Bad(f"{CHANGELOG} or {FOLDER}/ has changes that are not committed.")
+            entries = read_entries("HEAD")
+            text = join(read_changelog("HEAD"), entries, args.version, args.date)
+            with open(CHANGELOG, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+            git("add", "--", CHANGELOG)
+            if entries:
+                git("rm", "-q", "--", *entries)
+    except Bad as e:
+        print(f"::error::{e}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
