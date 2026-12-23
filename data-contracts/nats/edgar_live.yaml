@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.edgar_live
+name: EDGAR_LIVE
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "The values of each annual and quarterly report as it is filed, for whatever reacts to one."
+  usage: "Any number of durable consumers, each at its own pace. No consumer yet. A bulk load never publishes here."
+  limitations: "The oldest filings go after seven days or past 128 MiB, whichever comes first; a consumer that was away longer reads them from the statement tables, which hold them all. Declared by go-event-feed from go-platform's streams.EdgarLiveConfig."
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: EDGAR_LIVE
+schema:
+  - name: edgar_live.statements
+    physicalName: edgar_live.statements
+    physicalType: subject
+    description: "One new filing with its values: the same body as edgar.statements.filing."
+slaProperties:
+  - { property: retention, value: 7, unit: d, description: "max_age 7 days, max_bytes 134217728, the oldest dropped first" }
+customProperties:
+  - property: replaceability
+    value: derived # the statement tables hold every filing
+  - property: producer
+    value: "go-event-feed, the Deployment statements-live (cmd/statements-live); it declares the stream (internal/publisher/history.go DeclareEdgarLive)"
+  - property: transport
+    value: "stream EDGAR_LIVE, subjects edgar_live.>; message ID dedup window 2 minutes"
+  - property: readers
+    value:
+      - "none"
+  - property: clock
+    value: { event: "accepted_at of the filing in the message", receipt: "received_at of the fetch in the message" }
+  - property: policy
+    value:
+      retention: { declared: "limits retention, max_age 7 days, max_bytes 134217728, discard old (go-platform streams.EdgarLiveConfig)", live: unknown }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "7 days" }, { tier: deleted, after: "7 days" }]
+  - property: quality
+    value: { completeness: "every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values", timeliness: "within an hour of the acceptance, when the SEC lists it", uniqueness: "Nats-Msg-Id over the fetch and the message, dedup window 2 minutes", validity: none }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: "statements_live_filings_total by outcome", alert: "none: the tables are the record" }
+  - property: alerts
+    value: "NatsStreamAtByteCap"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: nats-stream, target: EDGAR_LIVE }
+  - property: claims
+    value:
+      - { measure: stream.subjects.subjects, equals: ["edgar_live.>"] }
+      - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.maxAge, equals: 7d }
+      - { measure: stream.config.maxBytes, equals: 128Mi }
+      - { measure: stream.config.discard, equals: old }
+      - { measure: stream.config.replicas, equals: 3 }

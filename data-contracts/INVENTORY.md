@@ -67,6 +67,12 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [practice_ranking_models](timescaledb/practice_ranking_models.yaml) | What each model, and the equal-weight mix of its inputs, ranked and would hold in a practice run. | - |
 | [practice_ranking_runs](timescaledb/practice_ranking_runs.yaml) | One practice run of the monthly ranking (`rig preview`), so that one can be looked back at and compared with the next. | - |
 | [practice_ranking_scores](timescaledb/practice_ranking_scores.yaml) | The place and score of every name in a practice run's score lists. | - |
+| [statement_concepts](timescaledb/statement_concepts.yaml) | A number for each concept of the standard taxonomies companyfacts holds (us-gaap, dei, ifrs-full, srt, invest), with the SEC's words for it. | - |
+| [statement_fetch_counts](timescaledb/statement_fetch_counts.yaml) | The filers each fetch has whole: every fact the source file lists was stored or already there. | - |
+| [statement_fetches](timescaledb/statement_fetches.yaml) | One read of the SEC's companyfacts and submissions files, with each file's address, size and digest, so that a stored value leads back to the file it came from. | - |
+| [statement_filing_counts](timescaledb/statement_filing_counts.yaml) | What one fetch brought of one filing (facts listed, stored, unchanged, no longer listed), written in the transaction that stores them, so a message delivered twice adds nothing. | - |
+| [statement_submissions](timescaledb/statement_submissions.yaml) | Each filing that has statement values: its form, dates and when the SEC accepted it (acceptanceDateTime), which says when its values were public. | - |
+| [statement_values](timescaledb/statement_values.yaml) | Company fundamentals as they were first reported: every value of every annual and quarterly report since 2009 that the SEC's companyfacts lists, each under the filing that reported it. | - |
 
 ## Bought, and not in a database this register reads
 
@@ -81,7 +87,6 @@ Not held, in the order of their rank; `REPORT.md` has each one's source, cost an
 | Rank | Dataset | Status | What it is, and what for |
 |---:|---|---|---|
 | 3 | EDGAR_EARNINGS_DATES | wanted | Earnings release dates from 8-K Item 2.02 filings, through the EDGAR indexes that run from 1994Q3, with each filing's acceptance time. The announcement dates and times event studies and the earnings leg need; phase 2a stops if they do not reach back ten years. |
-| 4 | EDGAR_STATEMENT_VALUES | wanted | Financial statement values as filed, from EDGAR companyfacts, each stamped with its filing's acceptance time. The fundamentals feature group in the source arm. |
 | 5 | EDGAR_INSIDER_TRANSACTIONS | wanted | Insider transactions from EDGAR filings, from 2006. An event feature group for the source arm; the Finnhub insider feed carries only recent lines. |
 | 6 | OSAP_PREDICTORS | wanted | The Open Source Asset Pricing published predictor set, built without CRSP. The published-predictors group in the source arm; expected to add little after decay and to be a baseline, not an edge (1f section 8). |
 | 7 | BOARD_CREDIT_SPREAD | wanted | The Federal Reserve Board's monthly corporate bond credit spread and excess bond premium, as a market condition at the time of purchase. Columns that combine a stock's trait with a market condition, in the 12-month model that picks stocks for new money. The credit spread's whole history may be revised each month, so a value is known only from the fetch that saw it. |

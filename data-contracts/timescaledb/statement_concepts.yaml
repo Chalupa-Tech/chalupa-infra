@@ -1,0 +1,60 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.statement_concepts
+name: statement_concepts
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "A number for each concept of the standard taxonomies companyfacts holds (us-gaap, dei, ifrs-full, srt, invest), with the SEC's words for it."
+  usage: "Joined by statement_facts."
+  limitations: "Created by migration 047_statement_values.sql. Company-specific tags are not in companyfacts and so not here."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: statement_concepts
+    physicalName: public.statement_concepts
+    physicalType: table # some ten thousand rows
+    properties:
+      - { name: concept_id, physicalType: int4, required: true, primaryKey: true, description: "stands for the concept in statement_values" }
+      - { name: taxonomy, physicalType: text, required: true, description: "us-gaap, dei, ifrs-full, srt, invest" }
+      - { name: concept, physicalType: text, required: true, description: "the concept's name (Assets)" }
+      - { name: label, physicalType: text, description: "the SEC's label; NULL when it gives none" }
+      - { name: description, physicalType: text, description: "the SEC's description; NULL when it gives none" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; append-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # the SEC serves its files again, but not a value it has since changed or withdrawn
+  - property: producer
+    value: "go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed)"
+  - property: transport
+    value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
+  - property: readers
+    value:
+      - "through the view statement_facts: the ranking rig may (rig_reader), no feature reads it yet"
+  - property: clock
+    value: { event: "none", receipt: "none" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/047_statement_values.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts); a filer without that row is not", timeliness: "statements-live reads a report within an hour of its acceptance, when the SEC lists it", uniqueness: "(taxonomy, concept)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report", alert: "the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage)" }
+  - property: alerts
+    value: "none of its own"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.statement_concepts }

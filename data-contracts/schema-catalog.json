@@ -319,6 +319,34 @@
       "name": "public.security_symbols"
     },
     {
+      "kind": "table",
+      "name": "public.statement_concepts"
+    },
+    {
+      "kind": "view",
+      "name": "public.statement_facts"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_fetch_counts"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_fetches"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_filing_counts"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_submissions"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_values"
+    },
+    {
       "kind": "hypertable",
       "name": "public.transactions"
     }

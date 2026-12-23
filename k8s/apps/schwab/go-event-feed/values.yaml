@@ -166,3 +166,17 @@ statementsHistory:
     limits:
       cpu: "1"
       memory: 1Gi
+
+# The live path of the statement values (templates/statements-live.yaml, market-data phase 42a). It needs
+# go-event-feed's phase-42a release, timescaledb migration 047 and a go-market-store that runs market-store-edgar.
+statementsLive:
+  enabled: false
+  goMemLimit: 400MiB
+  affinity: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

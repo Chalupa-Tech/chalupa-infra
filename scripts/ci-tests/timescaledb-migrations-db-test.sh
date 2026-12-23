@@ -3219,8 +3219,10 @@ if out="$(st047 "INSERT INTO statement_fetch_counts (fetch_no, cik, whole, filin
 [ "$(sql "SELECT has_column_privilege('pricereader', 'securities', 'cik', 'SELECT')::text || has_column_privilege('pricereader', 'securities', 'security_id', 'SELECT')
           || has_table_privilege('pricereader', 'statement_fetch_counts', 'SELECT') || has_table_privilege('pricereader', 'statement_fetch_counts', 'INSERT, UPDATE, DELETE')")" = truefalsetruefalse ] \
   || fail "047: pricereader's rights"
+[ "$(sql "SELECT has_table_privilege('rig_reader', 'statement_facts', 'SELECT')::text || has_table_privilege('rig_reader', 'statement_values', 'SELECT')")" = truefalse ] \
+  || fail "047: the rig reads something else than the view"
 [ -z "$(sql "SELECT c.relname || '.' || a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
-             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname LIKE 'statement\_%' AND a.attnum > 0 AND NOT a.attisdropped
+             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v') AND c.relname LIKE 'statement\_%' AND a.attnum > 0 AND NOT a.attisdropped
              AND col_description(a.attrelid, a.attnum) IS NULL")" ] || fail "047: a column has no comment"
 sql "DELETE FROM migrations.schema_migrations WHERE name = '047_statement_values.sql'"
 out="$(migrate 2>&1)" || fail "047 re-run: $out"

@@ -171,11 +171,11 @@ REVOKE UPDATE, DELETE ON public.statement_fetches, public.statement_submissions,
 REVOKE INSERT, UPDATE, DELETE ON public.statement_facts FROM marketstore;
 GRANT UPDATE (label, description) ON public.statement_concepts TO marketstore;
 
--- The rig reads values; go-event-feed's loader (as pricereader) reads which companies have a security id
--- and which filers are whole.
-GRANT SELECT ON public.statement_fetches, public.statement_submissions, public.statement_concepts,
-  public.statement_values, public.statement_filing_counts, public.statement_fetch_counts, public.statement_facts TO rig_reader;
-GRANT SELECT ON public.statement_fetches, public.statement_fetch_counts, public.statement_submissions TO pricereader;
+-- The rig reads values through the view only, and which filers are whole; go-event-feed's loader (as
+-- pricereader) reads which companies have a security id and which filers are whole. Its quarterly check
+-- compares values as filed, so it reads the view too.
+GRANT SELECT ON public.statement_facts, public.statement_fetch_counts TO rig_reader;
+GRANT SELECT ON public.statement_fetches, public.statement_fetch_counts, public.statement_facts TO pricereader;
 GRANT SELECT (cik) ON public.securities TO pricereader;
 
 COMMENT ON TABLE public.statement_fetches IS 'One read of the SEC''s companyfacts and submissions files. The same files read again are the same fetch.';
@@ -237,4 +237,23 @@ COMMENT ON COLUMN public.statement_fetch_counts.unchanged IS 'facts already stor
 COMMENT ON COLUMN public.statement_fetch_counts.removed IS 'facts stored earlier and no longer listed';
 COMMENT ON COLUMN public.statement_fetch_counts.counted_at IS 'when the counts were found to add up';
 COMMENT ON VIEW public.statement_facts IS 'statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.';
+COMMENT ON COLUMN public.statement_facts.cik IS 'the filer''s SEC company number';
+COMMENT ON COLUMN public.statement_facts.taxonomy IS 'us-gaap, dei, ifrs-full, srt, invest';
+COMMENT ON COLUMN public.statement_facts.concept IS 'the concept''s name (Assets)';
+COMMENT ON COLUMN public.statement_facts.unit IS 'unit as filed (USD, shares, USD/shares)';
+COMMENT ON COLUMN public.statement_facts.period_start IS 'first day of the period; NULL for a value at a point in time';
+COMMENT ON COLUMN public.statement_facts.period_end IS 'last day of the period, or the day of a value at a point in time';
+COMMENT ON COLUMN public.statement_facts.accession IS 'the reporting filing''s accession number (0000320193-25-000008)';
+COMMENT ON COLUMN public.statement_facts.seq IS '0, or the entry''s place among those the file lists under the same filing, concept, unit and period';
+COMMENT ON COLUMN public.statement_facts.value IS 'the value exactly as the file spells it; NULL when it holds null, or removed';
+COMMENT ON COLUMN public.statement_facts.fy IS 'fiscal year of the filing, not of the value';
+COMMENT ON COLUMN public.statement_facts.fp IS 'fiscal period of the filing (FY, Q1, Q2, Q3), not of the value';
+COMMENT ON COLUMN public.statement_facts.form IS 'form type of the filing as companyfacts gives it';
+COMMENT ON COLUMN public.statement_facts.filed IS 'filing date as companyfacts gives it';
+COMMENT ON COLUMN public.statement_facts.frame IS 'the SEC''s calendar frame (CY2024Q3I) as of the fetch; it moves to the newest filing of a period, so it is no version of its own';
+COMMENT ON COLUMN public.statement_facts.accepted_at IS 'when the SEC accepted the reporting filing; NULL when its submissions files do not list it';
+COMMENT ON COLUMN public.statement_facts.known_at IS 'when a reader could first have had this version; NULL: never use the row';
+COMMENT ON COLUMN public.statement_facts.revised IS 'first seen in a later fetch than the filing''s first: known from that fetch, not from the filing';
+COMMENT ON COLUMN public.statement_facts.removed IS 'the SEC no longer lists this fact';
+COMMENT ON COLUMN public.statement_facts.fetch_no IS 'the fetch that first held this version';
 COMMENT ON FUNCTION public.statement_facts_as_of(bigint, timestamptz) IS 'What a filer had reported by a time: one value per concept, unit and period, from the newest filing known by then.';
