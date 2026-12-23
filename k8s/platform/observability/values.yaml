@@ -365,6 +365,9 @@ victoria-metrics-k8s-stack:
     spec:
       configSecret: vmalertmanager-config
       replicaCount: 1
+      # A sent notification is remembered this long at most (default 120h),
+      # so it must not be shorter than the failed-Job route's repeat_interval.
+      retention: 744h
       resources:
         requests:
           cpu: 10m
@@ -402,6 +405,14 @@ victoria-metrics-k8s-stack:
   ## Default alert rules — disable noisy defaults
   defaultRules:
     rules:
+      # Replaced by rules of our own in templates/alert-rules.yaml
+      # (alert-triage phase-27): one alert for a failed Job, and a held
+      # rollout gets a day.
+      KubeJobFailed:
+        create: false
+      KubeStatefulSetUpdateNotRolledOut:
+        create: false
+
       vmoperator: false
       etcd: false                  # K3s-embedded — custom VMNodeScrape handles monitoring
       kubeScheduler: false         # K3s-embedded — custom VMNodeScrape handles monitoring

@@ -142,6 +142,9 @@ jobs:
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
+              - 'scripts/ci-tests/job-alert-rules*'
+              # job-alert-rules-test.sh reads every Job manifest and TTL.
+              - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
               - 'scripts/ci-tests/option-run-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
@@ -561,6 +564,12 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/market-database-alert-test.sh
           scripts/ci-tests/replace-replica-test.sh
+
+      # Same job (its name is a status check): alert-triage phase-27.
+      - name: Test the failed-Job and held-rollout rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/job-alert-rules-test.sh
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py

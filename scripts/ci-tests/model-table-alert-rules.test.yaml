@@ -960,13 +960,15 @@ tests:
         alertname: ListingDayMissing
         exp_alerts: []
 
-  - name: 'PriceLoadFailed, go-schwab-feed-prices-29960: a failed pod fires for two days'
+  - name: 'PriceLoadFailed, go-schwab-feed-prices-29960000: a failed pod fires for two days'
     interval: 1h
     input_series:
-      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960"}'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960000"}'
         values: '0x1 1x80'
-      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960"}'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960000"}'
         values: '0x82'
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960000", owner_kind="CronJob"}'
+        values: '1x82'
       - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-backfill-1"}'
         values: '0x1 1x80'
       - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-backfill-1"}'
@@ -980,20 +982,22 @@ tests:
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
-              job_name: go-schwab-feed-prices-29960
+              job_name: go-schwab-feed-prices-29960000
               severity: warning
       - eval_time: 49h
         alertname: PriceLoadFailed
         exp_alerts: []
 
-  - name: 'PriceLoadFailed, go-schwab-feed-prices-29960: a deadline that removed the pod fires'
+  - name: 'PriceLoadFailed, go-schwab-feed-prices-29960000: a deadline that removed the pod fires'
     interval: 1h
     input_series:
-      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960"}'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960000"}'
         values: '0x9'
-      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960"}'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960000"}'
         values: '0x9'
-      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960", condition="true"}'
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960000", owner_kind="CronJob"}'
+        values: '1x9'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29960000", condition="true"}'
         values: '_ _ 1x7'
     alert_rule_test:
       - eval_time: 1h
@@ -1004,16 +1008,18 @@ tests:
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
-              job_name: go-schwab-feed-prices-29960
+              job_name: go-schwab-feed-prices-29960000
               severity: warning
 
-  - name: 'PriceLoadFailed, go-schwab-feed-raw-daily-29960: a failed pod fires for two days'
+  - name: 'PriceLoadFailed, go-schwab-feed-raw-daily-29960000: a failed pod fires for two days'
     interval: 1h
     input_series:
-      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960"}'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960000"}'
         values: '0x1 1x80'
-      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960"}'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960000"}'
         values: '0x82'
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960000", owner_kind="CronJob"}'
+        values: '1x82'
       - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-ok"}'
         values: '0x1 0x80'
       - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-ok"}'
@@ -1027,20 +1033,22 @@ tests:
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
-              job_name: go-schwab-feed-raw-daily-29960
+              job_name: go-schwab-feed-raw-daily-29960000
               severity: warning
       - eval_time: 49h
         alertname: PriceLoadFailed
         exp_alerts: []
 
-  - name: 'PriceLoadFailed, go-schwab-feed-raw-daily-29960: a deadline that removed the pod fires'
+  - name: 'PriceLoadFailed, go-schwab-feed-raw-daily-29960000: a deadline that removed the pod fires'
     interval: 1h
     input_series:
-      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960"}'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960000"}'
         values: '0x9'
-      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960"}'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960000"}'
         values: '0x9'
-      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960", condition="true"}'
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960000", owner_kind="CronJob"}'
+        values: '1x9'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-raw-daily-29960000", condition="true"}'
         values: '_ _ 1x7'
     alert_rule_test:
       - eval_time: 1h
@@ -1051,16 +1059,18 @@ tests:
         exp_alerts:
           - exp_labels:
               namespace: schwab-ddowell
-              job_name: go-schwab-feed-raw-daily-29960
+              job_name: go-schwab-feed-raw-daily-29960000
               severity: warning
 
-  - name: 'ForwardLogCheckFailed, rig-verify-log-29960: a failed pod fires for two days'
+  - name: 'ForwardLogCheckFailed, rig-verify-log-29960000: a failed pod fires for two days'
     interval: 1h
     input_series:
-      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-log-29960"}'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-log-29960000"}'
         values: '0x1 1x80'
-      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-log-29960"}'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-log-29960000"}'
         values: '0x82'
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-log-29960000", owner_kind="CronJob"}'
+        values: '1x82'
       - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-monthly-1"}'
         values: '0x1 1x80'
       - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-monthly-1"}'
@@ -1074,20 +1084,22 @@ tests:
         exp_alerts:
           - exp_labels:
               namespace: ranking-rig
-              job_name: rig-verify-log-29960
+              job_name: rig-verify-log-29960000
               severity: error
       - eval_time: 49h
         alertname: ForwardLogCheckFailed
         exp_alerts: []
 
-  - name: 'ForwardLogCheckFailed, rig-verify-log-29960: a deadline that removed the pod fires'
+  - name: 'ForwardLogCheckFailed, rig-verify-log-29960000: a deadline that removed the pod fires'
     interval: 1h
     input_series:
-      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-log-29960"}'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-log-29960000"}'
         values: '0x9'
-      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-log-29960"}'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-log-29960000"}'
         values: '0x9'
-      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-verify-log-29960", condition="true"}'
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-log-29960000", owner_kind="CronJob"}'
+        values: '1x9'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-verify-log-29960000", condition="true"}'
         values: '_ _ 1x7'
     alert_rule_test:
       - eval_time: 1h
@@ -1098,7 +1110,7 @@ tests:
         exp_alerts:
           - exp_labels:
               namespace: ranking-rig
-              job_name: rig-verify-log-29960
+              job_name: rig-verify-log-29960000
               severity: error
 
   - name: 'PriceLoadMissed: fires when the last success is too old'

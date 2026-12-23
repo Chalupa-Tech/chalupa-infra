@@ -37,6 +37,21 @@ stringData:
             - matchers:
                 - severity = critical
               receiver: discord-critical
+        # A failed Job is told once (alert-triage phase-27): the failure is
+        # final, so a reminder says nothing new for as long as the Job
+        # exists. One group per Job, so a second failure is its own message.
+        # "resolved" would only mean the Job was deleted, so it is not sent.
+        # repeat_interval must not exceed vmalertmanager's retention
+        # (values.yaml), or the message is sent again when that runs out.
+        - matchers:
+            - alertname =~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed"
+          receiver: discord-job-warning
+          group_by: ['alertname', 'namespace', 'job_name']
+          repeat_interval: 720h
+          routes:
+            - matchers:
+                - severity = error
+              receiver: discord-job-error
         - matchers:
             - severity = critical
           receiver: discord-critical
@@ -100,6 +115,14 @@ stringData:
         webhook_configs:
           - url: "http://alertmanager-discord.observability.svc:8080/warning"
             send_resolved: true
+      - name: discord-job-warning
+        webhook_configs:
+          - url: "http://alertmanager-discord.observability.svc:8080/warning"
+            send_resolved: false
+      - name: discord-job-error
+        webhook_configs:
+          - url: "http://alertmanager-discord.observability.svc:8080/error"
+            send_resolved: false
       - name: discord-error
         webhook_configs:
           - url: "http://alertmanager-discord.observability.svc:8080/error"

@@ -56,7 +56,7 @@ customProperties:
   - property: alerts
     value:
       - none on the table
-      - CronJobFailed, kube_job_status_failed > 0, would match a failed migrate Job (alert-rules.yaml:517), not confirmed for a hook Job
+      - CronJobFailed fires once for a failed timescaledb-migrate hook Job, named in the rule (alert-rules.yaml; tested in scripts/ci-tests/job-alert-rules.test.yaml)
   - property: sensitivity
     value: operational
   - property: measure

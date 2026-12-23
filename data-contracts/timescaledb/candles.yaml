@@ -71,7 +71,7 @@ customProperties:
     value: { signal: "candle_backfill_gaps and candle_source_variance views, dashboard only; no row counter", alert: "none on rows; CronJobFailed for a failed backfill run" }
   - property: alerts
     value:
-      - CronJobFailed, kube_job_status_failed > 0, severity info, covers a failed go-schwab-feed-backfill Job (k8s/platform/observability/templates/alert-rules.yaml:517)
+      - CronJobFailed, severity warning, sent once, covers a failed scheduled go-schwab-feed-backfill Job; one started by hand raises nothing (k8s/platform/observability/templates/alert-rules.yaml)
       - "transport only, durable market-store: NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing (alert-rules.yaml)"
       - nothing alerts on the gap or variance views
   - property: sensitivity

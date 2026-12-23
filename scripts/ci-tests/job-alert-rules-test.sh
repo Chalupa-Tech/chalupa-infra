@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Which failed Jobs alert, and how often (alert-triage phase-27):
+#   1. renders alert-rules.yaml and runs the Job and held-rollout rules
+#      against job-alert-rules.test.yaml;
+#   2. checks that every Job manifest ArgoCD applies was decided on, that the
+#      failed-Job route sends once, and that the stock rules these replace
+#      are off.
+# Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
+# No cluster, no network, no listening port.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+promtool="${PROMTOOL:-promtool}"
+work="$(mktemp -d "${TMPDIR:-/tmp}/job-rules.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+command -v "$promtool" >/dev/null || fail "promtool not found; set PROMTOOL"
+
+# Only these two templates: the whole chart needs its subcharts downloaded.
+mkdir -p "$work/chart/templates"
+printf 'apiVersion: v2\nname: rules\nversion: 0.0.0\n' >"$work/chart/Chart.yaml"
+cp "$root/k8s/platform/observability/templates/alert-rules.yaml" \
+  "$root/k8s/platform/observability/templates/alertmanager-config.yaml" "$work/chart/templates/"
+helm template rules "$work/chart" >"$work/render.yaml"
+
+ROOT="$root" WORK="$work" python3 -I - <<'PY' || fail "static checks"
+import os, pathlib, re, yaml
+root = pathlib.Path(os.environ["ROOT"])
+work = pathlib.Path(os.environ["WORK"])
+docs = [d for d in yaml.safe_load_all((work / "render.yaml").read_text()) if d]
+vmrule = next(d for d in docs if d["kind"] == "VMRule")
+am = yaml.safe_load(next(d for d in docs if d["kind"] == "Secret")["stringData"]["alertmanager.yaml"])
+
+rules = {r["alert"]: r for g in vmrule["spec"]["groups"] for r in g["rules"] if "alert" in r}
+job_alerts = ["CronJobFailed", "PriceLoadFailed", "ForwardLogCheckFailed"]
+tested = job_alerts + ["KubeStatefulSetUpdateNotRolledOut"]
+# Every rule that reads a Job's failure must be one that is sent once.
+reads = sorted(n for n, r in rules.items() if re.search(r"kube_job_(status_)?failed", r["expr"]))
+assert reads == sorted(job_alerts), "a rule about failed Jobs is new or gone: %s" % reads
+
+picked = []
+for name in tested:
+    r = dict(rules[name])
+    r.pop("annotations")
+    picked.append(r)
+(work / "rules.yaml").write_text(yaml.safe_dump({"groups": [{"name": "jobs", "rules": picked}]}, width=1000))
+
+# A Job ArgoCD applies has no owner, so CronJobFailed finds it by name.
+# Every manifest is listed here, with the names it can take.
+decided = {
+    "apps/schwab/timescaledb/templates/migrate-job.yaml": ["timescaledb-migrate"],
+    "apps/schwab/go-market-store/templates/wait-for-migrations.yaml": ["go-market-store-wait-for-migrations"],
+    "apps/schwab/go-event-feed/templates/earnings-history.yaml": ["go-event-feed-earnings-history-1"],
+    "apps/sharadar/db/templates/migrate.yaml": ["sharadar-db-migrate", "sharadar-scratch-migrate"],
+    "apps/sharadar/canary.yaml": ["canary-seed"],
+    "platform/observability/templates/grafana-private-org.yaml": ["grafana-private-org-schwab-ddowell"],
+    "platform/observability/templates/grafana-sa-mint-claude-desktop-job.yaml": ["grafana-sa-mint-claude-desktop"],
+    "platform/observability/templates/gh-actions-telemetry-mint-job.yaml": ["gh-actions-telemetry-mint"],
+    # Applied by hand: whoever applies it reads the result.
+    "apps/schwab/go-event-feed/jobs/filings-history.yaml": [],
+}
+found = {str(p.relative_to(root / "k8s")) for p in (root / "k8s").rglob("*.yaml")
+         if "charts" not in p.parts and re.search(r"(?m)^kind: Job\s*$", p.read_text())}
+assert found == set(decided), "Job manifests not decided (add them here, and to CronJobFailed unless applied by hand): new %s, gone %s" % (
+    sorted(found - set(decided)), sorted(set(decided) - found))
+ownerless = re.search(r'owner_kind="",job_name=~"([^"]+)"', rules["CronJobFailed"]["expr"]).group(1)
+for path, names in decided.items():
+    for n in names:
+        assert re.fullmatch(ownerless, n), "%s: %s is not in CronJobFailed's list" % (path, n)
+
+def seconds(d):
+    return int(d[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[d[-1]]
+
+routes = am["route"]["routes"]
+route = next(r for r in routes if r["receiver"] == "discord-job-warning")
+matcher = re.fullmatch(r'alertname =~ "([^"]+)"', route["matchers"][0]).group(1)
+assert sorted(matcher.split("|")) == sorted(job_alerts), matcher
+assert "job_name" in route["group_by"], "one group per Job"
+# The first route that matches wins: none above may take these alerts.
+for earlier in routes[:routes.index(route)]:
+    assert not any(m.startswith("severity") for m in earlier["matchers"]), "a severity route precedes the Job route"
+repeat = seconds(route["repeat_interval"])
+ttls = [int(x) for p in (root / "k8s").rglob("*.yaml") if "charts" not in p.parts
+        for x in re.findall(r"ttlSecondsAfterFinished: (\d+)", p.read_text())]
+assert ttls and repeat > max(ttls), "a failed Job would be sent again before its TTL removes it"
+values = yaml.safe_load((root / "k8s/platform/observability/values.yaml").read_text())["victoria-metrics-k8s-stack"]
+retention = values["alertmanager"]["spec"]["retention"]
+assert seconds(retention) > repeat, "Alertmanager forgets the sent message after %s and sends it again" % retention
+receivers = {r["name"]: r for r in am["receivers"]}
+for name in [route["receiver"]] + [r["receiver"] for r in route["routes"]]:
+    assert receivers[name]["webhook_configs"][0]["send_resolved"] is False, name
+for stock in ["KubeJobFailed", "KubeStatefulSetUpdateNotRolledOut"]:
+    assert values["defaultRules"]["rules"][stock]["create"] is False, stock + " is on: it would alert twice"
+PY
+
+cp "$root/scripts/ci-tests/job-alert-rules.test.yaml" "$work/test.yaml"
+"$promtool" check rules "$work/rules.yaml"
+"$promtool" test rules "$work/test.yaml"
+echo "PASS: failed-Job and held-rollout alert rules"

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (alert-triage phase 27: a failed Job alerts once, and only one nobody started by hand)
+
+- `CronJobFailed` replaces itself and the stock `KubeJobFailed`, which both fired for every failed Job. It is now a warning, and counts a CronJob's own run (`<cronjob>-<8 digits>`), a Job CNPG or k3s Helm made, and the ArgoCD hook and applied Jobs it names. A one-off Job, or one started by hand from a CronJob, alerts nobody.
+  `PriceLoadFailed` and `ForwardLogCheckFailed` count only the CronJob's own runs, and `CronJobFailed` leaves their Jobs to them.
+- Discord is told of a failed Job once: its own Alertmanager route, one group per Job, `repeat_interval: 720h` and no "resolved" message. vmalertmanager's retention goes from 120h to 744h so that the sent message is remembered that long.
+- `KubeStatefulSetUpdateNotRolledOut` waits a day instead of 15 minutes, so a rollout held on purpose with a partition does not alert.
+- A new Job manifest fails `scripts/ci-tests/job-alert-rules-test.sh` until it is listed there.
+
 ### Added (platform phase 98b: backups for the Sharadar files and the rig's ledger)
 
 - CronJob `backup` in namespace `sharadar` copies the Sharadar pulls and diffs, encrypted by rclone in the pod, to a new MinIO bucket `sharadar-backup` every night. It cannot delete, never overwrites, and fails when a file differs from its backup or a pull is missing. The bucket is not in the off-site copy.
