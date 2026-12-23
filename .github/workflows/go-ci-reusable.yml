@@ -44,7 +44,8 @@ name: Reusable Go CI
 # run of the same job already passed on the exact tree they would test, with
 # the same configuration (this file, lint/, the inputs and the runner label):
 # the pull request's own tree (a title or description edit), or, for a one-commit pull request whose only change is
-# CHANGELOG.md version headings (a release PR), the base's tree. The Change
+# CHANGELOG.md version headings, or entry files moved under one by
+# scripts/ci/changelog.py (a release PR), the base's tree. The Change
 # Scope job decides with scripts/ci/change_scope.py (its docstring has the
 # rule); each heavy job runs unless a Change Scope that succeeded answers
 # `skip`. It reads check runs, so the caller grants `checks: read` (with
@@ -101,8 +102,13 @@ on:
         required: false
         type: string
         default: ''
+      changelog_files:
+        description: 'A changelog entry is a file of its own, changes/<branch>.md, and lines under [Unreleased] are refused. Set it only where release-reusable.yml cuts the releases: another release would not read the files (docs/changelog-entries.md)'
+        required: false
+        type: boolean
+        default: false
       changelog_release_gate:
-        description: 'Enforce Changelog also fails a PR that adds lines under [Unreleased] without cutting a numbered release heading, unless it carries the release-deferred label (the caller must trigger on labeled and unlabeled too)'
+        description: 'Enforce Changelog also fails a PR that adds an entry without cutting a numbered release heading, unless it carries the release-deferred label (the caller must trigger on labeled and unlabeled too)'
         required: false
         type: boolean
         default: false
@@ -453,101 +459,21 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check for Changelog modifications
+      # Its commit is this workflow's. It reads Git objects only, so what this
+      # directory replaces in the working tree does not matter.
+      - name: Check out the changelog script
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci-tools
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Check for a changelog entry
         env:
           BASE_REF: ${{ github.base_ref }}
+          CHANGELOG_FILES: ${{ inputs.changelog_files }}
           RELEASE_GATE: ${{ inputs.changelog_release_gate }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: |
-          set -euo pipefail
-          # Paths are read NUL-delimited and compared whole: a nested
-          # docs/CHANGELOG.md or a file named .gitignored must not count.
-          # --no-renames lists both sides of a move, so a file moved into
-          # .github/ still counts as a change to its old path.
-          #
-          # The base is the test merge commit's first parent, the base tip that
-          # commit was built on, not a fresh fetch of origin/<base>: a rerun or a
-          # queued run must judge the same tree, whatever merged in between.
-          if BASE_SHA=$(git rev-parse --verify --quiet "HEAD^2^{commit}" >/dev/null && git rev-parse "HEAD^1"); then
-            :
-          else
-            BASE_SHA=$(git merge-base "origin/${BASE_REF}" HEAD)
-          fi
-          CHANGED_FILE="$RUNNER_TEMP/changed-paths"
-          git diff --name-only -z --no-renames "$BASE_SHA" HEAD > "$CHANGED_FILE"
-
-          NEEDS_CHANGELOG=false
-          HAS_CHANGELOG=false
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              CHANGELOG.md) HAS_CHANGELOG=true; NEEDS_CHANGELOG=true ;;
-              .github/*|.gitignore) ;;
-              *) NEEDS_CHANGELOG=true ;;
-            esac
-          done < "$CHANGED_FILE"
-
-          # Skip enforcement if only CI/workflow/.gitignore files changed.
-          if [ "$NEEDS_CHANGELOG" = false ]; then
-            echo "Only CI/config files changed, skipping changelog requirement."
-            exit 0
-          fi
-
-          if [ "$HAS_CHANGELOG" = false ]; then
-            echo "::error::CHANGELOG.md must be modified in every PR."
-            exit 1
-          fi
-          echo "CHANGELOG.md has been modified."
-
-          if [ "$RELEASE_GATE" != "true" ]; then
-            exit 0
-          fi
-
-          # Deleting the changelog, or replacing it with a symlink, is a change
-          # to it but not the one wanted: the release workflow reads the file.
-          if [ ! -f CHANGELOG.md ] || [ -L CHANGELOG.md ]; then
-            echo "::error::CHANGELOG.md must be a regular file after the PR."
-            exit 1
-          fi
-
-          # Stronger gate (changelog_release_gate): when CHANGELOG accumulates
-          # entries under `## [Unreleased]` but the PR does not also cut a
-          # numbered `## [X.Y.Z]` heading, the Release workflow's strictly
-          # numeric regex silently skips the merge to main and no image gets
-          # published. Require either a release cut in this PR, or an explicit
-          # `release-deferred` label that acknowledges the operator is
-          # intentionally batching.
-          if echo "$PR_LABELS" | grep -q '"release-deferred"'; then
-            echo "PR is labeled release-deferred: accumulating under Unreleased without cutting a release is intentional."
-            exit 0
-          fi
-
-          # The gate reads sections of the whole file, never a diff: the lines
-          # under `## [Unreleased]` (the release workflow's own count of
-          # pending entries) before and after the PR. They must be empty, which
-          # is what cutting a numbered heading leaves, or free of added lines,
-          # which is an earlier deferred batch this PR keeps or trims. Anything
-          # else is an entry the release workflow will not ship.
-          unreleased() {
-            awk '/^##[[:space:]]+\[Unreleased\]/{f=1;next} /^##[[:space:]]+\[/{f=0} f && NF'
-          }
-          BASE_UNRELEASED=$({ git show "${BASE_SHA}:CHANGELOG.md" 2>/dev/null || true; } | unreleased)
-          HEAD_UNRELEASED=$(unreleased < CHANGELOG.md)
-
-          if [ -z "$HEAD_UNRELEASED" ]; then
-            echo "Nothing is left under [Unreleased]: the PR cuts a release or adds no entries."
-            exit 0
-          fi
-          # Lines only removed or kept (an entry withdrawn from a deferred
-          # batch) add nothing to the release backlog.
-          ADDED=$(comm -13 <(printf '%s\n' "$BASE_UNRELEASED" | sort -u) <(printf '%s\n' "$HEAD_UNRELEASED" | sort -u))
-          if [ -z "$ADDED" ]; then
-            echo "This PR adds nothing under [Unreleased]: gate satisfied."
-            exit 0
-          fi
-
-          echo "::error::CHANGELOG.md leaves lines under '## [Unreleased]' that this PR added or changed, and does not move them under a numbered '## [X.Y.Z]' release heading. The Release workflow on main will silently skip this work and no image will be published."
-          echo ""
-          echo "Two ways to fix:"
-          echo "  1. Promote the Unreleased entries by adding '## [X.Y.Z] - YYYY-MM-DD' below the '## [Unreleased]' line in this PR."
-          echo "  2. If you intentionally want to batch this work into a future release, label this PR 'release-deferred'."
-          exit 1
+        run: python3 -I .ci-tools/scripts/ci/changelog.py check
