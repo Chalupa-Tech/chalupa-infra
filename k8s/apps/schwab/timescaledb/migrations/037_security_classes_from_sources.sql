@@ -9,7 +9,9 @@
 --
 -- It refuses the whole list when a row is not as it was measured, or when the facts that give its new class are not stored:
 -- then the snapshot would not give that class either. Pause the id job before the merge and turn it on again only after
--- this file is recorded and the next snapshot is checked. scripts/timescaledb/undo-037-security-classes.sql puts the 49 back.
+-- this file is recorded and the next snapshot is checked. It does not ask whether the job is paused: with the job on, this
+-- file is what keeps the ids. scripts/timescaledb/undo-037-security-classes.sql puts the 49 back, and has the query for any
+-- other security that would change kind (one first listed after 2026-12-21).
 --
 -- It does nothing on a database built anew (no securities yet; it runs there before 041), or where all 49 are done.
 SET LOCAL search_path = pg_catalog, pg_temp;
@@ -42,9 +44,15 @@ BEGIN
   IF (SELECT count(*) FROM fix f JOIN public.securities s USING (security_id) WHERE s.security_class = f.now) = (SELECT count(*) FROM fix) THEN
     RETURN;   -- a lost ledger runs this file again
   END IF;
-  IF EXISTS (SELECT 1 FROM public.listing_snapshot_complete_runs c
-              WHERE c.snapshot_date > coalesce((SELECT max(d.snapshot_date) FROM public.security_id_runs d), '-infinity'::date)) THEN
-    RAISE EXCEPTION '037: a complete listing run is not read by the id job yet';
+  -- Read after this file, a run typed by name would give the 49 new ids. One typed by the sources already is as it should be.
+  SELECT string_agg(DISTINCT c.snapshot_date::text, ', ') INTO bad
+    FROM public.listing_snapshot_complete_runs c
+   WHERE c.snapshot_date > coalesce((SELECT max(d.snapshot_date) FROM public.security_id_runs d), '-infinity'::date)
+     AND EXISTS (SELECT 1 FROM public.listing_snapshots l JOIN fix f ON f.symbol = l.symbol
+                  WHERE l.run_id = c.run_id AND l.source IN ('nasdaqlisted', 'otherlisted') AND l.security_class <> f.now);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION '037: the id job has not read the listing of % yet, which is typed by name', bad
+      USING HINT = 'Let the job read it first. If a later listing is typed by the sources already, do not: skip the date instead, SELECT public.assign_security_ids(NULL, jsonb_build_object(''skip'', ''YYYY-MM-DD'')).';
   END IF;
   SELECT c.run_id INTO latest FROM public.listing_snapshot_complete_runs c ORDER BY c.snapshot_date DESC, c.completed_at DESC, c.run_id LIMIT 1;
   -- Each is still the security, the class and the listed symbol it was measured as, and the facts that give its new class are stored.

@@ -1106,6 +1106,8 @@ spec:
         # Kubernetes skips leaves no Job, so CronJobFailed says nothing. 50
         # hours is two nights missed. max_over_time keeps the time across a
         # restart of the store, which drops the series until the next message.
+        # It is when a message was last handled: one that stores few or no rows
+        # fails the feed's Job instead, or counts as skipped.
         - alert: AssetTypesStale
           expr: |
             (
@@ -1117,8 +1119,8 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "Schwab's asset types have not been stored for two nights"
-            description: "go-market-store has stored no market.asset_types message for over 50 hours. After 7 days without one, new listings are typed by their names alone, and a security whose type then changes gets a new id. `kubectl -n schwab-ddowell get cronjob,jobs | grep asset-types` (daily, 8:15 PM New York): it failed, missed its slot, is suspended, or is gone, as after a rollback of go-schwab-feed below v0.28.0. If its last Job succeeded, look at go-market-store and its consumer market-store. Starting a Job from the CronJob at any hour repairs it."
+            summary: "No asset types from Schwab for two nights"
+            description: "go-market-store has handled no market.asset_types message for over 50 hours. After 7 days without one, new listings are typed by their names alone, and a security whose type then changes gets a new id. `kubectl -n schwab-ddowell get cronjob,jobs | grep asset-types` (daily, 8:15 PM New York): it failed, missed its slot or is suspended: fix that and start a Job from the CronJob, at any hour. If it is gone, go-schwab-feed was rolled back below v0.28.0 and has to go forward again. If its last Job succeeded, look at go-market-store and its consumer market-store."
 
         - alert: PriceFetchFailed
           expr: |

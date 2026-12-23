@@ -1,7 +1,8 @@
 -- Puts back the 49 classes migration 037 corrected, for turning LISTING_TYPES_FROM_SOURCES off again (market-data phase 54a).
 -- Typed by name again, each of the 49 would change kind and get a new security id. In this order:
 --   1. pause the id job:  SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'assign_security_ids';
---   2. turn LISTING_TYPES_FROM_SOURCES off in k8s/apps/schwab/go-market-store/values.yaml and merge
+--   2. turn LISTING_TYPES_FROM_SOURCES off (listings.typesFromSources in k8s/apps/schwab/go-market-store/values.yaml),
+--      merge, and check the new go-market-store pod runs with it
 --   3. run this file as the superuser, in one transaction:  psql -1 -v ON_ERROR_STOP=1 -d market -f <this file>
 --   4. after the next complete snapshot, before the job is turned on again, look for others the name types as another kind:
 --      a security first listed while the switch was on is not among the 49.
@@ -14,7 +15,12 @@
 --          JOIN kind a ON a.class = s.security_class JOIN kind b ON b.class = l.security_class
 --         WHERE y.source = 'listing' AND y.valid_to IS NULL AND a.k <> b.k;
 --   5. turn the job on again (scheduled => true)
--- It refuses while the job is on. A row that no longer has the class 037 gave it is left as it is and named in a notice.
+-- It refuses while the job is on, and while a listing typed with the switch on is still to be read: the job would read it
+-- after this file and give the 49 new ids. A row that no longer has the class 037 gave it is left and named in a notice.
+--
+-- To turn the switch on again later, 037 has to run again, and the ledger says it has: pause the job, delete its row
+-- (DELETE FROM migrations.schema_migrations WHERE name = '037_security_classes_from_sources.sql'), merge the switch, sync the
+-- timescaledb app, and see 037 recorded before the job is turned on.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
 DO $$
@@ -42,6 +48,15 @@ BEGIN
     (11021, 'SQM', 'common', 'adr'), (11118, 'STM', 'common', 'adr'), (11466, 'TGS', 'common', 'adr'), (11539, 'TKC', 'common', 'adr'),
     (11578, 'TM', 'common', 'adr'), (11871, 'TV', 'common', 'adr'), (12032, 'UMC', 'common', 'adr'), (12609, 'WDH', 'right', 'adr'),
     (12681, 'WIT', 'common', 'adr');
+  SELECT string_agg(DISTINCT c.snapshot_date::text, ', ') INTO other
+    FROM public.listing_snapshot_complete_runs c
+   WHERE c.snapshot_date > coalesce((SELECT max(d.snapshot_date) FROM public.security_id_runs d), '-infinity'::date)
+     AND EXISTS (SELECT 1 FROM public.listing_snapshots l JOIN fix f ON f.symbol = l.symbol
+                  WHERE l.run_id = c.run_id AND l.source IN ('nasdaqlisted', 'otherlisted') AND l.security_class = f.now);
+  IF other IS NOT NULL THEN
+    RAISE EXCEPTION 'undo 037: the id job has not read the listing of % yet, which is typed with the switch on', other
+      USING HINT = 'Skip each such date, the earliest first: SELECT public.assign_security_ids(NULL, jsonb_build_object(''skip'', ''YYYY-MM-DD'')).';
+  END IF;
   SELECT string_agg(f.symbol || ' ' || coalesce(s.security_class, 'gone'), ', ' ORDER BY f.symbol) INTO other
     FROM fix f LEFT JOIN public.securities s USING (security_id) WHERE s.security_class IS DISTINCT FROM f.now;
   UPDATE public.securities s SET security_class = f.was FROM fix f WHERE f.security_id = s.security_id AND s.security_class = f.now;

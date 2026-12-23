@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Market migration 037 corrects 49 securities whose type changes from one kind to another, so they keep their ids.
   Pause the security id job before this merges; it is turned on again after the first snapshot is checked.
 - `scripts/timescaledb/undo-037-security-classes.sql`, for turning the switch off again: by itself that would give the 49 new ids.
-- Alert `AssetTypesStale` (warning): no asset types stored from Schwab for two nights.
+- Alert `AssetTypesStale` (warning): no asset types from Schwab for two nights.
 
 ### Added (data-estate phase 3v: a rig trial can run beside the licensed rows)
 
