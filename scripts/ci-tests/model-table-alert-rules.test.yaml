@@ -1275,6 +1275,104 @@ tests:
         alertname: RawDailyPricesMissed
         exp_alerts: []
 
+  # Time 0 is Thursday 00:00 UTC, so the evening before is Wednesday's.
+  - name: 'instruments: an evening with no success fires until the next slot nears'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '-90000x1500'
+      - series: 'kube_cronjob_created{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '-900000x1500'
+    alert_rule_test:
+      - eval_time: 2h40m
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+      - eval_time: 2h50m
+        alertname: InstrumentSnapshotMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              cronjob: go-schwab-feed-instruments
+              severity: warning
+      - eval_time: 21h50m
+        alertname: InstrumentSnapshotMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              cronjob: go-schwab-feed-instruments
+              severity: warning
+      - eval_time: 22h10m
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+
+  - name: 'instruments: the first slot succeeded, at 22:50 UTC in summer'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '-4200x1500'
+      - series: 'kube_cronjob_created{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '-900000x1500'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+
+  - name: 'instruments: the second slot succeeded, at 01:50 UTC in winter'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '-90000x109 6600x1390'
+      - series: 'kube_cronjob_created{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '-900000x1500'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+
+  - name: 'instruments: a CronJob that never succeeded is timed from its creation'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '-900000x1500'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              cronjob: go-schwab-feed-instruments
+              severity: warning
+
+  - name: 'instruments: no run is due on Sunday evening or Sunday'
+    interval: 1m
+    start_timestamp: 1797724800
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="schwab-ddowell", cronjob="go-schwab-feed-instruments"}'
+        values: '1797634200x3000'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+
+  - name: 'instruments: no CronJob yet is quiet'
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{namespace="schwab-ddowell", job="go-market-store", pod="ms-1"}'
+        values: '0x1500'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: InstrumentSnapshotMissed
+        exp_alerts: []
+
   # The store catches up on the last run at 01:30 UTC; the poller never ran.
   - name: 'the day before completing late does not hide a day with no run'
     interval: 1m

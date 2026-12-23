@@ -58,6 +58,7 @@ Views are left out, and so are the streams, which hold a message only until it i
 
 | Table | Used for | Rows |
 |---|---|---:|
+| [instrument_snapshots](timescaledb/instrument_snapshots.yaml) | Schwab's fundamentals of each stock of the price universe and each watched symbol (market cap, float, margins, ratios, dividend dates, average volumes), one row per symbol and session day, so that what we could know of a company on a day can be read back (market-data phase 43a). | - |
 | [nyse_closures](timescaledb/nyse_closures.yaml) | Every weekday the NYSE does not trade, one row per date, so a service can tell a market day from a holiday without asking Schwab (notifications phase 3). | - |
 | [schwab_asset_types](timescaledb/schwab_asset_types.yaml) | Each listed symbol's asset type as Schwab's quote gives it (assetMainType EQUITY; assetSubType COE, ADR, GDR, CEF, ETF, ETN, PRF, UIT, WAR, RGT, or none), one row per observation, so the listing snapshot can type a security whose name says nothing about what it is (market-data phase 54). | - |
 | [sharadar_checks](timescaledb/sharadar_checks.yaml) | What the weekly comparison of our data with Sharadar's counts (security types, S&P 500 members, and coverage and prices day by day), so a rise in what the two disagree on is seen without reading a licensed row (data-estate phase 3m). | - |

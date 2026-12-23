@@ -40,6 +40,10 @@ schema:
     physicalName: market.asset_types
     physicalType: subject
     description: "The Schwab asset type of each symbol of the latest listing snapshot's exchange files that is not an ETF or a test issue and that Schwab answers with a main type, at most 500 a message (a request of 20 or more symbols answered with types for under half publishes nothing), every evening at 20:15 New York (market-data phase 54); published by go-schwab-feed's `feed asset-types`, Publisher.PublishAssetTypes (internal/feed/publisher.go), stored in schwab_asset_types."
+  - name: market.instrument.<symbol>
+    physicalName: market.instrument.>
+    physicalType: subject
+    description: "Schwab's fundamentals of one symbol (/instruments, projection fundamental) as typed fields and as sent, about 5,400 messages after the close of every session day (market-data phase 43a, from go-schwab-feed v0.30.0); published by go-schwab-feed's `feed instruments`, Publisher.PublishInstrument (internal/feed/publisher.go), stored in instrument_snapshots."
   - name: market.account
     physicalName: market.account
     physicalType: subject
@@ -60,7 +64,7 @@ customProperties:
   - property: producer
     value: go-schwab-feed, Publisher.publish (internal/feed/publisher.go:57); it also declares the stream (NewPublisher, publisher.go:35)
   - property: transport
-    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types from its phase-54 release, when the claim below gains it), market-store-options (market.options.>), market-store-account (market.account, market.orders)
+    value: stream SCHWAB_MARKET, subjects market.>; durables market-store (market.history.>, market.quote.>, market.orders, market.transactions, market.movers.>, market.fundamental.>; live since go-market-store v0.24.0, 2026-12-18; market.asset_types from its phase-54 release and market.instrument.> from its phase-43a release, when the claim below gains them), market-store-options (market.options.>), market-store-account (market.account, market.orders)
   - property: readers
     value:
       - "go-market-store durable market-store (internal/consumer/consumer.go:63)"
