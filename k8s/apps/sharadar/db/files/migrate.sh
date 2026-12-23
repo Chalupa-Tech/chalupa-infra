@@ -61,9 +61,10 @@ CREATE TABLE IF NOT EXISTS migrations.schema_migrations (
   applied_at timestamptz NOT NULL DEFAULT now(),
   baseline   boolean NOT NULL DEFAULT false
 );
--- The application roles hold pg_write_all_data, which ignores table grants but
--- not row-level security. With RLS on and no policy they can neither read nor
--- forge ledger rows; superusers (this Job) bypass it.
+-- With row-level security on, a role without a policy can neither read nor
+-- forge ledger rows, whatever it is granted; superusers (this Job) bypass it.
+-- The one policy, in the market database, lets go-market-store's login read
+-- the names (its migration 042).
 ALTER TABLE migrations.schema_migrations ENABLE ROW LEVEL SECURITY;
 DO \$\$ BEGIN
   IF (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'migrations') <> current_user

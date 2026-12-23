@@ -60,6 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NATS refuses nothing until it requires logins (phase 3c), so both are silent until then.
   `scripts/ci-tests/nats-refusal-lines-test.sh` feeds the counter lines that nats-server 2.12.15 wrote.
 
+### Added (platform phase 159: go-market-store can read which migrations have run)
+
+- Market migration 042: go-market-store's login reads the names in `migrations.schema_migrations`, and nothing else in that schema, so its update can wait for the migrations it needs (`docs/deploy-needs.md`).
+
 ### Changed (data-estate phase 3w: two layout flaws of the Sharadar database)
 
 - Sharadar migration 004: an index on `actions` by security and date, since the rig reads it for 50 securities at a time and each read scanned all 735,000 rows; and `metrics` is compressed across securities, since batches by security held one row each and made it four times larger than uncompressed (37.5 MB against 9.6 MB, measured on the live database on 2026-12-21). No row changes.
