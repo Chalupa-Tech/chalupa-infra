@@ -165,7 +165,9 @@ BEGIN
   PERFORM migrations.add_policy_047('public.statement_values'::regclass);
 END $$;
 
+-- squawk-ignore ban-drop-function
 DROP FUNCTION migrations.make_hypertable_047(regclass);
+-- squawk-ignore ban-drop-function
 DROP FUNCTION migrations.add_policy_047(regclass);
 
 -- Every version of every fact, with names, and known_at: when a reader could have had it.
