@@ -4,7 +4,7 @@
 # needs no session credential), checks the Pod Security label on the
 # namespaces sessions may create pods in, checks the canary exists, and
 # looks for the canary's form in VictoriaLogs and in VictoriaMetrics' label
-# values. Anything that gets through fails the Job, and KubeJobFailed fires.
+# values. Anything that gets through fails the Job, and CronJobFailed fires.
 # The machine half (the admin kubeconfig, the SSH key, the OpenBao token,
 # the transcripts) is chalupa-brain's scripts/sharadar_lockout_probe.py,
 # which has to run where sessions run.

@@ -144,6 +144,10 @@ jobs:
             alertrules:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
+              - 'scripts/ci-tests/job-alert-rules*'
+              - 'scripts/ci-tests/alert-link-test.sh'
+              # job-alert-rules-test.sh reads every Job manifest and TTL.
+              - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
               - 'scripts/ci-tests/option-run-alert-rules*'
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
@@ -154,6 +158,11 @@ jobs:
               - 'scripts/ci-tests/mesh-path-alert*'
               - 'scripts/ci-tests/deployment-replicas-alert*'
               - 'scripts/ci-tests/market-database-alert*'
+              - 'scripts/ci-tests/sharadar-update-alert*'
+              # The update alert's test reads the jobs chart's schedules, the Longhorn backup
+              # test both charts' claim labels.
+              - 'k8s/apps/sharadar/jobs/**'
+              - 'k8s/apps/sharadar/db/**'
               - 'scripts/ci-tests/replace-replica-test.sh'
               - 'scripts/timescaledb/replace-replica.sh'
               # The replica-lag alert's threshold is checked against this chart.
@@ -573,6 +582,21 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/market-database-alert-test.sh
           scripts/ci-tests/replace-replica-test.sh
+
+      # Same job (its name is a status check): data-estate phase 3fb.
+      - name: Test the Sharadar update's alert
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/sharadar-update-alert-test.sh
+
+      # Same job (its name is a status check): alert-triage phase-27.
+      - name: Test the failed-Job and held-rollout rules
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/job-alert-rules-test.sh
+
+      - name: Test that every alert's link fits Discord
+        run: scripts/ci-tests/alert-link-test.sh
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py

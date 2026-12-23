@@ -18,6 +18,14 @@ spec:
   enableSuperuserAccess: true
   imageName: {{ .Values.image.name }}
 
+  # Onto the claim: the weekly trim and nothing else (data-estate phase 3fb). The nightly loads
+  # write and free space, and a volume keeps what is freed until it is trimmed. Never a backup
+  # group: the rows are licensed (longhorn chart, `trim-only`).
+  inheritedMetadata:
+    labels:
+      recurring-job.longhorn.io/source: enabled
+      recurring-job-group.longhorn.io/trim-only: enabled
+
   storage:
     size: {{ .Values.storage.size }}
     storageClass: {{ .Values.storage.storageClass }}
