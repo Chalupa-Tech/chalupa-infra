@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 43a: Schwab's fundamentals, every session day)
+
+- Market migration 043: table `instrument_snapshots`, Schwab's `/instruments` fundamentals of each stock of the price universe and each watched symbol, one row per symbol and session day (about 5,400 a day), with the answer as sent in `raw`.
+  go-market-store's phase-43a release writes it, and go-schwab-feed v0.30.0 sends it: merge this first, then release the store, then the feed.
+- CronJob `go-schwab-feed-instruments` at 6:45 and 8:45 PM New York, Monday to Friday, rendered only beside feed v0.30.0 or later. The second slot adds what the first one lacked.
+- Alert `InstrumentSnapshotMissed` (warning): neither run succeeded last evening. Schwab serves the current values only, so a day not recorded by midnight New York is lost.
+- Data contract `instrument_snapshots`, proposed until the table is live.
+
 ### Changed (market-data phase 54a: a security keeps its id when only its type is read differently)
 
 - Market migration 044: the security id job takes one symbol under the same name for the same security whatever its type.
@@ -83,6 +91,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two Longhorn settings that were live but set by hand are in the chart: `remove-snapshots-during-filesystem-trim` and `snapshot-max-count`.
 - Alert `LonghornRoomLow`: a node has under 15 GiB left to promise to new volumes, or its disk figures are missing. They come from Longhorn's node records through a new small exporter, `longhorn-state-metrics`.
 - Alert `LonghornDiskFilling`: a Longhorn disk is over 65% used, before the 75% at which Longhorn stops placing replicas.
+
+### Added (platform phase 159: a deploy waits for the migration it needs)
+
+- A service names the migrations a version needs in `deploy/needs.yaml` in its own repository, and the release run copies the file beside the chart's `values.yaml` in the commit that changes the version (`docs/deploy-needs.md`). A service without the file deploys as before.
+- `scripts/deploy-needs/check.py` checks that every migration named in the tree exists. It runs on every pull request, and in the release run before the deploy merges. A file it cannot read fails.
+- A deploy pull request whose migration is not merged stays open with the label `waiting`, and `deploy-waiting.yml` merges it after the push to `main` that brings the migration.
+- go-market-store's chart waits, before each update, until the migrations it names have run (a PreSync Job of at most two minutes). Its Argo CD app retries for about a day, on the newest commit.
+- `user-apps` apps can be paused as `core-apps` apps can (`docs/runbooks/argocd-pause-app.md`).
+- The data register reads an ApplicationSet list that has its own template when that template changes only the retry of a failed sync. Any other change in it is refused as before.
+
+### Fixed (platform phase 159)
+
+- The comments in `core-apps-appset.yaml` and `user-apps-appset.yaml` said that lower waves deploy first. They order nothing, because progressive syncs are off.
 
 ### Added (market-data phase 51: the market database records its slow queries)
 

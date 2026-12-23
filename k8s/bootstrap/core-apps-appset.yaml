@@ -5,9 +5,13 @@
 # below and merge to main. ArgoCD detects the change and deploys
 # automatically — no scripts, no manual apply, no intervention.
 #
-# Sync waves control rollout ordering. Lower waves deploy first and must
-# be healthy before higher waves start. This prevents cascading failures
-# when a commit touches multiple components (e.g. cluster-wide limit changes).
+# The waves below order nothing today. Argo CD reads the `wave` labels and the
+# RollingSync steps only with progressive syncs on, and they are off, so every
+# app syncs by itself as soon as main changes: one commit that touches several
+# components rolls them all out at once. Turning the feature on would also turn
+# off automated sync on every app it orders (chalupa-brain
+# workstreams/platform/briefs/2026-12-deploy-on-merge.md, design B). The waves
+# are kept as a grouping, from what depends on nothing to what depends on most:
 #
 # Wave 0: Storage + PKI (foundations everything depends on)
 # Wave 1: Secrets + identity (apps need secrets before starting)
