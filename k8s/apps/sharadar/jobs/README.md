@@ -6,7 +6,7 @@ The Jobs over the licensed Sharadar data. Nothing here starts by itself except `
 
 `update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes verified pulls past the newest seven nightly and two weekly. `p1`, `x1`, `p2` and every diff stay for good.
 
-It fails, and the pull stays unverified, when a download or a load fails. The next night's run downloads its own pull and then loads the unfinished one first, so no day is lost while someone looks.
+It fails when a download or a load fails. After a failed **load** the next night's run downloads its own pull and then loads the waiting one first, so no day is lost while someone looks. A **download** that did not finish is not resumed: the next night deletes it, and the revisions the vendor made that day are gone. To keep them, start the Job again before midnight UTC (5:00 PM Mountain standard time): `kubectl -n sharadar create job --from=cronjob/update update-retry`.
 A table that would retire more than 1% of its rows stops the pull (the log says which table, with counts). After finding out why, run that pull's load by hand with `load.py load --pull <name> --allow-retired <table>` (a `w` pull also takes `--tickers-pull <the d pull of that day>`), from a Job made of the `load-p2` template with its arguments changed and its image set to `update.tag` (`image.tag`'s loader has no `--allow-retired`).
 `SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
 

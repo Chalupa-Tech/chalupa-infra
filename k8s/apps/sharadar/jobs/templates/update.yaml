@@ -1,7 +1,7 @@
 {{- /*
 The nightly update (data-estate phase 3fb; py-ranking-rig scripts/sharadar_load/daily.py): the full
-pull, loaded, and the older pulls deleted. One attempt: a failure leaves its pull unverified, and
-the next night's run loads that one first. README: "update".
+pull, loaded, and the older pulls deleted. One attempt: a pull that downloaded whole and failed to
+load is loaded first by the next night's run; one that did not download whole is not. README: "update".
 */}}
 {{- $v := .Values }}
 {{- $u := .Values.update }}
