@@ -3118,6 +3118,7 @@ bad046 "a list one name long" "place 3 of 2" "$start046; $(score046 $P2 1 2 BBB)
 bad046 "a name added once the whole was checked" "place 3 of 2" "$start046; $(score046 $P2 1 2 BBB); SET CONSTRAINTS ALL IMMEDIATE; $(score046 $P2 1 3 CCC)"
 bad046 "a score before its list, in one statement" "a list that is not there" "$(run046 $P2 1 1); WITH l AS ($(list046 $P2 1 1)) $(score046 $P2 1 1 AAA)"
 bad046 "a list with a place left out" "another number of names" "$(run046 $P2 1 1); $(list046 $P2 1 2); $(model046 $P2 1 1); $(score046 $P2 1 2 AAA)"
+bad046 "a list of no model" "a list that no model ranked" "$(run046 $P2 1 0); $(list046 $P2 1 1); $(score046 $P2 1 1 AAA)"
 bad046 "a run without its model" "another number of lists or models" "$(run046 $P2 1 1); $(list046 $P2 1 1); $(score046 $P2 1 1 AAA)"
 bad046 "a second list of one" "place 2 of 1" "$(run046 $P2 1 1); $(list046 $P2 1 1); $(list046 $P2 2 1)"
 bad046 "a score of a list that is not there" "a list that is not there" "$(run046 $P2 1 1); $(score046 $P2 1 1 AAA)"

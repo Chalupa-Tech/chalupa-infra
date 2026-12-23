@@ -169,6 +169,12 @@ BEGIN
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'a practice ranking holds another number of names than it says, in %', bad USING ERRCODE = 'check_violation';
   END IF;
+  SELECT string_agg(l.list_id, ', ') INTO bad FROM public.practice_ranking_lists l
+   WHERE l.run_id = NEW.run_id
+     AND NOT EXISTS (SELECT 1 FROM public.practice_ranking_models m WHERE m.run_id = l.run_id AND m.list_no = l.list_no);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'a practice ranking has a list that no model ranked: %', bad USING ERRCODE = 'check_violation';
+  END IF;
   IF NEW.ids_as_of IS NOT NULL
      AND NOT EXISTS (SELECT 1 FROM public.security_id_runs d WHERE d.snapshot_date = NEW.ids_as_of AND NOT d.skipped) THEN
     RAISE EXCEPTION 'a practice ranking has ids as of %, whose listing was not read', NEW.ids_as_of USING ERRCODE = 'check_violation';
