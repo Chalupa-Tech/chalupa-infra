@@ -92,7 +92,7 @@ routes = am["route"]["routes"]
 route = next(r for r in routes if r["receiver"] == "discord-job-warning")
 matcher = re.fullmatch(r'alertname =~ "([^"]+)"', route["matchers"][0]).group(1)
 assert sorted(matcher.split("|")) == sorted(job_alerts), matcher
-assert {"job_name", "created_day"} <= set(route["group_by"]), "one group per failure, or an old one is repeated beside a new one"
+assert {"namespace", "job_name", "created_day"} <= set(route["group_by"]), "one group per failure, or an old one is repeated beside a new one"
 # The first route that matches wins: none above may take these alerts.
 for earlier in routes[:routes.index(route)]:
     assert not any(m.startswith("severity") for m in earlier["matchers"]), "a severity route precedes the Job route"

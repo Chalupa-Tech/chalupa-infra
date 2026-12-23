@@ -804,3 +804,17 @@ tests:
       - eval_time: 90m
         alertname: CronJobFailed
         exp_alerts: []
+
+  - name: 'a hand-made Job that only starts like the earnings load: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-event-feed-earnings-history-1-dry"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-event-feed-earnings-history-1-dry"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-event-feed-earnings-history-1-dry", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
