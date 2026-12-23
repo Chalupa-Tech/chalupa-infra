@@ -133,23 +133,23 @@ class Check(Case):
         self.passes({**CODE, OWN: ENTRY}, base={"CHANGELOG.md": OLD_FORM})
 
     def test_an_entry_reworded_or_withdrawn_alone(self):
-        self.passes({"changes/other.md": ENTRY + "- more\n"}, base={"changes/other.md": ENTRY})
+        self.passes({"changes/other.md": ENTRY}, base={"changes/other.md": OTHER})
         for change in ({}, CODE):
             with self.subTest(change=change):
                 gone = {**change, OWN: ENTRY, "changes/other.md": None}
-                self.fails("released with no note", gone, base={"changes/other.md": OTHER})
+                self.fails("released without its note", gone, base={"changes/other.md": OTHER})
                 self.passes(gone, base={"changes/other.md": OTHER}, labels='["changelog-entry-withdrawn"]')
 
     def test_an_entry_moved_under_its_version(self):
         # The recovery the failed release asks for, and the same without the text.
         moved = CUT.replace("- second\n", "- second\n\n" + OTHER)
         self.passes({"CHANGELOG.md": moved, "changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
-        self.fails("released with no note", {"changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
+        self.fails("released without its note", {"changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
         # Under the version before, or one already tagged, no release names it.
         older = CUT.replace("- first\n", "- first\n\n" + OTHER)
-        self.fails("released with no note", {"CHANGELOG.md": older, "changes/other.md": None},
+        self.fails("released without its note", {"CHANGELOG.md": older, "changes/other.md": None},
                    base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
-        self.fails("released with no note", {"CHANGELOG.md": moved, "changes/other.md": None},
+        self.fails("released without its note", {"CHANGELOG.md": moved, "changes/other.md": None},
                    base={"CHANGELOG.md": CUT, "changes/other.md": OTHER}, tag="v0.2.0")
 
     def test_a_version_with_no_notes_is_not_a_release(self):
@@ -158,8 +158,15 @@ class Check(Case):
 
     def test_undoing_the_move(self):
         back = {".github/workflows/ci.yml": "on: push\n", "CHANGELOG.md": BASE + "\n", OWN: None}
-        self.fails("released with no note", back, base={OWN: ENTRY}, files=False)
+        self.fails("released without its note", back, base={OWN: ENTRY}, files=False)
         self.passes(back, base={OWN: ENTRY}, files=False, labels='["changelog-entry-withdrawn"]')
+
+    def test_another_entry_rewritten_beside_a_change_of_ones_own(self):
+        self.fails("released without its note", {**CODE, OWN: ENTRY, "changes/other.md": ENTRY},
+                   base={"changes/other.md": OTHER})
+
+    def test_a_version_already_tagged_is_not_a_release(self):
+        self.fails("Every PR needs", {**CODE, "CHANGELOG.md": CUT}, tag="v0.2.0")
 
     def test_the_same_text_as_another_entry(self):
         self.passes({**CODE, OWN: ENTRY}, base={"changes/other.md": ENTRY})
@@ -199,7 +206,7 @@ class Check(Case):
         self.fails("Every PR needs", {**CODE, "changes/other.md": ENTRY + "- more\n"}, base={"changes/other.md": ENTRY})
         for text in (ENTRY, ENTRY + "- more\n"):
             with self.subTest(text=text):
-                self.fails("released with no note", {**CODE, "changes/other.md": None, OWN: text},
+                self.fails("released without its note", {**CODE, "changes/other.md": None, OWN: text},
                            base={"changes/other.md": ENTRY})
 
     def test_the_name_it_suggests_is_one_it_accepts(self):
@@ -247,7 +254,7 @@ class Check(Case):
     def test_an_entry_an_earlier_pull_request_of_the_branch_left(self):
         self.fails("Every PR needs", CODE, base={OWN: ENTRY})
         self.passes({**CODE, OWN: ENTRY + "- more\n"}, base={OWN: ENTRY})
-        self.fails("add to what it says", {**CODE, OWN: OTHER}, base={OWN: ENTRY})
+        self.fails("released without its note", {**CODE, OWN: OTHER}, base={OWN: ENTRY})
 
     def test_an_executable_is_no_entry(self):
         self.commit({"CHANGELOG.md": BASE, OWN: ENTRY})

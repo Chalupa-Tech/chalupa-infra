@@ -209,37 +209,34 @@ def check(base, files, release_gate, labels, branch):
     except Bad:
         before = ""
     added = [line for line in unreleased(now) if line not in unreleased(before)]
+    others = [p for p in changed if p != CHANGELOG and not p.startswith(f"{FOLDER}/")]
+    # The version the release tags next: the newest one, while it has no tag.
     version, notes = newest(now)
+    if version and git("tag", "-l", f"v{version}"):
+        version, notes = None, ""
 
-    # What another change is to be released with leaves only for the notes of
-    # the version the release will tag next.
-    pending = notes if version and not git("tag", "-l", f"v{version}") else ""
-    lost = [p for p in changed if p in before_there and p not in now_there
-            and text_at(base, p).strip("\n") not in pending]
+    # A waiting entry leaves only for that version's notes. Rewording one is a
+    # pull request of its own; one with other changes may only add to it.
+    lost = [p for p in changed if p in before_there and text_at(base, p).strip("\n") not in notes
+            and (p not in now_there or (others and text_at(base, p).strip("\n") not in text_at("HEAD", p)))]
     if lost and WITHDRAWN not in labels:
-        raise Bad(f"This PR deletes {', '.join(lost)}, and the text is not under a version of {CHANGELOG} that waits "
-                  f"for its tag: the change would be released with no note. To withdraw it on purpose, label the PR "
-                  f"'{WITHDRAWN}'.")
+        raise Bad(f"This PR deletes or rewrites {', '.join(lost)}, and the text is not under a version of {CHANGELOG} "
+                  "that waits for its tag: the change would be released without its note. Put the text back, or, to "
+                  f"withdraw it on purpose, label the PR '{WITHDRAWN}'.")
 
     mine = False
     if files:
         entries = read_entries("HEAD")
         own = f"{FOLDER}/{re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('-._') or 'entry'}.md"
         mine = own in entries and own in changed
-        # A note an earlier PR of this branch, or of a branch with a name
-        # written the same way, left there waits for the release too.
-        if mine and own in before_there and text_at(base, own).strip("\n") not in entries[own]:
-            mine = False
         if added:
             raise Bad(f"This PR adds lines under '## [Unreleased]' in {CHANGELOG}, which conflict with every other "
                       f"PR that does. Move them to a file of their own in {FOLDER}/.")
-        # A release cut in this PR: the newest section is a version of its own.
+        # A release cut in this PR.
         cut = version and version not in VERSION_RE.findall(before) and says_something(notes)
         if cut and entries:
             raise Bad(f"This PR adds version {version} to {CHANGELOG} and leaves {len(entries)} waiting in {FOLDER}/ "
                       f"({', '.join(entries)}): the release would not name them. Move them under the version.")
-        # Correcting or withdrawing an entry, and a promotion, change nothing else.
-        others = [p for p in changed if p != CHANGELOG and not p.startswith(f"{FOLDER}/")]
         if others and not mine and not cut:
             raise Bad(f"Every PR needs a changelog entry of its own: add {own}, starting with a section such as "
                       "'### Added'. If the file is there already, add to what it says.")
