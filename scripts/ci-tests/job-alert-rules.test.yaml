@@ -1,0 +1,820 @@
+# Cases for job-alert-rules-test.sh: which failed Jobs alert, and a held rollout.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: 'a scheduled Job fails: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="openbao", job_name="openbao-snapshot-29966610", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="openbao", job_name="openbao-snapshot-29966610"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="openbao", job_name="openbao-snapshot-29966610"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="openbao", job_name="openbao-snapshot-29966610", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: openbao
+              job_name: openbao-snapshot-29966610
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'the weekly lockout probe fails: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="lockout-probe", job_name="lockout-probe-29964360", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="lockout-probe", job_name="lockout-probe-29964360"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="lockout-probe", job_name="lockout-probe-29964360"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="lockout-probe", job_name="lockout-probe-29964360", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: lockout-probe
+              job_name: lockout-probe-29964360
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a one-off ranking Job fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-trial-36c5d664"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-trial-36c5d664"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-trial-36c5d664"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-trial-36c5d664", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a one-off sharadar Job fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="rig-counts-4fcafc75"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="rig-counts-4fcafc75"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="sharadar", job_name="rig-counts-4fcafc75"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="rig-counts-4fcafc75", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a Job started by hand from a CronJob fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="load-first-1", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="load-first-1"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="sharadar", job_name="load-first-1"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="load-first-1", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a manual run of the lockout probe fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="lockout-probe", job_name="lockout-probe-manual-072836", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="lockout-probe", job_name="lockout-probe-manual-072836"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="lockout-probe", job_name="lockout-probe-manual-072836"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="lockout-probe", job_name="lockout-probe-manual-072836", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a price Job started by hand fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-605-catchup", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-605-catchup"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-605-catchup"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-605-catchup", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'an ownerless price Job fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-45-dry"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-45-dry"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-45-dry"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-45-dry", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a filings load applied by hand fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-event-feed-filings-history"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-event-feed-filings-history"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-event-feed-filings-history"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-event-feed-filings-history", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a scheduled price load fails: its own alert only'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              job_name: go-schwab-feed-prices-29966475
+              severity: warning
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a scheduled month-end load fails: its own alert only'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-month-end-29966475", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-month-end-29966475"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-month-end-29966475"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-month-end-29966475", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              job_name: go-schwab-feed-prices-month-end-29966475
+              severity: warning
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'the scheduled forward log check fails: its own alert only'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-log-29965875", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-log-29965875"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-log-29965875"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-verify-log-29965875", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              job_name: rig-verify-log-29965875
+              severity: error
+
+  - name: 'a forward log check started by hand fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-log-by-hand", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-log-by-hand"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-log-by-hand"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-verify-log-by-hand", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a pod failed and the retry passed: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="openbao", job_name="offsite-copy-29966730", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="openbao", job_name="offsite-copy-29966730"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="openbao", job_name="offsite-copy-29966730"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'the market migration hook fails: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="timescaledb-migrate", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: schwab-ddowell
+              job_name: timescaledb-migrate
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'the sharadar migration hook fails: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="sharadar-db-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="sharadar-db-migrate"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="sharadar", job_name="sharadar-db-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="sharadar-db-migrate", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: sharadar-db-migrate
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'the store PreSync wait fails: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: schwab-ddowell
+              job_name: go-market-store-wait-for-migrations
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'the canary seed fails: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="canary-seed"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="canary-seed"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="sharadar", job_name="canary-seed"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="canary-seed", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: sharadar
+              job_name: canary-seed
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a chart hook fails: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="cert-manager", job_name="cert-manager-startupapicheck"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="cert-manager", job_name="cert-manager-startupapicheck"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="cert-manager", job_name="cert-manager-startupapicheck"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="cert-manager", job_name="cert-manager-startupapicheck", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: cert-manager
+              job_name: cert-manager-startupapicheck
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a database replica cannot join: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="timescaledb-3-join", owner_kind="Cluster"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="timescaledb-3-join"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="schwab-ddowell", job_name="timescaledb-3-join"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="timescaledb-3-join", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: schwab-ddowell
+              job_name: timescaledb-3-join
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a rehearsal restore fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="db-replicas-20261219-131749", job_name="replicas-2-join", owner_kind="Cluster"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="db-replicas-20261219-131749", job_name="replicas-2-join"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="db-replicas-20261219-131749", job_name="replicas-2-join"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="db-replicas-20261219-131749", job_name="replicas-2-join", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'the k3s Helm install fails: one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="kube-system", job_name="helm-install-traefik", owner_kind="HelmChart"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="kube-system", job_name="helm-install-traefik"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="kube-system", job_name="helm-install-traefik"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="kube-system", job_name="helm-install-traefik", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: kube-system
+              job_name: helm-install-traefik
+              severity: warning
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ForwardLogCheckFailed
+        exp_alerts: []
+
+  - name: 'a held rollout says nothing for a day, then alerts'
+    interval: 5m
+    input_series:
+      - series: 'kube_statefulset_status_current_revision{namespace="nats", statefulset="nats", job="kube-state-metrics", revision="nats-old"}'
+        values: '1x400'
+      - series: 'kube_statefulset_status_update_revision{namespace="nats", statefulset="nats", job="kube-state-metrics", revision="nats-new"}'
+        values: '1x400'
+      - series: 'kube_statefulset_replicas{namespace="nats", statefulset="nats", job="kube-state-metrics"}'
+        values: '3x400'
+      - series: 'kube_statefulset_status_replicas_updated{namespace="nats", statefulset="nats", job="kube-state-metrics"}'
+        values: '1x400'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: KubeStatefulSetUpdateNotRolledOut
+        exp_alerts: []
+      - eval_time: 23h55m
+        alertname: KubeStatefulSetUpdateNotRolledOut
+        exp_alerts: []
+      - eval_time: 24h5m
+        alertname: KubeStatefulSetUpdateNotRolledOut
+        exp_alerts:
+          - exp_labels:
+              namespace: nats
+              statefulset: nats
+              job: kube-state-metrics
+              severity: warning
+
+  - name: 'a rollout finished the same evening never alerts'
+    interval: 5m
+    input_series:
+      - series: 'kube_statefulset_status_current_revision{namespace="nats", statefulset="nats", job="kube-state-metrics", revision="nats-old"}'
+        values: '1x400'
+      - series: 'kube_statefulset_status_update_revision{namespace="nats", statefulset="nats", job="kube-state-metrics", revision="nats-new"}'
+        values: '1x400'
+      - series: 'kube_statefulset_replicas{namespace="nats", statefulset="nats", job="kube-state-metrics"}'
+        values: '3x400'
+      - series: 'kube_statefulset_status_replicas_updated{namespace="nats", statefulset="nats", job="kube-state-metrics"}'
+        values: '1x60 3x340'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: KubeStatefulSetUpdateNotRolledOut
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: KubeStatefulSetUpdateNotRolledOut
+        exp_alerts: []
+
+  - name: 'a 30 minute metrics gap does not resolve a failed Job'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="openbao", job_name="openbao-snapshot-29966610", owner_kind="CronJob"}'
+        values: '1x60 _x30 1x60'
+      - series: 'kube_job_failed{namespace="openbao", job_name="openbao-snapshot-29966610", condition="true"}'
+        values: '1x60 _x30 1x60'
+      - series: 'kube_job_created{namespace="openbao", job_name="openbao-snapshot-29966610"}'
+        values: '0x60 _x30 0x60'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: openbao
+              job_name: openbao-snapshot-29966610
+              severity: warning
+
+  - name: 'a scheduled Job running 13 hours alerts'
+    interval: 5m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475", owner_kind="CronJob"}'
+        values: '1x200'
+      - series: 'kube_job_status_start_time{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475", job="kube-state-metrics"}'
+        values: '0x200'
+      - series: 'kube_job_status_active{namespace="schwab-ddowell", job_name="go-schwab-feed-prices-29966475", job="kube-state-metrics"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 11h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+      - eval_time: 13h
+        alertname: KubeJobNotCompleted
+        exp_alerts:
+          - exp_labels:
+              namespace: schwab-ddowell
+              job_name: go-schwab-feed-prices-29966475
+              severity: warning
+
+  - name: 'a one-off sampler running 13 hours does not'
+    interval: 5m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="instr-sampler-600"}'
+        values: '1x200'
+      - series: 'kube_job_status_start_time{namespace="schwab-ddowell", job_name="instr-sampler-600", job="kube-state-metrics"}'
+        values: '0x200'
+      - series: 'kube_job_status_active{namespace="schwab-ddowell", job_name="instr-sampler-600", job="kube-state-metrics"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 11h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+      - eval_time: 13h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+
+  - name: 'a long load started by hand from a CronJob does not'
+    interval: 5m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="load-first-1", owner_kind="CronJob"}'
+        values: '1x200'
+      - series: 'kube_job_status_start_time{namespace="sharadar", job_name="load-first-1", job="kube-state-metrics"}'
+        values: '0x200'
+      - series: 'kube_job_status_active{namespace="sharadar", job_name="load-first-1", job="kube-state-metrics"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 11h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+      - eval_time: 13h
+        alertname: KubeJobNotCompleted
+        exp_alerts: []
+
+  - name: 'a hand run named with a date does not alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="openbao", job_name="offsite-copy-20261223", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="openbao", job_name="offsite-copy-20261223", condition="true"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="openbao", job_name="offsite-copy-20261223"}'
+        values: '0x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a hook ArgoCD keeps retrying is one alert'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations"}'
+        values: '100x9 700x9 1300x45 4000x120'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-market-store-wait-for-migrations", condition="true"}'
+        values: '1x5 _x4 1x5 _x4 1x5 _x40 1x5'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: schwab-ddowell
+              job_name: go-market-store-wait-for-migrations
+              severity: warning
+      - eval_time: 22m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: schwab-ddowell
+              job_name: go-market-store-wait-for-migrations
+              severity: warning
+      - eval_time: 60m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: schwab-ddowell
+              job_name: go-market-store-wait-for-migrations
+              severity: warning
+
+  - name: 'the scratch migration made by hand fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="sharadar-scratch-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="sharadar-scratch-migrate"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="sharadar-scratch-migrate", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'the scratch database made by hand fails to start: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="sharadar", job_name="sharadar-scratch-1-initdb", owner_kind="Cluster"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="sharadar", job_name="sharadar-scratch-1-initdb"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="sharadar", job_name="sharadar-scratch-1-initdb", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a hand-made canary-seed in another namespace: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="canary-seed"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="canary-seed", condition="true"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="canary-seed"}'
+        values: '0x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a hand-made Job named like a hook: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="observability", job_name="grafana-private-org-debug"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="observability", job_name="grafana-private-org-debug", condition="true"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="observability", job_name="grafana-private-org-debug"}'
+        values: '0x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a later deploy that replaces a failed hook and fails again is announced'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="timescaledb-migrate"}'
+        values: '100x59 90000x120'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="timescaledb-migrate", condition="true"}'
+        values: '1x59 _x5 1x114'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts:
+          - exp_labels:
+              created_day: '0'
+              namespace: schwab-ddowell
+              job_name: timescaledb-migrate
+              severity: warning
+          - exp_labels:
+              created_day: '1'
+              namespace: schwab-ddowell
+              job_name: timescaledb-migrate
+              severity: warning
+
+  - name: 'a hook name in a tenant namespace that runs no hooks: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-tbigelow", job_name="timescaledb-migrate"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-tbigelow", job_name="timescaledb-migrate"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="schwab-tbigelow", job_name="timescaledb-migrate", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+
+  - name: 'a hand-made Job that only starts like the earnings load: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="schwab-ddowell", job_name="go-event-feed-earnings-history-1-dry"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="schwab-ddowell", job_name="go-event-feed-earnings-history-1-dry"}'
+        values: '0x180'
+      - series: 'kube_job_failed{namespace="schwab-ddowell", job_name="go-event-feed-earnings-history-1-dry", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []

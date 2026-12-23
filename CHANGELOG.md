@@ -7,11 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added (market-data phase 54a: security types from Schwab and the SEC, switched on)
+### Added (data-estate phase 3zl: practice rankings are kept in the database)
 
-- go-market-store types the daily listing snapshot by Schwab's asset type and the SEC's filings as well as the name (`listings.typesFromSources`, `LISTING_TYPES_FROM_SOURCES`): closed-end funds are `fund`, business development companies `bdc`, and AT&T, Visa and about 40 other companies are `common` instead of `other`.
-  About 49 securities change from one kind to another and keep their ids, on and off again, by market migration 044: it must have run first.
-- Alert `AssetTypesStale` (warning): no asset types from Schwab for two nights.
+- Market migration 046: tables `practice_ranking_runs`, `_lists`, `_models` and `_scores`, one run of `rig preview` whole or not at all, insert-only, free data only, and with no key to or from the forward log. `practice_ranking_change(from, to)` says what changed between two runs.
+- Login `practice_ranking_writer`, which can insert into and read those four tables and nothing else. The rig's Job template does not name it: `rig_job.py` adds it to the Jobs that store a preview.
+  **Before the merge**: seed its password in OpenBao (`k8s/apps/ranking-rig/README.md`). The merge's own deploy (Ansible, `openbao_setup`) writes policy `ranking-rig-practice-policy`. A managed role whose Secret is missing stops CloudNativePG's reconcile of every role.
+- Data contracts for the four tables, proposed until they are live.
+
+### Added (market-data phase 55: which companies issue Schedule K-1s)
+
+- Market migration 045: `listing_snapshots` and `listing_snapshots_latest` get `k1_status`, `k1_basis` and `k1_accession`.
+  They say whether a listed company sends its holders a Schedule K-1, what said so, and the annual report it was read from.
+  Every row reads NULL (not known) until go-market-store's and go-event-feed's phase-55 releases write them: merge this first, then the store, then the poller.
 
 ### Added (platform phase 98b: backups for the Sharadar files and the rig's ledger)
 

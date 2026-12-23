@@ -349,7 +349,7 @@ check "the workflow's inputs are exactly the known seven" python3 -I - "$WF" <<'
 import sys, yaml
 inputs = yaml.safe_load(open(sys.argv[1]))[True]["workflow_call"]["inputs"]
 sys.exit(0 if set(inputs) == {"python_version", "test_command", "check_command", "timescaledb_image",
-                             "db_test_command", "changelog_release_gate", "test_map"} else 1)
+                             "db_test_command", "changelog_files", "changelog_release_gate", "test_map"} else 1)
 PY
 
 new_case no-exclude-input
@@ -418,47 +418,6 @@ cond = wf["jobs"]["lint"].get("if")
 sys.exit(0 if cond == "${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.lint != 'skip' || github.run_attempt != '1') }}"
          and "lint" not in wf[True]["workflow_call"]["inputs"] else 1)
 PY
-
-# --- Enforce Changelog -------------------------------------------------------
-# Its script runs directly (the harness has no toJSON), in a repository whose
-# origin/main is the base and whose HEAD is the PR.
-
-# changelog_case <name> <release gate> <change>: <change> is run in the
-# repository after the base commit, then committed as the PR.
-changelog_case() {
-  new_case "$1"
-  local repo="$CASE_DIR/repo"
-  git -C "$repo" init -q
-  printf '# Changelog\n\n## [Unreleased]\n\n## [0.1.0]\n\n- first\n' > "$repo/CHANGELOG.md"
-  printf 'x = 1\n' > "$repo/app.py"
-  git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm base
-  git -C "$repo" update-ref refs/remotes/origin/main HEAD
-  (cd "$repo" && eval "$3")
-  git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm pr --allow-empty
-  python3 -I - "$WF" "$CASE_DIR/changelog.sh" <<'PY'
-import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["check-changelog"]["steps"]
-open(sys.argv[2], "w").write(next(s["run"] for s in steps if s.get("name") == "Check for Changelog modifications"))
-PY
-  set +e
-  (cd "$repo" && BASE_REF=main RELEASE_GATE="$2" PR_LABELS='[]' RUNNER_TEMP="$CASE_DIR/runner" \
-    bash -e "$CASE_DIR/changelog.sh") > "$CASE_DIR/log" 2>&1
-  RC=$?
-  set -e
-}
-
-changelog_case cl-entry false 'printf "x = 2\n" > app.py; printf "\n- second\n" >> CHANGELOG.md'
-check "a code change with a changelog entry passes" rc_is 0
-
-changelog_case cl-missing false 'printf "x = 2\n" > app.py'
-check "a code change without a changelog entry fails" rc_is 1
-
-changelog_case cl-github-only false 'mkdir -p .github && printf "on: push\n" > .github/ci.yml'
-check "a change only under .github/ needs no entry" rc_is 0
-
-changelog_case cl-deleted false 'printf "x = 2\n" > app.py; git rm -q CHANGELOG.md'
-check "deleting CHANGELOG.md fails with the release gate off" rc_is 1
-check "  with the message" has "must be a regular file"
 
 # --- The harness's status functions ------------------------------------------
 

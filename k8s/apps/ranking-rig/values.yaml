@@ -7,7 +7,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/py-ranking-rig
-  tag: v0.17.0
+  tag: v0.18.0
 
 # One ReadWriteOnce volume holds the four storage roots, as subdirectories:
 # the counted ledger and the exports (eval), the cache, the state (revocations,
@@ -58,6 +58,12 @@ database:
   writer:
     user: forward_log_writer
     secretPath: "secret/data/schwab-ddowell/timescaledb/forward_log_writer"
+  # Practice rankings' writer (data-estate phase 3zl): INSERT and SELECT on
+  # practice_ranking_* only. Not in the Job template: `rig_job.py` adds the
+  # Secret to the Jobs that store a preview, and to no other. Seeded as above;
+  # policy ranking-rig-practice-policy.
+  practiceWriter:
+    secretPath: "secret/data/schwab-ddowell/timescaledb/practice_ranking_writer"
   # For the egress rule: the database pods' namespace and CloudNativePG cluster.
   namespace: schwab-ddowell
   cluster: timescaledb

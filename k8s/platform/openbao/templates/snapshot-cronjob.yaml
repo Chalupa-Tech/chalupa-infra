@@ -7,7 +7,7 @@
 # 2. upload (curl image): PUT the file into the openbao-snapshots bucket
 #    with SigV4. The MinIO user can only put objects; MinIO expires them.
 #
-# Failure is caught by CronJobFailed; a job that stops running at all is
+# A failed scheduled run is caught by CronJobFailed; a job that stops running is
 # caught by the staleness clause in BackupsUnhealthy.
 apiVersion: v1
 kind: ServiceAccount
