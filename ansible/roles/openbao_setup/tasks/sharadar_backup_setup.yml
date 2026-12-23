@@ -1,0 +1,45 @@
+---
+# Keys of the encrypted Sharadar backup (platform phase 98b).
+#
+# The jobs chart's ExternalSecret (k8s/apps/sharadar/jobs) reads one path: the
+# MinIO key that can add and read objects in the sharadar-backup bucket, and
+# the rclone crypt password and salt its job encrypts with. The policy and the
+# role are the namespace's own (sharadar-reader-policy, platform_setup.yml).
+# Ansible Vault (in git) is the copy that survives losing OpenBao or the site;
+# without the password and salt the backup cannot be read.
+#
+# Included from main.yml, and on its own from
+# playbooks/control-plane-backups.yml (--tags sharadar-backup). The MinIO user
+# is made by minio.yml --tags minio-access. Idempotent.
+
+# The seed task below hides its output (no_log), so a missing vault value
+# would fail it with no reason given. Check by name first; values are not
+# printed.
+- name: Check the Sharadar backup keys are in Ansible Vault
+  ansible.builtin.assert:
+    that:
+      - vault_minio_sharadar_backup_secret_key is defined and vault_minio_sharadar_backup_secret_key | length >= 8
+      - vault_sharadar_backup_crypt_password is defined and vault_sharadar_backup_crypt_password | length > 0
+      - vault_sharadar_backup_crypt_salt is defined and vault_sharadar_backup_crypt_salt | length > 0
+    fail_msg: >-
+      One of vault_minio_sharadar_backup_secret_key,
+      vault_sharadar_backup_crypt_password, vault_sharadar_backup_crypt_salt
+      is missing or empty in inventory/group_vars/all/vault.yml (platform
+      phase 98b).
+    quiet: true
+
+- name: Seed the Sharadar backup keys at secret/sharadar/backup
+  ansible.builtin.uri:
+    url: "{{ openbao_url }}/v1/secret/data/sharadar/backup"
+    method: POST
+    headers:
+      X-Vault-Token: "{{ openbao_setup_root_token }}"
+    body_format: json
+    body:
+      data:
+        access_key: "{{ minio_sharadar_backup_access_key }}"
+        secret_key: "{{ minio_sharadar_backup_secret_key }}"
+        crypt_password: "{{ sharadar_backup_crypt_password }}"
+        crypt_salt: "{{ sharadar_backup_crypt_salt }}"
+    status_code: [200, 204]
+  no_log: true
