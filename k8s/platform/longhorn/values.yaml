@@ -39,8 +39,7 @@ longhorn:
     backupTargetCredentialSecret: longhorn-backup-target
     # A recurring backup attaches a detached volume, backs it up and detaches it
     # (data-estate phase 1zy). Without it Longhorn 1.7 skips detached volumes, and
-    # sharadar/sharadar-data is attached only while one of its Jobs runs
-    # (out of its group until its backups are encrypted, platform phase-98a).
+    # ranking-rig/ranking-rig-data is attached only while one of its Jobs runs.
     # Every other claim in a backup group is attached by its workload already.
     allowRecurringJobWhileVolumeDetached: true
 
@@ -95,8 +94,9 @@ backup:
 #   backup-7d:  vmsingle (observability values), VictoriaLogs and VictoriaTraces
 #               server volumes (their values, persistentVolume.extraLabels)
 #   backup-14d: Grafana (observability values), NATS x3 (nats values, pvc.merge);
-#               sharadar/sharadar-data rejoins once the backups are
-#               encrypted (platform phase-98a; the sharadar chart's backupGroup)
+#               ranking-rig/ranking-rig-data (its chart's storage.backupGroup).
+# Not sharadar/sharadar-data, nor any volume with licensed rows: these backups
+# are not encrypted. The sharadar chart's `backup` job encrypts those files.
 # A StatefulSet's claim template reaches only claims created after the
 # StatefulSet itself; LonghornBackupMissing fires for any listed PVC that
 # stops being backed up.

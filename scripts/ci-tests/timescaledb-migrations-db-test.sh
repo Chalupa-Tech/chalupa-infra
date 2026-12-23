@@ -2956,6 +2956,45 @@ grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for a
 sql "DROP TABLE nyse_closures"
 out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
 
+echo "== go-market-store's login reads which migrations have run, and nothing else in that schema; no other login does (042)"
+all042="$(sql "SELECT string_agg(name, ',' ORDER BY name COLLATE \"C\") FROM migrations.schema_migrations")"
+# As the PreSync Job of k8s/apps/schwab/go-market-store asks.
+[ "$(sql "SET ROLE marketstore; SELECT name FROM migrations.schema_migrations" | LC_ALL=C sort | paste -sd , -)" = "$all042" ] \
+  || fail "042: marketstore does not see every applied migration"
+for stmt in "SELECT checksum FROM migrations.schema_migrations" "SELECT applied_at FROM migrations.schema_migrations" \
+            "SELECT * FROM migrations.schema_migrations" \
+            "INSERT INTO migrations.schema_migrations (name, checksum) VALUES ('999_x.sql', 'y')" \
+            "UPDATE migrations.schema_migrations SET name = name" "DELETE FROM migrations.schema_migrations" \
+            "TRUNCATE migrations.schema_migrations" "CREATE TABLE migrations.x (i int)"; do
+  if out="$(sql "SET ROLE marketstore; $stmt" 2>&1)"; then fail "042: marketstore could run: $stmt"; fi
+  grep -q 'permission denied' <<<"$out" || fail "042: marketstore was refused '$stmt' for another reason: $out"
+done
+[ "$(sql "SELECT has_function_privilege('marketstore', 'migrations.create_restricted_schema(name, name, name[], name[])', 'EXECUTE')")" = f ] \
+  || fail "042: marketstore may create a restricted schema"
+# Every other login the Cluster manages (here they are made NOLOGIN, so the chart is asked).
+others042="$(RENDER="$work/render.yaml" python3 -I -c '
+import os, yaml
+c = [d for d in yaml.safe_load_all(open(os.environ["RENDER"])) if d and d["kind"] == "Cluster"][0]
+print(*sorted(r["name"] for r in c["spec"]["managed"]["roles"] if r.get("login") and r["name"] != "marketstore"))')"
+[ "$(wc -w <<<"$others042" | tr -d ' ')" -ge 9 ] || fail "042: only these other logins were found: $others042"
+for role in $others042; do
+  if out="$(sql "SET ROLE $role; SELECT name FROM migrations.schema_migrations" 2>&1)"; then fail "042: $role can read the ledger"; fi
+  grep -q 'permission denied' <<<"$out" || fail "042: $role was refused for another reason: $out"
+done
+# The only thing in the schema that is not the superuser's alone is that one column.
+[ "$(sql "SELECT coalesce(string_agg(DISTINCT c.relname || coalesce('.' || a.attname, ''), ','), '') FROM pg_class c
+          LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attacl IS NOT NULL
+          WHERE c.relnamespace = 'migrations'::regnamespace AND (a.attname IS NOT NULL
+            OR EXISTS (SELECT FROM aclexplode(c.relacl) x WHERE x.grantee <> c.relowner))")" = schema_migrations.name ] \
+  || fail "042: something else in schema migrations is granted"
+echo "== 042 can run again, and the Job still records a migration"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '042_read_applied_migrations.sql'"
+if [ "$(sql "SET ROLE marketstore; SELECT count(*) FROM migrations.schema_migrations WHERE name = '042_read_applied_migrations.sql'")" != 0 ]; then
+  fail "042: marketstore sees a migration that is not recorded"
+fi
+out="$(migrate 2>&1)" || fail "042 did not apply again: $out"
+[ "$(sql "SET ROLE marketstore; SELECT count(*) FROM migrations.schema_migrations")" = "$all" ] || fail "042: marketstore does not see it after the second run"
+
 echo "== a day's Schwab fundamentals: the store adds rows and changes none, the feed reads them (043)"
 inst043() { sql "SET ROLE ${1}; $2"; }
 row043="INSERT INTO public.instrument_snapshots (source, symbol, snapshot_date, observed_at, received_at, market_cap, raw)"
@@ -2987,6 +3026,57 @@ if out="$(migrate 2>&1)"; then fail "043 took a table with another key: $out"; f
 grep -q 'without the primary key' <<<"$out" || fail "043 failed for another reason: $out"
 sql "DROP TABLE public.instrument_snapshots"
 out="$(migrate 2>&1)" || fail "043 did not apply again: $out"
+
+echo "== which companies issue Schedule K-1s: three columns on the listing rows and their view (045)"
+run045="$(sql "SELECT gen_random_uuid()")"
+sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$run045', '2091-04-14', 'loading')"
+row045() { # row045 SOURCE SYMBOL STATUS BASIS ACCESSION, each of the last three as SQL
+  sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, security_class, k1_status, k1_basis, k1_accession, raw, received_at)
+       VALUES ('$run045', '2091-04-14', '$1', '$2', 'other', $3, $4, $5, '{}', now())"; }
+# Each fact go-event-feed sends. go-market-store holds a copy of the check and compares that with its own list.
+while read -r source symbol status basis accession; do
+  row045 "$source" "$symbol" "$status" "$basis" "$accession" || fail "045: $source $status/$basis was refused"
+done <<'EOS'
+sec_company_tickers Sissuer 'issuer' 'report' '0-1'
+sec_company_tickers Scorporation 'corporation' 'report' '0-1'
+sec_company_tickers Sreviewed 'corporation' 'reviewed' '0-1'
+sec_company_tickers Sreviewed2 'corporation' 'reviewed' NULL
+sec_company_tickers Ssilent 'undecided' 'silent' '0-1'
+sec_company_tickers Sunclear 'undecided' 'unclear' '0-1'
+sec_company_tickers Snoreport 'undecided' 'no_report' NULL
+sec_company_tickers Snotread 'undecided' 'not_read' NULL
+sec_company_tickers Snone 'none' 'no_sign' NULL
+sec_company_tickers SNULL NULL NULL NULL
+otherlisted Xcandidate 'candidate' 'name' NULL
+otherlisted Xnone 'none' 'no_sign' NULL
+EOS
+while read -r source status basis accession; do
+  if out="$(row045 "$source" BAD "$status" "$basis" "$accession" 2>&1)"; then fail "045: $source $status/$basis/$accession was stored"; fi
+  grep -q listing_snapshots_k1_status_check <<<"$out" || fail "045: wrong refusal of $source $status/$basis: $out"
+done <<'EOS'
+sec_company_tickers 'candidate' 'name' NULL
+sec_company_tickers 'maybe' 'report' '0-1'
+sec_company_tickers 'corporation' 'not_read' NULL
+sec_company_tickers 'corporation' 'report' NULL
+sec_company_tickers 'corporation' 'report' ''
+sec_company_tickers 'undecided' 'unclear' NULL
+sec_company_tickers 'issuer' NULL NULL
+sec_company_tickers NULL 'report' '0-1'
+otherlisted 'issuer' 'report' '0-1'
+nasdaqlisted 'corporation' 'report' '0-1'
+EOS
+have045() { sql "SELECT string_agg(symbol || ' ' || coalesce(k1_status, '-'), ', ' ORDER BY symbol) FROM ${1:-listing_snapshots} WHERE snapshot_date = '2091-04-14'"; }
+want045="SNULL -, Scorporation corporation, Sissuer issuer, Snone none, Snoreport undecided, Snotread undecided, Sreviewed corporation, Sreviewed2 corporation, Ssilent undecided, Sunclear undecided, Xcandidate candidate, Xnone none"
+[ "$(sql "SELECT count(*) FROM listing_snapshots WHERE run_id = '$run045'")" = 12 ] || fail "045: rows stored"
+sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
+     VALUES ('$run045', '2091-04-14', '{\"sec_company_tickers\": 10, \"otherlisted\": 2}', 'complete', now())"
+[ "$(sql "SELECT string_agg(symbol || ' ' || coalesce(k1_status, '-'), ', ' ORDER BY symbol COLLATE \"C\") FROM listing_snapshots_latest WHERE snapshot_date = '2091-04-14'")" = "$want045" ] || fail "045: the view gives $(have045 listing_snapshots_latest)"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '045_k1_issuers.sql'"
+before045="$(have045)"
+out="$(migrate 2>&1)" || fail "045 re-run: $out"
+[ "$(have045)" = "$before045" ] || fail "045 re-run changed the rows"
+[ "$(sql "SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.listing_snapshots'::regclass AND conname = 'listing_snapshots_k1_status_check'")" = 1 ] || fail "045: the check is not there once"
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE run_id = '$run045'; DELETE FROM listing_snapshots WHERE run_id = '$run045'"
 
 echo "== the data register's catalog queries run on this database, with a planned job on no table and two tables with no chunk"
 sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"

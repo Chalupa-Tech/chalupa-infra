@@ -133,6 +133,8 @@ tests:
         values: '1x20'
       - series: 'kube_persistentvolumeclaim_info{volumename="v6", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
         values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v8", persistentvolumeclaim="ranking-rig-data", namespace="ranking-rig"}'
+        values: '1x20'
       - series: 'kube_persistentvolumeclaim_info{volumename="v7", persistentvolumeclaim="nats-js-nats-2", namespace="nats"}'
         values: '1x20'
     alert_rule_test:
@@ -154,6 +156,8 @@ tests:
       - series: 'kube_persistentvolumeclaim_info{volumename="v5", persistentvolumeclaim="nats-js-nats-0", namespace="nats"}'
         values: '1x20'
       - series: 'kube_persistentvolumeclaim_info{volumename="v6", persistentvolumeclaim="nats-js-nats-1", namespace="nats"}'
+        values: '1x20'
+      - series: 'kube_persistentvolumeclaim_info{volumename="v8", persistentvolumeclaim="ranking-rig-data", namespace="ranking-rig"}'
         values: '1x20'
       - series: 'kube_persistentvolumeclaim_info{volumename="v7", persistentvolumeclaim="nats-js-nats-2", namespace="other"}'
         values: '1x20'
@@ -178,8 +182,9 @@ tests:
           - exp_labels: {severity: warning, volume: v5, pvc: nats-js-nats-0, pvc_namespace: nats}
           - exp_labels: {severity: warning, volume: v6, pvc: nats-js-nats-1, pvc_namespace: nats}
           - exp_labels: {severity: warning, volume: v7, pvc: nats-js-nats-2, pvc_namespace: nats}
+          - exp_labels: {severity: warning, volume: v8, pvc: ranking-rig-data, pvc_namespace: ranking-rig}
 
-  - name: kube-state-metrics gone entirely fires Unwatched for all seven claims
+  - name: kube-state-metrics gone entirely fires Unwatched for all eight claims
     interval: 30m
     input_series:
       - series: 'up{job="other"}'
@@ -195,6 +200,7 @@ tests:
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-0, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-1, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-2, namespace: nats}
+          - exp_labels: {severity: warning, persistentvolumeclaim: ranking-rig-data, namespace: ranking-rig}
       - eval_time: 2h30m
         alertname: LonghornBackupMissing
         exp_alerts: []
@@ -253,6 +259,7 @@ tests:
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-0, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-1, namespace: nats}
           - exp_labels: {severity: warning, persistentvolumeclaim: nats-js-nats-2, namespace: nats}
+          - exp_labels: {severity: warning, persistentvolumeclaim: ranking-rig-data, namespace: ranking-rig}
 
   # Review sweep: a metrics gap 28h back must not make an old backup look new.
   # b1 completed at 0 and nothing since; longhorn_backup_state has a gap
@@ -273,3 +280,71 @@ tests:
         alertname: LonghornBackupMissing
         exp_alerts:
           - exp_labels: {severity: warning, volume: pvc-g, pvc: observability-grafana, pvc_namespace: observability}
+
+  - name: the rig's ledger volume is expected
+    interval: 30m
+    input_series:
+      - series: 'kube_persistentvolumeclaim_info{volumename="pvc-r", persistentvolumeclaim="ranking-rig-data", namespace="ranking-rig"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: LonghornBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, volume: pvc-r, pvc: ranking-rig-data, pvc_namespace: ranking-rig}
+
+  # The value is the time of the last success, in seconds from the test's start.
+  - name: the Sharadar backup, 50h after its last success and not before
+    interval: 30m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="backup"}'
+        values: '3600x120'
+    alert_rule_test:
+      - eval_time: 52h30m
+        alertname: SharadarBackupMissing
+        exp_alerts: []
+      - eval_time: 54h
+        alertname: SharadarBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}
+
+  - name: one missed night of the Sharadar backup is quiet
+    interval: 30m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="backup"}'
+        values: '0x95 172800x60'
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: SharadarBackupMissing
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: SharadarBackupMissing
+        exp_alerts: []
+
+  - name: a Sharadar backup that never succeeded, or whose CronJob is gone
+    interval: 30m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="openbao", cronjob="offsite-copy"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: SharadarBackupMissing
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: SharadarBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}
+
+  - name: an overdue Sharadar backup keeps firing when its metric is lost
+    interval: 30m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar", cronjob="backup"}'
+        values: '0x110'
+    alert_rule_test:
+      - eval_time: 54h
+        alertname: SharadarBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}
+      - eval_time: 56h
+        alertname: SharadarBackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: backup}

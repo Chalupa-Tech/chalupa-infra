@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 55: which companies issue Schedule K-1s)
+
+- Market migration 045: `listing_snapshots` and `listing_snapshots_latest` get `k1_status`, `k1_basis` and `k1_accession`.
+  They say whether a listed company sends its holders a Schedule K-1, what said so, and the annual report it was read from.
+  Every row reads NULL (not known) until go-market-store's and go-event-feed's phase-55 releases write them: merge this first, then the store, then the poller.
+
+### Added (platform phase 98b: backups for the Sharadar files and the rig's ledger)
+
+- CronJob `backup` in namespace `sharadar` copies the Sharadar pulls and diffs, encrypted by rclone in the pod, to a new MinIO bucket `sharadar-backup` every night. It cannot delete, never overwrites, and fails when a file differs from its backup or a pull is missing. The bucket is not in the off-site copy.
+  `restore-check`, a suspended template, fetches the backup into a scratch volume and checks every file. `scripts/ci-tests/sharadar-backup-test.sh` runs both on made-up files.
+- Alert `SharadarBackupMissing` (warning): no successful `backup` in 50 hours, or none on record.
+- `ranking-rig/ranking-rig-data`, the rig's counted ledger, joins Longhorn's `backup-14d` group, and `LonghornBackupMissing` and `LonghornBackupUnwatched` watch it.
+
 ### Added (market-data phase 43a: Schwab's fundamentals, every session day)
 
 - Market migration 043: table `instrument_snapshots`, Schwab's `/instruments` fundamentals of each stock of the price universe and each watched symbol, one row per symbol and session day (about 5,400 a day), with the answer as sent in `raw`.
@@ -46,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vector counts each login, publish and subscription the NATS server refuses in `vector_nats_refusals_total` (`kind`, `user`), and the alert `NatsRefused` (warning) fires on any.
   NATS refuses nothing until it requires logins (phase 3c), so both are silent until then.
   `scripts/ci-tests/nats-refusal-lines-test.sh` feeds the counter lines that nats-server 2.12.15 wrote.
+
+### Added (platform phase 159: go-market-store can read which migrations have run)
+
+- Market migration 042: go-market-store's login reads the names in `migrations.schema_migrations`, and nothing else in that schema, so its update can wait for the migrations it needs (`docs/deploy-needs.md`).
 
 ### Changed (data-estate phase 3w: two layout flaws of the Sharadar database)
 

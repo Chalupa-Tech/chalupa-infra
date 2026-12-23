@@ -8,6 +8,8 @@ metadata:
   name: ranking-rig-data
   labels:
     {{- include "ranking-rig.labels" . | nindent 4 }}
+    recurring-job.longhorn.io/source: enabled
+    recurring-job-group.longhorn.io/{{ .Values.storage.backupGroup }}: enabled
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
