@@ -47,7 +47,9 @@ vault:
   role: sharadar-role
 
 # The logins, each with its own OpenBao path (secret/data/sharadar/<path>,
-# property password). What each may do: migrations/001 and 002.
+# property password), seeded before the merge that adds it: CloudNativePG stops
+# reconciling every role while one's Secret is missing. What each may do:
+# migrations 001, 002 and 005.
 logins:
   - role: sharadar_loader   # writes: the loader
     path: db-loader
@@ -57,6 +59,9 @@ logins:
     connectionLimit: 4
   - role: sharadar_derived  # reads: the build job that writes `derived` in the market database
     path: db-derived
+    connectionLimit: 4
+  - role: sharadar_rig      # reads: a ranking-rig trial (../jobs, template rig-task)
+    path: db-rig
     connectionLimit: 4
 
 migrations:
