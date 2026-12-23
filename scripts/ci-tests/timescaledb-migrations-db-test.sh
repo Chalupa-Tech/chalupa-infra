@@ -2696,12 +2696,12 @@ sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE run_
 [ "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_name IN ('listing_snapshots', 'listing_snapshots_latest') AND column_name IN ('is_registered_fund', 'is_bdc')")" = 4 ] || fail "041: the SEC's facts are not on the table and its view"
 echo "== a class that changes under one symbol and name is the same security (044)"
 # Names as the exchanges list them, with the class by name (LISTING_TYPES_FROM_SOURCES off) and by Schwab and the SEC (on).
-# CONV's kind changes with its name. LATE4's facts come a day after the others'. AWAY4 is gone the day the switch goes on.
+# CONV's kind changes with its name, NUMB's with its company number. LATE4's facts come a day after the others'. AWAY4 is gone the day the switch goes on.
 off044=("BP|BP p.l.c. Common Stock|common|313807" "AMX|America Movil, S.A.B. de C.V. American Depositary Shares (each representing the right to receive twenty)|right|1129137" "BNS|Bank Nova Scotia Halifax Pfd 3 Ordinary Shares|preferred|9631" "FFC|Flaherty Preferred and Income Securities Fund|preferred|1201935" "TVC|Tennessee Valley Authority Common Stock|common|1376986" "LATE4|Late Facts plc Common Stock|common|170")
 on044=("BP|BP p.l.c. Common Stock|adr|313807" "AMX|America Movil, S.A.B. de C.V. American Depositary Shares (each representing the right to receive twenty)|adr|1129137" "BNS|Bank Nova Scotia Halifax Pfd 3 Ordinary Shares|common|9631" "FFC|Flaherty Preferred and Income Securities Fund|fund|1201935" "TVC|Tennessee Valley Authority Common Stock|other|1376986")
-listing031 2090-04-20 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co 5% Preferred Stock|preferred|171" "AWAY4|Away plc Common Stock|common|172"
-listing031 2090-04-21 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|common|170" "CONV|Convert Co Common Stock|common|171"
-listing031 2090-04-22 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|adr|170" "CONV|Convert Co Common Stock|common|171" "AWAY4|Away plc Common Stock|adr|172"
+listing031 2090-04-20 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co 5% Preferred Stock|preferred|171" "NUMB|Number Co|preferred|173" "AWAY4|Away plc Common Stock|common|172"
+listing031 2090-04-21 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|common|170" "CONV|Convert Co Common Stock|common|171" "NUMB|Number Co|common|174"
+listing031 2090-04-22 "${keep[@]:1}" "${on044[@]}" "LATE4|Late Facts plc Common Stock|adr|170" "CONV|Convert Co Common Stock|common|171" "NUMB|Number Co|common|174" "AWAY4|Away plc Common Stock|adr|172"
 # Without this migration the same listings mint new ids: the unread ones read under 041's function, and rolled back.
 file041="$(ls "$chart"/migrations/041_*.sql)"
 under041() { # under041 WHAT EXPECTED: symbols handed over in each unread listing after 2090-04-20
@@ -2723,10 +2723,10 @@ classes044() { # classes044 WHAT EXPECTED: the stored class of each symbol, whic
   got="$(sql "SELECT string_agg(y.symbol || ' ' || s.security_class, ', ' ORDER BY y.symbol COLLATE \"C\") FROM securities s JOIN security_symbols y USING (security_id) WHERE y.source = 'listing' AND y.valid_to IS NULL AND y.symbol IN ('BP', 'AMX', 'BNS', 'FFC', 'LATE4', 'AWAY4')")"
   [ "$got" = "$2" ] || fail "044: classes after $1: $got"
 }
-under041 "the switch on" "5 1"
+under041 "the switch on" "6 1"
 assign031
 classes044 "the switch on" "AMX adr, AWAY4 adr, BNS common, BP adr, FFC fund, LATE4 adr"
-listing031 2090-04-23 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co Common Stock|common|171" "AWAY4|Away plc Common Stock|common|172"
+listing031 2090-04-23 "${keep[@]:1}" "${off044[@]}" "CONV|Convert Co Common Stock|common|171" "NUMB|Number Co|common|174" "AWAY4|Away plc Common Stock|common|172"
 under041 "the switch off" "6"
 assign031
 classes044 "the switch off" "AMX right, AWAY4 common, BNS preferred, BP common, FFC preferred, LATE4 common"
@@ -2736,7 +2736,8 @@ for s044 in BP AMX BNS FFC TVC LATE4 AWAY4; do
   done
 done
 other031 CONV 2090-04-20 CONV 2090-04-21 "another kind under another name"
-[ "$(sql "SELECT string_agg(minted || ' ' || handed_over, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20'")" = "1 1, 0 0, 0 0" ] || fail "044: ids minted and handed over"
+other031 NUMB 2090-04-20 NUMB 2090-04-21 "another kind with another company number"
+[ "$(sql "SELECT string_agg(minted || ' ' || handed_over, ', ' ORDER BY snapshot_date) FROM security_id_runs WHERE snapshot_date > '2090-04-20'")" = "2 2, 0 0, 0 0" ] || fail "044: ids minted and handed over"
 before044="$(state031)"
 sql "ALTER FUNCTION assign_security_ids(integer, jsonb) OWNER TO marketstore; DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '044'"
 if out="$(migrate 2>&1)"; then fail "044 adopted a function marketstore owns"; fi

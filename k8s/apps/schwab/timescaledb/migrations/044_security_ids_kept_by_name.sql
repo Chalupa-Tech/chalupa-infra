@@ -10,8 +10,8 @@
 -- the same one (ASML, PHG, AEG, MT, LOGI on 2026-12-21) did so because our own rule had changed.
 --
 -- So one symbol under the same name keeps its id whatever its class, from one listing to the next and when it comes back
--- after an absence. The numbers still decide as before: a company matched by name whose number turns out to be another is
--- another. Another kind under another name is still a new id, and so is a symbol renamed on the very day its kind changes.
+-- after an absence. The numbers still decide as before: another kind with another company number is another security, and so
+-- is a company matched by name whose number turns out to be another. Another kind under another name is still a new id, and so is a symbol renamed on the very day its kind changes.
 -- Nothing changes while the class comes from the name alone. This replaces the correction in place that the comments of
 -- 036 and 041 call migration 037: there is none, and the number stays unused.
 --
@@ -137,11 +137,11 @@ BEGIN
     -- The same symbol keeps its id unless another company has it: its name and its number both changed (the name
     -- up to 30 days before or after the number, and to one that starts otherwise), or its number did or is missing under a new name
     -- and the old number is on a symbol that is new today, or the id was matched by name alone and its number turns out
-    -- to be another. A security of another kind is another security, unless the list gives the same name: then only our
-    -- reading of it changed (the class can come from Schwab and the SEC as well as the name).
+    -- to be another. A security of another kind is another security, unless the list gives the same name and no other
+    -- number: then only our reading of it changed (the class can come from Schwab and the SEC as well as the name).
     UPDATE sid_now n SET fresh = false FROM sid_was w
      WHERE w.symbol = n.symbol
-       AND (n.cls = w.cls OR 'other' IN (n.cls, w.cls) OR n.name = w.name)
+       AND (n.cls = w.cls OR 'other' IN (n.cls, w.cls) OR (n.name = w.name AND NOT coalesce(n.cik <> w.cik, false)))
        AND NOT coalesce(n.cik <> w.cik AND w.matched_by_name_on IS NOT NULL, false)
        AND NOT coalesce((n.cik <> w.cik OR (n.name <> w.name AND w.cik_changed_on >= r.snapshot_date - 30)) AND EXISTS (
              SELECT 1 FROM (SELECT CASE WHEN w.name_changed_on >= r.snapshot_date - 30 THEN coalesce(w.former_name, w.name) ELSE w.name END AS old_name) o

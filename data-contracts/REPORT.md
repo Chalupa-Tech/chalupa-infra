@@ -3261,7 +3261,7 @@ Limitations: Created by migration 036_security_types_from_sources.sql. Schwab's 
 
 Our own id for each listed US security, one row each.
 Minted from the daily listing snapshot and nothing else. Find a security through security_symbols by source, symbol and date; the forward log records the id of every pick and ranked name.
-Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. A security that moves among the types common, fund and bdc keeps its id (migration 041); a move to or from any other type but other is a new id. name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql.
+Limitations: Starts on 2026-12-08, the first snapshot, and says nothing about who held a symbol before. When the SEC's file lags a handover, the days until the new number arrives are dated to the old id. Attributes are the newest known, not as of a date. A security that moves among the types common, fund and bdc keeps its id (migration 041); so does one whose type changes in any way under the same symbol and name, unless its company number changes too (migration 044). name holds Nasdaq Trader's content: a purge of its rows from listing_snapshots also needs the steps at the top of migrations/031_security_ids.sql.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -3307,7 +3307,7 @@ Limitations: A date is read once: a later complete run of the same date changes 
 |---|---|
 | Objects | security_id_runs (`public.security_id_runs`) |
 | Replaceability | irreplaceable |
-| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql) |
+| Producer | public.assign_security_ids(), a TimescaleDB job every hour, as postgres (migrations/031_security_ids.sql, 041_fund_and_bdc_types.sql, 044_security_ids_kept_by_name.sql) |
 | Transport | direct |
 | Readers | the guard on the forward log's rows, as forward_log_writer (migration 031); rig record, as rig_reader, for whether the listing of its entries' date was read (Chalupa-Tech/py-ranking-rig rig/forwardlog.py) |
 | Clock | event: snapshot_date, receipt: processed_at |
