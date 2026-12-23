@@ -11,8 +11,8 @@ name: Reusable Python CI
 #         test_command: python3 run_tests.py
 #
 # The caller must trigger on pull_request with
-# types: [opened, edited, synchronize, reopened], because the pr-title job
-# reads the title and has to run again when it is edited.
+# types: [opened, edited, synchronize, reopened], because the title
+# is checked and has to be checked again when it is edited.
 # A caller that sets changelog_release_gate: true must also list `labeled` and
 # `unlabeled`, because the gate reads the release-deferred label and has to run
 # again when it is added or removed.
@@ -46,7 +46,8 @@ name: Reusable Python CI
 # passed on the exact tree they would test, with the same configuration (the
 # pull request's own tree, or the base's for a release PR: version headings, or
 # entry files moved under one by scripts/ci/changelog.py).
-# Always run: Conventional PR Title, Enforce Changelog, the Tests job's
+# Always run: the title and changelog checks (in the Change Scope job; their
+# own jobs run only to fail, as in go-ci-reusable.yml), the Tests job's
 # check_command (it reads main's history and the changed files), so it must
 # not rely on anything test_command leaves behind, and Database Tests (it
 # reads chalupa-infra main's migrations, not only this tree). The caller
@@ -116,37 +117,6 @@ on:
 # starts (and runs everything) rather than failing on a permission it lacks.
 
 jobs:
-  # Kept in step with go-ci-reusable.yml's job of the same name.
-  pr-title:
-    name: Conventional PR Title
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    steps:
-      - name: Validate PR title
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          # release-reusable.yml reads the squash-merge subject (the PR title
-          # by default) for its conventional-commits prefix when it derives
-          # the next version; an untyped subject skips the release silently.
-          # Also accepted: `release: vX.Y.Z`, optionally followed by a
-          # description, the subject release-reusable.yml tells people to use
-          # for a manual release.
-          RE='^(feat|fix|chore|docs|ci|test|refactor|perf|build|style|revert)(\([^)]+\))?!?:[[:space:]].+'
-          RELEASE_RE='^release:[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+([[:space:]].*)?$'
-          if [[ "$TITLE" =~ $RE || "$TITLE" =~ $RELEASE_RE ]]; then
-            echo "PR title OK: $TITLE"
-          else
-            echo "::error::PR title must follow Conventional Commits:"
-            echo "::error::  <type>[(scope)][!]: <subject>"
-            echo "::error::Accepted types: feat, fix, chore, docs, ci, test, refactor, perf, build, style, revert"
-            echo "::error::or, for a manual release: release: vX.Y.Z"
-            echo "::error::Got: $TITLE"
-            exit 1
-          fi
-
   # Decides which heavy jobs this change needs (header comment); kept in step
   # with go-ci-reusable.yml's job of the same name.
   scope:
@@ -157,6 +127,10 @@ jobs:
       config: ${{ steps.scope.outputs.config }}
       tests: ${{ steps.scope.outputs.tests }}
       lint: ${{ steps.scope.outputs.lint }}
+      title: ${{ steps.pr.outputs.title }}
+      title_why: ${{ steps.pr.outputs.title_why }}
+      changelog: ${{ steps.pr.outputs.changelog }}
+      changelog_why: ${{ steps.pr.outputs.changelog_why }}
     steps:
       # The test merge commit, its base and the pull request's commits (the
       # script counts them). Credentials stay: the script lists
@@ -204,6 +178,19 @@ jobs:
             --rules-dir "$RUNNER_TEMP/ci-scope" \
             --rules-path .github/workflows/python-ci-reusable.yml --rules-path lint \
             --job "tests=Tests" --job "lint=Lint"
+
+      # Never fails for what it finds: the two jobs at the end of this file do.
+      # The script is of this workflow's commit, and reads Git objects only.
+      - name: Check the title and the changelog entry
+        id: pr
+        if: ${{ !cancelled() }}
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.base_ref }}
+          CHANGELOG_FILES: ${{ inputs.changelog_files }}
+          RELEASE_GATE: ${{ inputs.changelog_release_gate }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/pr_checks.py"
 
   # The job always runs: check_command does, whatever Change Scope decides;
   # only the test command is skipped.
@@ -547,35 +534,31 @@ jobs:
           echo "::endgroup::"
           sg --severity ERROR --error --strict
 
-  # Kept in step with go-ci-reusable.yml's job of the same name, except that
-  # a deleted CHANGELOG.md fails here whether or not the release gate is on.
+  # Kept in step with go-ci-reusable.yml's jobs of the same names.
+  pr-title:
+    name: Conventional PR Title
+    needs: scope
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.title != 'ok' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions: {}
+    steps:
+      - name: Say why it failed
+        env:
+          WHY: ${{ needs.scope.outputs.title_why }}
+        run: |
+          printf '::error::%s\n' "${WHY:-Change Scope did not get as far as this check. See its log.}"
+          exit 1
+
   check-changelog:
     name: Enforce Changelog
+    needs: scope
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.changelog != 'ok' }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
+    permissions: {}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # Its commit is this workflow's. It reads Git objects only, so what this
-      # directory replaces in the working tree does not matter.
-      - name: Check out the changelog script
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci-tools
-          sparse-checkout: scripts/ci
-          persist-credentials: false
-
-      - name: Check for a changelog entry
+      - name: Say why it failed
         env:
-          BASE_REF: ${{ github.base_ref }}
-          CHANGELOG_FILES: ${{ inputs.changelog_files }}
-          RELEASE_GATE: ${{ inputs.changelog_release_gate }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: python3 -I .ci-tools/scripts/ci/changelog.py check
+          WHY: ${{ needs.scope.outputs.changelog_why }}
+        run: |
+          printf '::error::%s\n' "${WHY:-Change Scope did not get as far as this check. See its log.}"
+          exit 1

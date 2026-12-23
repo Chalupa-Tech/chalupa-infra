@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of scripts/ci/changelog.py: what Enforce Changelog accepts, and that
-both shared CI workflows run it. What the release makes of the entries is
+both shared CI workflows run it, through pr_checks.py, with the title check. What the release makes of the entries is
 release-detect-version-test.sh; a promotion's class is change_scope_test.py."""
 import contextlib
 import io
@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.dont_write_bytecode = True
 import changelog as cl
+import pr_checks
 
 BASE = "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n"
 ENTRY = "### Added\n\n- second\n"
@@ -294,22 +295,98 @@ class Promote(Case):
                 self.assertEqual(Path(path).read_text(), "mine\n")
 
 
+class PrChecks(Case):
+    """The step of the Change Scope job, and the two jobs that read it."""
+
+    def run_step(self, title="feat: x", change=None, env=None):
+        self.fresh()
+        self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n"})
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.commit({**CODE, OWN: ENTRY} if change is None else change)
+        env = {"TITLE": title, "BASE_REF": "main", "CHANGELOG_FILES": "true", "RELEASE_GATE": "false",
+               "PR_LABELS": "[]", "GITHUB_HEAD_REF": "a", "GITHUB_OUTPUT": str(Path("out").resolve()), **(env or {})}
+        p = subprocess.run([sys.executable, "-I", ROOT / "scripts/ci/pr_checks.py"], text=True, capture_output=True,
+                           env={"PATH": os.environ["PATH"], **env})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.log = p.stdout + p.stderr
+        return dict(line.split("=", 1) for line in Path("out").read_text().splitlines())
+
+    def test_both_pass(self):
+        self.assertEqual(self.run_step(), {"title": "ok", "changelog": "ok"})
+
+    def test_titles(self):
+        for title in ("feat: x", "fix(ci)!: x", "revert: x", "release: v1.2.3", "release: v1.2.3 (y)"):
+            with self.subTest(title=title):
+                self.assertIn(title, pr_checks.title({"TITLE": title}))
+        for title in ("", "x", "feat:x", "feat(): x", "Feat: x", "feature: x", "a feat: x", "release: v1.2",
+                      "release: v1.2.3x", "release: 1.2.3"):
+            with self.subTest(title=title), self.assertRaises(cl.Bad):
+                pr_checks.title({"TITLE": title})
+
+    def test_each_is_judged_whatever_the_other_says(self):
+        got = self.run_step("x")
+        self.assertEqual((got["title"], got["changelog"]), ("bad", "ok"))
+        got = self.run_step(change=CODE)
+        self.assertEqual((got["title"], got["changelog"]), ("ok", "bad"))
+        self.assertIn(OWN, got["changelog_why"])
+        got = self.run_step("x", change=CODE)
+        self.assertEqual((got["title"], got["changelog"]), ("bad", "bad"))
+
+    def test_a_check_that_breaks_is_a_failure_and_hides_nothing(self):
+        got = self.run_step("x", env={"PR_LABELS": "{"})
+        self.assertEqual((got["title"], got["changelog"]), ("bad", "bad"))
+        self.assertIn("The check itself failed", got["changelog_why"])
+
+    def test_a_title_cannot_write_an_output_or_a_command(self):
+        got = self.run_step("x\ntitle=ok\n::error::mine %0A")
+        self.assertEqual(got["title"], "bad")
+        self.assertIn("x%0Atitle=ok%0A::error::mine %250A", got["title_why"])
+        self.assertFalse([line for line in self.log.splitlines() if line.startswith("::")])
+
+    def test_the_jobs_fail_with_the_reason(self):
+        for name in ("go", "python"):
+            jobs = yaml.safe_load((ROOT / f".github/workflows/{name}-ci-reusable.yml").read_text())["jobs"]
+            for jid in ("pr-title", "check-changelog"):
+                [step] = jobs[jid]["steps"]
+                for why, want in (("a%0Ab \\n", "::error::a%0Ab \\n\n"), ("", "::error::Change Scope did not get")):
+                    with self.subTest(name=name, jid=jid, why=why):
+                        p = subprocess.run(["bash", "-e", "-c", step["run"]], text=True, capture_output=True,
+                                           env={"PATH": os.environ["PATH"], "WHY": why})
+                        self.assertEqual(p.returncode, 1)
+                        self.assertTrue(p.stdout.startswith(want), p.stdout)
+
+
 class Workflows(unittest.TestCase):
     def test_both_run_the_script_of_their_own_commit(self):
-        jobs = []
+        steps = []
         for name in ("go", "python"):
             wf = yaml.safe_load((ROOT / f".github/workflows/{name}-ci-reusable.yml").read_text())
             self.assertIs(wf[True]["workflow_call"]["inputs"]["changelog_files"]["default"], False)
-            job = wf["jobs"]["check-changelog"]
-            self.assertEqual(job["name"], "Enforce Changelog")
-            self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 0)
-            jobs.append(job["steps"][1:])
-        self.assertEqual(*jobs)
-        tools, run = jobs[0]
-        self.assertEqual(tools["with"]["ref"], "${{ job.workflow_sha }}")
-        self.assertEqual(run["env"]["CHANGELOG_FILES"], "${{ inputs.changelog_files }}")
-        self.assertEqual(run["env"]["RELEASE_GATE"], "${{ inputs.changelog_release_gate }}")
-        self.assertEqual(run["run"], f"python3 -I {tools['with']['path']}/scripts/ci/changelog.py check")
+            scope = wf["jobs"]["scope"]
+            self.assertEqual(scope["if"], "github.event_name == 'pull_request'")
+            [step] = [s for s in scope["steps"] if s.get("id") == "pr"]
+            self.assertIs(step, scope["steps"][-1])
+            steps.append(step)
+            for jid, check, title in (("pr-title", "title", "Conventional PR Title"),
+                                      ("check-changelog", "changelog", "Enforce Changelog")):
+                job = wf["jobs"][jid]
+                self.assertEqual(job["name"], title)
+                self.assertEqual(job["needs"], "scope")
+                self.assertEqual(job["permissions"], {})
+                self.assertEqual(job["if"], "${{ !cancelled() && github.event_name == 'pull_request' && "
+                                            f"needs.scope.outputs.{check} != 'ok' }}}}")
+                self.assertEqual(job["steps"][0]["env"], {"WHY": f"${{{{ needs.scope.outputs.{check}_why }}}}"})
+                for out in (check, f"{check}_why"):
+                    self.assertEqual(scope["outputs"][out], f"${{{{ steps.pr.outputs.{out} }}}}")
+        self.assertEqual(*steps)
+        self.assertEqual(steps[0]["if"], "${{ !cancelled() }}")
+        self.assertEqual(steps[0]["env"], {
+            "TITLE": "${{ github.event.pull_request.title }}",
+            "BASE_REF": "${{ github.base_ref }}",
+            "CHANGELOG_FILES": "${{ inputs.changelog_files }}",
+            "RELEASE_GATE": "${{ inputs.changelog_release_gate }}",
+            "PR_LABELS": "${{ toJSON(github.event.pull_request.labels.*.name) }}"})
+        self.assertEqual(steps[0]["run"], 'python3 -I "$RUNNER_TEMP/ci-scope/scripts/ci/pr_checks.py"')
 
 
 if __name__ == "__main__":

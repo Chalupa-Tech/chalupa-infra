@@ -75,10 +75,13 @@ def gate_errors(wf, where, cond, key, inputs):
             out.append(f"{wf}: {where} {'runs' if got else 'is skipped'} when Change Scope ended {result} "
                        f"with {key}={answer!r} on attempt {attempt} and {dict(zip(inputs, vals))}")
     return out
+# The jobs that only report what Change Scope's last step found
+# (changelog_test.py tests them): they read no repository.
+REPORTS = {"pr-title", "check-changelog"}
 # workflow: (scope keys -> job id, the jobs that must never read Change Scope)
 WORKFLOWS = {
-    "go-ci-reusable.yml": ({"build": "build-and-test", "lint": "lint"}, ["pr-title", "check-changelog"]),
-    "python-ci-reusable.yml": ({"tests": "tests", "lint": "lint"}, ["pr-title", "check-changelog", "db-tests"]),
+    "go-ci-reusable.yml": ({"build": "build-and-test", "lint": "lint"}, []),
+    "python-ci-reusable.yml": ({"tests": "tests", "lint": "lint"}, ["db-tests"]),
     "image-check-reusable.yml": ({"image": "image-check"}, []),
 }
 # Jobs whose command can run less than everything (test_map): only they know
@@ -102,7 +105,7 @@ for wf, (keys, always) in WORKFLOWS.items():
     if "permissions" in doc:
         err(wf, "a workflow-level permissions key limits Change Scope too; set it per job")
     for jid, job in jobs.items():
-        if jid != "scope" and wf != "go-ci-reusable.yml" and job.get("permissions") != {"contents": "read"}:
+        if jid != "scope" and wf != "go-ci-reusable.yml" and job.get("permissions") != ({} if jid in REPORTS else {"contents": "read"}):
             err(wf, f"{jid} does not set permissions: contents: read")
     decide = next((s for s in scope["steps"] if s.get("id") == "scope"), None)
     if not decide:
@@ -274,6 +277,9 @@ json() { python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 # directory left in RUNNER_TEMP whose script would answer skip.
 run_scope() {
   local wf="$1" inputs="${2:-}"
+  local skip=(--skip "The scope checkout directory is not the caller's")
+  # changelog_test.py runs this step; the image check has none.
+  [ "$wf" = image-check-reusable.yml ] || skip+=(--skip "Check the title and the changelog entry")
   [ -n "$inputs" ] || inputs='{"run_build": true}'
   # GitHub gives every declared input its default; `runner` is read by runs-on.
   inputs=$(python3 -c 'import json,sys; print(json.dumps({"runner": "", **json.loads(sys.argv[1])}))' "$inputs")
@@ -292,7 +298,7 @@ EOF
   (cd "$REPO" && RUNNER_TEMP="$WORK/runner" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 \
     GITHUB_EVENT_NAME=pull_request GITHUB_API_URL=file:///nonexistent-api JOB_OUTPUTS="$WORK/outputs.json" \
     python3 "$RUNNER" "$ROOT/.github/workflows/$wf" scope "$WORK/ctx.json" \
-      --skip "The scope checkout directory is not the caller's") > "$WORK/log" 2>&1
+      "${skip[@]}") > "$WORK/log" 2>&1
   RC=$?
   set -e
 }
