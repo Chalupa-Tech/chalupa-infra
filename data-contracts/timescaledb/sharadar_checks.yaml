@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.derived.sharadar_checks
 name: sharadar_checks
 version: 1.1.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: What the weekly comparison of our data with Sharadar's counts (security types, S&P 500 members, and coverage and prices day by day), so a rise in what the two disagree on is seen without reading a licensed row (data-estate phase 3m).

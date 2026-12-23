@@ -21,17 +21,26 @@ import (
 	"time"
 )
 
-// Runner runs kubectl. Tests substitute a fake.
-type Runner interface {
-	Kubectl(args ...string) ([]byte, error)
+// Runner is a cluster to read. It has no exported method: a caller can hand
+// it to a Fetcher and nothing else, so a response is only ever read through
+// this package (Codex review 466, static-check sweep).
+type Runner struct {
+	run func(args ...string) ([]byte, error)
 }
 
-// Kubectl runs the real kubectl. What kubectl wrote to stderr, and what it
+// Cluster is the real cluster, through kubectl; what kubectl says of a
+// failure goes to log.
+func Cluster(log io.Writer) Runner { return Runner{kubectl{Log: log}.run} }
+
+// Answering is a cluster that answers as f does, for tests.
+func Answering(f func(args ...string) ([]byte, error)) Runner { return Runner{f} }
+
+// kubectl runs the real kubectl. What kubectl wrote to stderr, and what it
 // wrote to stdout before it failed, go to Log; the error carries the exit
 // status only. Every call is bounded in time and in size (brief P9):
 // PostgreSQL's statement timeout bounds a statement, not the kubectl
 // connection or an exec stream (Q7a).
-type Kubectl struct {
+type kubectl struct {
 	Log io.Writer
 	// Timeout bounds each call (DefaultTimeout when zero); MaxBytes bounds
 	// what one call may write to stdout (DefaultMaxBytes when zero).
@@ -94,7 +103,7 @@ func classify(err error, over, deadline bool, timeout time.Duration) error {
 	return err
 }
 
-func (k Kubectl) Kubectl(args ...string) ([]byte, error) {
+func (k kubectl) run(args ...string) ([]byte, error) {
 	timeout, max, bin := k.Timeout, k.MaxBytes, k.Bin
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -283,7 +292,10 @@ func (f *Fetcher) logf(format string, a ...any) {
 // only that the read failed.
 func (f *Fetcher) run(read string, args ...string) ([]byte, *Problem) {
 	f.Calls = append(f.Calls, Call{Read: read, Args: args})
-	out, err := f.R.Kubectl(args...)
+	if f.R.run == nil {
+		return nil, f.failed(&Problem{Read: read, Kind: Failed})
+	}
+	out, err := f.R.run(args...)
 	if err != nil {
 		status := "no exit status"
 		var ee *exec.ExitError
@@ -351,9 +363,21 @@ func (f *Fetcher) Lines(read, path string) ([]*Doc, *Problem) {
 	return docs, nil
 }
 
+// settled is how far behind the clock metrics are evaluated. VictoriaMetrics
+// answers a query for the last 30 seconds (its latency offset) as of 30
+// seconds ago, and writes the time asked for on the answer.
+const settled = time.Minute
+
+// EvalAt is the instant a run that starts now evaluates its metrics at.
+func EvalAt(now time.Time) time.Time { return now.Truncate(time.Second).Add(-settled) }
+
 // PromQL runs an instant query against base (a VictoriaMetrics proxy path).
 func (f *Fetcher) PromQL(read, base, query string) (*Vector, *Problem) {
-	q := base + "/api/v1/query?query=" + url.QueryEscape(query)
+	if base == "" {
+		return nil, f.failed(&Problem{Read: read, Kind: Missing}) // no pod is the store's
+	}
+	// nocache: at the time asked for, whatever this clock is off by
+	q := base + "/api/v1/query?nocache=1&query=" + url.QueryEscape(query)
 	if f.Lookback != "" {
 		q += "&step=" + f.Lookback
 	}
