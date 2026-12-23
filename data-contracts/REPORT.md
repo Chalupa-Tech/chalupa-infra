@@ -516,7 +516,7 @@ Limitations: Declared by go-event-feed from go-platform's streams.EdgarConfig, a
 | Clock | event: accepted_at of the filing in the message, receipt: received_at of the fetch in the message |
 | Policy | retention: (declared: work-queue retention, no max_age, max_bytes 268435456, discard new (go-platform streams.EdgarConfig), live: unknown), compression: none |
 | Aging | tier: hot, until: acknowledged by market-store-edgar; tier: deleted, after: acknowledgement |
-| Quality | completeness: a filer closes only when the store has the facts declared for it, timeliness: none, uniqueness: Nats-Msg-Id over the fetch and the message, dedup window 2 minutes; the store counts each filing of a fetch once, validity: the consumer terminates a message it cannot read, with its reason |
+| Quality | completeness: a filer closes only when the store has the facts declared for it, timeliness: none, uniqueness: Nats-Msg-Id over the fetch, the filer and the filing, dedup window 2 minutes; the store counts each filing of a fetch once, validity: the consumer terminates a message it cannot read, with its reason |
 | Backup | none |
 | Loss signal | signal: marketstore_edgar_messages_skipped_total{reason}; a filer that stays without a statement_fetch_counts row, alert: NatsConsumerTerminatedMessage |
 | Alerts | the generic rules on streams and consumers (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumeFailing, NatsStreamAtByteCap) |
@@ -549,7 +549,7 @@ Limitations: Declared by go-event-feed from go-platform's streams.EdgarConfig, a
 
 The values of each annual and quarterly report as it is filed, for whatever reacts to one.
 Any number of durable consumers, each at its own pace. No consumer yet. A bulk load never publishes here.
-Limitations: The oldest filings go after seven days or past 128 MiB, whichever comes first; a consumer that was away longer reads them from the statement tables, which hold them all. Declared by go-event-feed from go-platform's streams.EdgarLiveConfig.
+Limitations: The oldest filings go after seven days or past 128 MiB, whichever comes first; a consumer that was away longer reads them from the statement tables, which hold them all. A filing can come twice (a redelivery past the duplicate window): a reactor keys on cik and accession. Declared by go-event-feed from go-platform's streams.EdgarLiveConfig.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -563,7 +563,7 @@ Limitations: The oldest filings go after seven days or past 128 MiB, whichever c
 | Clock | event: accepted_at of the filing in the message, receipt: received_at of the fetch in the message |
 | Policy | retention: (declared: limits retention, max_age 7 days, max_bytes 134217728, discard old (go-platform streams.EdgarLiveConfig), live: unknown), compression: none |
 | Aging | tier: hot, until: 7 days; tier: deleted, after: 7 days |
-| Quality | completeness: every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values; given up when it has not 48 hours after the acceptance, or after 6 days of failures, timeliness: within an hour of the SEC listing it, uniqueness: Nats-Msg-Id over the fetch and the message, dedup window 2 minutes, validity: none |
+| Quality | completeness: every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values; given up when it has not 48 hours after the acceptance, or after 6 days of failures, timeliness: within an hour of the SEC listing it, uniqueness: at least once; Nats-Msg-Id over the filer and the accession, dedup window 2 minutes, validity: none |
 | Backup | none |
 | Loss signal | signal: statements_live_filings_total by outcome, alert: none: the tables are the record |
 | Alerts | NatsStreamAtByteCap |

@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: "The values of each annual and quarterly report as it is filed, for whatever reacts to one."
   usage: "Any number of durable consumers, each at its own pace. No consumer yet. A bulk load never publishes here."
-  limitations: "The oldest filings go after seven days or past 128 MiB, whichever comes first; a consumer that was away longer reads them from the statement tables, which hold them all. Declared by go-event-feed from go-platform's streams.EdgarLiveConfig."
+  limitations: "The oldest filings go after seven days or past 128 MiB, whichever comes first; a consumer that was away longer reads them from the statement tables, which hold them all. A filing can come twice (a redelivery past the duplicate window): a reactor keys on cik and accession. Declared by go-event-feed from go-platform's streams.EdgarLiveConfig."
 servers:
   - server: nats
     type: custom
@@ -41,7 +41,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "7 days" }, { tier: deleted, after: "7 days" }]
   - property: quality
-    value: { completeness: "every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values; given up when it has not 48 hours after the acceptance, or after 6 days of failures", timeliness: "within an hour of the SEC listing it", uniqueness: "Nats-Msg-Id over the fetch and the message, dedup window 2 minutes", validity: none }
+    value: { completeness: "every 10-K, 10-Q, 20-F and 40-F the filings pollers put on EVENTS, once the SEC lists its values; given up when it has not 48 hours after the acceptance, or after 6 days of failures", timeliness: "within an hour of the SEC listing it", uniqueness: "at least once; Nats-Msg-Id over the filer and the accession, dedup window 2 minutes", validity: none }
   - property: backup
     value: none
   - property: lossSignal

@@ -45,7 +45,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: "acknowledged by market-store-edgar" }, { tier: deleted, after: "acknowledgement" }]
   - property: quality
-    value: { completeness: "a filer closes only when the store has the facts declared for it", timeliness: none, uniqueness: "Nats-Msg-Id over the fetch and the message, dedup window 2 minutes; the store counts each filing of a fetch once", validity: "the consumer terminates a message it cannot read, with its reason" }
+    value: { completeness: "a filer closes only when the store has the facts declared for it", timeliness: none, uniqueness: "Nats-Msg-Id over the fetch, the filer and the filing, dedup window 2 minutes; the store counts each filing of a fetch once", validity: "the consumer terminates a message it cannot read, with its reason" }
   - property: backup
     value: none
   - property: lossSignal
