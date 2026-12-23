@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Check offline that a gateway change is never applied by halves, that the
-check after it sees a wrong peer, and that a push starts no stopped tunnel.
+check after it sees a wrong peer, that a push starts no stopped tunnel, and that
+only a change `wg syncconf` can make is applied by a reload.
 
 Runs the two "change together" tasks of tasks/preflight.yml, the "Compare the
 running tunnel" task of playbooks/wireguard.yml and the "Stop on a gateway config
-change" task of tasks/gateway.yml on localhost, one fake host per
+change" and reload-or-restart tasks of tasks/gateway.yml on localhost, one fake host per
 gateway, with the repo's host_vars and a stub `wg` that prints a sample state.
 
 Run from anywhere: python3 ansible/roles/wireguard_tunnel/tests/test_apply_guard.py
@@ -12,6 +13,7 @@ Needs ansible-playbook and PyYAML. Exits 1 on any mismatch.
 """
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -66,6 +68,37 @@ VERIFY = {
 # A push (wg_gateway_apply=false) by what the live check says of wg0: who fails.
 PUSH = {"current": [], "stale": ["dpi3"], "inactive": ["dpi3"]}
 
+# name: (what the live check says, the change of wg0.conf as (old, new), how it is applied)
+HOW = {
+    "a new port and endpoint": ("current", [
+        ("ListenPort = 51823", "ListenPort = 51821"),
+        ("Endpoint = 161.153.114.165:51821", "Endpoint = 161.153.114.165:51999")], "reloaded"),
+    "a new prefix": ("current", [("AllowedIPs = 10.100.0.3/32", "AllowedIPs = 10.100.0.9/32")], "restarted"),
+    "a new MTU": ("current", [("MTU = 1420", "MTU = 1400")], "restarted"),
+    "a new port, on a file never applied": ("stale", [("ListenPort = 51823", "ListenPort = 51821")], "restarted"),
+    "wg0 is down": ("inactive", [], "restarted"),
+}
+
+
+def how(live, changes):
+    """How gateway.yml applies dpi3's config over one that differs by the changes."""
+    first, write, second, choose = named(
+        yaml.safe_load((ROLE / "tasks/gateway.yml").read_text()),
+        "Read the settings only a restart applies, before the change", "Template WireGuard configuration",
+        "Read the settings only a restart applies, after the change", "Choose between a reload and a restart")
+    with tempfile.TemporaryDirectory() as tmp:
+        conf = pathlib.Path(tmp) / "wg0.conf"
+        write = {"name": write["name"], "ansible.builtin.template": {"src": str(ROLE / "templates/wg0.conf.j2"), "dest": str(conf)}}
+        tasks = yaml.safe_load(yaml.safe_dump([write, first, write, second, choose]).replace(
+            "/etc/wireguard/{{ wg_interface }}.conf", str(conf)))
+        old = [{"name": "The old file", "ansible.builtin.replace": {"path": str(conf), "regexp": a.replace(".", "[.]"), "replace": b}}
+               for a, b in changes]
+        tell = {"name": "tell", "ansible.builtin.debug": {"msg": "HOW={{ wireguard_tunnel_wg_how }}"}}
+        failed, out = run([tasks[0], *old, *tasks[1:], tell], REPO, {}, ["dpi3"], wg_private_key="k",
+                          wireguard_tunnel_wg_live={"stdout": live})
+        assert not failed and out.count("changed: [dpi3]") >= 1 + 2 * bool(changes), out
+        return re.search(r"HOW=(\w+)", out)[1], out
+
 
 def named(tasks, *names):
     found = [t for t in tasks if t["name"] in names]
@@ -117,6 +150,10 @@ def main():
         got, out = run(stop, REPO, {}, ["dpi3"], wg_gateway_apply=False,
                        wireguard_tunnel_wg_conf={"changed": False}, wireguard_tunnel_wg_live={"stdout": state})
         print(f"{'ok  ' if got == want else 'FAIL'} push: wg0 is {state}" + ("" if got == want else f"\n{out}"))
+        bad += got != want
+    for name, (live, changes, want) in HOW.items():
+        got, out = how(live, changes)
+        print(f"{'ok  ' if got == want else 'FAIL'} how: {name}: {want}" + ("" if got == want else f", got {got}\n{out}"))
         bad += got != want
     cases = [(f"apply: {n}", preflight, *c) for n, c in GUARD.items()]
     cases += [(f"verify: {n}", verify, live, {}, sorted(GATEWAYS), want) for n, (live, want) in VERIFY.items()]

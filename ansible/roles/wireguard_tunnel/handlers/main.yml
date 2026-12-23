@@ -1,11 +1,23 @@
 ---
-# A restart, not `wg syncconf` (the unit's reload): only `wg-quick up` installs
-# the routes for each peer's AllowedIPs and applies Address and MTU. It runs
-# only when wg_gateway_apply let the config be written (tasks/gateway.yml).
-- name: Restart wg-quick
+# A reload (`wg syncconf`) when only a port, an endpoint or a keepalive changed:
+# the tunnels keep running. A restart otherwise: only `wg-quick up` installs the
+# routes for each peer's AllowedIPs and applies Address and MTU. Both run only
+# when wg_gateway_apply let the config be written (tasks/gateway.yml).
+- name: Reload or restart wg-quick
   ansible.builtin.systemd:
     name: "wg-quick@{{ wg_interface }}"
-    state: restarted
+    state: "{{ wireguard_tunnel_wg_how }}"
+  listen: Apply the wg0 config
+
+# After the one above, and not when it failed.
+- name: Note that wg0 runs its config
+  ansible.builtin.file:
+    path: "/run/{{ wg_interface }}-applied"
+    state: touch
+    owner: root
+    group: root
+    mode: "0644"
+  listen: Apply the wg0 config
 
 - name: Save iptables
   ansible.builtin.shell: iptables-save > /etc/iptables/rules.v4

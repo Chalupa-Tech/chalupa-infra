@@ -68,7 +68,7 @@ class Host:
             ["bash", ROLE / "files/wg-tunnel-check", "wg0"], capture_output=True, text=True,
             env={**os.environ, "PATH": f"{self.tmp}/bin:{os.environ['PATH']}", "WG_DIR": str(self.tmp),
                  "WG_CHECK_CONF": str(self.tmp / "wg0.conf"), "WG_CHECK_STATE": str(self.tmp / "state"),
-                 "WG_CHECK_METRICS": str(self.tmp / "metrics")})
+                 "WG_CHECK_METRICS": str(self.tmp / "metrics"), "WG_CHECK_APPLIED": str(self.tmp / "applied")})
         names = {k: n for n, k in key.items()}
         sets = {names[k]: e for k, e in (line.split() for line in (self.tmp / "sets").read_text().splitlines())}
         prom = self.tmp / "metrics/wireguard.prom"
@@ -151,6 +151,10 @@ def main():
                 rc, sets, metrics, out = host.run({n: (200, e) for n, e in wrong.items()})
                 check(f"{name}: a config newer than the running wg0 is not applied (started '{started[:1]}')",
                       (rc, sets) == (0, {}) and "is newer than" in out and (moved, gone) in metrics, (rc, sets, out))
+            (host.tmp / "applied").touch()  # by the role, after a reload that worked
+            rc, sets, metrics, out = host.run({n: (200, e) for n, e in wrong.items()})
+            check(f"{name}: and is after a reload", (rc, sets) == (0, {n: e for n, e in want.items() if e}), (rc, sets, out))
+            (host.tmp / "applied").unlink()
             (host.tmp / "started").write_text(f"@{int(time.time())}")
             check(f"{name}: no temporary file is left", [p.name for p in (host.tmp / "metrics").iterdir()] == ["wireguard.prom"])
             for d in ("state", "metrics"):

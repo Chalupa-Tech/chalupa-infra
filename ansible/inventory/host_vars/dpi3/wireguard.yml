@@ -4,13 +4,16 @@
 # OpenBao their quorum. dpi1 and fw1 still route via dpi2 (wg_local_gateway).
 # /32, not the site gateway's /24: 10.100.0.1 (dpi2) stays on the LAN route.
 wg_tunnel_ip: "10.100.0.4/32"
-wg_listen_port: 51821
+# The port the router forwards here, not dpi2's 51821 behind another number: with
+# two gateways on one port the router rewrites it for one of them, and the far
+# end follows (2026-12-21 and 2026-12-23).
+wg_listen_port: 51823
 wg_public_key: "iAowZlMzCBefvJkWiJGrH3huxkUGEs25kTY18Wgmtxs="
 wg_private_key: "{{ vault_wg_private_key }}"
 
 wg_peers:
-  # tpi1 initiates outbound through tayven NAT, to UDP 51822 on this site's
-  # router, which forwards it to 51821 here (51821 outside is dpi2's).
+  # tpi1 initiates outbound through tayven NAT, to UDP 51823 on this site's
+  # router, which forwards it here.
   - name: tpi1
     public_key: "s+W6JBIswstz+cFErN4DbvgtSjUhXvwjh7vcjOrfwFY="
     allowed_ips:

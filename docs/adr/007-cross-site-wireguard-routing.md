@@ -56,7 +56,8 @@ No gateway, no double encapsulation, no additional software.
   With every tunnel on dpi2, losing that one machine also cut dpi3 off from the third vote, so both lost quorum.
 - **How.** WireGuard picks the peer with the longest matching AllowedIPs, so dpi3's `/32`s win over dpi2's `/24` on oracle1 and tpi1.
   On dpi3, wg0's routes (metric 0) win over the ones via dpi2 (metric 100).
-- **Endpoints.** The Dustin router forwards UDP 51821 to dpi2 and UDP 51822 to dpi3 (port 51821 there).
+- **Endpoints.** The Dustin router forwards UDP 51821 to dpi2 and UDP 51823 to dpi3, each to the same port on the node.
+  The numbers must match (`tests/test_mesh.py` checks it): with both gateways listening on 51821, the router rewrote the port of one of them, and the far end followed to a port that leads nowhere (2026-12-21 and 2026-12-23).
   oracle1 has a public address, and the security list of its subnet (`Default Security List for oracle_vcn_1`) admits UDP 51821 from any source.
   Any source, because the tayven address changes; WireGuard answers no one without a listed key.
   tpi1 is behind the tayven router, which forwards no port to wg0, so it initiates all three of its tunnels; PersistentKeepalive keeps the NAT mappings open.
@@ -88,6 +89,27 @@ Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
    Before this change the playbook did one host at a time, so the moved paths stay down until the last one is done.
    Then revert the change in the repo. Until that merges, a deploy stops at the gateway whose wg0 is down and does not start it.
    The old playbook also reported failed pings without failing, so check by hand: from dpi3, oracle1 and tpi1, `ping` the others' node addresses, and `kubectl get --raw /readyz/etcd` on each server.
+
+**Changing a gateway's port or an endpoint**
+
+`wg0` is reloaded, not restarted, when nothing but a `ListenPort`, an `Endpoint` or a `PersistentKeepalive` changed, so the tunnels keep running.
+The other ends learn a new port from the gateway's next packet, 25 seconds at the latest.
+For dpi3's move from 51821 behind forward 51822 to 51823:
+
+1. On the router, add the forward UDP 51823 to 192.168.2.250 port 51823. Keep the old one.
+2. The gateway itself: `ansible-playbook playbooks/wireguard.yml --limit dpi3 -e wg_gateway_apply=true`.
+   Before going on, `sudo wg show wg0` on oracle1 and tpi1 must show dpi3 at port 51823 with a handshake under two minutes old.
+3. Those that dial it, one at a time: the same with `--limit oracle1`, then `--limit tpi1`.
+4. A day later, remove the forward for 51822.
+
+To go back at any step, run the same from the commit before the change; the old forward still works.
+
+**A server that is not advertised**
+
+oracle1 votes in etcd but is not in the `kubernetes` endpoints (`k3s_api_advertised: false`), so no agent uses its API server.
+When oracle1 loses the other two, its API server stays up and answers nothing, and K3s's agents only leave a server whose connection closes: on 2026-12-21 tpi1 stayed with it for 8 minutes and dropped out of the cluster.
+`kubectl logs` and `exec` through `chalupa-oracle1` reach only oracle1's own pods; every other address leads to dpi2 or dpi3.
+It takes effect when K3s restarts there: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit oracle1 -e k3s_restart_drain=false -e k3s_restart_reboot=false`.
 
 **A tunnel that repairs itself (fw-infra phase 19)**
 
@@ -128,7 +150,7 @@ Stopping wg0 before oracle1 has rejoined under another address takes it out of t
 
 1. Stop wg0: `ansible wg_gateways -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`
 2. Remove the cross-site routes that `client.yml` put in NetworkManager or systemd-networkd on every node that is not its site's gateway
-3. Remove the dustin router forwards for UDP 51821 and 51822
+3. Remove the dustin router forwards for UDP 51821 and 51823
 4. Restart K3s on the servers, one at a time, to reset flannel-wg peer endpoints: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit <node> -e k3s_restart_drain=false -e k3s_restart_reboot=false`, and the next only when etcd has all three members again
 
 ## Alternatives considered

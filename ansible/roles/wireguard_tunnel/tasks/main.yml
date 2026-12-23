@@ -40,7 +40,7 @@
 
 # Without this, the checks below read the interface a changed config is about to
 # replace: handlers otherwise run after the last task.
-- name: Restart wg0 on a changed config before checking it
+- name: Apply a changed wg0 config before checking it
   ansible.builtin.meta: flush_handlers
 
 - name: Verify WireGuard connectivity

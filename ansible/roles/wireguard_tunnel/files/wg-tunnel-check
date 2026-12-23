@@ -22,6 +22,7 @@ iface=${1:-wg0}
 conf=${WG_CHECK_CONF:-/etc/wireguard/$iface.conf}
 state=${WG_CHECK_STATE:-/var/lib/wg-tunnel-check}
 metrics=${WG_CHECK_METRICS:-/var/lib/node_exporter/textfile}
+applied=${WG_CHECK_APPLIED:-/run/$iface-applied}
 dead_after=${WG_CHECK_DEAD_AFTER:-180}
 gateway=$(hostname -s)
 
@@ -40,10 +41,13 @@ peers=$(awk '
 # dump holds the private key and goes no further than awk.
 live() { wg show "$iface" dump | awk -v key="$1" 'NR > 1 && $1 == key { print $3, $5 }'; }
 
-# A config written after wg0 last started or reloaded is not in force yet
-# (gateway.yml asks the same), so its endpoints are not where to go back to.
-started=$(systemctl show --timestamp=unix -p StateChangeTimestamp --value "wg-quick@$iface")
+# A config written after wg0 last started, or was last reloaded by the role, is
+# not in force yet (gateway.yml asks the same), so its endpoints are not where
+# to go back to.
+started=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value "wg-quick@$iface")
 started=${started#@}
+reloaded=$(stat -c %Y "$applied" 2>/dev/null || echo 0)
+[ "$reloaded" -le "${started:-0}" ] || started=$reloaded
 staged=""
 if [ "$(stat -c %Y "$conf")" -gt "${started:-0}" ]; then
   staged=yes

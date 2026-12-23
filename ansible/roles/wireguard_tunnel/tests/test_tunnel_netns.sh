@@ -5,13 +5,15 @@
 #
 #   far (oracle1) 203.0.113.9 --- 203.0.113.1 router 192.168.2.1 --- one (dpi2), two (dpi3)
 #
-# Shows three things:
+# Shows four things:
 #   1. why the tunnels drifted: a gateway that listens on another port than the
 #      one forwarded to it is seen by the far end at the wrong port;
 #   2. that a gateway with the same port on both sides of the router stays where
 #      the config says, whoever starts and whatever the router forgets;
 #   3. that wg-tunnel-check repairs a tunnel that is dead at a wrong endpoint,
-#      and leaves a working one alone.
+#      and leaves a working one alone;
+#   4. that dpi3 can move to a port of its own under running tunnels, with a
+#      reload at each end and the old forward still there.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "needs root" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
@@ -137,4 +139,30 @@ check "one is back at the configured endpoint" "$(endpoint one far)" 203.0.113.9
 check "and the tunnel carries traffic, repaired from one end" "$(reach one far)" yes
 check "far followed" "$(endpoint far one)" 203.0.113.1:51821
 check "the metrics name the repair" "$(grep -c '^wireguard_peer_last_repair_timestamp_seconds{.*peer="far"} [1-9]' "$work/metrics-one/wireguard.prom")" 1
+
+echo "== 4. two moves from 51821 behind 51822 to 51823, whichever end goes first"
+for first in two far; do
+  mesh 51821 51822 two one far
+  check "$first first: far reaches two before" "$(reach far two)" yes
+  in_ns router iptables -t nat -A PREROUTING -i wan -p udp --dport 51823 -j DNAT --to 192.168.2.250:51823
+  conf far 51821 one 203.0.113.1:51821 two 203.0.113.1:51823 >"$work/far.conf"
+  conf two 51823 far 203.0.113.9:51821 >"$work/two.conf"
+  in_ns far ping -i 0.2 -c 100 -W 1 10.100.0.4 >"$work/ping-two" &
+  in_ns far ping -i 0.2 -c 100 -W 1 10.100.0.1 >"$work/ping-one" &
+  sleep 3
+  in_ns "$first" wg syncconf wg0 "$work/$first.conf"
+  sleep 6
+  if [ "$first" = two ]; then second=far; else second=two; fi
+  in_ns "$second" wg syncconf wg0 "$work/$second.conf"
+  wait
+  got=$(awk '/received/ { print $4 }' "$work/ping-two")
+  echo "     $first first: $got of 100 pings to two answered"
+  # The far end learns the new port from two's next packet, a keepalive at the
+  # latest (1 s here, 25 s on the nodes).
+  check "$first first: two is away for less than 3 s" "$([ "$got" -ge 85 ] && echo yes || echo no)" yes
+  check "$first first: one is not touched" "$(awk '/received/ { print ($4 >= 98 ? "yes" : "no") }' "$work/ping-one")" yes
+  check "$first first: every endpoint is the configured one" "$(state)" "$want"
+  for _ in 1 2 3; do in_ns router conntrack -F 2>/dev/null; sleep 2; done
+  check "$first first: and still is after the router forgot everything" "$(state)" "$want"
+done
 exit "$bad"
