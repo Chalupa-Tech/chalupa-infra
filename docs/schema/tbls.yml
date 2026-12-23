@@ -22,8 +22,10 @@ include:
   - public.listing_snapshots
   - public.listing_snapshots_latest
   - public.price_daily
+  - public.price_fetch_fingerprints
   - public.price_fetches
   - public.price_fetches_complete
+  - public.price_superseded_days
   - public.securities
   - public.security_id_runs
   - public.security_symbols

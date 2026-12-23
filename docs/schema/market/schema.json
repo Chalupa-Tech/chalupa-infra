@@ -1809,237 +1809,209 @@
    ]
   },
   {
-   "name": "public.statement_fetch_counts",
+   "name": "public.price_fetch_fingerprints",
    "type": "BASE TABLE",
-   "comment": "Used for: which filers a fetch has whole. A row says that every fact its source file lists was stored or already there. A filer without a row is not whole.",
+   "comment": "Used for: proving that a price fetch still holds the rows a pin names, without reading them.\nOne row per complete full or append fetch and rule, stored within minutes of the fetch by the job price_fingerprints_fill. No row means not computed yet, or rows that are not the number declared: compute it from price_daily. Never updated.",
    "columns": [
     {
-     "name": "fetch_no",
-     "type": "integer",
+     "name": "fetch_id",
+     "type": "uuid",
      "nullable": false,
-     "comment": "the fetch"
+     "comment": "the fetch (price_fetches)"
     },
     {
-     "name": "cik",
+     "name": "rule",
+     "type": "text",
+     "nullable": false,
+     "comment": "the formula: price-row/1 is _PRICE_ROW and _digest of py-ranking-rig rig/dbbackend.py as of 2026-12-23"
+    },
+    {
+     "name": "source",
+     "type": "text",
+     "nullable": false,
+     "comment": "the fetch's source; a purge deletes by it"
+    },
+    {
+     "name": "symbol",
+     "type": "text",
+     "nullable": false,
+     "comment": "the fetch's symbol"
+    },
+    {
+     "name": "digest",
+     "type": "text",
+     "nullable": false,
+     "comment": "sha256, in hex, over the sha256 of each row's text in date order"
+    },
+    {
+     "name": "row_count",
      "type": "bigint",
      "nullable": false,
-     "comment": "the filer"
+     "comment": "rows counted when it was computed; equal to the number the fetch declared"
     },
     {
-     "name": "whole",
-     "type": "boolean",
+     "name": "first_date",
+     "type": "date",
      "nullable": false,
-     "comment": "the fetch read everything the SEC lists for the filer; false when it read some filings"
+     "comment": "the first trade date of its rows"
     },
     {
-     "name": "filings",
-     "type": "integer",
+     "name": "last_date",
+     "type": "date",
      "nullable": false,
-     "comment": "filings declared"
+     "comment": "the last trade date of its rows"
     },
     {
-     "name": "declared",
-     "type": "integer",
+     "name": "vendors",
+     "type": "text[]",
      "nullable": false,
-     "comment": "facts counted in the source file, by a counter separate from the code that sends them"
+     "comment": "the distinct pairs of vendor and subscription id among its rows; an empty string for no subscription"
     },
     {
-     "name": "stored",
-     "type": "integer",
-     "nullable": false,
-     "comment": "facts stored as new versions"
-    },
-    {
-     "name": "unchanged",
-     "type": "integer",
-     "nullable": false,
-     "comment": "facts already stored as they are"
-    },
-    {
-     "name": "removed",
-     "type": "integer",
-     "nullable": false,
-     "comment": "facts stored earlier and no longer listed"
-    },
-    {
-     "name": "counted_at",
+     "name": "latest_known_at",
      "type": "timestamp with time zone",
      "nullable": false,
-     "default": "now()",
-     "comment": "when the counts were found to add up"
+     "comment": "the latest time any of its rows was known, as the rig reads it: at or before a cutoff, every row is visible then"
+    },
+    {
+     "name": "computed_at",
+     "type": "timestamp with time zone",
+     "nullable": false,
+     "default": "clock_timestamp()",
+     "comment": "when it was computed"
     }
    ],
    "indexes": [
     {
-     "name": "statement_fetch_counts_pkey",
-     "def": "CREATE UNIQUE INDEX statement_fetch_counts_pkey ON public.statement_fetch_counts USING btree (fetch_no, cik)",
-     "table": "public.statement_fetch_counts",
+     "name": "price_fetch_fingerprints_pkey",
+     "def": "CREATE UNIQUE INDEX price_fetch_fingerprints_pkey ON public.price_fetch_fingerprints USING btree (fetch_id, rule)",
+     "table": "public.price_fetch_fingerprints",
      "columns": [
-      "fetch_no",
-      "cik"
+      "fetch_id",
+      "rule"
      ]
     }
    ],
    "constraints": [
     {
-     "name": "statement_fetch_counts_check",
+     "name": "price_fetch_fingerprints_digest_check",
      "type": "CHECK",
-     "def": "CHECK (((stored + unchanged) = declared))",
-     "table": "public.statement_fetch_counts",
+     "def": "CHECK ((digest ~ '^[0-9a-f]{64}$'::text))",
+     "table": "public.price_fetch_fingerprints",
      "referenced_table": "",
      "columns": [
-      "stored",
-      "unchanged",
-      "declared"
+      "digest"
      ]
     },
     {
-     "name": "statement_fetch_counts_pkey",
-     "type": "PRIMARY KEY",
-     "def": "PRIMARY KEY (fetch_no, cik)",
-     "table": "public.statement_fetch_counts",
+     "name": "price_fetch_fingerprints_row_count_check",
+     "type": "CHECK",
+     "def": "CHECK ((row_count > 0))",
+     "table": "public.price_fetch_fingerprints",
      "referenced_table": "",
      "columns": [
-      "fetch_no",
-      "cik"
+      "row_count"
      ]
+    },
+    {
+     "name": "price_fetch_fingerprints_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (fetch_id, rule)",
+     "table": "public.price_fetch_fingerprints",
+     "referenced_table": "",
+     "columns": [
+      "fetch_id",
+      "rule"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "price_fetch_fingerprints_no_update",
+     "def": "CREATE TRIGGER price_fetch_fingerprints_no_update BEFORE UPDATE ON public.price_fetch_fingerprints FOR EACH ROW EXECUTE FUNCTION price_no_update()"
+    },
+    {
+     "name": "price_fetch_fingerprints_no_delete",
+     "def": "CREATE TRIGGER price_fetch_fingerprints_no_delete BEFORE DELETE OR TRUNCATE ON public.price_fetch_fingerprints FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete()"
     }
    ]
   },
   {
-   "name": "public.statement_facts",
-   "type": "VIEW",
-   "comment": "Used for: company fundamentals by when they were public. statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.",
+   "name": "public.price_superseded_days",
+   "type": "BASE TABLE",
+   "comment": "Used for: finding days that a symbol's newer full price fetch lacks and an older one holds.\nOne row per replaced fetch (a full fetch, or an append on it) and the full fetch that replaced it, stored with the newer one's fingerprint: a newer fetch with a fingerprint has all its rows here. Never updated.",
    "columns": [
     {
-     "name": "cik",
-     "type": "bigint",
-     "nullable": true,
-     "comment": "the filer's SEC company number"
+     "name": "older_fetch_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the replaced fetch"
     },
     {
-     "name": "taxonomy",
+     "name": "newer_fetch_id",
+     "type": "uuid",
+     "nullable": false,
+     "comment": "the symbol's next full fetch with rows"
+    },
+    {
+     "name": "source",
      "type": "text",
-     "nullable": true,
-     "comment": "us-gaap, ifrs-full, dei and the SEC's small ones (srt, ecd, ffd, cef, invest and others)"
+     "nullable": false,
+     "comment": "the source of both; a purge deletes by it"
     },
     {
-     "name": "concept",
+     "name": "symbol",
      "type": "text",
-     "nullable": true,
-     "comment": "the concept's name (Assets)"
+     "nullable": false,
+     "comment": "the symbol of both"
     },
     {
-     "name": "unit",
-     "type": "text",
-     "nullable": true,
-     "comment": "unit as filed (USD, shares, USD/shares)"
+     "name": "days",
+     "type": "date[]",
+     "nullable": false,
+     "comment": "every date with a row in the older and none in the newer, days the exchange was closed included; empty when there is none"
     },
     {
-     "name": "period_start",
-     "type": "date",
-     "nullable": true,
-     "comment": "first day of the period; NULL for a value at a point in time"
-    },
-    {
-     "name": "period_end",
-     "type": "date",
-     "nullable": true,
-     "comment": "last day of the period, or the day of a value at a point in time"
-    },
-    {
-     "name": "accession",
-     "type": "text",
-     "nullable": true,
-     "comment": "the reporting filing's accession number (0000320193-25-000008)"
-    },
-    {
-     "name": "seq",
-     "type": "smallint",
-     "nullable": true,
-     "comment": "0, or the entry's place among those the file lists under the same filing, concept, unit and period"
-    },
-    {
-     "name": "value",
-     "type": "numeric",
-     "nullable": true,
-     "comment": "the value exactly as the file spells it; NULL when it holds null, or removed"
-    },
-    {
-     "name": "fy",
-     "type": "smallint",
-     "nullable": true,
-     "comment": "fiscal year of the filing, not of the value"
-    },
-    {
-     "name": "fp",
-     "type": "text",
-     "nullable": true,
-     "comment": "fiscal period of the filing (FY, Q1, Q2, Q3), not of the value"
-    },
-    {
-     "name": "form",
-     "type": "text",
-     "nullable": true,
-     "comment": "form type of the filing as companyfacts gives it"
-    },
-    {
-     "name": "filed",
-     "type": "date",
-     "nullable": true,
-     "comment": "filing date as companyfacts gives it"
-    },
-    {
-     "name": "frame",
-     "type": "text",
-     "nullable": true,
-     "comment": "the SEC's calendar frame (CY2024Q3I) as of the fetch; it moves to the newest filing of a period, so it is no version of its own"
-    },
-    {
-     "name": "accepted_at",
+     "name": "computed_at",
      "type": "timestamp with time zone",
-     "nullable": true,
-     "comment": "when the SEC accepted the reporting filing; NULL when its submissions files do not list it"
-    },
-    {
-     "name": "known_at",
-     "type": "timestamp with time zone",
-     "nullable": true,
-     "comment": "when a reader could first have had this version; NULL: never use the row"
-    },
-    {
-     "name": "revised",
-     "type": "boolean",
-     "nullable": true,
-     "comment": "first seen in a later fetch than the filing's first: known from that fetch, not from the filing"
-    },
-    {
-     "name": "removed",
-     "type": "boolean",
-     "nullable": true,
-     "comment": "the SEC no longer lists this fact"
-    },
-    {
-     "name": "fetch_no",
-     "type": "integer",
-     "nullable": true,
-     "comment": "the fetch that first held this version"
-    },
-    {
-     "name": "received_at",
-     "type": "timestamp with time zone",
-     "nullable": true,
-     "comment": "when that fetch's file had arrived; the newest is the current version"
+     "nullable": false,
+     "default": "clock_timestamp()",
+     "comment": "when it was computed"
     }
    ],
-   "def": "CREATE VIEW statement_facts AS (\n SELECT v.cik,\n    k.taxonomy,\n    k.concept,\n    v.unit,\n    NULLIF(v.period_start, '-infinity'::date) AS period_start,\n    v.period_end,\n    ((((substr(lpad((v.accession)::text, 18, '0'::text), 1, 10) || '-'::text) || substr(lpad((v.accession)::text, 18, '0'::text), 11, 2)) || '-'::text) || substr(lpad((v.accession)::text, 18, '0'::text), 13, 6)) AS accession,\n    v.seq,\n    v.value,\n    v.fy,\n    v.fp,\n    v.form,\n    v.filed,\n    v.frame,\n    s.accepted_at,\n        CASE\n            WHEN (v.revised AND (p.public_at IS NOT NULL)) THEN GREATEST(p.public_at, f.received_at)\n            ELSE p.public_at\n        END AS known_at,\n    v.revised,\n    v.removed,\n    v.fetch_no,\n    f.received_at\n   FROM (((((statement_values v\n     JOIN statement_concepts k ON ((k.concept_id = v.concept_id)))\n     JOIN statement_fetches f ON ((f.fetch_no = v.fetch_no)))\n     LEFT JOIN statement_submissions s ON (((s.cik = v.cik) AND (s.accession = v.accession))))\n     LEFT JOIN LATERAL ( SELECT (s.accepted_at AT TIME ZONE 'America/New_York'::text) AS ny) t ON (true))\n     LEFT JOIN LATERAL ( SELECT\n                CASE\n                    WHEN ((t.ny)::time without time zone <= '17:30:00'::time without time zone) THEN s.accepted_at\n                    WHEN (s.filing_date > (t.ny)::date) THEN ((s.filing_date + '09:30:00'::time without time zone) AT TIME ZONE 'America/New_York'::text)\n                    ELSE ((((t.ny)::date + 7) + '09:30:00'::time without time zone) AT TIME ZONE 'America/New_York'::text)\n                END AS public_at) p ON (true))\n)",
-   "referenced_tables": [
-    "public.statement_values",
-    "public.statement_concepts",
-    "public.statement_fetches",
-    "public.statement_submissions",
-    "LATERAL",
-    "t.ny"
+   "indexes": [
+    {
+     "name": "price_superseded_days_pkey",
+     "def": "CREATE UNIQUE INDEX price_superseded_days_pkey ON public.price_superseded_days USING btree (older_fetch_id, newer_fetch_id)",
+     "table": "public.price_superseded_days",
+     "columns": [
+      "older_fetch_id",
+      "newer_fetch_id"
+     ]
+    }
+   ],
+   "constraints": [
+    {
+     "name": "price_superseded_days_pkey",
+     "type": "PRIMARY KEY",
+     "def": "PRIMARY KEY (older_fetch_id, newer_fetch_id)",
+     "table": "public.price_superseded_days",
+     "referenced_table": "",
+     "columns": [
+      "older_fetch_id",
+      "newer_fetch_id"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "price_superseded_days_no_update",
+     "def": "CREATE TRIGGER price_superseded_days_no_update BEFORE UPDATE ON public.price_superseded_days FOR EACH ROW EXECUTE FUNCTION price_no_update()"
+    },
+    {
+     "name": "price_superseded_days_no_delete",
+     "def": "CREATE TRIGGER price_superseded_days_no_delete BEFORE DELETE OR TRUNCATE ON public.price_superseded_days FOR EACH STATEMENT EXECUTE FUNCTION price_no_delete()"
+    }
    ]
   }
  ],

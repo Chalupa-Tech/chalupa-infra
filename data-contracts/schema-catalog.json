@@ -295,11 +295,19 @@
     },
     {
       "kind": "table",
+      "name": "public.price_fetch_fingerprints"
+    },
+    {
+      "kind": "table",
       "name": "public.price_fetches"
     },
     {
       "kind": "view",
       "name": "public.price_fetches_complete"
+    },
+    {
+      "kind": "table",
+      "name": "public.price_superseded_days"
     },
     {
       "kind": "table",

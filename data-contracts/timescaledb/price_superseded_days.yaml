@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.price_superseded_days
+name: price_superseded_days
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "For each replaced price fetch, the days it holds that the full fetch that replaced it does not."
+  usage: "Look up by older_fetch_id and newer_fetch_id. A newer full fetch that has a fingerprint has all its rows here; without one, compare the two fetches in price_daily."
+  limitations: "Days the exchange was closed are included: the reader decides which matter. Only a fetch and the symbol's next full fetch with rows are compared."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: price_superseded_days
+    physicalName: public.price_superseded_days
+    physicalType: table # plain table: one row a replaced fetch
+    properties:
+      - { name: older_fetch_id, physicalType: uuid, required: true, primaryKey: true, primaryKeyPosition: 1, description: "the replaced fetch: a full fetch or an append on it" }
+      - { name: newer_fetch_id, physicalType: uuid, required: true, primaryKey: true, primaryKeyPosition: 2, description: "the symbol's next full fetch with rows" }
+      - { name: source, physicalType: text, required: true, description: "the source of both; a purge deletes by it" }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: days, physicalType: "date[]", required: true, description: "dates with a row in the older and none in the newer; empty when there is none" }
+      - { name: computed_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; never updated }
+customProperties:
+  - property: replaceability
+    value: derived # computed again from price_daily by the job, with the newer fetch's fingerprint
+  - property: producer
+    value: the TimescaleDB job price_fingerprints_fill, every 5 minutes, through price_fingerprint_store (migrations/049_price_fingerprints.sql)
+  - property: transport
+    value: direct # computed inside the database from price_fetches and price_daily
+  - property: readers
+    value:
+      - none yet; the ranking rig's database backend, as rig_reader, from data-estate phase 3zn
+      - the main Grafana's login may read it (020's default privileges); no dashboard does
+  - property: clock
+    value: { event: "the newer fetch's completed_at (price_fetches)", receipt: "computed_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/049_price_fingerprints.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "stored in the transaction of the newer fetch's fingerprint, for the older full fetch and every append on it", timeliness: "the job runs every 5 minutes", uniqueness: "primary key (older_fetch_id, newer_fetch_id)", validity: "never updated, deleted only by the owner with a setting (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a complete full or append fetch with rows and no row in price_fetch_fingerprints a day after it completed, and the job's failures in timescaledb_information.job_stats; nothing watches either until the weekly rig verify-prices (data-estate phase 3zn)", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data # derived from Schwab's prices: a purge of a source deletes these rows before price_daily's (docs/timescaledb-migrations.md)
+  - property: measure
+    value: { kind: table, target: public.price_superseded_days, timeColumn: computed_at }
