@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -63,6 +64,12 @@ type Object struct {
 type Prop struct {
 	Property string `yaml:"property"`
 	Value    any    `yaml:"value"`
+}
+
+// OnDisk is an error when the contract's file cannot be found.
+func (c *Contract) OnDisk() error {
+	_, err := os.Stat(c.Path)
+	return err
 }
 
 // Measure is the parsed `measure` label.
@@ -241,7 +248,14 @@ func Validate(c *Contract) []string {
 	if c.Retention() == "" {
 		add("missing slaProperties retention")
 	}
+	stated := 0
 	for i, p := range c.SLA {
+		if p["property"] == "retention" {
+			// one, of the whole dataset: Retention reads the first
+			if stated++; stated > 1 || p["element"] != nil {
+				add("slaProperties[%d]: a second retention, or one of a single element, is not read", i)
+			}
+		}
 		for k := range p {
 			if !slaKeys[k] {
 				add("slaProperties[%d]: key %q is not an ODCS SLA key", i, k)
@@ -257,6 +271,10 @@ func Validate(c *Contract) []string {
 			add("label %s given twice", p.Property)
 		}
 		seen[p.Property] = true
+		if p.Property != "claims" && !slices.Contains(Labels, p.Property) {
+			// a misspelt label would be read as one that is not there
+			add("label %s is not one the register knows", p.Property)
+		}
 	}
 	for _, l := range Labels {
 		v, ok := c.Label(l)
@@ -333,8 +351,7 @@ func Validate(c *Contract) []string {
 	return probs
 }
 
-// validatePolicy checks the policy label the way report.PolicyLabelDrift
-// reads it: a plain value, or a map whose retention and compression are each
+// validatePolicy checks the policy label as it is written: a plain value, or a map whose retention and compression are each
 // a string or a { declared, live } map that has a live key.
 func validatePolicy(c *Contract) []string {
 	v, ok := c.Label("policy")

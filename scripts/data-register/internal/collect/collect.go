@@ -6,9 +6,9 @@
 package collect
 
 import (
+	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -31,9 +31,6 @@ type Config struct {
 	// DBContainer is the PostgreSQL container in the primary pod.
 	DBContainer string
 	JSZ         []JSZServer // one per server: a stream with one replica is listed only where it lives
-	VMBase      string
-	VLBase      string
-	VTBase      string
 	// Scope is the namespaces the register covers: the tenant and the
 	// platform stores it depends on. A volume elsewhere is not read.
 	Scope []string
@@ -49,11 +46,8 @@ var DefaultConfig = Config{
 	DBCluster:   "timescaledb",
 	DBContainer: "postgres",
 	JSZ:         []JSZServer{{"nats-0", natsBase("nats-0")}, {"nats-1", natsBase("nats-1")}, {"nats-2", natsBase("nats-2")}},
-	VMBase:      "/api/v1/namespaces/observability/services/vmsingle-vmstack:8428/proxy",
-	VLBase:      "/api/v1/namespaces/observability/services/victoria-logs-victoria-logs-single-server:9428/proxy",
-	VTBase:      "/api/v1/namespaces/observability/services/victoria-traces-vt-single-server:10428/proxy",
 	Lookback:    "120s",
-	Scope:       []string{"schwab-ddowell", "nats", "observability", "openbao"},
+	Scope:       snapshot.Scope,
 }
 
 // Collector reads the cluster once.
@@ -74,12 +68,46 @@ type Collector struct {
 	names value.Names
 	s     *snapshot.Snapshot
 	inv   inventory
-	// storePins binds each store job's reads to one instance
-	storePins map[string]*source.Pin
 }
 
 // Calls is every call the last Collect made, in order (for tests).
 func (c *Collector) Calls() []source.Call { return c.src.Calls }
+
+// reaches is the flag "a sample read as of so many days ago is the
+// object's own": it was created longer ago than that and the time an
+// instant query looks back for a sample, or the sample may be one its
+// predecessor of the same name left.
+func (c *Collector) reaches(created value.Value, days float64) value.Value {
+	back, err := time.ParseDuration(c.src.Lookback)
+	if err != nil {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	age, ok := c.ageDays(created)
+	if !ok {
+		return value.Unread(value.Flag, value.Missing)
+	}
+	return value.AtLeast(value.Of(value.Days, age), days+back.Hours()/24)
+}
+
+// begin sets up one collection: its instant, its reads and its lists.
+func (c *Collector) begin() {
+	// one instant for the whole collection: every metric is evaluated at it
+	at := source.EvalAt(c.Now())
+	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: c.Cfg.Lookback, At: at.Unix()}
+	decl := Declared(c.Contracts, c.Catalog, c.Site)
+	c.names = value.Names{D: decl}
+	c.s = &snapshot.Snapshot{CollectedAt: at.UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
+	c.inv = inventory{}
+}
+
+// inScope reports whether the register covers a namespace.
+func (c *Collector) inScope(ns string) bool {
+	covered := map[string]bool{}
+	for _, x := range c.Cfg.Scope {
+		covered[x] = true
+	}
+	return covered[ns]
+}
 
 func (c *Collector) logf(f string, a ...any) {
 	if c.Log != nil {
@@ -136,7 +164,7 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 			return nil, fmt.Errorf("%s: no recipe for measure kind %q; nothing written", k.ID, ms.Kind)
 		}
 		if k.Path != "" {
-			if _, err := os.Stat(k.Path); err != nil {
+			if err := k.OnDisk(); err != nil {
 				return nil, fmt.Errorf("read contract %s: %w", k.Path, err)
 			}
 		}
@@ -147,14 +175,7 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if c.Site == nil {
 		return nil, fmt.Errorf("no declared site names (data-contracts/names.json); nothing written")
 	}
-	lookback := c.Cfg.Lookback
-	// one instant for the whole collection: every metric is evaluated at it
-	at := c.Now().Truncate(time.Second)
-	c.src = &source.Fetcher{R: c.R, Log: c.Log, Lookback: lookback, At: at.Unix()}
-	decl := Declared(c.Contracts, c.Catalog, c.Site)
-	c.names = value.Names{D: decl}
-	c.s = &snapshot.Snapshot{CollectedAt: at.UTC().Format(time.RFC3339), Datasets: map[string]*snapshot.Dataset{}}
-	c.inv = inventory{}
+	c.begin()
 
 	before, err := c.dbPod()
 	if err != nil {
@@ -173,7 +194,7 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 		return nil, fmt.Errorf("database catalog: %v; nothing written", err)
 	}
 	if missing := c.missingContracted(); len(missing) > 0 {
-		return nil, fmt.Errorf("contracted but not seen live: %s; nothing written (if it was removed on purpose, remove its contract first)", strings.Join(missing, ", "))
+		return nil, fmt.Errorf("contracted, and not live exactly once: %s; nothing written (if one was removed on purpose, remove its contract first)", strings.Join(missing, ", "))
 	}
 	c.logf("pods, volumes and nodes")
 	// The pod list gives the workload allowlist for log labels and the
@@ -199,12 +220,17 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 		d.Problems = merge(d.Problems, c.src.ProblemsSince(mark))
 	}
 
+	// every PromQL answer came from the pod of one name: another pod of that
+	// name is another store (Codex review 591/4 #2)
+	if pod, ok := c.storePod(vmStoreOf.claim); ok && !c.src.Same("kube:metrics-pod", pod).True() {
+		return nil, fmt.Errorf("STOP: the metrics store's pod (kube:metrics-pod) is not known to be the one the collection began with; nothing written")
+	}
 	after, err := c.dbPod()
 	if err != nil {
 		return nil, err
 	}
 	if after.pod != before.pod || after.uid != before.uid || after.container != before.container {
-		return nil, fmt.Errorf("STOP: the database primary or its container changed during collection; nothing written")
+		return nil, fmt.Errorf("STOP: the database primary or its container (kube:db-primary) changed during collection; nothing written")
 	}
 	if c.src.Moved {
 		return nil, fmt.Errorf("STOP: the database server process changed during collection (its start time or database oid differs between reads); nothing written")
@@ -212,7 +238,8 @@ func (c *Collector) Collect() (*snapshot.Snapshot, error) {
 	if !value.Agree(value.Count, after.restarts, before.restarts).Known() {
 		return nil, fmt.Errorf("STOP: database pod %s restart count went from %s to %s during collection; nothing written", before.pod, value.Format(before.restarts), value.Format(after.restarts))
 	}
-	if n := snapshot.Seal(c.s, decl, c.Log); n > 0 {
+	Private(c.s, c.Contracts)
+	if n := snapshot.Seal(c.s, c.names.D, c.Log); n > 0 {
 		c.logf("sealed %d values that failed the checks", n)
 	}
 	return c.s, nil
@@ -253,29 +280,29 @@ func (c *Collector) dbPod() (dbIdentity, error) {
 	d, p := c.src.KubeSelect("kube:db-primary", source.Pods, c.Cfg.DB.Namespace,
 		map[string]string{"cnpg.io/cluster": c.Cfg.DBCluster, "cnpg.io/instanceRole": "primary"})
 	if p != nil {
-		return none, fmt.Errorf("find database pod: %s; nothing written", p.Words())
+		return none, fmt.Errorf("find database pod (kube:db-primary): %s; nothing written", p.Words())
 	}
 	items := d.Items("items")
 	if len(items) != 1 {
-		return none, fmt.Errorf("find database pod: %d primaries; nothing written", len(items))
+		return none, fmt.Errorf("find database pod (kube:db-primary): %d primaries; nothing written", len(items))
 	}
 	obj, ok := items[0].Object()
 	if !ok || !(value.Names{}).N(value.NServer, obj.Name, "").Known() {
-		return none, fmt.Errorf("find database pod: the primary's name is not a pod name; nothing written")
+		return none, fmt.Errorf("find database pod (kube:db-primary): the primary's name is not a pod name; nothing written")
 	}
 	id := dbIdentity{pod: obj.Name, uid: obj.UID}
 	cs := source.IndexBy(items[0].Items("status.containerStatuses"), d.OK(), source.ByField("name"))
 	s, l := cs.Get(c.Cfg.DBContainer)
 	if l != value.Found {
-		return none, fmt.Errorf("find database pod: no single status for container %s; nothing written", c.Cfg.DBContainer)
+		return none, fmt.Errorf("find database pod (kube:db-primary): no single status for container %s; nothing written", c.Cfg.DBContainer)
 	}
 	id.restarts = s.Num("restartCount", value.Count)
 	id.container, _ = s.Token("containerID")
 	if !s.Flag("ready").True() {
-		return none, fmt.Errorf("find database pod: container %s of %s is not ready; nothing written", c.Cfg.DBContainer, obj.Name)
+		return none, fmt.Errorf("find database pod (kube:db-primary): container %s of %s is not ready; nothing written", c.Cfg.DBContainer, obj.Name)
 	}
 	if ps := d.Problems(); len(ps) > 0 || !id.restarts.Known() || id.container == (source.Token{}) {
-		return none, fmt.Errorf("find database pod: its identity could not be read; nothing written")
+		return none, fmt.Errorf("find database pod (kube:db-primary): its identity could not be read; nothing written")
 	}
 	return id, nil
 }
@@ -284,6 +311,12 @@ func (c *Collector) dbPod() (dbIdentity, error) {
 // lack, so a partial read cannot shrink the coverage baseline.
 func (c *Collector) missingContracted() []string {
 	var out []string
+	seen := func(l value.Lookup) string {
+		if l == value.Absent {
+			return "not in"
+		}
+		return "more than once in"
+	}
 	for _, k := range c.Contracts {
 		if k.Proposed() {
 			continue
@@ -292,12 +325,12 @@ func (c *Collector) missingContracted() []string {
 		switch {
 		case m.Kind == "nats-stream":
 			if _, l := c.s.Stream(m.Target); l != value.Found {
-				out = append(out, "stream "+m.Target)
+				out = append(out, "stream "+m.Target+" ("+seen(l)+" jsz)")
 			}
 		case SQLKinds[m.Kind]:
 			for _, r := range k.Relations() {
 				if _, l := c.s.Relation(r); l != value.Found {
-					out = append(out, "relation "+r)
+					out = append(out, "relation "+r+" ("+seen(l)+" sql:catalog)")
 				}
 			}
 		}
@@ -308,13 +341,21 @@ func (c *Collector) missingContracted() []string {
 
 // Primary is the market database's primary pod, found as Collect finds it,
 // for a command that only runs queries (internal/checks).
-func Primary(r source.Runner, cfg Config, log io.Writer) (source.SQL, error) {
+// still is asked after the last read: it is an error when another pod or
+// container is the primary by then.
+func Primary(r source.Runner, cfg Config, log io.Writer) (db source.SQL, still func() error, err error) {
 	c := &Collector{R: r, Cfg: cfg, Log: log, src: &source.Fetcher{R: r, Log: log}}
 	id, err := c.dbPod()
 	if err != nil {
-		return source.SQL{}, err
+		return source.SQL{}, nil, err
 	}
-	db := cfg.DB
+	db = cfg.DB
 	db.Pod = id.pod
-	return db, nil
+	return db, func() error {
+		after, err := c.dbPod()
+		if err == nil && (after.pod != id.pod || after.uid != id.uid || after.container != id.container) {
+			err = errors.New("the database primary or its container (kube:db-primary) changed during the reads; nothing written")
+		}
+		return err
+	}, nil
 }

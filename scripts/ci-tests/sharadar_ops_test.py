@@ -120,7 +120,7 @@ def after_the_move():
     for cluster in ("sharadar-db", "sharadar-scratch", "sharadar-scratch-copy"):
         c.volume("v-" + cluster, NS, cluster + "-1")
         c.add(ops.CNPG, cluster, NS)
-        for kind, name in (("secrets", "loader"), (ops.EXTERNAL, "loader"), ("configmaps", "migrations"), ("jobs", "migrate")):
+        for kind, name in (("secrets", "loader"), (ops.EXTERNAL, "loader"), ("secrets", "rig"), (ops.EXTERNAL, "rig"), ("configmaps", "migrations"), ("jobs", "migrate")):
             c.add(kind, f"{cluster}-{name}", NS)
     c.add("cronjobs", "day4", NS)
     return c

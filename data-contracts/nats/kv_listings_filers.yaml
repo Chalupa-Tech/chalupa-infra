@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.kv_listings_filers
 name: KV_LISTINGS_FILERS
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: The key-value bucket LISTINGS_FILERS (JetStream stream KV_LISTINGS_FILERS) in which go-event-feed keeps, per SEC company, whether its recent filings hold a form only a fund files, so the listing snapshot's SEC rows carry it without reading every company's submissions every night (market-data phase 54).

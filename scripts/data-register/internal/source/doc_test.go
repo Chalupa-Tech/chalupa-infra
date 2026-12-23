@@ -18,6 +18,13 @@ type fakeRunner struct {
 	calls [][]string
 }
 
+// on is a cluster that answers as r does.
+func on(r interface {
+	Kubectl(args ...string) ([]byte, error)
+}) Runner {
+	return Answering(r.Kubectl)
+}
+
 func (r *fakeRunner) Kubectl(args ...string) ([]byte, error) {
 	r.calls = append(r.calls, args)
 	if r.err != nil {
@@ -341,7 +348,7 @@ func TestQuantityAccessor(t *testing.T) {
 
 func TestFetcherMarkProblemsSince(t *testing.T) {
 	r := &fakeRunner{body: []byte(`{"metadata":{"name":"x"}}`)}
-	f := &Fetcher{R: r}
+	f := &Fetcher{R: on(r)}
 	d1, p := f.RawJSON("early", "/x")
 	if p != nil {
 		t.Fatal(p)
@@ -376,7 +383,7 @@ func TestFetcherMarkProblemsSince(t *testing.T) {
 
 func TestFetcherFailedCall(t *testing.T) {
 	var log strings.Builder
-	f := &Fetcher{R: &fakeRunner{err: errors.New("boom secret-detail")}, Log: &log}
+	f := &Fetcher{R: on(&fakeRunner{err: errors.New("boom secret-detail")}), Log: &log}
 	m := f.Mark()
 	d, p := f.Kube("pods", Pods, "ns")
 	if d != nil || p == nil || p.Kind != Failed || p.Read != "pods" {
@@ -392,7 +399,7 @@ func TestFetcherFailedCall(t *testing.T) {
 }
 
 func TestFetcherNotJSONBodyIsProblem(t *testing.T) {
-	f := &Fetcher{R: &fakeRunner{body: []byte("<html>")}}
+	f := &Fetcher{R: on(&fakeRunner{body: []byte("<html>")})}
 	m := f.Mark()
 	if d, p := f.RawJSON("r", "/p"); d != nil || p == nil || p.Kind != NotJSON {
 		t.Fatalf("%v %v", d, p)
@@ -407,7 +414,7 @@ func TestFetcherNotJSONBodyIsProblem(t *testing.T) {
 func TestKubeNamedGetMismatch(t *testing.T) {
 	for _, body := range []string{`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"other","namespace":"ns","uid":"u"}}`, `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"mine","namespace":"other","uid":"u"}}`,
 		`{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"ns","uid":"u"}}`, `{"spec":{}}`} {
-		f := &Fetcher{R: &fakeRunner{body: []byte(body)}}
+		f := &Fetcher{R: on(&fakeRunner{body: []byte(body)})}
 		m := f.Mark()
 		if d, p := f.KubeGet("one", Pods, "ns", "mine"); p == nil || d != nil {
 			t.Fatalf("%s: answer for another object accepted", body)
@@ -416,14 +423,14 @@ func TestKubeNamedGetMismatch(t *testing.T) {
 			t.Errorf("%s: got %v", body, got)
 		}
 	}
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"mine","namespace":"ns","uid":"u"}}`)}}
+	f := &Fetcher{R: on(&fakeRunner{body: []byte(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"mine","namespace":"ns","uid":"u"}}`)})}
 	if d, p := f.KubeGet("one", Pods, "ns", "mine"); p != nil || !d.OK() {
 		t.Fatalf("the object asked for refused: %v", p)
 	}
 }
 
 func TestCallAccess(t *testing.T) {
-	f := &Fetcher{R: &fakeRunner{body: []byte(`{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"ns","name":"p","uid":"u"},"a":"1"}]}`)}}
+	f := &Fetcher{R: on(&fakeRunner{body: []byte(`{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"ns","name":"p","uid":"u"},"a":"1"}]}`)})}
 	d, _ := f.Kube("r", Pods, "ns")
 	for _, it := range d.Items("items") {
 		it.str("a")

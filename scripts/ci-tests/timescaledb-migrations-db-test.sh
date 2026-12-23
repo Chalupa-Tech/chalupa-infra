@@ -238,6 +238,7 @@ echo "== schema catalog matches data-contracts/schema-catalog.json"
 catalog="$(cd "$(dirname "$0")/../.." && pwd)/data-contracts/schema-catalog.json"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/catalog.json" <<'SQL'
 SET search_path = pg_catalog;
+SET intervalstyle = 'postgres';
 SELECT jsonb_pretty(jsonb_build_object(
   'source', 'k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh',
   'timescaledb', (SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'),
@@ -261,25 +262,41 @@ SELECT jsonb_pretty(jsonb_build_object(
       AND n.nspname !~ '^(pg_|_timescaledb_)'),
   'policies', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
-             'table', j.hypertable_schema || '.' || j.hypertable_name,
-             'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' ELSE 'compression' END,
-             -- the config key that defines the policy: data age or creation age
+             -- a refresh job's table is its continuous aggregate, by whichever
+             -- of its two names this version's view gives
+             'table', t.name,
+             'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' WHEN 'policy_compression' THEN 'compression' ELSE 'refresh' END,
+             -- the config key that defines the policy: data age or creation
+             -- age; a refresh policy has a row for each end of its window
              'setting', k.setting,
-             'interval', j.config ->> k.setting,
-             -- PostgreSQL's own seconds, unrounded, by the same rule as the
-             -- register's live read: a string that is an interval, else null
-             'seconds', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
-                             THEN trim_scale(extract(epoch FROM (j.config ->> k.setting)::interval)) END,
-             'scheduled', j.scheduled)
-           ORDER BY j.hypertable_schema, j.hypertable_name, j.proc_name), '[]'::jsonb)
+             -- PostgreSQL's canonical text of the interval, by the same rule
+             -- as the register's live read: a string that is an interval, or
+             -- null for a setting that is null (an open end of a refresh
+             -- window). A setting that is missing, a number or no interval is
+             -- said in words, which the register refuses as an interval
+             'interval', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'null' THEN NULL
+                              WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
+                              THEN ((j.config ->> k.setting)::interval)::text
+                              ELSE 'not an interval: ' || coalesce(jsonb_typeof(j.config -> k.setting), 'missing') END,
+             -- paused by either of the two ways the live read knows
+             'scheduled', j.scheduled AND coalesce(j.next_start <> 'infinity'::timestamptz, true))
+           ORDER BY t.name, j.proc_name, k.setting), '[]'::jsonb)
     FROM timescaledb_information.jobs j
+    LEFT JOIN timescaledb_information.continuous_aggregates a
+           ON a.materialization_hypertable_schema = j.hypertable_schema AND a.materialization_hypertable_name = j.hypertable_name
+    CROSS JOIN LATERAL (SELECT coalesce(a.view_schema || '.' || a.view_name, j.hypertable_schema || '.' || j.hypertable_name) AS name) t
     -- the one defining key; null when there is none or more than one, and
     -- the register refuses a catalog with a null setting
-    CROSS JOIN LATERAL (SELECT CASE WHEN count(*) = 1 THEN min(key) END AS setting
+    CROSS JOIN LATERAL (
+             SELECT CASE WHEN count(*) = 1 THEN min(key) END AS setting
              FROM unnest(array['drop_after', 'drop_created_before', 'compress_after', 'compress_created_before']) AS key
-             WHERE j.config ? key) k
+             WHERE j.config ? key AND j.proc_name <> 'policy_refresh_continuous_aggregate'
+             HAVING j.proc_name <> 'policy_refresh_continuous_aggregate'
+             UNION ALL
+             SELECT key FROM unnest(array['start_offset', 'end_offset']) AS key
+             WHERE j.proc_name = 'policy_refresh_continuous_aggregate') k
     WHERE j.proc_schema = '_timescaledb_functions'
-      AND j.proc_name IN ('policy_retention', 'policy_compression'))));
+      AND j.proc_name IN ('policy_retention', 'policy_compression', 'policy_refresh_continuous_aggregate'))));
 SQL
 norm() { python3 -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1])), sys.stdout, indent=2, sort_keys=True); print()' "$1"; }
 norm "$work/catalog.json" >"$work/catalog.norm.json"
@@ -2094,6 +2111,39 @@ PY
   got="$(cut -d'|' -f"$5" "$work/at028.out" | paste -sd' ' -)"
   [ "$got" = "$6" ] || fail "028: $7: got '$got', not '$6'"
 }
+# The account's value: the liquidation value, the total for a cash account alone, and otherwise nothing.
+sql "INSERT INTO account_snapshots (time, source, origin, received_at, account_type, total_value, current_liquidation_value) VALUES
+  ('2103-01-05 15:00+00', 's28', 'stream', now(), 'MARGIN', 100, 130), ('2103-01-05 15:15+00', 's28', 'stream', now(), 'CASH', 200, NULL),
+  ('2103-01-05 15:30+00', 's28', 'stream', now(), NULL, 300, NULL), ('2103-01-05 15:35+00', 's28', 'stream', now(), 'CASH', 500, 520),
+  ('2103-01-05 15:45+00', 's28', 'stream', now(), 'MARGIN', 400, NULL), ('2103-01-05 15:55+00', 's28', 'stream', now(), 'CASH', 600, 540),
+  ('2020-01-07 15:00+00', 's28', 'stream', now(), NULL, 250, NULL), ('2020-01-07 15:01+00', 's28', 'stream', now(), NULL, 260, 270),
+  ('2020-01-07 15:02+00', 's28', 'stream', now(), 'MARGIN', 280, NULL), ('2026-12-18 23:59:59+00', 's28', 'stream', now(), NULL, 290, NULL),
+  ('2026-12-19 00:00:00+00', 's28', 'stream', now(), NULL, 295, NULL)"
+# A panel is named by its columns, which at028 does not read: the header of the query it ran last.
+header028() {  # the columns, what is being named
+  PGOPTIONS="-c role=grafana_schwab_ddowell" psql --no-psqlrc -v ON_ERROR_STOP=1 -Aq -d "$db" -f "$work/at028.sql" >"$work/at028.out" \
+    || fail "028: $2: the query fails"
+  [ "$(head -n 1 "$work/at028.out")" = "$1" ] || fail "028: $2: $(head -n 1 "$work/at028.out")"
+}
+at028 "Account Value" "2103-01-05 15:05+00" 1 1 1 "130" "a margin account's value"
+at028 "Account Value" "2103-01-05 15:20+00" 1 1 1 "200" "a cash account's value without a liquidation value"
+at028 "Account Value" "2103-01-05 15:40+00" 1 1 1 "520" "a cash account's value with a liquidation value"
+at028 "Account Value" "2103-01-05 15:50+00" 1 1 1 "NULL" "a margin account's value without a liquidation value"
+at028 "Account Value" "2103-01-05 15:57+00" 1 1 1 "540" "a cash account's liquidation value below its total"
+header028 "Account Value" "the account value tile's column name"
+# The chart draws equity as a second series, only for a snapshot without either column from before they were recorded.
+at028 "Account Value Over Time" "2103-01-05 15:57+00" 1 1 2- "130|NULL 200|NULL NULL|NULL 520|NULL NULL|NULL 540|NULL" "the account's value over time"
+at028 "Account Value Over Time" "2020-01-07 15:05+00" 1 1 2- "NULL|250 270|NULL NULL|NULL" "the equity of an older snapshot"
+at028 "Account Value Over Time" "2026-12-19 00:05+00" 1 1 2- "NULL|290 NULL|NULL" "the older equity's cutoff"
+header028 "time|Account Value|Equity (older snapshots)" "the account value chart's column names"
+# A range with one point a series draws nothing without its point.
+DASH="$chart/../../../platform/observability/files/private-orgs/schwab-account.json" python3 -I - <<'PY' || fail "028: the account value chart's points are not shown in auto mode"
+import json, os, sys
+d = json.load(open(os.environ["DASH"]))
+[p] = [p for p in d["panels"] if p.get("title") == "Account Value Over Time"]
+sys.exit(p["fieldConfig"]["defaults"]["custom"]["showPoints"] != "auto")
+PY
+sql "DELETE FROM account_snapshots WHERE source = 's28' AND (time >= '2103-01-01' OR time < '2101-01-01')"
 chart028='$symbol Price, 20-bar Average and Bollinger Bands'
 sat='2101-01-08 17:00+00'
 at028 "Day P&L" "$sat" 1 1 1- "" "a day P&L without a snapshot"
@@ -2852,5 +2902,18 @@ if out="$(migrate 2>&1)"; then fail "040 adopted papertrader's table: $out"; fi
 grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for another reason: $out"
 sql "DROP TABLE nyse_closures"
 out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
+
+echo "== the data register's catalog queries run on this database, with a planned job on no table and two tables with no chunk"
+sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"
+probe="$(sql "SELECT add_job('public.register_probe', INTERVAL '1 hour', initial_start => now() + INTERVAL '10 years')")"
+[[ "$probe" =~ ^[0-9]+$ ]] || fail "add_job gave no job id: $probe"
+# Two hypertables with no chunk: one with compression on, one without.
+sql "CREATE TABLE public.register_on (at timestamptz NOT NULL); CREATE TABLE public.register_off (at timestamptz NOT NULL)"
+sql "SELECT create_hypertable('public.register_on', 'at'), create_hypertable('public.register_off', 'at')" >/dev/null
+sql "ALTER TABLE public.register_on SET (timescaledb.compress)"
+register="$(cd "$(dirname "$0")/../data-register" && DATA_REGISTER_DB="$db" DATA_REGISTER_PROBE="$probe" go test -count=1 -v -run '^TestCatalogOnARealDatabase$' ./internal/collect 2>&1)" \
+  || fail "the register's catalog queries: $register"
+# A skipped test passes: only a run that says PASS is one.
+grep -q -- '--- PASS: TestCatalogOnARealDatabase' <<<"$register" || fail "the register's catalog test did not run: $register"
 
 echo "ok"
