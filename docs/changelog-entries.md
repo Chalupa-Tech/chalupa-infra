@@ -18,7 +18,7 @@ The file holds what would have stood under `## [Unreleased]`, starting with a `#
 It is plain UTF-8 text with headings of `###` or deeper, directly in `changes/`; a line starting `## ` is refused in a code block too.
 Nothing else may be in that folder: `Enforce Changelog` refuses the pull request, and the release stops, on anything it cannot read as an entry.
 
-A pull request that deletes another change's entry is refused unless `CHANGELOG.md` then has its text.
+A pull request that deletes another change's entry is refused unless `CHANGELOG.md` then has its text under the newest version, and that version has no tag yet.
 To withdraw one on purpose (its change was reverted before a release), label the pull request `changelog-entry-withdrawn`.
 
 ## What the release does

@@ -54,10 +54,12 @@ class Case(unittest.TestCase):
 
 
 class Check(Case):
-    def run_check(self, change, base=None, files=True, gate=False, labels="[]", branch="a"):
+    def run_check(self, change, base=None, files=True, gate=False, labels="[]", branch="a", tag=None):
         self.fresh()
         self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n", **(base or {})})
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        if tag:
+            self.git("tag", tag)
         self.commit(change)
         env = {"BASE_REF": "main", "CHANGELOG_FILES": str(files).lower(), "RELEASE_GATE": str(gate).lower(),
                "PR_LABELS": labels, "GITHUB_HEAD_REF": branch}
@@ -143,6 +145,21 @@ class Check(Case):
         moved = CUT.replace("- second\n", "- second\n\n" + OTHER)
         self.passes({"CHANGELOG.md": moved, "changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
         self.fails("released with no note", {"changes/other.md": None}, base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
+        # Under the version before, or one already tagged, no release names it.
+        older = CUT.replace("- first\n", "- first\n\n" + OTHER)
+        self.fails("released with no note", {"CHANGELOG.md": older, "changes/other.md": None},
+                   base={"CHANGELOG.md": CUT, "changes/other.md": OTHER})
+        self.fails("released with no note", {"CHANGELOG.md": moved, "changes/other.md": None},
+                   base={"CHANGELOG.md": CUT, "changes/other.md": OTHER}, tag="v0.2.0")
+
+    def test_a_version_with_no_notes_is_not_a_release(self):
+        empty = BASE.replace("## [0.1.0]", "## [0.2.0] - 2026-02-01\n\n### Added\n\n## [0.1.0]")
+        self.fails("Every PR needs", {**CODE, "CHANGELOG.md": empty})
+
+    def test_undoing_the_move(self):
+        back = {".github/workflows/ci.yml": "on: push\n", "CHANGELOG.md": BASE + "\n", OWN: None}
+        self.fails("released with no note", back, base={OWN: ENTRY}, files=False)
+        self.passes(back, base={OWN: ENTRY}, files=False, labels='["changelog-entry-withdrawn"]')
 
     def test_the_same_text_as_another_entry(self):
         self.passes({**CODE, OWN: ENTRY}, base={"changes/other.md": ENTRY})
@@ -170,6 +187,7 @@ class Check(Case):
             ("carriage returns", "a.md", ENTRY.replace("\n", "\r\n")),
             ("NUL byte", "a.md", ENTRY + "\0"),
             ("is empty", "a.md", "\n"),
+            ("headings alone", "a.md", "### Added\n\n#### More\n"),
         ):
             with self.subTest(why=why, name=name):
                 self.fails(why, {**CODE, f"changes/{name}": text})
@@ -216,6 +234,7 @@ class Check(Case):
     def test_an_entry_an_earlier_pull_request_of_the_branch_left(self):
         self.fails("Every PR needs", CODE, base={OWN: ENTRY})
         self.passes({**CODE, OWN: ENTRY + "- more\n"}, base={OWN: ENTRY})
+        self.fails("add to what it says", {**CODE, OWN: OTHER}, base={OWN: ENTRY})
 
     def test_an_executable_is_no_entry(self):
         self.commit({"CHANGELOG.md": BASE, OWN: ENTRY})
