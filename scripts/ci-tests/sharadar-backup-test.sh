@@ -134,6 +134,13 @@ grep -q "^8 files are in the backup" "$work/out" || fail "expected 8 files: two 
 [ "$(stored)" = 9 ] || fail "expected 9 stored objects: the 8 files and their list"
 night || { cat "$work/out"; fail "a second backup of the same files"; }
 [ "$(stored)" = 9 ] || fail "the same files made another object"
+# A nightly or weekly pull is neither listed nor checked, so deleting it a week on stops no backup.
+mkdir "$src/pulls/d20261224" "$src/pulls/w20261224"; echo half >"$src/pulls/d20261224/tickers.zip"
+night || { cat "$work/out"; fail "a night with nightly pulls on the volume"; }
+[ "$(stored)" = 9 ] || fail "a nightly pull reached the backup"
+if grep -E '[dw]20261224' "$work/list"; then fail "a nightly pull is on the list"; fi
+rm -rf "$src/pulls/d20261224" "$src/pulls/w20261224"
+night || { cat "$work/out"; fail "the night after the nightly pulls were deleted"; }
 check list "$src" p1 x1; grep -q "pull p3: not finished, so not backed up" "$work/out" || fail "the check did not name the unfinished pull"
 if grep -E 'p3|half|writing|pending' "$work/list"; then fail "an unfinished file is on the list"; fi
 if grep -rlaE 'PLAIN|manifest' "$work/store"; then fail "readable text in the store"; fi

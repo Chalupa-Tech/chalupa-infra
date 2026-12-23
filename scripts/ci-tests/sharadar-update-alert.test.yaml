@@ -1,0 +1,33 @@
+# SharadarUpdateMissing. Time 0 is 00:00 UTC on a day, so a value of 21600 is a success at 06:00 that day.
+rule_files: [rules.yaml]
+evaluation_interval: 5m
+tests:
+  - name: a success this morning is quiet all day
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}'
+        values: '21600x288'
+    alert_rule_test:
+      - {eval_time: 9h, alertname: SharadarUpdateMissing, exp_alerts: []}
+      - {eval_time: 23h, alertname: SharadarUpdateMissing, exp_alerts: []}
+  - name: the last success is yesterday's
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}'
+        values: '-64800x288'
+    alert_rule_test:
+      - {eval_time: 7h, alertname: SharadarUpdateMissing, exp_alerts: []}
+      - eval_time: 8h30m
+        alertname: SharadarUpdateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
+  - name: it never succeeded
+    interval: 5m
+    input_series:
+      - series: 'up'
+        values: '1x288'
+    alert_rule_test:
+      - eval_time: 8h30m
+        alertname: SharadarUpdateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
