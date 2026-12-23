@@ -113,7 +113,7 @@ assert feed["go-schwab-feed-prices"]["schedule"] == "0 6 * * 6", "PriceLoadMisse
 raw = feed["go-schwab-feed-raw-daily"]
 assert (raw["schedule"], raw["timeZone"]) == ("5 0,6 * * 2-6", "America/New_York"), "RawDailyPricesMissed rests on these slots"
 assert not raw.get("suspend"), "go-schwab-feed-raw-daily is suspended"
-assert "go-schwab-feed-instruments" not in cronjobs("feed-29.yaml"), "a feed that does not know instruments has its CronJob"
+assert "go-schwab-feed-instruments" in cronjobs("feed-29.yaml"), "a feed rolled back below v0.30.0 loses the CronJob, and InstrumentSnapshotMissed with it"
 inst = cronjobs("feed-30.yaml")["go-schwab-feed-instruments"]
 assert (inst["schedule"], inst["timeZone"]) == ("45 18,20 * * 1-5", "America/New_York"), "InstrumentSnapshotMissed rests on these slots"
 assert inst["suspend"] is False, "go-schwab-feed-instruments is suspended"

@@ -1,8 +1,8 @@
-{{- if and .Values.instruments.enabled (semverCompare ">=0.30.0-0" .Values.image.tag) }}
-{{- /* The CronJob exists only beside a feed that knows `feed instruments`, v0.30.0
-or later (an older image exits on the unknown argument): left out and not refused,
-so that a rollback of the feed still renders. go-market-store stores its messages
-from its phase-43a release, into the table of migration 043.
+{{- if .Values.instruments.enabled }}
+{{- /* The CronJob stays whatever the feed's version is: a feed rolled back below
+v0.30.0 does not know `feed instruments`, so its Job exits with an error and
+InstrumentSnapshotMissed fires for the evening that was lost. Left out with the
+image, it would take that alert with it.
 The database settings and the pricereader-db-secrets ExternalSecret are the
 prices CronJob's. */}}
 {{- if not (kindIs "bool" .Values.instruments.suspend) }}
