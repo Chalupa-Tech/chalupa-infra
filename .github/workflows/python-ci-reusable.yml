@@ -122,6 +122,7 @@ jobs:
   # with go-ci-reusable.yml's job of the same name.
   scope:
     name: Change Scope
+    timeout-minutes: 10   # two required checks wait for it
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     outputs:

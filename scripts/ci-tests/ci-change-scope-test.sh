@@ -363,7 +363,11 @@ print(f"title {said[0]}, changelog {said[1]}")
 PY
 }
 want_reports() {  # <what> <workflow> <Change Scope's result> <expected>
-  local got; got=$(reports "$2" "$3" || true)
+  local got ended=success
+  # What Change Scope itself ended as, but for a cancel, which nothing here does.
+  if [ "$3" = cancelled ]; then ended=cancelled; elif [ "$RC" != 0 ]; then ended=failure; fi
+  if [ "$ended" != "$3" ]; then bad "$2: $1: Change Scope ended $ended (rc $RC), not $3"; cat "$WORK/log"; return; fi
+  got=$(reports "$2" "$ended" || true)
   if [ "$got" = "$4" ]; then ok "$2: $1: $4"; else bad "$2: $1: got '$got', want '$4'"; cat "$WORK/log"; fi
 }
 # broken <workflow> <sed expression>: a copy whose Change Scope ends early.

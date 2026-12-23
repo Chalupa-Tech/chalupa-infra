@@ -128,6 +128,7 @@ jobs:
   # permission it was not given.
   scope:
     name: Change Scope
+    timeout-minutes: 10   # two required checks wait for it
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     outputs:
