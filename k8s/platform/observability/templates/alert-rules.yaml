@@ -1598,17 +1598,20 @@ spec:
         # 08:00 is an estimate until the first nights are measured.
         - alert: SharadarUpdateMissing
           expr: |
-            (
-              (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}) < (time() - (time() % 86400) + 5 * 3600))
-              or absent(kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+            max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+              < (time() - 8 * 3600 - ((time() - 8 * 3600) % 86400) + 5 * 3600)
+            or (
+              (max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="update"})
+                < (time() - 8 * 3600 - ((time() - 8 * 3600) % 86400) + 5 * 3600))
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
             )
-            and on () (hour() >= 8)
+            or absent(kube_cronjob_created{namespace="sharadar",cronjob="update"})
           for: 15m
           labels:
             severity: warning
           annotations:
             summary: "No Sharadar pull has been loaded today"
-            description: "CronJob sharadar/update has not succeeded since 05:00 UTC, or has no record of a success. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
+            description: "CronJob sharadar/update has not succeeded since the last 05:00 UTC run that was due by 08:00, has never succeeded, or is gone. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
 
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on
