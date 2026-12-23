@@ -144,7 +144,9 @@
       "type": "object",
       "required": [
         "enabled",
-        "check"
+        "check",
+        "fetch",
+        "ciks"
       ],
       "properties": {
         "enabled": {
@@ -162,6 +164,16 @@
               "description": "A string such as \"false\" would test true in the template, so it is refused."
             }
           }
+        },
+        "fetch": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z][0-9A-Za-z._-]*$",
+          "description": "A folder name. Empty, every load would use one folder and read its old files again."
+        },
+        "ciks": {
+          "type": "string",
+          "pattern": "^([0-9]+(,[0-9]+)*)?$",
+          "description": "Quoted: a bare number is written in scientific notation, and 0 would load every company."
         }
       }
     }
