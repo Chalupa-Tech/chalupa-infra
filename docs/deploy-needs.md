@@ -57,7 +57,7 @@ The older version's own needs are looked up too, and have run already.
 If the database cannot be asked at all, remove `needs.yaml` from the chart in the same revert.
 
 **Turn the wait off** for a service by removing `needs.yaml` from its chart in a pull request: the Job is only made when the file is there.
-A deploy that is already waiting then merges without waiting too.
+A deploy that is already waiting then merges too, unless it changes the file itself: that one conflicts with `main` and stays open, so close it, and take the migration out of `deploy/needs.yaml` in the service before its next release.
 The service's next release copies the file back.
 
 ## Add another service
