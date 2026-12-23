@@ -67,8 +67,8 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [practice_ranking_models](timescaledb/practice_ranking_models.yaml) | What each model, and the equal-weight mix of its inputs, ranked and would hold in a practice run. | - |
 | [practice_ranking_runs](timescaledb/practice_ranking_runs.yaml) | One practice run of the monthly ranking (`rig preview`), so that one can be looked back at and compared with the next. | - |
 | [practice_ranking_scores](timescaledb/practice_ranking_scores.yaml) | The place and score of every name in a practice run's score lists. | - |
-| [price_fetch_fingerprints](timescaledb/price_fetch_fingerprints.yaml) | The sha256 of each complete price fetch's rows as the ranking rig reads them, computed once, with what the rig counts beside it. | - |
-| [price_superseded_days](timescaledb/price_superseded_days.yaml) | For each replaced price fetch, the days it holds that the full fetch that replaced it does not. | - |
+| [price_fetch_fingerprints](timescaledb/price_fetch_fingerprints.yaml) | proving that a price fetch still holds the rows a pin names, without reading them. | - |
+| [price_superseded_days](timescaledb/price_superseded_days.yaml) | finding days that a symbol's newer full price fetch lacks and an older one holds. | - |
 
 ## Bought, and not in a database this register reads
 
