@@ -23,7 +23,8 @@
 -- Pause:  SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
 -- Resume: the same with true. A run under way goes on to its end: pg_cancel_backend stops it, and what it stored stays.
 --
--- A purge of a source deletes its rows here first, under SET price.allow_delete = on (docs/timescaledb-migrations.md).
+-- A purge of a source deletes its rows here too, under SET price.allow_delete = on (docs/timescaledb-migrations.md). It
+-- locks price_fetches whole, which the store function reads first: no fingerprint can be written behind the purge.
 -- A migration that changes a complete fetch's rows, as 019 did, deletes all of that symbol's rows here: a pair comes
 -- back only with the newer fetch's fingerprint. The job then computes them again.
 SET LOCAL search_path = pg_catalog, pg_temp;
@@ -128,15 +129,18 @@ END;
 $$;
 
 -- A procedure that commits cannot carry SET clauses, so each of its transactions sets the search path first. A fetch
--- behind a lock (a chunk being compressed) is left for a later run after 5 seconds, so it does not hold the others.
+-- behind a lock (a chunk being compressed) is left for a later run after 5 seconds, and a run ends after 4 minutes.
 CREATE OR REPLACE PROCEDURE public.price_fingerprints_fill(job_id integer, config jsonb)
 LANGUAGE plpgsql
 AS $$
 DECLARE
   missing uuid[];
   id      uuid;
+  ends    timestamptz;
 BEGIN
   SET LOCAL search_path = pg_catalog, pg_temp;
+  SET LOCAL lock_timeout = '5s';
+  ends := clock_timestamp() + INTERVAL '4 minutes';
   missing := ARRAY(
     SELECT f.fetch_id FROM public.price_fetches f
      WHERE f.status = 'complete' AND f.kind IN ('full', 'append') AND f.row_count > 0
@@ -146,6 +150,7 @@ BEGIN
   FOREACH id IN ARRAY missing LOOP
     SET LOCAL search_path = pg_catalog, pg_temp;
     SET LOCAL lock_timeout = '5s';
+    EXIT WHEN clock_timestamp() > ends;
     BEGIN
       PERFORM public.price_fingerprint_store(id);
     EXCEPTION WHEN OTHERS THEN   -- a cancelled run is not caught: it stops

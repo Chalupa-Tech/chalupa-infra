@@ -137,31 +137,30 @@ The script exits 0 when nothing is found, 1 with the list of problems, and 2 whe
 ## Purge a price source, or change a finished price fetch
 
 A vendor's terms can require that everything from one source goes.
-The owner deletes it by hand, what was computed from the prices first (`inferred` splits are derived from Schwab's bars, so they go with a Schwab purge).
+The owner deletes it by hand, with what was computed from it (`inferred` splits are derived from Schwab's bars, so they go with a Schwab purge).
 Stop the source's loads first (for Schwab, suspend the CronJobs `go-schwab-feed-prices`, `go-schwab-feed-prices-month-end` and `go-schwab-feed-raw-daily`, and let a running Job and the store's `market-store-prices` consumer finish): a load that goes on would store new rows after the purge.
 
 ```sql
-SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
--- Run this until it returns no row: a run under way goes on after the pause, and could store a fetch being purged.
-SELECT pg_cancel_backend(a.pid) FROM pg_stat_activity a JOIN timescaledb_information.jobs j ON a.application_name = j.application_name
- WHERE j.proc_name = 'price_fingerprints_fill' AND a.datname = current_database();
 BEGIN;
 SET LOCAL price.allow_delete = on;
--- No load can add rows between the deletes.
-LOCK TABLE price_fetches, price_daily, corporate_actions IN SHARE ROW EXCLUSIVE MODE;
+-- Until the COMMIT no load adds a row and no fingerprint is computed: both read price_fetches first, and wait here.
+LOCK TABLE price_fetches, price_daily, corporate_actions IN ACCESS EXCLUSIVE MODE;
 DELETE FROM price_superseded_days    WHERE source = 'schwab';
 DELETE FROM price_fetch_fingerprints WHERE source = 'schwab';
 DELETE FROM price_daily              WHERE source = 'schwab';
 DELETE FROM corporate_actions        WHERE source IN ('schwab', 'inferred');
 DELETE FROM price_fetches            WHERE source = 'schwab';
 COMMIT;
-SELECT alter_job(job_id, scheduled => true) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
 ```
 
-A migration that changes rows of a finished fetch, as 019 did, deletes every row of that source and symbol from the first two tables in the same transaction, not only the changed fetch's: a pair of fetches is stored with the newer one's fingerprint, so it comes back only when that one is computed again.
+A migration that changes rows of a finished fetch, as 019 did, takes the same lock and deletes every row of that source and symbol from the first two tables in the same transaction, not only the changed fetch's: a pair of fetches is stored with the newer one's fingerprint, so it comes back only when that one is computed again.
 The job `price_fingerprints_fill` (migration 049) then computes them; without the delete, the stored fingerprint no longer matches the rows.
-It pauses the job first and cancels a run under way, as above.
-The first statement above pauses that job and the last resumes it, whenever the database needs to be quiet.
+
+To pause that job when the database needs to be quiet, and with `true` to resume it (a run under way ends within about 4 minutes):
+
+```sql
+SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
+```
 
 ## What stays in the bootstrap SQL
 

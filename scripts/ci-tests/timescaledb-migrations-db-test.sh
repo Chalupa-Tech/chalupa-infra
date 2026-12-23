@@ -830,21 +830,17 @@ for _ in $(seq 200); do
 done
 [ "$left049" = 1 ] || fail "049: a fetch that cannot be fingerprinted held up the others: $left049 left"
 [ -z "$(stored049 BADA)" ] || fail "049: a fetch with a row missing has a fingerprint: $(stored049 BADA)"
-# In one run too, whichever comes first: a run that ended at the bad fetch would pass eight times running once in 6,561.
-for _ in $(seq 8); do
-  sql "SET price.allow_delete = on; DELETE FROM price_fetch_fingerprints WHERE symbol IN ('GOOD', 'FINE')"
-  sql "CALL price_fingerprints_fill(0, NULL)" 2>/dev/null || fail "049: a run with a bad fetch among others failed"
-  [ "$(missing049)" = 1 ] || fail "049: a run stopped at the bad fetch: $(missing049) left"
-done
-# A fetch behind another session's lock is given up after 5 seconds and taken by a later run.
-sql "SET price.allow_delete = on; DELETE FROM price_fetch_fingerprints WHERE symbol = 'GOOD'"
-sql "BEGIN; LOCK TABLE price_fetch_fingerprints IN EXCLUSIVE MODE; SELECT pg_sleep(12); COMMIT" >/dev/null &
+# In one run: BADA has too few rows, GOOD is behind another session's uncommitted row, FINE is healthy. A run that ended at
+# the first of the two could not name both.
+sql "SET price.allow_delete = on; DELETE FROM price_fetch_fingerprints WHERE symbol IN ('GOOD', 'FINE')"
+sql "BEGIN; INSERT INTO price_fetch_fingerprints VALUES ('$B2', 'price-row/1', 'schwab', 'GOOD', repeat('0', 64), 1, $d1, $d1, '{}', now()); SELECT pg_advisory_xact_lock(49049); SELECT pg_sleep(12); ROLLBACK" >/dev/null &
 holder049=$!
-for _ in $(seq 50); do
-  [ "$(sql "SELECT count(*) FROM pg_locks WHERE relation = 'price_fetch_fingerprints'::regclass AND mode = 'ExclusiveLock' AND granted")" = 0 ] || break; sleep 0.1
-done
-out="$(sql "CALL price_fingerprints_fill(0, NULL)" 2>&1)" || fail "049: a run behind a lock failed: $out"
-grep -q "$B2 has no fingerprint: canceling statement due to lock timeout" <<<"$out" || fail "049: a run waited for a lock: $out"
+held049() { for _ in $(seq 100); do [ "$(sql "SELECT count(*) FROM pg_locks WHERE $1 AND granted")" = 0 ] || return 0; sleep 0.1; done; return 1; }
+held049 "locktype = 'advisory' AND objid = 49049" || fail "049 fixture: no other session holds GOOD"
+out="$(sql "CALL price_fingerprints_fill(0, NULL)" 2>&1)" || fail "049: a run with a bad and a blocked fetch failed: $out"
+grep -q "$B1 has no fingerprint: .*holds 1 rows of the 2" <<<"$out" || fail "049: the run did not reach the bad fetch: $out"
+grep -q "$B2 has no fingerprint: canceling statement due to lock timeout" <<<"$out" || fail "049: the run did not give up the blocked fetch: $out"
+[ "$(stored049 FINE)" = "$(rig049 FINE)" ] || fail "049: the healthy fetch was not stored in that run: $(stored049 FINE)"
 wait "$holder049"
 warned049="$(sql "CALL price_fingerprints_fill(0, NULL)" 2>&1)" || fail "049: a run with only a bad fetch failed: $warned049"
 grep -q "$B1 holds 1 rows of the 2 it declared" <<<"$warned049" || fail "049: no warning names the bad fetch: $warned049"
@@ -885,14 +881,37 @@ done
 granted049="$(sql "SELECT string_agg(r.rolname || ' ' || o.name || ' ' || p, ', ') FROM pg_roles r
   CROSS JOIN (VALUES ('price_fetch_fingerprints'), ('price_superseded_days')) o(name)
   CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER']) p
-  WHERE NOT r.rolsuper AND r.rolname NOT LIKE 'pg\\_%' AND has_table_privilege(r.oid, 'public.' || o.name, p)")"
+  WHERE NOT r.rolsuper AND r.rolname NOT LIKE 'pg\\_%' 
+    AND (has_table_privilege(r.oid, 'public.' || o.name, p)
+         OR (p IN ('INSERT', 'UPDATE') AND has_any_column_privilege(r.oid, 'public.' || o.name, p)))")"
 [ -z "$granted049" ] || fail "049: a role that is not the owner may write: $granted049"
 granted049="$(sql "SELECT string_agg(r.rolname || ' ' || f, ', ') FROM pg_roles r
   CROSS JOIN unnest(ARRAY['public.price_fingerprint_store(uuid)', 'public.price_fingerprints_fill(integer, jsonb)']) f
   WHERE NOT r.rolsuper AND has_function_privilege(r.oid, f, 'EXECUTE')")"
 [ -z "$granted049" ] || fail "049: a role that is not the owner may run: $granted049"
 [ "$(sql "SET ROLE rig_reader; SELECT count(*) FROM price_series_fetches('TST', now())")" = 1 ] || fail "049: rig_reader cannot ask which fetches a series has"
-# A purge as documented; what a purge of these two alone removes, the job computes again.
+# The documented purge, run as it is written on another source, while a fingerprint of that source is asked for.
+G1=49000000-0000-0000-0000-000000000011 G2=49000000-0000-0000-0000-000000000012 G3=49000000-0000-0000-0000-000000000013
+for id in "$G1" "$G2" "$G3"; do
+  pw "$( { st "$id" full loading NULL NULL NULL; echo ";"; row "$id" "$d1" 10; echo ";"; row "$id" "$d2" 11; echo ";"; st "$id" full complete 2 "$d1" "$d2"; } | sed "s/'TST'/'GONE'/; s/'schwab'/'gone049'/")"
+  [ "$id" = "$G3" ] || sql "SELECT price_fingerprint_store('$id')" >/dev/null
+done
+gone049() { sql "SELECT concat_ws(' ', (SELECT count(*) FROM price_superseded_days WHERE source = 'gone049'), (SELECT count(*) FROM price_fetch_fingerprints WHERE source = 'gone049'),
+  (SELECT count(*) FROM price_daily WHERE source = 'gone049'), (SELECT count(*) FROM price_fetches WHERE source = 'gone049'))"; }
+[ "$(gone049)" = "1 2 6 6" ] || fail "049 fixture: the source to purge: $(gone049)"
+kept049="$(sql "SELECT count(*) FROM price_daily WHERE source = 'schwab'")"
+sed -n '/^## Purge a price source/,/^## What stays/p' "$root/docs/timescaledb-migrations.md" | sed -n '/^BEGIN;$/,/^COMMIT;$/p' \
+  | sed "s/'schwab', 'inferred'/'gone049'/; s/'schwab'/'gone049'/; s/^COMMIT;$/SELECT pg_sleep(3); COMMIT;/" >"$work/purge049.sql"
+[ "$(grep -c "'gone049'" "$work/purge049.sql")" = 5 ] || fail "049 fixture: the documented purge was not found: $(cat "$work/purge049.sql")"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/purge049.sql" >/dev/null &
+purge049=$!
+held049 "relation = 'price_fetches'::regclass AND mode = 'AccessExclusiveLock'" || fail "049: the documented purge does not lock price_fetches whole"
+if out="$(sql "SELECT price_fingerprint_store('$G3')" 2>&1)"; then fail "049: a fingerprint was stored behind a purge"; fi
+grep -q "is not a complete full or append fetch" <<<"$out" || fail "049: a fingerprint behind a purge: wrong failure: $out"
+wait "$purge049" || fail "049: the documented purge failed"
+[ "$(gone049)" = "0 0 0 0" ] || fail "049: the documented purge left rows: $(gone049)"
+[ "$(sql "SELECT count(*) FROM price_daily WHERE source = 'schwab'")" = "$kept049" ] || fail "049: the purge took another source's rows"
+# What is deleted from these two alone, the job computes again.
 sql "SET price.allow_delete = on; DELETE FROM price_superseded_days WHERE source = 'schwab'; DELETE FROM price_fetch_fingerprints WHERE source = 'schwab'"
 sql "CALL run_job($(job049))" 2>/dev/null
 [ "$(stored049 TST)" = "$(rig049 TST)" ] || fail "049: not computed again after a delete"
