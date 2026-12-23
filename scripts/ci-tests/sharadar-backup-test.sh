@@ -135,7 +135,10 @@ grep -q "^8 files are in the backup" "$work/out" || fail "expected 8 files: two 
 night || { cat "$work/out"; fail "a second backup of the same files"; }
 [ "$(stored)" = 9 ] || fail "the same files made another object"
 # A nightly or weekly pull is neither listed nor checked, so deleting it a week on stops no backup.
-mkdir "$src/pulls/d20261224" "$src/pulls/w20261224"; echo half >"$src/pulls/d20261224/tickers.zip"
+for each in d20261224 w20261224; do          # finished pulls, so only their names leave them out
+  cp -R "$src/pulls/p1" "$src/pulls/$each"
+  sed "s/\"pull\": \"p1\"/\"pull\": \"$each\"/" "$src/pulls/p1/manifest.json" >"$src/pulls/$each/manifest.json"
+done
 night || { cat "$work/out"; fail "a night with nightly pulls on the volume"; }
 [ "$(stored)" = 9 ] || fail "a nightly pull reached the backup"
 if grep -E '[dw]20261224' "$work/list"; then fail "a nightly pull is on the list"; fi

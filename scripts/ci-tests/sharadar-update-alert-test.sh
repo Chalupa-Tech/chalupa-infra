@@ -31,7 +31,8 @@ def minutes(name):
     m, h, *rest = cron[name]["schedule"].split()
     assert rest == ["*", "*", "*"], (name, "every night")
     return int(h) * 60 + int(m)
-end = minutes("update") + cron["update"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] // 60
+late = cron["update"]["startingDeadlineSeconds"]
+end = minutes("update") + (late + cron["update"]["jobTemplate"]["spec"]["activeDeadlineSeconds"]) // 60
 assert end < minutes("backup"), ("the update can still be running when the backup starts", end, minutes("backup"))
 PY
 

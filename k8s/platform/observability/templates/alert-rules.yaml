@@ -1472,7 +1472,7 @@ spec:
             severity: warning
           annotations:
             summary: "The Sharadar files have had no whole backup in 50h"
-            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup that holds all of them. Read the newest `backup` Job as the operator. Container `check` failed: a file on the volume is damaged or missing, and its log names it: the backup still has it (README, Put files back). Container `rclone` failed: its ERROR lines say whether MinIO on fw1 could not be reached or a file differs. Never started: another Job holds the volume. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
+            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup of the first pulls and of the diffs that rebuild the database. Read the newest `backup` Job as the operator. Container `check` failed: a file on the volume is damaged or missing, and its log names it: the backup still has it (README, Put files back). Container `rclone` failed: its ERROR lines say whether MinIO on fw1 could not be reached or a file differs. Never started: another Job holds the volume. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
 
         # The nightly Sharadar update (data-estate phase 3fb), 05:00 UTC. By 08:00 a run must have
         # succeeded since 05:00: a success means every pull on the volume that can be loaded is
