@@ -60,7 +60,9 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 
 ## Built, not live yet
 
-None.
+| Table | Used for | Rows |
+|---|---|---:|
+| [instrument_snapshots](timescaledb/instrument_snapshots.yaml) | Schwab's fundamentals of each stock of the price universe and each watched symbol (market cap, float, margins, ratios, dividend dates, average volumes), one row per symbol and session day, so that what we could know of a company on a day can be read back (market-data phase 43a). | - |
 
 ## Bought, and not in a database this register reads
 
