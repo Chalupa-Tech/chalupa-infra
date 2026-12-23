@@ -24,7 +24,10 @@ CREATE VIEW listing_snapshots_latest AS (
     s.received_at,
     s.files_fund_forms,
     s.is_registered_fund,
-    s.is_bdc
+    s.is_bdc,
+    s.k1_status,
+    s.k1_basis,
+    s.k1_accession
    FROM (listing_snapshots s
      JOIN ( SELECT DISTINCT ON (listing_snapshot_complete_runs.snapshot_date) listing_snapshot_complete_runs.run_id,
             listing_snapshot_complete_runs.snapshot_date
@@ -54,12 +57,15 @@ CREATE VIEW listing_snapshots_latest AS (
 | files_fund_forms | boolean |  | true |  |  | SEC rows: whether the company's recent filings hold a fund's form; NULL on exchange rows and before the company was read |
 | is_registered_fund | boolean |  | true |  |  | SEC rows: whether the company is a registered investment company now; NULL on exchange rows and before the company was read for it |
 | is_bdc | boolean |  | true |  |  | SEC rows: whether the company is a business development company now; NULL on exchange rows and before the company was read for it |
+| k1_status | text |  | true |  |  | whether the company sends its holders a Schedule K-1: issuer, corporation, undecided or none on SEC rows; candidate or none, by the name alone, on exchange rows; NULL is not known, never none |
+| k1_basis | text |  | true |  |  | what k1_status rests on: report, reviewed, silent, unclear, no_report, not_read, name or no_sign; NULL with no k1_status |
+| k1_accession | text |  | true |  |  | the SEC accession number of the annual report read for k1_status; NULL when none was read |
 
 ## Referenced Tables
 
 | Name | Columns | Comment | Type |
 | ---- | ------- | ------- | ---- |
-| [public.listing_snapshots](public.listing_snapshots.md) | 15 | Used for: which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources.<br />Our own daily record of listed US securities, one row per security, source and attempt. Each source shows only today, so a day not recorded is lost. Read a complete run only (listing_snapshot_complete_runs, or listing_snapshots_latest). | BASE TABLE |
+| [public.listing_snapshots](public.listing_snapshots.md) | 18 | Used for: which stocks exist, and which are common stock on a main exchange (the free universe's type filter), and matching a stock across sources.<br />Our own daily record of listed US securities, one row per security, source and attempt. Each source shows only today, so a day not recorded is lost. Read a complete run only (listing_snapshot_complete_runs, or listing_snapshots_latest). | BASE TABLE |
 | [public.listing_snapshot_complete_runs](public.listing_snapshot_complete_runs.md) | 5 | Used for: choosing and pinning the listing snapshot a model run reads.<br />The complete attempts of listing_snapshot_runs. A date can have more than one; the newest by completed_at counts. | VIEW |
 
 ---
