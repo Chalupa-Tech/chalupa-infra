@@ -2988,6 +2988,32 @@ grep -q 'without the primary key' <<<"$out" || fail "043 failed for another reas
 sql "DROP TABLE public.instrument_snapshots"
 out="$(migrate 2>&1)" || fail "043 did not apply again: $out"
 
+echo "== which companies issue Schedule K-1s: three columns on the listing rows and their view (045)"
+run045="$(sql "SELECT gen_random_uuid()")"
+sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$run045', '2091-04-14', 'loading')"
+row045() { # row045 SOURCE SYMBOL STATUS-as-SQL
+  sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, security_class, k1_status, k1_basis, k1_accession, raw, received_at)
+       VALUES ('$run045', '2091-04-14', '$1', '$2', 'other', $3, 'report', '0-1', '{}', now())"; }
+for word in issuer corporation undecided none; do row045 sec_company_tickers "S$word" "'$word'" || fail "045: an SEC row's $word was refused"; done
+for word in candidate none; do row045 otherlisted "X$word" "'$word'" || fail "045: an exchange row's $word was refused"; done
+row045 sec_company_tickers SNULL NULL || fail "045: a row without the fact was refused"
+for bad in "sec_company_tickers candidate" "otherlisted issuer" "nasdaqlisted corporation" "sec_company_tickers maybe"; do
+  if out="$(row045 "${bad% *}" BAD "'${bad#* }'" 2>&1)"; then fail "045: '${bad#* }' was stored on a row of ${bad% *}"; fi
+  grep -q listing_snapshots_k1_status_check <<<"$out" || fail "045: wrong refusal of $bad: $out"
+done
+have045() { sql "SELECT string_agg(symbol || ' ' || coalesce(k1_status, '-'), ', ' ORDER BY symbol) FROM ${1:-listing_snapshots} WHERE snapshot_date = '2091-04-14'"; }
+want045="SNULL -, Scorporation corporation, Sissuer issuer, Snone none, Sundecided undecided, Xcandidate candidate, Xnone none"
+[ "$(sql "SELECT count(*) FROM listing_snapshots WHERE run_id = '$run045'")" = 7 ] || fail "045: rows stored"
+sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
+     VALUES ('$run045', '2091-04-14', '{\"sec_company_tickers\": 5, \"otherlisted\": 2}', 'complete', now())"
+[ "$(sql "SELECT string_agg(symbol || ' ' || coalesce(k1_status, '-'), ', ' ORDER BY symbol COLLATE \"C\") FROM listing_snapshots_latest WHERE snapshot_date = '2091-04-14'")" = "$want045" ] || fail "045: the view gives $(have045 listing_snapshots_latest)"
+sql "DELETE FROM migrations.schema_migrations WHERE name = '045_k1_issuers.sql'"
+before045="$(have045)"
+out="$(migrate 2>&1)" || fail "045 re-run: $out"
+[ "$(have045)" = "$before045" ] || fail "045 re-run changed the rows"
+[ "$(sql "SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.listing_snapshots'::regclass AND conname = 'listing_snapshots_k1_status_check'")" = 1 ] || fail "045: the check is not there once"
+sql "SET listing.allow_delete = on; DELETE FROM listing_snapshot_runs WHERE run_id = '$run045'; DELETE FROM listing_snapshots WHERE run_id = '$run045'"
+
 echo "== the data register's catalog queries run on this database, with a planned job on no table and two tables with no chunk"
 sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"
 probe="$(sql "SELECT add_job('public.register_probe', INTERVAL '1 hour', initial_start => now() + INTERVAL '10 years')")"
