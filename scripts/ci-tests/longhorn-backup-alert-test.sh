@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit tests for LonghornBackupMissing and LonghornBackupUnwatched (platform
-# phase-98): renders alert-rules.yaml, takes those rules out, checks they name
+# phase-98), and SharadarBackupMissing (phase 98b): renders alert-rules.yaml, takes those rules out, checks they name
 # the same claims, and runs it against the simulated
 # series in longhorn-backup-alert.test.yaml.
 # Needs helm, python3 with PyYAML and promtool (on PATH, or PROMTOOL=/path).
@@ -21,11 +21,11 @@ cp "$root/k8s/platform/observability/templates/alert-rules.yaml" "$work/chart/te
 helm template rules "$work/chart" >"$work/render.yaml"
 
 WORK="$work" ROOT="$root" python3 -I - <<'PY' || fail "extracting the rules"
-import os, yaml
+import os, subprocess, yaml
 work = os.environ["WORK"]
 import re
 rule = yaml.safe_load(open(os.path.join(work, "render.yaml")))
-names = ("LonghornBackupMissing", "LonghornBackupUnwatched", "ArgoCDAutoSyncPaused")
+names = ("LonghornBackupMissing", "LonghornBackupUnwatched", "SharadarBackupMissing", "ArgoCDAutoSyncPaused")
 rules = [r for g in rule["spec"]["groups"] for r in g["rules"] if r.get("alert") in names]
 assert sorted(r["alert"] for r in rules) == sorted(names), [r["alert"] for r in rules]
 for r in rules:
@@ -45,7 +45,20 @@ for ns, regex in re.findall(r'namespace="([^"]+)", persistentvolumeclaim=~"([^"]
     for alt in regex.split("|"):
         missing |= {(ns, c) for c in expand(alt)}
 unwatched = set(re.findall(r'absent_over_time\(kube_persistentvolumeclaim_info\{namespace="([^"]+)", persistentvolumeclaim="([^"]+)"\}', by["LonghornBackupUnwatched"]))
-assert len(missing) == 7, sorted(missing)
+assert len(missing) == 8, sorted(missing)
+# Each volume that had no backup before phase 98b, by the backup it has now.
+assert ("ranking-rig", "ranking-rig-data") in missing
+assert not {c for c in missing if c[0] == "sharadar"}, "the Longhorn backups are not encrypted: no Sharadar claim may be in one"
+def chart(path):
+    out = subprocess.run(["helm", "template", "c", os.path.join(os.environ["ROOT"], path)], capture_output=True, text=True, check=True).stdout
+    return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(out) if d}
+labels = chart("k8s/apps/ranking-rig")["PersistentVolumeClaim", "ranking-rig-data"]["metadata"]["labels"]
+assert labels.get("recurring-job.longhorn.io/source") == labels.get("recurring-job-group.longhorn.io/backup-14d") == "enabled", labels
+jobs = chart("k8s/apps/sharadar/jobs")
+assert jobs["CronJob", "backup"]["spec"]["suspend"] is False
+for (kind, claim), doc in jobs.items():
+    if kind == "PersistentVolumeClaim":
+        assert not [k for k in doc["metadata"]["labels"] if k.startswith("recurring-job-group.longhorn.io/")], (claim, "in a Longhorn backup group, which is not encrypted")
 # The NATS range must cover every replica the chart runs.
 nats = yaml.safe_load(open(os.path.join(os.environ["ROOT"], "k8s/platform/nats/values.yaml")))
 replicas = nats["nats"]["config"]["cluster"]["replicas"]
@@ -59,4 +72,4 @@ cp "$root/scripts/ci-tests/longhorn-backup-alert.test.yaml" "$work/test.yaml"
 cp "$root/scripts/ci-tests/argocd-pause-alert.test.yaml" "$work/argocd.yaml"
 "$promtool" check rules "$work/rules.yaml"
 "$promtool" test rules "$work/test.yaml" "$work/argocd.yaml"
-echo "PASS: LonghornBackupMissing, LonghornBackupUnwatched (same 7 claims, NATS range = replicas), ArgoCDAutoSyncPaused"
+echo "PASS: LonghornBackupMissing, LonghornBackupUnwatched (same 8 claims, NATS range = replicas), SharadarBackupMissing, ArgoCDAutoSyncPaused"

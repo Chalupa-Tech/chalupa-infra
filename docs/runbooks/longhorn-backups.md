@@ -3,7 +3,8 @@
 Longhorn backs up every claim in the `backup-7d` and `backup-14d` groups (the table under "What runs") to MinIO on fw1 every night (platform phase-98).
 timescaledb is not in it: CloudNativePG backs it up to the `cnpg-backups` bucket (the timescaledb chart's `ScheduledBackup`, platform phase-93).
 The `longhorn-backups` bucket stays on fw1: the nightly B2 copy (`offsite-copy`, `k8s/platform/openbao/values.yaml`) copies the openbao, etcd and cnpg buckets only.
-Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `sharadar/sharadar-data`, attached only while one of its Jobs runs, will be backed up once it rejoins a group.
+Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `ranking-rig/ranking-rig-data`, attached only while one of its Jobs runs, is backed up.
+These backups are not encrypted, so no volume with licensed rows may join a group. The Sharadar files have their own encrypted backup: `k8s/apps/sharadar/jobs/README.md`, "backup" (platform phase 98b).
 
 ## What runs
 
@@ -83,7 +84,8 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | git: victoria-traces values, `persistentVolume.extraLabels` |
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
-| `sharadar/sharadar-data` | none until encrypted (`backup-14d` after platform phase-98a) | git: `k8s/apps/sharadar/jobs/templates/pvc.yaml` (data-estate phase 3f): the Sharadar pulls, which cannot be downloaded again |; out of the group since #661, because Sharadar's yes covers encrypted backups only and these have no encryption set
+| `ranking-rig/ranking-rig-data` | `backup-14d` | git: ranking-rig values, `storage.backupGroup` (platform phase 98b): the rig's counted ledger |
+| `sharadar/sharadar-data` | none, on purpose | its files are backed up encrypted by the CronJob `sharadar/backup`, not by Longhorn |
 
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
 `volumeClaimTemplates` cannot change on a live StatefulSet, and `core-apps` ignores them on one (ignoreDifferences), so after a label change in git:
@@ -137,11 +139,11 @@ for v in json.load(sys.stdin)["items"]:
 kubectl -n longhorn-system get backupvolumes.longhorn.io
 ```
 
-Two alerts watch the seven claims in a backup group.
+Two alerts watch the eight claims in a backup group.
 `LonghornBackupMissing` fires when a claim has had no completed backup for 30h.
 It finds each claim's volume through kube-state-metrics' current binding (`kube_persistentvolumeclaim_info`), not Longhorn's labels, which a released volume keeps: after a claim is recreated, its old volume's backups do not count for the new one.
 It holds a binding for 6h after its series stops, so an overdue claim keeps firing through a gap; `LonghornBackupUnwatched` fires for the claim 2h after the series stops (claim deleted or renamed, kube-state-metrics not scraped), before that hold ends.
-If Longhorn's own metrics stop, every claim looks unbacked and `LonghornBackupMissing` fires for all seven.
+If Longhorn's own metrics stop, every claim looks unbacked and `LonghornBackupMissing` fires for all eight.
 Both rules list the same claims, and `scripts/ci-tests/longhorn-backup-alert-test.sh` fails if they differ: a claim added to or renamed in one goes in the other.
 
 ## Turning backups off
@@ -220,7 +222,8 @@ Restore into a **new** volume and look at it before touching the workload; the b
       Scale up and check the workload on the restored data, then resume the ArgoCD app.
    6. To go back: pause the app again, scale to 0, delete the claim, clear the original PV's `claimRef` (`kubectl patch pv "$PV" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'`), recreate the claim with `volumeName: $PV`, check it is `Bound`, scale up and resume.
 
-   `sharadar/sharadar-data` differs: its app `sharadar-jobs` comes from ApplicationSet `sharadar`, which puts back a paused `syncPolicy` (`docs/runbooks/argocd-pause-app.md` covers `core-apps` only), the chart declares the claim with `storageClassName: longhorn-single`, which cannot change on a live claim, and every Job mounts that claim by name.
+   `sharadar/sharadar-data` has no Longhorn backup to restore. After losing it, make the volume, PV and claim of this section empty (the Volume without `fromBackup`), put it in place as below, and fill it from the encrypted backup (`k8s/apps/sharadar/jobs/README.md`, "backup").
+   Putting it in place differs: its app `sharadar-jobs` comes from ApplicationSet `sharadar`, which puts back a paused `syncPolicy` (`docs/runbooks/argocd-pause-app.md` covers `core-apps` only), the chart declares the claim with `storageClassName: longhorn-single`, which cannot change on a live claim, and every Job mounts that claim by name.
    So the claim's PV is chosen in git, and self-heal does the recreating:
    1. Give the restored Longhorn volume two replicas, as the class does (`kubectl -n longhorn-system patch volumes.longhorn.io restore-<what> --type merge -p '{"spec":{"numberOfReplicas":2}}'`), and the restored PV `storageClassName: longhorn-single`.
    2. With no sharadar Job running (`kubectl -n sharadar get jobs -l app.kubernetes.io/name=sharadar`), merge a PR setting `storage.volumeName: restore-<what>` in `k8s/apps/sharadar/jobs/values.yaml` (and `PV` in `scripts/sharadar/ops.py`, which `delete all` looks for by name); the app shows a sync error on the immutable claim until the next step.

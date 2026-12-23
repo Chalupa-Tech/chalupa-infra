@@ -12,8 +12,8 @@ image:
 
 # The pulls cannot be downloaded again as they were, so the claim binds the
 # volume that already holds them (scripts/sharadar/ops.py move re-points it;
-# no byte is copied). Retain, two replicas, in no backup until those are
-# encrypted (platform phase 98a). Size: the operator, 2026-12-19; ops.py checks it.
+# no byte is copied). Retain, two replicas, in no Longhorn backup: those are not
+# encrypted, and `backup` below is. Size: the operator, 2026-12-19; ops.py checks it.
 storage:
   size: 40Gi
   storageClassName: longhorn-single
@@ -22,6 +22,29 @@ storage:
 
 # check 9's free-space margin: the volume holds only the pulls and the diffs.
 diskMarginGb: 2
+
+# The encrypted backup of the pulls and the diffs (platform phase 98b, templates/backup.yaml).
+# On our own servers only: the bucket is not in the off-site copy (openbao chart, offsiteCopy).
+backup:
+  rcloneImage: rclone/rclone:1.76.0
+  # 2:00 AM Mountain (1:00 in winter): after Longhorn's backups of 06:30 and 07:30 UTC.
+  schedule: "0 8 * * *"
+  deadline: 14400
+  minioEndpoint: http://192.168.2.51:9000
+  bucket: sharadar-backup            # ansible/roles/minio_server
+  # access_key, secret_key, crypt_password, crypt_salt, from Ansible Vault
+  # (control-plane-backups.yml --tags sharadar-backup).
+  secretPath: secret/data/sharadar/backup
+  # restore-check: the pulls it must find (it checks every other one too), and its scratch volume.
+  # The files were 7.1 GB on 2026-12-20; two replicas of this are taken while it runs.
+  expectPulls: [p1, x1, p2]
+  restoreSize: 12Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 
 # The paid key, copied by the operator from secret/schwab-ddowell/sharadar.
 vault:

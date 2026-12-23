@@ -63,6 +63,13 @@ minio_offsite_copy_access_key: offsite-copy
 minio_offsite_copy_secret_key: "{{ vault_minio_offsite_copy_secret_key }}"
 minio_longhorn_backup_access_key: longhorn-backup
 minio_longhorn_backup_secret_key: "{{ vault_minio_longhorn_backup_secret_key }}"
+minio_sharadar_backup_access_key: sharadar-backup
+minio_sharadar_backup_secret_key: "{{ vault_minio_sharadar_backup_secret_key }}"
+# The Sharadar backup's rclone crypt password and salt (platform phase 98b):
+# the only way to read it, so keep them in a password manager as well. A new
+# pair cannot read what the old one wrote.
+sharadar_backup_crypt_password: "{{ vault_sharadar_backup_crypt_password }}"
+sharadar_backup_crypt_salt: "{{ vault_sharadar_backup_crypt_salt }}"
 # Off-site copy to Backblaze B2 (platform phase-94a). The B2 key can list
 # and write the one bucket, not read or delete. The rclone crypt password
 # and salt are the only way to decrypt the copy: keep them outside the site

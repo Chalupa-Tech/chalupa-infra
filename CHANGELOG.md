@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (platform phase 98b: backups for the Sharadar files and the rig's ledger)
+
+- CronJob `backup` in namespace `sharadar` copies the Sharadar pulls and diffs, encrypted by rclone in the pod, to a new MinIO bucket `sharadar-backup` every night. It cannot delete, never overwrites, and fails when a file differs from its backup or a pull is missing. The bucket is not in the off-site copy.
+  `restore-check`, a suspended template, fetches the backup into a scratch volume and checks every file. `scripts/ci-tests/sharadar-backup-test.sh` runs both on made-up files.
+- Alert `SharadarBackupMissing` (warning): no successful `backup` in 50 hours, or none on record.
+- `ranking-rig/ranking-rig-data`, the rig's counted ledger, joins Longhorn's `backup-14d` group, and `LonghornBackupMissing` and `LonghornBackupUnwatched` watch it.
+
 ### Changed (data-boundaries phase 3a: NATS mounts its login files)
 
 - NATS includes `auth.conf` and `cluster.conf` from the Secret `nats-auth`, which an ExternalSecret renders from the nine login paths.

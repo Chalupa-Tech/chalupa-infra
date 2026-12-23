@@ -29,6 +29,11 @@ minio_server_buckets:
   # later backups, so an age rule here would corrupt the chain: no expiry.
   - name: longhorn-backups
     expire_days: 0
+  # The Sharadar pull files, encrypted by the job that writes them (platform
+  # phase 98b). They cannot be downloaded again: no expiry. Licensed for our
+  # own servers, so offsite-copy below must not read it.
+  - name: sharadar-backup
+    expire_days: 0
 # Secret keys by access key. Kept out of minio_server_scoped_users so that
 # the tasks looping over that list (policies, attach) never hold a secret
 # in their loop item; only the no_log "Create users" task reads this.
@@ -38,7 +43,8 @@ minio_server_scoped_user_secret_keys: >-
        [minio_etcd_access_key, minio_etcd_secret_key],
        [minio_openbao_snapshot_access_key, minio_openbao_snapshot_secret_key],
        [minio_offsite_copy_access_key, minio_offsite_copy_secret_key],
-       [minio_longhorn_backup_access_key, minio_longhorn_backup_secret_key]]) }}
+       [minio_longhorn_backup_access_key, minio_longhorn_backup_secret_key],
+       [minio_sharadar_backup_access_key, minio_sharadar_backup_secret_key]]) }}
 minio_server_scoped_users:
   - access_key: "{{ minio_etcd_access_key }}"
     policy: etcd-snapshots-rw
@@ -84,3 +90,14 @@ minio_server_scoped_users:
       - Effect: Allow
         Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
         Resource: ["arn:aws:s3:::longhorn-backups/*"]
+  # The Sharadar backup job (platform phase 98b) adds and reads objects in its
+  # own bucket and cannot delete one.
+  - access_key: "{{ minio_sharadar_backup_access_key }}"
+    policy: sharadar-backup-put
+    statements:
+      - Effect: Allow
+        Action: ["s3:GetBucketLocation", "s3:ListBucket"]
+        Resource: ["arn:aws:s3:::sharadar-backup"]
+      - Effect: Allow
+        Action: ["s3:GetObject", "s3:PutObject"]
+        Resource: ["arn:aws:s3:::sharadar-backup/*"]

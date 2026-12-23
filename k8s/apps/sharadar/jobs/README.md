@@ -1,6 +1,6 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `backup`, every night, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
 
 ## reconcile: the weekly comparison with our own data
 
@@ -25,4 +25,32 @@ To see what a run found, as the owner of this namespace's database, who could al
 SET default_transaction_read_only = on;
 SELECT check_name, finding, symbol, details FROM sharadar_findings.check_findings
 WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
+```
+
+## backup: the encrypted copy of the files
+
+`backup` (`files/backup.sh`, platform phase 98b) copies every finished pull and every diff to the bucket `sharadar-backup` on MinIO (fw1, whose disk is the NAS), every night at 08:00 UTC.
+rclone encrypts names and contents in the pod, so neither MinIO nor the NAS holds anything readable.
+Sharadar's written yes is for encrypted backups on our own servers, so the bucket is not in the off-site copy.
+
+- It never overwrites: a file that differs from its backup fails the Job, and the backup keeps the earlier one. It also fails when a pull that was backed up is gone from the volume. `SharadarBackupMissing` fires 50 hours after the last success.
+- The digests and results are not in it; they are made again from the pulls.
+- The keys are at `secret/sharadar/backup` in OpenBao, seeded from Ansible Vault (`vault_minio_sharadar_backup_secret_key`, `vault_sharadar_backup_crypt_password`, `vault_sharadar_backup_crypt_salt`). A restore after losing OpenBao takes them from Ansible Vault; after losing fw1, any MinIO over the same NAS directory serves the bucket. Losing the volume and the NAS together loses the pulls.
+
+**Prove a restore** (any time; it does not touch the pulls). It reads the start of every stored object to see that it is encrypted, fetches the backup into a scratch volume, checks every table against its pull's manifest and every diff against its hash, and the scratch volume goes with the Job a day later:
+
+```
+kubectl -n sharadar create job --from=cronjob/restore-check restore-check-1
+kubectl -n sharadar logs -f job/restore-check-1 -c rclone
+kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends RESTORE CHECK OK
+```
+
+**Put files back.** The same Job on the real claim fetches what is missing or differs, then checks it all.
+After losing the volume, first give the claim a new, empty one (`docs/runbooks/longhorn-backups.md`, "Restore", the part on `sharadar/sharadar-data`).
+A damaged file is replaced, so look at why it changed first:
+
+```
+kubectl -n sharadar create job --from=cronjob/restore-check put-back-1 --dry-run=client -o json \
+  | jq '(.spec.template.spec.volumes[] | select(.name == "data")) = {name: "data", persistentVolumeClaim: {claimName: "sharadar-data"}}' \
+  | kubectl apply -f -
 ```
