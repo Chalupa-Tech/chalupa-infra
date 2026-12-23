@@ -137,19 +137,24 @@ The script exits 0 when nothing is found, 1 with the list of problems, and 2 whe
 ## Purge a price source, or change a finished price fetch
 
 A vendor's terms can require that everything from one source goes.
-The owner deletes it by hand, what was computed from the prices first (`inferred` splits are derived from Schwab's bars, so they go with a Schwab purge):
+The owner deletes it by hand, what was computed from the prices first (`inferred` splits are derived from Schwab's bars, so they go with a Schwab purge).
+Stop the source's loads first (for Schwab, suspend the CronJobs `go-schwab-feed-prices`, `go-schwab-feed-prices-month-end` and `go-schwab-feed-raw-daily`, and let a running Job and the store's `market-store-prices` consumer finish): a load that goes on would store new rows after the purge.
 
 ```sql
 SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
 -- Run this until it returns no row: a run under way goes on after the pause, and could store a fetch being purged.
 SELECT pg_cancel_backend(a.pid) FROM pg_stat_activity a JOIN timescaledb_information.jobs j ON a.application_name = j.application_name
  WHERE j.proc_name = 'price_fingerprints_fill' AND a.datname = current_database();
-SET price.allow_delete = on;
+BEGIN;
+SET LOCAL price.allow_delete = on;
+-- No load can add rows between the deletes.
+LOCK TABLE price_fetches, price_daily, corporate_actions IN SHARE ROW EXCLUSIVE MODE;
 DELETE FROM price_superseded_days    WHERE source = 'schwab';
 DELETE FROM price_fetch_fingerprints WHERE source = 'schwab';
 DELETE FROM price_daily              WHERE source = 'schwab';
 DELETE FROM corporate_actions        WHERE source IN ('schwab', 'inferred');
 DELETE FROM price_fetches            WHERE source = 'schwab';
+COMMIT;
 SELECT alter_job(job_id, scheduled => true) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
 ```
 

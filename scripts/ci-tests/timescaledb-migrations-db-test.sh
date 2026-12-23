@@ -830,6 +830,22 @@ for _ in $(seq 200); do
 done
 [ "$left049" = 1 ] || fail "049: a fetch that cannot be fingerprinted held up the others: $left049 left"
 [ -z "$(stored049 BADA)" ] || fail "049: a fetch with a row missing has a fingerprint: $(stored049 BADA)"
+# In one run too, whichever comes first: a run that ended at the bad fetch would pass eight times running once in 6,561.
+for _ in $(seq 8); do
+  sql "SET price.allow_delete = on; DELETE FROM price_fetch_fingerprints WHERE symbol IN ('GOOD', 'FINE')"
+  sql "CALL price_fingerprints_fill(0, NULL)" 2>/dev/null || fail "049: a run with a bad fetch among others failed"
+  [ "$(missing049)" = 1 ] || fail "049: a run stopped at the bad fetch: $(missing049) left"
+done
+# A fetch behind another session's lock is given up after 5 seconds and taken by a later run.
+sql "SET price.allow_delete = on; DELETE FROM price_fetch_fingerprints WHERE symbol = 'GOOD'"
+sql "BEGIN; LOCK TABLE price_fetch_fingerprints IN EXCLUSIVE MODE; SELECT pg_sleep(12); COMMIT" >/dev/null &
+holder049=$!
+for _ in $(seq 50); do
+  [ "$(sql "SELECT count(*) FROM pg_locks WHERE relation = 'price_fetch_fingerprints'::regclass AND mode = 'ExclusiveLock' AND granted")" = 0 ] || break; sleep 0.1
+done
+out="$(sql "CALL price_fingerprints_fill(0, NULL)" 2>&1)" || fail "049: a run behind a lock failed: $out"
+grep -q "$B2 has no fingerprint: canceling statement due to lock timeout" <<<"$out" || fail "049: a run waited for a lock: $out"
+wait "$holder049"
 warned049="$(sql "CALL price_fingerprints_fill(0, NULL)" 2>&1)" || fail "049: a run with only a bad fetch failed: $warned049"
 grep -q "$B1 holds 1 rows of the 2 it declared" <<<"$warned049" || fail "049: no warning names the bad fetch: $warned049"
 [ "$(stored049 GOOD)" = "$(rig049 GOOD)" ] || fail "049: GOOD stored: $(stored049 GOOD); the rig's: $(rig049 GOOD)"
@@ -857,12 +873,6 @@ sql "DROP FUNCTION price_series_015(text, timestamptz, text)"
 # Read by the rig, written by nobody but the owner, never updated, deleted only as 015's tables are.
 for tbl in price_fetch_fingerprints price_superseded_days; do
   [ "$(sql "SET ROLE rig_reader; SELECT count(*) > 0 FROM $tbl")" = t ] || fail "049: rig_reader cannot read $tbl"
-  for role in marketstore price_writer rig_reader pricereader grafana; do
-    for stmt in "INSERT INTO $tbl SELECT * FROM $tbl" "UPDATE $tbl SET symbol = 'X'" "SET price.allow_delete = on; DELETE FROM $tbl" "SET price.allow_delete = on; TRUNCATE $tbl"; do
-      if out="$(sql "SET ROLE $role; $stmt" 2>&1)"; then fail "049: $role could run: $stmt"; fi
-      grep -Eq "permission denied|read-only transaction" <<<"$out" || fail "049: $role, $stmt: wrong failure: $out"
-    done
-  done
   if out="$(sql "UPDATE $tbl SET symbol = 'X'" 2>&1)"; then fail "049: the owner updated $tbl"; fi
   grep -q "append-only" <<<"$out" || fail "049: update of $tbl: wrong failure: $out"
   for stmt in "DELETE FROM $tbl" "TRUNCATE $tbl"; do
@@ -870,10 +880,17 @@ for tbl in price_fetch_fingerprints price_superseded_days; do
     grep -q "are not deleted" <<<"$out" || fail "049: $stmt: wrong failure: $out"
   done
 done
-for stmt in "SELECT public.price_fingerprint_store('$A')" "CALL public.price_fingerprints_fill(0, NULL)"; do
-  if out="$(sql "SET ROLE marketstore; $stmt" 2>&1)"; then fail "049: marketstore could run: $stmt"; fi
-  grep -q "permission denied" <<<"$out" || fail "049: marketstore, $stmt: wrong failure: $out"
-done
+# Asked of the catalog, for every role but the superusers and the server's own: a refused statement can be refused for another reason.
+[ "$(sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('marketstore', 'price_writer', 'rig_reader', 'pricereader', 'grafana')")" = 5 ] || fail "049 fixture: a role is missing"
+granted049="$(sql "SELECT string_agg(r.rolname || ' ' || o.name || ' ' || p, ', ') FROM pg_roles r
+  CROSS JOIN (VALUES ('price_fetch_fingerprints'), ('price_superseded_days')) o(name)
+  CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER']) p
+  WHERE NOT r.rolsuper AND r.rolname NOT LIKE 'pg\\_%' AND has_table_privilege(r.oid, 'public.' || o.name, p)")"
+[ -z "$granted049" ] || fail "049: a role that is not the owner may write: $granted049"
+granted049="$(sql "SELECT string_agg(r.rolname || ' ' || f, ', ') FROM pg_roles r
+  CROSS JOIN unnest(ARRAY['public.price_fingerprint_store(uuid)', 'public.price_fingerprints_fill(integer, jsonb)']) f
+  WHERE NOT r.rolsuper AND has_function_privilege(r.oid, f, 'EXECUTE')")"
+[ -z "$granted049" ] || fail "049: a role that is not the owner may run: $granted049"
 [ "$(sql "SET ROLE rig_reader; SELECT count(*) FROM price_series_fetches('TST', now())")" = 1 ] || fail "049: rig_reader cannot ask which fetches a series has"
 # A purge as documented; what a purge of these two alone removes, the job computes again.
 sql "SET price.allow_delete = on; DELETE FROM price_superseded_days WHERE source = 'schwab'; DELETE FROM price_fetch_fingerprints WHERE source = 'schwab'"

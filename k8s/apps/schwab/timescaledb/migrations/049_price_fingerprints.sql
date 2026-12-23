@@ -127,7 +127,8 @@ BEGIN
 END;
 $$;
 
--- A procedure that commits cannot carry SET clauses, so each of its transactions sets the search path first.
+-- A procedure that commits cannot carry SET clauses, so each of its transactions sets the search path first. A fetch
+-- behind a lock (a chunk being compressed) is left for a later run after 5 seconds, so it does not hold the others.
 CREATE OR REPLACE PROCEDURE public.price_fingerprints_fill(job_id integer, config jsonb)
 LANGUAGE plpgsql
 AS $$
@@ -144,6 +145,7 @@ BEGIN
   COMMIT;
   FOREACH id IN ARRAY missing LOOP
     SET LOCAL search_path = pg_catalog, pg_temp;
+    SET LOCAL lock_timeout = '5s';
     BEGIN
       PERFORM public.price_fingerprint_store(id);
     EXCEPTION WHEN OTHERS THEN   -- a cancelled run is not caught: it stops
