@@ -35,11 +35,14 @@ ALTER TABLE public.listing_snapshots ADD COLUMN IF NOT EXISTS k1_accession text;
 -- squawk-ignore ban-drop-constraint
 ALTER TABLE public.listing_snapshots DROP CONSTRAINT IF EXISTS listing_snapshots_k1_status_check;
 -- An SEC row says what its company is; an exchange row only whether its name makes it a candidate.
+-- The fact is whole or absent: a status says what it rests on, and a report is named.
 -- squawk-ignore constraint-missing-not-valid
 ALTER TABLE public.listing_snapshots ADD CONSTRAINT listing_snapshots_k1_status_check
-  CHECK (k1_status IS NULL OR k1_status = 'none'
-         OR (source = 'sec_company_tickers' AND k1_status IN ('issuer', 'corporation', 'undecided'))
-         OR (source <> 'sec_company_tickers' AND k1_status = 'candidate'));
+  CHECK (CASE WHEN k1_status IS NULL THEN k1_basis IS NULL AND k1_accession IS NULL
+              ELSE k1_basis IS NOT NULL AND (k1_basis <> 'report' OR k1_accession IS NOT NULL)
+                   AND (k1_status = 'none'
+                        OR (source = 'sec_company_tickers' AND k1_status IN ('issuer', 'corporation', 'undecided'))
+                        OR (source <> 'sec_company_tickers' AND k1_status = 'candidate')) END);
 
 CREATE OR REPLACE VIEW public.listing_snapshots_latest AS
   SELECT s.*
