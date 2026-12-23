@@ -9,7 +9,7 @@
 -- columns (CREATE OR REPLACE keeps its grants, comments and dependent views; the columns are last).
 --
 -- As 041: the view and both tables under it are locked at once or not at all, and held for the ALTERs, one scan of the
--- table for the CHECK (about 350,000 rows), the view and the comments. A reader past lock_timeout fails this file, which
+-- table for the CHECK (about 350,000 rows), the view and the comments. A reader that holds one for a minute fails this file, which
 -- the next sync runs again.
 --
 -- Deploy go-market-store's phase-55 release after this file: it writes the columns on every listing row.
@@ -50,9 +50,9 @@ CREATE OR REPLACE VIEW public.listing_snapshots_latest AS
     ORDER BY snapshot_date, completed_at DESC, run_id
   ) r ON r.run_id = s.run_id AND r.snapshot_date = s.snapshot_date;
 
-COMMENT ON COLUMN public.listing_snapshots.k1_status IS 'whether the company sends its holders a Schedule K-1 (a publicly traded partnership taxed as one). SEC rows: issuer, corporation (looked like a partnership and is not taxed as one), undecided (looked like one and nothing has answered yet) or none (no sign of one). Exchange rows, by the security''s name alone: candidate or none. NULL is not known, never none: rows before 2026-12, and SEC rows of a night go-event-feed had no list of candidates';
+COMMENT ON COLUMN public.listing_snapshots.k1_status IS 'whether the company sends its holders a Schedule K-1 (a publicly traded partnership taxed as one). SEC rows: issuer, corporation (looked like a partnership and is not taxed as one), undecided (looked like one and nothing has answered yet) or none (no sign of one). Exchange rows, by the security''s name alone: candidate or none. NULL is not known, never none: rows stored before market-data phase 55 was released, and SEC rows of a night go-event-feed could not tell the candidates';
 COMMENT ON COLUMN public.listing_snapshots_latest.k1_status IS 'whether the company sends its holders a Schedule K-1: issuer, corporation, undecided or none on SEC rows; candidate or none, by the name alone, on exchange rows; NULL is not known, never none';
-COMMENT ON COLUMN public.listing_snapshots.k1_basis IS 'what k1_status rests on: report (its latest annual report says so), reviewed (a person read it: go-event-feed internal/listings/k1_reviewed.csv), unclear (the report does not decide), no_report, not_read, name or no_sign; NULL with no k1_status';
-COMMENT ON COLUMN public.listing_snapshots_latest.k1_basis IS 'what k1_status rests on: report, reviewed, unclear, no_report, not_read, name or no_sign; NULL with no k1_status';
-COMMENT ON COLUMN public.listing_snapshots.k1_accession IS 'the SEC accession number of the annual report (10-K, 10-KT, 20-F or 40-F) k1_status was read from; NULL when none was read';
-COMMENT ON COLUMN public.listing_snapshots_latest.k1_accession IS 'the SEC accession number of the annual report k1_status was read from; NULL when none was read';
+COMMENT ON COLUMN public.listing_snapshots.k1_basis IS 'what k1_status rests on: report (the latest annual report read says so), reviewed (go-event-feed internal/listings/k1_reviewed.csv answers, because the report says nothing either way or there is none), silent (the report says nothing either way), unclear (its statements conflict), no_report, not_read, name or no_sign; NULL with no k1_status';
+COMMENT ON COLUMN public.listing_snapshots_latest.k1_basis IS 'what k1_status rests on: report, reviewed, silent, unclear, no_report, not_read, name or no_sign; NULL with no k1_status';
+COMMENT ON COLUMN public.listing_snapshots.k1_accession IS 'the SEC accession number of the annual report (10-K, 10-KT, 20-F or 40-F) read for k1_status, the latest one read; with k1_basis reviewed the answer is the reviewed file''s, not that report''s; NULL when none was read';
+COMMENT ON COLUMN public.listing_snapshots_latest.k1_accession IS 'the SEC accession number of the annual report read for k1_status; NULL when none was read';

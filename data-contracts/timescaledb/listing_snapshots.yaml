@@ -37,8 +37,8 @@ schema:
       - { name: is_registered_fund, physicalType: bool, description: "SEC rows: whether the company is a registered investment company now, by its newest filings; NULL on exchange rows and before go-event-feed read the company for it (migration 041)" }
       - { name: is_bdc, physicalType: bool, description: "SEC rows: whether the company is a business development company now, by its newest filings; NULL on exchange rows and before go-event-feed read the company for it (migration 041)" }
       - { name: k1_status, physicalType: text, description: "whether the company issues Schedule K-1s (check constraint, migration 045): issuer, corporation, undecided or none on SEC rows; candidate or none, by the security's name alone, on exchange rows; NULL is not known, never none" }
-      - { name: k1_basis, physicalType: text, description: "what k1_status rests on: report, reviewed, unclear, no_report, not_read, name or no_sign (migration 045)" }
-      - { name: k1_accession, physicalType: text, description: "the SEC accession number of the annual report k1_status was read from (migration 045)" }
+      - { name: k1_basis, physicalType: text, description: "what k1_status rests on: report, reviewed, silent, unclear, no_report, not_read, name or no_sign (migration 045)" }
+      - { name: k1_accession, physicalType: text, description: "the SEC accession number of the annual report read for k1_status (migration 045)" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention job; the lists cannot be re-fetched for a past date }
 customProperties:
