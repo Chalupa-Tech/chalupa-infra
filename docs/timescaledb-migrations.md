@@ -134,6 +134,26 @@ A grant on single columns of a compressed hypertable fails in TimescaleDB 2.19.3
 
 The script exits 0 when nothing is found, 1 with the list of problems, and 2 when the check could not run or did not finish: an exit of 2 is never a pass.
 
+## Purge a price source, or change a finished price fetch
+
+A vendor's terms can require that everything from one source goes.
+The owner deletes it by hand, what was computed from the prices first (`inferred` splits are derived from Schwab's bars, so they go with a Schwab purge):
+
+```sql
+SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
+SET price.allow_delete = on;
+DELETE FROM price_superseded_days    WHERE source = 'schwab';
+DELETE FROM price_fetch_fingerprints WHERE source = 'schwab';
+DELETE FROM price_daily              WHERE source = 'schwab';
+DELETE FROM corporate_actions        WHERE source IN ('schwab', 'inferred');
+DELETE FROM price_fetches            WHERE source = 'schwab';
+SELECT alter_job(job_id, scheduled => true) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
+```
+
+A migration that changes rows of a finished fetch, as 019 did, deletes that fetch's rows from the first two tables in the same transaction.
+The job `price_fingerprints_fill` (migration 049) then computes them again; without the delete, the stored fingerprint no longer matches the rows.
+The first statement above pauses that job and the last resumes it, whenever the database needs to be quiet.
+
 ## What stays in the bootstrap SQL
 
 Tables, hypertables, continuous aggregates, retention and refresh policies, and grants stay in `configmap-init-sql.yaml` and run only at cluster creation.

@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.price_fetch_fingerprints
+name: price_fetch_fingerprints
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The sha256 of each complete price fetch's rows as the ranking rig reads them, computed once, with what the rig counts beside it."
+  usage: "Look up by fetch_id and rule. No row means not computed yet, or rows that are not the number the fetch declared: compute it from price_daily."
+  limitations: "Full and append fetches with rows only; raw_daily fetches have none. The formula is the rig's (rig/dbbackend.py) and is named by rule; a changed formula is a new rule. A row that an owner changed after the fingerprint was stored is not seen here."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: price_fetch_fingerprints
+    physicalName: public.price_fetch_fingerprints
+    physicalType: table # plain table: one row a fetch and rule, about 17,400 at first and 5,400 a trading day
+    properties:
+      - { name: fetch_id, physicalType: uuid, required: true, primaryKey: true, primaryKeyPosition: 1, description: "the fetch (price_fetches)" }
+      - { name: rule, physicalType: text, required: true, primaryKey: true, primaryKeyPosition: 2, description: "the formula; price-row/1" }
+      - { name: source, physicalType: text, required: true, description: "the fetch's source; a purge deletes by it" }
+      - { name: symbol, physicalType: text, required: true }
+      - { name: digest, physicalType: text, required: true, description: "sha256 in hex over the sha256 of each row's text, in date order" }
+      - { name: row_count, physicalType: int8, required: true, description: "rows counted; equal to the number the fetch declared" }
+      - { name: first_date, physicalType: date, required: true }
+      - { name: last_date, physicalType: date, required: true }
+      - { name: vendors, physicalType: "text[]", required: true, description: "the distinct pairs of vendor and subscription id; an empty string for no subscription" }
+      - { name: latest_known_at, physicalType: timestamptz, required: true, description: "the latest time any row was known, as the rig reads it" }
+      - { name: computed_at, physicalType: timestamptz, required: true }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; never updated }
+customProperties:
+  - property: replaceability
+    value: derived # computed again from price_daily by the job, about 10 minutes for all
+  - property: producer
+    value: the TimescaleDB job price_fingerprints_fill, every 5 minutes, through price_fingerprint_store (migrations/049_price_fingerprints.sql)
+  - property: transport
+    value: direct # computed inside the database from price_fetches and price_daily
+  - property: readers
+    value:
+      - none yet; the ranking rig's database backend, as rig_reader, from data-estate phase 3zn
+      - the main Grafana's login may read it (020's default privileges); no dashboard does
+  - property: clock
+    value: { event: "the fetch's completed_at (price_fetches)", receipt: "computed_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/049_price_fingerprints.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "none automatic: the missing are the complete fetches with rows and no row here", timeliness: "the job runs every 5 minutes, 2,000 fetches a run", uniqueness: "primary key (fetch_id, rule)", validity: "stored only when the rows counted are the number declared; CI compares it with the rig's SQL; never updated, deleted only by the owner with a setting (triggers)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "a complete full or append fetch with rows and no row in price_fetch_fingerprints a day after it completed, and the job's failures in timescaledb_information.job_stats; nothing watches either until the weekly rig verify-prices (data-estate phase 3zn)", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data # derived from Schwab's prices: a purge of a source deletes these rows before price_daily's (docs/timescaledb-migrations.md)
+  - property: measure
+    value: { kind: table, target: public.price_fetch_fingerprints, timeColumn: computed_at }

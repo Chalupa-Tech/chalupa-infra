@@ -197,6 +197,8 @@ sql "DROP TABLE public.rt_pt_boot"
 
 echo "== fresh cluster: both migrations run"
 out="$(migrate)" || fail "first run: $out"
+# 049's job starts by itself within seconds: paused, so that only its own section runs it.
+sql "SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill'" >/dev/null
 [ "$(grep -c '^applied$' <<<"$out")" -eq "$all" ] || fail "expected $all applied: $out"
 [ "$(sql "SELECT count(*) FROM pg_views WHERE schemaname='public' AND viewname LIKE 'candle\_%'")" = 6 ] || fail "six views"
 [ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name LIKE 'merge\_quote\_candles%' AND scheduled")" = 3 ] || fail "three scheduled jobs"
@@ -749,10 +751,10 @@ if out="$(sql "UPDATE corporate_actions SET ratio = 3" 2>&1)"; then fail "a corp
 [ "$(sql "SET ROLE pricereader; SELECT count(*) FROM price_series('TST', now())")" = 3 ] || fail "pricereader cannot read the series"
 if out="$(sql "SET ROLE pricereader; $(row "$H" "$d2" 1)" 2>&1)"; then fail "pricereader inserted a row"; fi
 if out="$(sql "SET ROLE pricereader; SELECT count(*) FROM orders" 2>&1)"; then fail "pricereader can read orders"; fi
-# The rig's role (016, 031) reads exactly the rig's nine relations: every relation in the database,
+# The rig's role (016, 031, 049) reads exactly the rig's eleven relations: every relation in the database,
 # account and order tables included, is checked, so a later grant that widens it fails here.
-[ "$(rig_reads)" = "public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetches public.price_fetches_complete public.securities public.security_id_runs public.security_symbols" ] \
-  || fail "rig_reader reads other relations than the rig's nine: $(rig_reads)"
+[ "$(rig_reads)" = "public.corporate_actions public.listing_snapshot_complete_runs public.listing_snapshots public.price_daily public.price_fetch_fingerprints public.price_fetches public.price_fetches_complete public.price_superseded_days public.securities public.security_id_runs public.security_symbols" ] \
+  || fail "rig_reader reads other relations than the rig's eleven: $(rig_reads)"
 [ "$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_table_privilege('rig_reader', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')")" = 0 ] \
   || fail "rig_reader can write a relation"
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege('rig_reader', oid, 'CREATE')")" = 0 ] || fail "rig_reader can create in a schema"
@@ -765,6 +767,126 @@ if out="$(sql "SET ROLE rig_reader; SELECT count(*) FROM listing_snapshots_lates
 sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '015'"
 out="$(migrate)" || fail "015 re-run over compressed chunks: $out"
 [ "$(series)" = "0.5,1,5" ] || fail "the series changed after the re-run: $(series)"
+
+echo "== price fingerprints (049): equal to the rig's formula, one bad fetch holds up no other, price_series unchanged"
+job049() { sql "SELECT job_id FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill'"; }
+# 015 ran again just above and put its own price_series back: 049 runs again too, over its paused job.
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '049'"
+out="$(migrate 2>&1)" || fail "049 re-run: $out"
+[ "$(sql "SELECT count(*) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill' AND NOT scheduled AND config = '{\"fetches\": 2000}'")" = 1 ] \
+  || fail "049: the re-run changed or doubled the paused job"
+[ "$(sql "SELECT count(*) FROM price_fetch_fingerprints")" = 0 ] || fail "049 fixture: fingerprints before the first fill"
+# The fixture is 015's: A the first full fetch, C and N refreshes, D an append on C, G and H refreshes in compressed
+# chunks, G without three days that N held, Z empty, R raw_daily, and fetches that never completed.
+missing049() { sql "SELECT count(*) FROM price_fetches f WHERE status = 'complete' AND kind IN ('full', 'append') AND row_count > 0
+  AND NOT EXISTS (SELECT 1 FROM price_fetch_fingerprints p WHERE p.fetch_id = f.fetch_id)"; }
+[ "$(missing049)" = 6 ] || fail "049 fixture: $(missing049) finished fetches, not 6"
+# The rig's SQL (py-ranking-rig rig/dbbackend.py: SESSION, _FETCH_META, _PRICE_ROW, _PRICE_KNOWN, _digest).
+rig049() {  # symbol
+  sql "SET TIME ZONE 'UTC'; SET DateStyle = 'ISO, YMD'; SET IntervalStyle = 'postgres'; SET search_path = pg_catalog, pg_temp;
+    WITH m AS MATERIALIZED (SELECT f.fetch_id, f.kind, f.symbol, f.completed_at, f.row_count, coalesce(f.base_fetch_id, f.fetch_id)
+      AS series_id, (SELECT b.completed_at FROM public.price_fetches_complete b
+      WHERE b.fetch_id = coalesce(f.base_fetch_id, f.fetch_id)) AS series_at, (f.kind = 'full' AND NOT EXISTS (SELECT 1 FROM public.price_fetches_complete e
+      WHERE e.source = f.source AND e.symbol = f.symbol AND e.kind = 'full' AND e.row_count > 0
+      AND (e.completed_at, e.fetch_id) < (f.completed_at, f.fetch_id))) AS backdated
+      FROM public.price_fetches_complete f WHERE f.symbol = '$1' AND f.kind IN ('full', 'append'))
+    SELECT d.fetch_id::text, count(*), min(d.trade_date), max(d.trade_date),
+      array_agg(DISTINCT ARRAY[d.vendor, coalesce(d.subscription_id, '')]),
+      max(CASE WHEN m.backdated THEN d.assumed_known_at ELSE greatest(d.assumed_known_at, m.completed_at) END),
+      encode(sha256(string_agg(sha256(convert_to(ROW(d.symbol, d.trade_date, d.open, d.high, d.low, d.close, d.volume, d.adjustment, d.fetch_id,
+        m.series_id, m.series_at, CASE WHEN m.backdated THEN d.assumed_known_at ELSE greatest(d.assumed_known_at, m.completed_at) END,
+        d.vendor, d.subscription_id)::text, 'UTF8')), ''::bytea ORDER BY d.symbol, d.trade_date)), 'hex')
+    FROM public.price_daily d JOIN m ON m.fetch_id = d.fetch_id WHERE d.source = 'schwab' AND d.symbol = '$1' GROUP BY d.fetch_id ORDER BY 1"
+}
+stored049() { sql "SET TIME ZONE 'UTC'; SELECT fetch_id::text, row_count, first_date, last_date, vendors, latest_known_at, digest
+  FROM price_fetch_fingerprints WHERE symbol = '$1' AND rule = 'price-row/1' ORDER BY 1"; }
+# A caller whose settings would change the rows' text; the job's own call, with its stored config.
+odd049="-c TimeZone=Asia/Tokyo -c DateStyle=SQL,DMY -c IntervalStyle=iso_8601"
+[ "$(PGOPTIONS="$odd049" sql "SELECT DATE '2026-01-31'")" = 31/01/2026 ] || fail "049 fixture: the session's DateStyle did not change"
+PGOPTIONS="$odd049" sql "CALL run_job($(job049))" || fail "049: the job failed"
+[ "$(missing049)" = 0 ] || fail "049: $(missing049) fetches without a fingerprint after the job"
+[ "$(stored049 TST | wc -l | tr -d ' ')" = 6 ] || fail "049: not six fingerprints: $(stored049 TST)"
+[ "$(stored049 TST)" = "$(rig049 TST)" ] || fail "049: stored: $(stored049 TST); the rig's: $(rig049 TST)"
+[ "$(sql "SELECT string_agg(right(older_fetch_id::text, 2) || '>' || right(newer_fetch_id::text, 2), ' ' ORDER BY older_fetch_id) FROM price_superseded_days")" = "0a>0c 0c>a2 0d>a2 11>12 a2>11" ] \
+  || fail "049: superseded pairs: $(sql "SELECT * FROM price_superseded_days")"
+[ "$(sql "SELECT string_agg(right(older_fetch_id::text, 2) || ':' || (days = ARRAY[$d2, $d3, $d4])::text, ' ') FROM price_superseded_days WHERE cardinality(days) > 0")" = "a2:true" ] \
+  || fail "049: the days only the older fetch holds: $(sql "SELECT * FROM price_superseded_days")"
+# A second run stores nothing again.
+before049="$(sql "SELECT md5(string_agg(p::text, '' ORDER BY p::text)) FROM price_fetch_fingerprints p")"
+sql "CALL run_job($(job049))"
+[ "$(sql "SELECT md5(string_agg(p::text, '' ORDER BY p::text)) FROM price_fetch_fingerprints p")" = "$before049" ] || fail "049: a second run changed the rows"
+# A fetch that lost a row after it completed has no fingerprint, and one fetch at a time the others still get theirs.
+B1=49000000-0000-0000-0000-000000000001 B2=49000000-0000-0000-0000-000000000002 B3=49000000-0000-0000-0000-000000000003
+for pair in "$B1 BADA" "$B2 GOOD" "$B3 FINE"; do
+  read -r id sym <<<"$pair"
+  pw "$( { st "$id" full loading NULL NULL NULL; echo ";"; row "$id" "$d1" 10; echo ";"; row "$id" "$d2" 11; } | sed "s/'TST'/'$sym'/")"
+  pw "$(st "$id" full complete 2 "$d1" "$d2" | sed "s/'TST'/'$sym'/")"
+done
+sql "SET price.allow_delete = on; DELETE FROM price_daily WHERE source = 'schwab' AND symbol = 'BADA' AND fetch_id = '$B1' AND trade_date = $d2"
+warned049="" left049=3
+for _ in $(seq 200); do
+  warned049+="$(sql "CALL price_fingerprints_fill(0, '{\"fetches\": 1}')" 2>&1)" || fail "049: a run with a bad fetch failed: $warned049"
+  left049="$(missing049)"; [ "$left049" -gt 1 ] || break
+done
+[ "$left049" = 1 ] || fail "049: a fetch that cannot be fingerprinted held up the others: $left049 left"
+[ -z "$(stored049 BADA)" ] || fail "049: a fetch with a row missing has a fingerprint: $(stored049 BADA)"
+warned049="$(sql "CALL price_fingerprints_fill(0, NULL)" 2>&1)" || fail "049: a run with only a bad fetch failed: $warned049"
+grep -q "$B1 holds 1 rows of the 2 it declared" <<<"$warned049" || fail "049: no warning names the bad fetch: $warned049"
+[ "$(stored049 GOOD)" = "$(rig049 GOOD)" ] || fail "049: GOOD stored: $(stored049 GOOD); the rig's: $(rig049 GOOD)"
+if out="$(sql "SELECT price_fingerprint_store('$R')" 2>&1)"; then fail "049: a raw_daily fetch was fingerprinted"; fi
+if out="$(sql "SELECT price_fingerprint_store('$E')" 2>&1)"; then fail "049: a loading fetch was fingerprinted"; fi
+grep -q "is not a complete full or append fetch" <<<"$out" || fail "049: a loading fetch: wrong failure: $out"
+# price_series gives what 015's own text gives, row for row and in its order, at and around every time that matters.
+[ "$(sql "SELECT prosrc LIKE '%price_series_fetches%' FROM pg_proc WHERE oid = 'public.price_series(text, timestamptz, text)'::regprocedure")" = t ] || fail "049: price_series does not ask price_series_fetches"
+awk '/^CREATE OR REPLACE FUNCTION public.price_series\(/ {on = 1} on {print} on && /^\$\$;$/ {exit}' "$chart/migrations/015_price_history.sql" \
+  | sed 's/public\.price_series(/public.price_series_015(/' >"$work/price_series_015.sql"
+grep -q 'price_series_015' "$work/price_series_015.sql" || fail "049 fixture: 015's price_series was not found"
+psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f "$work/price_series_015.sql"
+compared049="$(sql "WITH t AS (
+    SELECT DISTINCT x.at + e.d AS at FROM (SELECT completed_at AS at FROM price_fetches_complete WHERE symbol IN ('TST', 'GOOD')
+        UNION SELECT assumed_known_at FROM price_daily WHERE symbol IN ('TST', 'GOOD') UNION SELECT TIMESTAMPTZ '2000-01-01 00:00+00' UNION SELECT now()) x,
+      unnest(ARRAY[INTERVAL '-1 microsecond', INTERVAL '0', INTERVAL '1 microsecond']) AS e(d)
+  ), r AS (
+    SELECT (SELECT array_agg(p::text) FROM price_series(s, t.at, src) p) AS new, (SELECT array_agg(p::text) FROM price_series_015(s, t.at, src) p) AS old,
+           (SELECT bool_or(c.by_row) FROM price_series_fetches(s, t.at, src) c) AS by_row
+      FROM t, unnest(ARRAY['TST', 'GOOD', 'NONE']) AS s, unnest(ARRAY['schwab', 'other']) AS src)
+  SELECT concat_ws(' ', count(*) FILTER (WHERE new IS DISTINCT FROM old), count(*) FILTER (WHERE by_row AND new IS NOT NULL) > 0,
+                   count(*) FILTER (WHERE by_row AND new IS NULL) > 0, count(*) FILTER (WHERE NOT by_row) > 0, count(*) FILTER (WHERE by_row IS NULL) > 0) FROM r")"
+[ "$compared049" = "0 t t t t" ] || fail "049: price_series against 015's (differences, then each kind of time seen): $compared049"
+sql "DROP FUNCTION price_series_015(text, timestamptz, text)"
+# Read by the rig, written by nobody but the owner, never updated, deleted only as 015's tables are.
+for tbl in price_fetch_fingerprints price_superseded_days; do
+  [ "$(sql "SET ROLE rig_reader; SELECT count(*) > 0 FROM $tbl")" = t ] || fail "049: rig_reader cannot read $tbl"
+  for role in marketstore price_writer rig_reader pricereader grafana; do
+    for stmt in "INSERT INTO $tbl SELECT * FROM $tbl" "UPDATE $tbl SET symbol = 'X'" "SET price.allow_delete = on; DELETE FROM $tbl" "SET price.allow_delete = on; TRUNCATE $tbl"; do
+      if out="$(sql "SET ROLE $role; $stmt" 2>&1)"; then fail "049: $role could run: $stmt"; fi
+      grep -Eq "permission denied|read-only transaction" <<<"$out" || fail "049: $role, $stmt: wrong failure: $out"
+    done
+  done
+  if out="$(sql "UPDATE $tbl SET symbol = 'X'" 2>&1)"; then fail "049: the owner updated $tbl"; fi
+  grep -q "append-only" <<<"$out" || fail "049: update of $tbl: wrong failure: $out"
+  for stmt in "DELETE FROM $tbl" "TRUNCATE $tbl"; do
+    if out="$(sql "$stmt" 2>&1)"; then fail "049: the owner ran without the setting: $stmt"; fi
+    grep -q "are not deleted" <<<"$out" || fail "049: $stmt: wrong failure: $out"
+  done
+done
+for stmt in "SELECT public.price_fingerprint_store('$A')" "CALL public.price_fingerprints_fill(0, NULL)"; do
+  if out="$(sql "SET ROLE marketstore; $stmt" 2>&1)"; then fail "049: marketstore could run: $stmt"; fi
+  grep -q "permission denied" <<<"$out" || fail "049: marketstore, $stmt: wrong failure: $out"
+done
+[ "$(sql "SET ROLE rig_reader; SELECT count(*) FROM price_series_fetches('TST', now())")" = 1 ] || fail "049: rig_reader cannot ask which fetches a series has"
+# A purge as documented; what a purge of these two alone removes, the job computes again.
+sql "SET price.allow_delete = on; DELETE FROM price_superseded_days WHERE source = 'schwab'; DELETE FROM price_fetch_fingerprints WHERE source = 'schwab'"
+sql "CALL run_job($(job049))" 2>/dev/null
+[ "$(stored049 TST)" = "$(rig049 TST)" ] || fail "049: not computed again after a delete"
+[ "$(sql "SELECT count(*) FROM price_superseded_days")" = 5 ] || fail "049: the pairs were not computed again after a delete"
+# A function of these names that an application role owns is refused: the job would run it as the owner of the database.
+sql "ALTER PROCEDURE price_fingerprints_fill(integer, jsonb) OWNER TO marketstore"
+sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '049'"
+if out="$(migrate 2>&1)"; then fail "049 adopted a procedure marketstore owns"; fi
+grep -q "049: refusing to adopt" <<<"$out" || fail "049: wrong refusal of marketstore's procedure: $out"
+sql "ALTER PROCEDURE price_fingerprints_fill(integer, jsonb) OWNER TO CURRENT_USER"
+out="$(migrate 2>&1)" || fail "049 did not apply again: $out"
 
 echo "== headline tags (023): the tagger adds and never changes, each tag stays with its content, the view takes the newest version"
 hx() { printf '%064d' "$1"; }   # a 32-byte content hash, as hex
