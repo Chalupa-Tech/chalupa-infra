@@ -282,6 +282,24 @@
      "type": "boolean",
      "nullable": true,
      "comment": "SEC rows: whether the company is a business development company now: by its newest N-54A (the election) or N-54C (the withdrawal), else as recorded before, else by a periodic report under an 814- file number; NULL on exchange rows and before the company was read for it"
+    },
+    {
+     "name": "k1_status",
+     "type": "text",
+     "nullable": true,
+     "comment": "whether the company sends its holders a Schedule K-1 (a publicly traded partnership taxed as one). SEC rows: issuer, corporation (looked like a partnership and is not taxed as one), undecided (looked like one and nothing has answered yet) or none (no sign of one). Exchange rows, by the security's name alone: candidate or none. NULL is not known, never none: rows stored before market-data phase 55 was released, and SEC rows of a night go-event-feed could not tell the candidates"
+    },
+    {
+     "name": "k1_basis",
+     "type": "text",
+     "nullable": true,
+     "comment": "what k1_status rests on: report (the latest annual report read says so), reviewed (go-event-feed internal/listings/k1_reviewed.csv answers, because the report says nothing either way or there is none), silent (the report says nothing either way), unclear (its statements conflict), no_report, not_read, name or no_sign; NULL with no k1_status"
+    },
+    {
+     "name": "k1_accession",
+     "type": "text",
+     "nullable": true,
+     "comment": "the SEC accession number of the annual report (10-K, 10-KT, 20-F or 40-F) read for k1_status, the latest one read; with k1_basis reviewed the answer is the reviewed file's, not that report's; NULL when none was read"
     }
    ],
    "indexes": [
@@ -307,6 +325,17 @@
     }
    ],
    "constraints": [
+    {
+     "name": "listing_snapshots_k1_status_check",
+     "type": "CHECK",
+     "def": "CHECK (((k1_status IS NULL) OR (k1_status = 'none'::text) OR ((source = 'sec_company_tickers'::text) AND (k1_status = ANY (ARRAY['issuer'::text, 'corporation'::text, 'undecided'::text]))) OR ((source <> 'sec_company_tickers'::text) AND (k1_status = 'candidate'::text))))",
+     "table": "public.listing_snapshots",
+     "referenced_table": "",
+     "columns": [
+      "k1_status",
+      "source"
+     ]
+    },
     {
      "name": "listing_snapshots_security_class_check",
      "type": "CHECK",
@@ -617,9 +646,27 @@
      "type": "boolean",
      "nullable": true,
      "comment": "SEC rows: whether the company is a business development company now; NULL on exchange rows and before the company was read for it"
+    },
+    {
+     "name": "k1_status",
+     "type": "text",
+     "nullable": true,
+     "comment": "whether the company sends its holders a Schedule K-1: issuer, corporation, undecided or none on SEC rows; candidate or none, by the name alone, on exchange rows; NULL is not known, never none"
+    },
+    {
+     "name": "k1_basis",
+     "type": "text",
+     "nullable": true,
+     "comment": "what k1_status rests on: report, reviewed, silent, unclear, no_report, not_read, name or no_sign; NULL with no k1_status"
+    },
+    {
+     "name": "k1_accession",
+     "type": "text",
+     "nullable": true,
+     "comment": "the SEC accession number of the annual report read for k1_status; NULL when none was read"
     }
    ],
-   "def": "CREATE VIEW listing_snapshots_latest AS (\n SELECT s.run_id,\n    s.snapshot_date,\n    s.source,\n    s.symbol,\n    s.name,\n    s.exchange,\n    s.is_etf,\n    s.is_test_issue,\n    s.cik,\n    s.security_class,\n    s.raw,\n    s.received_at,\n    s.files_fund_forms,\n    s.is_registered_fund,\n    s.is_bdc\n   FROM (listing_snapshots s\n     JOIN ( SELECT DISTINCT ON (listing_snapshot_complete_runs.snapshot_date) listing_snapshot_complete_runs.run_id,\n            listing_snapshot_complete_runs.snapshot_date\n           FROM listing_snapshot_complete_runs\n          ORDER BY listing_snapshot_complete_runs.snapshot_date, listing_snapshot_complete_runs.completed_at DESC, listing_snapshot_complete_runs.run_id) r ON (((r.run_id = s.run_id) AND (r.snapshot_date = s.snapshot_date))))\n)",
+   "def": "CREATE VIEW listing_snapshots_latest AS (\n SELECT s.run_id,\n    s.snapshot_date,\n    s.source,\n    s.symbol,\n    s.name,\n    s.exchange,\n    s.is_etf,\n    s.is_test_issue,\n    s.cik,\n    s.security_class,\n    s.raw,\n    s.received_at,\n    s.files_fund_forms,\n    s.is_registered_fund,\n    s.is_bdc,\n    s.k1_status,\n    s.k1_basis,\n    s.k1_accession\n   FROM (listing_snapshots s\n     JOIN ( SELECT DISTINCT ON (listing_snapshot_complete_runs.snapshot_date) listing_snapshot_complete_runs.run_id,\n            listing_snapshot_complete_runs.snapshot_date\n           FROM listing_snapshot_complete_runs\n          ORDER BY listing_snapshot_complete_runs.snapshot_date, listing_snapshot_complete_runs.completed_at DESC, listing_snapshot_complete_runs.run_id) r ON (((r.run_id = s.run_id) AND (r.snapshot_date = s.snapshot_date))))\n)",
    "referenced_tables": [
     "public.listing_snapshots",
     "public.listing_snapshot_complete_runs"
