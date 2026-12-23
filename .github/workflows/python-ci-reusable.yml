@@ -44,7 +44,8 @@ name: Reusable Python CI
 # Change scope (platform phase-126), as in go-ci-reusable.yml: the Tests
 # job's test command and the Lint job are skipped when the same job already
 # passed on the exact tree they would test, with the same configuration (the
-# pull request's own tree, or the base's for a release PR's version headings).
+# pull request's own tree, or the base's for a release PR: version headings, or
+# entry files moved under one by scripts/ci/changelog.py).
 # Always run: Conventional PR Title, Enforce Changelog, the Tests job's
 # check_command (it reads main's history and the changed files), so it must
 # not rely on anything test_command leaves behind, and Database Tests (it

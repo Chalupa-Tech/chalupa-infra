@@ -14,7 +14,7 @@ The file holds what would have stood under `## [Unreleased]`, starting with a `#
 - What changed, for someone who reads the release notes.
 ```
 
-It is plain UTF-8 text with headings of `###` or deeper, directly in `changes/`.
+It is plain UTF-8 text with headings of `###` or deeper, directly in `changes/`; a line starting `## ` is refused in a code block too.
 Nothing else may be in that folder: `Enforce Changelog` refuses the pull request, and the release stops, on anything it cannot read as an entry.
 
 ## What the release does

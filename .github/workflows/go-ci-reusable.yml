@@ -44,7 +44,8 @@ name: Reusable Go CI
 # run of the same job already passed on the exact tree they would test, with
 # the same configuration (this file, lint/, the inputs and the runner label):
 # the pull request's own tree (a title or description edit), or, for a one-commit pull request whose only change is
-# CHANGELOG.md version headings (a release PR), the base's tree. The Change
+# CHANGELOG.md version headings, or entry files moved under one by
+# scripts/ci/changelog.py (a release PR), the base's tree. The Change
 # Scope job decides with scripts/ci/change_scope.py (its docstring has the
 # rule); each heavy job runs unless a Change Scope that succeeded answers
 # `skip`. It reads check runs, so the caller grants `checks: read` (with

@@ -33,8 +33,8 @@ import sys
 CHANGELOG = "CHANGELOG.md"
 FOLDER = "changes"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
-UNRELEASED_RE = re.compile(r"^## \[Unreleased\][^\n]*$", re.M)
-# A version's section, or [Unreleased]'s, as the release workflow finds them.
+# Headings, as the release workflow finds them: any blanks after the ##.
+UNRELEASED_RE = re.compile(r"^##[ \t]+\[Unreleased\][^\n]*$", re.M)
 SECTION_RE = re.compile(r"^##[ \t]+\[", re.M)
 VERSION_RE = re.compile(r"^##[ \t]+\[([0-9]+\.[0-9]+\.[0-9]+)\]", re.M)
 
@@ -101,8 +101,8 @@ def read_entries(rev):
         # land in the section before it, and a `## ` would end the version's.
         if not re.match(r"### +\S", text.lstrip("\n")):
             raise Bad(f"{path} must start with a section, such as '### Added'.")
-        if re.search(r"^##?([ \t]|$)", text, re.M):
-            raise Bad(f"{path} has a '#' or '##' heading: an entry's headings are '###' or deeper.")
+        if re.search(r"^##([ \t]|$)", text, re.M):
+            raise Bad(f"{path} has a '##' heading, or a line in a code block that reads as one: use '###' or deeper.")
         out[path] = text
     return out
 
@@ -134,7 +134,7 @@ def unreleased(changelog):
     out, inside = [], False
     for line in changelog.split("\n"):
         if SECTION_RE.match(line):
-            inside = bool(re.match(r"##[ \t]+\[Unreleased\]", line))
+            inside = bool(UNRELEASED_RE.match(line))
         elif inside and line.strip():
             out.append(line)
     return out
@@ -169,7 +169,11 @@ def check(base, files, release_gate, labels, branch):
     if entries and not files:
         raise Bad(f"This repository's entries go under '## [Unreleased]' in {CHANGELOG}, not in {FOLDER}/ "
                   "(its CI does not set changelog_files).")
-    mine = [p for p in entries if p in changed]
+    # A file this PR adds; not one it reworded or renamed, which is another's.
+    there = tree(base, FOLDER) if tree(base).get(FOLDER, ("",))[0] == "040000" else {}
+    old = {oid for _, oid in there.values()}
+    mine = [f"{FOLDER}/{name}" for name, (_, oid) in sorted(tree("HEAD", FOLDER).items())
+            if name not in there and oid not in old] if entries else []
     if not files and CHANGELOG not in changed:
         raise Bad(f"{CHANGELOG} must be modified in every PR.")
 
@@ -190,7 +194,7 @@ def check(base, files, release_gate, labels, branch):
         # Correcting or withdrawing an entry, and a promotion, change nothing else.
         others = [p for p in changed if p != CHANGELOG and not p.startswith(f"{FOLDER}/")]
         if others and not mine and not cut:
-            name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-.") or "<branch>"
+            name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-._") or "<branch>"
             raise Bad(f"Every PR needs a changelog entry: add {FOLDER}/{name}.md, starting with a section such as "
                       "'### Added'.")
     if release_gate and (added or mine) and "release-deferred" not in labels:
@@ -217,6 +221,9 @@ def main(argv=None):
         elif args.command == "entries":
             print("".join(f"{path}\n" for path in read_entries("HEAD")), end="")
         else:
+            # It writes what HEAD holds, so an edit not committed would be lost.
+            if git("status", "--porcelain", "--", CHANGELOG, FOLDER):
+                raise Bad(f"{CHANGELOG} or {FOLDER}/ has changes that are not committed.")
             entries = read_entries("HEAD")
             text = join(read_changelog("HEAD"), entries, args.version, args.date)
             with open(CHANGELOG, "w", encoding="utf-8", newline="") as f:

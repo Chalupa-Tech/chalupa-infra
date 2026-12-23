@@ -25,7 +25,7 @@ CUT = BASE.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.2.0] - 2026-02
 CODE = {"app.py": "x = 2\n"}
 
 
-class Check(unittest.TestCase):
+class Case(unittest.TestCase):
     def setUp(self):
         self.addCleanup(os.chdir, os.getcwd())
         self.fresh()
@@ -50,13 +50,15 @@ class Check(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", "x")
 
-    def run_check(self, change, base=None, files=True, gate=False, labels="[]"):
+
+class Check(Case):
+    def run_check(self, change, base=None, files=True, gate=False, labels="[]", branch="session-1/a-change"):
         self.fresh()
         self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n", **(base or {})})
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.commit(change)
         env = {"BASE_REF": "main", "CHANGELOG_FILES": str(files).lower(), "RELEASE_GATE": str(gate).lower(),
-               "PR_LABELS": labels, "GITHUB_HEAD_REF": "session-1/a-change"}
+               "PR_LABELS": labels, "GITHUB_HEAD_REF": branch}
         os.environ.update(env)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -139,7 +141,7 @@ class Check(unittest.TestCase):
     def test_a_file_that_is_no_entry(self):
         for why, name, text in (
             ("must start with a section", "a.md", "- second\n"),
-            ("'#' or '##' heading", "a.md", ENTRY + "\n## [9.9.9]\n"),
+            ("has a '##' heading", "a.md", ENTRY + "\n## [9.9.9]\n"),
             ("not an entry's name", "a b.md", ENTRY),
             ("not an entry's name", "a.MD", ENTRY),
             ("carriage returns", "a.md", ENTRY.replace("\n", "\r\n")),
@@ -150,7 +152,19 @@ class Check(unittest.TestCase):
                 self.fails(why, {**CODE, f"changes/{name}": text})
 
     def test_a_line_that_starts_with_a_number_sign(self):
-        self.passes({**CODE, "changes/a.md": ENTRY + "  Follows\n#82.\n"})
+        self.passes({**CODE, "changes/a.md": ENTRY + "  Follows\n#82.\n\n```bash\n# a comment\nls\n```\n"})
+
+    def test_another_changes_entry_reworded_or_renamed(self):
+        for change in ({"changes/other.md": ENTRY + "- more\n"}, {"changes/other.md": None, "changes/mine.md": ENTRY}):
+            with self.subTest(change=change):
+                self.fails("Every PR needs", {**CODE, **change}, base={"changes/other.md": ENTRY})
+
+    def test_the_name_it_suggests_is_one_it_accepts(self):
+        for branch in ("_wip", "feat/a b", "-.x."):
+            with self.subTest(branch=branch):
+                _, out = self.run_check(CODE, branch=branch)
+                name = out.split("add changes/")[1].split(",")[0]
+                self.passes({**CODE, f"changes/{name}": ENTRY})
 
     # The release gate, in both forms.
     def test_release_gate(self):
@@ -171,6 +185,35 @@ class Check(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "-m", "m", "pr")
         with self.assertRaisesRegex(cl.Bad, "Every PR needs"):
             cl.check(cl.base_of("main"), True, False, [], "pr")
+
+
+class Promote(Case):
+    def promote(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = cl.main(["promote", "--version", "0.2.0", "--date", "2026-02-01"])
+        return rc, out.getvalue()
+
+    def test_a_heading_with_more_blanks_keeps_its_lines(self):
+        for blanks in ("  ", "\t"):
+            with self.subTest(blanks=blanks):
+                self.fresh()
+                self.commit({"CHANGELOG.md": OLD_FORM.replace("## [Unr", f"##{blanks}[Unr"), "changes/a.md": "### Fixed\n\n- a\n"})
+                self.assertEqual(self.promote(), (0, ""))
+                self.assertEqual(Path("CHANGELOG.md").read_text(),
+                                 CUT.replace("- second\n", "- second\n\n### Fixed\n\n- a\n"))
+                self.assertFalse(Path("changes").exists())
+
+    def test_an_edit_not_committed_is_not_lost(self):
+        for path in ("CHANGELOG.md", "changes/a.md", "changes/new.md"):
+            with self.subTest(path=path):
+                self.fresh()
+                self.commit({"CHANGELOG.md": BASE, "changes/a.md": ENTRY})
+                Path(path).write_text("mine\n")
+                rc, out = self.promote()
+                self.assertEqual(rc, 1)
+                self.assertIn("not committed", out)
+                self.assertEqual(Path(path).read_text(), "mine\n")
 
 
 class Workflows(unittest.TestCase):
