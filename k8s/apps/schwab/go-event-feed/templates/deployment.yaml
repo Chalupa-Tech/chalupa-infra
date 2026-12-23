@@ -74,6 +74,8 @@ spec:
               value: {{ .Values.listings.at | quote }}
             - name: LISTINGS_SOURCES
               value: {{ .Values.listings.sources | quote }}
+            - name: LISTINGS_FILER_LOOKUPS
+              value: {{ .Values.listings.filerLookups | quote }}
             {{- end }}
             {{- if .Values.newsWide.enabled }}
             # With PGHOST set, POLLERS=all also runs news_wide (v0.6.0 and later), which reads its
