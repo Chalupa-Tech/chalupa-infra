@@ -58,7 +58,19 @@ jobs = chart("k8s/apps/sharadar/jobs")
 assert jobs["CronJob", "backup"]["spec"]["suspend"] is False
 for (kind, claim), doc in jobs.items():
     if kind == "PersistentVolumeClaim":
-        assert not [k for k in doc["metadata"]["labels"] if k.startswith("recurring-job-group.longhorn.io/")], (claim, "in a Longhorn backup group, which is not encrypted")
+        groups = [k.split("/")[1] for k in doc["metadata"]["labels"] if k.startswith("recurring-job-group.longhorn.io/")]
+        assert groups in ([], ["trim-only"]), (claim, "in a Longhorn backup group, which is not encrypted", groups)
+# The licensed volumes are trimmed (data-estate phase 3fb): their one group is used by nothing but the trim.
+longhorn = yaml.safe_load(open(os.path.join(os.environ["ROOT"], "k8s/platform/longhorn/values.yaml")))
+def recurring(node):
+    if isinstance(node, dict):
+        return node["recurringJobs"] if "recurringJobs" in node else next((found for v in node.values() if (found := recurring(v))), None)
+using = {j["task"] for j in recurring(longhorn) if "trim-only" in j["groups"]}
+assert using == {"filesystem-trim"}, ("what runs on trim-only", using)
+db = chart("k8s/apps/sharadar/db")
+(cluster,) = [d for (kind, _), d in db.items() if kind == "Cluster"]
+labels = cluster["spec"]["inheritedMetadata"]["labels"]
+assert [k for k in labels if k.startswith("recurring-job-group.longhorn.io/")] == ["recurring-job-group.longhorn.io/trim-only"], labels
 # The NATS range must cover every replica the chart runs.
 nats = yaml.safe_load(open(os.path.join(os.environ["ROOT"], "k8s/platform/nats/values.yaml")))
 replicas = nats["nats"]["config"]["cluster"]["replicas"]
