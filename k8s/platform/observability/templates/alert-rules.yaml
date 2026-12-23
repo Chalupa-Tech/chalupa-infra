@@ -1299,7 +1299,7 @@ spec:
         # database takes nothing after 9:30 AM on the first weekday. It goes on
         # for a day after that, so a month that was missed does not look solved.
         # The first month to be ranked is $firstRanked, and only here.
-        {{- $firstRanked := 202702 }}
+        {{- $firstRanked := 202701 }}
         - alert: MonthlyRankingNotRecorded
           expr: |
             max by (namespace, period) (

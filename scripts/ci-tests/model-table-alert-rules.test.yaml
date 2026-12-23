@@ -1723,7 +1723,7 @@ tests:
     interval: 5m
     input_series:
       - series: 'cnpg_forward_log_month_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '202702x1200'
+        values: '202701x1200'
       - series: 'cnpg_forward_log_month_month_start{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
         values: '0x1200'
       - series: 'cnpg_forward_log_month_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
@@ -1789,11 +1789,11 @@ tests:
               period: 2027-XX
               severity: error
 
-  - name: 'MonthlyRankingNotRecorded: quiet for 2027-01, before the first month to be ranked'
+  - name: 'MonthlyRankingNotRecorded: quiet for 2026-12, before the first month to be ranked'
     interval: 5m
     input_series:
       - series: 'cnpg_forward_log_month_period_number{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
-        values: '202701x1200'
+        values: '202612x1200'
       - series: 'cnpg_forward_log_month_month_start{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
         values: '0x1200'
       - series: 'cnpg_forward_log_month_first_open{namespace="schwab-ddowell", pod="timescaledb-1", period="2027-XX"}'
