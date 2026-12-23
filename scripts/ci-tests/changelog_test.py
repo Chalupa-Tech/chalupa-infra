@@ -218,18 +218,31 @@ class Check(Case):
                 self.passes({**CODE, "CHANGELOG.md": CUT}, files=files, gate=True)
 
     def test_a_test_merge_is_judged_against_its_own_base(self):
-        # What merged since the last fetch of main is not this change's.
+        # Neither what merged before it nor what merged after is this change's.
         self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n"})
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("switch", "-qc", "pr")
         self.commit(CODE)
         self.git("switch", "-q", "main")
         self.commit({OWN: ENTRY})
         tip = cl.git("rev-parse", "HEAD").decode().strip()
+        self.commit({"changes/later.md": OTHER})
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("reset", "-q", "--hard", tip)
         self.git("merge", "-q", "--no-ff", "-m", "m", "pr")
         self.assertEqual(cl.base_of("main"), tip)
         with self.assertRaisesRegex(cl.Bad, "Every PR needs"):
             cl.check(tip, True, False, [], "a")
+
+    def test_a_branch_that_took_in_main_is_judged_against_main(self):
+        self.commit({"CHANGELOG.md": BASE, "app.py": "x = 1\n"})
+        self.git("switch", "-qc", "pr")
+        self.commit({**CODE, OWN: ENTRY})
+        self.git("switch", "-q", "main")
+        self.commit({"CHANGELOG.md": OLD_FORM})
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("switch", "-q", "pr")
+        self.git("merge", "-q", "--no-ff", "-m", "m", "main")
+        self.assertEqual(cl.check(cl.base_of("main"), True, False, [], "a"), f"Changelog: {OWN}.")
 
     def test_an_entry_an_earlier_pull_request_of_the_branch_left(self):
         self.fails("Every PR needs", CODE, base={OWN: ENTRY})

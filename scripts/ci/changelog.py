@@ -173,11 +173,13 @@ def paths(rev):
 def base_of(base_ref):
     """What the pull request is judged against. The test merge commit's first
     parent is the base tip that commit was built on, so a rerun or a queued run
-    judges the same tree whatever merged since; else the merge base."""
+    judges the same tree whatever merged since. On a branch, whose own merges
+    of the base have the branch as first parent, it is the merge base."""
+    base = f"origin/{base_ref}"
     parents = git("rev-list", "--parents", "-n", "1", "HEAD").decode().split()[1:]
-    if len(parents) > 1:
+    if len(parents) > 1 and git("merge-base", parents[0], base).decode().strip() == parents[0]:
         return parents[0]
-    return git("merge-base", f"origin/{base_ref}", "HEAD").decode().strip()
+    return git("merge-base", base, "HEAD").decode().strip()
 
 
 def check(base, files, release_gate, labels, branch):
