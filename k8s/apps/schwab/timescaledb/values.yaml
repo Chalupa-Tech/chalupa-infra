@@ -7,8 +7,8 @@ image:
   name: gitea.tailbecff0.ts.net/chalupa-tech/cnpg-timescaledb:16.16-ts2.32.3-trixie@sha256:5f679ebe3d20c90ddd5a8b2b4f3076954a9e85d32b618a90bb0033b2d905b087
 
 # A primary and one replica, on these nodes (platform phase 144). dpi1 is left
-# out for memory: its 7-day peak is 55% of 8 GB, and an instance at its 2Gi
-# limit would take it past 80%.
+# out for memory: its 7-day peak is 55% of 8 GB, and an instance at its 4Gi
+# limit would not fit.
 instances: 2
 nodes: [dpi2, dpi3]
 
@@ -17,7 +17,7 @@ replication:
   # Longer than rig_reader's statement_timeout (300s, migration 016).
   maxStandbyDelay: 360s
 
-# PostgreSQL's own cache, a quarter of the memory limit below. It is memory a
+# PostgreSQL's own cache, an eighth of the memory limit below. It is memory a
 # query cannot use: the two together have to stay under that limit. The planner
 # settings stay at their defaults, timed on 2026-12-20 (market-data phase 51):
 # effective_io_concurrency 100 and work_mem 16MB gained nothing, and
@@ -74,9 +74,13 @@ resources:
     memory: 512Mi
   # 1Gi was too small (2026-12-17 and 18): compressing price_daily peaked at
   # 866Mi, batched reads of it at 943Mi, and a read of the whole table was
-  # OOMKilled. A change here restarts both instances, the replica first.
+  # OOMKilled. At 2Gi (2026-12-23) a whole read of the prices by the ranking
+  # rig over three connections took anonymous plus shared memory to 1,102 MiB,
+  # past the 1,024 MiB at which our own loads stop. dpi2 and dpi3 have 16 GB
+  # each and use under half. A change here restarts both instances, the
+  # replica first.
   limits:
-    memory: 2Gi
+    memory: 4Gi
 
 monitoring:
   enabled: true

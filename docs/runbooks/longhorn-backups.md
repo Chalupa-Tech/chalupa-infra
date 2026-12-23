@@ -23,11 +23,12 @@ Jobs (UTC):
 | `snapshot-daily` | snapshot | 06:00 | 2 | `backup-7d`, `backup-14d` |
 | `backup-daily-7d` | backup | 06:30 | 7 | `backup-7d` |
 | `backup-daily-14d` | backup | 07:30 | 14 | `backup-14d` |
-| `trim-weekly` | filesystem-trim | Sundays 10:00 | nothing | `backup-7d`, `backup-14d` |
+| `trim-weekly` | filesystem-trim | Sundays 10:00 | nothing | `backup-7d`, `backup-14d`, `trim-only` |
 
 `trim-weekly` gives the space of deleted files back to the disks.
 It also removes each volume's local snapshots, so after it runs the quick local revert is gone until the next 06:00 snapshot; the backups in MinIO stay.
-The market database's volumes are in neither group, so nothing trims them.
+`trim-only` holds the `sharadar-db` claim, whose rows are licensed: the trim and nothing else, never a backup or a snapshot.
+The market database's volumes are in none of these groups, so nothing trims them.
 
 ## Reading the two kinds of space
 

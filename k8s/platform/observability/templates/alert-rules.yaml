@@ -203,6 +203,98 @@ spec:
               Across sites, run `wg show wg0` on both gateways (dpi3 is its own; dpi1 and fw1 use dpi2) and look at
               the latest handshake; docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
 
+        # The next four read what wg-tunnel-check writes on each gateway every
+        # 30 s (ansible/roles/wireguard_tunnel/files/). Both ends of a tunnel
+        # report it, and vmagent, vmalert, Alertmanager and the Discord relay
+        # all run at the Dustin site (values.yaml), so a tunnel's failure is
+        # seen, judged and sent without that tunnel.
+        #
+        # Five minutes: a live tunnel shakes hands every two to three, and
+        # wg-tunnel-check has by then tried the configured endpoint. The age is
+        # taken at the check's last run, and only while the check runs, so one
+        # that stopped does not look like a dead tunnel. No `node` label: NodeNotReady would inhibit the
+        # alert that says why the node is not ready.
+        - alert: WireGuardTunnelDown
+          expr: |
+            max by (gateway) (wireguard_check_last_run_timestamp_seconds)
+            - on (gateway) group_right ()
+            max by (gateway, peer) (wireguard_peer_last_handshake_timestamp_seconds)
+            > 300
+            and on (gateway)
+            time() - max by (gateway) (wireguard_check_last_run_timestamp_seconds) < 600
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Tunnel {{ "{{" }} $labels.gateway {{ "}}" }} to {{ "{{" }} $labels.peer {{ "}}" }} is down"
+            description: >-
+              No WireGuard handshake between {{ "{{" }} $labels.gateway {{ "}}" }} and {{ "{{" }} $labels.peer {{ "}}" }} for over 5 minutes, or none since wg0 started. A peer at
+              another endpoint than its configured one has been set back by now, so the cause is likely
+              elsewhere. Run `wg show wg0` on both and compare the endpoints with ansible/inventory/host_vars/*/wireguard.yml; then the site's internet line, and the
+              router's port forward. docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
+
+        - alert: WireGuardTunnelRepaired
+          expr: time() - max by (gateway, peer) (wireguard_peer_last_repair_timestamp_seconds) < 900
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.gateway {{ "}}" }} put its tunnel to {{ "{{" }} $labels.peer {{ "}}" }} back on the configured endpoint"
+            description: >-
+              The tunnel had been dead for 3 minutes at another address or port. Nothing to do if
+              WireGuardTunnelDown does not follow. `journalctl -u wg-tunnel-check` on {{ "{{" }} $labels.gateway {{ "}}" }} has the
+              endpoint it had moved to; the home router's log for that minute may say why.
+
+        # A working tunnel at another address: at the Dustin site that is the
+        # backup (T-Mobile) line, which a tunnel does not leave by itself.
+        - alert: WireGuardTunnelElsewhere
+          expr: |
+            max by (gateway, peer) (wireguard_peer_endpoint_as_configured) == 0
+            and on (gateway, peer)
+            time() - max by (gateway, peer) (wireguard_peer_last_handshake_timestamp_seconds) < 300
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Tunnel {{ "{{" }} $labels.gateway {{ "}}" }} to {{ "{{" }} $labels.peer {{ "}}" }} runs at another address than configured"
+            description: >-
+              It works, but for 30 minutes {{ "{{" }} $labels.gateway {{ "}}" }} has reached {{ "{{" }} $labels.peer {{ "}}" }} somewhere else than
+              ansible/inventory/host_vars/{{ "{{" }} $labels.gateway {{ "}}" }}/wireguard.yml says: for dpi2 and dpi3 usually the T-Mobile
+              line, which is slower. `wg show wg0 endpoints` on {{ "{{" }} $labels.gateway {{ "}}" }} shows where; "A tunnel stuck on a
+              site's backup internet line" in docs/adr/007-cross-site-wireguard-routing.md moves it back.
+
+        # Covers a check that fails (wg0 is down), a stopped timer, metrics that
+        # are no longer collected, and a gateway where the check never ran: every
+        # peer is itself a gateway, so the others' metrics name it. Not a gateway
+        # that is not Ready: NodeNotReady says that.
+        - alert: WireGuardCheckStopped
+          expr: |
+            (
+              time() - max by (gateway) (last_over_time(wireguard_check_last_run_timestamp_seconds[1d])) > 600
+              or
+              (
+                group by (gateway) (
+                  label_replace(
+                    group by (peer) (wireguard_peer_last_handshake_timestamp_seconds),
+                    "gateway", "$1", "peer", "(.+)"
+                  )
+                )
+                unless
+                group by (gateway) (last_over_time(wireguard_check_last_run_timestamp_seconds[1d]))
+              )
+            )
+            unless on (gateway)
+            label_replace(kube_node_status_condition{condition="Ready",status="true"} == 0, "gateway", "$1", "node", "(.+)")
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No recent tunnel check from {{ "{{" }} $labels.gateway {{ "}}" }}"
+            description: >-
+              No run of wg-tunnel-check on {{ "{{" }} $labels.gateway {{ "}}" }} has been seen for over 10 minutes. Either it does
+              not finish, and then its tunnels are not repaired from there, or its node-exporter is not
+              scraped (TargetDown). `systemctl status wg-tunnel-check.timer wg-tunnel-check.service`
+              and `wg show wg0` on {{ "{{" }} $labels.gateway {{ "}}" }}.
+
         - alert: DeploymentReplicasUnavailable
           # Aggregated to the workload so that a kube-state-metrics pod replacement
           # (new pod and instance labels) does not restart the 5m `for` timer.
@@ -1610,7 +1702,29 @@ spec:
             severity: warning
           annotations:
             summary: "The Sharadar files have had no whole backup in 50h"
-            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup that holds all of them. Read the newest `backup` Job as the operator. Container `check` failed: a file on the volume is damaged or missing, and its log names it: the backup still has it (README, Put files back). Container `rclone` failed: its ERROR lines say whether MinIO on fw1 could not be reached or a file differs. Never started: another Job holds the volume. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
+            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup of the first pulls and of the diffs that rebuild the database. Read the newest `backup` Job as the operator. Container `check` failed: a file on the volume is damaged or missing, and its log names it: the backup still has it (README, Put files back). Container `rclone` failed: its ERROR lines say whether MinIO on fw1 could not be reached or a file differs. Never started: another Job holds the volume. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
+
+        # The nightly Sharadar update (data-estate phase 3fb), 05:00 UTC. By 08:00 a run must have
+        # succeeded since 05:00: a success means every pull on the volume that can be loaded is
+        # verified, so this is also the alert for a pull not verified. A failed run is
+        # CronJobFailed's too; this one also covers a run that never started or still runs.
+        # 08:00 is an estimate until the first nights are measured.
+        - alert: SharadarUpdateMissing
+          expr: |
+            max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+              < (time() - 8 * 3600 - ((time() - 8 * 3600) % 86400) + 5 * 3600)
+            or (
+              (max by (namespace, cronjob) (kube_cronjob_created{namespace="sharadar",cronjob="update"})
+                < (time() - 8 * 3600 - ((time() - 8 * 3600) % 86400) + 5 * 3600))
+              unless max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"})
+            )
+            or absent(kube_cronjob_created{namespace="sharadar",cronjob="update"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No Sharadar pull has been loaded today"
+            description: "CronJob sharadar/update has not succeeded since the last 05:00 UTC run that was due by 08:00, has never succeeded, or is gone. Each day without a pull is a day of the vendor's revisions not recorded. Read the newest `update` Job as the operator: its log names the pull and the table that stopped, with counts only. k8s/apps/sharadar/jobs/README.md, \"update\", in chalupa-infra."
 
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on

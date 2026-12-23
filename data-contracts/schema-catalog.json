@@ -83,6 +83,13 @@
       "scheduled": true,
       "setting": "compress_after",
       "table": "public.quotes"
+    },
+    {
+      "interval": "7 days",
+      "policy": "compression",
+      "scheduled": true,
+      "setting": "compress_after",
+      "table": "public.statement_values"
     }
   ],
   "relations": [
@@ -288,11 +295,19 @@
     },
     {
       "kind": "table",
+      "name": "public.price_fetch_fingerprints"
+    },
+    {
+      "kind": "table",
       "name": "public.price_fetches"
     },
     {
       "kind": "view",
       "name": "public.price_fetches_complete"
+    },
+    {
+      "kind": "table",
+      "name": "public.price_superseded_days"
     },
     {
       "kind": "table",
@@ -317,6 +332,34 @@
     {
       "kind": "table",
       "name": "public.security_symbols"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_concepts"
+    },
+    {
+      "kind": "view",
+      "name": "public.statement_facts"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_fetch_counts"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_fetches"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_filing_counts"
+    },
+    {
+      "kind": "table",
+      "name": "public.statement_submissions"
+    },
+    {
+      "kind": "hypertable",
+      "name": "public.statement_values"
     },
     {
       "kind": "hypertable",

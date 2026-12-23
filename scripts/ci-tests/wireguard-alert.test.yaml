@@ -1,0 +1,172 @@
+# promtool unit tests for the WireGuard alerts, run by wireguard-alert-test.sh.
+# promtool's clock starts at 0, so a timestamp metric is its own minute * 60.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+
+  - name: a dead tunnel fires from each end that sees it, a live one does not
+    interval: 1m
+    input_series:
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="dpi3", instance="a", pod="p"}'
+        values: '0+60x40'
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="tpi1", instance="b", pod="q"}'
+        values: '0+60x40'
+      # dpi3 and tpi1 last shook hands at minute 10.
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi3", peer="tpi1", instance="a", pod="p"}'
+        values: '0+60x10 600x30'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="tpi1", peer="dpi3", instance="b", pod="q"}'
+        values: '0+60x10 600x30'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi3", peer="oracle1", instance="a", pod="p"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: WireGuardTunnelDown
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: WireGuardTunnelDown
+        exp_alerts:
+          - exp_labels: {severity: critical, gateway: dpi3, peer: tpi1}
+          - exp_labels: {severity: critical, gateway: tpi1, peer: dpi3}
+
+  - name: a tunnel that never came up fires
+    interval: 1m
+    input_series:
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="dpi2"}'
+        values: '0+60x20'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi2", peer="oracle1"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WireGuardTunnelDown
+        exp_alerts:
+          - exp_labels: {severity: critical, gateway: dpi2, peer: oracle1}
+
+  - name: a tunnel that was dead when the check stopped does not page for ever
+    interval: 1m
+    input_series:
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="dpi2"}'
+        values: '0+60x20 1200x40'
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="oracle1"}'
+        values: '0+60x60'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi2", peer="oracle1"}'
+        values: '0+60x10 600x50'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: WireGuardTunnelDown
+        exp_alerts:
+          - exp_labels: {severity: critical, gateway: dpi2, peer: oracle1}
+      - eval_time: 31m
+        alertname: WireGuardTunnelDown
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: WireGuardCheckStopped
+        exp_alerts:
+          - exp_labels: {severity: warning, gateway: dpi2}
+
+  - name: a check that stopped is not a dead tunnel, and says so itself
+    interval: 1m
+    input_series:
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="dpi2"}'
+        values: '0+60x10 600x40'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi2", peer="oracle1"}'
+        values: '0+60x10 600x40'
+      # Its metrics are gone altogether.
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="tpi1"}'
+        values: '0+60x10 stale'
+      # Gone too, with its node.
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="oracle1"}'
+        values: '0+60x10 stale'
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="dpi3"}'
+        values: '0+60x50'
+      - series: 'kube_node_status_condition{node="dpi2", condition="Ready", status="true"}'
+        values: '1x50'
+      - series: 'kube_node_status_condition{node="dpi3", condition="Ready", status="true"}'
+        values: '1x50'
+      - series: 'kube_node_status_condition{node="tpi1", condition="Ready", status="true"}'
+        values: '1x50'
+      - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
+        values: '1x10 0x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: WireGuardTunnelDown
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: WireGuardCheckStopped
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: WireGuardCheckStopped
+        exp_alerts:
+          - exp_labels: {severity: warning, gateway: dpi2}
+          - exp_labels: {severity: warning, gateway: tpi1}
+
+  - name: a gateway where the check never ran is named by its peers
+    interval: 1m
+    input_series:
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="dpi3"}'
+        values: '0+60x20'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi3", peer="tpi1"}'
+        values: '0+60x20'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="dpi3", peer="oracle1"}'
+        values: '0+60x20'
+      - series: 'wireguard_check_last_run_timestamp_seconds{gateway="oracle1"}'
+        values: '0+60x20'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="oracle1", peer="tpi1"}'
+        values: '0+60x20'
+      - series: 'kube_node_status_condition{node="dpi3", condition="Ready", status="true"}'
+        values: '1x20'
+      - series: 'kube_node_status_condition{node="oracle1", condition="Ready", status="true"}'
+        values: '1x20'
+      - series: 'kube_node_status_condition{node="tpi1", condition="Ready", status="true"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: WireGuardCheckStopped
+        exp_alerts:
+          - exp_labels: {severity: warning, gateway: tpi1}
+
+  - name: a repair is told for 15 minutes, no repair never
+    interval: 1m
+    input_series:
+      - series: 'wireguard_peer_last_repair_timestamp_seconds{gateway="tpi1", peer="dpi3"}'
+        values: '0x59 3600x40'
+      - series: 'wireguard_peer_last_repair_timestamp_seconds{gateway="tpi1", peer="dpi2"}'
+        values: '0x100'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: WireGuardTunnelRepaired
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: WireGuardTunnelRepaired
+        exp_alerts:
+          - exp_labels: {severity: warning, gateway: tpi1, peer: dpi3}
+      - eval_time: 76m
+        alertname: WireGuardTunnelRepaired
+        exp_alerts: []
+
+  - name: a working tunnel on the backup line fires after 30 minutes
+    interval: 1m
+    input_series:
+      - series: 'wireguard_peer_endpoint_as_configured{gateway="oracle1", peer="dpi2"}'
+        values: '1x10 0x60'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="oracle1", peer="dpi2"}'
+        values: '0+60x70'
+      - series: 'wireguard_peer_endpoint_as_configured{gateway="oracle1", peer="dpi3"}'
+        values: '1x10 0x20 1x40'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="oracle1", peer="dpi3"}'
+        values: '0+60x70'
+      # Not on the configured endpoint, but dead or no longer read: other alerts say so.
+      - series: 'wireguard_peer_endpoint_as_configured{gateway="tpi1", peer="dpi2"}'
+        values: '1x10 0x60'
+      - series: 'wireguard_peer_last_handshake_timestamp_seconds{gateway="tpi1", peer="dpi2"}'
+        values: '0+60x10 600x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: WireGuardTunnelElsewhere
+        exp_alerts: []
+      - eval_time: 42m
+        alertname: WireGuardTunnelElsewhere
+        exp_alerts:
+          - exp_labels: {severity: warning, gateway: oracle1, peer: dpi2}

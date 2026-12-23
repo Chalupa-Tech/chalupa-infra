@@ -14,6 +14,15 @@ spec:
       labels:
         app: alertmanager-discord
     spec:
+      # With Alertmanager, vmalert and vmagent at the Dustin site (values.yaml).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: [site-dpi]
       containers:
         - name: alertmanager-discord
           image: gitea.tailbecff0.ts.net/chalupa-tech/alertmanager-discord:v1.0.0

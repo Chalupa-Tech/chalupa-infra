@@ -47,6 +47,11 @@ metadata:
 spec:
   suspend: {{ $restore }}
   schedule: {{ ternary "0 0 1 1 *" $b.schedule $restore | quote }}
+  {{- if not $restore }}
+  timeZone: Etc/UTC
+  # A run missed by longer than this is skipped, so a late one never meets the next update.
+  startingDeadlineSeconds: 3600
+  {{- end }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

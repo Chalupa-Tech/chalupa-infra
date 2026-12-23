@@ -75,6 +75,7 @@ bash scripts/bootstrap-appsets.sh
 ## Conventions
 
 - **GitOps**: All changes via PRs to `main`. ArgoCD auto-syncs on merge.
+- **No changelog**: the pull request says what changed and why. `docs/changelog-entries.md` is about the repositories released with this one's workflows.
 - **ApplicationSets**: Use App-of-Apps pattern. Platform services in `k8s/bootstrap/core-apps-appset.yaml`, user apps in `k8s/bootstrap/user-apps-appset.yaml`.
 - **A service that needs a migration**: it says so in `deploy/needs.yaml` in its own repo, and its deploy waits until the migration is merged and has run (go-market-store so far). See `docs/deploy-needs.md`.
 - **Linting**: yamllint, ansible-lint (production profile), shellcheck. CI runs on all PRs.

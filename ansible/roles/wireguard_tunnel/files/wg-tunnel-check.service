@@ -1,0 +1,10 @@
+# Managed by Ansible, wireguard_tunnel role.
+[Unit]
+Description=Put a dead WireGuard tunnel back on its configured endpoint
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wg-tunnel-check wg0
+TimeoutStartSec=25
+# Only repairs and errors: a run every 30 s would fill the journal.
+LogLevelMax=notice

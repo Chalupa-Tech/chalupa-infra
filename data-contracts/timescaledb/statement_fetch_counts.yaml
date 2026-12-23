@@ -1,0 +1,65 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.statement_fetch_counts
+name: statement_fetch_counts
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "The filers each fetch has whole: every fact the source file lists was stored or already there."
+  usage: "go-event-feed's statements-history reads it to know which filers are done, and statements-check when each was last loaded."
+  limitations: "Created by migration 047_statement_values.sql. A filer without a row for a fetch is not whole. whole is false for a fetch of one filing."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: statement_fetch_counts
+    physicalName: public.statement_fetch_counts
+    physicalType: table # one row per filer and bulk load, and one per live filing
+    properties:
+      - { name: fetch_no, physicalType: int4, required: true, primaryKey: true, description: "the fetch" }
+      - { name: cik, physicalType: int8, required: true, primaryKey: true, description: "the filer" }
+      - { name: whole, physicalType: bool, required: true, description: "the fetch read everything the SEC lists for the filer; false when it read some filings" }
+      - { name: filings, physicalType: int4, required: true, description: "filings declared" }
+      - { name: declared, physicalType: int4, required: true, description: "facts counted in the source file, by a counter separate from the code that sends them" }
+      - { name: stored, physicalType: int4, required: true, description: "facts stored as new versions" }
+      - { name: unchanged, physicalType: int4, required: true, description: "facts already stored as they are" }
+      - { name: removed, physicalType: int4, required: true, description: "facts stored earlier and no longer listed" }
+      - { name: counted_at, physicalType: timestamptz, required: true, description: "when the counts were found to add up" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; append-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # the SEC serves its files again, but not a value it has since changed or withdrawn
+  - property: producer
+    value: "go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed)"
+  - property: transport
+    value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
+  - property: readers
+    value:
+      - go-event-feed statements-history and statements-check, as pricereader (internal/statements/db.go)
+      - "the ranking rig may (rig_reader); no feature reads it yet"
+  - property: clock
+    value: { event: "none", receipt: "counted_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/047_statement_values.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "(fetch_no, cik)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report", alert: "the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage)" }
+  - property: alerts
+    value: "none of its own"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.statement_fetch_counts }

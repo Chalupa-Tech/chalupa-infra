@@ -1,0 +1,107 @@
+{{- /*
+The nightly update (data-estate phase 3fb; py-ranking-rig scripts/sharadar_load/daily.py): the full
+pull, loaded, and the older pulls deleted. One attempt: a pull that downloaded whole and failed to
+load is loaded first by the next night's run; one that did not download whole is not. README: "update".
+*/}}
+{{- $v := .Values }}
+{{- $u := .Values.update }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: update
+  labels:
+    app.kubernetes.io/name: sharadar
+spec:
+  suspend: {{ $u.suspend }}
+  schedule: {{ $u.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharadar
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ $v.job.ttlSecondsAfterFinished }}
+      activeDeadlineSeconds: {{ $u.deadline }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sharadar
+            sharadar/template: update
+        spec:
+          restartPolicy: Never
+          serviceAccountName: sharadar-jobs
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            {{- toYaml $v.nodeSelector | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: sharadar
+              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $u.tag }}"
+              imagePullPolicy: IfNotPresent
+              command: ["python", "/app/scripts/sharadar_load/daily.py"]
+              env:
+                - name: SHARADAR_DATA_DIR
+                  value: {{ $v.storage.mountPath | quote }}
+                - name: JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+                - name: SHARADAR_RESULTS_DIR
+                  value: "{{ $v.storage.mountPath }}/results/$(JOB_NAME)"
+                - name: SHARADAR_DISK_MARGIN_GB
+                  value: {{ $v.diskMarginGb | quote }}
+                - name: TMPDIR
+                  value: /tmp
+                - name: SHARADAR_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: sharadar-api
+                      key: SHARADAR_API_KEY
+                - name: PGHOST
+                  value: {{ $v.database.host }}
+                - name: PGDATABASE
+                  value: {{ $v.database.name }}
+                - name: SHARADAR_DB_VOLUME_GB
+                  value: {{ $v.database.volumeGb | quote }}
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $v.database.loginSecret }}
+                      key: username
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $v.database.loginSecret }}
+                      key: password
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml $v.resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: {{ $v.storage.mountPath }}
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: sharadar-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: {{ $v.tmpSizeLimit }}
