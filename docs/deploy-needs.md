@@ -19,7 +19,7 @@ migrations:
 
 - The names are the files in `k8s/apps/schwab/timescaledb/migrations/`, without `.sql`, in double quotes.
 - `migrations` is the only key. A version that needs nothing has no file.
-- Anything else in the file fails the release run before it opens a deploy pull request: a typo in the key, an empty file, a name without quotes, a file called `needs.yml`, or one at the top of the repository.
+- Anything else in the file fails the release run before it opens a deploy pull request: a typo in the key, an empty file, a name without quotes, a file called `needs.yml`, or one in another folder.
 - A service's first file also names `042_read_applied_migrations`, which lets its login read what has run. Until it has run, the wait in step 3 below cannot end.
 - Leave a name in the file for as long as the code needs it. A rollback puts back the older version's file with it.
 

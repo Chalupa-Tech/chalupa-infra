@@ -1006,6 +1006,17 @@ needs 'migrations:\n  - "001_first"\n'; mv source/deploy/needs.yaml source/needs
 release
 check "exit 1" rc_is 1
 check "says the right name" has log "has needs.yaml; the file must be named deploy/needs.yaml"
+new_infra needs-in-a-subfolder v0.6.0
+printf 'migrations:\n  - "001_first"\n' > "$NEEDS"; git add -A; git commit -qm needs; git push -q origin main
+needs 'migrations:\n  - "001_first"\n'; mkdir source/deploy/migrations; mv source/deploy/needs.yaml source/deploy/migrations/
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "has deploy/migrations/needs.yaml; the file must be named deploy/needs.yaml"
+new_infra needs-in-a-misspelled-folder v0.6.0
+needs 'migrations:\n  - "001_first"\n'; mv source/deploy source/deploys
+release
+check "exit 1" rc_is 1
+check "says the right name" has log "has deploys/needs.yaml; the file must be named deploy/needs.yaml"
 new_infra needs-of-something-else v0.6.0
 mkdir -p source/docs; echo 'x: 1' > source/docs/needs.yaml
 release

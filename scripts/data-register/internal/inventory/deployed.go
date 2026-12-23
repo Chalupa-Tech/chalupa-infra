@@ -12,7 +12,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -112,28 +111,39 @@ type listTemplate struct {
 // policy it states has to be the set's but for retry: the other fields can
 // change what is live (RespectIgnoreDifferences, managedNamespaceMetadata;
 // Codex review 598), and how Argo CD merges two of them is not read here.
-func (t listTemplate) onlyRetries(s appSpec) (bool, error) {
+func (t listTemplate) onlyRetries(s appSpec) bool {
 	same := func(own, set string) bool { return own == "" || own == set }
 	d := t.Spec.Destination
 	if !same(t.Spec.Project, s.Project) || !same(d.Server, s.Destination.Server) ||
 		!same(d.Name, s.Destination.Name) || !same(d.Namespace, s.Destination.Namespace) {
-		return false, nil
+		return false
 	}
-	if t.Spec.SyncPolicy.IsZero() {
-		return true, nil
+	own, ok := withoutRetry(t.Spec.SyncPolicy)
+	if !ok {
+		return false
 	}
-	var own, set map[string]any
-	if err := t.Spec.SyncPolicy.Decode(&own); err != nil {
-		return false, err
-	}
-	if !s.SyncPolicy.IsZero() {
-		if err := s.SyncPolicy.Decode(&set); err != nil {
-			return false, err
+	set, ok := withoutRetry(s.SyncPolicy)
+	return ok && (t.Spec.SyncPolicy.IsZero() || slices.EqualFunc(own, set, sameText))
+}
+
+// withoutRetry is a sync policy's keys and values but for retry, and whether
+// it is a map (one not given is an empty one).
+func withoutRetry(n yaml.Node) ([]*yaml.Node, bool) {
+	var out []*yaml.Node
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value != "retry" {
+			out = append(out, n.Content[i], n.Content[i+1])
 		}
 	}
-	delete(own, "retry")
-	delete(set, "retry")
-	return maps.EqualFunc(own, set, func(a, b any) bool { return reflect.DeepEqual(a, b) }), nil
+	return out, n.IsZero() || n.Kind == yaml.MappingNode
+}
+
+// sameText: two nodes are written alike, comments aside. Their decoded values
+// are not enough: Argo CD's decoder reads a key on as true and "on" as text,
+// and this one reads both as text (Codex review 598).
+func sameText(a, b *yaml.Node) bool {
+	return a.Kind == b.Kind && a.Kind != yaml.AliasNode && a.Tag == b.Tag && a.Style == b.Style &&
+		a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, sameText)
 }
 
 type appSetSpec struct {
@@ -277,12 +287,8 @@ func appSet(n yaml.Node) ([]App, error) {
 		if err := strictly(&l, &list); err != nil {
 			return nil, fmt.Errorf("a list this does not read: %w", err)
 		}
-		if t := list.Template; t != nil {
-			if ok, err := t.onlyRetries(spec); err != nil {
-				return nil, fmt.Errorf("a generator's own sync policy: %w", err)
-			} else if !ok {
-				return nil, errors.New("a generator whose own template changes more than the retry: it is not read")
-			}
+		if t := list.Template; t != nil && !t.onlyRetries(spec) {
+			return nil, errors.New("a generator whose own template changes more than the retry: it is not read")
 		}
 		for _, e := range list.Elements {
 			a, err := spec.app(s.Template.Metadata.Name, e)
