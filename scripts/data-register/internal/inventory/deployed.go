@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -106,13 +107,33 @@ type listTemplate struct {
 	} `yaml:"spec"`
 }
 
-// onlySyncs: laid over s, the template changes when and how an application is
-// applied, not what or where. What it leaves empty is the set's.
-func (t listTemplate) onlySyncs(s appSpec) bool {
+// onlyRetries: laid over s, the template changes how often a failed sync is
+// tried again, and nothing else. What it leaves empty is the set's. A sync
+// policy it states has to be the set's but for retry: the other fields can
+// change what is live (RespectIgnoreDifferences, managedNamespaceMetadata;
+// Codex review 598), and how Argo CD merges two of them is not read here.
+func (t listTemplate) onlyRetries(s appSpec) (bool, error) {
 	same := func(own, set string) bool { return own == "" || own == set }
 	d := t.Spec.Destination
-	return same(t.Spec.Project, s.Project) && same(d.Server, s.Destination.Server) &&
-		same(d.Name, s.Destination.Name) && same(d.Namespace, s.Destination.Namespace)
+	if !same(t.Spec.Project, s.Project) || !same(d.Server, s.Destination.Server) ||
+		!same(d.Name, s.Destination.Name) || !same(d.Namespace, s.Destination.Namespace) {
+		return false, nil
+	}
+	if t.Spec.SyncPolicy.IsZero() {
+		return true, nil
+	}
+	var own, set map[string]any
+	if err := t.Spec.SyncPolicy.Decode(&own); err != nil {
+		return false, err
+	}
+	if !s.SyncPolicy.IsZero() {
+		if err := s.SyncPolicy.Decode(&set); err != nil {
+			return false, err
+		}
+	}
+	delete(own, "retry")
+	delete(set, "retry")
+	return maps.EqualFunc(own, set, func(a, b any) bool { return reflect.DeepEqual(a, b) }), nil
 }
 
 type appSetSpec struct {
@@ -256,8 +277,12 @@ func appSet(n yaml.Node) ([]App, error) {
 		if err := strictly(&l, &list); err != nil {
 			return nil, fmt.Errorf("a list this does not read: %w", err)
 		}
-		if t := list.Template; t != nil && !t.onlySyncs(spec) {
-			return nil, errors.New("a generator whose own template changes more than the sync policy: it is not read")
+		if t := list.Template; t != nil {
+			if ok, err := t.onlyRetries(spec); err != nil {
+				return nil, fmt.Errorf("a generator's own sync policy: %w", err)
+			} else if !ok {
+				return nil, errors.New("a generator whose own template changes more than the retry: it is not read")
+			}
 		}
 		for _, e := range list.Elements {
 			a, err := spec.app(s.Template.Metadata.Name, e)

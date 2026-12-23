@@ -175,14 +175,20 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 			t.Errorf("%s: read as %v", name, a)
 		}
 	}
-	// a list's own template may say how its applications sync, and restate
-	// what the set says: Argo CD lays it over the set's template
-	const restated = "        template:\n          metadata: {}\n          spec:\n            project: default\n            destination: {server: " + ThisCluster + ", namespace: '{{namespace}}'}\n            syncPolicy: {retry: {limit: 300}}\n"
+	// a list's own template may say how often a failed sync is tried again,
+	// and restate what the set says: Argo CD lays it over the set's template
+	const restated = "        template:\n          metadata: {}\n          spec:\n            project: default\n            destination: {server: " + ThisCluster + ", namespace: '{{namespace}}'}\n            syncPolicy: {automated: {prune: true}, syncOptions: [CreateNamespace=true], retry: {limit: 300}}\n"
 	for name, c := range map[string]struct {
 		edit [2]string
 		read bool
 	}{
-		"its sync policy":     {read: true},
+		"a retry":             {read: true},
+		"no sync policy":      {[2]string{"            syncPolicy: {automated: {prune: true}, syncOptions: [CreateNamespace=true], retry: {limit: 300}}\n", ""}, true},
+		"a sync option":       {[2]string{"[CreateNamespace=true]", "[CreateNamespace=true, RespectIgnoreDifferences=true]"}, false},
+		"namespace metadata":  {[2]string{"automated:", "managedNamespaceMetadata: {labels: {a: b}}, automated:"}, false},
+		"no pruning":          {[2]string{"prune: true", "prune: false"}, false},
+		"a policy in part":    {[2]string{"automated: {prune: true}, ", ""}, false},
+		"a policy as text":    {[2]string{"{automated: {prune: true}, syncOptions: [CreateNamespace=true], retry: {limit: 300}}", "none"}, false},
 		"no project":          {[2]string{"            project: default\n", ""}, true},
 		"another project":     {[2]string{"project: default", "project: other"}, false},
 		"another namespace":   {[2]string{"'{{namespace}}'", "other"}, false},
@@ -196,7 +202,7 @@ func TestAppsRefusesWhatItDoesNotRead(t *testing.T) {
 		if strings.Count(restated, c.edit[0]) != 1 && c.edit[0] != "" || strings.Count(b, "    - list:\n") != 1 || strings.Count(b, "      source:\n") != 1 {
 			t.Fatalf("%s: the edit does not match one place", name)
 		}
-		b = strings.Replace(b, "      source:\n", "      project: default\n      source:\n", 1)
+		b = strings.Replace(b, "      source:\n", "      project: default\n      syncPolicy: {automated: {prune: true}, syncOptions: [CreateNamespace=true], retry: {limit: 5}}\n      source:\n", 1)
 		b = strings.Replace(b, "    - list:\n", "    - list:\n"+strings.Replace(restated, c.edit[0], c.edit[1], 1), 1)
 		write(t, root, BootstrapDir+"/core-apps-appset.yaml", b)
 		apps, err := Apps(root)
