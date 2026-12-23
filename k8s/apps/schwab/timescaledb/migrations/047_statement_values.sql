@@ -183,7 +183,7 @@ CREATE OR REPLACE VIEW public.statement_facts AS
       || '-' || substr(lpad(v.accession::text, 18, '0'), 13, 6) AS accession,
     v.seq, v.value, v.fy, v.fp, v.form, v.filed, v.frame, s.accepted_at,
     CASE WHEN v.revised AND p.public_at IS NOT NULL THEN greatest(p.public_at, f.received_at) ELSE p.public_at END AS known_at,
-    v.revised, v.removed, v.fetch_no
+    v.revised, v.removed, v.fetch_no, f.received_at
   FROM public.statement_values v
   JOIN public.statement_concepts k ON k.concept_id = v.concept_id
   JOIN public.statement_fetches f ON f.fetch_no = v.fetch_no
@@ -210,7 +210,7 @@ BEGIN ATOMIC
     SELECT DISTINCT ON (v.taxonomy, v.concept, v.unit, v.period_start, v.period_end, v.accession, v.seq) v.*
     FROM public.statement_facts v
     WHERE v.cik = p_cik AND v.known_at <= p_as_of
-    ORDER BY v.taxonomy, v.concept, v.unit, v.period_start, v.period_end, v.accession, v.seq, v.fetch_no DESC
+    ORDER BY v.taxonomy, v.concept, v.unit, v.period_start, v.period_end, v.accession, v.seq, v.received_at DESC, v.fetch_no DESC
   ) x
   WHERE NOT x.removed
   ORDER BY x.taxonomy, x.concept, x.unit, x.period_start, x.period_end, x.accepted_at DESC, x.accession DESC, x.seq;
@@ -231,11 +231,11 @@ GRANT SELECT ON public.statement_fetches, public.statement_fetch_counts, public.
 GRANT SELECT (cik) ON public.securities TO pricereader;
 
 COMMENT ON TABLE public.statement_fetches IS 'One read of the SEC''s companyfacts and submissions files. The same files read again are the same fetch.';
-COMMENT ON COLUMN public.statement_fetches.fetch_no IS 'stands for the fetch in the other statement tables; a later fetch has a higher number';
+COMMENT ON COLUMN public.statement_fetches.fetch_no IS 'stands for the fetch in the other statement tables; received_at, not this number, says which fetch is newer';
 COMMENT ON COLUMN public.statement_fetches.fetch_id IS 'made by go-event-feed from the files'' digests';
 COMMENT ON COLUMN public.statement_fetches.source IS 'bulk: the nightly files of every filer; filer: one filer''s own files, read when it filed';
 COMMENT ON COLUMN public.statement_fetches.files IS 'each file''s address, bytes, sha256 and Last-Modified';
-COMMENT ON COLUMN public.statement_fetches.received_at IS 'when the last of the files had arrived';
+COMMENT ON COLUMN public.statement_fetches.received_at IS 'when the companyfacts file had arrived; it orders the versions of a value';
 COMMENT ON TABLE public.statement_submissions IS 'One filing that has statement values, from its filer''s submissions file; first reading kept.';
 COMMENT ON COLUMN public.statement_submissions.cik IS 'the filer''s SEC company number; a filing of several filers has a row for each';
 COMMENT ON COLUMN public.statement_submissions.accession IS 'the accession number without its dashes';
@@ -247,7 +247,7 @@ COMMENT ON COLUMN public.statement_submissions.raw IS 'the filing''s whole row o
 COMMENT ON COLUMN public.statement_submissions.first_fetch_no IS 'the fetch this row came from';
 COMMENT ON TABLE public.statement_concepts IS 'A number for each concept of the standard taxonomies companyfacts holds, with the SEC''s words for it.';
 COMMENT ON COLUMN public.statement_concepts.concept_id IS 'stands for the concept in statement_values';
-COMMENT ON COLUMN public.statement_concepts.taxonomy IS 'us-gaap, ifrs-full, dei and the SEC''s small ones (ecd, ffd, srt, invest, cef)';
+COMMENT ON COLUMN public.statement_concepts.taxonomy IS 'us-gaap, ifrs-full, dei and the SEC''s small ones (srt, ecd, ffd, cef, invest and others)';
 COMMENT ON COLUMN public.statement_concepts.concept IS 'the concept''s name (Assets)';
 COMMENT ON COLUMN public.statement_concepts.label IS 'the SEC''s label; NULL when it gives none';
 COMMENT ON COLUMN public.statement_concepts.description IS 'the SEC''s description; NULL when it gives none';
@@ -290,7 +290,7 @@ COMMENT ON COLUMN public.statement_fetch_counts.removed IS 'facts stored earlier
 COMMENT ON COLUMN public.statement_fetch_counts.counted_at IS 'when the counts were found to add up';
 COMMENT ON VIEW public.statement_facts IS 'statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.';
 COMMENT ON COLUMN public.statement_facts.cik IS 'the filer''s SEC company number';
-COMMENT ON COLUMN public.statement_facts.taxonomy IS 'us-gaap, ifrs-full, dei and the SEC''s small ones (ecd, ffd, srt, invest, cef)';
+COMMENT ON COLUMN public.statement_facts.taxonomy IS 'us-gaap, ifrs-full, dei and the SEC''s small ones (srt, ecd, ffd, cef, invest and others)';
 COMMENT ON COLUMN public.statement_facts.concept IS 'the concept''s name (Assets)';
 COMMENT ON COLUMN public.statement_facts.unit IS 'unit as filed (USD, shares, USD/shares)';
 COMMENT ON COLUMN public.statement_facts.period_start IS 'first day of the period; NULL for a value at a point in time';
@@ -308,4 +308,5 @@ COMMENT ON COLUMN public.statement_facts.known_at IS 'when a reader could first 
 COMMENT ON COLUMN public.statement_facts.revised IS 'first seen in a later fetch than the filing''s first: known from that fetch, not from the filing';
 COMMENT ON COLUMN public.statement_facts.removed IS 'the SEC no longer lists this fact';
 COMMENT ON COLUMN public.statement_facts.fetch_no IS 'the fetch that first held this version';
+COMMENT ON COLUMN public.statement_facts.received_at IS 'when that fetch''s file had arrived; the newest is the current version';
 COMMENT ON FUNCTION public.statement_facts_as_of(bigint, timestamptz) IS 'What a filer had reported by a time: one value per concept, unit and period, from the newest filing known by then.';

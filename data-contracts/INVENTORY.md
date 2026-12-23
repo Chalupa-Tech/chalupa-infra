@@ -67,7 +67,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [practice_ranking_models](timescaledb/practice_ranking_models.yaml) | What each model, and the equal-weight mix of its inputs, ranked and would hold in a practice run. | - |
 | [practice_ranking_runs](timescaledb/practice_ranking_runs.yaml) | One practice run of the monthly ranking (`rig preview`), so that one can be looked back at and compared with the next. | - |
 | [practice_ranking_scores](timescaledb/practice_ranking_scores.yaml) | The place and score of every name in a practice run's score lists. | - |
-| [statement_concepts](timescaledb/statement_concepts.yaml) | A number for each concept of the standard taxonomies companyfacts holds (us-gaap, dei, ifrs-full, srt, invest), with the SEC's words for it. | - |
+| [statement_concepts](timescaledb/statement_concepts.yaml) | A number for each concept of the standard taxonomies companyfacts holds (us-gaap, ifrs-full, dei and the SEC's small ones), with the SEC's words for it. | - |
 | [statement_fetch_counts](timescaledb/statement_fetch_counts.yaml) | The filers each fetch has whole: every fact the source file lists was stored or already there. | - |
 | [statement_fetches](timescaledb/statement_fetches.yaml) | One read of the SEC's companyfacts and submissions files, with each file's address, size and digest, so that a stored value leads back to the file it came from. | - |
 | [statement_filing_counts](timescaledb/statement_filing_counts.yaml) | What one fetch brought of one filing (facts listed, stored, unchanged, no longer listed), written in the transaction that stores them, so a message delivered twice adds nothing. | - |

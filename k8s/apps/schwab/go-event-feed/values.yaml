@@ -155,7 +155,8 @@ statementsHistory:
   maxMBPerSec: 3
   # Filings the store may have waiting before the load pauses.
   maxBacklog: 300
-  # The quarterly check runs by itself while this is true; set it once the history is loaded.
+  # The quarterly check runs by itself while this is true; set it once the history is loaded. A report filed
+  # since its company's last load and not stored is named in its log and fails nothing.
   check:
     enabled: false
   # Two fetches of about 3 GB and room for growth.

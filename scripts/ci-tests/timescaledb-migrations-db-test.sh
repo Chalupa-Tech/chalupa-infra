@@ -3208,6 +3208,11 @@ asof047() { sql "SET ROLE rig_reader; SELECT coalesce(string_agg(period_end || '
 [ "$(asof047 '2025-01-31 22:30+00')" = "2024-12-31=10.50" ] || fail "047: $(asof047 '2025-01-31 22:30+00')"
 [ "$(asof047 '2025-02-03 14:30+00')" = "2023-12-31=9 2024-12-31=11" ] || fail "047: the newer filing does not replace the value: $(asof047 '2025-02-03 14:30+00')"
 [ "$(asof047 '2026-02-05 12:00+00')" = "2024-12-31=11 2025-06-30=12" ] || fail "047: a fact the SEC withdrew is still there, or an undated one appeared: $(asof047 '2026-02-05 12:00+00')"
+# A load read before the live path's fetch and stored after it: the higher number is the older reading.
+st047 "INSERT INTO statement_fetches (fetch_id, source, files, received_at) VALUES ('00000000-0000-8000-8000-000000000473', 'bulk', '[]', '2026-02-04 12:00+00')" >/dev/null \
+  && val047 4725000004 2025-06-30 2 13 true false && val047 4725000004 2025-06-30 3 12.5 true false || fail "047: the store cannot add a third fetch"
+[ "$(asof047 '2026-02-04 12:00+00')" = "2023-12-31=9 2024-12-31=11 2025-06-30=12.5" ] || fail "047: $(asof047 '2026-02-04 12:00+00')"
+[ "$(asof047 '2026-02-05 12:00+00')" = "2024-12-31=11 2025-06-30=13" ] || fail "047: a version is ordered by its fetch's number, not its time: $(asof047 '2026-02-05 12:00+00')"
 for write in "UPDATE statement_values SET value = 0" "DELETE FROM statement_values" "TRUNCATE statement_values" "DELETE FROM statement_filing_counts" \
     "UPDATE statement_submissions SET accepted_at = now()" "UPDATE statement_concepts SET concept = 'x'" "UPDATE statement_fetch_counts SET declared = 0"; do
   if out="$(st047 "$write" 2>&1)"; then fail "047: the store may run: $write"; fi
@@ -3226,7 +3231,7 @@ if out="$(st047 "INSERT INTO statement_fetch_counts (fetch_no, cik, whole, filin
              AND col_description(a.attrelid, a.attnum) IS NULL")" ] || fail "047: a column has no comment"
 sql "DELETE FROM migrations.schema_migrations WHERE name = '047_statement_values.sql'"
 out="$(migrate 2>&1)" || fail "047 re-run: $out"
-[ "$(sql "SELECT count(*) FROM statement_values WHERE cik = 47")" = 6 ] || fail "047 re-run changed the rows"
+[ "$(sql "SELECT count(*) FROM statement_values WHERE cik = 47")" = 8 ] || fail "047 re-run changed the rows"
 
 echo "== the data register's catalog queries run on this database, with a planned job on no table and two tables with no chunk"
 sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"

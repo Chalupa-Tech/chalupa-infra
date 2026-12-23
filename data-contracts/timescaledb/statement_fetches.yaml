@@ -25,7 +25,7 @@ schema:
       - { name: fetch_id, physicalType: uuid, required: true, description: "made by go-event-feed from the files' digests" }
       - { name: source, physicalType: text, required: true, description: "bulk: the nightly files of every filer; filer: one filer's own files, read when it filed" }
       - { name: files, physicalType: jsonb, required: true, description: "each file's address, bytes, sha256 and Last-Modified" }
-      - { name: received_at, physicalType: timestamptz, required: true, description: "when the last of the files had arrived" }
+      - { name: received_at, physicalType: timestamptz, required: true, description: "when the companyfacts file had arrived; it orders the versions of a value" }
 slaProperties:
   - { property: retention, value: unlimited, description: no retention; append-only }
 customProperties:
@@ -48,7 +48,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts); a filer without that row is not", timeliness: "statements-live reads a report within an hour of its acceptance, when the SEC lists it", uniqueness: "fetch_id", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load", uniqueness: "fetch_id", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
