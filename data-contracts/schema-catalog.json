@@ -168,6 +168,10 @@
     },
     {
       "kind": "table",
+      "name": "public.instrument_snapshots"
+    },
+    {
+      "kind": "table",
       "name": "public.kalshi_trade_log"
     },
     {
