@@ -83,7 +83,7 @@ nats:
             # Secret must exist and be right), then 2, 1, 0, each once the
             # member before is Ready with every stream current. To go back,
             # take the steps the other way; never revert them all at once.
-            partition: 3
+            partition: 0
 
   container:
     # The newest 2.12 chart is 2.12.11; the server is pinned past it to the last

@@ -238,6 +238,7 @@ echo "== schema catalog matches data-contracts/schema-catalog.json"
 catalog="$(cd "$(dirname "$0")/../.." && pwd)/data-contracts/schema-catalog.json"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" >"$work/catalog.json" <<'SQL'
 SET search_path = pg_catalog;
+SET intervalstyle = 'postgres';
 SELECT jsonb_pretty(jsonb_build_object(
   'source', 'k8s/apps/schwab/timescaledb bootstrap SQL and migrations on a fresh database: scripts/ci-tests/timescaledb-migrations-db-test.sh',
   'timescaledb', (SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'),
@@ -261,25 +262,41 @@ SELECT jsonb_pretty(jsonb_build_object(
       AND n.nspname !~ '^(pg_|_timescaledb_)'),
   'policies', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
-             'table', j.hypertable_schema || '.' || j.hypertable_name,
-             'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' ELSE 'compression' END,
-             -- the config key that defines the policy: data age or creation age
+             -- a refresh job's table is its continuous aggregate, by whichever
+             -- of its two names this version's view gives
+             'table', t.name,
+             'policy', CASE j.proc_name WHEN 'policy_retention' THEN 'retention' WHEN 'policy_compression' THEN 'compression' ELSE 'refresh' END,
+             -- the config key that defines the policy: data age or creation
+             -- age; a refresh policy has a row for each end of its window
              'setting', k.setting,
-             'interval', j.config ->> k.setting,
-             -- PostgreSQL's own seconds, unrounded, by the same rule as the
-             -- register's live read: a string that is an interval, else null
-             'seconds', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
-                             THEN trim_scale(extract(epoch FROM (j.config ->> k.setting)::interval)) END,
-             'scheduled', j.scheduled)
-           ORDER BY j.hypertable_schema, j.hypertable_name, j.proc_name), '[]'::jsonb)
+             -- PostgreSQL's canonical text of the interval, by the same rule
+             -- as the register's live read: a string that is an interval, or
+             -- null for a setting that is null (an open end of a refresh
+             -- window). A setting that is missing, a number or no interval is
+             -- said in words, which the register refuses as an interval
+             'interval', CASE WHEN jsonb_typeof(j.config -> k.setting) = 'null' THEN NULL
+                              WHEN jsonb_typeof(j.config -> k.setting) = 'string' AND pg_input_is_valid(j.config ->> k.setting, 'interval')
+                              THEN ((j.config ->> k.setting)::interval)::text
+                              ELSE 'not an interval: ' || coalesce(jsonb_typeof(j.config -> k.setting), 'missing') END,
+             -- paused by either of the two ways the live read knows
+             'scheduled', j.scheduled AND coalesce(j.next_start <> 'infinity'::timestamptz, true))
+           ORDER BY t.name, j.proc_name, k.setting), '[]'::jsonb)
     FROM timescaledb_information.jobs j
+    LEFT JOIN timescaledb_information.continuous_aggregates a
+           ON a.materialization_hypertable_schema = j.hypertable_schema AND a.materialization_hypertable_name = j.hypertable_name
+    CROSS JOIN LATERAL (SELECT coalesce(a.view_schema || '.' || a.view_name, j.hypertable_schema || '.' || j.hypertable_name) AS name) t
     -- the one defining key; null when there is none or more than one, and
     -- the register refuses a catalog with a null setting
-    CROSS JOIN LATERAL (SELECT CASE WHEN count(*) = 1 THEN min(key) END AS setting
+    CROSS JOIN LATERAL (
+             SELECT CASE WHEN count(*) = 1 THEN min(key) END AS setting
              FROM unnest(array['drop_after', 'drop_created_before', 'compress_after', 'compress_created_before']) AS key
-             WHERE j.config ? key) k
+             WHERE j.config ? key AND j.proc_name <> 'policy_refresh_continuous_aggregate'
+             HAVING j.proc_name <> 'policy_refresh_continuous_aggregate'
+             UNION ALL
+             SELECT key FROM unnest(array['start_offset', 'end_offset']) AS key
+             WHERE j.proc_name = 'policy_refresh_continuous_aggregate') k
     WHERE j.proc_schema = '_timescaledb_functions'
-      AND j.proc_name IN ('policy_retention', 'policy_compression'))));
+      AND j.proc_name IN ('policy_retention', 'policy_compression', 'policy_refresh_continuous_aggregate'))));
 SQL
 norm() { python3 -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1])), sys.stdout, indent=2, sort_keys=True); print()' "$1"; }
 norm "$work/catalog.json" >"$work/catalog.norm.json"
@@ -2885,5 +2902,18 @@ if out="$(migrate 2>&1)"; then fail "040 adopted papertrader's table: $out"; fi
 grep -q 'is not a table this migration made' <<<"$out" || fail "040 failed for another reason: $out"
 sql "DROP TABLE nyse_closures"
 out="$(migrate 2>&1)" || fail "040 did not apply again: $out"
+
+echo "== the data register's catalog queries run on this database, with a planned job on no table and two tables with no chunk"
+sql "CREATE PROCEDURE public.register_probe(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1'"
+probe="$(sql "SELECT add_job('public.register_probe', INTERVAL '1 hour', initial_start => now() + INTERVAL '10 years')")"
+[[ "$probe" =~ ^[0-9]+$ ]] || fail "add_job gave no job id: $probe"
+# Two hypertables with no chunk: one with compression on, one without.
+sql "CREATE TABLE public.register_on (at timestamptz NOT NULL); CREATE TABLE public.register_off (at timestamptz NOT NULL)"
+sql "SELECT create_hypertable('public.register_on', 'at'), create_hypertable('public.register_off', 'at')" >/dev/null
+sql "ALTER TABLE public.register_on SET (timescaledb.compress)"
+register="$(cd "$(dirname "$0")/../data-register" && DATA_REGISTER_DB="$db" DATA_REGISTER_PROBE="$probe" go test -count=1 -v -run '^TestCatalogOnARealDatabase$' ./internal/collect 2>&1)" \
+  || fail "the register's catalog queries: $register"
+# A skipped test passes: only a run that says PASS is one.
+grep -q -- '--- PASS: TestCatalogOnARealDatabase' <<<"$register" || fail "the register's catalog test did not run: $register"
 
 echo "ok"

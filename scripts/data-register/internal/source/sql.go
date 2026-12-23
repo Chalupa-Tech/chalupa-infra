@@ -16,8 +16,9 @@ type SQL struct {
 // sqlPrelude drops the exec'd superuser to the read-only predefined role and
 // pins the search path, so no function an application role created in
 // public can be picked up; TimescaleDB calls are schema-qualified and given
-// exact argument types.
-const sqlPrelude = "set role pg_read_all_data; set search_path = pg_catalog; "
+// exact argument types. Interval text is in one style whatever the server's
+// default is.
+const sqlPrelude = "set role pg_read_all_data; set search_path = pg_catalog; set intervalstyle = 'postgres'; "
 
 // PGOptions makes every statement read-only with a 30 s timeout.
 const PGOptions = "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=30000"
@@ -48,7 +49,12 @@ func (f *Fetcher) Query(read string, db SQL, g *Guard, query string) (*Doc, *Pro
 	if p != nil {
 		return nil, p
 	}
-	return f.decode(read, rows)
+	d, p := f.decode(read, rows)
+	if p != nil {
+		return nil, p
+	}
+	d.s.rows = true
+	return d, nil
 }
 
 // Rows is Query for a caller that states each field's shape itself: it
@@ -73,7 +79,7 @@ func (f *Fetcher) bracketed(read string, db SQL, g *Guard, query string) (json.R
 	tok := sqlToken(g)
 	stmt := sqlPrelude
 	if g != nil {
-		stmt += "lock table " + string(QuoteIdent(g.Target)) + " in access share mode; "
+		stmt += "lock table " + QuoteIdent(g.Target).quoted + " in access share mode; "
 	}
 	stmt += tok + "; select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) from (" + query + ") t; " + tok
 	out, p := f.run(read, "-n", db.Namespace, "exec", db.Pod, "-c", db.Container, "--",
@@ -151,7 +157,7 @@ func sqlToken(g *Guard) string {
 	fields := `'started', to_char(pg_postmaster_start_time() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ` +
 		`'db', (select oid::text from pg_database where datname = current_database())`
 	if g != nil {
-		lit := Literal(string(QuoteIdent(g.Target)))
+		lit := Literal(QuoteIdent(g.Target).quoted)
 		fields += `, 'rel', ` + lit + `::regclass::oid::text, 'parts', (with recursive t(relid) as (select ` + lit +
 			`::regclass::oid union select i.inhrelid from pg_catalog.pg_inherits i join t on i.inhparent = t.relid) ` +
 			`select jsonb_agg(relid::text order by relid) from t), 'guard', ` + guardCheck(g.Target, g.TimeCol, g.OID)
@@ -161,8 +167,12 @@ func sqlToken(g *Guard) string {
 
 // Ident is a quoted SQL identifier: the only text a query may hold that
 // is not a constant (collect's static check), since quoting makes it a
-// name and never a clause.
-type Ident string
+// name and never a clause. It is made only by QuoteIdent: no conversion
+// from a string makes one.
+type Ident struct{ quoted string }
+
+// String is the quoted name, for a query's text.
+func (i Ident) String() string { return i.quoted }
 
 // QuoteIdent quotes a schema.name for SQL.
 func QuoteIdent(s string) Ident {
@@ -170,7 +180,7 @@ func QuoteIdent(s string) Ident {
 	for i, p := range parts {
 		parts[i] = `"` + strings.ReplaceAll(p, `"`, `""`) + `"`
 	}
-	return Ident(strings.Join(parts, "."))
+	return Ident{strings.Join(parts, ".")}
 }
 
 // Literal quotes a string for SQL.
@@ -191,7 +201,7 @@ func Literal(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 var wholeNumber = regexp.MustCompile(`^[0-9]+$`)
 
 func guardCheck(target, timeCol, oid string) string {
-	lit := Literal(string(QuoteIdent(target)))
+	lit := Literal(QuoteIdent(target).quoted)
 	if !wholeNumber.MatchString(oid) {
 		oid = "0"
 	}

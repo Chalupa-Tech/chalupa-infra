@@ -9,6 +9,7 @@ import (
 
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/contract"
 	names "github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/inventory"
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
@@ -86,7 +87,7 @@ func routeOf(args []string) string {
 		case strings.Contains(j, " as hop_rows,"):
 			return "sql hop " + guardTarget(j)
 		}
-	case strings.Contains(j, "/api/v1/query?query="):
+	case strings.Contains(j, "/api/v1/query?nocache=1&query="):
 		u, _ := url.Parse(j[strings.Index(j, "/api/v1/query"):])
 		return "promql " + u.Query().Get("query")
 	case strings.Contains(j, "/api/v1/status/tsdb"):
@@ -95,6 +96,9 @@ func routeOf(args []string) string {
 		return "logsql"
 	case strings.Contains(j, "/metrics"):
 		return "vt-metrics"
+	case strings.HasPrefix(j, "-n observability get pods "):
+		n, _, _ := strings.Cut(strings.TrimPrefix(j, "-n observability get pods "), " ")
+		return "pod " + n
 	case strings.HasPrefix(j, "get pods "):
 		return "pods"
 	case strings.HasPrefix(j, "get persistentvolumeclaims "):
@@ -200,6 +204,9 @@ func complete(r string, args []string, body []byte) []byte {
 		"backups": "Backup", "scheduled-backups": "ScheduledBackup", "cnpg-cluster": "Cluster", "cronjob": "CronJob", "jobs": "Job",
 		"etcd": "ETCDSnapshotFile", "db-primary": "Pod"}
 	kind, ok := kinds[r]
+	if strings.HasPrefix(r, "pod ") {
+		kind, ok = "Pod", true
+	}
 	if !ok {
 		return body
 	}
@@ -242,7 +249,7 @@ func complete(r string, args []string, body []byte) []byte {
 		if _, ok := md["uid"]; !ok {
 			md["uid"] = uidOf(kind, fmt.Sprint(md["namespace"]), fmt.Sprint(md["name"]))
 		}
-		if r == "db-primary" {
+		if _, ok := md["labels"]; !ok && r == "db-primary" {
 			md["labels"] = obj{"cnpg.io/cluster": "timescaledb", "cnpg.io/instanceRole": "primary"}
 		}
 		refs, _ := md["ownerReferences"].([]any)
@@ -368,6 +375,25 @@ func natsRateLabels(stream, server string) []string {
 		"server_name", server, "server_id", "SRV" + server, "stream_name", stream, "stream_leader", server, "is_stream_leader", "true"}
 }
 
+// leaderSeries is the selector of a stream's own series on its leader.
+func leaderSeries(stream, server string) string {
+	return fmt.Sprintf(`nats_stream_last_seq{stream_name=%q,account="$G",server_name=%q,server_id=%q,is_stream_leader="true"}`, stream, server, "SRV"+server)
+}
+
+// usedOn is a kubelet's reading of a claim's volume, rootOn a node
+// exporter's of its root filesystem, diskOn a Longhorn manager's of a disk.
+func usedOn(v, ns, claim string) obj {
+	return sample(v, "job", "kubelet", "metrics_path", "/metrics", "instance", "10.0.0.1:10250", "node", "dpi1", "namespace", ns, "persistentvolumeclaim", claim)
+}
+
+func rootOn(v, instance string) obj {
+	return sample(v, "job", "node-exporter", "instance", instance, "device", "/dev/nvme0n1p2", "fstype", "ext4", "mountpoint", "/")
+}
+
+func diskOn(v, node, disk string) obj {
+	return sample(v, "job", "longhorn-backend", "node", node, "disk", disk)
+}
+
 // promAnswers maps a query substring to its answer; the first match wins.
 var promAnswers = []struct {
 	match string
@@ -378,36 +404,60 @@ var promAnswers = []struct {
 	// start (each read at its own instant, so a wrong one finds no answer)
 	// one producer series over the day, present in each minute around both ends
 	{fmt.Sprintf(`count_over_time(schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1d] @ %d)`, now.Unix()-600), vector(sample("1", "type", "quote"))},
-	{`count_over_time(schwab_feed_nats_publishes_total{namespace="schwab-ddowell",type="quote"}[1m] @ `, vector(sample("1", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600+60), vector(sample("200", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[2m] @ %d)`, now.Unix()-600-86400+60), vector(sample("172", "type", "quote"))},
 	{fmt.Sprintf(`type="quote"}[1d] @ %d)`, now.Unix()-600), vector(sample("78802", "type", "quote"))},
+	// used and available: less than the claims' sizes, by the filesystems' own tables
+	{`kubelet_volume_stats_used_bytes{job="kubelet"} + kubelet_volume_stats_available_bytes{job="kubelet"}`, vector(
+		usedOn("8300000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("20600000000", "observability", "vmsingle-vmstack"),
+		usedOn("10000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("8200000000", "observability", "server-volume-victoria-traces-vt-single-server-0"),
+		usedOn("140000000000", "openbao", "data-openbao-0"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"} offset 30d`, vector(
-		sample("1000000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
-		sample("4000000000", "namespace", "observability", "persistentvolumeclaim", "vmsingle-vmstack"),
-		sample("1000000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-logs-victoria-logs-single-server-0"),
-		sample("100000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-traces-vt-single-server-0"))},
+		usedOn("1000000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("4000000000", "observability", "vmsingle-vmstack"),
+		usedOn("1000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("100000000", "observability", "server-volume-victoria-traces-vt-single-server-0"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"} offset 7d`, vector(
-		sample("2000000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
-		sample("4500000000", "namespace", "observability", "persistentvolumeclaim", "vmsingle-vmstack"),
-		sample("1500000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-logs-victoria-logs-single-server-0"),
-		sample("150000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-traces-vt-single-server-0"))},
+		usedOn("2000000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("4500000000", "observability", "vmsingle-vmstack"),
+		usedOn("1500000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("150000000", "observability", "server-volume-victoria-traces-vt-single-server-0"))},
 	{`kubelet_volume_stats_used_bytes{job="kubelet"}`, vector(
-		sample("2700000000", "namespace", "schwab-ddowell", "persistentvolumeclaim", "timescaledb-1"),
-		sample("4600000000", "namespace", "observability", "persistentvolumeclaim", "vmsingle-vmstack"),
-		sample("2000000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-logs-victoria-logs-single-server-0"),
-		sample("200000000", "namespace", "observability", "persistentvolumeclaim", "server-volume-victoria-traces-vt-single-server-0"),
-		sample("50000000000", "namespace", "openbao", "persistentvolumeclaim", "data-openbao-0"))},
-	{`node_filesystem_size_bytes`, vector(sample("250000000000", "instance", "10.0.0.1:9100"), sample("250000000000", "instance", "10.0.0.2:9100"))},
-	{`node_filesystem_avail_bytes`, vector(sample("100000000000", "instance", "10.0.0.1:9100"), sample("90000000000", "instance", "10.0.0.2:9100"))},
-	{`longhorn_disk_capacity_bytes`, vector(sample("200000000000", "node", "tpi1"), sample("200000000000", "node", "dpi1"))},
-	{`longhorn_disk_usage_bytes`, vector(sample("50000000000", "node", "tpi1"), sample("60000000000", "node", "dpi1"))},
+		usedOn("2700000000", "schwab-ddowell", "timescaledb-1"),
+		usedOn("4600000000", "observability", "vmsingle-vmstack"),
+		usedOn("2000000000", "observability", "server-volume-victoria-logs-victoria-logs-single-server-0"),
+		usedOn("200000000", "observability", "server-volume-victoria-traces-vt-single-server-0"),
+		usedOn("50000000000", "openbao", "data-openbao-0"))},
+	{`node_filesystem_size_bytes`, vector(rootOn("250000000000", "10.0.0.1:9100"), rootOn("250000000000", "10.0.0.2:9100"))},
+	{`node_filesystem_avail_bytes`, vector(rootOn("100000000000", "10.0.0.1:9100"), rootOn("90000000000", "10.0.0.2:9100"))},
+	{`longhorn_disk_capacity_bytes`, vector(diskOn("200000000000", "tpi1", "disk-a"), diskOn("150000000000", "dpi1", "disk-a"), diskOn("50000000000", "dpi1", "disk-b"))},
+	{`longhorn_disk_usage_bytes`, vector(diskOn("50000000000", "tpi1", "disk-a"), diskOn("40000000000", "dpi1", "disk-a"), diskOn("20000000000", "dpi1", "disk-b"))},
+	// the store holds the kubelet's scrapes of 7 and 30 days back
+	{`up{job="kubelet"} offset`, vector(sample("4", "job", "kubelet"))},
+	{`(count by (job) (up{job="vmsingle-vmstack"}))[1d:1h] @`, vector(sample("24", "job", "vmsingle-vmstack"))},
+	{`up{job="vmsingle-vmstack"} offset`, vector(sample("1", "job", "vmsingle-vmstack"))},
+	{`process_start_time_seconds{job="vmsingle-vmstack"}`, vector(sample(fmt.Sprint(now.Add(-5*day).Unix()), vmStore...))},
+	{`process_start_time_seconds{job="victoria-logs-victoria-logs-single-server"}`, vector(sample(fmt.Sprint(now.Add(-5*day).Unix()), vlStore...))},
+	{`count by (job, instance) (count_over_time(vm_`, vector(sample("1", vmStore...))},
+	{`count by (job, instance) (count_over_time(vl_`, vector(sample("1", vlStore...))},
+	{`count by (job, instance) (vm_`, vector(sample("1", vmStore...))},
+	{`count by (job, instance) (vl_`, vector(sample("1", vlStore...))},
 	{`cnpg_pg_database_size_bytes{datname="market",namespace="schwab-ddowell",pod="timescaledb-1"} offset 7d`, vector(sample("2000000000", dbLabels...))},
 	{`cnpg_pg_database_size_bytes`, vector(sample("2600000000", dbLabels...))},
-	// each stream's leader's own series (jszStreams below names the leaders)
-	{`nats_stream_last_seq{stream_name="EVENTS",account="$G",server_name="nats-0",server_id="SRVnats-0",is_stream_leader="true"}`, vector(sample("2000", natsRateLabels("EVENTS", "nats-0")...))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_MARKET",account="$G",server_name="nats-2",server_id="SRVnats-2",is_stream_leader="true"}`, vector(sample("500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
-	{`nats_stream_last_seq{stream_name="SCHWAB_TOKENS",account="$G",server_name="nats-1",server_id="SRVnats-1",is_stream_leader="true"}`, vector(sample("3", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	// each stream's leader's own series (jszStreams below names the
+	// leaders): what it counted over the day, and its sequence number at
+	// the day's two ends
+	{"increase(" + leaderSeries("EVENTS", "nats-0"), vector(sample("2000", natsRateLabels("EVENTS", "nats-0")...))},
+	{"increase(" + leaderSeries("SCHWAB_MARKET", "nats-2"), vector(sample("500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{"increase(" + leaderSeries("SCHWAB_TOKENS", "nats-1"), vector(sample("3", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	{leaderSeries("EVENTS", "nats-0") + " offset 1d", vector(sample("98000", natsRateLabels("EVENTS", "nats-0")...))},
+	{leaderSeries("SCHWAB_MARKET", "nats-2") + " offset 1d", vector(sample("8500000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{leaderSeries("SCHWAB_TOKENS", "nats-1") + " offset 1d", vector(sample("37", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
+	{leaderSeries("EVENTS", "nats-0"), vector(sample("100000", natsRateLabels("EVENTS", "nats-0")...))},
+	{leaderSeries("SCHWAB_MARKET", "nats-2"), vector(sample("9000000", natsRateLabels("SCHWAB_MARKET", "nats-2")...))},
+	{leaderSeries("SCHWAB_TOKENS", "nats-1"), vector(sample("40", natsRateLabels("SCHWAB_TOKENS", "nats-1")...))},
 	{`vm_data_size_bytes`, vector(sample("4000000000", vmStore...))},
 	{`vm_rows_added_to_storage_total`, vector(sample("90000000", vmStore...))},
 	{`flag{name="retentionPeriod",job="vmsingle-vmstack"}`, vector(sample("1", "name", "retentionPeriod", "job", "vmsingle-vmstack", "instance", "10.42.5.93:8428", "value", "30d"))},
@@ -428,6 +478,15 @@ func (w *world) answer(r string) ([]byte, error) {
 			obj{"name": "postgres", "restartCount": n, "ready": true, "containerID": "containerd://p-" + uid}}}}}}), nil
 	case strings.HasPrefix(r, "jsz "):
 		return js(jsz(strings.TrimPrefix(r, "jsz "))), nil
+	case strings.HasPrefix(r, "pod "):
+		var pods obj
+		_ = json.Unmarshal(fixed["pods"], &pods)
+		for _, x := range pods["items"].([]any) {
+			if x.(obj)["metadata"].(obj)["name"] == strings.TrimPrefix(r, "pod ") {
+				return js(x), nil
+			}
+		}
+		return nil, fmt.Errorf("no pod %s", r)
 	case strings.HasPrefix(r, "varz "):
 		s := strings.TrimPrefix(r, "varz ")
 		return js(obj{"server_name": s, "server_id": "SRV" + s}), nil
@@ -472,43 +531,60 @@ func jszStream(server, name, leader string, subjects []string, msgs, bytes, maxB
 	// NATS writes Go's zero time as an empty stream's first_ts (seen live,
 	// session 466)
 	first := ago(3 * day)
+	if name == "SCHWAB_MARKET" {
+		first = ago(2 * day) // it fills before its oldest message is a week old
+	}
 	if msgs == 0 {
 		first = "0001-01-01T00:00:00Z"
 	}
-	return obj{"name": name,
-		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "discard": "old", "num_replicas": 3},
+	return obj{"name": name, "created": ago(40 * day),
+		"config":          obj{"subjects": subjects, "retention": "limits", "max_age": int64(168 * time.Hour), "max_bytes": maxBytes, "max_msgs": -1, "max_msgs_per_subject": -1, "allow_msg_ttl": false, "allow_rollup_hdrs": false, "discard": "old", "num_replicas": 3},
 		"state":           obj{"messages": msgs, "bytes": bytes, "first_ts": first, "consumer_count": len(consumers)},
 		"cluster":         obj{"leader": leader, "replicas": reps},
 		"consumer_detail": consumers}
 }
 
-func jszConsumer(name, leader string, filters []string, pending int64) obj {
-	return obj{"name": name, "config": obj{"durable_name": name, "filter_subjects": filters},
+func jszConsumer(stream, name, leader string, filters []string, pending int64) obj {
+	return obj{"stream_name": stream, "name": name, "created": ago(39 * day), "config": obj{"durable_name": name, "filter_subjects": filters},
 		"num_pending": pending, "num_ack_pending": 0, "delivered": obj{"last_active": ago(time.Minute)},
 		"cluster": obj{"leader": leader}}
 }
 
 func jsz(server string) obj {
-	return obj{"server_id": "SRV" + server, "account_details": arr{obj{"name": "$G", "stream_detail": arr{
+	return obj{"server_id": "SRV" + server, "accounts": 1, "streams": 3, "account_details": arr{obj{"name": "$G", "stream_detail": arr{
 		jszStream(server, "EVENTS", "nats-0", []string{"events.>"}, 10000, 134000000, 134217728,
-			arr{jszConsumer("market-store-events", "nats-0", []string{"events.>"}, 0)}),
+			arr{jszConsumer("EVENTS", "market-store-events", "nats-0", []string{"events.>"}, 0)}),
 		jszStream(server, "SCHWAB_MARKET", "nats-2", []string{"market.quote.>", "market.option.>"}, 900000, 290000000, 1073741824,
-			arr{jszConsumer("market-store", "nats-2", []string{"market.quote.>"}, 5), jszConsumer("market-store-options", "nats-1", []string{"market.option.>"}, 0)}),
+			arr{jszConsumer("SCHWAB_MARKET", "market-store", "nats-2", []string{"market.quote.>"}, 5), jszConsumer("SCHWAB_MARKET", "market-store-options", "nats-1", []string{"market.option.>"}, 0)}),
 		jszStream(server, "SCHWAB_TOKENS", "nats-1", []string{"tokens.>"}, 0, 0, -1,
-			arr{jszConsumer("go-notify", "nats-1", []string{"tokens.>"}, 0)}),
+			arr{jszConsumer("SCHWAB_TOKENS", "go-notify", "nats-1", []string{"tokens.>"}, 0)}),
 	}}}}
 }
 
 // dbLabels are the labels of the primary's database size series.
 var dbLabels = []string{"datname", "market", "namespace", "schwab-ddowell", "pod", "timescaledb-1"}
 
+// relOIDs are the oids of the world's relations that have jobs.
+var relOIDs = map[string]any{"public.quotes": "20005", "public.candles_1h": "20002"}
+
+// relTargets are the oids of the hypertables a policy on each acts on.
+var relTargets = map[string]any{"public.quotes": "20005", "public.candles_1h": "20105"}
+
 // tsJob is a row of the jobs query; every job here has run, so it has stats.
 func tsJob(id int, proc, policy string, hypertable any, every int, paused, lastSuccess, lastStatus any, failures int, settings any) obj {
-	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "every": every, "paused": paused,
-		"last_success": lastSuccess, "last_status": lastStatus, "failures": failures, "has_stats": true, "settings": settings}
+	return obj{"id": id, "proc": proc, "policy": policy, "hypertable": hypertable, "oid": relOIDs[fmt.Sprint(hypertable)], "target": relTargets[fmt.Sprint(hypertable)], "every": every, "every_months": false, "paused": paused,
+		"last_success": lastSuccess, "last_status": lastStatus, "failures": failures, "has_run": true, "settings": settings}
 }
 
-func setting(k string, s any) obj { return obj{"k": k, "s": s} }
+// setting is a policy's setting as the jobs query gives it: its JSON type,
+// and PostgreSQL's text of the interval.
+func setting(k string, s any) obj {
+	t := "string"
+	if s == nil {
+		t = "null"
+	}
+	return obj{"k": k, "t": t, "s": s}
+}
 
 func pvc(ns, name, sc, capacity string, created time.Duration) obj {
 	return obj{"metadata": obj{"namespace": ns, "name": name, "creationTimestamp": ago(created)},
@@ -522,11 +598,13 @@ func lhVolume(name, ns, pvc, state string, replicas int) obj {
 }
 
 func engine(vol string, modes obj) obj {
-	return obj{"spec": obj{"volumeName": vol, "active": true}, "status": obj{"replicaModeMap": modes}}
+	// Longhorn marks no controller among an engine's owners
+	return obj{"metadata": obj{"name": vol + "-e-0", "ownerReferences": arr{obj{"kind": "Volume", "name": vol, "controller": false, "uid": uidOf("Volume", "longhorn-system", vol)}}},
+		"spec": obj{"volumeName": vol, "active": true}, "status": obj{"replicaModeMap": modes}}
 }
 
 func node(name, ip string) obj {
-	return obj{"metadata": obj{"name": name}, "status": obj{
+	return obj{"metadata": obj{"name": name, "creationTimestamp": ago(200 * day)}, "status": obj{
 		"conditions": arr{obj{"type": "MemoryPressure", "status": "False"}, obj{"type": "Ready", "status": "True"}},
 		"addresses":  arr{obj{"type": "InternalIP", "address": ip}, obj{"type": "Hostname", "address": name}},
 		"images": arr{obj{"names": arr{"docker.io/library/a@sha256:1", "docker.io/library/a:1"}, "sizeBytes": 100000000},
@@ -535,26 +613,55 @@ func node(name, ip string) obj {
 
 func pod(ns, name, phase, owner string, containers []string, claims ...string) obj {
 	cs, st := arr{}, arr{}
+	state := obj{"running": obj{"startedAt": ago(day)}}
+	if phase != "Running" {
+		state = obj{"terminated": obj{"exitCode": 0}}
+	}
 	for _, c := range containers {
 		cs = append(cs, obj{"name": c})
-		st = append(st, obj{"name": c, "ready": phase == "Running"})
+		st = append(st, obj{"name": c, "ready": phase == "Running", "state": state})
 	}
 	vols := arr{obj{"name": "tmp", "emptyDir": obj{}}}
 	for _, c := range claims {
 		vols = append(vols, obj{"name": "data", "persistentVolumeClaim": obj{"claimName": c}})
 	}
-	md := obj{"namespace": ns, "name": name}
+	md := obj{"namespace": ns, "name": name, "creationTimestamp": ago(5 * day)}
 	if owner != "" {
 		k, n, _ := strings.Cut(owner, "/")
 		md["ownerReferences"] = arr{obj{"kind": k, "name": n}}
 	}
-	return obj{"metadata": md, "status": obj{"phase": phase, "containerStatuses": st}, "spec": obj{"containers": cs, "volumes": vols}}
+	return obj{"metadata": md, "status": obj{"phase": phase, "podIP": podIP(name), "containerStatuses": st}, "spec": obj{"nodeName": "dpi1", "containers": cs, "volumes": vols}}
+}
+
+// podIP is a pod's address: the two stores' are the instances of their own
+// metrics (vmStore, vlStore).
+func podIP(name string) string {
+	switch {
+	case strings.HasPrefix(name, "vmsingle-vmstack-"):
+		return "10.42.5.93"
+	case strings.HasPrefix(name, "victoria-logs-"):
+		return "10.42.7.167"
+	}
+	n := 0
+	for _, b := range []byte(name) {
+		n = (n*31 + int(b)) % 250
+	}
+	return fmt.Sprintf("10.42.9.%d", n+1)
+}
+
+// lhNode is a node Longhorn manages, with its disks.
+func lhNode(name string, disks ...string) obj {
+	ds := obj{}
+	for _, d := range disks {
+		ds[d] = obj{"path": "/var/lib/longhorn", "allowScheduling": true}
+	}
+	return obj{"metadata": obj{"name": name}, "spec": obj{"disks": ds}}
 }
 
 func backup(cluster, phase string, stopped time.Duration) obj {
 	st := obj{"phase": phase}
 	if phase == "completed" {
-		st["stoppedAt"] = ago(stopped)
+		st["stoppedAt"], st["startedAt"], st["backupId"] = ago(stopped), ago(stopped+30*time.Minute), "id-"+cluster+"-"+ago(stopped)
 	}
 	return obj{"metadata": obj{"creationTimestamp": ago(stopped + time.Hour)}, "spec": obj{"cluster": obj{"name": cluster}}, "status": st}
 }
@@ -569,6 +676,12 @@ const vtMetrics = `# HELP vt_data_size_bytes size
 # TYPE vt_data_size_bytes gauge
 vt_data_size_bytes{type="indexdb"} 1000000
 vt_data_size_bytes{type="storage"} 200000000
+# TYPE vt_compressed_data_size_bytes gauge
+vt_compressed_data_size_bytes{type="storage/inmemory"} 20000000
+vt_compressed_data_size_bytes{type="storage/small"} 80000000
+vt_compressed_data_size_bytes{type="storage/big"} 100000000
+# TYPE vt_max_disk_space_usage_bytes gauge
+vt_max_disk_space_usage_bytes{path="/storage"} 5368709120
 # TYPE vt_rows_ingested_total counter
 vt_rows_ingested_total{type="internalinsert_index"} 5000
 vt_rows_ingested_total{type="opentelemetry_traces_otlphttp_protobuf"} 9000000
@@ -577,10 +690,13 @@ vt_bytes_ingested_total{type="opentelemetry_traces_otlphttp_protobuf"} 700000000
 # TYPE vt_rows_dropped_total counter
 vt_rows_dropped_total{reason="debug"} 0
 vt_rows_dropped_total{reason="too_many_fields"} 2
+vt_rows_dropped_total{reason="too_big_timestamp"} 0
+vt_rows_dropped_total{reason="too_small_timestamp"} 0
 # TYPE process_start_time_seconds gauge
 process_start_time_seconds %d
 # TYPE flag gauge
 flag{name="retention.maxDiskSpaceUsageBytes", value="5GiB", is_set="true"} 1
+flag{name="retention.maxDiskUsagePercent", value="0", is_set="false"} 1
 flag{name="retentionPeriod", value="3d", is_set="true"} 1
 `
 
@@ -588,22 +704,22 @@ var fixed = map[string][]byte{
 	"sql catalog": js(arr{
 		obj{"name": "migrations.schema_migrations", "oid": "20000", "kind": "table", "bytes": 16384, "rows": 9, "not_analyzed": false, "rls": false},
 		obj{"name": "public.account_ledger", "oid": "20001", "kind": "table", "bytes": 81920, "rows": 30, "not_analyzed": false, "rls": true},
-		obj{"name": "public.candles_1h", "oid": "20002", "kind": "cagg", "bytes": 50000000, "rows": nil, "not_analyzed": false, "rls": false},
+		obj{"name": "public.candles_1h", "oid": "20002", "target": "20105", "kind": "cagg", "bytes": 50000000, "rows": nil, "not_analyzed": false, "rls": false},
 		obj{"name": "public.events_current", "oid": "20003", "kind": "view", "bytes": 0, "rows": nil, "not_analyzed": false, "rls": false},
 		obj{"name": "public.orders", "oid": "20004", "kind": "table", "bytes": 245760, "rows": nil, "not_analyzed": true, "rls": false},
-		obj{"name": "public.quotes", "oid": "20005", "kind": "hypertable", "bytes": 2000000000, "rows": 150000000, "not_analyzed": false, "rls": false},
+		obj{"name": "public.quotes", "oid": "20005", "target": "20005", "kind": "hypertable", "bytes": 2000000000, "rows": 150000000, "not_analyzed": false, "rls": false},
 	}),
 	"sql jobs": js(arr{
 		tsJob(1, "policy_telemetry", "other", nil, 86400, nil, ago(day), "Success", 22, arr{}),
-		tsJob(1001, "policy_compression", "compression", "public.quotes", 43200, nil, ago(6*time.Hour), "Success", 0, arr{setting("compress_after", 604800)}),
-		tsJob(1002, "policy_retention", "retention", "public.quotes", 86400, "not scheduled", nil, nil, 0, arr{setting("drop_after", 129600)}),
-		tsJob(1004, "policy_refresh_continuous_aggregate", "refresh", "_timescaledb_internal._materialized_hypertable_5", 300, nil, ago(5*time.Minute), "Success", 1,
-			arr{setting("end_offset", 300), setting("start_offset", 86400)}),
+		tsJob(1001, "policy_compression", "compression", "public.quotes", 43200, nil, ago(6*time.Hour), "Success", 0, arr{setting("compress_after", "7 days")}),
+		tsJob(1002, "policy_retention", "retention", "public.quotes", 86400, "not scheduled", nil, nil, 0, arr{setting("drop_after", "1 day 12:00:00")}),
+		tsJob(1004, "policy_refresh_continuous_aggregate", "refresh", "public.candles_1h", 300, nil, ago(5*time.Minute), "Success", 1,
+			arr{setting("end_offset", "00:05:00"), setting("start_offset", "1 day")}),
 		tsJob(1005, "merge_quote_candles", "other", nil, 3600, nil, ago(time.Hour), "Failed", 3, nil),
 	}),
-	"sql caggs":       js(arr{obj{"view": "public.candles_1h", "mat": "_timescaledb_internal._materialized_hypertable_5"}}),
-	"sql compression": js(arr{obj{"ht": "public.quotes", "chunks": 60, "compressed": 58, "before": 9000000000, "after": 1800000000}}),
-	"sql chunk-span":  js(arr{obj{"ht": "public.quotes", "bytes": 1800000000, "days": 406}}),
+	"sql caggs":       js(arr{obj{"view": "public.candles_1h", "oid": "20002", "mat": "_timescaledb_internal._materialized_hypertable_5"}}),
+	"sql compression": js(arr{obj{"ht": "public.quotes", "oid": "20005", "enabled": true, "chunks": 60, "compressed": 58, "before": 9000000000, "after": 1800000000}}),
+	"sql chunk-span":  js(arr{obj{"ht": "public.quotes", "oid": "20005", "bytes": 1800000000, "days": 406}}),
 	"pods": js(obj{"items": arr{
 		pod("schwab-ddowell", "timescaledb-1", "Running", "Cluster/timescaledb", []string{"postgres"}, "timescaledb-1"),
 		pod("schwab-ddowell", "go-paper-trader-7d9f-abcde", "Running", "ReplicaSet/go-paper-trader-7d9f", []string{"go-paper-trader"}),
@@ -633,7 +749,7 @@ var fixed = map[string][]byte{
 	}}),
 	"nodes": js(obj{"items": arr{node("dpi1", "10.0.0.1"), node("tpi1", "10.0.0.2"), node("fw1", "10.0.0.3")}}),
 	// fw1 is a node Longhorn does not manage
-	"longhorn-nodes": js(obj{"items": arr{obj{"metadata": obj{"name": "dpi1"}}, obj{"metadata": obj{"name": "tpi1"}}}}),
+	"longhorn-nodes": js(obj{"items": arr{lhNode("dpi1", "disk-a", "disk-b"), lhNode("tpi1", "disk-a")}}),
 	"backups": js(obj{"items": arr{
 		backup("timescaledb", "completed", 2*day), backup("timescaledb", "completed", day), backup("timescaledb", "failed", 3*day),
 		backup("other", "completed", time.Hour),
@@ -658,8 +774,8 @@ var fixed = map[string][]byte{
 	}}),
 	"vm-tsdb": js(obj{"status": "success", "data": obj{"totalSeries": 120000,
 		"seriesCountByMetricName": arr{obj{"name": "kube_pod_status_phase", "value": 600}, obj{"name": "up", "value": 40}}}}),
-	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","container":"go-paper-trader"}
-{"rows":"92708","namespace":"observability","container":"vector"}
+	"logsql": []byte(`{"rows":"874366","namespace":"schwab-ddowell","pod":"go-paper-trader-7d9f-abcde","container":"go-paper-trader"}
+{"rows":"92708","namespace":"observability","pod":"vector-x2x4z","container":"vector"}
 `),
 	"vt-metrics": []byte(fmt.Sprintf(vtMetrics, now.Add(-10*day).Unix())),
 }
@@ -718,7 +834,7 @@ func contracts() []*contract.Contract {
 }
 
 func collector(w *world) *Collector {
-	return &Collector{R: w, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: func() time.Time { return now }}
+	return &Collector{R: source.Answering(w.Kubectl), Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: func() time.Time { return now.Add(time.Minute) }}
 }
 
 // site is the repository's declared names.

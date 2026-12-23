@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func write(t *testing.T, root, rel, body string) {
@@ -25,44 +23,54 @@ func TestLoadCatalog(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, CatalogFile, `{"source": "x", "timescaledb": "2.19.3",
 	  "relations": [{"name": "public.quotes", "kind": "hypertable"}, {"name": "remote.ledger", "kind": "foreign"}],
-	  "policies": [{"table": "public.quotes", "policy": "compression", "setting": "compress_after", "interval": "7 days", "seconds": 604800.5, "scheduled": true},
-	               {"table": "public.orders", "policy": "retention", "setting": "drop_created_before", "interval": "1 year", "seconds": null, "scheduled": false}]}`)
+	  "policies": [{"table": "public.quotes", "policy": "compression", "setting": "compress_after", "interval": "7 days", "scheduled": true},
+	               {"table": "public.orders", "policy": "retention", "setting": "drop_created_before", "interval": "1 day", "scheduled": false}]}`)
 	c, err := LoadCatalog(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps := c.ScheduledPolicies()
-	if len(ps) != 1 || ps[0].Table != "public.quotes" || ps[0].Interval != "7 days" {
-		t.Fatalf("a paused policy is not declared: %+v", ps)
+	ps := c.DeclaredPolicies()
+	if len(ps) != 2 || ps[0].Table != "public.orders" || !ps[0].Paused || ps[1].Paused || ps[1].Interval.Text != "7 days" {
+		t.Fatalf("a paused policy is declared as paused: %+v", ps)
 	}
-	// e2#85, e2#93: PostgreSQL's seconds are kept as it computed them
-	if ps[0].Seconds == nil || *ps[0].Seconds != 604800.5 || ps[0].Setting != "compress_after" {
-		t.Fatalf("seconds or setting changed on the way in: %+v", ps[0])
+	ps = ps[1:]
+	if ps[0].Interval.State != value.Measured || ps[0].Setting != "compress_after" {
+		t.Fatalf("interval or setting changed on the way in: %+v", ps[0])
 	}
 	rel := `{"name": "public.a", "kind": "table"}`
 	pol := func(extra string) string {
-		return `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "interval": "1 day", "scheduled": true` + extra + `}]}`
+		return `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "scheduled": true` + extra + `}]}`
+	}
+	good := t.TempDir()
+	write(t, good, CatalogFile, pol(`, "setting": "drop_after", "interval": "1 day"`))
+	if _, err := LoadCatalog(good); err != nil {
+		t.Fatalf("the document the cases below change: %v", err)
 	}
 	for name, body := range map[string]string{
 		"empty":         `{"relations": []}`,
 		"unknown field": `{"relations": [` + rel + `], "extra": 1}`,
 		"bad kind":      `{"relations": [{"name": "public.a", "kind": "sequence"}]}`,
-		"bad policy":    `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "reorder", "setting": "drop_after", "seconds": 1}]}`,
-		// e4#71: one complete document with unique keys, and seconds present
-		"repeated key":      pol(`, "setting": "drop_after", "seconds": 86400, "seconds": 172800`),
-		"trailing document": pol(`, "setting": "drop_after", "seconds": 86400`) + ` {"relations": []}`,
-		"missing seconds":   pol(`, "setting": "drop_after"`),
-		"negative seconds":  pol(`, "setting": "drop_after", "seconds": -1`),
-		"relation twice":    `{"relations": [` + rel + `, ` + rel + `]}`,
-		"policy twice":      `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "seconds": 1, "scheduled": true}, {"table": "public.a", "policy": "retention", "setting": "drop_created_before", "seconds": 2, "scheduled": true}]}`,
+		"bad policy":    `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "reorder", "setting": "drop_after", "interval": "1 day"}]}`,
+		// e4#71: one complete document with unique keys, and the interval present
+		"repeated key":          pol(`, "setting": "drop_after", "interval": "1 day", "interval": "2 days"`),
+		"trailing document":     pol(`, "setting": "drop_after", "interval": "1 day"`) + ` {"relations": []}`,
+		"missing interval":      pol(`, "setting": "drop_after"`),
+		"an open retention":     pol(`, "setting": "drop_after", "interval": null`),
+		"a missing setting":     pol(`, "setting": "drop_after", "interval": "not an interval: missing"`),
+		"not PostgreSQL's text": pol(`, "setting": "drop_after", "interval": "24h"`),
+		"relation twice":        `{"relations": [` + rel + `, ` + rel + `]}`,
+		"policy twice":          `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day", "scheduled": true}, {"table": "public.a", "policy": "retention", "setting": "drop_created_before", "interval": "2 days", "scheduled": true}]}`,
 		// e4#61: the setting that defines the policy is named, and is one of its own
-		"no setting":         pol(`, "seconds": 86400`),
-		"another's setting":  pol(`, "setting": "compress_after", "seconds": 86400`),
+		"no setting":         pol(`, "interval": "1 day"`),
+		"another's setting":  pol(`, "setting": "compress_after", "interval": "1 day"`),
 		"repeated inner key": `{"relations": [{"name": "public.a", "name": "public.b", "kind": "table"}]}`,
+		// phase 1ma, numeric: another spelling of an interval is not its text
+		"another unit order":  pol(`, "setting": "drop_after", "interval": "2 days 1 mon"`),
+		"a refresh end twice": `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "refresh", "setting": "end_offset", "interval": "1 day", "scheduled": true}, {"table": "public.a", "policy": "refresh", "setting": "end_offset", "interval": "2 days", "scheduled": true}]}`,
 		// Codex review 369 #6: keys spelled exactly, the schedule stated
-		"case-variant key":    pol(`, "setting": "drop_after", "seconds": 86400, "Seconds": 1`),
-		"schedule not stated": `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "seconds": 1}]}`,
-		"null schedule":       `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "seconds": 1, "scheduled": null}]}`,
+		"case-variant key":    pol(`, "setting": "drop_after", "interval": "1 day", "Interval": "2 days"`),
+		"schedule not stated": `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day"}]}`,
+		"null schedule":       `{"relations": [` + rel + `], "policies": [{"table": "public.a", "policy": "retention", "setting": "drop_after", "interval": "1 day", "scheduled": null}]}`,
 	} {
 		write(t, root, CatalogFile, body)
 		if _, err := LoadCatalog(root); err == nil {
@@ -85,19 +93,36 @@ func rules(exprs ...string) string {
 	return s
 }
 
-// ruleChart writes a chart at AlertRuleCharts[0] with the given templates
-// and values, and a dependency that is not vendored, as the real one has.
+// obs is the application the rule fixtures deploy.
+const obs = "k8s/platform/observability"
+
+// ruleChart writes a repository whose one application is a chart at obs
+// with the given templates and values.
 func ruleChart(t *testing.T, root, values string, templates map[string]string) {
 	t.Helper()
-	dir := AlertRuleCharts[0].Dir
-	if err := os.RemoveAll(filepath.Join(root, dir)); err != nil {
+	if err := os.RemoveAll(filepath.Join(root, obs)); err != nil {
 		t.Fatal(err)
 	}
-	write(t, root, dir+"/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\ndependencies:\n  - name: victoria-metrics-k8s-stack\n    version: 0.72.5\n    repository: https://victoriametrics.github.io/helm-charts/\n")
-	write(t, root, dir+"/values.yaml", values)
+	deploys(t, root, "", obs)
+	write(t, root, obs+"/Chart.yaml", "apiVersion: v2\nname: wrapper\nversion: 0.1.0\n")
+	write(t, root, obs+"/values.yaml", values)
 	for f, body := range templates {
-		write(t, root, dir+"/templates/"+f, body)
+		write(t, root, obs+"/templates/"+f, body)
 	}
+}
+
+// deploys writes the bootstrap directory with one ApplicationSet that
+// deploys the paths, and extra in its template's source.
+func deploys(t *testing.T, root, extra string, paths ...string) {
+	t.Helper()
+	b := "apiVersion: argoproj.io/v1alpha1\nkind: ApplicationSet\nmetadata: {name: core-apps}\nspec:\n  generators:\n    - list:\n        elements:\n"
+	for _, p := range paths {
+		b += "          - {name: " + filepath.Base(p) + ", path: " + p + ", namespace: observability}\n"
+	}
+	b += "  template:\n    metadata: {name: '{{name}}'}\n    spec:\n      source:\n        repoURL: " + RepoURL + "\n        targetRevision: HEAD\n        path: '{{path}}'\n" + extra +
+		"      destination: {server: " + ThisCluster + ", namespace: '{{namespace}}'}\n"
+	write(t, root, BootstrapDir+"/core-apps-appset.yaml", b)
+	write(t, root, KubeVersionFile, "k3s_version: \"v1.34.5+k3s1\"\n")
 }
 
 func oneRuleFile(t *testing.T, root, body string) {
@@ -109,12 +134,49 @@ func TestStreams(t *testing.T) {
 	root := t.TempDir()
 	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
 	s, err := Streams(root)
-	if err != nil || s["EVENTS"] != AlertRuleCharts[0].Dir+"/templates/alert-rules.yaml" {
+	if err != nil || s["EVENTS"] != obs+"/templates/alert-rules.yaml" {
 		t.Fatalf("%v %v", s, err)
 	}
 	oneRuleFile(t, root, rules(`up == 0`))
 	if _, err := Streams(root); err == nil {
 		t.Fatal("a chart naming no stream must fail")
+	}
+}
+
+// A stream two rule files name is said to be in the first of them by name,
+// whatever order they are read in; an object keeps its document's number.
+func TestStreamInTwoFiles(t *testing.T) {
+	root := t.TempDir()
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`))
+	const a, z = "k8s/apps/a", "k8s/platform/z"
+	deploys(t, root, "", obs, a, z)
+	write(t, root, a+"/r.yaml", strings.Replace(strings.ReplaceAll(hiddenRule, "HIDDEN", "EVENTS"), "name: h", "name: a", 1))
+	write(t, root, z+"/r.yaml", strings.Replace(strings.ReplaceAll(hiddenRule, "HIDDEN", "EVENTS"), "name: h", "name: z", 1))
+	for i := 0; i < 20; i++ {
+		if s, err := Streams(root); err != nil || s["EVENTS"] != a+"/r.yaml" {
+			t.Fatalf("%v %v", s, err)
+		}
+	}
+	// one object two applications render: which one is deployed is not known
+	write(t, root, z+"/r.yaml", strings.Replace(hiddenRule, "name: h", "name: a", 1))
+	if s, err := Streams(root); err == nil {
+		t.Errorf("two applications' rules of one name: %v", s)
+	}
+	// and by the namespace they go to, stated or not
+	seen := map[string]bool{}
+	named := strings.Replace(hiddenRule, "name: h", "name: h\n  namespace: obs", 1)
+	if _, err := renderedStreams("f", hiddenRule, "obs", seen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renderedStreams("g", named, "other", seen); err == nil {
+		t.Error("a rule that states the namespace another goes to by default is another object")
+	}
+	if _, err := renderedStreams("h", hiddenRule, "other", seen); err != nil {
+		t.Errorf("a rule of the name in another namespace: %v", err)
+	}
+	os, err := objects("f", "kind: A\n---\nkind: List\nitems: [{kind: B}]\n")
+	if err != nil || len(os) != 2 || os[0].doc != 1 || os[1].doc != 2 {
+		t.Errorf("%v %v", os, err)
 	}
 }
 
@@ -158,10 +220,16 @@ func TestStreamsRegexMatcher(t *testing.T) {
 func TestStreamsReadWhatIsDeployed(t *testing.T) {
 	root := t.TempDir()
 	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`)+"---\n"+
-		rules(`nats_stream_total_messages{stream_name="SECOND"} > 0`))
+		strings.Replace(rules(`nats_stream_total_messages{stream_name="SECOND"} > 0`), "name: r", "name: second", 1))
 	s, err := Streams(root)
 	if err != nil || s["SECOND"] == "" {
 		t.Fatalf("a second document's stream is not read: %v %v", s, err)
+	}
+	// two rules of one name are one object: which is deployed is not known
+	oneRuleFile(t, root, rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`)+"---\n"+
+		rules(`nats_stream_total_messages{stream_name="SECOND"} > 0`))
+	if s, err := Streams(root); err == nil {
+		t.Errorf("two rules of one name: %v", s)
 	}
 	head := ruleHead + "        - alert: A\n          expr: nats_stream_total_messages{stream_name=\"EVENTS\"} > 0\n"
 	hidden := "        - alert: H\n          expr: nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0\n"
@@ -184,6 +252,8 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 		"a rule gated on the CRD's API": {"", head + "{{- if .Capabilities.APIVersions.Has \"operator.victoriametrics.com/v1beta1/VMRule\" }}\n" + hidden + "{{- end }}\n",
 			[]string{"EVENTS", "HIDDEN"}, nil},
 		"an object with items, not a List kind": {"", head + "---\napiVersion: v1\nkind: Things\nitems:\n  - apiVersion: operator.victoriametrics.com/v1beta1\n    kind: VMRule\n    metadata: {name: l}\n    spec:\n      groups:\n        - name: g\n          rules:\n            - {alert: H, expr: 'nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0'}\n",
+			[]string{"EVENTS", "HIDDEN"}, nil},
+		"a rule gated on the cluster's version": {"", head + "{{- if semverCompare \">=1.34.0-0\" .Capabilities.KubeVersion.Version }}\n" + hidden + "{{- end }}\n",
 			[]string{"EVENTS", "HIDDEN"}, nil},
 		"a List of rules": {"", head + "---\napiVersion: v1\nkind: List\nitems:\n  - apiVersion: operator.victoriametrics.com/v1beta1\n    kind: VMRule\n    metadata: {name: l}\n    spec:\n      groups:\n        - name: g\n          rules:\n            - {alert: H, expr: 'nats_stream_total_messages{stream_name=\"HIDDEN\"} > 0'}\n",
 			[]string{"EVENTS", "HIDDEN"}, nil},
@@ -209,7 +279,7 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 	ruleChart(t, root, "", map[string]string{
 		"a.yaml": "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: c\n",
 		"b.yaml": rules(`nats_stream_total_messages{stream_name="EVENTS"} > 0`),
-		"c.yaml": rules(`nats_stream_total_messages{stream_name="THIRD"} > 0`),
+		"c.yaml": strings.Replace(rules(`nats_stream_total_messages{stream_name="THIRD"} > 0`), "name: r", "name: third", 1),
 	})
 	if s, err := Streams(root); err != nil || s["THIRD"] == "" {
 		t.Errorf("a second rule file is not read: %v %v", s, err)
@@ -218,6 +288,8 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 		"a rule without an expression":   head + "        - alert: B\n          for: 5m\n",
 		"a VMRule of another API group":  strings.Replace(head, "operator.victoriametrics.com/v1beta1", "example.com/v1", 1),
 		"a PrometheusRule":               strings.Replace(head, "kind: VMRule", "kind: PrometheusRule", 1),
+		"a rule that is a Helm hook":     strings.Replace(head, "metadata:\n", "metadata:\n  annotations: {helm.sh/hook: test}\n", 1),
+		"a rule that is an Argo CD hook": strings.Replace(head, "metadata:\n", "metadata:\n  annotations: {argocd.argoproj.io/hook: PreSync}\n", 1),
 		"a template Helm cannot render":  head + "{{ include \"missing\" . }}\n",
 		"rendered text that is not YAML": head + "        - alert: [\n",
 	} {
@@ -226,11 +298,24 @@ func TestStreamsReadWhatIsDeployed(t *testing.T) {
 			t.Errorf("%s: read as the rules deployed", name)
 		}
 	}
-	// a rule file outside the charts read is refused, not left out
+	// a rule file no application deploys is refused, not left out
 	oneRuleFile(t, root, head)
 	write(t, root, "k8s/apps/x/templates/rules.yaml", head)
-	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "AlertRuleCharts") {
-		t.Errorf("a rule file outside the charts read: %v", err)
+	if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "no application") {
+		t.Errorf("a rule file no application deploys: %v", err)
+	}
+	// in the chart's directory is not in what the chart deploys
+	if err := os.RemoveAll(filepath.Join(root, "k8s/apps/x")); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"/rules.yaml", "/files/rules.yaml"} {
+		write(t, root, obs+f, head)
+		if _, err := Streams(root); err == nil || !strings.Contains(err.Error(), "no application") {
+			t.Errorf("%s in the chart's directory, which Helm does not render: %v", f, err)
+		}
+		if err := os.Remove(filepath.Join(root, obs+f)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for re, want := range map[string][]string{
 		`(?:EVENTS|SCHWAB_MARKET)`:    {"EVENTS", "SCHWAB_MARKET"},
@@ -266,53 +351,6 @@ func TestStreamsInTheRepository(t *testing.T) {
 	for _, want := range []string{"EVENTS", "SCHWAB_MARKET", "SCHWAB_TOKENS"} {
 		if s[want] == "" {
 			t.Errorf("stream %s not found in the alert rules: %v", want, s)
-		}
-	}
-}
-
-// The release each chart is rendered as is the one ArgoCD renders: the
-// application with the chart's path has its name and namespace, and the
-// application template passes no Helm values.
-func TestRuleChartsMatchTheApplicationSet(t *testing.T) {
-	b, err := os.ReadFile("../../../../k8s/bootstrap/core-apps-appset.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var set struct {
-		Spec struct {
-			Generators []struct {
-				List struct {
-					Elements []map[string]string `yaml:"elements"`
-				} `yaml:"list"`
-			} `yaml:"generators"`
-			Template struct {
-				Spec struct {
-					Source map[string]any `yaml:"source"`
-				} `yaml:"spec"`
-			} `yaml:"template"`
-		} `yaml:"spec"`
-	}
-	if err := yaml.Unmarshal(b, &set); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := set.Spec.Template.Spec.Source["helm"]; ok {
-		t.Error("the application template passes Helm settings the render does not")
-	}
-	for _, rc := range AlertRuleCharts {
-		n := 0
-		for _, g := range set.Spec.Generators {
-			for _, e := range g.List.Elements {
-				if e["path"] != rc.Dir {
-					continue
-				}
-				n++
-				if e["name"] != rc.Release || e["namespace"] != rc.Namespace {
-					t.Errorf("%s: ArgoCD renders it as %s in %s, the register as %s in %s", rc.Dir, e["name"], e["namespace"], rc.Release, rc.Namespace)
-				}
-			}
-		}
-		if n != 1 {
-			t.Errorf("%s: %d applications deploy it, want 1", rc.Dir, n)
 		}
 	}
 }

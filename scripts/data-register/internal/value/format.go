@@ -26,13 +26,16 @@ func Format(v Value) string {
 			if v.Why == Empty || v.Why == Unlimited {
 				return "unlimited"
 			}
-		case Bytes:
+		case Bytes, Word:
 			if v.Why == Unlimited {
 				return "unlimited"
 			}
 		}
 		return "-"
 	case Withheld:
+		if v.Why == Personal {
+			return "withheld"
+		}
 		if v.Kind == Name {
 			return "(unreviewed " + v.Set + " name)"
 		}
@@ -55,6 +58,9 @@ func bare(v Value) string {
 	case Count:
 		return Group(int64(math.Round(*v.Num)))
 	case PerDay:
+		if n := *v.Num; n > 0 && n < 0.5 {
+			return "under 1" // not none
+		}
 		return Group(int64(math.Round(*v.Num)))
 	case Bytes:
 		return Human(int64(*v.Num))
@@ -93,7 +99,7 @@ func bare(v Value) string {
 
 // display is how a word whose identifier is not English reads.
 var display = map[string]map[string]string{
-	"limit": {"stream-max-bytes": "stream max_bytes", "volume-capacity": "volume capacity", "volume-nominal": "nominal volume capacity",
+	"limit": {"stream-max-bytes": "stream max_bytes", "volume-capacity": "usable volume space", "volume-nominal": "nominal volume capacity",
 		"store-disk-cap": "store disk cap", "database-volume": "database volume"},
 }
 
@@ -113,11 +119,17 @@ var reasonWords = map[Reason]string{
 	Young:          "younger than the window",
 	ChunkSpan:      "over the span of compressed chunks",
 	SinceStart:     "mean since the process started",
+	Calendar:       "a month counted as 30 days",
 	FilledVolume:   "the store may still be filling",
 	UsedNotLimited: "nominal",
 	PerRow:         "at the current bytes per row",
 	Indeterminate:  "the owner reports it unknown",
 	Stale:          "describes an older generation",
+	Drains:         "a message leaves when it is taken",
+	Expires:        "old messages expire on the way",
+	Replaces:       "its messages can be dropped or replaced before its age or byte limit",
+	UnderADay:      "less than a day of data",
+	NotCollected:   "not collected since its contract was written or its measure changed",
 }
 
 func why(r Reason) string {
@@ -189,12 +201,8 @@ func Human(b int64) string {
 }
 
 // Duration writes seconds as days, hours, minutes or seconds, whichever is
-// the largest whole unit.
-// Rounds reports a duration Duration does not write exactly.
-func Rounds(sec float64) bool {
-	return math.Mod(sec, 60) != 0 && (sec >= 3600 || sec != math.Trunc(sec))
-}
-
+// the largest whole unit; a length over an hour that is none of them whole
+// is about so many hours, and says so.
 func Duration(sec float64) string {
 	switch {
 	case sec == 0:
@@ -210,7 +218,7 @@ func Duration(sec float64) string {
 	case math.Mod(sec, 60) == 0:
 		return fmt.Sprintf("%.0f min", sec/60)
 	case sec >= 3600:
-		return fmt.Sprintf("%.0f h", sec/3600)
+		return fmt.Sprintf("about %.0f h", sec/3600)
 	}
 	return fmt.Sprintf("%.0f s", sec)
 }

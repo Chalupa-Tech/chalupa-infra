@@ -35,7 +35,7 @@ func section(t *testing.T, out, h string) string {
 	return rest
 }
 
-func sec(n float64) value.Value { return value.Of(value.Seconds, n) }
+func iv(s string) value.Value { return value.W("interval", s) }
 
 func job(policy, table string, settings map[string]value.Value, paused string) snapshot.Job {
 	p := value.NAWord("job.paused")
@@ -61,10 +61,10 @@ func TestRenderLists(t *testing.T) {
 			ctr("c", "timescaledb", "watched", []any{"x", "y"}, "a counter", "AnAlert"),
 		},
 		Snapshot: &snapshot.Snapshot{CollectedAt: "2026-12-05T12:00:00Z", Datasets: map[string]*snapshot.Dataset{"b": b},
-			Jobs: []snapshot.Job{job("compression", "public.quotes", map[string]value.Value{"compress_after": sec(604800)}, "")}},
+			Jobs: []snapshot.Job{job("compression", "public.quotes", map[string]value.Value{"compress_after": iv("7 days")}, "")}},
 		Declared: []Declared{
-			{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(2592000), File: "init.sql"},
-			{Table: "public.quotes", Policy: "compression", Setting: "compress_after", Others: comp, Seconds: sec(604800), File: "init.sql"},
+			{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("30 days"), File: "init.sql"},
+			{Table: "public.quotes", Policy: "compression", Setting: "compress_after", Others: comp, Interval: iv("7 days"), File: "init.sql"},
 		},
 	}
 	out := Render(in)
@@ -99,10 +99,10 @@ func TestCapListIncludesAtCap(t *testing.T) {
 		Used: value.Unread(value.Fraction, value.LocalPath), DaysTo: value.Unread(value.Days, value.Partial), AtCap: value.NA(value.Flag, "")}
 	s := &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"o": over, "u": unread},
 		Volumes: []snapshot.Volume{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "volume", Text: "ns/full"},
-			Capacity: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 99), DaysToFull: value.NA(value.Days, value.NoGrowth)}}}
+			Capacity: value.Of(value.Bytes, 103), Usable: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 99), DaysToFull: value.NA(value.Days, value.NoGrowth)}}}
 	out := render(Input{Contracts: []*contract.Contract{ctr("o", "nats", "over", "none", "none", "none"), ctr("u", "platform", "unread", "none", "none", "none")}, Snapshot: s})
 	cap := section(t, out, "A cap within")
-	for _, want := range []string{"[over](#o): stream max_bytes 1.0 GiB: at the cap now, 104% used", "volume ns/full: full now", "Not checked", "[unread](#u): limit used not read"} {
+	for _, want := range []string{"[over](#o): stream max_bytes 1.0 GiB: at the cap now, 104% used", "volume ns/full: 98% full or more now", "Not checked", "[unread](#u): limit used not read"} {
 		if !strings.Contains(cap, want) {
 			t.Errorf("cap list lacks %q:\n%s", want, cap)
 		}
@@ -132,18 +132,18 @@ func TestListsSayContractsRecord(t *testing.T) {
 // intervals different (sameInterval("1 day", "24 hours") was false).
 func TestDriftInSeconds(t *testing.T) {
 	jobs := []snapshot.Job{
-		job("retention", "public.orders", map[string]value.Value{"drop_after": sec(31557600)}, ""),
-		job("retention", "public.quotes", map[string]value.Value{"drop_after": sec(129600)}, ""),
-		job("retention", "public.movers", map[string]value.Value{"drop_after": sec(86400)}, ""),
-		job("retention", "public.paused", map[string]value.Value{"drop_after": sec(86400)}, "not scheduled"),
-		job("retention", "public.unread", map[string]value.Value{"drop_after": value.Unread(value.Seconds, value.Missing)}, ""),
+		job("retention", "public.orders", map[string]value.Value{"drop_after": iv("1 year")}, ""),
+		job("retention", "public.quotes", map[string]value.Value{"drop_after": iv("1 day 12:00:00")}, ""),
+		job("retention", "public.movers", map[string]value.Value{"drop_after": iv("1 day")}, ""),
+		job("retention", "public.paused", map[string]value.Value{"drop_after": iv("1 day")}, "not scheduled"),
+		job("retention", "public.unread", map[string]value.Value{"drop_after": value.UnreadWord("interval", value.Missing)}, ""),
 	}
 	got := Drift([]Declared{
-		{Table: "public.orders", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(31557600), File: "f"}, // "1 year"
-		{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(129600), File: "f"},   // "1 day 12:00:00" and "36 hours"
-		{Table: "public.movers", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(7776000), File: "f"},
-		{Table: "public.paused", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(86400), File: "f"},
-		{Table: "public.unread", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(86400), File: "f"},
+		{Table: "public.orders", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("1 year"), File: "f"},         // "1 year"
+		{Table: "public.quotes", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("1 day 12:00:00"), File: "f"}, // "1 day 12:00:00" and "36 hours"
+		{Table: "public.movers", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("90 days"), File: "f"},
+		{Table: "public.paused", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("1 day"), File: "f"},
+		{Table: "public.unread", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("1 day"), File: "f"},
 	}, jobs)
 	want := []string{
 		"public.movers: retention drop_after 90 days declared in `f`, live job has 1 day",
@@ -360,6 +360,9 @@ func TestConsumerClaimsNeedAWholeList(t *testing.T) {
 	prov := value.As(value.Of(value.Bytes, 256<<20), value.Provisional, value.Follower)
 	got = claimVerdicts(t, []any{map[string]any{"measure": "stream.config.maxBytes", "equals": "256Mi"},
 		map[string]any{"measure": "stream.config.maxAge", "equals": "1h"}}, streamFacts(value.As(value.Of(value.Seconds, 60), value.Provisional, value.Follower), prov, value.Value{}))
+	if len(got) != 2 {
+		t.Fatalf("%d claims of 2 checked", len(got))
+	}
 	for k, x := range got {
 		if x.Verdict != NotChecked {
 			t.Errorf("%s: a provisional value is %s", k, x.Verdict)
@@ -560,6 +563,9 @@ func TestWantedTextIsAllClaimed(t *testing.T) {
 		}
 	}
 	got := Render(Input{Wanted: es2, Marks: true})
+	if n := strings.Count(got, "ZZ"); n < len(es2) {
+		t.Fatalf("%d rewritten texts of %d entries in the report", n, len(es2))
+	}
 	for _, l := range strings.Split(got, "\n") {
 		if strings.Contains(l, "ZZ") && !strings.Contains(l, Open) {
 			t.Errorf("rewritten entry text outside a mark: %s", l)
@@ -583,25 +589,198 @@ var (
 // differently.
 func TestDriftBySetting(t *testing.T) {
 	jobs := []snapshot.Job{
-		job("retention", "public.created", map[string]value.Value{"drop_created_before": sec(2592000)}, ""),
-		job("retention", "public.switched", map[string]value.Value{"drop_created_before": sec(2592000)}, ""),
-		job("compression", "public.half", map[string]value.Value{"compress_after": sec(5400.5)}, ""),
-		job("compression", "public.hours", map[string]value.Value{"compress_after": sec(5401)}, ""),
-		job("retention", "public.both", map[string]value.Value{"drop_after": value.Unread(value.Seconds, value.Conflict), "drop_created_before": value.Unread(value.Seconds, value.Conflict)}, ""),
+		job("retention", "public.created", map[string]value.Value{"drop_created_before": iv("30 days")}, ""),
+		job("retention", "public.switched", map[string]value.Value{"drop_created_before": iv("30 days")}, ""),
+		job("compression", "public.half", map[string]value.Value{"compress_after": iv("01:30:00.5")}, ""),
+		job("compression", "public.hours", map[string]value.Value{"compress_after": iv("01:30:01")}, ""),
+		job("retention", "public.both", map[string]value.Value{"drop_after": value.UnreadWord("interval", value.Conflict), "drop_created_before": value.UnreadWord("interval", value.Conflict)}, ""),
 	}
 	got := Drift([]Declared{
-		{Table: "public.created", Policy: "retention", Setting: "drop_created_before", Others: ret, Seconds: sec(2592000), File: "f"},
-		{Table: "public.switched", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(2592000), File: "f"},
-		{Table: "public.half", Policy: "compression", Setting: "compress_after", Others: comp, Seconds: sec(5400.5), File: "f"},
-		{Table: "public.hours", Policy: "compression", Setting: "compress_after", Others: comp, Seconds: sec(5400), File: "f"},
-		{Table: "public.both", Policy: "retention", Setting: "drop_after", Others: ret, Seconds: sec(86400), File: "f"},
+		{Table: "public.created", Policy: "retention", Setting: "drop_created_before", Others: ret, Interval: iv("30 days"), File: "f"},
+		{Table: "public.switched", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("30 days"), File: "f"},
+		{Table: "public.half", Policy: "compression", Setting: "compress_after", Others: comp, Interval: iv("01:30:00.5"), File: "f"},
+		{Table: "public.hours", Policy: "compression", Setting: "compress_after", Others: comp, Interval: iv("01:30:00"), File: "f"},
+		{Table: "public.both", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("1 day"), File: "f"},
 	}, jobs)
 	want := []string{
 		"public.both: retention drop_after 1 day declared in `f`, the live job names both drop_after and drop_created_before: which one applies is not known",
-		"public.hours: compression compress_after 90 min declared in `f`, live job has 2 h (5401 s, declared 5400 s)",
+		"public.hours: compression compress_after 01:30:00 declared in `f`, live job has 01:30:01",
 		"public.switched: retention drop_after 30 days declared in `f`, the live job is defined by drop_created_before (30 days)",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("drift:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// Phase 1ma, policy: every live job counts, one nothing declares is listed,
+// and a pause that was not read is not "running" or "paused".
+func TestDriftSeesEveryLiveJob(t *testing.T) {
+	d := func(table, policy, setting string, others []string, i string) Declared {
+		return Declared{Table: table, Policy: policy, Setting: setting, Others: others, Interval: iv(i), File: "f"}
+	}
+	one := func(i string) map[string]value.Value { return map[string]value.Value{"drop_after": iv(i)} }
+	unread := job("retention", "public.a", one("1 day"), "")
+	unread.Paused = value.UnreadWord("job.paused", value.Missing)
+	nameless := job("retention", "", one("1 day"), "")
+	nameless.Hypertable = value.Value{State: value.Withheld, Kind: value.Name, Set: "relation", Why: value.Unreviewed}
+	refresh := job("refresh", "public.c", map[string]value.Value{"start_offset": iv("3 days"), "end_offset": iv("02:00:00")}, "")
+	open := job("refresh", "public.c", map[string]value.Value{"start_offset": {State: value.NotApplicable, Kind: value.Word, Set: "interval", Why: value.Unlimited}, "end_offset": iv("01:00:00")}, "")
+	a := []Declared{d("public.a", "retention", "drop_after", ret, "1 day")}
+	c := []Declared{d("public.c", "refresh", "start_offset", nil, "3 days"), d("public.c", "refresh", "end_offset", nil, "01:00:00")}
+	const aHead = "public.a: retention drop_after 1 day declared in `f`"
+	for _, x := range []struct {
+		name     string
+		declared []Declared
+		jobs     []snapshot.Job
+		want     []string
+	}{
+		{"as declared", a, []snapshot.Job{job("retention", "public.a", one("24:00:00"), "")}, nil},
+		{"a second job", a, []snapshot.Job{job("retention", "public.a", one("1 day"), ""), job("retention", "public.a", one("2 days"), "")},
+			[]string{aHead + ", 2 live jobs run it", aHead + ", live job has 2 days"}},
+		{"a month for 30 days", []Declared{d("public.a", "retention", "drop_after", ret, "30 days")}, []snapshot.Job{job("retention", "public.a", one("1 mon"), "")},
+			[]string{"public.a: retention drop_after 30 days declared in `f`, live job has 1 mon"}},
+		{"a pause not read", a, []snapshot.Job{unread}, []string{aHead + ", not compared: whether the live job is paused is not read (a field was missing or malformed)"}},
+		{"declared paused, a pause not read", []Declared{{Table: "public.a", Policy: "retention", Setting: "drop_after", Interval: iv("1 day"), File: "f", Paused: true}}, []snapshot.Job{unread},
+			[]string{aHead + ", not compared: whether the live job is paused is not read (a field was missing or malformed)"}},
+		{"declared nowhere, a pause not read", nil, []snapshot.Job{unread},
+			[]string{"public.a: a live retention job (drop_after 1 day), whether it is paused not read (a field was missing or malformed), and the repository's SQL declares none"}},
+		{"two jobs, both paused", a, []snapshot.Job{job("retention", "public.a", one("1 day"), "not scheduled"), job("retention", "public.a", one("1 day"), "next start infinity")},
+			[]string{aHead + ", the 2 live jobs are paused (next start infinity, not scheduled) and do nothing"}},
+		{"declared nowhere", nil, []snapshot.Job{job("compression", "public.b", map[string]value.Value{"compress_after": iv("7 days")}, ""), nameless, job("other", "public.b", nil, ""),
+			job("retention", "public.b", one("1 day"), "not scheduled")},
+			[]string{"(unreviewed relation name): a live retention job (drop_after 1 day), and the repository's SQL declares none",
+				"public.b: a live compression job (compress_after 7 days), and the repository's SQL declares none"}},
+		{"declared paused, and running", []Declared{{Table: "public.b", Policy: "retention", Setting: "drop_after", Interval: iv("1 day"), File: "f", Paused: true}}, []snapshot.Job{job("retention", "public.b", one("1 day"), "")},
+			[]string{"public.b: retention drop_after 1 day declared in `f` and left paused, and a live job runs it"}},
+		{"declared paused, and paused", []Declared{{Table: "public.b", Policy: "retention", Setting: "drop_after", Interval: iv("1 day"), File: "f", Paused: true}}, []snapshot.Job{job("retention", "public.b", one("1 day"), "not scheduled")}, nil},
+		{"a refresh window", c, []snapshot.Job{refresh}, []string{"public.c: refresh end_offset 01:00:00 declared in `f`, live job has 02:00:00"}},
+		{"an unbounded window, as declared", []Declared{{Table: "public.c", Policy: "refresh", Setting: "start_offset", File: "f",
+			Interval: value.Value{State: value.NotApplicable, Kind: value.Word, Set: "interval", Why: value.Unlimited}}}, []snapshot.Job{open}, nil},
+		{"an unbounded window", c, []snapshot.Job{open}, []string{"public.c: refresh start_offset 3 days declared in `f`, not compared: live unlimited"}},
+	} {
+		if got := Drift(x.declared, x.jobs); strings.Join(got, "\n") != strings.Join(x.want, "\n") {
+			t.Errorf("%s:\n%s", x.name, strings.Join(got, "\n"))
+		}
+	}
+}
+
+func TestContractDriftSeesEveryRetentionJob(t *testing.T) {
+	stated := func(v, unit string) []*contract.Contract {
+		c := ctr("x", "timescaledb", "x", "none", "none", "none")
+		c.SLA = []map[string]any{{"property": "retention", "value": v, "unit": unit}}
+		c.Custom = append(c.Custom, contract.Prop{Property: "measure", Value: map[string]any{"kind": "hypertable", "target": "public.a", "timeColumn": "t"}})
+		return []*contract.Contract{c}
+	}
+	after := func(i string) snapshot.Job {
+		return job("retention", "public.a", map[string]value.Value{"drop_after": iv(i)}, "")
+	}
+	created := job("retention", "public.a", map[string]value.Value{"drop_created_before": iv("30 days")}, "")
+	unread := after("30 days")
+	unread.Paused = value.UnreadWord("job.paused", value.Missing)
+	for _, x := range []struct {
+		name  string
+		cs    []*contract.Contract
+		jobs  []snapshot.Job
+		lines int
+	}{
+		{"30 d", stated("30", "d"), []snapshot.Job{after("30 days")}, 0},
+		{"720 h", stated("720", "h"), []snapshot.Job{after("30 days")}, 0},
+		{"a month for 30 d", stated("30", "d"), []snapshot.Job{after("1 mon")}, 1},
+		{"1 mon", stated("1", "mon"), []snapshot.Job{after("1 mon")}, 0},
+		{"by creation age", stated("30", "d"), []snapshot.Job{created}, -1},
+		{"a second job", stated("30", "d"), []snapshot.Job{after("30 days"), after("1 day")}, 1},
+		{"a pause not read", stated("30", "d"), []snapshot.Job{unread}, 1},
+		{"unlimited, by creation age", stated("unlimited", ""), []snapshot.Job{created}, 1},
+		{"unlimited", stated("unlimited", ""), nil, 0},
+		{"part of a month", stated("1.5", "mon"), []snapshot.Job{after("1 mon")}, 1},
+		{"part of a month, no job", stated("0.5", "y"), nil, 1},
+		{"not stated", stated("unknown", ""), nil, 0},
+	} {
+		got := ContractDrift(x.cs, x.jobs)
+		if x.lines < 0 { // one line, which says what the job goes by
+			if len(got) != 1 || !strings.Contains(got[0], "drops by creation age (30 days)") {
+				t.Errorf("%s: %v", x.name, got)
+			}
+		} else if len(got) != x.lines {
+			t.Errorf("%s: %v", x.name, got)
+		}
+	}
+	// a job whose defining setting is not there is not said to do anything
+	got := ContractDrift(stated("30", "d"), []snapshot.Job{job("retention", "public.a", nil, "")})
+	if len(got) != 1 || !strings.Contains(got[0], "not compared: the live job does not name one setting") {
+		t.Errorf("no setting that defines it: %v", got)
+	}
+}
+
+// "None." is said only of what was checked.
+func TestCapListSaysWhatItDidNotCheck(t *testing.T) {
+	d := snapshot.NewDataset("x")
+	d.Limit = &snapshot.Limit{Kind: value.W("limit", "stream-max-bytes"), Bytes: value.Of(value.Bytes, 1<<30), Used: value.Of(value.Fraction, 0.5),
+		DaysTo: value.Unread(value.Days, value.Partial), AtCap: value.Bool(false)}
+	in := Input{Contracts: []*contract.Contract{ctr("u", "nats", "unread", "none", "none", "none")}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{"u": d}}}
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "[unread](#u): days to its limit not read") || strings.Contains(s, "None.") {
+		t.Errorf("a projection not read:\n%s", s)
+	}
+	d.Limit.DaysTo = value.NA(value.Days, value.NoGrowth)
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "None.") {
+		t.Errorf("all checked:\n%s", s)
+	}
+	d.Limit.DaysTo = value.NA(value.Days, value.Drains)
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "[unread](#u): 50% used, and its growth is not projected") || strings.Contains(s, "None.") {
+		t.Errorf("a queue:\n%s", s)
+	}
+	d.Limit.DaysTo = value.NA(value.Days, value.NoGrowth)
+	d.Limit.AtCap = value.As(value.Bool(true), value.Provisional, value.Follower)
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "at the cap now (provisional)") {
+		t.Errorf("a follower's figure:\n%s", s)
+	}
+	d.Limit.AtCap = value.Bool(false)
+	in.Contracts = append(in.Contracts, ctr("new", "nats", "new", "none", "none", "none"))
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "[new](#new): not collected since") || strings.Contains(s, "None.") {
+		t.Errorf("a contract not collected yet:\n%s", s)
+	}
+	in.Contracts = in.Contracts[:1]
+	in.Snapshot.Volumes = []snapshot.Volume{{Name: value.Value{State: value.Measured, Kind: value.Name, Set: "volume", Text: "ns/new"},
+		Capacity: value.Of(value.Bytes, 103), Usable: value.Of(value.Bytes, 100), Used: value.Of(value.Bytes, 90), DaysToFull: value.NA(value.Days, value.Young)}}
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "volume ns/new: days to full") || strings.Contains(s, "None.") {
+		t.Errorf("a volume with no history:\n%s", s)
+	}
+	in.Snapshot.Volumes = nil
+	in.Snapshot.VolumesNotRead = true
+	if s := section(t, render(in), "A cap within"); !strings.Contains(s, "the volumes: their list was not read whole") || strings.Contains(s, "None.") {
+		t.Errorf("volumes not read:\n%s", s)
+	}
+}
+
+func TestNoJobsIsNoDrift(t *testing.T) {
+	in := Input{Declared: []Declared{{Table: "public.a", Policy: "retention", Setting: "drop_after", Others: ret, Interval: iv("1 day"), File: "f"}},
+		Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{}}}
+	if s := section(t, render(in), "Declared policy not live"); !strings.Contains(s, "Not compared") || strings.Contains(s, "no live job") {
+		t.Errorf("no jobs read:\n%s", s)
+	}
+}
+
+// An aggregate's retention is stated and enforced as a table's is.
+func TestAggregateRetentionDrift(t *testing.T) {
+	c := ctr("x", "timescaledb", "x", "none", "none", "none")
+	c.Custom = append(c.Custom, contract.Prop{Property: "measure", Value: map[string]any{"kind": "cagg", "target": "public.a"}})
+	live := []snapshot.Job{job("retention", "public.a", map[string]value.Value{"drop_after": iv("30 days")}, "")}
+	if got := ContractDrift([]*contract.Contract{c}, live); len(got) != 1 || !strings.Contains(got[0], "unlimited retention, live job drops after 30 days") {
+		t.Errorf("an unlimited aggregate with a live retention job: %v", got)
+	}
+}
+
+// What no collection has read is said to be that, not a read that failed,
+// and no claim on it is said to hold.
+func TestUncollectedSaysSo(t *testing.T) {
+	c := ctr("new", "nats", "new", "none", "none", "none")
+	c.Custom = append(c.Custom, contract.Prop{Property: "claims", Value: []any{map[string]any{"measure": "stream.config.replicas", "equals": 3}}})
+	out := render(Input{Contracts: []*contract.Contract{c}, Snapshot: &snapshot.Snapshot{Datasets: map[string]*snapshot.Dataset{}}})
+	if strings.Contains(out, "the read failed") || !strings.Contains(out, "| Rows | not read (not collected since its contract was written") {
+		t.Errorf("a dataset nobody read:\n%s", out)
+	}
+	s := section(t, out, "Claims the cluster contradicts")
+	if !strings.Contains(s, "None among those checked.") || strings.Contains(s, "malformed") || !strings.Contains(s, "cluster not read (not collected since") {
+		t.Errorf("its claim:\n%s", s)
 	}
 }
