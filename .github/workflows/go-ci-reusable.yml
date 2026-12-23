@@ -188,9 +188,9 @@ jobs:
 
       # Never fails for what it finds: the two jobs at the end of this file do.
       # The script is of this workflow's commit, and reads Git objects only.
+      # No `if:`: after a failed step the directory can be an earlier run's.
       - name: Check the title and the changelog entry
         id: pr
-        if: ${{ !cancelled() }}
         env:
           TITLE: ${{ github.event.pull_request.title }}
           BASE_REF: ${{ github.base_ref }}
@@ -431,11 +431,12 @@ jobs:
 
   # The names branch protection requires for what Change Scope's last step
   # found. Each runs only to fail: skipped means its check passed, and bills
-  # nothing. No answer (Change Scope broke before it) is a failure too.
+  # nothing. No answer (Change Scope broke, or was cancelled, before it) is a
+  # failure too: always(), since a job skipped by a cancel could pass.
   pr-title:
     name: Conventional PR Title
     needs: scope
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.title != 'ok' }}
+    if: ${{ always() && github.event_name == 'pull_request' && needs.scope.outputs.title != 'ok' }}
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions: {}
     steps:
@@ -444,12 +445,13 @@ jobs:
           WHY: ${{ needs.scope.outputs.title_why }}
         run: |
           printf '::error::%s\n' "${WHY:-Change Scope did not get as far as this check. See its log.}"
+          echo "To check again without a push, re-run all jobs: 're-run failed jobs' repeats this answer."
           exit 1
 
   check-changelog:
     name: Enforce Changelog
     needs: scope
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.changelog != 'ok' }}
+    if: ${{ always() && github.event_name == 'pull_request' && needs.scope.outputs.changelog != 'ok' }}
     runs-on: ${{ inputs.runner || vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions: {}
     steps:
@@ -458,4 +460,5 @@ jobs:
           WHY: ${{ needs.scope.outputs.changelog_why }}
         run: |
           printf '::error::%s\n' "${WHY:-Change Scope did not get as far as this check. See its log.}"
+          echo "To check again without a push, re-run all jobs: 're-run failed jobs' repeats this answer."
           exit 1

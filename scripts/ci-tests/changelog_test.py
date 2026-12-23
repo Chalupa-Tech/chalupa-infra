@@ -373,13 +373,14 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(job["name"], title)
                 self.assertEqual(job["needs"], "scope")
                 self.assertEqual(job["permissions"], {})
-                self.assertEqual(job["if"], "${{ !cancelled() && github.event_name == 'pull_request' && "
+                self.assertEqual(job["if"], "${{ always() && github.event_name == 'pull_request' && "
                                             f"needs.scope.outputs.{check} != 'ok' }}}}")
                 self.assertEqual(job["steps"][0]["env"], {"WHY": f"${{{{ needs.scope.outputs.{check}_why }}}}"})
                 for out in (check, f"{check}_why"):
                     self.assertEqual(scope["outputs"][out], f"${{{{ steps.pr.outputs.{out} }}}}")
         self.assertEqual(*steps)
-        self.assertEqual(steps[0]["if"], "${{ !cancelled() }}")
+        # After a failed step the script's directory can be an earlier run's.
+        self.assertNotIn("if", steps[0])
         self.assertEqual(steps[0]["env"], {
             "TITLE": "${{ github.event.pull_request.title }}",
             "BASE_REF": "${{ github.base_ref }}",
