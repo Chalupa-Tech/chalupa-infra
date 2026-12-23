@@ -243,9 +243,9 @@ def check(base, files, release_gate, labels, branch):
             raise Bad(f"Every PR needs a changelog entry of its own: add {own}, starting with a section such as "
                       "'### Added'. If the file is there already, add to what it says.")
     if release_gate and (added or mine) and "release-deferred" not in labels:
-        raise Bad("This PR adds a changelog entry that waits for a release, and does not cut one. Put it under a "
-                  "numbered '## [X.Y.Z] - YYYY-MM-DD' heading in this PR, or, to batch it into a later release on "
-                  "purpose, label the PR 'release-deferred'.")
+        here = "" if files else "Put it under a numbered '## [X.Y.Z] - YYYY-MM-DD' heading in this PR. "
+        raise Bad(f"This PR adds a changelog entry that waits for a release, and does not cut one. {here}"
+                  "Label the PR 'release-deferred' if the entry is to wait on purpose.")
     return f"Changelog: {own if mine else CHANGELOG}."
 
 
