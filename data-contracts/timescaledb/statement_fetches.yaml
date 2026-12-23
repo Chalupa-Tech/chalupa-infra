@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: "One read of the SEC's companyfacts and submissions files, with each file's address, size and digest, so that a stored value leads back to the file it came from."
   usage: "Join on fetch_no. A reader needs it only through statement_facts, whose known_at uses received_at for a version first seen after its filing."
-  limitations: "Created by migration 047_statement_values.sql. The same files read again are the same fetch. A live filing is a fetch of its own (source filer)."
+  limitations: "Created by migration 047_statement_values.sql. Files with the same contents are the same fetch, whenever they are read. received_at, not fetch_no, says which fetch is newer. A live filing is a fetch of its own (source filer)."
 servers:
   - server: timescaledb
     type: postgresql
@@ -21,7 +21,7 @@ schema:
     physicalName: public.statement_fetches
     physicalType: table # one row per bulk load and one per annual or quarterly report filed after it
     properties:
-      - { name: fetch_no, physicalType: int4, required: true, primaryKey: true, description: "stands for the fetch in the other statement tables; a later fetch has a higher number" }
+      - { name: fetch_no, physicalType: int4, required: true, primaryKey: true, description: "stands for the fetch in the other statement tables; received_at, not this number, says which fetch is newer" }
       - { name: fetch_id, physicalType: uuid, required: true, description: "made by go-event-feed from the files' digests" }
       - { name: source, physicalType: text, required: true, description: "bulk: the nightly files of every filer; filer: one filer's own files, read when it filed" }
       - { name: files, physicalType: jsonb, required: true, description: "each file's address, bytes, sha256 and Last-Modified" }
@@ -48,7 +48,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load", uniqueness: "fetch_id", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load", uniqueness: "fetch_id", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

@@ -27,7 +27,7 @@ schema:
       - { name: label, physicalType: text, description: "the SEC's label; NULL when it gives none" }
       - { name: description, physicalType: text, description: "the SEC's description; NULL when it gives none" }
 slaProperties:
-  - { property: retention, value: unlimited, description: no retention; append-only }
+  - { property: retention, value: unlimited, description: "no retention; append-only, label and description are filled once" }
 customProperties:
   - property: replaceability
     value: irreplaceable # the SEC serves its files again, but not a value it has since changed or withdrawn
@@ -47,7 +47,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load", uniqueness: "(taxonomy, concept)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of its acceptance, when the SEC lists it; any other filer's new reports come with the next bulk load", uniqueness: "(taxonomy, concept)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

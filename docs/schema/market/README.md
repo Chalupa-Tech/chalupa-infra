@@ -21,6 +21,8 @@ What the ranking model reads in the market database. Made by tbls from the migra
 | [public.securities](public.securities.md) | 13 | Used for: telling one stock from another across sources and through ticker changes; the id the forward log records.<br />One row per security, with our own id, minted from the daily listing snapshot by assign_security_ids() and from nothing else. The attributes are the newest known, not as of a date. | BASE TABLE |
 | [public.security_symbols](public.security_symbols.md) | 9 | Used for: joining one stock across prices, listings, the SEC and FINRA on a date.<br />One row per source, symbol and the dates it held, with the security it named. On date d: valid_from <= d and (valid_to is null or valid_to >= d). | BASE TABLE |
 | [public.security_id_runs](public.security_id_runs.md) | 12 | Used for: seeing what each day's listing changed in the security ids, the odd cases counted.<br />One row per listing date assign_security_ids() has read. A date is read once; a later run of the same date changes nothing. | BASE TABLE |
+| [public.statement_fetch_counts](public.statement_fetch_counts.md) | 9 | A filer one fetch has whole: every fact its source file lists was stored or already there. A filer without a row is not whole. | BASE TABLE |
+| [public.statement_facts](public.statement_facts.md) | 20 | statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of. | VIEW |
 
 ---
 

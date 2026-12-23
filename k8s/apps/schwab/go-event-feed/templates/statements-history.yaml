@@ -9,7 +9,7 @@
 # It needs go-event-feed and go-market-store with their phase-42a releases and timescaledb migration 047.
 # It asks the SEC for two files (3 GB) and keeps them in /data/<fetch>. A second run with the same
 # statementsHistory.fetch asks for nothing and goes on with the companies the store has not counted whole;
-# another value is a new fetch. Run it outside market hours, away from the listing at 7:00 PM and the price
+# another value downloads both again, which is a new fetch (the SEC rebuilds them every night). Run it outside market hours, away from the listing at 7:00 PM and the price
 # loads at 10:05 PM and 12:30 AM Mountain. It exits 1 naming the companies that are not whole.
 apiVersion: v1
 kind: PersistentVolumeClaim

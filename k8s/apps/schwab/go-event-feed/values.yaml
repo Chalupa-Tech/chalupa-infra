@@ -147,7 +147,7 @@ earningsHistory:
 statementsHistory:
   enabled: true
   # Folder of the files on the volume, by the day they are asked for. The same value goes on with the same
-  # files and asks the SEC for nothing; a new value downloads them again, as a new fetch.
+  # files and asks the SEC for nothing; a new value downloads them again (the SEC rebuilds them every night).
   fetch: "2026-12-23"
   # Empty: every company with a security id. A comma-separated list of company numbers loads only those.
   ciks: ""

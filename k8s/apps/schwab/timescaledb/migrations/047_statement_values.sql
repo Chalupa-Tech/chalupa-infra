@@ -175,6 +175,10 @@ DROP FUNCTION migrations.add_policy_047(regclass);
 --   the next business day, which is its filing date; it counts from that day's open, 9:30 AM New York.
 --   A version first seen in a later fetch than the filing's first (revised) was not public as of the filing,
 --   so it counts from that fetch.
+--   What a first fetch holds counts from the filing: a change the SEC made under the same accession number
+--   before our first fetch cannot be seen. The SEC's quarterly data sets, made in the filing's own quarter,
+--   bound it: 207,897 values were in both and none differed (the contract's section 3), and go-event-feed's
+--   statements-check compares them again each quarter.
 --   known_at is NULL when the filer's submissions files do not list the filing: such a row has no date and
 --   must not be used.
 CREATE OR REPLACE VIEW public.statement_facts AS
@@ -192,8 +196,8 @@ CREATE OR REPLACE VIEW public.statement_facts AS
   LEFT JOIN LATERAL (SELECT CASE
       WHEN t.ny::time <= '17:30' THEN s.accepted_at
       WHEN s.filing_date > t.ny::date THEN (s.filing_date + time '09:30') AT TIME ZONE 'America/New_York'
-      -- A filing date that is not after the acceptance: the next weekday.
-      ELSE (t.ny::date + CASE extract(isodow FROM t.ny) WHEN 5 THEN 3 WHEN 6 THEN 2 ELSE 1 END + time '09:30') AT TIME ZONE 'America/New_York'
+      -- A filing date that is not after the acceptance: the second weekday after it, as the first can be a holiday.
+      ELSE (t.ny::date + CASE extract(isodow FROM t.ny) WHEN 4 THEN 4 WHEN 5 THEN 4 WHEN 6 THEN 3 ELSE 2 END + time '09:30') AT TIME ZONE 'America/New_York'
     END AS public_at) p ON true;
 
 -- What a filer had reported by p_as_of: for each concept, unit and period the value of the newest filing
@@ -215,6 +219,15 @@ BEGIN ATOMIC
   WHERE NOT x.removed
   ORDER BY x.taxonomy, x.concept, x.unit, x.period_start, x.period_end, x.accepted_at DESC, x.accession DESC, x.seq;
 END;
+
+-- A concept is given its words once: no writer can replace or clear them.
+CREATE OR REPLACE FUNCTION public.statement_concepts_words_once() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'statement_concepts: % already has its words', OLD.concept USING ERRCODE = 'restrict_violation';
+END $$;
+CREATE OR REPLACE TRIGGER statement_concepts_words_once BEFORE UPDATE ON public.statement_concepts
+  FOR EACH ROW WHEN (OLD.label IS NOT NULL OR OLD.description IS NOT NULL) EXECUTE FUNCTION public.statement_concepts_words_once();
 
 -- 020's default privileges give the store every write and grafana SELECT; the store only appends, and
 -- gives a concept its words once.
@@ -288,6 +301,7 @@ COMMENT ON COLUMN public.statement_fetch_counts.stored IS 'facts stored as new v
 COMMENT ON COLUMN public.statement_fetch_counts.unchanged IS 'facts already stored as they are';
 COMMENT ON COLUMN public.statement_fetch_counts.removed IS 'facts stored earlier and no longer listed';
 COMMENT ON COLUMN public.statement_fetch_counts.counted_at IS 'when the counts were found to add up';
+COMMENT ON FUNCTION public.statement_concepts_words_once() IS 'refuses a change to a concept that already has its words';
 COMMENT ON VIEW public.statement_facts IS 'statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.';
 COMMENT ON COLUMN public.statement_facts.cik IS 'the filer''s SEC company number';
 COMMENT ON COLUMN public.statement_facts.taxonomy IS 'us-gaap, ifrs-full, dei and the SEC''s small ones (srt, ecd, ffd, cef, invest and others)';
