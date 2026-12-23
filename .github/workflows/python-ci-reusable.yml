@@ -165,6 +165,7 @@ jobs:
       # and reads Git objects only.
       - name: Check the title and the changelog entry
         id: pr
+        timeout-minutes: 5
         env:
           TITLE: ${{ github.event.pull_request.title }}
           BASE_REF: ${{ github.base_ref }}
@@ -552,7 +553,7 @@ jobs:
             printf '::error::%s\n' "$WHY"
             echo "A new title, label or push is checked in a run of its own. If nothing needs fixing, re-run all jobs: 're-run failed jobs' repeats this answer."
           else
-            echo "::error::Change Scope ended before this check. See its log, then re-run the failed jobs."
+            echo "::error::Change Scope left no reason here. See its log, then re-run all jobs."
           fi
           exit 1
 
@@ -571,6 +572,6 @@ jobs:
             printf '::error::%s\n' "$WHY"
             echo "A new title, label or push is checked in a run of its own. If nothing needs fixing, re-run all jobs: 're-run failed jobs' repeats this answer."
           else
-            echo "::error::Change Scope ended before this check. See its log, then re-run the failed jobs."
+            echo "::error::Change Scope left no reason here. See its log, then re-run all jobs."
           fi
           exit 1

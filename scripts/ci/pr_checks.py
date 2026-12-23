@@ -56,12 +56,13 @@ def title(env):
 
 def escape(text):
     """One line, as a workflow command's message is written."""
-    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    # The runner also obeys `##[command]`, anywhere in a line.
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace("##[", "# #[")
 
 
 def main():
-    lines = []
     for name, check in (("title", title), ("changelog", changelog.check_env)):
+        lines = []
         try:
             print(escape(check(os.environ)))
             lines.append(f"{name}=ok")
@@ -75,8 +76,8 @@ def main():
             if len(why) > MAX_WHY:
                 why = why[:MAX_WHY] + " ... (the rest is in the Change Scope job's log)"
             lines += [f"{name}=bad", f"{name}_why={escape(why)}"]
-    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", errors="backslashreplace") as f:
-        f.write("\n".join(lines) + "\n")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", errors="backslashreplace") as f:
+            f.write("\n".join(lines) + "\n")
     return 0
 
 

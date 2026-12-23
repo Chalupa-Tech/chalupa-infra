@@ -355,7 +355,7 @@ for jid, key in (("pr-title", "title"), ("check-changelog", "changelog")):
     why = outs[f"{key}_why"]
     if p.returncode == 1 and why and f"\n::error::{why}\n" in p.stdout and "re-run all jobs" in p.stdout:
         said.append("rejected")
-    elif p.returncode == 1 and not why and "\n::error::Change Scope ended before this check." in p.stdout:
+    elif p.returncode == 1 and not why and "\n::error::Change Scope left no reason here." in p.stdout:
         said.append("lost")
     else:
         said.append("PASSED" if p.returncode == 0 else f"rc {p.returncode}: {p.stdout}{p.stderr}")
@@ -391,8 +391,10 @@ for wf in $SHARED; do
   # The checks' own script is gone: no answer, though all is in order.
   broken "$wf" 's|scripts/ci/pr_checks.py|scripts/ci/gone.py|'
   WF_FILE="$WORK/broken.yml" run_scope "$wf"
+  if [ "$RC" = 1 ]; then ok "$wf: the checks were made to break"; else bad "$wf: the checks did not break (rc $RC)"; fi
   want_reports "no answer, Change Scope failed" "$wf" failure "title lost, changelog lost"
-  # Cancelled before a step ran.
+  # Cancelled before a step ran. That GitHub starts them after a cancel was seen
+  # on a real run (platform phase 130, go-repo-template#13).
   rm -f "$WORK/outputs.json"
   want_reports "no answer, Change Scope cancelled" "$wf" cancelled "title lost, changelog lost"
 done

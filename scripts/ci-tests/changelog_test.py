@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import yaml
@@ -342,9 +343,20 @@ class PrChecks(Case):
         self.assertEqual(got["title"], "bad")
         self.assertIn("x%0Atitle=ok%0A::error::mine %250A", got["title_why"])
         self.assertFalse([line for line in self.log.splitlines() if line.startswith("::")])
-        got = self.run_step("feat: x\ntitle=bad\n::error::mine")
+        got = self.run_step("feat: x\ntitle=bad\n::error::mine ##[add-mask]ok")
         self.assertEqual(got, {"title": "ok", "changelog": "ok"})
+        self.assertNotIn("##[", self.log)
         self.assertFalse([line for line in self.log.splitlines() if line.startswith("::")])
+
+    def test_the_title_s_answer_is_out_before_the_changelog_is_read(self):
+        def killed(env):
+            raise SystemExit("killed")
+        self.fresh()
+        with unittest.mock.patch.object(pr_checks.changelog, "check_env", killed), \
+                unittest.mock.patch.dict(os.environ, {"TITLE": "feat: x", "GITHUB_OUTPUT": "out"}), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            pr_checks.main()
+        self.assertEqual(Path("out").read_text(), "title=ok\n")
 
     def test_a_long_reason_still_fits_an_environment_variable(self):
         # Every character at its longest once escaped or encoded. 20000 of them:
