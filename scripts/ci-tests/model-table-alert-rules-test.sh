@@ -57,6 +57,8 @@ for tag in v0.26.0 v0.29.0; do
   done
 done
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.29.0 >"$work/feed-29.yaml"
+helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.30.0 >"$work/feed-30.yaml"
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
 # The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
 for tag in v0.11.0 v0.9.1 0.11.9; do
@@ -82,7 +84,8 @@ assert len(groups) == 1, "model-tables group missing"
 rules = groups[0]["rules"]
 names = [r["alert"] for r in rules]
 assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "PriceFetchFailed", "PriceRowsSkipped",
-                 "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "FinraDateIncomplete", "FinraRowsSkipped",
+                 "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "InstrumentSnapshotMissed",
+                 "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
                  "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing"], names
 
@@ -110,6 +113,16 @@ assert feed["go-schwab-feed-prices"]["schedule"] == "0 6 * * 6", "PriceLoadMisse
 raw = feed["go-schwab-feed-raw-daily"]
 assert (raw["schedule"], raw["timeZone"]) == ("5 0,6 * * 2-6", "America/New_York"), "RawDailyPricesMissed rests on these slots"
 assert not raw.get("suspend"), "go-schwab-feed-raw-daily is suspended"
+assert "go-schwab-feed-instruments" not in cronjobs("feed-29.yaml"), "a feed that does not know instruments has its CronJob"
+inst = cronjobs("feed-30.yaml")["go-schwab-feed-instruments"]
+assert (inst["schedule"], inst["timeZone"]) == ("45 18,20 * * 1-5", "America/New_York"), "InstrumentSnapshotMissed rests on these slots"
+assert inst["suspend"] is False, "go-schwab-feed-instruments is suspended"
+assert inst["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"] == ["./main", "instruments"]
+env = {e["name"]: e.get("value") for e in inst["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+watchlist = yaml.safe_load(open(os.path.join(root, "k8s/apps/schwab/go-schwab-feed/values.yaml")))["feed"]["watchlist"]
+assert "SPY" in watchlist and env["WATCHLIST"] == watchlist, "the watchlist's funds are not in the universe: without it they are never recorded"
+# The second run, as late as it may start, is over before the alert's 02:45 UTC.
+assert inst["startingDeadlineSeconds"] + inst["jobTemplate"]["spec"]["activeDeadlineSeconds"] <= 55 * 60
 check = rig["rig-verify-log"]
 assert not check.get("suspend"), "rig-verify-log is suspended"
 pod = check["jobTemplate"]["spec"]["template"]["spec"]

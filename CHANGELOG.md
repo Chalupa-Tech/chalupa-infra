@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (market-data phase 43a: Schwab's fundamentals, every session day)
+
+- Market migration 043: table `instrument_snapshots`, Schwab's `/instruments` fundamentals of each stock of the price universe and each watched symbol, one row per symbol and session day (about 5,400 a day), with the answer as sent in `raw`.
+  go-market-store's phase-43a release writes it, and go-schwab-feed v0.30.0 sends it: merge this first, then release the store, then the feed.
+- CronJob `go-schwab-feed-instruments` at 6:45 and 8:45 PM New York, Monday to Friday, rendered only beside feed v0.30.0 or later. The second slot adds what the first one lacked.
+- Alert `InstrumentSnapshotMissed` (warning): neither run succeeded last evening. Schwab serves the current values only, so a day not recorded by midnight New York is lost.
+- Data contract `instrument_snapshots`, proposed until the table is live.
+
 ### Changed (market-data phase 54a: a security keeps its id when only its type is read differently)
 
 - Market migration 044: the security id job takes one symbol under the same name for the same security whatever its type.
