@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.instrument_snapshots
 name: instrument_snapshots
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: Schwab's fundamentals of each stock of the price universe and each watched symbol (market cap, float, margins, ratios, dividend dates, average volumes), one row per symbol and session day, so that what we could know of a company on a day can be read back (market-data phase 43a).
