@@ -79,7 +79,7 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [price_fetches_complete](#timescaledb-market-public-price-fetches-complete) | timescaledb | derived | - | - | - | - | unlimited | - | - | 2 | alerted |
 | [quote_fundamentals](#timescaledb-market-public-quote-fundamentals) | timescaledb | irreplaceable | 587 | - | 200 KiB | - | unlimited | - | - | **none** | not alerted |
 | [quotes](#timescaledb-market-public-quotes) | timescaledb | irreplaceable | ~4,190,603 | 59,041 | 269 MiB | ~1.2 MiB | unlimited | - | - | 5 | not alerted |
-| [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 32 KiB | not read | unlimited | - | - | 3 | **none** |
+| [schema_migrations](#timescaledb-market-migrations-schema-migrations) | timescaledb | operational | not read | not read | 32 KiB | not read | unlimited | - | - | 4 | **none** |
 | [schwab_asset_types](#timescaledb-market-public-schwab-asset-types) | timescaledb | irreplaceable | 13,886 | - | 1.8 MiB | - | unlimited | - | - | 1 | alerted |
 | [securities](#timescaledb-market-public-securities) | timescaledb | irreplaceable | 13,356 | - | 2.2 MiB | - | unlimited | - | - | 1 | not alerted |
 | [security_id_runs](#timescaledb-market-public-security-id-runs) | timescaledb | irreplaceable | 14 | - | 40 KiB | - | unlimited | - | - | 2 | not alerted |
@@ -3222,7 +3222,7 @@ Limitations: No receipt stamp and no primary key; `time` is the only clock and d
 
 The ledger of numbered SQL migrations the timescaledb-migrate Job has applied, with the checksum of each file.
 The migration runner reads it to skip applied files and to fail on a file edited after it was applied; read by hand to see what a database has.
-Limitations: Row-level security is on with no policy, so the application roles cannot read or write it; only the superuser Job and operators can. It sits in its own schema `migrations`, not public.
+Limitations: Row-level security is on. go-market-store's login may read the column `name` (migration 042) and write nothing; no other application login can read it. It sits in its own schema `migrations`, not public.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -3232,7 +3232,7 @@ Limitations: Row-level security is on with no policy, so the application roles c
 | Replaceability | operational |
 | Producer | timescaledb-migrate Job (ArgoCD PostSync), k8s/apps/schwab/timescaledb/files/migrate.sh, which creates the schema and table and inserts one row per applied file |
 | Transport | direct, psql in the Job |
-| Readers | timescaledb-migrate Job, to skip applied files and detect drift (k8s/apps/schwab/timescaledb/files/migrate.sh); operators by hand, SELECT over kubectl exec (docs/timescaledb-migrations.md); scripts/ci-tests/timescaledb-migrations-db-test.sh |
+| Readers | timescaledb-migrate Job, to skip applied files and detect drift (k8s/apps/schwab/timescaledb/files/migrate.sh); go-market-store's PreSync Job, to hold an update until the migrations it needs have run (k8s/apps/schwab/go-market-store/templates/wait-for-migrations.yaml); operators by hand, SELECT over kubectl exec (docs/timescaledb-migrations.md); scripts/ci-tests/timescaledb-migrations-db-test.sh |
 | Clock | event: applied_at, receipt: none |
 | Policy | retention: none, compression: none |
 | Aging | tier: hot, until: forever; tier: compressed, after: never; tier: deleted, after: never |

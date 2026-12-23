@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: The ledger of numbered SQL migrations the timescaledb-migrate Job has applied, with the checksum of each file.
   usage: The migration runner reads it to skip applied files and to fail on a file edited after it was applied; read by hand to see what a database has.
-  limitations: Row-level security is on with no policy, so the application roles cannot read or write it; only the superuser Job and operators can. It sits in its own schema `migrations`, not public.
+  limitations: Row-level security is on. go-market-store's login may read the column `name` (migration 042) and write nothing; no other application login can read it. It sits in its own schema `migrations`, not public.
 servers:
   - server: timescaledb
     type: postgresql
@@ -37,6 +37,7 @@ customProperties:
   - property: readers
     value:
       - timescaledb-migrate Job, to skip applied files and detect drift (k8s/apps/schwab/timescaledb/files/migrate.sh)
+      - go-market-store's PreSync Job, to hold an update until the migrations it needs have run (k8s/apps/schwab/go-market-store/templates/wait-for-migrations.yaml)
       - operators by hand, SELECT over kubectl exec (docs/timescaledb-migrations.md)
       - scripts/ci-tests/timescaledb-migrations-db-test.sh
   - property: clock
