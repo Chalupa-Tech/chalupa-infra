@@ -33,21 +33,23 @@ WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
 rclone encrypts names and contents in the pod, so neither MinIO nor the NAS holds anything readable.
 Sharadar's written yes is for encrypted backups on our own servers, so the bucket is not in the off-site copy.
 
-- It never overwrites: a file that differs from its backup fails the Job, and the backup keeps the earlier one. It also fails when a pull that was backed up is gone from the volume. `SharadarBackupMissing` fires 50 hours after the last success.
+- It first reads every file against its recorded hash (`files/check_files.py`: tables by their pull's manifest, diffs by their names), and copies nothing if one is damaged.
+- It never overwrites, and it fails when the volume and the bucket do not hold the same files, or when an object was written with another password. `SharadarBackupMissing` fires 50 hours after the last success.
+- `backup.expectPulls` in `values.yaml` names the pulls that must be there: add each new one.
 - The digests and results are not in it; they are made again from the pulls.
 - The keys are at `secret/sharadar/backup` in OpenBao, seeded from Ansible Vault (`vault_minio_sharadar_backup_secret_key`, `vault_sharadar_backup_crypt_password`, `vault_sharadar_backup_crypt_salt`). A restore after losing OpenBao takes them from Ansible Vault; after losing fw1, any MinIO over the same NAS directory serves the bucket. Losing the volume and the NAS together loses the pulls.
 
-**Prove a restore** (any time; it does not touch the pulls). It reads the start of every stored object to see that it is encrypted, fetches the backup into a scratch volume, checks every table against its pull's manifest and every diff against its hash, and the scratch volume goes with the Job a day later:
+**Prove a restore** (any time; it does not touch the pulls). It reads the start of every stored object to see that it is encrypted, fetches the backup into a scratch volume, checks every file there as above, and the scratch volume goes with the Job a day later:
 
 ```
 kubectl -n sharadar create job --from=cronjob/restore-check restore-check-1
 kubectl -n sharadar logs -f job/restore-check-1 -c rclone
-kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends RESTORE CHECK OK
+kubectl -n sharadar logs -f job/restore-check-1 -c check      # ends FILES OK
 ```
 
-**Put files back.** The same Job on the real claim fetches what is missing or differs, then checks it all.
+**Put files back.** The same Job on the real claim fetches every file again, over what is there, then checks it all.
 After losing the volume, first give the claim a new, empty one (`docs/runbooks/longhorn-backups.md`, "Restore", the part on `sharadar/sharadar-data`).
-A damaged file is replaced, so look at why it changed first:
+It writes over the damaged file, so look at why that changed first:
 
 ```
 kubectl -n sharadar create job --from=cronjob/restore-check put-back-1 --dry-run=client -o json \

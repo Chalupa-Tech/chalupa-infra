@@ -1,7 +1,8 @@
 {{- /*
 The pull files and the diffs, encrypted, to a bucket of their own on MinIO (platform phase 98b):
-`backup` every night, and `restore-check`, a suspended template the operator starts, which fetches
-the backup into a scratch volume and checks every file. README: "backup".
+`backup` every night, which checks every file against its recorded hash and then copies; and
+`restore-check`, a suspended template the operator starts, which fetches the backup into a scratch
+volume and checks every file there. README: "backup".
 */}}
 {{- $v := .Values }}
 {{- $b := .Values.backup }}
@@ -90,57 +91,11 @@ spec:
             fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
               type: RuntimeDefault
-          {{ ternary "initContainers" "containers" $restore }}:
-            - name: rclone
-              image: {{ $b.rcloneImage | quote }}
-              command: ["/bin/sh", "/scripts/backup.sh", {{ $mode | quote }}, {{ $v.storage.mountPath | quote }}]
-              env:
-                - name: BACKUP_STORE
-                  value: "minio:{{ $b.bucket }}"
-                - name: RCLONE_CONFIG_MINIO_ENDPOINT
-                  value: {{ $b.minioEndpoint | quote }}
-                - name: RCLONE_CONFIG
-                  value: /tmp/rclone.conf
-                - name: RCLONE_CACHE_DIR
-                  value: /tmp/rclone-cache
-                - name: HOME
-                  value: /tmp
-              securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
-              resources:
-                {{- toYaml $b.resources | nindent 16 }}
-              volumeMounts:
-                - {name: scripts, mountPath: /scripts, readOnly: true}
-                - {name: creds, mountPath: /creds, readOnly: true}
-                - {name: data, mountPath: {{ $v.storage.mountPath }}, readOnly: {{ not $restore }}}
-                - {name: tmp, mountPath: /tmp}
-          {{- if $restore }}
+          # The same two steps in either order: check then copy, or fetch then check.
+          initContainers:
+            {{- include (ternary "sharadar.rclone" "sharadar.check" $restore) (dict "v" $v "mode" $mode) | nindent 12 }}
           containers:
-            - name: check
-              image: "{{ $v.image.registry }}/{{ $v.image.repository }}:{{ $v.image.tag }}"
-              imagePullPolicy: IfNotPresent
-              command: ["python", "/scripts/restore_check.py"]
-              args: {{ toJson $b.expectPulls }}
-              env:
-                - name: SHARADAR_DATA_DIR
-                  value: {{ $v.storage.mountPath | quote }}
-                - name: TMPDIR
-                  value: /tmp
-              securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
-              resources:
-                {{- toYaml $b.resources | nindent 16 }}
-              volumeMounts:
-                - {name: scripts, mountPath: /scripts, readOnly: true}
-                - {name: data, mountPath: {{ $v.storage.mountPath }}}
-                - {name: tmp, mountPath: /tmp}
-          {{- end }}
+            {{- include (ternary "sharadar.check" "sharadar.rclone" $restore) (dict "v" $v "mode" $mode) | nindent 12 }}
           volumes:
             - name: scripts
               configMap:
@@ -170,4 +125,53 @@ spec:
             - name: tmp
               emptyDir:
                 sizeLimit: 64Mi
+{{- end }}
+
+{{- define "sharadar.rclone" }}
+{{- $b := .v.backup }}
+- name: rclone
+  image: {{ $b.rcloneImage | quote }}
+  command: ["/bin/sh", "/scripts/backup.sh", {{ .mode | quote }}, {{ .v.storage.mountPath | quote }}]
+  env:
+    - name: BACKUP_STORE
+      value: "minio:{{ $b.bucket }}"
+    - name: RCLONE_CONFIG_MINIO_ENDPOINT
+      value: {{ $b.minioEndpoint | quote }}
+    - name: RCLONE_CONFIG
+      value: /tmp/rclone.conf
+    - name: RCLONE_CACHE_DIR
+      value: /tmp/rclone-cache
+    - name: HOME
+      value: /tmp
+  {{- include "sharadar.confined" . | nindent 2 }}
+    - {name: creds, mountPath: /creds, readOnly: true}
+    - {name: data, mountPath: {{ .v.storage.mountPath }}, readOnly: {{ eq .mode "backup" }}}
+{{- end }}
+
+{{- define "sharadar.check" }}
+- name: check
+  image: "{{ .v.image.registry }}/{{ .v.image.repository }}:{{ .v.image.tag }}"
+  imagePullPolicy: IfNotPresent
+  command: ["python", "/scripts/check_files.py"]
+  args: {{ toJson .v.backup.expectPulls }}
+  env:
+    - name: SHARADAR_DATA_DIR
+      value: {{ .v.storage.mountPath | quote }}
+    - name: TMPDIR
+      value: /tmp
+  {{- include "sharadar.confined" . | nindent 2 }}
+    - {name: data, mountPath: {{ .v.storage.mountPath }}, readOnly: true}
+{{- end }}
+
+{{- define "sharadar.confined" }}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+resources:
+  {{- toYaml .v.backup.resources | nindent 2 }}
+volumeMounts:
+  - {name: scripts, mountPath: /scripts, readOnly: true}
+  - {name: tmp, mountPath: /tmp}
 {{- end }}

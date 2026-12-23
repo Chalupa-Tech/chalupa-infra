@@ -1,7 +1,8 @@
 ---
 # The Sharadar pull files and the Jobs that read them (data-estate phase 3f):
-# moved here from k8s/apps/schwab/sharadar. Nothing runs on its own: each
-# CronJob is a suspended template, and the operator starts a run with
+# moved here from k8s/apps/schwab/sharadar. Only `backup` (nightly) and `reconcile`
+# (Sundays) run on their own: every other CronJob is a suspended template, and the
+# operator starts a run with
 #   kubectl -n sharadar create job --from=cronjob/<template> <name>
 # No session can start one, or read its log or its volume.
 image:
@@ -35,8 +36,9 @@ backup:
   # access_key, secret_key, crypt_password, crypt_salt, from Ansible Vault
   # (control-plane-backups.yml --tags sharadar-backup).
   secretPath: secret/data/sharadar/backup
-  # restore-check: the pulls it must find (it checks every other one too), and its scratch volume.
-  # The files were 7.1 GB on 2026-12-20; two replicas of this are taken while it runs.
+  # The pulls both Jobs must find finished; they check every other finished one too. Add each new pull.
+  # restoreSize: restore-check's scratch volume. The files were 7.1 GB on 2026-12-20: raise it before
+  # they pass 10, or the restore stops on a full disk. Two replicas of it are taken while it runs.
   expectPulls: [p1, x1, p2]
   restoreSize: 12Gi
   resources:

@@ -1432,8 +1432,9 @@ spec:
             description: "kube_persistentvolumeclaim_info has had no series for this claim for 2h, so LonghornBackupMissing cannot tell which volume to check; it drops the claim 6h after the series stops. Check that the claim exists under this name and that kube-state-metrics is scraped; if the claim was renamed, update both rules: docs/runbooks/longhorn-backups.md in chalupa-infra."
 
         # The encrypted backup of the Sharadar files (platform phase 98b): the
-        # nightly Job `backup` in namespace sharadar. The Job fails when a file
-        # is damaged, missing or not copied, so a success is a whole backup.
+        # nightly Job `backup` in namespace sharadar. The Job reads every file
+        # against its recorded hash, then compares the volume with the bucket,
+        # so a success is a whole backup.
         # 50h: one missed night is allowed, since a load can hold the volume.
         # The `or` keeps a CronJob that is gone, or never ran, from being quiet.
         - alert: SharadarBackupMissing
@@ -1445,7 +1446,7 @@ spec:
             severity: warning
           annotations:
             summary: "The Sharadar files have had no whole backup in 50h"
-            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup that holds all of them. Read the newest `backup` Job's log as the operator: `FAIL:` lines name a damaged or missing file (restore that file, do not re-run over it), anything else is MinIO on fw1 or the volume held by another Job. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
+            description: "CronJob sharadar/backup has not succeeded in 50 hours, or has no record of a success. The pulls cannot be downloaded again, and this is the only backup that holds all of them. Read the newest `backup` Job as the operator. Container `check` failed: a file on the volume is damaged or missing, and its log names it; put it back from the backup. Container `rclone` failed: its ERROR lines say whether MinIO on fw1 could not be reached or a file differs. Never started: another Job holds the volume. k8s/apps/sharadar/jobs/README.md, \"backup\", in chalupa-infra."
 
         # cause low-room: room left to promise on a node's best disk, which is
         # its size, less the reserve, less the full size of every replica on

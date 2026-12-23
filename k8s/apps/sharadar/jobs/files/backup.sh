@@ -10,7 +10,9 @@
 #
 # No lock is taken. A finished pull is never written again and a diff is named by its own hash,
 # so a file that differs from its backup is damage: --immutable fails on it and leaves the backup
-# as it was. An unfinished pull is skipped until its manifest says complete.
+# as it was. rclone sees a file's size and date only; check_files.py has read every file against its
+# recorded hash before this runs, so nothing damaged is copied. An unfinished pull is skipped until
+# its manifest says complete.
 # Nothing here deletes, and the MinIO user cannot.
 set -eu
 
@@ -34,16 +36,28 @@ export RCLONE_CONFIG_BACKUP_PASSWORD RCLONE_CONFIG_BACKUP_PASSWORD2
 bad=0
 fail() { echo "FAIL: $*"; bad=1; }
 
-copy() { # a directory under DIR; the names left out are files still being written
-  set -- "$1" --exclude '*.tmp' --exclude '*.part' --exclude '*.writing'
+# rclone passes over a name it cannot decrypt and still exits 0, so objects written with another
+# password would be missing without a word. Every stored object must have a name we can read.
+readable() {
+  stored=$(rclone lsf -R --files-only "$store")
+  named=$(rclone lsf -R --files-only backup: 2>/dev/null)
+  stored=$(printf '%s' "$stored" | grep -c '' || true)
+  named=$(printf '%s' "$named" | grep -c '' || true)
+  [ "$stored" = "$named" ] ||
+    { echo "FAIL: $stored objects are stored and $named can be decrypted: this is not the password they were written with"; exit 1; }
+}
+
+copy() { # a directory under DIR; the names left out are files still being written (check_files.py WRITING)
+  set -- "$1" --exclude '*.tmp' --exclude '*.part' --exclude '*.writing' --exclude '*.pending'
   sub=$1; shift
   rclone copy "$dir/$sub" "backup:$sub" --immutable --transfers 2 --stats-one-line -v "$@" ||
-    { fail "$sub: not copied whole, or a file differs from its backup"; return 0; }
-  rclone check "$dir/$sub" "backup:$sub" --one-way --size-only "$@" || fail "$sub: the backup lacks a file"
+    { fail "$sub: rclone's ERROR lines above say why: the store could not be written, or a file differs from its backup"; return 0; }
+  rclone check "$dir/$sub" "backup:$sub" --size-only "$@" || fail "$sub: the volume and the backup do not hold the same files"
 }
 
 case $mode in
   backup)
+    readable
     held=$(rclone lsf -R --dirs-only --max-depth 2 backup:)
     finished=" "
     for manifest in "$dir"/pulls/*/manifest.json; do
@@ -63,7 +77,12 @@ case $mode in
         *) fail "pull $pull is in the backup, but the volume has no finished copy of it" ;;
       esac
     done
-    [ ! -d "$dir/diffs" ] || copy diffs
+    if [ -d "$dir/diffs" ]; then
+      copy diffs
+    elif printf '%s\n' "$held" | grep -qx 'diffs/'; then
+      fail "the backup has diffs, and the volume has none"
+    fi
+    readable
     ;;
   restore)
     list=$(rclone lsf -R --files-only "$store")
@@ -71,12 +90,15 @@ case $mode in
     n=0
     while IFS= read -r object; do
       # rclone's crypt format starts with this; a file stored as it was would not.
-      [ "$(rclone cat --head 6 "$store/$object")" = RCLONE ] || fail "$object is not encrypted"
+      start=$(rclone cat --head 6 "$store/$object") || { fail "$object could not be read"; continue; }
+      [ "$start" = RCLONE ] || fail "$object is not encrypted"
       n=$((n + 1))
     done <<LIST
 $list
 LIST
     echo "$n stored objects read; all encrypted unless named above"
+    [ "$bad" = 0 ] || exit 1
+    readable
     # --ignore-times: put back over a damaged file, one of the same size and date is fetched too.
     rclone copy backup: "$dir" --ignore-times --transfers 2 --stats-one-line -v || fail "the restore did not finish"
     ;;
