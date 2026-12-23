@@ -2991,27 +2991,46 @@ out="$(migrate 2>&1)" || fail "043 did not apply again: $out"
 echo "== which companies issue Schedule K-1s: three columns on the listing rows and their view (045)"
 run045="$(sql "SELECT gen_random_uuid()")"
 sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, status) VALUES ('$run045', '2091-04-14', 'loading')"
-row045() { # row045 SOURCE SYMBOL STATUS-as-SQL [BASIS-as-SQL ACCESSION-as-SQL]
+row045() { # row045 SOURCE SYMBOL STATUS BASIS ACCESSION, each of the last three as SQL
   sql "INSERT INTO listing_snapshots (run_id, snapshot_date, source, symbol, security_class, k1_status, k1_basis, k1_accession, raw, received_at)
-       VALUES ('$run045', '2091-04-14', '$1', '$2', 'other', $3, ${4:-'report'}, ${5:-'0-1'}, '{}', now())"; }
-for word in issuer corporation undecided none; do row045 sec_company_tickers "S$word" "'$word'" || fail "045: an SEC row's $word was refused"; done
-for word in candidate none; do row045 otherlisted "X$word" "'$word'" || fail "045: an exchange row's $word was refused"; done
-row045 sec_company_tickers SNULL NULL NULL NULL || fail "045: a row without the fact was refused"
-for bad in "sec_company_tickers candidate" "otherlisted issuer" "nasdaqlisted corporation" "sec_company_tickers maybe"; do
-  if out="$(row045 "${bad% *}" BAD "'${bad#* }'" 2>&1)"; then fail "045: '${bad#* }' was stored on a row of ${bad% *}"; fi
-  grep -q listing_snapshots_k1_status_check <<<"$out" || fail "045: wrong refusal of $bad: $out"
-done
-for half in "NULL 'report' '0-1'" "NULL NULL '0-1'" "'issuer' NULL NULL" "'corporation' 'report' NULL"; do
-  read -r -a cols <<<"$half"
-  if out="$(row045 sec_company_tickers HALF "${cols[@]}" 2>&1)"; then fail "045: half a fact was stored: $half"; fi
-  grep -q listing_snapshots_k1_status_check <<<"$out" || fail "045: wrong refusal of $half: $out"
-done
-row045 sec_company_tickers SNULL2 "'undecided'" "'no_report'" NULL || fail "045: a company with no report was refused"
+       VALUES ('$run045', '2091-04-14', '$1', '$2', 'other', $3, $4, $5, '{}', now())"; }
+# What go-event-feed sends; go-market-store's tests compare the check with its own list on every combination.
+while read -r source symbol status basis accession; do
+  row045 "$source" "$symbol" "$status" "$basis" "$accession" || fail "045: $source $status/$basis was refused"
+done <<'EOS'
+sec_company_tickers Sissuer 'issuer' 'report' '0-1'
+sec_company_tickers Scorporation 'corporation' 'report' '0-1'
+sec_company_tickers Sreviewed 'corporation' 'reviewed' '0-1'
+sec_company_tickers Sreviewed2 'corporation' 'reviewed' NULL
+sec_company_tickers Ssilent 'undecided' 'silent' '0-1'
+sec_company_tickers Sunclear 'undecided' 'unclear' '0-1'
+sec_company_tickers Snoreport 'undecided' 'no_report' NULL
+sec_company_tickers Snotread 'undecided' 'not_read' NULL
+sec_company_tickers Snone 'none' 'no_sign' NULL
+sec_company_tickers SNULL NULL NULL NULL
+otherlisted Xcandidate 'candidate' 'name' NULL
+otherlisted Xnone 'none' 'no_sign' NULL
+EOS
+while read -r source status basis accession; do
+  if out="$(row045 "$source" BAD "$status" "$basis" "$accession" 2>&1)"; then fail "045: $source $status/$basis/$accession was stored"; fi
+  grep -q listing_snapshots_k1_status_check <<<"$out" || fail "045: wrong refusal of $source $status/$basis: $out"
+done <<'EOS'
+sec_company_tickers 'candidate' 'name' NULL
+sec_company_tickers 'maybe' 'report' '0-1'
+sec_company_tickers 'corporation' 'not_read' NULL
+sec_company_tickers 'corporation' 'report' NULL
+sec_company_tickers 'corporation' 'report' ''
+sec_company_tickers 'undecided' 'unclear' NULL
+sec_company_tickers 'issuer' NULL NULL
+sec_company_tickers NULL 'report' '0-1'
+otherlisted 'issuer' 'report' '0-1'
+nasdaqlisted 'corporation' 'report' '0-1'
+EOS
 have045() { sql "SELECT string_agg(symbol || ' ' || coalesce(k1_status, '-'), ', ' ORDER BY symbol) FROM ${1:-listing_snapshots} WHERE snapshot_date = '2091-04-14'"; }
-want045="SNULL -, SNULL2 undecided, Scorporation corporation, Sissuer issuer, Snone none, Sundecided undecided, Xcandidate candidate, Xnone none"
-[ "$(sql "SELECT count(*) FROM listing_snapshots WHERE run_id = '$run045'")" = 8 ] || fail "045: rows stored"
+want045="SNULL -, Scorporation corporation, Sissuer issuer, Snone none, Snoreport undecided, Snotread undecided, Sreviewed corporation, Sreviewed2 corporation, Ssilent undecided, Sunclear undecided, Xcandidate candidate, Xnone none"
+[ "$(sql "SELECT count(*) FROM listing_snapshots WHERE run_id = '$run045'")" = 12 ] || fail "045: rows stored"
 sql "INSERT INTO listing_snapshot_runs (run_id, snapshot_date, row_counts, status, completed_at)
-     VALUES ('$run045', '2091-04-14', '{\"sec_company_tickers\": 6, \"otherlisted\": 2}', 'complete', now())"
+     VALUES ('$run045', '2091-04-14', '{\"sec_company_tickers\": 10, \"otherlisted\": 2}', 'complete', now())"
 [ "$(sql "SELECT string_agg(symbol || ' ' || coalesce(k1_status, '-'), ', ' ORDER BY symbol COLLATE \"C\") FROM listing_snapshots_latest WHERE snapshot_date = '2091-04-14'")" = "$want045" ] || fail "045: the view gives $(have045 listing_snapshots_latest)"
 sql "DELETE FROM migrations.schema_migrations WHERE name = '045_k1_issuers.sql'"
 before045="$(have045)"
