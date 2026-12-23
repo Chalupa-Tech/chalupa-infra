@@ -27,7 +27,9 @@
 
 # A prefix moved to a peer is dead until that peer has its half. So a peer that
 # gains one, and every peer if this node's own key changes, must be changed in
-# the same batch. A run that leaves one out (CI cannot reach tpi1, a --limit
+# the same batch. So must the two ends of a port change when one of them is
+# behind a NAT that lets in only the port it has sent to (it has no endpoint
+# here, it dials us): until both have it the tunnel is dead. A run that leaves one out (CI cannot reach tpi1, a --limit
 # too narrow, a wg_serial too low) stops here, before anything is written.
 - name: Find the peers that must change together with this gateway
   ansible.builtin.shell: |
@@ -38,6 +40,14 @@
     {% for prefix in peer.allowed_ips %}
     [ "$own" = '{{ wg_public_key }}' ] && grep -qxF '{{ peer.public_key }} {{ prefix }}' <<<"$live" || echo '{{ peer.name }}'
     {% endfor %}
+    {% endfor %}
+    port=$(wg show {{ wg_interface }} listen-port 2>/dev/null)
+    {% for peer in wg_peers %}
+    {% if not peer.endpoint | default('') %}
+    [ "$port" = '{{ wg_listen_port }}' ] || echo '{{ peer.name }}'
+    {% elif not (hostvars[peer.name].wg_peers | selectattr('name', 'eq', inventory_hostname) | first).endpoint | default('') %}
+    grep -qxF 'Endpoint = {{ peer.endpoint }}' /etc/wireguard/{{ wg_interface }}.conf || echo '{{ peer.name }}'
+    {% endif %}
     {% endfor %}
     exit 0
   args:

@@ -48,6 +48,9 @@ def with_peer(host, peer, nets):
     return {**REPO, host: {**REPO[host], peer: nets}}
 
 
+# dpi3 on another port than the repo's, as before its move: what tpi1, which is
+# behind a NAT, dials it on.
+OLD_PORT = {"dpi3": 51821}
 # name: (live state, running key by host if not the repo's, batch, who refuses)
 GUARD = {
     "the three changed gateways together": (HUB, {}, ["dpi3", "oracle1", "tpi1"], []),
@@ -56,6 +59,15 @@ GUARD = {
     "an old gateway alone": (HUB, {}, ["tpi1"], ["tpi1"]),
     "nothing moved, one gateway": (REPO, {}, ["oracle1"], []),
     "a new key on one gateway alone": (REPO, {"dpi2": "old"}, ["dpi2"], ["dpi2"]),
+}
+# The same with dpi3 still on its old port and dialled there.
+MOVE = {
+    "dpi3 alone": (["dpi3"], ["dpi3"]),
+    "tpi1 alone": (["tpi1"], ["tpi1"]),
+    "dpi3 and tpi1": (["dpi3", "tpi1"], []),
+    "CI's reach, without tpi1": (["dpi2", "dpi3", "oracle1"], ["dpi3"]),
+    "oracle1 alone, which has a public address": (["oracle1"], []),
+    "dpi2, which has no part in it": (["dpi2"], []),
 }
 # name: (live state, who fails)
 VERIFY = {
@@ -161,8 +173,12 @@ def named(tasks, *names):
     return found
 
 
-def run(tasks, live, keys, batch, **extra):
-    """Run the tasks on the batch; return the hosts that failed and the output."""
+def run(tasks, live, keys, batch, ports=None, **extra):
+    """Run the tasks on the batch; return the hosts that failed and the output.
+
+    ports: the port a gateway listens on, and is dialled on, where not the repo's.
+    """
+    ports = ports or {}
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         hosts = {}
@@ -170,6 +186,10 @@ def run(tasks, live, keys, batch, **extra):
             (tmp / host).mkdir()
             (tmp / host / "allowed-ips").write_text(wg(live.get(host, {})))
             (tmp / host / "public-key").write_text(keys.get(host, KEY[host]) + "\n" if host in live else "")
+            (tmp / host / "listen-port").write_text(f"{ports.get(host, facts['wg_listen_port'])}\n")
+            (tmp / host / "wg0.conf").write_text("".join(
+                f"Endpoint = {p['endpoint'].split(':')[0]}:{ports.get(p['name'], p['endpoint'].split(':')[1])}\n"
+                for p in facts["wg_peers"] if p.get("endpoint")))
             hosts[host] = {**facts, "wg_interface": "wg0", "wg_gateway_apply": True, **extra}
         (tmp / "wg").write_text(f'#!/bin/bash\n[ "$1 $2" = "show wg0" ] && cat "{tmp}/$WG_HOST/$3"\n')
         (tmp / "wg").chmod(0o755)
@@ -177,6 +197,8 @@ def run(tasks, live, keys, batch, **extra):
             "hosts": hosts,
             "vars": {"ansible_connection": "local", "ansible_remote_tmp": str(tmp / "r"),
                      "ansible_python_interpreter": sys.executable}}}))
+        tasks = yaml.safe_load(yaml.safe_dump(tasks, width=10**6).replace(
+            "/etc/wireguard/{{ wg_interface }}.conf", f"{tmp}/$WG_HOST/wg0.conf"))
         (tmp / "play.yml").write_text(yaml.safe_dump([{
             "hosts": "all", "gather_facts": False, "tasks": tasks,
             "environment": {"WG_HOST": "{{ inventory_hostname }}", "PATH": f"{tmp}:{os.environ['PATH']}"}}]))
@@ -212,6 +234,10 @@ def main():
     for name, (live, changes, want) in HOW.items():
         got, out = how(live, changes)
         print(f"{'ok  ' if got == want else 'FAIL'} how: {name}: {want}" + ("" if got == want else f", got {got}\n{out}"))
+        bad += got != want
+    for name, (batch, want) in MOVE.items():
+        got, out = run(preflight, REPO, {}, batch, ports=OLD_PORT)
+        print(f"{'ok  ' if got == want else 'FAIL'} move: {name}" + ("" if got == want else f": refused by {got}, want {want}\n{out}"))
         bad += got != want
     cases = [(f"apply: {n}", preflight, *c) for n, c in GUARD.items()]
     cases += [(f"verify: {n}", verify, live, {}, sorted(GATEWAYS), want) for n, (live, want) in VERIFY.items()]
