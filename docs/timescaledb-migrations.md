@@ -154,7 +154,7 @@ DELETE FROM price_fetches            WHERE source = 'schwab';
 COMMIT;
 ```
 
-A migration that changes rows of a finished fetch, as 019 did, takes the same lock and deletes every row of that source and symbol from the first two tables in the same transaction, not only the changed fetch's: a pair of fetches is stored with the newer one's fingerprint, so it comes back only when that one is computed again.
+Whatever else changes or deletes rows of a finished fetch (a migration, as 019 did, or a deletion by subscription) takes the same lock and deletes every row of that source and symbol from the first two tables in the same transaction, not only the changed fetch's: a pair of fetches is stored with the newer one's fingerprint, so it comes back only when that one is computed again.
 The job `price_fingerprints_fill` (migration 049) then computes them; without the delete, the stored fingerprint no longer matches the rows.
 
 To pause that job when the database needs to be quiet, and with `true` to resume it (a run under way ends within about 4 minutes):
