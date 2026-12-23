@@ -302,7 +302,7 @@ COMMENT ON COLUMN public.statement_fetch_counts.unchanged IS 'facts already stor
 COMMENT ON COLUMN public.statement_fetch_counts.removed IS 'facts stored earlier and no longer listed';
 COMMENT ON COLUMN public.statement_fetch_counts.counted_at IS 'when the counts were found to add up';
 COMMENT ON FUNCTION public.statement_concepts_words_once() IS 'refuses a change to a concept that already has its words';
-COMMENT ON VIEW public.statement_facts IS 'statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.';
+COMMENT ON VIEW public.statement_facts IS 'Used for: company fundamentals by when they were public. statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.';
 COMMENT ON COLUMN public.statement_facts.cik IS 'the filer''s SEC company number';
 COMMENT ON COLUMN public.statement_facts.taxonomy IS 'us-gaap, ifrs-full, dei and the SEC''s small ones (srt, ecd, ffd, cef, invest and others)';
 COMMENT ON COLUMN public.statement_facts.concept IS 'the concept''s name (Assets)';

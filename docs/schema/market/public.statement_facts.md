@@ -2,7 +2,7 @@
 
 ## Description
 
-statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.
+Used for: company fundamentals by when they were public. statement_values with names and known_at, when each version could first be read; NULL known_at: never use the row. For one filer at one time use statement_facts_as_of.
 
 <details>
 <summary><strong>Table Definition</strong></summary>
