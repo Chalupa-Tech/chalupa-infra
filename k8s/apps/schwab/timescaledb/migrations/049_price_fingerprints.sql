@@ -17,7 +17,7 @@
 -- changed formula is a new rule, never a new value under this one. raw_daily fetches are left out: they have no one
 -- symbol, and the rig computes theirs itself, as it does for any fetch with no row here.
 --
--- A fetch whose rows are not the number it declared gets no row here, and a warning in the server's log each time
+-- A fetch whose rows, or those of the fetch it replaced, are not the number declared gets no row here, and a warning in the server's log each time
 -- it is tried. The job takes the missing ones in random order, so such fetches cannot keep the others waiting.
 --
 -- Pause:  SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE proc_name = 'price_fingerprints_fill';
@@ -73,6 +73,9 @@ DECLARE
   older     uuid;
   members   uuid[];
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN   -- as 015's guards: an older snapshot could still see what a purge took
+    RAISE EXCEPTION 'price fingerprints need READ COMMITTED' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
   SELECT * INTO f FROM public.price_fetches p
    WHERE p.fetch_id = p_fetch_id AND p.status = 'complete' AND p.kind IN ('full', 'append') AND p.row_count > 0;
   IF NOT FOUND THEN
@@ -115,6 +118,11 @@ BEGIN
    ORDER BY e.completed_at DESC, e.fetch_id DESC LIMIT 1;
   members := older || ARRAY(SELECT a.fetch_id FROM public.price_fetches a
                              WHERE a.status = 'complete' AND a.kind = 'append' AND a.base_fetch_id = older);
+  IF (SELECT count(*) FROM public.price_daily d WHERE d.source = f.source AND d.symbol = f.symbol AND d.fetch_id = ANY (members))
+     <> (SELECT sum(m.row_count) FROM public.price_fetches m WHERE m.status = 'complete' AND m.fetch_id = ANY (members)) THEN
+    RAISE EXCEPTION 'price fetch % replaced one that lost rows since it completed: nothing is stored', f.fetch_id
+      USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
   INSERT INTO public.price_superseded_days (older_fetch_id, newer_fetch_id, source, symbol, days)
   SELECT m.id, f.fetch_id, f.source, f.symbol, coalesce(array_agg(o.trade_date ORDER BY o.trade_date) FILTER (WHERE o.trade_date IS NOT NULL), '{}')
     FROM unnest(members) AS m(id)

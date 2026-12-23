@@ -815,6 +815,24 @@ PGOPTIONS="$odd049" sql "CALL run_job($(job049))" || fail "049: the job failed"
 before049="$(sql "SELECT md5(string_agg(p::text, '' ORDER BY p::text)) FROM price_fetch_fingerprints p")"
 sql "CALL run_job($(job049))"
 [ "$(sql "SELECT md5(string_agg(p::text, '' ORDER BY p::text)) FROM price_fetch_fingerprints p")" = "$before049" ] || fail "049: a second run changed the rows"
+# A symbol where each part of the formula shows: an empty first fetch, four different prices, rows stored out of date
+# order, a row known only after its fetch completed, a subscription, and an append with a day the next full fetch lacks.
+K0=49000000-0000-0000-0000-000000000020 K1=49000000-0000-0000-0000-000000000021 K2=49000000-0000-0000-0000-000000000022 K3=49000000-0000-0000-0000-000000000023
+rich049() {  # fetch_id date open assumed_known_at [subscription]
+  echo "INSERT INTO price_daily (source, symbol, trade_date, open, high, low, close, volume, adjustment, fetch_id, received_at, assumed_known_at, row_hash, subscription_id)
+        VALUES ('schwab', 'RICH', $2, $3, $3 + 3, $3 - 1, $3 + 0.50, 100, 'split', '$1', now(), $4, decode(repeat('00', 32), 'hex'), ${5:-NULL});"
+}
+strich049() { st "$@" | sed "s/'TST'/'RICH'/"; echo ";"; }
+late049="now() + INTERVAL '1 year'"
+pw "$(strich049 "$K0" full loading NULL NULL NULL; strich049 "$K0" full complete 0 NULL NULL)"
+pw "$(strich049 "$K1" full loading NULL NULL NULL; rich049 "$K1" "$d3" 12 "$d3"; rich049 "$K1" "$d1" 10 "$d1" "'sub-1'"; rich049 "$K1" "$d2" 11 "$d2"; strich049 "$K1" full complete 3 "$d1" "$d3")"
+pw "$(strich049 "$K2" append loading NULL NULL NULL "$K1"; rich049 "$K2" "$d4" 13 "$late049"; strich049 "$K2" append complete 1 "$d4" "$d4" "$K1")"
+pw "$(strich049 "$K3" full loading NULL NULL NULL; rich049 "$K3" "$d2" 21 "$late049"; rich049 "$K3" "$d1" 20 "$d1"; strich049 "$K3" full complete 2 "$d1" "$d2")"
+sql "CALL price_fingerprints_fill(0, NULL)"
+[ "$(stored049 RICH | wc -l | tr -d ' ')" = 3 ] || fail "049: RICH has not three fingerprints: $(stored049 RICH)"
+[ "$(stored049 RICH)" = "$(rig049 RICH)" ] || fail "049: RICH stored: $(stored049 RICH); the rig's: $(rig049 RICH)"
+[ "$(sql "SELECT string_agg(right(older_fetch_id::text, 2) || ':' || (days = CASE older_fetch_id WHEN '$K1' THEN ARRAY[$d3] ELSE ARRAY[$d4] END)::text, ' ' ORDER BY older_fetch_id) FROM price_superseded_days WHERE symbol = 'RICH'")" = "21:true 22:true" ] \
+  || fail "049: RICH's days only the older fetches hold: $(sql "SELECT * FROM price_superseded_days WHERE symbol = 'RICH'")"
 # A fetch that lost a row after it completed has no fingerprint, and one fetch at a time the others still get theirs.
 B1=49000000-0000-0000-0000-000000000001 B2=49000000-0000-0000-0000-000000000002 B3=49000000-0000-0000-0000-000000000003
 for pair in "$B1 BADA" "$B2 GOOD" "$B3 FINE"; do
@@ -823,7 +841,9 @@ for pair in "$B1 BADA" "$B2 GOOD" "$B3 FINE"; do
   pw "$(st "$id" full complete 2 "$d1" "$d2" | sed "s/'TST'/'$sym'/")"
 done
 sql "SET price.allow_delete = on; DELETE FROM price_daily WHERE source = 'schwab' AND symbol = 'BADA' AND fetch_id = '$B1' AND trade_date = $d2"
-warned049="" left049=3
+warned049="$(sql "CALL price_fingerprints_fill(0, '{\"fetches\": 1}')" 2>&1)" || fail "049: a run of one fetch failed: $warned049"
+left049="$(missing049)"
+[ "$left049" -ge 2 ] || fail "049: a run of one fetch took more: $left049 of 3 left"
 for _ in $(seq 200); do
   warned049+="$(sql "CALL price_fingerprints_fill(0, '{\"fetches\": 1}')" 2>&1)" || fail "049: a run with a bad fetch failed: $warned049"
   left049="$(missing049)"; [ "$left049" -gt 1 ] || break
@@ -842,12 +862,26 @@ grep -q "$B1 has no fingerprint: .*holds 1 rows of the 2" <<<"$out" || fail "049
 grep -q "$B2 has no fingerprint: canceling statement due to lock timeout" <<<"$out" || fail "049: the run did not give up the blocked fetch: $out"
 [ "$(stored049 FINE)" = "$(rig049 FINE)" ] || fail "049: the healthy fetch was not stored in that run: $(stored049 FINE)"
 wait "$holder049"
-warned049="$(sql "CALL price_fingerprints_fill(0, NULL)" 2>&1)" || fail "049: a run with only a bad fetch failed: $warned049"
+sql "CALL price_fingerprints_fill(0, NULL)" 2>/dev/null
+[ "$(missing049)" = 1 ] || fail "049: a later run did not take the fetch that was blocked: $(missing049) left"
+# One fetch a run, and the bad one is the only one it may take: a run that looked at stored ones too would rarely name it.
+warned049="$(sql "CALL price_fingerprints_fill(0, '{\"fetches\": 1}')" 2>&1)" || fail "049: a run with only a bad fetch failed: $warned049"
 grep -q "$B1 holds 1 rows of the 2 it declared" <<<"$warned049" || fail "049: no warning names the bad fetch: $warned049"
 [ "$(stored049 GOOD)" = "$(rig049 GOOD)" ] || fail "049: GOOD stored: $(stored049 GOOD); the rig's: $(rig049 GOOD)"
 if out="$(sql "SELECT price_fingerprint_store('$R')" 2>&1)"; then fail "049: a raw_daily fetch was fingerprinted"; fi
-if out="$(sql "SELECT price_fingerprint_store('$E')" 2>&1)"; then fail "049: a loading fetch was fingerprinted"; fi
-grep -q "is not a complete full or append fetch" <<<"$out" || fail "049: a loading fetch: wrong failure: $out"
+grep -q "is not a complete full or append fetch" <<<"$out" || fail "049: a raw_daily fetch: wrong failure: $out"
+B4=49000000-0000-0000-0000-000000000004
+pw "$( { st "$B4" full loading NULL NULL NULL; echo ";"; row "$B4" "$d1" 10; echo ";"; st "$B4" full failed 1 "$d1" "$d1"; } | sed "s/'TST'/'GOOD'/")"
+if out="$(sql "SELECT price_fingerprint_store('$B4')" 2>&1)"; then fail "049: a failed fetch with its declared rows was fingerprinted"; fi
+grep -q "is not a complete full or append fetch" <<<"$out" || fail "049: a failed fetch: wrong failure: $out"
+if out="$(sql "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT price_fingerprint_store('$A')" 2>&1)"; then fail "049: a fingerprint under an older snapshot"; fi
+grep -q "need READ COMMITTED" <<<"$out" || fail "049: REPEATABLE READ: wrong failure: $out"
+# A refresh of the fetch that lost a row: its pair would lack that day, so nothing is stored for it either.
+B5=49000000-0000-0000-0000-000000000005
+pw "$( { st "$B5" full loading NULL NULL NULL; echo ";"; row "$B5" "$d1" 10; echo ";"; st "$B5" full complete 1 "$d1" "$d1"; } | sed "s/'TST'/'BADA'/")"
+if out="$(sql "SELECT price_fingerprint_store('$B5')" 2>&1)"; then fail "049: a pair with a fetch that lost rows was stored"; fi
+grep -q "replaced one that lost rows" <<<"$out" || fail "049: a pair with a fetch that lost rows: wrong failure: $out"
+[ -z "$(stored049 BADA)" ] || fail "049: BADA has a fingerprint: $(stored049 BADA)"
 # price_series gives what 015's own text gives, row for row and in its order, at and around every time that matters.
 [ "$(sql "SELECT prosrc LIKE '%price_series_fetches%' FROM pg_proc WHERE oid = 'public.price_series(text, timestamptz, text)'::regprocedure")" = t ] || fail "049: price_series does not ask price_series_fetches"
 awk '/^CREATE OR REPLACE FUNCTION public.price_series\(/ {on = 1} on {print} on && /^\$\$;$/ {exit}' "$chart/migrations/015_price_history.sql" \
@@ -855,13 +889,13 @@ awk '/^CREATE OR REPLACE FUNCTION public.price_series\(/ {on = 1} on {print} on 
 grep -q 'price_series_015' "$work/price_series_015.sql" || fail "049 fixture: 015's price_series was not found"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d "$db" -f "$work/price_series_015.sql"
 compared049="$(sql "WITH t AS (
-    SELECT DISTINCT x.at + e.d AS at FROM (SELECT completed_at AS at FROM price_fetches_complete WHERE symbol IN ('TST', 'GOOD')
-        UNION SELECT assumed_known_at FROM price_daily WHERE symbol IN ('TST', 'GOOD') UNION SELECT TIMESTAMPTZ '2000-01-01 00:00+00' UNION SELECT now()) x,
+    SELECT DISTINCT x.at + e.d AS at FROM (SELECT completed_at AS at FROM price_fetches_complete WHERE symbol IN ('TST', 'GOOD', 'RICH')
+        UNION SELECT assumed_known_at FROM price_daily WHERE symbol IN ('TST', 'GOOD', 'RICH') UNION SELECT TIMESTAMPTZ '2000-01-01 00:00+00' UNION SELECT now()) x,
       unnest(ARRAY[INTERVAL '-1 microsecond', INTERVAL '0', INTERVAL '1 microsecond']) AS e(d)
   ), r AS (
     SELECT (SELECT array_agg(p::text) FROM price_series(s, t.at, src) p) AS new, (SELECT array_agg(p::text) FROM price_series_015(s, t.at, src) p) AS old,
            (SELECT bool_or(c.by_row) FROM price_series_fetches(s, t.at, src) c) AS by_row
-      FROM t, unnest(ARRAY['TST', 'GOOD', 'NONE']) AS s, unnest(ARRAY['schwab', 'other']) AS src)
+      FROM t, unnest(ARRAY['TST', 'GOOD', 'RICH', 'NONE']) AS s, unnest(ARRAY['schwab', 'other']) AS src)
   SELECT concat_ws(' ', count(*) FILTER (WHERE new IS DISTINCT FROM old), count(*) FILTER (WHERE by_row AND new IS NOT NULL) > 0,
                    count(*) FILTER (WHERE by_row AND new IS NULL) > 0, count(*) FILTER (WHERE NOT by_row) > 0, count(*) FILTER (WHERE by_row IS NULL) > 0) FROM r")"
 [ "$compared049" = "0 t t t t" ] || fail "049: price_series against 015's (differences, then each kind of time seen): $compared049"
@@ -896,12 +930,16 @@ for id in "$G1" "$G2" "$G3"; do
   pw "$( { st "$id" full loading NULL NULL NULL; echo ";"; row "$id" "$d1" 10; echo ";"; row "$id" "$d2" 11; echo ";"; st "$id" full complete 2 "$d1" "$d2"; } | sed "s/'TST'/'GONE'/; s/'schwab'/'gone049'/")"
   [ "$id" = "$G3" ] || sql "SELECT price_fingerprint_store('$id')" >/dev/null
 done
+for src in gone049 gone049i; do
+  pw "INSERT INTO corporate_actions (source, symbol, action, effective_date, ratio, known_at, row_hash) VALUES ('$src', 'GONE', 'split', $d2, 2, now(), decode(repeat('00', 32), 'hex'))"
+done
 gone049() { sql "SELECT concat_ws(' ', (SELECT count(*) FROM price_superseded_days WHERE source = 'gone049'), (SELECT count(*) FROM price_fetch_fingerprints WHERE source = 'gone049'),
-  (SELECT count(*) FROM price_daily WHERE source = 'gone049'), (SELECT count(*) FROM price_fetches WHERE source = 'gone049'))"; }
-[ "$(gone049)" = "1 2 6 6" ] || fail "049 fixture: the source to purge: $(gone049)"
+  (SELECT count(*) FROM price_daily WHERE source = 'gone049'), (SELECT count(*) FROM price_fetches WHERE source = 'gone049'),
+  (SELECT count(*) FROM corporate_actions WHERE source IN ('gone049', 'gone049i')))"; }
+[ "$(gone049)" = "1 2 6 6 2" ] || fail "049 fixture: the source to purge: $(gone049)"
 kept049="$(sql "SELECT count(*) FROM price_daily WHERE source = 'schwab'")"
 sed -n '/^## Purge a price source/,/^## What stays/p' "$root/docs/timescaledb-migrations.md" | sed -n '/^BEGIN;$/,/^COMMIT;$/p' \
-  | sed "s/'schwab', 'inferred'/'gone049'/; s/'schwab'/'gone049'/; s/^COMMIT;$/SELECT pg_sleep(3); COMMIT;/" >"$work/purge049.sql"
+  | sed "s/'inferred'/'gone049i'/; s/'schwab'/'gone049'/; s/^COMMIT;$/SELECT pg_sleep(3); COMMIT;/" >"$work/purge049.sql"
 [ "$(grep -c "'gone049'" "$work/purge049.sql")" = 5 ] || fail "049 fixture: the documented purge was not found: $(cat "$work/purge049.sql")"
 psql --no-psqlrc -v ON_ERROR_STOP=1 -Atq -d "$db" -f "$work/purge049.sql" >/dev/null &
 purge049=$!
@@ -909,19 +947,21 @@ held049 "relation = 'price_fetches'::regclass AND mode = 'AccessExclusiveLock'" 
 if out="$(sql "SELECT price_fingerprint_store('$G3')" 2>&1)"; then fail "049: a fingerprint was stored behind a purge"; fi
 grep -q "is not a complete full or append fetch" <<<"$out" || fail "049: a fingerprint behind a purge: wrong failure: $out"
 wait "$purge049" || fail "049: the documented purge failed"
-[ "$(gone049)" = "0 0 0 0" ] || fail "049: the documented purge left rows: $(gone049)"
+[ "$(gone049)" = "0 0 0 0 0" ] || fail "049: the documented purge left rows: $(gone049)"
 [ "$(sql "SELECT count(*) FROM price_daily WHERE source = 'schwab'")" = "$kept049" ] || fail "049: the purge took another source's rows"
 # What is deleted from these two alone, the job computes again.
 sql "SET price.allow_delete = on; DELETE FROM price_superseded_days WHERE source = 'schwab'; DELETE FROM price_fetch_fingerprints WHERE source = 'schwab'"
 sql "CALL run_job($(job049))" 2>/dev/null
 [ "$(stored049 TST)" = "$(rig049 TST)" ] || fail "049: not computed again after a delete"
-[ "$(sql "SELECT count(*) FROM price_superseded_days")" = 5 ] || fail "049: the pairs were not computed again after a delete"
-# A function of these names that an application role owns is refused: the job would run it as the owner of the database.
-sql "ALTER PROCEDURE price_fingerprints_fill(integer, jsonb) OWNER TO marketstore"
-sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '049'"
-if out="$(migrate 2>&1)"; then fail "049 adopted a procedure marketstore owns"; fi
-grep -q "049: refusing to adopt" <<<"$out" || fail "049: wrong refusal of marketstore's procedure: $out"
-sql "ALTER PROCEDURE price_fingerprints_fill(integer, jsonb) OWNER TO CURRENT_USER"
+[ "$(sql "SELECT count(*) FROM price_superseded_days")" = 7 ] || fail "049: the pairs were not computed again after a delete"
+# An object of these names that an application role owns is refused: the job would run it, or trust it, as the owner of the database.
+for thing in "PROCEDURE price_fingerprints_fill(integer, jsonb)" "FUNCTION price_series_fetches(text, timestamptz, text)" "TABLE price_superseded_days"; do
+  sql "ALTER $thing OWNER TO marketstore"
+  sql "DELETE FROM migrations.schema_migrations WHERE left(name, 3) = '049'"
+  if out="$(migrate 2>&1)"; then fail "049 adopted what marketstore owns: $thing"; fi
+  grep -q "049: refusing to adopt" <<<"$out" || fail "049: wrong refusal of marketstore's $thing: $out"
+  sql "ALTER $thing OWNER TO CURRENT_USER"
+done
 out="$(migrate 2>&1)" || fail "049 did not apply again: $out"
 
 echo "== headline tags (023): the tagger adds and never changes, each tag stays with its content, the view takes the newest version"

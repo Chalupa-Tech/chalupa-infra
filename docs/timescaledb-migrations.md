@@ -143,6 +143,7 @@ Stop the source's loads first (for Schwab, suspend the CronJobs `go-schwab-feed-
 ```sql
 BEGIN;
 SET LOCAL price.allow_delete = on;
+SET LOCAL lock_timeout = '30s';   -- behind a longer read it gives up, and does not hold every other reader: run it again
 -- Until the COMMIT no load adds a row and no fingerprint is computed: both read price_fetches first, and wait here.
 LOCK TABLE price_fetches, price_daily, corporate_actions IN ACCESS EXCLUSIVE MODE;
 DELETE FROM price_superseded_days    WHERE source = 'schwab';
