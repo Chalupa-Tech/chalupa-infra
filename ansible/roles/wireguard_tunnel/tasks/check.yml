@@ -1,0 +1,40 @@
+---
+# The self-repair and its metrics (files/wg-tunnel-check). It reads the
+# wg0.conf on the host, so it never moves a peer to an endpoint that the repo
+# has and the running tunnel does not have yet.
+- name: Create the tunnel check's state directory
+  ansible.builtin.file:
+    path: /var/lib/wg-tunnel-check
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the tunnel check
+  ansible.builtin.copy:
+    src: wg-tunnel-check
+    dest: /usr/local/sbin/wg-tunnel-check
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the tunnel check's service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - wg-tunnel-check.service
+    - wg-tunnel-check.timer
+  register: wireguard_tunnel_check_units
+
+- name: Start the tunnel check's timer
+  ansible.builtin.systemd:
+    name: wg-tunnel-check.timer
+    # A changed OnUnitActiveSec takes effect only on a restart.
+    state: "{{ 'restarted' if wireguard_tunnel_check_units is changed else 'started' }}"
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode

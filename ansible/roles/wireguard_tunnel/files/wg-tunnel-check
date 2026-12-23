@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Managed by Ansible, wireguard_tunnel role. Run by wg-tunnel-check.timer.
+#
+# WireGuard sends to the address a peer's last valid packet came from. When the
+# router between them rewrites a port, both ends can end up sending where nobody
+# listens, and neither goes back by itself (2026-12-21: 9 minutes, 2026-12-23:
+# 16). For every peer with an Endpoint in the config, this puts that endpoint
+# back once the tunnel is dead: no handshake for 180 s, after which WireGuard
+# itself refuses to use the session. A tunnel that works is left alone, at
+# whatever address it runs, and so is a peer with no Endpoint (it dials us).
+#
+# The idea is wireguard-tools' contrib/reresolve-dns. This one acts only on an
+# endpoint that differs, so that it can say it repaired something, and it writes
+# the metrics the alerts read (alert-rules.yaml, group wireguard).
+#
+# It never starts an interface: with wg0 down it fails, the metrics stop, and
+# WireGuardCheckStopped fires.
+set -euo pipefail
+export LC_ALL=C
+
+iface=${1:-wg0}
+conf=${WG_CHECK_CONF:-/etc/wireguard/$iface.conf}
+state=${WG_CHECK_STATE:-/var/lib/wg-tunnel-check}
+metrics=${WG_CHECK_METRICS:-/var/lib/node_exporter/textfile}
+dead_after=${WG_CHECK_DEAD_AFTER:-180}
+gateway=$(hostname -s)
+
+# wg0.conf.j2 writes each peer as [Peer], "# name", PublicKey, maybe Endpoint.
+peers=$(awk '
+  function out() { if (key != "") print name, key, (endpoint == "" ? "-" : endpoint) }
+  /^\[/ { out(); key = endpoint = name = ""; peer = ($0 == "[Peer]"); next }
+  peer && /^# / && name == "" { name = $2 }
+  peer && $1 == "PublicKey" { key = $3 }
+  peer && $1 == "Endpoint" { endpoint = $3 }
+  END { out() }' "$conf")
+[ -n "$peers" ] || { echo "<3>no peer found in $conf"; exit 1; }
+
+field() { awk -v key="$1" '$1 == key { print $2 }'; }
+handshakes=$(wg show "$iface" latest-handshakes)
+endpoints=$(wg show "$iface" endpoints)
+
+gauge() { printf '# HELP %s %s\n# TYPE %s gauge\n' "$1" "$2" "$1"; }
+seen="" configured="" repaired="" missing=""
+
+while read -r name key want; do
+  handshake=$(field "$key" <<<"$handshakes")
+  have=$(field "$key" <<<"$endpoints")
+  if [ -z "$handshake" ]; then
+    echo "<3>$name is in $conf but is not a peer of $iface"
+    missing=yes
+    continue
+  fi
+  now=$(date +%s)
+  labels="{gateway=\"$gateway\",peer=\"$name\"}"
+  if [ "$want" != - ]; then
+    if [ "$have" != "$want" ] && [ $((now - handshake)) -gt "$dead_after" ]; then
+      wg set "$iface" peer "$key" endpoint "$want"
+      echo "<4>$name: no handshake for $((now - handshake)) s at $have; endpoint set back to $want"
+      echo "$now" >"$state/$name" || echo "<3>cannot write $state/$name"
+      have=$want
+    fi
+    last=0
+    [ ! -s "$state/$name" ] || last=$(<"$state/$name")
+    configured+="wireguard_peer_endpoint_as_configured$labels $([ "$have" = "$want" ] && echo 1 || echo 0)"$'\n'
+    repaired+="wireguard_peer_last_repair_timestamp_seconds$labels $last"$'\n'
+  fi
+  seen+="wireguard_peer_last_handshake_timestamp_seconds$labels $handshake"$'\n'
+done <<<"$peers"
+# The repairs are done by here: a full disk or a missing folder stops only the metrics.
+[ -z "$missing" ] || exit 1
+
+out=$(mktemp "$metrics/.wireguard.XXXXXX")
+trap 'rm -f "$out"' EXIT
+{
+  gauge wireguard_peer_last_handshake_timestamp_seconds "When the last handshake with the peer completed, 0 if never."
+  printf %s "$seen"
+  gauge wireguard_peer_endpoint_as_configured "1 if the tunnel runs at the endpoint in the config, 0 if somewhere else."
+  printf %s "$configured"
+  gauge wireguard_peer_last_repair_timestamp_seconds "When wg-tunnel-check last set the endpoint back, 0 if never."
+  printf %s "$repaired"
+  gauge wireguard_check_last_run_timestamp_seconds "When wg-tunnel-check last finished."
+  echo "wireguard_check_last_run_timestamp_seconds{gateway=\"$gateway\"} $(date +%s)"
+} >"$out"
+chmod 0644 "$out"
+mv "$out" "$metrics/wireguard.prom"

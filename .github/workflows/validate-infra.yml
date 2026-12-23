@@ -156,6 +156,9 @@ jobs:
               - 'k8s/platform/longhorn/**'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
+              - 'scripts/ci-tests/wireguard-alert*'
+              # The WireGuard alerts' test reads which metrics this writes.
+              - 'ansible/roles/wireguard_tunnel/files/**'
               - 'scripts/ci-tests/deployment-replicas-alert*'
               - 'scripts/ci-tests/market-database-alert*'
               - 'scripts/ci-tests/sharadar-update-alert*'
@@ -576,6 +579,12 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/mesh-path-alert-test.sh
 
+      # Same job (its name is a status check): fw-infra phase-19.
+      - name: Test the WireGuard tunnel alerts
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          scripts/ci-tests/wireguard-alert-test.sh
+
       # Same job (its name is a status check): platform phase 144.
       - name: Test the market database's replica alerts
         run: |
@@ -802,6 +811,17 @@ jobs:
 
       - name: Test that a gateway change is refused unless its peers change too
         run: python3 ansible/roles/wireguard_tunnel/tests/test_apply_guard.py
+
+      - name: Test when the tunnel check moves a peer
+        run: python3 ansible/roles/wireguard_tunnel/tests/test_tunnel_check.py
+
+      # Real tunnels between network namespaces, through a router like the
+      # Dustin site's: why they drifted, and that the check repairs one.
+      - name: Test the tunnels behind one router
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wireguard-tools conntrack
+          sudo ansible/roles/wireguard_tunnel/tests/test_tunnel_netns.sh
 
   ansible-syntax:
     name: Ansible Syntax Check

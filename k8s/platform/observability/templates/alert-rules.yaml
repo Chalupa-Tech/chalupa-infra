@@ -203,6 +203,78 @@ spec:
               Across sites, run `wg show wg0` on both gateways (dpi3 is its own; dpi1 and fw1 use dpi2) and look at
               the latest handshake; docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
 
+        # The next four read what wg-tunnel-check writes on each gateway every
+        # 30 s (ansible/roles/wireguard_tunnel/files/). Both ends of a tunnel
+        # report it, and vmagent, vmalert, Alertmanager and the Discord relay
+        # all run at the Dustin site (values.yaml), so a tunnel's failure is
+        # seen, judged and sent without that tunnel.
+        #
+        # Five minutes: a live tunnel shakes hands every two to three, and
+        # wg-tunnel-check has by then tried the configured endpoint. The age is
+        # taken at the check's last run, so a check that stopped does not look
+        # like a dead tunnel. No `node` label: NodeNotReady would inhibit the
+        # alert that says why the node is not ready.
+        - alert: WireGuardTunnelDown
+          expr: |
+            max by (gateway) (wireguard_check_last_run_timestamp_seconds)
+            - on (gateway) group_right ()
+            max by (gateway, peer) (wireguard_peer_last_handshake_timestamp_seconds)
+            > 300
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Tunnel {{ "{{" }} $labels.gateway {{ "}}" }} to {{ "{{" }} $labels.peer {{ "}}" }} is down"
+            description: >-
+              No WireGuard handshake between {{ "{{" }} $labels.gateway {{ "}}" }} and {{ "{{" }} $labels.peer {{ "}}" }} for over 5 minutes, and
+              setting the configured endpoint back did not help. Run `wg show wg0` on both and compare the
+              endpoints with ansible/inventory/host_vars/*/wireguard.yml; then the site's internet line, and the
+              router's port forward. docs/adr/007-cross-site-wireguard-routing.md has the tunnel map.
+
+        - alert: WireGuardTunnelRepaired
+          expr: time() - max by (gateway, peer) (wireguard_peer_last_repair_timestamp_seconds) < 900
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{" }} $labels.gateway {{ "}}" }} put its tunnel to {{ "{{" }} $labels.peer {{ "}}" }} back on the configured endpoint"
+            description: >-
+              The tunnel had been dead for 3 minutes at another address or port. Nothing to do if
+              WireGuardTunnelDown does not follow. `journalctl -u wg-tunnel-check` on {{ "{{" }} $labels.gateway {{ "}}" }} has the
+              endpoint it had moved to; the home router's log for that minute may say why.
+
+        # A working tunnel at another address: at the Dustin site that is the
+        # backup (T-Mobile) line, which a tunnel does not leave by itself.
+        - alert: WireGuardTunnelElsewhere
+          expr: max by (gateway, peer) (wireguard_peer_endpoint_as_configured) == 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Tunnel {{ "{{" }} $labels.gateway {{ "}}" }} to {{ "{{" }} $labels.peer {{ "}}" }} runs at another address than configured"
+            description: >-
+              It works, but for 30 minutes {{ "{{" }} $labels.gateway {{ "}}" }} has reached {{ "{{" }} $labels.peer {{ "}}" }} somewhere else than
+              ansible/inventory/host_vars/{{ "{{" }} $labels.gateway {{ "}}" }}/wireguard.yml says: for dpi2 and dpi3 usually the T-Mobile
+              line, which is slower. `wg show wg0 endpoints` on {{ "{{" }} $labels.gateway {{ "}}" }} shows where; "A tunnel stuck on a
+              site's backup internet line" in docs/adr/007-cross-site-wireguard-routing.md moves it back.
+
+        # Covers a check that fails (wg0 is down), a stopped timer, and metrics
+        # that are no longer collected; the last for a day. Not a gateway that
+        # is not Ready: NodeNotReady says that.
+        - alert: WireGuardCheckStopped
+          expr: |
+            time() - max by (gateway) (last_over_time(wireguard_check_last_run_timestamp_seconds[1d])) > 600
+            and on (gateway)
+            label_replace(kube_node_status_condition{condition="Ready",status="true"} == 1, "gateway", "$1", "node", "(.+)")
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The tunnel check on {{ "{{" }} $labels.gateway {{ "}}" }} has stopped"
+            description: >-
+              wg-tunnel-check on {{ "{{" }} $labels.gateway {{ "}}" }} has not finished for over 10 minutes, so its tunnels are neither
+              repaired nor watched from there. `systemctl status wg-tunnel-check.timer wg-tunnel-check.service`
+              and `wg show wg0` on {{ "{{" }} $labels.gateway {{ "}}" }}.
+
         - alert: DeploymentReplicasUnavailable
           # Aggregated to the workload so that a kube-state-metrics pod replacement
           # (new pod and instance labels) does not restart the 5m `for` timer.

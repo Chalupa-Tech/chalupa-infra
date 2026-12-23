@@ -5,6 +5,25 @@
   ansible.builtin.include_tasks: install.yml
   when: not (wg_routes_only | bool)
 
+# On every node, gateway or not: node-exporter reads this folder everywhere
+# (k8s/platform/observability/values.yaml), and one without it raises
+# NodeTextFileCollectorScrapeError.
+- name: Create node-exporter's textfile directory
+  ansible.builtin.file:
+    path: /var/lib/node_exporter/textfile
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: not (wg_routes_only | bool)
+
+# Before gateway.yml, which stops the run on a config change nobody asked for.
+- name: Install the tunnel check
+  ansible.builtin.include_tasks: check.yml
+  when:
+    - inventory_hostname in groups['wg_gateways']
+    - not (wg_routes_only | bool)
+
 - name: Configure WireGuard gateway
   ansible.builtin.include_tasks: gateway.yml
   when:
