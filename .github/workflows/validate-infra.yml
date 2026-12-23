@@ -145,6 +145,7 @@ jobs:
               - 'k8s/platform/observability/templates/alert-rules.yaml'
               - 'scripts/ci-tests/nats-alert-rules*'
               - 'scripts/ci-tests/job-alert-rules*'
+              - 'scripts/ci-tests/alert-link-test.sh'
               # job-alert-rules-test.sh reads every Job manifest and TTL.
               - 'k8s/**'
               - 'scripts/ci-tests/model-table-alert-rules*'
@@ -593,6 +594,9 @@ jobs:
         run: |
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/job-alert-rules-test.sh
+
+      - name: Test that every alert's link fits Discord
+        run: scripts/ci-tests/alert-link-test.sh
 
       - name: Test the observability stores' placement rules
         run: python3 scripts/ci-tests/placement-test.py
