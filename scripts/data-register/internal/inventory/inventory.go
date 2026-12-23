@@ -12,7 +12,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,9 +22,8 @@ import (
 
 	"github.com/VictoriaMetrics/metricsql"
 	"gopkg.in/yaml.v3"
-	"helm.sh/helm/v3/pkg/chart/loader"
-	"helm.sh/helm/v3/pkg/chartutil"
-	"helm.sh/helm/v3/pkg/engine"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/value"
 )
 
 // CatalogFile is the catalog scripts/ci-tests/timescaledb-migrations-db-test.sh
@@ -48,37 +46,44 @@ type Relation struct {
 	Kind string `json:"kind"`
 }
 
-// PolicyEntry is one TimescaleDB retention or compression job the chart creates.
+// PolicyEntry is one setting of a TimescaleDB retention, compression or
+// refresh job the chart creates; a refresh job has two.
 type PolicyEntry struct {
 	Table   string `json:"table"`
-	Policy  string `json:"policy"` // retention or compression
+	Policy  string `json:"policy"` // retention, compression or refresh
 	Setting string `json:"setting"`
 	// the config key that defines the policy: data age (drop_after,
 	// compress_after) or creation age (drop_created_before,
 	// compress_created_before)
-	Interval string `json:"interval"`
-	// PostgreSQL's extract(epoch), unrounded, as live collection reads it;
-	// an explicit null when the setting is not an interval. It must be
+	// PostgreSQL's canonical text of the interval, as live collection reads
+	// it; an explicit null when the setting is not an interval. It must be
 	// present: a missing field is not that null.
-	Seconds json.RawMessage `json:"seconds"`
+	Interval json.RawMessage `json:"interval"`
 	// explicit: a policy whose schedule is not stated is not known paused
 	Scheduled *bool `json:"scheduled"`
 }
 
 // catalogKeys are the catalog's keys, spelled exactly: Go's decoder
-// matches field names without regard to case, so "Seconds" beside
-// "seconds" would be two keys to oneDocument and one to the decoder.
+// matches field names without regard to case, so "Interval" beside
+// "interval" would be two keys to oneDocument and one to the decoder.
 var catalogKeys = map[string]bool{"source": true, "timescaledb": true, "relations": true, "policies": true,
-	"name": true, "kind": true, "table": true, "policy": true, "setting": true, "interval": true, "seconds": true, "scheduled": true}
+	"name": true, "kind": true, "table": true, "policy": true, "setting": true, "interval": true, "scheduled": true}
 
 // settings are the keys that can define each policy.
 var settings = map[string][]string{
 	"retention":   {"drop_after", "drop_created_before"},
 	"compression": {"compress_after", "compress_created_before"},
+	"refresh":     {"start_offset", "end_offset"},
 }
 
-// Settings are the keys that can define policy.
-func Settings(policy string) []string { return settings[policy] }
+// Settings are the keys of which exactly one defines policy; a refresh
+// policy has both of its own, so neither stands in for the other.
+func Settings(policy string) []string {
+	if policy == "refresh" {
+		return nil
+	}
+	return settings[policy]
+}
 
 var kinds = map[string]bool{"table": true, "hypertable": true, "view": true, "matview": true, "cagg": true, "foreign": true}
 
@@ -133,15 +138,21 @@ func LoadCatalog(root string) (*Catalog, error) {
 		if p.Scheduled == nil {
 			return nil, fmt.Errorf("%s: %s %s: scheduled is not stated", CatalogFile, p.Table, p.Policy)
 		}
-		if len(p.Seconds) == 0 {
-			return nil, fmt.Errorf("%s: %s %s: no seconds (null when the setting is not an interval)", CatalogFile, p.Table, p.Policy)
+		if len(p.Interval) == 0 {
+			return nil, fmt.Errorf("%s: %s %s: no interval (null for an open end of a refresh window)", CatalogFile, p.Table, p.Policy)
 		}
-		if _, err := p.seconds(); err != nil {
-			return nil, fmt.Errorf("%s: %s %s: seconds: %w", CatalogFile, p.Table, p.Policy, err)
+		if string(p.Interval) == "null" && p.Policy != "refresh" {
+			return nil, fmt.Errorf("%s: %s %s: null, which only an end of a refresh window may be", CatalogFile, p.Table, p.Policy)
+		}
+		if _, err := p.interval(); err != nil {
+			return nil, fmt.Errorf("%s: %s %s: interval: %w", CatalogFile, p.Table, p.Policy, err)
 		}
 		// two jobs of one policy on one table: which is the baseline is
 		// not known
 		k := p.Table + " " + p.Policy
+		if p.Policy == "refresh" {
+			k += " " + p.Setting
+		}
 		if pols[k] {
 			return nil, fmt.Errorf("%s: %s has two %s policies", CatalogFile, p.Table, p.Policy)
 		}
@@ -150,18 +161,20 @@ func LoadCatalog(root string) (*Catalog, error) {
 	return &c, nil
 }
 
-func (p PolicyEntry) seconds() (*float64, error) {
-	if string(p.Seconds) == "null" {
-		return nil, nil
+// interval is the policy's interval as a word value: not applicable when
+// the catalog says the setting is none.
+func (p PolicyEntry) interval() (value.Value, error) {
+	if string(p.Interval) == "null" {
+		return value.NAWord("interval"), nil
 	}
-	var f float64
-	if err := json.Unmarshal(p.Seconds, &f); err != nil {
-		return nil, err
+	var s string
+	if err := json.Unmarshal(p.Interval, &s); err != nil {
+		return value.Value{}, err
 	}
-	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
-		return nil, fmt.Errorf("%v is not a duration", f)
+	if !value.InSet("interval", s) {
+		return value.Value{}, fmt.Errorf("%q is not an interval as PostgreSQL writes it", s)
 	}
-	return &f, nil
+	return value.W("interval", s), nil
 }
 
 // oneDocument requires b to hold exactly one JSON value in which no
@@ -217,46 +230,34 @@ func oneDocument(b []byte, keys map[string]bool) error {
 	return nil
 }
 
-// Policy is a retention or compression policy the chart leaves scheduled.
+// Policy is one setting of a policy the chart creates.
 type Policy struct {
-	Table    string // schema.name
-	Kind     string // retention or compression
-	Setting  string // the config key that defines it
-	Interval string
-	Seconds  *float64 // nil when the setting is not an interval
+	Table    string      // schema.name
+	Kind     string      // retention, compression or refresh
+	Setting  string      // the config key that defines it
+	Interval value.Value // not applicable when the setting is not an interval
+	Paused   bool        // created and then left unscheduled: it does nothing
 }
 
-// Policies returns the catalog's scheduled policies; a paused one drops
-// and compresses nothing, so it is not declared.
-func (c *Catalog) ScheduledPolicies() []Policy {
+// DeclaredPolicies returns the catalog's policies, a paused one marked: it
+// drops and compresses nothing, but a live job that runs it is not one
+// nothing declares.
+func (c *Catalog) DeclaredPolicies() []Policy {
 	var out []Policy
 	for _, p := range c.Policies {
-		if *p.Scheduled {
-			sec, _ := p.seconds() // LoadCatalog checked it
-			out = append(out, Policy{Table: p.Table, Kind: p.Policy, Setting: p.Setting, Interval: p.Interval, Seconds: sec})
-		}
+		iv, _ := p.interval() // LoadCatalog checked it
+		out = append(out, Policy{Table: p.Table, Kind: p.Policy, Setting: p.Setting, Interval: iv, Paused: !*p.Scheduled})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Table != out[j].Table {
 			return out[i].Table < out[j].Table
 		}
-		return out[i].Kind > out[j].Kind
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind > out[j].Kind
+		}
+		return out[i].Setting < out[j].Setting
 	})
 	return out
-}
-
-// RuleChart is a chart whose rendered VMRules name streams, with the
-// release ArgoCD renders it as (k8s/bootstrap/core-apps-appset.yaml: the
-// application's name and namespace, no value overrides).
-type RuleChart struct {
-	Dir, Release, Namespace string
-}
-
-// AlertRuleCharts are the charts whose VMRules are read. Every file under
-// k8s/ that names a rule kind must lie in one of them, so a rule file added
-// elsewhere is an error, not a stream left out.
-var AlertRuleCharts = []RuleChart{
-	{Dir: "k8s/platform/observability", Release: "observability", Namespace: "observability"},
 }
 
 // ruleKinds are the kinds whose rules VictoriaMetrics evaluates: the
@@ -264,9 +265,7 @@ var AlertRuleCharts = []RuleChart{
 var ruleKinds = []string{"VMRule", "PrometheusRule"}
 
 type vmrule struct {
-	APIVersion string `yaml:"apiVersion"`
-	Kind       string `yaml:"kind"`
-	Spec       struct {
+	Spec struct {
 		Groups []struct {
 			Rules []struct {
 				Alert  string `yaml:"alert"`
@@ -277,145 +276,170 @@ type vmrule struct {
 	} `yaml:"spec"`
 }
 
-// manifest is one rendered document: a rule, or a List of objects, which
-// Argo CD expands into its items before it applies them (Codex review 466
-// #3), so a VMRule inside one is deployed like any other.
-type manifest struct {
-	vmrule `yaml:",inline"`
-	Items  []vmrule `yaml:"items"`
+// object is one rendered object, its kind read and its body kept.
+type object struct {
+	APIVersion string `yaml:"apiVersion"`
+	Kind       string `yaml:"kind"`
+	Metadata   struct {
+		Name        string               `yaml:"name"`
+		Namespace   string               `yaml:"namespace"`
+		Annotations map[string]yaml.Node `yaml:"annotations"`
+	} `yaml:"metadata"`
+	Items yaml.Node `yaml:"items"`
+	node  yaml.Node
+	doc   int
 }
+
+// hookKeys mark an object Argo CD runs or applies at one point of a sync
+// and may delete after, not one that stays deployed.
+var hookKeys = []string{"helm.sh/hook", "argocd.argoproj.io/hook"}
 
 // vmruleAPI is the API group and version of a VMRule.
 const vmruleAPI = "operator.victoriametrics.com/v1beta1"
 
 // Streams returns stream name -> the first rendered rule file naming it,
-// read from the VMRules Helm renders for each chart in AlertRuleCharts, as
-// ArgoCD renders them: what is deployed, not the template (Codex review 369
+// read from the VMRules of every application Argo CD deploys, as it renders
+// them (Rendered): what is deployed, not the template (Codex review 369
 // entry 10 #1: every static reading of a template missed a placement Helm
 // renders differently). Each rule's expression is parsed with MetricsQL's
 // own parser and each stream_name matcher taken: equal and not-equal name
 // one stream; a regular expression must be literal names joined by |, and
 // one that is not is an error, since the streams it covers cannot be
 // listed. It is a cross-check: the stream list itself comes from the live
-// snapshot. A chart that names no stream is an error, so a changed matcher
-// form cannot empty the list silently.
+// snapshot. Rules that name no stream at all are an error, so a changed
+// matcher form cannot empty the list silently.
 func Streams(root string) (map[string]string, error) {
-	if err := ruleFilesInCharts(root); err != nil {
+	apps, err := Rendered(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := ruleFilesDeployed(root, apps); err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
-	for _, rc := range AlertRuleCharts {
-		files, err := RenderChart(root, rc)
-		if err != nil {
-			return nil, err
-		}
-		n := 0
+	// a rule is one object of the cluster, whichever application renders it:
+	// of two of one namespace and name only one is deployed
+	seen := map[string]bool{}
+	for app, files := range apps {
 		for _, f := range slices.Sorted(maps.Keys(files)) {
-			names, err := renderedStreams(f, files[f])
+			names, err := renderedStreams(f, files[f], app.Namespace, seen)
 			if err != nil {
 				return nil, err
 			}
+			if len(names) > 0 && app.Project != "" && app.Project != "default" {
+				return nil, fmt.Errorf("%s: a rule in project %s: whether Argo CD may apply it there is not read", f, app.Project)
+			}
 			for _, s := range names {
-				n++
-				if _, ok := out[s]; !ok {
+				if was, ok := out[s]; !ok || f < was {
 					out[s] = f
 				}
 			}
 		}
-		if n == 0 {
-			return nil, errors.New(rc.Dir + ": no stream_name matcher found in the rendered rules")
-		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no stream_name matcher found in the rendered rules")
 	}
 	return out, nil
 }
 
-// RenderChart renders a chart's own templates with its values.yaml as
-// release rc.Release in rc.Namespace, with Helm's own engine, and returns
-// rendered file (repository path) -> text. The chart's dependencies are not
-// vendored and are left out: their values and templates cannot reach the
-// chart's own templates, and a template that includes a subchart's helper
-// fails to render rather than render something else.
-func RenderChart(root string, rc RuleChart) (map[string]string, error) {
-	c, err := loader.LoadDir(filepath.Join(root, rc.Dir))
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rc.Dir, err)
-	}
-	c.Metadata.Dependencies = nil
-	c.SetDependencies()
-	// Argo CD renders with the destination's API versions, where the rule
-	// CRDs are installed: a template gated on one of them renders there, so
-	// it renders here (Codex review 466 #3). The rule kinds' APIs are added
-	// to Helm's defaults; a rule kind rendered by them is then read or
-	// refused like any other.
-	caps := chartutil.DefaultCapabilities.Copy()
-	caps.APIVersions = append(caps.APIVersions, vmruleAPI, vmruleAPI+"/VMRule", "monitoring.coreos.com/v1", "monitoring.coreos.com/v1/PrometheusRule")
-	vals, err := chartutil.ToRenderValues(c, map[string]interface{}{}, chartutil.ReleaseOptions{
-		Name: rc.Release, Namespace: rc.Namespace, Revision: 1, IsInstall: true,
-	}, caps)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rc.Dir, err)
-	}
-	rendered, err := engine.Render(c, vals)
-	if err != nil {
-		return nil, fmt.Errorf("%s: helm cannot render it: %w", rc.Dir, err)
-	}
-	out := map[string]string{}
-	prefix := c.Name() + "/"
-	for name, text := range rendered {
-		if strings.HasSuffix(name, "NOTES.txt") || !strings.HasPrefix(name, prefix) {
-			continue
-		}
-		out[rc.Dir+"/"+strings.TrimPrefix(name, prefix)] = text
-	}
-	return out, nil
-}
-
-// renderedStreams reads every YAML document of one rendered file, to its
-// end, and returns the stream names its rule documents match.
-func renderedStreams(f, text string) ([]string, error) {
+// objects reads every YAML document of one rendered file, to its end, and
+// returns its objects, a list's items in its place: Argo CD expands any
+// object with an items array, whatever its kind (Codex review 466 entry 10
+// #8).
+func objects(f, text string) ([]object, error) {
 	dec := yaml.NewDecoder(strings.NewReader(text))
-	var names []string
+	var out []object
 	for i := 0; ; i++ {
-		var m manifest
-		err := dec.Decode(&m)
+		var n yaml.Node
+		err := dec.Decode(&n)
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
 		}
-		// a list as Argo CD's unstructured objects read one: any object
-		// with an items array, whatever its kind (Codex review 466 entry
-		// 10 #8)
-		docs := []vmrule{m.vmrule}
-		if m.Items != nil || strings.HasSuffix(m.Kind, "List") {
-			docs = m.Items
+		var o object
+		if err := n.Decode(&o); err != nil {
+			return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
 		}
-		for _, doc := range docs {
-			s, err := ruleStreams(f, i, doc)
-			if err != nil {
-				return nil, err
+		o.node, o.doc = n, i+1
+		if o.Items.Kind != yaml.SequenceNode {
+			if strings.HasSuffix(o.Kind, "List") {
+				return nil, fmt.Errorf("%s: document %d is a %s with no items array", f, i+1, o.Kind)
 			}
-			names = append(names, s...)
+			out = append(out, o)
+			continue
 		}
+		for _, it := range o.Items.Content {
+			var x object
+			if err := it.Decode(&x); err != nil {
+				return nil, fmt.Errorf("%s: document %d: %w", f, i+1, err)
+			}
+			if x.Items.Kind == yaml.SequenceNode || strings.HasSuffix(x.Kind, "List") {
+				return nil, fmt.Errorf("%s: document %d holds a List inside a List", f, i+1)
+			}
+			x.node, x.doc = *it, i+1
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
+// renderedStreams is the stream names one rendered file's rules match, the
+// file's application putting its objects into dest.
+func renderedStreams(f, text, dest string, seen map[string]bool) ([]string, error) {
+	objs, err := objects(f, text)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, o := range objs {
+		s, err := ruleStreams(f, o)
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, s...)
+		if !slices.Contains(ruleKinds, o.Kind) {
+			continue
+		}
+		// Argo CD puts an object that names no namespace into its
+		// application's (Codex review 591/3 #6)
+		ns := o.Metadata.Namespace
+		if ns == "" {
+			ns = dest
+		}
+		id := ns + "/" + o.Metadata.Name
+		if o.Metadata.Name == "" {
+			return nil, fmt.Errorf("%s: a VMRule with no name: which object it is is not known", f)
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("%s: a second VMRule %s: only one of them is deployed", f, id)
+		}
+		seen[id] = true
 	}
 	return names, nil
 }
 
 // ruleStreams is the streams one rendered object's rules name: none for an
 // object that is not a rule kind.
-func ruleStreams(f string, i int, doc vmrule) ([]string, error) {
+func ruleStreams(f string, o object) ([]string, error) {
 	var names []string
-	if strings.HasSuffix(doc.Kind, "List") {
-		return nil, fmt.Errorf("%s: document %d holds a List inside a List", f, i+1)
-	}
-	if !slices.Contains(ruleKinds, doc.Kind) {
+	if !slices.Contains(ruleKinds, o.Kind) {
 		return nil, nil
 	}
 	// a kind is read with its API group: a VMRule of another group is
 	// not the one the operator evaluates
-	if doc.Kind != "VMRule" || doc.APIVersion != vmruleAPI {
-		return nil, fmt.Errorf("%s: document %d is a %s of %q, not a %s VMRule: its rules cannot be read", f, i+1, doc.Kind, doc.APIVersion, vmruleAPI)
+	if o.Kind != "VMRule" || o.APIVersion != vmruleAPI {
+		return nil, fmt.Errorf("%s: document %d is a %s of %q, not a %s VMRule: its rules cannot be read", f, o.doc, o.Kind, o.APIVersion, vmruleAPI)
+	}
+	for _, k := range hookKeys {
+		if _, ok := o.Metadata.Annotations[k]; ok {
+			return nil, fmt.Errorf("%s: document %d is a VMRule marked %s: whether it stays deployed is not known", f, o.doc, k)
+		}
+	}
+	var doc vmrule
+	if err := o.node.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("%s: document %d: %w", f, o.doc, err)
 	}
 	for _, g := range doc.Spec.Groups {
 		for _, r := range g.Rules {
@@ -432,9 +456,26 @@ func ruleStreams(f string, i int, doc vmrule) ([]string, error) {
 	return names, nil
 }
 
-// ruleFilesInCharts refuses a file under k8s/ that names a rule kind
-// outside every chart in AlertRuleCharts: its rules would not be read.
-func ruleFilesInCharts(root string) error {
+// renderedParts are the parts of a chart Helm renders or deploys, or whose
+// values reach what it renders. A file anywhere else in it (one beside
+// templates/, or under files/ that no template deploys as it is) is deployed
+// by nobody.
+var renderedParts = []string{"templates/", "crds/", "charts/", "values.yaml", "Chart.yaml"}
+
+// ruleFilesDeployed refuses a file under k8s/ that names a rule kind and
+// that no application renders: something else applies it, or nothing does,
+// and its rules would not be read.
+func ruleFilesDeployed(root string, apps map[App]map[string]string) error {
+	read := map[string]bool{}
+	var charts []string
+	for a, files := range apps {
+		if isChart(root, a.Path) {
+			charts = append(charts, a.Path+"/")
+		}
+		for f := range files {
+			read[f] = true
+		}
+	}
 	return filepath.WalkDir(filepath.Join(root, "k8s"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -447,10 +488,11 @@ func ruleFilesInCharts(root string) error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		for _, rc := range AlertRuleCharts {
-			if strings.HasPrefix(rel, rc.Dir+"/") {
-				return nil
-			}
+		if read[rel] || slices.ContainsFunc(charts, func(c string) bool {
+			in, ok := strings.CutPrefix(rel, c)
+			return ok && slices.ContainsFunc(renderedParts, func(p string) bool { return strings.HasPrefix(in, p) })
+		}) {
+			return nil
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -458,7 +500,7 @@ func ruleFilesInCharts(root string) error {
 		}
 		for _, k := range ruleKinds {
 			if bytes.Contains(b, []byte(k)) {
-				return fmt.Errorf("%s names %s outside the charts whose rules are read (inventory.AlertRuleCharts)", rel, k)
+				return fmt.Errorf("%s names %s, and no application in %s deploys it: its rules would not be read", rel, k, BootstrapDir)
 			}
 		}
 		return nil

@@ -4,15 +4,55 @@
       "interval": "30 days",
       "policy": "compression",
       "scheduled": true,
-      "seconds": 2592000,
       "setting": "compress_after",
       "table": "public.candles"
+    },
+    {
+      "interval": "1 day",
+      "policy": "refresh",
+      "scheduled": true,
+      "setting": "end_offset",
+      "table": "public.candles_1d"
+    },
+    {
+      "interval": "7 days",
+      "policy": "refresh",
+      "scheduled": true,
+      "setting": "start_offset",
+      "table": "public.candles_1d"
+    },
+    {
+      "interval": "01:00:00",
+      "policy": "refresh",
+      "scheduled": true,
+      "setting": "end_offset",
+      "table": "public.candles_1h"
+    },
+    {
+      "interval": "3 days",
+      "policy": "refresh",
+      "scheduled": true,
+      "setting": "start_offset",
+      "table": "public.candles_1h"
+    },
+    {
+      "interval": "00:05:00",
+      "policy": "refresh",
+      "scheduled": true,
+      "setting": "end_offset",
+      "table": "public.candles_from_quotes"
+    },
+    {
+      "interval": "1 day",
+      "policy": "refresh",
+      "scheduled": true,
+      "setting": "start_offset",
+      "table": "public.candles_from_quotes"
     },
     {
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
-      "seconds": 604800,
       "setting": "compress_after",
       "table": "public.events"
     },
@@ -20,7 +60,6 @@
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
-      "seconds": 604800,
       "setting": "compress_after",
       "table": "public.option_snapshots"
     },
@@ -28,7 +67,6 @@
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
-      "seconds": 604800,
       "setting": "compress_after",
       "table": "public.position_snapshots"
     },
@@ -36,7 +74,6 @@
       "interval": "180 days",
       "policy": "compression",
       "scheduled": true,
-      "seconds": 15552000,
       "setting": "compress_after",
       "table": "public.price_daily"
     },
@@ -44,7 +81,6 @@
       "interval": "7 days",
       "policy": "compression",
       "scheduled": true,
-      "seconds": 604800,
       "setting": "compress_after",
       "table": "public.quotes"
     }

@@ -16,7 +16,7 @@ func TestKubectlIsBounded(t *testing.T) {
 		}
 	}
 	start := time.Now()
-	if _, err := (Kubectl{Bin: "sleep", Timeout: 200 * time.Millisecond}).Kubectl("5"); err == nil {
+	if _, err := (kubectl{Bin: "sleep", Timeout: 200 * time.Millisecond}).run("5"); err == nil {
 		t.Error("a call that never answers returned")
 	}
 	if d := time.Since(start); d > 3*time.Second {
@@ -24,7 +24,7 @@ func TestKubectlIsBounded(t *testing.T) {
 	}
 	// the deadline is far off, so only the size cap can stop this one
 	start = time.Now()
-	if _, err := (Kubectl{Bin: "yes", MaxBytes: 1 << 16, Timeout: 20 * time.Second}).Kubectl(); err == nil {
+	if _, err := (kubectl{Bin: "yes", MaxBytes: 1 << 16, Timeout: 20 * time.Second}).run(); err == nil {
 		t.Error("an endless body returned")
 	} else if !errors.Is(err, errTooLarge) {
 		t.Errorf("an endless body stopped, but not by the size cap: %v", err)
@@ -34,14 +34,14 @@ func TestKubectlIsBounded(t *testing.T) {
 	}
 	// One two-byte write against a one-byte cap: the write is refused whole, the buffer stays
 	// empty, and the command's own failure is what Run reports, so only the writer can say why.
-	if _, err := (Kubectl{Bin: "sh", MaxBytes: 1}).Kubectl("-c", "printf ab; exit 3"); !errors.Is(err, errTooLarge) {
+	if _, err := (kubectl{Bin: "sh", MaxBytes: 1}).run("-c", "printf ab; exit 3"); !errors.Is(err, errTooLarge) {
 		t.Errorf("a write over the cap stopped, but not by the size cap: %v", err)
 	}
 	// An answer exactly at the cap is whole, not too large.
-	if out, err := (Kubectl{Bin: "sh", MaxBytes: 1}).Kubectl("-c", "printf a"); err != nil || string(out) != "a" {
+	if out, err := (kubectl{Bin: "sh", MaxBytes: 1}).run("-c", "printf a"); err != nil || string(out) != "a" {
 		t.Errorf("an answer exactly at the cap: %q %v", out, err)
 	}
-	out, err := (Kubectl{Bin: "echo", MaxBytes: 1 << 16}).Kubectl("hello")
+	out, err := (kubectl{Bin: "echo", MaxBytes: 1 << 16}).run("hello")
 	if err != nil || string(out) != "hello\n" {
 		t.Errorf("a small answer: %q %v", out, err)
 	}
@@ -74,7 +74,7 @@ func TestKubectlStderrIsCapped(t *testing.T) {
 		t.Skip("sh not on PATH")
 	}
 	var log strings.Builder
-	_, err := (Kubectl{Bin: "sh", Log: &log}).Kubectl("-c", "yes 0123456789 | head -c 4000000 >&2; exit 3")
+	_, err := (kubectl{Bin: "sh", Log: &log}).run("-c", "yes 0123456789 | head -c 4000000 >&2; exit 3")
 	if err == nil {
 		t.Fatal("a failed call returned")
 	}

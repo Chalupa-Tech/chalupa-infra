@@ -158,7 +158,7 @@ func Inventory(in In) string {
 	w("## The model's tables\n\n")
 	table(model)
 	w("## The other tables held\n\n")
-	w("Views are left out, and so are the streams, which hold a message only until it is stored.\n\n")
+	w("Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists them), and so are the streams, which hold a message only until it is stored.\n\n")
 	table(now)
 	w("## Built, not live yet\n\n")
 	table(coming)

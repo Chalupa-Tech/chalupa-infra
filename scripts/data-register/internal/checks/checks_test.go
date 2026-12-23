@@ -32,7 +32,7 @@ func (d *db) Kubectl(args ...string) ([]byte, error) {
 
 func run(answer func(string) (string, error)) (File, *db) {
 	d := &db{answer: answer}
-	return Run(&source.Fetcher{R: d}, source.SQL{Namespace: "n", Pod: "p", Container: "c", Database: "market"},
+	return Run(&source.Fetcher{R: source.Answering(d.Kubectl)}, source.SQL{Namespace: "n", Pod: "p", Container: "c", Database: "market"},
 		time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC), nil), d
 }
 

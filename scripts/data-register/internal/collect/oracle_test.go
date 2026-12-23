@@ -114,8 +114,8 @@ func leafNotKnown(s string) bool {
 var trust = map[any]int{"measured": 0, "estimate": 1, "provisional": 2}
 
 // downgraded: f is h at lower trust (measured to estimate or provisional,
-// estimate to provisional), the whole payload otherwise equal, each list
-// item likewise no more trusted than before.
+// estimate to provisional) with the reason it is, the whole payload
+// otherwise equal, each list item likewise no more trusted than before.
 func downgraded(h, f string) bool {
 	var hv, fv any
 	if json.Unmarshal([]byte(h), &hv) != nil || json.Unmarshal([]byte(f), &fv) != nil {
@@ -133,6 +133,9 @@ func downgraded(h, f string) bool {
 		tf, okf := trust[fm["state"]]
 		if !okh || !okf || tf < th {
 			return h, f, false
+		}
+		if tf > th && fm["why"] == nil {
+			return h, f, false // lower trust without its reason
 		}
 		lower = lower || tf > th
 		hm, fm = clone(hm).(map[string]any), clone(fm).(map[string]any)
@@ -267,6 +270,28 @@ func factOf(p string) string {
 	return ""
 }
 
+// rowsAdded: the table row lies in has a row the healthy run did not.
+func rowsAdded(h, f flat, row string) bool {
+	table := row[:strings.LastIndex(row, "[")+1]
+	for p := range f {
+		if r := rowOf(p); strings.HasPrefix(r, table) && !hasPrefixKey(h, r+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// factNotKnown: the fact is there and one of its arguments is not known,
+// so the sentence itself says something could not be read.
+func factNotKnown(f flat, fact string) bool {
+	for k, v := range f {
+		if strings.HasPrefix(k, fact+"/args/") && leafNotKnown(v) {
+			return true
+		}
+	}
+	return false
+}
+
 // violations is every change the oracle forbids for a fault of read:
 //   - a value that changed and still reads as known, or became not
 //     applicable, unless it is the same payload at lower trust or allowed
@@ -275,11 +300,12 @@ func factOf(p string) string {
 //     where it lives (an undeclared name is withheld: counted, not
 //     written);
 //   - a row lost without a problem naming read, unless the fault gave
-//     the object another identity (renamed: it is not there);
-//   - a problem the healthy run had that is gone.
-//
-// A fact (a sentence of the report) that appears or disappears is not
-// judged here: the expectations pin each one, and their diff is reviewed.
+//     the object another identity (renamed) and the table has a row for it
+//     under that one;
+//   - a problem the healthy run had that is gone;
+//   - a fact (a sentence of the report) that came or went without a
+//     problem naming read, unless one of its own arguments says it is not
+//     known, or allowed names the fact with a reason.
 func violations(h, f flat, read string, renamed bool, allowed map[string]string) []string {
 	var bad []string
 	ch := changes(h, f)
@@ -295,13 +321,17 @@ func violations(h, f flat, read string, renamed bool, allowed map[string]string)
 			if inH && fv == "" && hv != "[]" && hv != "false" {
 				bad = append(bad, p+": the healthy run's problem is gone")
 			}
-		case allowed[p] != "", factMoved:
+		case allowed[p] != "":
+		case factMoved:
+			if !saysWhy(f, p, read) && allowed[fact] == "" && !factNotKnown(f, fact) {
+				bad = append(bad, fmt.Sprintf("%s: a fact that came or went without a problem naming %s", p, read))
+			}
 		case rowAdded:
 			if !leafNotKnown(f[row+"/name"]) && !saysWhy(f, p, read) {
 				bad = append(bad, fmt.Sprintf("%s: a row added under a known name without a problem naming %s", p, read))
 			}
 		case rowLost:
-			if !renamed && !saysWhy(f, p, read) {
+			if !(renamed && rowsAdded(h, f, row)) && !saysWhy(f, p, read) {
 				bad = append(bad, fmt.Sprintf("%s: a row lost without a problem naming %s", p, read))
 			}
 		case fv != "" && leafNotKnown(fv):

@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Chalupa-Tech/chalupa-infra/scripts/data-register/internal/source"
 )
 
 // TestShowFault prints what each generated fault whose key contains
@@ -26,7 +28,7 @@ func TestShowFault(t *testing.T) {
 		}
 		body := g.body
 		fw := &faulted{w: &world{}, target: g.call, fault: func([]byte) ([]byte, error) { return body, nil }}
-		c := &Collector{R: fw, Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
+		c := &Collector{R: source.Answering(fw.Kubectl), Cfg: DefaultConfig, Contracts: contracts(), Site: site(), Now: hc.Now}
 		s, err := c.Collect()
 		fmt.Println("==", g.key, err)
 		if err != nil {

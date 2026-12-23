@@ -21,12 +21,15 @@ go build -o "$work/data-register" ./cmd/data-register
 "$work/data-register" -root "$root" check
 
 copy="$work/repo"
-mkdir -p "$copy/k8s/platform"
+mkdir -p "$copy"
 cp -R "$root/data-contracts" "$copy/"
 # the table comments INVENTORY.md is made from
 mkdir -p "$copy/docs/schema" && cp -R "$root/docs/schema/market" "$copy/docs/schema/"
-# the chart whose rendered VMRules name streams (inventory.AlertRuleCharts)
-cp -R "$root/k8s/platform/observability" "$copy/k8s/platform/"
+# every application Argo CD deploys: the VMRules they render name streams, and
+# the cluster version they are rendered for (inventory.Rendered)
+cp -R "$root/k8s" "$copy/"
+vars="ansible/inventory/group_vars/all/vars.yml"
+mkdir -p "$copy/$(dirname "$vars")" && cp "$root/$vars" "$copy/$vars"
 reg() { "$work/data-register" -root "$copy" check; }
 reg >/dev/null || fail "the unchanged copy does not pass"
 
@@ -157,6 +160,7 @@ probe "a second document in a wanted file" "more than one YAML document"
 # probe and put back after it.
 stays() {
   local out rep="$copy/data-contracts/REPORT.md"
+  ! cmp -s "$kept" "$work/kept" || fail "$1: the probe changed nothing"
   cp "$rep" "$work/kept-report"
   "$work/data-register" -root "$copy" report 2>/dev/null || true
   out="$(reg 2>&1)" || fail "$1: check failed: $out"
