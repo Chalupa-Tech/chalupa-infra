@@ -19,10 +19,12 @@
 # Rows go to EVENTS_HISTORY and so to the events table as source finnhub_history: event type headline, and
 # headline_coverage for what Finnhub answered: "sent" in "headline load summary" counts the headlines the stream
 # took. The load is stored once market-store-events-history has drained (num_pending and num_ack_pending both 0,
-# read as jobs/filings-history.yaml says) and each coverage row's headlines are in the table, less what
-# marketstore_event_messages_unchanged_total and natsconn_messages_settled_total{outcome="terminated"} explain.
+# read as jobs/filings-history.yaml says) and every symbol has coverage rows for all its days and as many headlines
+# as its coverage rows give, less the days asked twice. The store's counters only help to look into a difference.
 #
-# To take the load out again, in this order: delete the Job; wait until that consumer has drained; then
+# To take the load out again, in this order: `kubectl delete job --cascade=foreground`, which
+# returns once its pod has stopped (a stopping pod still sends the answer it holds); wait until that consumer has
+# drained; then
 #   DELETE FROM events WHERE source = 'finnhub_history' AND event_type IN ('headline', 'headline_coverage');
 # (earnings_quarter rows of the same source are another load's). The records of the load stay in
 # FINNHUB_NEWS_LOAD, so loading again needs a new `load` name, and gets only what Finnhub still serves that day.
