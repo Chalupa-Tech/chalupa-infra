@@ -112,8 +112,12 @@ For dpi3's move from 51821 behind forward 51822 to 51823:
 To go back at any step, put the old values back in the checkout (`git checkout <commit before the change> -- ansible/inventory/host_vars`) and run the same commands: a reload again, and the old forward still works.
 oracle1 then sees dpi3 at port 51822 again before its own turn.
 After step 5, first put that forward back (UDP 51822 to 192.168.2.250 port 51821).
+This also brings back the port that two gateways share, so a tunnel can drift again until dpi3 moves; `wg-tunnel-check` repairs one that dies of it.
 Going back is done when `wg show wg0` on tpi1 and oracle1 shows a handshake with dpi3 under two minutes old.
 Do not run the whole commit from before the change: its role knows no reload and restarts wg0.
+
+If only one of dpi3 and tpi1 took the change, run step 3 again with both: the one that is already right is left alone.
+If the run ends with an address that "does not leave through wg0", a route is missing, which a reload does not put back: `sudo systemctl restart wg-quick@wg0` on that gateway.
 
 **A server that is not advertised**
 
