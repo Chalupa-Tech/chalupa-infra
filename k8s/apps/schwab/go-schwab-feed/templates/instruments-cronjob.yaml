@@ -1,3 +1,6 @@
+{{- if not (kindIs "bool" .Values.instruments.enabled) }}
+{{- fail (printf "instruments.enabled must be true or false, not %q: a string is always truthy in a template" (toString .Values.instruments.enabled)) }}
+{{- end }}
 {{- if .Values.instruments.enabled }}
 {{- /* The CronJob stays whatever the feed's version is: a feed rolled back below
 v0.30.0 does not know `feed instruments`, so its Job exits with an error and

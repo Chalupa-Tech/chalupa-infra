@@ -154,6 +154,8 @@ backfill:
 # Instrument snapshots CronJob (templates/instruments-cronjob.yaml), market-data
 # phase 43a. Reads prices.database; needs prices.enabled.
 instruments:
+  # false removes the CronJob, and InstrumentSnapshotMissed with it: to stop the
+  # runs and still be told, set suspend.
   enabled: true
   suspend: false
   # After the close on weekdays; a run on an NYSE closure does nothing. The

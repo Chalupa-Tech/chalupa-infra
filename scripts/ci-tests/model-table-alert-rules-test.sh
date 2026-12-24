@@ -59,6 +59,13 @@ done
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.29.0 >"$work/feed-29.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.30.0 >"$work/feed-30.yaml"
+# A switch that is no boolean is refused: the string "false" would render the CronJob.
+for switch in enabled suspend; do
+  if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set-string instruments."$switch"=false >/dev/null 2>"$work/refused.txt"; then
+    fail "instruments.$switch as a string renders"
+  fi
+  grep -q "instruments.$switch must be true or false" "$work/refused.txt" || fail "instruments.$switch refused for another reason: $(cat "$work/refused.txt")"
+done
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
 # The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
 for tag in v0.11.0 v0.9.1 0.11.9; do
