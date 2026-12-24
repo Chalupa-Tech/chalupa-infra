@@ -46,7 +46,8 @@
     {% if not peer.endpoint | default('') %}
     [ "$port" = '{{ wg_listen_port }}' ] || echo '{{ peer.name }}'
     {% elif not (hostvars[peer.name].wg_peers | selectattr('name', 'eq', inventory_hostname) | first).endpoint | default('') %}
-    grep -qxF 'Endpoint = {{ peer.endpoint }}' /etc/wireguard/{{ wg_interface }}.conf || echo '{{ peer.name }}'
+    wg show {{ wg_interface }} endpoints 2>/dev/null | awk -v k='{{ peer.public_key }}' '$1 == k { print $2 }' |
+      grep -q ':{{ peer.endpoint.split(':')[1] }}$' || echo '{{ peer.name }}'
     {% endif %}
     {% endfor %}
     exit 0
@@ -67,3 +68,37 @@
   vars:
     missing: "{{ wireguard_tunnel_together.stdout_lines | unique | difference(ansible_play_batch) }}"
   when: missing | length > 0
+
+# A reload or a restart sets every endpoint of the file, also of a peer whose
+# line did not change. A tunnel that works at an address of neither the file nor
+# the repo is there for a reason (the site is on its backup line), and would be
+# cut until the peer's next packet: on oracle1, both home servers at once.
+- name: Find the working tunnels this change would pull off their address
+  ansible.builtin.shell: |
+    set -uo pipefail
+    now=$(date +%s)
+    {% for peer in wg_peers if peer.endpoint | default('') %}
+    at=$(wg show {{ wg_interface }} endpoints 2>/dev/null | awk -v k='{{ peer.public_key }}' '$1 == k { print $2 }')
+    seen=$(wg show {{ wg_interface }} latest-handshakes 2>/dev/null | awk -v k='{{ peer.public_key }}' '$1 == k { print $2 }')
+    if [ $((now - ${seen:-0})) -lt 180 ] && [ "$at" != '{{ peer.endpoint }}' ] &&
+      ! grep -qxF "Endpoint = $at" /etc/wireguard/{{ wg_interface }}.conf; then
+      echo "{{ peer.name }} at $at"
+    fi
+    {% endfor %}
+    exit 0
+  args:
+    executable: /bin/bash
+  register: wireguard_tunnel_learned
+  changed_when: false
+  check_mode: false
+
+- name: Stop if there is one
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }} has a working tunnel to {{ wireguard_tunnel_learned.stdout_lines | join(' and ') }},
+      which is not the configured endpoint (is that site on its backup line?). Applying a config sets
+      every endpoint back, and cuts it until the peer's next packet. Wait until it is back, or pass
+      -e wg_reset_endpoints=true.
+  when:
+    - wireguard_tunnel_learned.stdout | length > 0
+    - not (wg_reset_endpoints | bool)

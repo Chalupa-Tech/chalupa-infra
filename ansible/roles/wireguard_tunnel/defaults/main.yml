@@ -8,6 +8,9 @@ wg_verify: true
 # dispatch with gateways=true. Otherwise the change is reported and the run
 # fails (also in check mode), naming that dispatch.
 wg_gateway_apply: false
+# Apply a config also when that pulls a working tunnel off the address it has
+# learned (tasks/preflight.yml).
+wg_reset_endpoints: false
 # Client routes only: no packages, gateway tasks or tunnel checks. The nightly
 # deploy-infra run sets it.
 wg_routes_only: false

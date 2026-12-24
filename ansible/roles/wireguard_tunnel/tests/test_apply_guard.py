@@ -3,7 +3,7 @@
 check after it sees a wrong peer, that a push starts no stopped tunnel, and that
 only a change `wg syncconf` can make is applied by a reload.
 
-Runs the two "change together" tasks of tasks/preflight.yml, the "Compare the
+Runs the "change together" and "pull off their address" tasks of tasks/preflight.yml, the "Compare the
 running tunnel" task of playbooks/wireguard.yml and the "Stop on a gateway config
 change" and reload-or-restart tasks of tasks/gateway.yml on localhost, one fake host per
 gateway, with the repo's host_vars and a stub `wg` that prints a sample state.
@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 import yaml
 
@@ -68,6 +69,15 @@ MOVE = {
     "CI's reach, without tpi1": (["dpi2", "dpi3", "oracle1"], ["dpi3"]),
     "oracle1 alone, which has a public address": (["oracle1"], []),
     "dpi2, which has no part in it": (["dpi2"], []),
+}
+# What oracle1 sees of its peers: (their endpoints where not the repo's, handshake
+# age, whether to reset them anyway, who refuses).
+HOME = {"dpi2": "172.58.56.227:51821", "dpi3": "172.58.56.227:51823"}
+LEARNED = {
+    "home is on its backup line": (HOME, 60, False, ["oracle1"]),
+    "the same, and the operator says so": (HOME, 60, True, []),
+    "a dead tunnel at a wrong address": (HOME, 400, False, []),
+    "the old file's address": ({"dpi3": "73.95.229.48:51822"}, 60, False, []),
 }
 # name: (live state, who fails)
 VERIFY = {
@@ -173,10 +183,11 @@ def named(tasks, *names):
     return found
 
 
-def run(tasks, live, keys, batch, ports=None, **extra):
+def run(tasks, live, keys, batch, ports=None, learned=None, age=60, **extra):
     """Run the tasks on the batch; return the hosts that failed and the output.
 
     ports: the port a gateway listens on, and is dialled on, where not the repo's.
+    learned: the endpoint a peer is seen at, where not the one it is dialled on.
     """
     ports = ports or {}
     with tempfile.TemporaryDirectory() as tmp:
@@ -187,16 +198,20 @@ def run(tasks, live, keys, batch, ports=None, **extra):
             (tmp / host / "allowed-ips").write_text(wg(live.get(host, {})))
             (tmp / host / "public-key").write_text(keys.get(host, KEY[host]) + "\n" if host in live else "")
             (tmp / host / "listen-port").write_text(f"{ports.get(host, facts['wg_listen_port'])}\n")
-            (tmp / host / "wg0.conf").write_text("".join(
-                f"Endpoint = {p['endpoint'].split(':')[0]}:{ports.get(p['name'], p['endpoint'].split(':')[1])}\n"
-                for p in facts["wg_peers"] if p.get("endpoint")))
+            dialled = {p["name"]: f"{p['endpoint'].split(':')[0]}:{ports.get(p['name'], p['endpoint'].split(':')[1])}"
+                       for p in facts["wg_peers"] if p.get("endpoint")}
+            (tmp / host / "wg0.conf").write_text("".join(f"Endpoint = {e}\n" for e in dialled.values()))
+            (tmp / host / "endpoints").write_text("".join(
+                f"{KEY[p]}\t{(learned or {}).get(p, dialled.get(p, '71.211.153.88:51821'))}\n" for p in live.get(host, {})))
+            (tmp / host / "latest-handshakes").write_text("".join(
+                f"{KEY[p]}\t{int(time.time()) - age}\n" for p in live.get(host, {})))
             hosts[host] = {**facts, "wg_interface": "wg0", "wg_gateway_apply": True, **extra}
         (tmp / "wg").write_text(f'#!/bin/bash\n[ "$1 $2" = "show wg0" ] && cat "{tmp}/$WG_HOST/$3"\n')
         (tmp / "wg").chmod(0o755)
         (tmp / "hosts.yml").write_text(yaml.safe_dump({"all": {
             "hosts": hosts,
             "vars": {"ansible_connection": "local", "ansible_remote_tmp": str(tmp / "r"),
-                     "ansible_python_interpreter": sys.executable}}}))
+                     "wg_reset_endpoints": False, "ansible_python_interpreter": sys.executable}}}))
         tasks = yaml.safe_load(yaml.safe_dump(tasks, width=10**6).replace(
             "/etc/wireguard/{{ wg_interface }}.conf", f"{tmp}/$WG_HOST/wg0.conf"))
         (tmp / "play.yml").write_text(yaml.safe_dump([{
@@ -238,6 +253,14 @@ def main():
     for name, (batch, want) in MOVE.items():
         got, out = run(preflight, REPO, {}, batch, ports=OLD_PORT)
         print(f"{'ok  ' if got == want else 'FAIL'} move: {name}" + ("" if got == want else f": refused by {got}, want {want}\n{out}"))
+        bad += got != want
+    learned_tasks = named(yaml.safe_load((ROLE / "tasks/preflight.yml").read_text()),
+                          "Find the working tunnels this change would pull off their address", "Stop if there is one")
+    for name, (seen, age, anyway, want) in LEARNED.items():
+        # The file on the host still has dpi3's old port.
+        got, out = run(learned_tasks, REPO, {}, ["oracle1"], ports={"dpi3": 51822}, learned=seen, age=age,
+                       wg_reset_endpoints=anyway)
+        print(f"{'ok  ' if got == want else 'FAIL'} learned: {name}" + ("" if got == want else f": refused by {got}, want {want}\n{out}"))
         bad += got != want
     cases = [(f"apply: {n}", preflight, *c) for n, c in GUARD.items()]
     cases += [(f"verify: {n}", verify, live, {}, sorted(GATEWAYS), want) for n, (live, want) in VERIFY.items()]

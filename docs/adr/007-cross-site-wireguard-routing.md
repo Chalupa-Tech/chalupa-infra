@@ -98,18 +98,19 @@ For dpi3's move from 51821 behind forward 51822 to 51823:
 
 1. On the router, add the forward UDP 51823 to 192.168.2.250 port 51823. Keep the old one.
    Check that it works before anything moves: `sudo tcpdump -ni any -c 1 udp dst port 51823` on dpi3 while oracle1 sends `echo x | nc -u -w1 73.95.229.48 51823`.
-2. No other tunnel may be away from its endpoint: `wireguard_peer_endpoint_as_configured` is 1 everywhere but on the pair that moves.
+2. No other tunnel may be away from its endpoint: `wireguard_peer_endpoint_as_configured` is 1 everywhere but on the pair that moves, and `wireguard_check_last_run_timestamp_seconds` is under a minute old, or the first says nothing.
    A reload sets every endpoint of the file again, so on a gateway where a second tunnel has drifted it moves that one too.
 3. dpi3 and tpi1 in one batch: `ansible-playbook playbooks/wireguard.yml --limit dpi3,tpi1 -e wg_gateway_apply=true -e wg_serial=2`.
    tpi1 is behind a NAT that lets in only the port it has sent to, so from dpi3's reload until tpi1's own the tunnel between them is dead; a run with one of them alone is refused.
    Before going on, `sudo wg show wg0` on dpi3 must show oracle1 and tpi1 with a handshake under two minutes old.
 4. oracle1, which has a public address and follows dpi3 by itself: the same with `--limit oracle1` and no `wg_serial`.
    Right before it, `sudo wg show wg0 endpoints` on oracle1 must show dpi2 at 73.95.229.48:51821 and dpi3 at 73.95.229.48:51823.
-   If either is at another address (the site is on its backup line), wait: the reload would set both back at once, and oracle1 would lose both servers until their next packets.
-   Waiting is safe, since step 3 leaves every tunnel working.
+   If either is at another address (the site is on its backup line), the run refuses: the reload would set both back at once, and oracle1 would lose both servers until their next packets.
+   Wait until it is back, which is safe, since step 3 leaves every tunnel working.
 5. A day later, remove the forward for 51822.
 
 To go back at any step, put the old values back in the checkout (`git checkout <commit before the change> -- ansible/inventory/host_vars`) and run the same commands: a reload again, and the old forward still works.
+oracle1 then sees dpi3 at port 51822 again before its own turn.
 After step 5, first put that forward back (UDP 51822 to 192.168.2.250 port 51821).
 Going back is done when `wg show wg0` on tpi1 and oracle1 shows a handshake with dpi3 under two minutes old.
 Do not run the whole commit from before the change: its role knows no reload and restarts wg0.
@@ -140,7 +141,8 @@ CI cannot reach `tpi1`, so a change to the check needs a run by hand there: `ans
 The Dustin router fails over to a second line, and a tunnel that moved there does not come back by itself: its keepalive every 25 s keeps the router's record of the connection alive (seen 2026-12-18, unplugging the second line for two minutes did not clear it).
 `WireGuardTunnelElsewhere` fires after 30 minutes there.
 On oracle1, `sudo wg show wg0 endpoints` shows which address each peer comes from.
-To move it back, let oracle1 call the main address from another port, wait ten minutes for the router to forget the old record, and return; nothing is written to disk:
+To move it back, let oracle1 call the main address from another port, wait ten minutes for the router to forget the old record, and return; nothing is written to disk.
+For those ten minutes oracle1 has no tunnel to tpi1, which dials the usual port from behind a NAT:
 
 ```bash
 sudo wg set wg0 listen-port 51831 && sudo wg set wg0 peer '<dpi2 public key>' endpoint 73.95.229.48:51821
