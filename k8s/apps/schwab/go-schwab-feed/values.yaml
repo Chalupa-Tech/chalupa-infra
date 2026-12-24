@@ -19,21 +19,6 @@ affinity:
 # Moving it off site-dpi also takes an EXEMPT entry in scripts/ci-tests/schwab-site-affinity-test.py.
 liveAffinity: {}
 
-# Every pod of this chart runs at site-dpi, beside NATS and TimescaleDB (platform phase 142).
-# From site-tpi each round trip to them is about 21 ms, and the service stops when the cross-site link drops.
-# Required, not preferred: with no site-dpi node that fits it, the pod waits as Pending.
-affinity:
-  nodeAffinity:
-    requiredDuringSchedulingIgnoredDuringExecution:
-      nodeSelectorTerms:
-        - matchExpressions:
-            - key: topology.kubernetes.io/zone
-              operator: In
-              values: [site-dpi]
-# The live poller alone (the Rollout). Empty: it takes `affinity` above, as the CronJobs do.
-# Moving it off site-dpi also takes an EXEMPT entry in scripts/ci-tests/schwab-site-affinity-test.py.
-liveAffinity: {}
-
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
   # Replica count for the JetStream stream this service declares (NATS_STREAM_REPLICAS).
