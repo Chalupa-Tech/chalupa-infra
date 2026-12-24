@@ -8,7 +8,7 @@ domain: market-data
 description:
   purpose: "The key-value bucket FINNHUB_NEWS_LOAD, in which go-event-feed's one-time headline load records the days left to ask for of each symbol."
   usage: "Written and read by headlines-history only: key <load>.<symbol>, value the first and last day left (nothing is left when the first is after the last). A run with the same load name goes on from it."
-  limitations: "It says what the stream took, not what the table holds; the headline_coverage events say that. Of no use once the load is done. History 1, file storage, no age limit."
+  limitations: "It says what the stream took, not what the table holds: the headline_coverage events say what Finnhub answered, and the rows are counted against them once the store has drained. Of no use once the load is done. History 1, file storage, no age limit."
 servers:
   - server: nats
     type: custom

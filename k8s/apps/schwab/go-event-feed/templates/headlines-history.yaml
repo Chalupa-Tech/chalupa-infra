@@ -5,7 +5,11 @@
 # workstreams/market-data/prompts/phase-57-finnhub-free-year-of-headlines.md). Suspended: it never runs on its
 # own, and each run is started by hand, with the operator's yes:
 #
-#   kubectl -n schwab-ddowell create job --from=cronjob/go-event-feed-headlines-history headlines-history-<n>
+#   kubectl -n schwab-ddowell create job --from=cronjob/go-event-feed-headlines-history headlines-history
+#
+# Always under that one name: Kubernetes then refuses a second run beside the first, which together with the feed
+# would pass the key's limit. To run again, check that the last Job has ended, then delete it (its log is also in
+# VictoriaLogs).
 #
 # It needs go-event-feed v0.17.0. About 14,000 calls at perMin 8, about 30 hours, beside the feed's 50 of the
 # key's 60 a minute. It stops, failed, on the first 429, since the live headlines come first; find what else used
@@ -13,9 +17,15 @@
 # <load>.<symbol>). A new `load` name starts from nothing. Exit 0 means that nothing is left.
 #
 # Rows go to EVENTS_HISTORY and so to the events table as source finnhub_history: event type headline, and
-# headline_coverage for what each answer covered. To take the load out again:
+# headline_coverage for what Finnhub answered: "sent" in "headline load summary" counts the headlines the stream
+# took. The load is stored once market-store-events-history has drained (num_pending and num_ack_pending both 0,
+# read as jobs/filings-history.yaml says) and each coverage row's headlines are in the table, less what
+# marketstore_event_messages_unchanged_total and natsconn_messages_settled_total{outcome="terminated"} explain.
+#
+# To take the load out again, in this order: delete the Job; wait until that consumer has drained; then
 #   DELETE FROM events WHERE source = 'finnhub_history' AND event_type IN ('headline', 'headline_coverage');
-# (earnings_quarter rows of the same source are another load's).
+# (earnings_quarter rows of the same source are another load's). The records of the load stay in
+# FINNHUB_NEWS_LOAD, so loading again needs a new `load` name, and gets only what Finnhub still serves that day.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

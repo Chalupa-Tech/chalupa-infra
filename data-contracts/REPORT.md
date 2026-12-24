@@ -883,7 +883,7 @@ Limitations: A cache, not data. A crash, a failed record write or send, a publis
 
 The key-value bucket FINNHUB_NEWS_LOAD, in which go-event-feed's one-time headline load records the days left to ask for of each symbol.
 Written and read by headlines-history only: key <load>.<symbol>, value the first and last day left (nothing is left when the first is after the last). A run with the same load name goes on from it.
-Limitations: It says what the stream took, not what the table holds; the headline_coverage events say that. Of no use once the load is done. History 1, file storage, no age limit.
+Limitations: It says what the stream took, not what the table holds: the headline_coverage events say what Finnhub answered, and the rows are counted against them once the store has drained. Of no use once the load is done. History 1, file storage, no age limit.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
@@ -1671,7 +1671,7 @@ Limitations: Free sources give no regular dividends, delistings or mergers, and 
 
 Every news, earnings, analyst, insider and prediction-market item go-event-feed publishes, append-only; a revision is a new row whose supersedes names the row it revises.
 Read by go-notify for its earnings digest and by a Grafana panel; meant as point-in-time research history through known_at.
-Limitations: Insider-trade lines were dropped between EVENTS and this table before go-event-feed v0.3.2 (market-data phase 21), which ids each line and was deployed 2026-12-05; session 339 replayed the lost lines that day and migration 011 hides the replaced rows from events_current, so read insider data from events_current. The cluster runs v0.6.0 from 2026-12-11 (k8s/apps/schwab/go-event-feed/values.yaml). A restart of go-event-feed republishes unchanged items, which the store skips as unchanged. The table starts 2026-12-02 19:04:06 UTC (event_id 1) because go-event-feed v0.1.0 created stream EVENTS at 19:04:03 that day (chalupa-infra
+Limitations: Insider-trade lines were dropped between EVENTS and this table before go-event-feed v0.3.2 (market-data phase 21), which ids each line and was deployed 2026-12-05; session 339 replayed the lost lines that day and migration 011 hides the replaced rows from events_current, so read insider data from events_current. The cluster runs v0.6.0 from 2026-12-11 (k8s/apps/schwab/go-event-feed/values.yaml). A restart of go-event-feed republishes unchanged items, which the store skips as unchanged. The table starts 2026-12-02 19:04:06 UTC (event_id 1) because go-event-feed v0.1.0 created stream EVENTS at 19:04:03 that day (chalupa-infra #511): nothing was published before, so nothing is missing from before (data-estate phase 2, session 483). Rows of source finnhub_history and event type headline (market-data phase 57) were loaded later, from Finnhub's 360 days: received_at is the load's time and published_at the vendor's, which ran hours ahead of our receipt on the live rows, so neither says when the headline was known; leave them out by source. A headline of the first live days (2026-11-30 to 2026-12-11) can be stored under both sources with one source_event_id. Their headline_coverage rows say which days of which symbol were asked for and were answered whole. Not read by the backtest or any strategy code.
 
 **Contract claims** (what the contract says, unchecked unless listed under claims checked)
 
