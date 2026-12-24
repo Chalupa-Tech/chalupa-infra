@@ -28,7 +28,12 @@
         "uid": "schwab-account"
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          }
+        },
         "overrides": [
           {
             "matcher": {
@@ -119,7 +124,7 @@
           "custom": {
             "align": "auto",
             "filterable": true,
-            "inspect": false
+            "inspect": true
           },
           "noValue": "No names recorded for this month."
         },
@@ -183,7 +188,7 @@
           "custom": {
             "align": "auto",
             "filterable": true,
-            "inspect": false
+            "inspect": true
           },
           "noValue": "No names recorded for this month."
         },
@@ -244,6 +249,10 @@
       "description": "Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. Gap names the ages at which a close, or what a stopped pick paid out, is missing. Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.",
       "fieldConfig": {
         "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          },
           "decimals": 1,
           "noValue": ""
         },
@@ -332,6 +341,15 @@
         "uid": "schwab-account"
       },
       "description": "The monthly message shows the first 12 digits of the log head as it was when sent.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": true
+          }
+        },
+        "overrides": []
+      },
       "gridPos": {
         "h": 4,
         "w": 24,

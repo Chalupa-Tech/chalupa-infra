@@ -103,7 +103,11 @@ func TestLongTextHasRoom(t *testing.T) {
 		Panels []struct {
 			ID          int
 			Targets     []struct{ RawSQL string }
+			Type        string
 			FieldConfig struct {
+				Defaults struct {
+					Custom struct{ Inspect bool }
+				}
 				Overrides []struct {
 					Matcher struct {
 						ID      string
@@ -122,6 +126,10 @@ func TestLongTextHasRoom(t *testing.T) {
 	}
 	widths := map[string]float64{}
 	for _, p := range page.Panels {
+		// A text longer than any width (a model id may be 80 characters with no space) is read whole by opening its cell.
+		if p.Type == "table" && !p.FieldConfig.Defaults.Custom.Inspect {
+			t.Errorf("panel %d: a cell does not open to its whole text", p.ID)
+		}
 		if p.ID != 101 && p.ID != 301 { // the rankings' columns are named by the models
 			continue
 		}
@@ -130,17 +138,14 @@ func TestLongTextHasRoom(t *testing.T) {
 			if o.Matcher.ID != "byName" || strings.Count(p.Targets[0].RawSQL, fmt.Sprintf("AS %q", column)) != 1 {
 				t.Errorf("panel %d: the override %s %q names no column of its query", p.ID, o.Matcher.ID, column)
 			}
-			width, wraps := 0.0, false
+			props := map[string]any{}
 			for _, prop := range o.Properties {
-				switch v := prop.Value.(type) {
-				case float64:
-					width = v
-				case map[string]any:
-					wraps = v["wrapText"] == true
-				}
+				props[prop.ID] = prop.Value
 			}
-			if !wraps {
-				t.Errorf("panel %d: %s does not wrap", p.ID, column)
+			width, isNumber := props["custom.width"].(float64)
+			cell, _ := props["custom.cellOptions"].(map[string]any)
+			if len(o.Properties) != 2 || !isNumber || cell["type"] != "auto" || cell["wrapText"] != true {
+				t.Errorf("panel %d: %s has not one width and one wrapping cell: %v", p.ID, column, o.Properties)
 			}
 			widths[fmt.Sprint(p.ID, " ", column)] = width
 		}

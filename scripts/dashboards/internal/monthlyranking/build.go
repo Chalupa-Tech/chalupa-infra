@@ -88,7 +88,8 @@ func grid(id uint32, title, query string, y, h int) *table.PanelBuilder {
 		Title(title).
 		GridPos(layout.Pos(0, y, layout.GridWidth, h)).
 		Datasource(datasources.SchwabAccount()).
-		WithTarget(sql.Table("A", query))
+		WithTarget(sql.Table("A", query)).
+		Inspect(true) // a cell opens to its whole text, however long
 }
 
 // wide gives each named column its own width and wraps its text: a table shares
