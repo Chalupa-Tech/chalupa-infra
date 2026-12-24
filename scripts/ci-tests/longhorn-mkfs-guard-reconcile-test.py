@@ -103,6 +103,7 @@ def run(present=True, silent=None, status=200, errors=0, every_other=False, wait
     threading.Thread(target=server.serve_forever, daemon=True).start()
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
     (d / "token").write_text("t")
+    (d / "ca.crt").write_text("")  # curl on Linux refuses a --cacert that is not there, even for http
     (d / "patch.json").write_text(data["patch.json"])
     text = once(script, "sa=/var/run/secrets/kubernetes.io/serviceaccount", f"sa={d}")
     text = once(text, "https://kubernetes.default.svc", "http://127.0.0.1:%d" % server.server_port)
