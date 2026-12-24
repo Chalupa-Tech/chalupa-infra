@@ -4,9 +4,10 @@
 An API call that is not answered is given up and tried again (2026-12-23: a tunnel was down, the
 script waited on that server until the Job's deadline). No answer at all must still fail the run,
 and no wait the server asks for may outlast the Job.
-Renders the chart's own template and runs the script with the real sh and curl against a
-local server. Needs helm, curl and PyYAML. Where a port cannot be opened it checks the
-time limits only and says so; in CI that is a failure.
+Renders the chart's own template and runs the script against a local server, on Linux in the
+image the CronJob names, so with its sh and curl (curl 8.5 exits 0 where the image's 8.11
+fails a long Retry-After). Needs helm and PyYAML, and docker or curl. Where a port cannot be
+opened it checks the time limits only and says so; in CI that is a failure.
 """
 import os, pathlib, re, shutil, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +38,9 @@ docs = rendered()
 data = next(d for d in docs if d["kind"] == "ConfigMap")["data"]
 job = next(d for d in docs if d["kind"] == "CronJob")["spec"]["jobTemplate"]["spec"]
 script = data["reconcile.sh"]
+image = job["template"]["spec"]["containers"][0]["image"]
+docker = shutil.which("docker") if sys.platform == "linux" else None  # its host network is this machine's
+assert docker or not os.environ.get("CI"), "CI runs the script in the guard's image"
 stamp = re.search(r'"chalupa\.tech/mkfs-guard": "([0-9a-f]+)"', data["patch.json"]).group(1)
 
 # Every call goes through api(), so these limits are every call's. Words anywhere outside
@@ -111,7 +115,11 @@ def run(present=True, silent=None, status=200, errors=0, every_other=False, wait
     text = once(text, "--connect-timeout 3 --max-time 5", "--connect-timeout 1 --max-time 1")  # only the limits of one try are shortened
     env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
     try:
-        done = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=60, env={**env, "TMPDIR": str(d)})
+        shell = ["sh", "-c", text]
+        if docker:
+            shell = [docker, "run", "--rm", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}",
+                     "-v", f"{d}:{d}", "-e", f"TMPDIR={d}", image, *shell]
+        done = subprocess.run(shell, capture_output=True, text=True, timeout=60, env={**env, "TMPDIR": str(d)})
     finally:
         server.over.set()
         server.shutdown()
@@ -129,6 +137,11 @@ except PermissionError:
         raise
     print("SKIP the runs: no port can be opened here. Time limits checked; CI runs the rest.")
     sys.exit(0)
+
+if docker:
+    subprocess.run([docker, "pull", "--quiet", image], check=True)
+else:
+    print("note: run with this machine's curl, not %s" % image)
 
 code, out, methods = run()
 assert code == 0 and "present" in out and methods == ["GET"], (code, out, methods)
@@ -153,4 +166,4 @@ assert code != 0 and methods == ["GET"] and not out, ("a long Retry-After", code
 code, out, methods = run(present=False, status=403)
 assert code != 0 and "PATCH" not in methods and not out, ("refused", code, out, methods)
 shutil.rmtree(work, ignore_errors=True)
-print("ok: reconcile.sh retries an unanswered API call, fails when none is answered, and waits out no long Retry-After")
+print("ok: reconcile.sh retries an unanswered API call, fails when none is answered, and waits out no long Retry-After (%s)" % (image if docker else "this machine's curl"))
