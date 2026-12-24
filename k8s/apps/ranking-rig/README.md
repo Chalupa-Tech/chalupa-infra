@@ -52,6 +52,7 @@ It finds a changed row, and a missing one anywhere but at the end of the log: wi
 ## The weekly price check (data-estate phase 3zn)
 
 The CronJob `rig-verify-prices` runs `rig verify-prices` every Sunday at 2:00 PM New York, as the reader and without the rig's volume.
+It is rendered from rig v0.20.0, the first with the command.
 It computes every stored price fingerprint (migration 049) and every superseded pair again from the price rows, over one connection, and fails on a difference, on a fetch finished more than a day ago that has none, and when there is nothing to check.
 The alerts `PriceFingerprintCheckFailed` and `PriceFingerprintCheckMissed` read its Jobs.
 Run it after a restore or a purge of the market database, before the next trial:

@@ -1436,7 +1436,11 @@ spec:
               )
             ) > 8 * 86400
             or
-            absent(kube_cronjob_created{namespace="ranking-rig",cronjob="rig-verify-prices"})
+            (
+              absent(kube_cronjob_created{namespace="ranking-rig",cronjob="rig-verify-prices"})
+              and on ()
+              count(kube_cronjob_created)
+            )
           for: 1h
           labels:
             severity: warning

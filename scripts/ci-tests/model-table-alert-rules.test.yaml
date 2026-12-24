@@ -1384,6 +1384,8 @@ tests:
     input_series:
       - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-prices"}'
         values: '0x60 _x40 0x60 _x200'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-log"}'
+        values: '0x400'
     alert_rule_test:
       - eval_time: 95m
         alertname: PriceFingerprintCheckMissed
@@ -1398,6 +1400,18 @@ tests:
               namespace: ranking-rig
               cronjob: rig-verify-prices
               severity: warning
+
+  - name: 'PriceFingerprintCheckMissed: no CronJob has a series, so nothing is known: quiet'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-prices"}'
+        values: '0x60 _x300'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-log"}'
+        values: '0x60 _x300'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts: []
 
   - name: 'raw daily: a night with no success fires before the next close'
     interval: 1m

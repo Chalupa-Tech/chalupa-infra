@@ -1,9 +1,12 @@
+{{- if semverCompare ">=0.20.0-0" .Values.image.tag }}
 ---
 # The weekly check of the stored price fingerprints, `rig verify-prices`
 # (data-estate phase 3zn): it computes each one again from the price rows. A
 # practice trial takes them as stored, but for a sample of 50. It
 # reads the database only, so it runs without the rig's volume, as
 # rig-verify-log does.
+# The rig knows the command from v0.20.0: beside an older image it is left out,
+# and the alert says that it is gone.
 # Its name is in the alerts PriceFingerprintCheckFailed and
 # PriceFingerprintCheckMissed
 # (k8s/platform/observability/templates/alert-rules.yaml).
@@ -39,3 +42,4 @@ spec:
       {{- range $pod.volumes }}{{ if ne .name "data" }}{{ $volumes = append $volumes . }}{{ end }}{{ end }}
       {{- $_ := set $pod "volumes" $volumes }}
       {{- toYaml $spec | nindent 6 }}
+{{- end }}
