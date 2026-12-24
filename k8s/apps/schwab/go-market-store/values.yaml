@@ -7,6 +7,18 @@ image:
 metrics:
   port: 9090
 
+# Every pod of this chart runs at site-dpi, beside NATS and TimescaleDB (platform phase 142).
+# From site-tpi each round trip to them is about 21 ms, and the service stops when the cross-site link drops.
+# Required, not preferred: with no site-dpi node that fits it, the pod waits as Pending.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: In
+              values: [site-dpi]
+
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
 
@@ -15,6 +27,14 @@ database:
   port: 5432
   name: market
   user: marketstore
+
+# LISTING_TYPES_FROM_SOURCES: a listed security's type from Schwab's asset type and the SEC's filings as well as its
+# name (market-data phase 54a). On or off, the next daily listing changes the type of some 300 securities; they keep
+# their ids because market migration 044 goes by the name. Without 044 about 49 would get new ids.
+# Merge a change of it only once the day's listing is complete (it starts at 9:00 PM New York): a restart during one
+# would type part of it each way.
+listings:
+  typesFromSources: true
 
 # A market-store-prices batch (20 messages of up to 2,000 rows each) is decoded and staged at once:
 # 64Mi was OOMKilled on the first watchlist load (session 397), with 11Mi in use at rest.

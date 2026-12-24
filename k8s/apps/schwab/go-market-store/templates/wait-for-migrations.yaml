@@ -43,6 +43,10 @@ spec:
       labels:
         app.kubernetes.io/name: go-market-store-wait-for-migrations
     spec:
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       restartPolicy: Never
       automountServiceAccountToken: false
       containers:
