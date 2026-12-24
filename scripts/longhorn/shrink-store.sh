@@ -55,30 +55,34 @@ volume_healthy() {
 }
 
 # --- before anything changes -------------------------------------------------
-read_claim() { kn get pvc "$claim" -o jsonpath='{.spec.volumeName} {.spec.resources.requests.storage} {.status.phase}'; }
+read_claim() { kn get pvc "$claim" -o jsonpath='{.spec.volumeName} {.spec.resources.requests.storage} {.status.phase} {.metadata.deletionTimestamp}'; }
 old="$(read_claim)" || refuse "cannot read the claim $claim"
-read -r old_pv old_size phase <<<"$old"
-[[ "$phase" == Bound ]] || refuse "the claim $claim is $phase"
+read -r old_pv old_size phase going <<<"$old"
+[[ "$phase" == Bound && -z "$going" ]] || refuse "the claim $claim is $phase${going:+ and being deleted since $going}"
 [[ "$old_size" != "$size" ]] || refuse "$claim is $size already"
-volume_healthy || refuse "the volume of $claim is not attached and healthy"
-bad="$(k -n longhorn-system get volumes.longhorn.io -o jsonpath='{range .items[*]}{.status.state}{" "}{.status.robustness}{" "}{.metadata.name}{"\n"}{end}')" || refuse "cannot read Longhorn's volumes"
-[[ -n "$bad" ]] || refuse "Longhorn lists no volumes"
-if bad="$(grep -E ' (degraded|faulted) ' <<<"$bad")"; then refuse "a volume is not healthy: $bad"; fi
+# Run twice: the question below can stand for hours.
+safe_now() {
+  volume_healthy || refuse "the volume of $claim is not attached and healthy, or cannot be read"
+  local bad last
+  bad="$(k -n longhorn-system get volumes.longhorn.io -o jsonpath='{range .items[*]}{.status.state}{" "}{.status.robustness}{" "}{.metadata.name}{"\n"}{end}')" || refuse "cannot read Longhorn's volumes"
+  [[ -n "$bad" ]] || refuse "Longhorn lists no volumes"
+  if bad="$(grep -E ' (degraded|faulted) ' <<<"$bad")"; then refuse "a volume is not healthy: $bad"; fi
 
-last="$(k -n longhorn-system get volumes.longhorn.io "$old_pv" -o jsonpath='{.status.lastBackupAt}')" || refuse "cannot read the last backup"
-python3 -I -c '
+  last="$(k -n longhorn-system get volumes.longhorn.io "$old_pv" -o jsonpath='{.status.lastBackupAt}')" || refuse "cannot read the last backup"
+  python3 -I -c '
 import datetime, sys
 at = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
-sys.exit(datetime.datetime.now(datetime.timezone.utc) - at > datetime.timedelta(hours=30))' "$last" 2>/dev/null \
-  || refuse "no backup of $claim in the last 30 hours (last: ${last:-none})"
-
+sys.exit(datetime.datetime.now(datetime.timezone.utc) - at > datetime.timedelta(hours=30))' "$last" \
+    || refuse "no backup of $claim in the last 30 hours (last: ${last:-none})"
+}
+safe_now
 read_app() { k -n argocd get application "$app" -o jsonpath='{.status.sync.revision} operation={.operation} phase={.status.operationState.phase} enabled={.spec.syncPolicy.automated.enabled}'; }
 app_state="$(read_app)" || refuse "cannot read the app $app"
 rev="${app_state%% *}"
 [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || refuse "ArgoCD names no commit for $app (${rev:-none})"
 [[ "$app_state" != *"enabled=false"* ]] || refuse "$app is paused already; somebody is working on it"
 [[ "$app_state" == *" operation= "* && "$app_state" != *"phase=Running"* ]] || refuse "$app is syncing; try again in a minute"
-in_git="$(git -C "$root" show "$rev:k8s/platform/$app/values.yaml" 2>/dev/null)" || refuse "this checkout does not have the commit ArgoCD is at ($rev): git fetch"
+in_git="$(git -C "$root" show "$rev:k8s/platform/$app/values.yaml" )" || refuse "cannot read the values of $app at ArgoCD's commit $rev; if this checkout does not have it: git fetch"
 # The value at that one path: another `size:` in the file is not the claim's.
 git_size="$(python3 -I -c '
 import re, sys
@@ -95,12 +99,13 @@ if [[ -z "$probe" ]]; then
   policy="$(k get pv "$old_pv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')" || refuse "cannot read the volume $old_pv"
   [[ "$policy" == Delete ]] || refuse "the volume $old_pv would stay when its claim goes ($policy, not Delete)"
 fi
-if [[ -n "$probe" ]]; then what="its files are copied, and the old volume $old_pv is kept"; else what="it starts EMPTY, and the old volume $old_pv is DELETED (last backup $last)"; fi
+if [[ -n "$probe" ]]; then what="its files are copied, and the old volume $old_pv is kept"; else what="it starts EMPTY, and the old volume $old_pv is DELETED (its nightly backups stay)"; fi
 echo "$claim goes from $old_size to $size: $what."
 read -r -p "Type $store to go on: " answer || true
 [[ "${answer:-}" == "$store" ]] || refuse "not confirmed"
-# The question can stand for hours: what was checked must still be what is there.
-[[ "$(read_claim)" == "$old" && "$(read_app)" == "$app_state" ]] || refuse "the claim or the app changed while this waited; run it again"
+# What was checked must still be what is there.
+[[ "$(read_claim)" == "$old" && "$(read_app)" == "$app_state" ]] || refuse "the claim or the app changed while this waited, or cannot be read; run it again"
+safe_now
 
 # --- pause, and always resume unless it would make an empty claim ------------
 paused="" between="" copy="" new_pv="" deleting=""
@@ -121,14 +126,21 @@ resume() {
 }
 finish() {
   local code=$?
+  # A closed terminal must not end this before it has resumed or saved the way on.
+  set +e; trap '' HUP INT TERM PIPE
   if [[ -n "$between" ]]; then
     echo "STOPPED between the two claims; $app stays paused so that no empty claim is made. Both volumes still exist." >&2
+    echo "$between" >"$manifest.finish"
     echo "$between" >&2
+    echo "(also in $manifest.finish)" >&2
   elif [[ -n "$paused" ]]; then
     # A delete that reported an error may have been done all the same: look.
-    if [[ -n "$deleting" && "$(kn get pvc "$claim" -o jsonpath='{.spec.volumeName}{.metadata.deletionTimestamp}')" != "$old_pv" ]]; then
-      echo "STOPPED after the old claim was deleted: resuming $app; the store comes back EMPTY" >&2
-    else echo "STOPPED: resuming $app; the store comes back on the claim it has" >&2; fi
+    local left
+    if [[ -z "$deleting" ]]; then echo "STOPPED: resuming $app; the store comes back on the claim it has" >&2
+    elif ! left="$(kn get pvc "$claim" --ignore-not-found -o jsonpath='{.spec.volumeName}{.metadata.deletionTimestamp}')"; then
+      echo "STOPPED while the old claim was being deleted, and it cannot be read: resuming $app; the store may come back EMPTY" >&2
+    elif [[ "$left" == "$old_pv" ]]; then echo "STOPPED: resuming $app; the store comes back on the claim it has" >&2
+    else echo "STOPPED after the old claim was deleted: resuming $app; the store comes back EMPTY" >&2; fi
     if [[ -n "$copy" ]]; then drop_copy || echo "the claim $copy and its volume are left: delete both" >&2; fi
     if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=1 || true; fi
     resume || echo "resume FAILED, $app may still be paused and the store down: see docs/runbooks/argocd-pause-app.md" >&2
@@ -141,13 +153,22 @@ paused=1
 k -n argocd patch application "$app" --type merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
 k -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite
 pods_gone() { local out; out="$(kn get pods -l "$pods" -o name)" && [[ -z "$out" ]]; }
-[[ -n "$(kn get pods -l "$pods" -o name)" ]] || { echo "no pod has the label $pods" >&2; exit 1; }
+[[ -n "$(kn get pods -l "$pods" -o name)" ]] || { echo "no pod has the label $pods, or pods cannot be read" >&2; exit 1; }
 idle() { [[ "$(k -n argocd get application "$app" -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/refresh}|{.operation}|{.status.operationState.phase}|{.spec.syncPolicy.automated.enabled}')" =~ ^\|\|(Succeeded|Failed|Error)?\|false$ ]]; }
 wait_for "$app to be paused and idle" idle
+# The refresh can have moved ArgoCD to a newer commit than the one checked.
+[[ "$(k -n argocd get application "$app" -o jsonpath='{.status.sync.revision}')" == "$rev" ]] \
+  || { echo "ArgoCD moved on from $rev, or cannot be read; run it again" >&2; exit 1; }
+# Just before a claim goes: still paused, no pod back, the claim as it was.
+still_stopped() {
+  idle && pods_gone && [[ "$(read_claim)" == "$old" ]] && return 0
+  echo "the app was resumed, a pod is back, or the claim changed (or one cannot be read)" >&2; return 1
+}
 
 say "stopping the store"
 if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=0; else kn delete "$owner"; fi
 wait_for "the store's pod to go" pods_gone
+still_stopped
 
 if [[ -z "$probe" ]]; then
   say "deleting the old claim, and its volume with it"
@@ -156,7 +177,7 @@ if [[ -z "$probe" ]]; then
   wait_for "the old volume to go" gone get pv "$old_pv"
 else
   tmp="$store-shrink"
-  gone -n "$ns" get pvc "$tmp" || { echo "a claim $tmp is left from an earlier run: look at it, then delete it" >&2; exit 1; }
+  gone -n "$ns" get pvc "$tmp" || { echo "a claim $tmp is left from an earlier run, or claims cannot be read: look, and delete one that is there" >&2; exit 1; }
   class="$(kn get pvc "$claim" -o jsonpath='{.spec.storageClassName}')"
   # Any image with a shell and sha256sum; this one is on the nodes already.
   image="$(kn get deployment/observability-grafana -o jsonpath='{.spec.template.spec.containers[?(@.name=="grafana")].image}')"
@@ -178,7 +199,7 @@ kind: Job
 metadata: {name: $tmp}
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 900
+  activeDeadlineSeconds: 540
   template:
     spec:
       restartPolicy: Never
@@ -220,7 +241,7 @@ YAML
   wait_for "the copy to end" job_over
   kn logs "job/$tmp" --tail=20 || true
   if [[ "$(kn get job "$tmp" -o jsonpath='{.status.succeeded}')" != 1 ]]; then
-    echo "the copy FAILED; the store goes back to its old volume." >&2
+    echo "the copy FAILED or cannot be read; the store goes back to its old volume." >&2
     exit 1
   fi
   new_pv="$(kn get pvc "$tmp" -o jsonpath='{.spec.volumeName}')"
@@ -244,6 +265,7 @@ json.dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
   # Bound to this claim's name beforehand, so that no other claim can take it.
   ref="{\"spec\":{\"claimRef\":{\"apiVersion\":\"v1\",\"kind\":\"PersistentVolumeClaim\",\"namespace\":\"$ns\",\"name\":\"$claim\",\"uid\":null,\"resourceVersion\":null}}}"
   say "swapping the claims"
+  still_stopped
   kn delete job "$tmp"
   kn delete pvc "$tmp"
   copy=""
@@ -259,7 +281,7 @@ then resume $app: docs/runbooks/argocd-pause-app.md"
   ${KUBECTL_CMD[*]} -n $ns delete pvc $claim$finish_with"
   kn delete pvc "$claim"
   # Never again told to delete it: from here the name may be the new claim's.
-  between="Finish with these, in order (AlreadyExists from create is fine):$finish_with"
+  between="Finish with these, in order (if create says AlreadyExists, go on only if the claim's volume is $new_pv):$finish_with"
   k patch pv "$new_pv" --type=merge -p "$ref"
   # On stdin: another user's kubectl (sudo) cannot read this user's files.
   k create -f - <"$manifest"

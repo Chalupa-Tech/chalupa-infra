@@ -51,7 +51,7 @@ if verb == "get":
         elif "requests" in line:
             s["looks"] = s.get("looks", 0) + 1
             if s["looks"] == 2 and os.environ.get("SWAPPED"): pv = "pv-another"
-            out(f"{pv} {size} Bound")
+            out(f"{pv} {size} Bound " + os.environ.get("GOING", ""))
         elif "capacity" in line: out(f"Bound {size}")
         elif "storageClassName" in line: out(c["class"])
         elif "volumeName" in line: out(pv)
@@ -68,8 +68,11 @@ if verb == "get":
             out("enabled" if c.get("recurring-job.longhorn.io/source") and any(k.replace(".", "\\.") in line for k in c) else "")
         else: out("attached healthy")
     elif kind == "application":
-        if "sync.revision" in line: out(f"{s['rev']} operation= phase=Succeeded enabled={s['auto']}")
-        else: out(f"||Succeeded|{s['auto']}")
+        if "phase=" in line: out(f"{s['rev']} operation= phase=Succeeded enabled={s['auto']}")
+        elif "refresh" in line:
+            if os.environ.get("RESUMED") and "copy" in s["log"]: s["auto"] = "true"
+            out(f"||Succeeded|{s['auto']}")
+        else: out(os.environ.get("MOVED") or s["rev"])
     elif kind == "pods": out("pod/p" if s["running"] else "")
     elif kind == "job":
         if "succeeded" in line: out("" if s["copyfails"] else "1")
@@ -167,7 +170,7 @@ COPYFAILS=1 t "logs: a failed copy goes back to the old volume" logs 1 "pause,de
 COPYFAILS=1 t "grafana: a failed copy goes back to the old volume" grafana 1 "pause,scale 0,copy,release pv-new,delete claim grafana-shrink,scale 1,resume" up true pv-old pv-old
 FAIL="the new claim" t "logs: a stop between the claims stays paused, both volumes there" logs 1 \
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,delete claim old,reserve pv-new" down false none pv-new+pv-old
-grep -q "Finish with these" "$work/out" || { echo "FAIL: the commands that finish are not printed" >&2; exit 1; }
+grep -q "Finish with these" "$work"/logs-claim.*.finish || { echo "FAIL: the commands that finish are not printed" >&2; exit 1; }
 ! grep -q "delete pvc" "$work/out" || { echo "FAIL: told to delete a claim that may be the new one" >&2; exit 1; }
 FAIL="the answer to create" t "logs: the same when the claim was made and the answer lost" logs 1 \
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,delete claim old,reserve pv-new,create claim" down false pv-new pv-new+pv-old
@@ -182,6 +185,10 @@ FAIL="the answer to delete server-volume-victoria-traces-vt-single-server-0" t "
 grep -q "comes back EMPTY" "$work/out" || { echo "FAIL: it does not say that the store is empty" >&2; exit 1; }
 FAIL="the answer to delete logs-shrink" t "logs: a copy whose claim went first leaves no volume behind" logs 1 \
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,release pv-new,resume" up true pv-old pv-old
+RESUMED=1 t "logs: no swap when somebody resumed the app during the copy" logs 1 \
+  "pause,delete statefulset,copy,keep pv-old,keep pv-new,release pv-new,delete claim logs-shrink,resume" up true pv-old pv-old
+MOVED=x t "stops when the refresh moved ArgoCD to another commit" traces 1 "pause,resume" up true pv-old pv-old
+GOING=2026-12-24T00:00:00Z t "refuses a claim that is being deleted" logs 1 "" up "" pv-old pv-old
 SWAPPED=1 t "refuses a claim that changed while it asked" traces 1 "" up "" pv-old pv-old
 FAIL="delete pvc" t "traces: a claim that will not go comes back as it was" traces 1 "pause,delete statefulset,resume" up true pv-old pv-old
 for store in logs traces grafana; do
