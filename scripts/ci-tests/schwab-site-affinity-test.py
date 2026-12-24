@@ -7,8 +7,10 @@ that link drops, and its tiny requests make any node look free to the
 scheduler. So each pod template the charts render must carry a required node
 affinity that only site-dpi nodes can satisfy.
 
-This renders each chart and checks every Deployment, Rollout, CronJob and
-Job in it, so a workload added later without the affinity fails here.
+This renders each chart and checks every object that places pods: the
+workload kinds and the CloudNativePG Cluster. A workload added later without
+the affinity fails here, and so does an object of another kind that names
+containers, which this test would otherwise pass over.
 Needs helm and python3 with PyYAML. No cluster.
 """
 import os
@@ -34,12 +36,22 @@ SKIP = {
 }
 
 def pod_spec(doc):
+    """The mapping whose `affinity` places this object's pods, or None."""
     kind = doc.get("kind")
-    if kind in ("Deployment", "Rollout", "StatefulSet", "DaemonSet", "Job"):
+    if kind in ("Deployment", "Rollout", "StatefulSet", "DaemonSet", "ReplicaSet", "Job"):
         return doc["spec"]["template"]["spec"]
     if kind == "CronJob":
         return doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    # A bare Pod, and CloudNativePG's Cluster, keep `affinity` in their own spec.
+    if kind == "Pod" or (kind == "Cluster" and doc.get("apiVersion", "").startswith("postgresql.cnpg.io/")):
+        return doc["spec"]
     return None
+
+
+def names_containers(node):
+    if isinstance(node, dict):
+        return "containers" in node or any(names_containers(v) for v in node.values())
+    return isinstance(node, list) and any(names_containers(v) for v in node)
 
 
 def kept_at_site(spec):
@@ -73,8 +85,12 @@ def main():
             continue
         rendered = subprocess.run(["helm", "template", chart, path], check=True, capture_output=True, text=True).stdout
         for doc in yaml.safe_load_all(rendered):
-            spec = pod_spec(doc) if doc else None
-            if spec is None or (chart, doc["kind"], doc["metadata"]["name"]) in EXEMPT:
+            if not doc or (chart, doc["kind"], doc["metadata"]["name"]) in EXEMPT:
+                continue
+            spec = pod_spec(doc)
+            if spec is None:
+                if names_containers(doc):
+                    failures.append(f"{chart}: {doc['kind']} {doc['metadata']['name']} (a kind this test cannot check)")
                 continue
             checked += 1
             if not kept_at_site(spec):
