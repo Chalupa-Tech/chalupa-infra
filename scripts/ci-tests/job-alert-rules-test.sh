@@ -33,7 +33,7 @@ vmrule = next(d for d in docs if d["kind"] == "VMRule")
 am = yaml.safe_load(next(d for d in docs if d["kind"] == "Secret")["stringData"]["alertmanager.yaml"])
 
 rules = {r["alert"]: r for g in vmrule["spec"]["groups"] for r in g["rules"] if "alert" in r}
-job_alerts = ["CronJobFailed", "PriceLoadFailed", "ForwardLogCheckFailed"]
+job_alerts = ["CronJobFailed", "PriceLoadFailed", "ForwardLogCheckFailed", "PriceFingerprintCheckFailed"]
 tested = job_alerts + ["KubeJobNotCompleted", "KubeStatefulSetUpdateNotRolledOut"]
 # Every rule that reads a Job's failure must be one that is sent once.
 reads = sorted(n for n, r in rules.items() if re.search(r"kube_job_(status_)?failed", r["expr"]))

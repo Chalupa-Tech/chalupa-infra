@@ -67,6 +67,10 @@ for switch in enabled suspend; do
   grep -q "instruments.$switch must be true or false" "$work/refused.txt" || fail "instruments.$switch refused for another reason: $(cat "$work/refused.txt")"
 done
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
+# The weekly price check is left out beside a rig that does not know the command.
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.19.1 >"$work/rig-19.yaml"
+[ "$(suspended "$work/rig-19.yaml" rig-verify-prices)" = absent ] || fail "rig v0.19.1 does not know verify-prices and has its CronJob"
+helm template rig "$root/k8s/apps/ranking-rig" --set image.tag=v0.20.0 >"$work/rig-20.yaml"
 # The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
 for tag in v0.11.0 v0.9.1 0.11.9; do
   if helm template rig "$root/k8s/apps/ranking-rig" --set monthly.enabled=true --set image.tag="$tag" >/dev/null 2>"$work/refused.txt"; then
@@ -94,6 +98,7 @@ assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", 
                  "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "InstrumentSnapshotMissed",
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
+                 "PriceFingerprintCheckFailed", "PriceFingerprintCheckMissed",
                  "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing"], names
 
 # A fixture must exist for every rule, firing and quiet.
@@ -136,6 +141,15 @@ pod = check["jobTemplate"]["spec"]["template"]["spec"]
 assert pod["containers"][0]["args"] == ["verify-log"], pod["containers"][0].get("args")
 assert not [v for v in pod["volumes"] if "persistentVolumeClaim" in v], "the check must not wait for the rig's volume"
 assert "PGPASSWORD" not in {e["name"] for e in pod["containers"][0]["env"]}, "the check needs one login, not the reader's too"
+assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] for v in pod["volumes"]}
+check = cronjobs("rig-20.yaml")["rig-verify-prices"]
+assert not check.get("suspend"), "rig-verify-prices is suspended"
+assert (check["schedule"], check["timeZone"]) == ("0 14 * * 0", "America/New_York"), "PriceFingerprintCheckMissed allows for a weekly run"
+pod = check["jobTemplate"]["spec"]["template"]["spec"]
+assert pod["containers"][0]["args"] == ["verify-prices"], pod["containers"][0].get("args")
+assert not [v for v in pod["volumes"] if "persistentVolumeClaim" in v], "the check must not wait for the rig's volume"
+env = {e["name"] for e in pod["containers"][0]["env"]}
+assert "PGPASSWORD" in env and not [n for n in env if n.startswith("RIG_LOG_")], "the check needs the reader's login only"
 assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] for v in pod["volumes"]}
 
 # MonthlyRankingNotRecorded allows for these runs, and reads metrics the database's chart defines.
