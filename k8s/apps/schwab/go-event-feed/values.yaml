@@ -192,12 +192,14 @@ statementsHistory:
 # The live path of the statement values (templates/statements-live.yaml, market-data phase 42a). It needs
 # go-event-feed's phase-42a release, timescaledb migration 047 and a go-market-store that runs market-store-edgar.
 statementsLive:
-  enabled: false
-  goMemLimit: 400MiB
+  enabled: true
+  # A report several companies filed together is decided by reading all their files: eight of the largest size
+  # peaked at 662 MiB (measured 2026-12-24).
+  goMemLimit: 800MiB
   resources:
     requests:
       cpu: 10m
       memory: 64Mi
     limits:
       cpu: 500m
-      memory: 512Mi
+      memory: 1Gi
