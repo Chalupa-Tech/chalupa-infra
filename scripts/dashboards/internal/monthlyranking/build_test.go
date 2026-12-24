@@ -167,3 +167,41 @@ func TestLongTextHasRoom(t *testing.T) {
 		}
 	}
 }
+
+// A blank place in a ranking is a model that ranked fewer names than another,
+// not a month with nothing recorded, and a model's name in a heading wraps.
+func TestRankingPanels(t *testing.T) {
+	for _, book := range []string{"contribution", "roth_monthly"} {
+		p, err := ranking(1, "t", book, 0).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.FieldConfig.Defaults.NoValue == nil || *p.FieldConfig.Defaults.NoValue != "" {
+			t.Errorf("%s: a blank place is not left blank", book)
+		}
+		wraps := false
+		for _, o := range p.FieldConfig.Overrides {
+			if o.Matcher.Id != "byRegexp" {
+				continue
+			}
+			raw, err := json.Marshal(o.Matcher.Options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pattern string
+			if err := json.Unmarshal(raw, &pattern); err != nil {
+				t.Fatal(err)
+			}
+			pattern = strings.Trim(pattern, "/")
+			if !regexp.MustCompile(pattern).MatchString("1: 12m elastic net") {
+				t.Errorf("%s: %s matches no model's heading", book, pattern)
+			}
+			for _, prop := range o.Properties {
+				wraps = wraps || prop.Id == "custom.wrapHeaderText" && prop.Value == true
+			}
+		}
+		if !wraps {
+			t.Errorf("%s: a model's heading does not wrap", book)
+		}
+	}
+}

@@ -126,7 +126,7 @@
             "filterable": true,
             "inspect": true
           },
-          "noValue": "No names recorded for this month."
+          "noValue": ""
         },
         "overrides": [
           {
@@ -142,6 +142,22 @@
               {
                 "id": "custom.width",
                 "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\d+: /"
+            },
+            "properties": [
+              {
+                "id": "custom.wrapHeaderText",
+                "value": true
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 180
               }
             ]
           }
@@ -190,7 +206,7 @@
             "filterable": true,
             "inspect": true
           },
-          "noValue": "No names recorded for this month."
+          "noValue": ""
         },
         "overrides": [
           {
@@ -206,6 +222,22 @@
               {
                 "id": "custom.width",
                 "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^\\d+: /"
+            },
+            "properties": [
+              {
+                "id": "custom.wrapHeaderText",
+                "value": true
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 180
               }
             ]
           }

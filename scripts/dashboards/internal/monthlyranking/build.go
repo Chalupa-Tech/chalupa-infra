@@ -116,8 +116,11 @@ func ranking(id uint32, title, book string, y int) *table.PanelBuilder {
 			"rowField": "Place", "columnField": "name", "valueField": "symbol", "emptyValue": "empty",
 		}}).
 		OverrideByName("Place\\name", []dashboard.DynamicConfigValue{{Id: "displayName", Value: "Place"}, {Id: "custom.width", Value: 80}}).
+		OverrideByRegexp("/^\\d+: /", []dashboard.DynamicConfigValue{{Id: "custom.wrapHeaderText", Value: true}, {Id: "custom.minWidth", Value: 180}}).
 		Filterable(true).
-		NoValue("No names recorded for this month.")
+		// A model that ranked fewer names than another has blank places at the
+		// end; "Recorded for" above says when a month has no ranking.
+		NoValue("")
 }
 
 func record(y int) *table.PanelBuilder {
