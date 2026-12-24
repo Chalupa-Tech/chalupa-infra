@@ -48,7 +48,11 @@ assert re.search(r"\bcurl\b[^\n]*--http1\.1", code_lines), "over HTTP/2 a timed-
 limit = {k: int(re.search(rf"--{k} (\d+)", script).group(1)) for k in ("connect-timeout", "max-time", "retry", "retry-delay", "retry-max-time")}
 # curl checks retry-max-time before the pause, so the last try starts at most a pause later.
 call = limit["retry-max-time"] + limit["retry-delay"] + limit["max-time"]
-assert (limit["retry"] + 1) * limit["max-time"] + limit["retry"] * limit["retry-delay"] <= call, "not every try fits"
+# The last retry is scheduled when the try before it ends: a cap below that drops a try.
+assert limit["retry-max-time"] > limit["retry"] * limit["max-time"] + (limit["retry"] - 1) * limit["retry-delay"], "the cap drops a try"
+# What the real API server would insist on, written here rather than read from the script.
+PATH = "/apis/apps/v1/namespaces/longhorn-system/daemonsets/longhorn-csi-plugin"
+PATCH_TYPE = "application/strategic-merge-patch+json"
 calls = len(re.findall(r'\bapi\s+["-]', code_lines))
 assert calls == 2 and calls * call <= job["activeDeadlineSeconds"] - 30, ("too long for the Job", calls, call)
 assert limit["connect-timeout"] < limit["max-time"] and limit["retry"] >= 2, limit
@@ -63,6 +67,10 @@ class API(BaseHTTPRequestHandler):
         s = self.server
         with s.lock:
             s.seen.append((self.command, body.decode()))
+            if self.path != PATH or self.headers.get("Authorization") != "Bearer t":
+                s.wrong.append((self.command, self.path))
+            if self.command == "PATCH" and (self.headers.get("Content-Type") != PATCH_TYPE or body.decode() != data["patch.json"]):
+                s.wrong.append((self.command, self.headers.get("Content-Type"), len(body)))
             failing = s.errors > 0
             s.errors -= failing
             silent = self.command in s.silent and s.silent[self.command] > 0
@@ -90,7 +98,7 @@ def run(present=True, silent=None, status=200, errors=0, every_other=False, wait
     server.block_on_close = False
     server.lock, server.over, server.seen = threading.Lock(), threading.Event(), []
     server.silent, server.status, server.errors = dict(silent or {}), status, errors
-    server.every_other, server.wait = every_other, wait
+    server.every_other, server.wait, server.wrong = every_other, wait, []
     server.reply = '{"metadata": {"annotations": {"chalupa.tech/mkfs-guard": "%s"}}}' % (stamp if present else "older")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
@@ -107,7 +115,8 @@ def run(present=True, silent=None, status=200, errors=0, every_other=False, wait
         server.over.set()
         server.shutdown()
         server.server_close()
-    return done.returncode, done.stdout, [m for m, _ in server.seen], server.seen
+    assert not server.wrong, ("a request the API server would refuse", server.wrong)
+    return done.returncode, done.stdout, [m for m, _ in server.seen]
 
 
 try:
@@ -118,28 +127,27 @@ except PermissionError:
     print("SKIP the runs: no port can be opened here. Time limits checked; CI runs the rest.")
     sys.exit(0)
 
-code, out, methods, _ = run()
+code, out, methods = run()
 assert code == 0 and "present" in out and methods == ["GET"], (code, out, methods)
-code, out, methods, seen = run(present=False)
+code, out, methods = run(present=False)
 assert code == 0 and "patched" in out and methods == ["GET", "PATCH"], (code, out, methods)
-assert seen[1][1] == data["patch.json"], "the PATCH sent something else"
 for n in (1, limit["retry"]):
-    code, out, methods, _ = run(silent={"GET": n})
+    code, out, methods = run(silent={"GET": n})
     assert code == 0 and "present" in out and methods == ["GET"] * (n + 1), ("unanswered tries", n, code, out, methods)
-code, out, methods, _ = run(errors=1)
+code, out, methods = run(errors=1)
 assert code == 0 and "present" in out and methods == ["GET", "GET"], ("a try answered with an error", code, out, methods)
-code, out, methods, _ = run(present=False, silent={"PATCH": 1})
+code, out, methods = run(present=False, silent={"PATCH": 1})
 assert code == 0 and "patched" in out and methods == ["GET", "PATCH", "PATCH"], (code, out, methods)
-code, out, methods, _ = run(present=False, silent={"GET": 99})
+code, out, methods = run(present=False, silent={"GET": 99})
 assert code != 0 and not out and methods == ["GET"] * (limit["retry"] + 1), ("no server", code, out, methods)
-code, out, methods, _ = run(present=False, silent={"PATCH": 99})
+code, out, methods = run(present=False, silent={"PATCH": 99})
 assert code != 0 and "patched" not in out, ("the patch never lands", code, out, methods)
-code, out, methods, _ = run(present=False, every_other=True)
+code, out, methods = run(present=False, every_other=True)
 assert code == 0 and "patched" in out and methods == ["GET", "GET", "PATCH", "PATCH"], ("every other call unanswered", code, out, methods)
 # Throttled and told to come back after the Job's deadline: give up now, not then.
-code, out, methods, _ = run(present=False, status=429, wait=300)
+code, out, methods = run(present=False, status=429, wait=300)
 assert code != 0 and methods == ["GET"] and not out, ("a long Retry-After", code, out, methods)
-code, out, methods, _ = run(present=False, status=403)
+code, out, methods = run(present=False, status=403)
 assert code != 0 and "PATCH" not in methods and not out, ("refused", code, out, methods)
 shutil.rmtree(work, ignore_errors=True)
 print("ok: reconcile.sh retries an unanswered API call, fails when none is answered, and waits out no long Retry-After")
