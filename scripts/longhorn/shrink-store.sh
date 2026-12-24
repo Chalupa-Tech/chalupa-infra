@@ -48,6 +48,8 @@ wait_for() {
 }
 # An error reading is not "gone".
 gone() { local out; out="$(k "$@" --ignore-not-found -o name)" && [[ -z "$out" ]]; }
+# Longhorn deletes a volume's claim by name while it still counts it as in use.
+let_go() { local out; out="$(k -n longhorn-system get volumes.longhorn.io "$old_pv" --ignore-not-found -o jsonpath='{.metadata.name}{.status.kubernetesStatus.lastPVCRefAt}')" && [[ "$out" != "$old_pv" ]]; }
 claim_is() { [[ "$(kn get pvc "$claim" -o jsonpath='{.status.phase} {.status.capacity.storage}')" == "Bound $size" ]]; }
 volume_healthy() {
   local v; v="$(kn get pvc "$claim" -o jsonpath='{.spec.volumeName}')"
@@ -165,8 +167,8 @@ wait_for "$app to be paused and idle" idle
   || { echo "ArgoCD moved on from $rev, or cannot be read; run it again" >&2; exit 1; }
 # Just before a claim goes: still paused, no pod back, the claim as it was.
 still_stopped() {
-  idle && pods_gone && [[ "$(read_claim)" == "$old" ]] && return 0
-  echo "the app was resumed, a pod is back, or the claim changed (or one cannot be read)" >&2; return 1
+  idle && pods_gone && [[ "$(read_claim)" == "$old" && "$(read_app)" == "$rev "* ]] && return 0
+  echo "the app was resumed, a pod is back, or the claim or ArgoCD's commit changed (or one cannot be read)" >&2; return 1
 }
 
 say "stopping the store"
@@ -179,6 +181,7 @@ if [[ -z "$probe" ]]; then
   deleting=1
   kn delete pvc "$claim" --timeout=5m
   wait_for "the old volume to go" gone get pv "$old_pv"
+  wait_for "Longhorn to let the old claim go" let_go
 else
   tmp="$store-shrink"
   gone -n "$ns" get pvc "$tmp" || { echo "a claim $tmp is left from an earlier run, or claims cannot be read: look, and delete one that is there" >&2; exit 1; }
@@ -241,7 +244,8 @@ spec:
         - {name: new, persistentVolumeClaim: {claimName: $tmp}}
         - {name: tmp, emptyDir: {}}
 YAML
-  job_over() { [[ -n "$(kn get job "$tmp" -o jsonpath='{.status.conditions[?(@.status=="True")].type}')" ]]; }
+  # Complete or Failed: SuccessCriteriaMet and FailureTarget come before the end.
+  job_over() { [[ " $(kn get job "$tmp" -o jsonpath='{.status.conditions[?(@.status=="True")].type}') " =~ " "(Complete|Failed)" " ]]; }
   wait_for "the copy to end" job_over
   kn logs "job/$tmp" --tail=20 || true
   if [[ "$(kn get job "$tmp" -o jsonpath='{.status.succeeded}')" != 1 ]]; then
@@ -291,6 +295,7 @@ then resume $app: docs/runbooks/argocd-pause-app.md"
   # Never again told to delete it: from here the name may be the new claim's.
   between="Finish with these, in order (if create says AlreadyExists, go on only if the claim's volume is $new_pv):$finish_with"
   echo "$between" >"$manifest.new" && mv "$manifest.new" "$manifest.finish"
+  wait_for "Longhorn to let the old claim go" let_go
   k patch pv "$new_pv" --type=merge -p "$ref"
   # On stdin: another user's kubectl (sudo) cannot read this user's files.
   k create -f - <"$manifest"

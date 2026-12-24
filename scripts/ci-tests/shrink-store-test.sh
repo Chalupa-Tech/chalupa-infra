@@ -62,6 +62,7 @@ if verb == "get":
         out(pvs[name]["policy"] if "Reclaim" in line else "persistentvolume/" + name)
     elif kind == "volumes.longhorn.io":
         if "range" in line: out(os.environ.get("VOLUMES", "attached healthy v1\ndetached unknown v2\n"))
+        elif "lastPVCRefAt" in line: out("" if name not in pvs else name + ("" if os.environ.get("HELD") else "2026-12-24T14:00:00Z"))
         elif "lastBackupAt" in line: out(s["backup"])
         elif "labels" in line:
             c = [c for c in claims.values() if c["pv"] == name][0]["labels"]
@@ -75,8 +76,11 @@ if verb == "get":
         else: out(os.environ.get("MOVED") or s["rev"])
     elif kind == "pods": out("pod/p" if s["running"] else "")
     elif kind == "job":
-        if "succeeded" in line: out("" if s["copyfails"] else "1")
-        elif "conditions" in line: out("Failed" if s["copyfails"] else "Complete")
+        if "succeeded" in line: out("" if s["copyfails"] or s.get("polls", 0) < 2 else "1")
+        elif "conditions" in line:
+            # The interim condition first, with no count yet, as Kubernetes does.
+            s["polls"] = s.get("polls", 0) + 1
+            out(("FailureTarget" if s["copyfails"] else "SuccessCriteriaMet") + ("" if s["polls"] == 1 else " Failed" if s["copyfails"] else " Complete"))
     elif kind == "deployment": out("an-image")
     elif kind == "statefulset": done(0 if s["running"] else 1)
     else: done(9)
@@ -192,6 +196,8 @@ RESUMED=1 t "logs: no swap when somebody resumed the app during the copy" logs 1
 FAIL='"enabled":true' t "logs: a resume that fails after the swap leaves both volumes" logs 1 \
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,delete claim old,reserve pv-new,create claim,ungroup pv-old" down false pv-new pv-new+pv-old
 grep -q "resume FAILED" "$work/out" || { echo "FAIL: the failed resume is not said" >&2; exit 1; }
+HELD=1 t "logs: no new claim while Longhorn holds the old one" logs 1 \
+  "pause,delete statefulset,copy,$swap,delete claim logs-shrink,delete claim old" down false none pv-new+pv-old
 PHASE=Failed t "refuses after a failed sync, which ArgoCD does not retry" traces 1 "" up "" pv-old pv-old
 MOVED=x t "stops when the refresh moved ArgoCD to another commit" traces 1 "pause,resume" up true pv-old pv-old
 GOING=2026-12-24T00:00:00Z t "refuses a claim that is being deleted" logs 1 "" up "" pv-old pv-old
