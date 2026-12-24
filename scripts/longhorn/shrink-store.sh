@@ -81,7 +81,9 @@ app_state="$(read_app)" || refuse "cannot read the app $app"
 rev="${app_state%% *}"
 [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || refuse "ArgoCD names no commit for $app (${rev:-none})"
 [[ "$app_state" != *"enabled=false"* ]] || refuse "$app is paused already; somebody is working on it"
-[[ "$app_state" == *" operation= "* && "$app_state" != *"phase=Running"* ]] || refuse "$app is syncing; try again in a minute"
+# Not after a failed sync: ArgoCD does not retry that commit, so it would not make
+# the store again (docs/runbooks/argocd-pause-app.md).
+[[ "$app_state" == *" operation= phase=Succeeded "* ]] || refuse "$app is syncing, or its last sync did not succeed: ${app_state#* }"
 in_git="$(git -C "$root" show "$rev:k8s/platform/$app/values.yaml" )" || refuse "cannot read the values of $app at ArgoCD's commit $rev; if this checkout does not have it: git fetch"
 # The value at that one path: another `size:` in the file is not the claim's.
 git_size="$(python3 -I -c '
@@ -108,7 +110,7 @@ read -r -p "Type $store to go on: " answer || true
 safe_now
 
 # --- pause, and always resume unless it would make an empty claim ------------
-paused="" between="" copy="" new_pv="" deleting=""
+paused="" between="" copy="" new_pv="" deleting="" old_policy=""
 # The half-made copy: it was never the store's data. Never the old volume.
 drop_copy() {
   local pv
@@ -130,7 +132,6 @@ finish() {
   set +e; trap '' HUP INT TERM PIPE
   if [[ -n "$between" ]]; then
     echo "STOPPED between the two claims; $app stays paused so that no empty claim is made. Both volumes still exist." >&2
-    echo "$between" >"$manifest.finish"
     echo "$between" >&2
     echo "(also in $manifest.finish)" >&2
   elif [[ -n "$paused" ]]; then
@@ -143,7 +144,10 @@ finish() {
     else echo "STOPPED after the old claim was deleted: resuming $app; the store comes back EMPTY" >&2; fi
     if [[ -n "$copy" ]]; then drop_copy || echo "the claim $copy and its volume are left: delete both" >&2; fi
     if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=1 || true; fi
+    # The old volume is the store's again: as its class had it.
+    if [[ -n "$old_policy" ]]; then k patch pv "$old_pv" --type=merge -p "{\"spec\":{\"persistentVolumeReclaimPolicy\":\"$old_policy\"}}" || echo "set the reclaim policy of $old_pv back to $old_policy" >&2; fi
     resume || echo "resume FAILED, $app may still be paused and the store down: see docs/runbooks/argocd-pause-app.md" >&2
+    wait_for "$owner to be there" kn get "$owner" || echo "the store is DOWN: sync $app by hand" >&2
   fi
   exit "$code"
 }
@@ -154,7 +158,7 @@ k -n argocd patch application "$app" --type merge -p '{"spec":{"syncPolicy":{"au
 k -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite
 pods_gone() { local out; out="$(kn get pods -l "$pods" -o name)" && [[ -z "$out" ]]; }
 [[ -n "$(kn get pods -l "$pods" -o name)" ]] || { echo "no pod has the label $pods, or pods cannot be read" >&2; exit 1; }
-idle() { [[ "$(k -n argocd get application "$app" -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/refresh}|{.operation}|{.status.operationState.phase}|{.spec.syncPolicy.automated.enabled}')" =~ ^\|\|(Succeeded|Failed|Error)?\|false$ ]]; }
+idle() { [[ "$(k -n argocd get application "$app" -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/refresh}|{.operation}|{.status.operationState.phase}|{.spec.syncPolicy.automated.enabled}')" =~ ^\|\|Succeeded\|false$ ]]; }
 wait_for "$app to be paused and idle" idle
 # The refresh can have moved ArgoCD to a newer commit than the one checked.
 [[ "$(k -n argocd get application "$app" -o jsonpath='{.status.sync.revision}')" == "$rev" ]] \
@@ -247,6 +251,7 @@ YAML
   new_pv="$(kn get pvc "$tmp" -o jsonpath='{.spec.volumeName}')"
   [[ -n "$new_pv" && "$new_pv" != "$old_pv" ]]
   # The class of the logs deletes a volume with its claim: keep both volumes.
+  old_policy="$(k get pv "$old_pv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')"
   for pv in "$old_pv" "$new_pv"; do
     k patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
     [[ "$(k get pv "$pv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')" == Retain ]]
@@ -265,10 +270,8 @@ json.dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
   # Bound to this claim's name beforehand, so that no other claim can take it.
   ref="{\"spec\":{\"claimRef\":{\"apiVersion\":\"v1\",\"kind\":\"PersistentVolumeClaim\",\"namespace\":\"$ns\",\"name\":\"$claim\",\"uid\":null,\"resourceVersion\":null}}}"
   say "swapping the claims"
-  still_stopped
   kn delete job "$tmp"
   kn delete pvc "$tmp"
-  copy=""
   start=""
   if [[ "$store" == grafana ]]; then start="
   ${KUBECTL_CMD[*]} -n $ns scale $owner --replicas=1"; fi
@@ -279,9 +282,14 @@ json.dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
 then resume $app: docs/runbooks/argocd-pause-app.md"
   between="Finish with these, in order (the first may say NotFound):
   ${KUBECTL_CMD[*]} -n $ns delete pvc $claim$finish_with"
+  # On disk before the claim goes: a killed script cannot write it.
+  echo "$between" >"$manifest.finish"
+  still_stopped || { between=""; exit 1; }
   kn delete pvc "$claim"
+  copy=""
   # Never again told to delete it: from here the name may be the new claim's.
   between="Finish with these, in order (if create says AlreadyExists, go on only if the claim's volume is $new_pv):$finish_with"
+  echo "$between" >"$manifest.finish"
   k patch pv "$new_pv" --type=merge -p "$ref"
   # On stdin: another user's kubectl (sudo) cannot read this user's files.
   k create -f - <"$manifest"
@@ -294,7 +302,7 @@ fi
 say "starting the store and resuming $app"
 if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=1; fi
 resume
-wait_for "$owner to be there" kn get "$owner"
+wait_for "$owner to be there" kn get "$owner" || { echo "the store is DOWN: ArgoCD did not make $owner again; sync $app by hand" >&2; exit 1; }
 
 # --- after -------------------------------------------------------------------
 wait_for "$claim to be bound at $size" claim_is
