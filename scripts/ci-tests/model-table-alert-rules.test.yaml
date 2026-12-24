@@ -1178,6 +1178,59 @@ tests:
               job_name: rig-verify-log-29960000
               severity: error
 
+  - name: 'PriceFingerprintCheckFailed, rig-verify-prices-29960000: a failed pod fires for two days'
+    interval: 1h
+    input_series:
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-prices-29960000"}'
+        values: '0x1 1x80'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-prices-29960000"}'
+        values: '0x82'
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-prices-29960000", owner_kind="CronJob"}'
+        values: '1x82'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-monthly-29960000"}'
+        values: '0x1 1x80'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-monthly-29960000"}'
+        values: '0x82'
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-monthly-29960000", owner_kind="CronJob"}'
+        values: '1x82'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PriceFingerprintCheckFailed
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: PriceFingerprintCheckFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              job_name: rig-verify-prices-29960000
+              severity: error
+      - eval_time: 51h
+        alertname: PriceFingerprintCheckFailed
+        exp_alerts: []
+
+  - name: 'PriceFingerprintCheckFailed, rig-verify-prices-29960000: a deadline that removed the pod fires'
+    interval: 1h
+    input_series:
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-prices-29960000"}'
+        values: '0x9'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-prices-29960000"}'
+        values: '0x9'
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-prices-29960000", owner_kind="CronJob"}'
+        values: '1x9'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-verify-prices-29960000", condition="true"}'
+        values: '_ _ 1x7'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: PriceFingerprintCheckFailed
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: PriceFingerprintCheckFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              job_name: rig-verify-prices-29960000
+              severity: error
+
   - name: 'PriceLoadMissed: fires when the last success is too old'
     interval: 5m
     input_series:
@@ -1289,6 +1342,76 @@ tests:
               namespace: ranking-rig
               cronjob: rig-verify-log
               severity: warning
+
+  - name: 'PriceFingerprintCheckMissed: fires when the last success is too old'
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-prices"}'
+        values: '0x2500'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="ranking-rig", cronjob="rig-verify-prices"}'
+        values: '36000x2500'
+    alert_rule_test:
+      - eval_time: 201h
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts: []
+      - eval_time: 204h
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              cronjob: rig-verify-prices
+              severity: warning
+
+  - name: 'PriceFingerprintCheckMissed: a job that never succeeded is timed from its creation'
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-prices"}'
+        values: '0x2500'
+    alert_rule_test:
+      - eval_time: 191h
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts: []
+      - eval_time: 194h
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              cronjob: rig-verify-prices
+              severity: warning
+
+  - name: 'PriceFingerprintCheckMissed: a CronJob that is gone fires, a short gap does not'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-prices"}'
+        values: '0x60 _x40 0x60 _x200'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-log"}'
+        values: '0x400'
+    alert_rule_test:
+      - eval_time: 95m
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts: []
+      - eval_time: 4h
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              cronjob: rig-verify-prices
+              severity: warning
+
+  - name: 'PriceFingerprintCheckMissed: no CronJob has a series, so nothing is known: quiet'
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-prices"}'
+        values: '0x60 _x300'
+      - series: 'kube_cronjob_created{namespace="ranking-rig", cronjob="rig-verify-log"}'
+        values: '0x60 _x300'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: PriceFingerprintCheckMissed
+        exp_alerts: []
 
   - name: 'raw daily: a night with no success fires before the next close'
     interval: 1m

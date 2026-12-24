@@ -47,7 +47,7 @@ stringData:
         # repeat_interval must not exceed vmalertmanager's retention
         # (values.yaml), or the message is sent again when that runs out.
         - matchers:
-            - alertname =~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed"
+            - alertname =~ "CronJobFailed|PriceLoadFailed|ForwardLogCheckFailed|PriceFingerprintCheckFailed"
           receiver: discord-job-warning
           group_by: ['alertname', 'namespace', 'job_name', 'created_day']
           repeat_interval: 8760h
@@ -91,7 +91,7 @@ stringData:
           - alertname = MetricsPipelineStale
           - cause = no-current-samples
         target_matchers:
-          - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied|NatsConsumerNotPulling|CrossSiteRouteMissing|WireGuardCheckStopped|ListingDayMissing|AssetTypesStale|PriceLoadMissed|ForwardLogCheckMissed|MonthlyRankingCheckMissing|OptionRunMissingOrShort"
+          - alertname =~ "SchwabAuthDown|KubeAPIDown|BackupsUnhealthy|LonghornMkfsGuardNotApplied|NatsConsumerNotPulling|CrossSiteRouteMissing|WireGuardCheckStopped|ListingDayMissing|AssetTypesStale|PriceLoadMissed|ForwardLogCheckMissed|PriceFingerprintCheckMissed|MonthlyRankingCheckMissing|OptionRunMissingOrShort"
       - source_matchers:
           - severity = critical
         target_matchers:

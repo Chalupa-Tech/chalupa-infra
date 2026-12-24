@@ -49,6 +49,20 @@ The CronJob `rig-verify-log` runs `rig verify-log` every day at 10:15 AM New Yor
 The alerts `ForwardLogCheckFailed` and `ForwardLogCheckMissed` read its Jobs.
 It finds a changed row, and a missing one anywhere but at the end of the log: without its newest entries the chain still verifies, so after a restore compare the head hash in the Job's log with an earlier one.
 
+## The weekly price check (data-estate phase 3zn)
+
+The CronJob `rig-verify-prices` runs `rig verify-prices` every Sunday at 2:00 PM New York, as the reader and without the rig's volume.
+It is rendered from rig v0.20.0, the first with the command.
+It computes every stored price fingerprint (migration 049) and every superseded pair again from the price rows, over one connection, and fails on a difference, on a fetch finished more than a day ago that has none, and when there is nothing to check.
+The alerts `PriceFingerprintCheckFailed` and `PriceFingerprintCheckMissed` read its Jobs.
+Run it after a restore or a purge of the market database, before the next trial:
+
+```
+kubectl -n ranking-rig create job --from=cronjob/rig-verify-prices "rig-verify-prices-$(date +%m%d-%H%M%S)-by-hand"
+```
+
+A Job started by hand raises no alert: read its log.
+
 ## The practice rankings' writer (data-estate phase 3zl)
 
 `rig preview` and `rig import-preview` store practice rankings (migration 046) as `practice_ranking_writer`: INSERT and SELECT on the four `practice_ranking_` tables, and nothing else.
