@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """longhorn-mkfs-guard's reconcile.sh against an API server that answers, and one that does not.
 
-One unreachable API server must not fail the run (2026-12-23: a tunnel was down, the script
-waited on that server until the Job's deadline). No reachable server must still fail it.
+An API call that is not answered is given up and tried again (2026-12-23: a tunnel was down, the
+script waited on that server until the Job's deadline). No answer at all must still fail the run,
+and no wait the server asks for may outlast the Job.
 Renders the chart's own template and runs the script with the real sh and curl against a
 local server. Needs helm, curl and PyYAML. Where a port cannot be opened it checks the
 time limits only and says so; in CI that is a failure.
@@ -44,8 +45,10 @@ code_lines = "\n".join(l for l in script.splitlines() if not l.lstrip().startswi
 assert len(re.findall(r"\bcurl\b", code_lines)) == 1, "a curl outside api() has no time limit"
 # The server below speaks HTTP/1.1 only, so it cannot show what curl does over HTTP/2.
 assert re.search(r"\bcurl\b[^\n]*--http1\.1", code_lines), "over HTTP/2 a timed-out try can keep its connection"
-limit = {k: int(re.search(rf"--{k} (\d+)", script).group(1)) for k in ("connect-timeout", "max-time", "retry", "retry-delay")}
-call = (limit["retry"] + 1) * limit["max-time"] + limit["retry"] * limit["retry-delay"]
+limit = {k: int(re.search(rf"--{k} (\d+)", script).group(1)) for k in ("connect-timeout", "max-time", "retry", "retry-delay", "retry-max-time")}
+# curl starts no retry after retry-max-time, so a call ends at most one try later.
+call = limit["retry-max-time"] + limit["max-time"]
+assert (limit["retry"] + 1) * limit["max-time"] + limit["retry"] * limit["retry-delay"] <= call, "not every try fits"
 calls = len(re.findall(r'\bapi\s+["-]', code_lines))
 assert calls == 2 and calls * call <= job["activeDeadlineSeconds"] - 30, ("too long for the Job", calls, call)
 assert limit["connect-timeout"] < limit["max-time"] and limit["retry"] >= 2, limit
@@ -65,11 +68,15 @@ class API(BaseHTTPRequestHandler):
             silent = self.command in s.silent and s.silent[self.command] > 0
             if silent:
                 s.silent[self.command] -= 1
+            if s.every_other and len(s.seen) % 2 == 1:
+                silent = True  # one of two servers stays unreachable for the whole run
         if silent:
             s.over.wait(30)  # never answers
             return
         reply = s.reply.encode()
         self.send_response(503 if failing else s.status)
+        if s.wait:
+            self.send_header("Retry-After", str(s.wait))
         self.send_header("Content-Length", str(len(reply)))
         self.end_headers()
         self.wfile.write(reply)
@@ -77,12 +84,13 @@ class API(BaseHTTPRequestHandler):
     do_GET = do_PATCH = answer
 
 
-def run(present=True, silent=None, status=200, errors=0):
+def run(present=True, silent=None, status=200, errors=0, every_other=False, wait=0):
     server = ThreadingHTTPServer(("127.0.0.1", 0), API)
     server.daemon_threads = True
     server.block_on_close = False
     server.lock, server.over, server.seen = threading.Lock(), threading.Event(), []
     server.silent, server.status, server.errors = dict(silent or {}), status, errors
+    server.every_other, server.wait = every_other, wait
     server.reply = '{"metadata": {"annotations": {"chalupa.tech/mkfs-guard": "%s"}}}' % (stamp if present else "older")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
@@ -91,7 +99,7 @@ def run(present=True, silent=None, status=200, errors=0):
     text = once(script, "sa=/var/run/secrets/kubernetes.io/serviceaccount", f"sa={d}")
     text = once(text, "https://kubernetes.default.svc", "http://127.0.0.1:%d" % server.server_port)
     text = once(text, "@/guard/patch.json", f"@{d}/patch.json")
-    text = once(text, "--connect-timeout 4 --max-time 8", "--connect-timeout 1 --max-time 1")  # the same shape, sooner
+    text = once(text, "--connect-timeout 3 --max-time 5", "--connect-timeout 1 --max-time 1")  # the same shape, sooner
     env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
     try:
         done = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=60, env={**env, "TMPDIR": str(d)})
@@ -126,7 +134,12 @@ code, out, methods, _ = run(present=False, silent={"GET": 99})
 assert code != 0 and not out and methods == ["GET"] * (limit["retry"] + 1), ("no server", code, out, methods)
 code, out, methods, _ = run(present=False, silent={"PATCH": 99})
 assert code != 0 and "patched" not in out, ("the patch never lands", code, out, methods)
+code, out, methods, _ = run(present=False, every_other=True)
+assert code == 0 and "patched" in out and methods == ["GET", "GET", "PATCH", "PATCH"], ("every other call unanswered", code, out, methods)
+# Throttled and told to come back after the Job's deadline: give up now, not then.
+code, out, methods, _ = run(present=False, status=429, wait=300)
+assert code != 0 and methods == ["GET"] and not out, ("a long Retry-After", code, out, methods)
 code, out, methods, _ = run(present=False, status=403)
 assert code != 0 and "PATCH" not in methods and not out, ("refused", code, out, methods)
 shutil.rmtree(work, ignore_errors=True)
-print("ok: reconcile.sh gets past an unanswered API call, and fails when none is answered")
+print("ok: reconcile.sh retries an unanswered API call, fails when none is answered, and waits out no long Retry-After")

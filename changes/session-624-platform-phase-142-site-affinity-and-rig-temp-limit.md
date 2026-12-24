@@ -6,4 +6,4 @@
   The feed's live poller takes `liveAffinity` when set, so it can move apart from the CronJobs, which stay beside the database.
   `headline-tagger`'s preference for site-dpi is now that requirement.
 - ArgoCD runs only at site-dpi (`global.nodeSelector` in the `argocd_setup` role's Helm values), and the role installs the chart at version 10.20.13 instead of the newest.
-- `longhorn-mkfs-guard` puts a time limit on its calls to the API and tries each again, so one unreachable API server no longer fails the run.
+- `longhorn-mkfs-guard` gives each call to the API a time limit and up to seven tries, so an unreachable API server rarely fails a run.
