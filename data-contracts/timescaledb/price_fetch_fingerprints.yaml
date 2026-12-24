@@ -54,7 +54,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "none automatic: the missing are the complete fetches with rows and no row here", timeliness: "the job runs every 5 minutes, 2,000 fetches a run", uniqueness: "primary key (fetch_id, rule)", validity: "stored only when the rows counted are the number declared; CI compares it with the rig's SQL; never updated, deleted only by the owner with a setting (triggers)" }
+    value: { completeness: "none automatic: the missing are the complete fetches with rows and no row here", timeliness: "the job runs every 5 minutes, up to 2,000 fetches a run", uniqueness: "primary key (fetch_id, rule)", validity: "stored only when the rows counted are the number declared; CI compares it with the rig's SQL; never updated, deleted only by the owner with a setting (triggers)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

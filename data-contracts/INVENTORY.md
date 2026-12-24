@@ -67,7 +67,7 @@ Views and the aggregates TimescaleDB computes are left out (`REPORT.md` lists th
 | [statement_concepts](timescaledb/statement_concepts.yaml) | A number for each concept of the standard taxonomies companyfacts holds (us-gaap, ifrs-full, dei and the SEC's small ones), with the SEC's words for it. | 13,257 |
 | [statement_fetches](timescaledb/statement_fetches.yaml) | One read of the SEC's companyfacts and submissions files, with each file's address, size and digest, so that a stored value leads back to the file it came from. | 1 |
 | [statement_filing_counts](timescaledb/statement_filing_counts.yaml) | What one fetch brought of one filing (facts listed, stored, unchanged, no longer listed), written in the transaction that stores them, so a message delivered twice adds nothing. | 242,728 |
-| [statement_submissions](timescaledb/statement_submissions.yaml) | Each filing that has statement values: its form, dates and when the SEC accepted it (acceptanceDateTime), which says when its values were public. | ~233,978 |
+| [statement_submissions](timescaledb/statement_submissions.yaml) | Each filing that has statement values: its form, dates and when the SEC accepted it (acceptanceDateTime). That is not when a reader could have had its values: statement_facts.known_at is. | ~233,978 |
 | [statement_values](timescaledb/statement_values.yaml) | Company fundamentals as they were first reported: every value of every annual and quarterly report since 2009 that the SEC's companyfacts lists, each under the filing that reported it. | ~69,588,792 |
 | [transactions](timescaledb/transactions.yaml) | Trade transactions of the live Schwab account, one row per transaction. | withheld |
 
