@@ -23,7 +23,7 @@ schema:
     properties:
       - { name: fetch_no, physicalType: int4, required: true, primaryKey: true, description: "stands for the fetch in the other statement tables; received_at, not this number, says which fetch is newer" }
       - { name: fetch_id, physicalType: uuid, required: true, description: "made by go-event-feed from the files' digests" }
-      - { name: source, physicalType: text, required: true, description: "bulk: the nightly files of every filer; filer: one filer's own files, read by statements-live when it filed" }
+      - { name: source, physicalType: text, required: true, description: "bulk: the nightly files of every filer; filer: one filer's own files, read when it filed" }
       - { name: files, physicalType: jsonb, required: true, description: "each file's address, bytes, sha256 and Last-Modified" }
       - { name: received_at, physicalType: timestamptz, required: true, description: "when the companyfacts file had arrived; it orders the versions of a value" }
 slaProperties:
