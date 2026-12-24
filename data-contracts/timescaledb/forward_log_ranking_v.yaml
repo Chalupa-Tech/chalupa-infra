@@ -27,7 +27,6 @@ schema:
       - { name: name, physicalType: text, description: "the model as the page writes it" }
       - { name: rank, physicalType: int4, description: "1 is the best" }
       - { name: symbol, physicalType: text, description: "the symbol" }
-      - { name: score, physicalType: numeric, description: "the model's score, comparable only within one ranking" }
 slaProperties:
   - { property: retention, value: unlimited, description: a view; it follows its tables }
 customProperties:

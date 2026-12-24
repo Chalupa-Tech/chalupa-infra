@@ -2,7 +2,7 @@
 # The schwab-ddowell tenant's private Grafana organization (data-boundaries
 # phase 5): the live account's dashboard, the monthly ranking's (data-estate
 # phase 1zu) and a datasource that logs in to the database as a role reading
-# only what they show. The main organization has none of them. docs/runbooks/grafana-private-organization.md.
+# only the account's tables, the bars, the movers and the page's views. The main organization has none of them. docs/runbooks/grafana-private-organization.md.
 #
 # The Job's identity in OpenBao (grafana-private-org-role, ansible
 # openbao_setup). No K8s RBAC: the Job makes no Kubernetes API calls.

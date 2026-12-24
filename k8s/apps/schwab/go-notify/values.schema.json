@@ -135,7 +135,7 @@
         },
         "pageUrl": {
           "type": "string",
-          "pattern": "^(https://.+)?$"
+          "pattern": "^(https://[^/?#@]+/d/[A-Za-z0-9_-]{1,40}(/[a-z0-9-]*)?([?]orgId=[0-9]{1,9})?)?$"
         },
         "database": {
           "type": "object",

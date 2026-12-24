@@ -399,6 +399,13 @@ class LoginMapping(unittest.TestCase):
         self.assertEqual(self.mapping, [("grafana-admin", "1", "Admin"),
                                         ("grafana-schwab-ddowell", self.private_id, "Admin")])
 
+    def test_the_monthly_message_links_to_the_page_in_this_organization(self):
+        values = (ROOT / "k8s/apps/schwab/go-notify/values.yaml").read_text()
+        [link] = re.findall(r'^  pageUrl: "(.*)"$', values, re.M)
+        page = json.loads(MONTHLY.read_text())
+        self.assertEqual(link, f"https://grafana.chalupatech.com/d/{page['uid']}?orgId={self.private_id}")
+        self.assertEqual([v["name"] for v in page["templating"]["list"]], ["period"], "go-notify adds var-period")
+
     def test_a_login_in_no_group_is_refused(self):
         self.assertRegex(self.oauth, r"(?m)^ *role_attribute_strict: true$")
         self.assertRegex(self.oauth, r"(?m)^ *org_attribute_path: groups$")

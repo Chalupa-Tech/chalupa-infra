@@ -2,7 +2,7 @@
 -- organization's login reads a month's rankings and record, and the main organization's login stops reading the
 -- forward log, which 020 gave it with every other table in public.
 --
--- Four views, each only what the page shows:
+-- Four views, made for the page:
 --   forward_log_models_v   what each month recorded: one row per model or mix
 --   forward_log_ranking_v  every name a model ranked that month
 --   forward_log_head_v     the number of entries and the chain's newest hash
@@ -29,7 +29,7 @@ SELECT e.period, e.book, n.number, e.model_id,
           FROM public.forward_log_entries x WHERE x.book <> 'comparator') n ON n.entry_id = e.entry_id;
 
 CREATE OR REPLACE VIEW public.forward_log_ranking_v AS
-SELECT m.period, m.book, m.number, m.name, r.rank, r.symbol, r.score
+SELECT m.period, m.book, m.number, m.name, r.rank, r.symbol
   FROM public.forward_log_models_v m
   JOIN public.forward_log_rankings r ON r.entry_id = m.entry_id
  WHERE m.names_shown;
@@ -90,7 +90,6 @@ COMMENT ON COLUMN public.forward_log_ranking_v.number IS 'the model''s number in
 COMMENT ON COLUMN public.forward_log_ranking_v.name IS 'the model as the page writes it (forward_log_models_v)';
 COMMENT ON COLUMN public.forward_log_ranking_v.rank IS '1 is the best';
 COMMENT ON COLUMN public.forward_log_ranking_v.symbol IS 'the symbol';
-COMMENT ON COLUMN public.forward_log_ranking_v.score IS 'the model''s score, comparable only within one ranking';
 COMMENT ON VIEW public.forward_log_head_v IS
 'Used for: comparing the forward log''s newest hash with the one in the monthly message. One row, also when the log is empty.';
 COMMENT ON COLUMN public.forward_log_head_v.entries IS 'how many entries the log holds, the funds'' included';

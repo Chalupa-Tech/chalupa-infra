@@ -31,7 +31,7 @@ const (
 	dashboardUID = "monthly-ranking"
 
 	// periodQuery lists the recorded months and always the current one, so
-	// the page opens on this month and says so when nothing was recorded.
+	// the page opens on the newest of them and says so when it has nothing.
 	periodQuery = "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM') AS period" +
 		" UNION SELECT period FROM forward_log_models_v ORDER BY period DESC"
 
