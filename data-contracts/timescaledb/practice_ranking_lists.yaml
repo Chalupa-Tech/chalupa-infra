@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.practice_ranking_lists
 name: practice_ranking_lists
 version: 1.0.0
-status: proposed
+status: active
 domain: data-estate
 description:
   purpose: "The score lists of a practice run, each with its size."
@@ -47,7 +47,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a run whole at commit: its number of lists and models and each list's number of names are checked by the database, and the rig compares the sha256 of the document made again from the rows", timeliness: "written as the run ends; runs are on request, on no schedule", uniqueness: "(run_id, list_no)", validity: "a run and every child row in one transaction (trigger on the run row's xmin); never updated or deleted (triggers); free data only" }
+    value: { completeness: "a run whole at commit: its number of lists and models and each list's number of names are checked by the database, and the rig compares the sha256 of the document made again from the rows", timeliness: "written as the run ends, or later by rig import-preview; runs are on request, on no schedule", uniqueness: "(run_id, list_no)", validity: "a run and every child row in one transaction (trigger on the run row's xmin); never updated or deleted (triggers); free data only" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal

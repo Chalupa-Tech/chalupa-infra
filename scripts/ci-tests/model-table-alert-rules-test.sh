@@ -59,6 +59,13 @@ done
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.29.0 >"$work/feed-29.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.30.0 >"$work/feed-30.yaml"
+# A switch that is no boolean is refused: the string "false" would render the CronJob.
+for switch in enabled suspend; do
+  if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set-string instruments."$switch"=false >/dev/null 2>"$work/refused.txt"; then
+    fail "instruments.$switch as a string renders"
+  fi
+  grep -q "instruments.$switch must be true or false" "$work/refused.txt" || fail "instruments.$switch refused for another reason: $(cat "$work/refused.txt")"
+done
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
 # The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
 for tag in v0.11.0 v0.9.1 0.11.9; do
@@ -113,7 +120,7 @@ assert feed["go-schwab-feed-prices"]["schedule"] == "0 6 * * 6", "PriceLoadMisse
 raw = feed["go-schwab-feed-raw-daily"]
 assert (raw["schedule"], raw["timeZone"]) == ("5 0,6 * * 2-6", "America/New_York"), "RawDailyPricesMissed rests on these slots"
 assert not raw.get("suspend"), "go-schwab-feed-raw-daily is suspended"
-assert "go-schwab-feed-instruments" not in cronjobs("feed-29.yaml"), "a feed that does not know instruments has its CronJob"
+assert "go-schwab-feed-instruments" in cronjobs("feed-29.yaml"), "a feed rolled back below v0.30.0 loses the CronJob, and InstrumentSnapshotMissed with it"
 inst = cronjobs("feed-30.yaml")["go-schwab-feed-instruments"]
 assert (inst["schedule"], inst["timeZone"]) == ("45 18,20 * * 1-5", "America/New_York"), "InstrumentSnapshotMissed rests on these slots"
 assert inst["suspend"] is False, "go-schwab-feed-instruments is suspended"
