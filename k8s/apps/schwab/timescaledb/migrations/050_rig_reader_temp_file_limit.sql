@@ -4,10 +4,10 @@
 -- was free on 2026-12-23. The heaviest run seen (2026-12-17, three queries at once) held about 3 GB of
 -- temp files at its peak, and since 2026-12-20 no statement of the role has averaged more than 47 MB.
 --
--- temp_file_limit is the temp space one process may hold at one time, so the bound for the role is this
--- times its processes: 4 connections (cluster.yaml), each a leader and 2 parallel workers at the server's
--- max_parallel_workers_per_gather, 24 GB at most. A session can raise its parallel workers, not this limit:
--- only a superuser may set it, and the migrate Job connects as postgres.
+-- temp_file_limit is the temp space one process may hold at one time. It stops a runaway query and is not a
+-- total for the role: 4 connections (cluster.yaml) with their parallel workers can hold more together, and a
+-- session can raise how many workers it asks for. It cannot raise this limit: only a superuser may set it,
+-- and the migrate Job connects as postgres.
 -- It counts the files a query spills, not temporary tables, which the role's read-only default refuses
 -- and a session would have to turn that off to make.
 -- A statement that would pass it is cancelled. A role setting applies to connections opened after it:
