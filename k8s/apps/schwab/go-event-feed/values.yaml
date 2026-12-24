@@ -144,6 +144,22 @@ earningsHistory:
   # Empty loads the universe and the account's holdings; a comma-separated list loads only those.
   symbols: ""
 
+# The one-time load of the headlines Finnhub still serves (templates/headlines-history.yaml, market-data
+# phase 57): a suspended CronJob. Nothing runs until a Job is made from it. Remove the block once the load is done.
+headlinesHistory:
+  enabled: true
+  # A run with the same name, days and lists goes on where the last one stopped.
+  load: "y1"
+  # Finnhub served from this day on 2026-12-23; the load finds the first day itself and records it.
+  from: "2025-12-29"
+  # The last days not recorded live: the S&P 500 and the watchlist from 2026-12-02, the wide list from 2026-12-11.
+  # Those first days were recorded in part, so they are asked for too: a headline of theirs can be in the table
+  # under both sources, with one source_event_id.
+  to: "2026-12-02"
+  wideTo: "2026-12-11"
+  # Calls a minute, at most 10: the feed takes up to 50 of the key's 60.
+  perMin: 8
+
 # The load of statement values from the SEC's bulk files (templates/statements-history.yaml, market-data
 # phase 42a): a suspended CronJob and the volume its files stay on. Nothing runs until a Job is made from it.
 statementsHistory:
