@@ -21,9 +21,13 @@ ROOT = os.path.abspath(os.environ.get("REPO_ROOT") or os.path.join(os.path.dirna
 CHARTS = os.path.join(ROOT, "k8s", "apps", "schwab")
 SITE_NODES = {"dpi1", "dpi2", "dpi3"}
 
-# Charts not held to the rule, and why.
+# Single workloads not held to the rule, and why. Anything else in their chart is.
+EXEMPT = {
+    ("timescaledb", "Job", "timescaledb-migrate"): "a short hook Job that waits for the database",
+}
+
+# Charts not held to the rule yet.
 SKIP = {
-    "timescaledb": "the Cluster places itself (templates/cluster.yaml); its hook Jobs are short",
     "go-event-feed": "moves in the second pull request of phase 142",
     "go-market-store": "moves in the second pull request of phase 142",
     "go-schwab-feed": "moves in the second pull request of phase 142",
@@ -70,7 +74,7 @@ def main():
         rendered = subprocess.run(["helm", "template", chart, path], check=True, capture_output=True, text=True).stdout
         for doc in yaml.safe_load_all(rendered):
             spec = pod_spec(doc) if doc else None
-            if spec is None:
+            if spec is None or (chart, doc["kind"], doc["metadata"]["name"]) in EXEMPT:
                 continue
             checked += 1
             if not kept_at_site(spec):
