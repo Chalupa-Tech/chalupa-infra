@@ -72,9 +72,10 @@
 - name: Install ArgoCD via Helm
   ansible.builtin.command: >
     helm upgrade --install argocd argo/argo-cd
+    --version {{ argocd_setup_chart_version }}
     --namespace argocd
     -f /tmp/argocd-values.yaml
-    --wait
+    --atomic
   environment:
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
   changed_when: true

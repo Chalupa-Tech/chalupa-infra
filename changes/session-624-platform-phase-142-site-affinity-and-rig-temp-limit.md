@@ -5,3 +5,4 @@
 - `go-schwab-feed`, `go-market-store` and `go-event-feed` run only at site-dpi too, with every CronJob and Job their charts render.
   The feed's live poller takes `liveAffinity` when set, so it can move apart from the CronJobs, which stay beside the database.
   `headline-tagger`'s preference for site-dpi is now that requirement.
+- ArgoCD runs only at site-dpi (`global.nodeSelector` in the `argocd_setup` role's Helm values), and the role installs the chart at version 10.20.13 instead of the newest.
