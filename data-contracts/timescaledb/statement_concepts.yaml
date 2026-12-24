@@ -3,7 +3,7 @@ kind: DataContract
 id: timescaledb.market.public.statement_concepts
 name: statement_concepts
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "A number for each concept of the standard taxonomies companyfacts holds (us-gaap, ifrs-full, dei and the SEC's small ones), with the SEC's words for it."
@@ -32,7 +32,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # the SEC serves its files again, but not a value it has since changed or withdrawn
   - property: producer
-    value: "go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed)"
+    value: "go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load, started by hand) and, only while statementsLive.enabled is true in its chart (false at the collection of 2026-12-24), statements-live (each report as it is filed)"
   - property: transport
     value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
   - property: readers
@@ -48,11 +48,11 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "(taxonomy, concept)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "no deadline. Each filer is as of the last bulk load that took it whole (statement_fetch_counts, dated by statement_fetches.received_at); rows of a later, unfinished load show too. Bulk loads are started by hand and take the filers with a security id. While statementsLive.enabled is true in the go-event-feed chart (false at the collection of 2026-12-24), new reports are also read as nats/edgar_live.yaml says", uniqueness: "(taxonomy, concept)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report", alert: "the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage)" }
+    value: { signal: "statements-history exits 1 naming the filers that are not whole; natsconn_messages_settled_total for what the store took; statements_live_filings_total only while statements-live runs", alert: "the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage)" }
   - property: alerts
     value: "none of its own"
   - property: sensitivity
