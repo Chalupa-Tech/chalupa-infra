@@ -9,11 +9,13 @@ victoria-traces-single:
 
     # Aggressive retention — time AND disk capped (whichever triggers first)
     retentionPeriod: 3d
-    retentionDiskSpaceUsage: 5GiB
+    retentionDiskSpaceUsage: 2GiB
 
     persistentVolume:
       enabled: true
-      size: 8Gi
+      # The most it held in the 60 days to 2026-12-24 was 1.1 GiB. A smaller
+      # volume is a new one: scripts/longhorn/shrink-store.sh.
+      size: 3Gi
       # Must match the live StatefulSet: volumeClaimTemplates is immutable,
       # and a different class here (longhorn-single, 2026-04 to 2026-11)
       # makes every ArgoCD diff fail, so the app never syncs. Changing the

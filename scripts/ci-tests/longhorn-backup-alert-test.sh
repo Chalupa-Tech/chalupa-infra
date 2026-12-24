@@ -53,7 +53,8 @@ def chart(path):
     out = subprocess.run(["helm", "template", "c", os.path.join(os.environ["ROOT"], path)], capture_output=True, text=True, check=True).stdout
     return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(out) if d}
 labels = chart("k8s/apps/ranking-rig")["PersistentVolumeClaim", "ranking-rig-data"]["metadata"]["labels"]
-assert labels.get("recurring-job.longhorn.io/source") == labels.get("recurring-job-group.longhorn.io/backup-14d") == "enabled", labels
+assert labels.get("recurring-job.longhorn.io/source") == labels.get("recurring-job-group.longhorn.io/backup-14d-detached") == "enabled", labels
+rig_groups = {k.split("/")[1] for k in labels if k.startswith("recurring-job-group.longhorn.io/")}
 jobs = chart("k8s/apps/sharadar/jobs")
 assert jobs["CronJob", "backup"]["spec"]["suspend"] is False
 for (kind, claim), doc in jobs.items():
@@ -65,13 +66,18 @@ longhorn = yaml.safe_load(open(os.path.join(os.environ["ROOT"], "k8s/platform/lo
 def recurring(node):
     if isinstance(node, dict):
         return node["recurringJobs"] if "recurringJobs" in node else next((found for v in node.values() if (found := recurring(v))), None)
-using = {j["task"] for j in recurring(longhorn) if "trim-only" in j["groups"]}
-assert using == {"filesystem-trim"}, ("what runs on trim-only", using)
-db = chart("k8s/apps/sharadar/db")
-(cluster,) = [d for (kind, _), d in db.items() if kind == "Cluster"]
-labels = cluster["spec"]["inheritedMetadata"]["labels"]
-assert labels.get("recurring-job.longhorn.io/source") == "enabled", labels
-assert [k for k in labels if k.startswith("recurring-job-group.longhorn.io/")] == ["recurring-job-group.longhorn.io/trim-only"], labels
+def tasks(group):
+    return {j["task"] for j in recurring(longhorn) if group in j["groups"]}
+assert tasks("trim-only") == {"filesystem-trim"}, ("what runs on trim-only", tasks("trim-only"))
+# So is the market database's (platform phase 191), which CloudNativePG backs up.
+for path in ("k8s/apps/sharadar/db", "k8s/apps/schwab/timescaledb"):
+    (cluster,) = [d for (kind, _), d in chart(path).items() if kind == "Cluster"]
+    labels = cluster["spec"]["inheritedMetadata"]["labels"]
+    assert labels.get("recurring-job.longhorn.io/source") == "enabled", (path, labels)
+    assert [k for k in labels if k.startswith("recurring-job-group.longhorn.io/")] == ["recurring-job-group.longhorn.io/trim-only"], (path, labels)
+# The rig's volume is detached between Jobs: snapshots and backups, never the trim, which
+# Longhorn refuses on a detached volume and which then fails for the whole Job (phase 191).
+assert set().union(*map(tasks, rig_groups)) == {"snapshot", "backup"}, (rig_groups, "what runs on the rig's volume")
 # The NATS range must cover every replica the chart runs.
 nats = yaml.safe_load(open(os.path.join(os.environ["ROOT"], "k8s/platform/nats/values.yaml")))
 replicas = nats["nats"]["config"]["cluster"]["replicas"]

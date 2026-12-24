@@ -115,7 +115,9 @@ victoria-metrics-k8s-stack:
     persistence:
       enabled: true
       type: pvc
-      size: 10Gi
+      # It held 0.53 GiB on 2026-12-24. A smaller volume is a new one with the
+      # files copied: scripts/longhorn/shrink-store.sh.
+      size: 2Gi
       storageClassName: longhorn-single
       accessModes:
         - ReadWriteOnce
