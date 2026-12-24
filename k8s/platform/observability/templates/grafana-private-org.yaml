@@ -1,8 +1,8 @@
 ---
 # The schwab-ddowell tenant's private Grafana organization (data-boundaries
-# phase 5): the live account's dashboard and a datasource that logs in to the
-# database as a role reading only the account tables. The main organization has
-# neither. docs/runbooks/grafana-private-organization.md.
+# phase 5): the live account's dashboard, the monthly ranking's (data-estate
+# phase 1zu) and a datasource that logs in to the database as a role reading
+# only the account's tables, the bars, the movers and the page's views. The main organization has none of them. docs/runbooks/grafana-private-organization.md.
 #
 # The Job's identity in OpenBao (grafana-private-org-role, ansible
 # openbao_setup). No K8s RBAC: the Job makes no Kubernetes API calls.
@@ -24,6 +24,8 @@ data:
 {{ .Files.Get "files/grafana-private-org.sh" | indent 4 }}
   schwab-account.json: |
 {{ .Files.Get "files/private-orgs/schwab-account.json" | indent 4 }}
+  monthly-ranking.json: |
+{{ .Files.Get "files/private-orgs/monthly-ranking.json" | indent 4 }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -67,15 +69,16 @@ spec:
             - name: DB_USER
               value: "grafana_schwab_ddowell"
             - name: DB_TABLES
-              value: "account_snapshots position_snapshots order_status_history account_message_rejects orders transactions candles movers"
+              value: "account_snapshots position_snapshots order_status_history account_message_rejects orders transactions candles movers forward_log_models_v forward_log_ranking_v forward_log_head_v forward_log_record_v"
             - name: METRICS_UID
               value: "VictoriaMetrics"
             - name: METRICS_URL
               value: "http://vmsingle-vmstack.observability.svc.cluster.local.:8428"
             - name: DB_KV_PATH
               value: "schwab-ddowell/timescaledb/grafana_schwab_ddowell"
-            - name: DASHBOARD_FILE
-              value: "/config/schwab-account.json"
+            # The first is the organization's home page.
+            - name: DASHBOARD_FILES
+              value: "/config/schwab-account.json /config/monthly-ranking.json"
           volumeMounts:
             - name: config
               mountPath: /config

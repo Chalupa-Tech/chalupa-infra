@@ -16,6 +16,7 @@ RENDERS=(
   "schwab-feed:k8s/apps/schwab/go-schwab-feed/files/schwab-feed.json"
   "schwab-rollouts:k8s/apps/schwab/go-schwab-feed/files/schwab-rollouts.json"
   "schwab-account:k8s/platform/observability/files/private-orgs/schwab-account.json"
+  "monthly-ranking:k8s/platform/observability/files/private-orgs/monthly-ranking.json"
   "storage-logs:k8s/platform/observability/files/storage-logs.json"
   "nats-jetstream:k8s/platform/observability/files/nats-jetstream.json"
 )

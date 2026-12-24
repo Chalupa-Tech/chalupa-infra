@@ -234,8 +234,8 @@ spec:
         passwordSecret:
           name: timescaledb-headline-tagger-secret
       # Grafana's private organization for this tenant (data-boundaries phase
-      # 5): SELECT on the live account's six tables, granted in migration 028,
-      # which also creates the role if this reconcile has not yet; no inRoles.
+      # 5): SELECT on what its dashboards show, granted in migrations 028, 032
+      # and 052; 028 also creates the role if this reconcile has not yet; no inRoles.
       - name: {{ .Values.database.grafanaAccountUser }}
         ensure: present
         login: true

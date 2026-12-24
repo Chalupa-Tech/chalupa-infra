@@ -1,0 +1,63 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_record_v
+name: forward_log_record_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The record of each model, mix and fund: points after tax against the S&P 500 fund at each age, with how many months each rests on."
+  usage: "The monthly page's record."
+  limitations: "The operator's picks are left out. Computes every holding score on each read, as monthly_report_v does."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_record_v
+    physicalName: public.forward_log_record_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: book, physicalType: text, description: "contribution, roth_monthly or comparator" }
+      - { name: label, physicalType: text, description: "the model id, or the fund's symbol" }
+      - { name: stage, physicalType: text, description: "untested until a stage has passed; NULL for a fund" }
+      - { name: horizon_months, physicalType: int4, description: "the age scored: 1, 3, 6, 12, 24 or 36 months" }
+      - { name: points, physicalType: numeric, description: "the average over the entries that have reached that age" }
+      - { name: entries, physicalType: int4, description: "how many entries have reached that age" }
+      - { name: status, physicalType: text, description: "ok, pending or incomplete" }
+      - { name: note, physicalType: text, description: "when the record starts, or when the fund closed" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from the forward log and the price history
+  - property: producer
+    value: none # a view (migrations/052_monthly_page.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: none, receipt: none }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/052_monthly_page.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "free entries only", timeliness: none, uniqueness: "(book, label, horizon_months)", validity: "the same figures as monthly_report_v (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.forward_log_record_v }

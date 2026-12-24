@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "k8s/platform/observability/files/grafana-private-org.sh"
 DASHBOARD = ROOT / "k8s/platform/observability/files/private-orgs/schwab-account.json"
+MONTHLY = DASHBOARD.with_name("monthly-ranking.json")
+TEMPLATE = ROOT / "k8s/platform/observability/templates/grafana-private-org.yaml"
 # The characters curl's config syntax and JSON both treat specially.
 ADMIN_PASSWORD = 'ad"min\\pa:ss $HOME'
 DB_PASSWORD = 'db"pass\\word'
@@ -178,7 +180,7 @@ class PrivateOrg(unittest.TestCase):
             "WAIT_TRIES": "3", "WAIT_SECONDS": "0", "ORG_NAME": "schwab-ddowell", "ORG_ID": "2",
             "DS_UID": "schwab-account", "DS_NAME": "Schwab Account", "DB_URL": "db:5432", "DB_NAME": "market",
             "DB_TABLES": "account_snapshots orders", "METRICS_UID": "VictoriaMetrics", "METRICS_URL": "http://metrics:8428",
-            "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILE": str(DASHBOARD),
+            "DB_USER": "grafana_schwab_ddowell", "DB_KV_PATH": DB_PATH, "DASHBOARD_FILES": f"{DASHBOARD} {MONTHLY}",
         }
         done = subprocess.run(["sh", str(SCRIPT)], env={**base, **env}, capture_output=True, text=True, timeout=60)
         seen = done.stdout + done.stderr + (self.tmp / "args").read_text()
@@ -210,6 +212,9 @@ class PrivateOrg(unittest.TestCase):
         self.assertEqual({(2, uid) for uid in used}, set(self.world.datasources), "a panel's datasource is not made here")
         self.assertIsNone(sent["dashboard"]["id"])
         self.assertEqual(sent["dashboard"]["panels"], json.loads(DASHBOARD.read_text())["panels"])
+        monthly = self.world.dashboards[(2, "monthly-ranking")]
+        self.assertEqual(monthly["dashboard"]["panels"], json.loads(MONTHLY.read_text())["panels"])
+        self.assertEqual(set(self.world.dashboards), {(2, "schwab-account"), (2, "monthly-ranking")})
         self.assertEqual(self.world.prefs, {2: {"homeDashboardUID": "schwab-account"}})
         self.assertEqual([w for w in self.world.writes if w[0] == 1], [(1, "POST", "/api/orgs")])
 
@@ -252,6 +257,18 @@ class PrivateOrg(unittest.TestCase):
     def test_an_empty_list_of_tables_stops_it_at_once(self):
         self.assert_fails(self.run_script(DB_TABLES=""), "name the tables the login must read")
         self.assertEqual(self.world.writes, [])
+
+    def test_no_dashboards_stops_it_at_once(self):
+        self.assert_fails(self.run_script(DASHBOARD_FILES=""), "name the dashboards")
+        self.assertEqual(self.world.writes, [])
+
+    def test_the_job_names_every_private_dashboard_and_mounts_it(self):
+        text = TEMPLATE.read_text()
+        files = re.search(r'name: DASHBOARD_FILES\n +value: "(.*)"', text).group(1).split()
+        self.assertEqual(files[0], "/config/schwab-account.json", "the first is the home page")
+        self.assertEqual({pathlib.Path(f).name for f in files}, {p.name for p in DASHBOARD.parent.glob("*.json")})
+        for name in (pathlib.Path(f).name for f in files):
+            self.assertIn(f'{{{{ .Files.Get "files/private-orgs/{name}" | indent 4 }}}}', text)
 
     def test_another_id_than_org_mapping_names_fails_before_any_write_to_it(self):
         self.world.orgs = {1: "Main Org.", 5: "schwab-ddowell"}
@@ -314,11 +331,11 @@ class Columns(unittest.TestCase):
 
 
 class MainOrganization(unittest.TestCase):
-    """Every member of the main organization can query its datasources, so nothing there may hold the live account."""
+    """Every member of the main organization can query its datasources, so nothing there may hold the live account or the forward log."""
 
     METRIC = re.compile(r"schwab_(account|position)_\w+")
     TABLE = re.compile(r"\b(?:FROM|JOIN)\s+(?:\"?public\"?\.)?\"?(account_snapshots|position_snapshots|order_status_history"
-                       r"|account_message_rejects|orders|transactions)\b", re.I)
+                       r"|account_message_rejects|orders|transactions|forward_log_\w+|monthly_report_v)\b", re.I)
 
     def queries(self, node):
         if isinstance(node, dict):
@@ -381,6 +398,13 @@ class LoginMapping(unittest.TestCase):
     def test_only_the_tenants_group_reaches_the_private_organization(self):
         self.assertEqual(self.mapping, [("grafana-admin", "1", "Admin"),
                                         ("grafana-schwab-ddowell", self.private_id, "Admin")])
+
+    def test_the_monthly_message_links_to_the_page_in_this_organization(self):
+        values = (ROOT / "k8s/apps/schwab/go-notify/values.yaml").read_text()
+        [link] = re.findall(r'^  pageUrl: "(.*)"$', values, re.M)
+        page = json.loads(MONTHLY.read_text())
+        self.assertEqual(link, f"https://grafana.chalupatech.com/d/{page['uid']}?orgId={self.private_id}")
+        self.assertEqual([v["name"] for v in page["templating"]["list"]], ["period"], "go-notify adds var-period")
 
     def test_a_login_in_no_group_is_refused(self):
         self.assertRegex(self.oauth, r"(?m)^ *role_attribute_strict: true$")

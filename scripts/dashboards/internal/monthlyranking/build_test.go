@@ -1,0 +1,90 @@
+package monthlyranking
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The message's wording rule, for the page: no word that reads as advice, the
+// evidence line and "Untested" always there, no dollar amounts.
+func TestWording(t *testing.T) {
+	out, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	advice := regexp.MustCompile(`(?i)\b(?:buy|buys|buying|bought|sell|sells|selling|sold|should|recommend[a-z]*)\b`)
+	if w := advice.Find(out); w != nil {
+		t.Errorf("the page says %q", w)
+	}
+	for _, want := range []string{"**Untested**", "The app places no orders.", "about 1 chance in 10 to 1 in 5",
+		"a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("the page does not say %q", want)
+		}
+	}
+	if strings.Contains(string(out), "currency") {
+		t.Error("the page has a money unit")
+	}
+}
+
+// The page reads the forward log's views as the private login, and nothing of the account.
+func TestReadsOnlyTheForwardLog(t *testing.T) {
+	out, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		UID        string
+		Templating struct {
+			List []struct{ Name, Query string }
+		}
+		Panels []struct {
+			Title      string
+			Type       string
+			Datasource struct{ UID string }
+			Targets    []struct{ RawSQL string }
+		}
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.UID != "monthly-ranking" || len(page.Templating.List) != 1 || page.Templating.List[0].Name != "period" {
+		t.Errorf("go-notify's link names the page and its month: uid %q, variables %v", page.UID, page.Templating.List)
+	}
+	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true}
+	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_]+)`)
+	queries := []string{page.Templating.List[0].Query}
+	for _, p := range page.Panels {
+		if p.Type == "text" {
+			continue
+		}
+		if p.Datasource.UID != "schwab-account" || len(p.Targets) != 1 {
+			t.Errorf("%s: datasource %q, %d queries", p.Title, p.Datasource.UID, len(p.Targets))
+			continue
+		}
+		queries = append(queries, p.Targets[0].RawSQL)
+	}
+	if len(queries) != 6 {
+		t.Errorf("%d queries", len(queries))
+	}
+	report := 0
+	for _, q := range queries {
+		found := relation.FindAllStringSubmatch(q, -1)
+		if len(found) == 0 {
+			t.Errorf("no relation found in %s", q)
+		}
+		for _, m := range found {
+			if !allowed[m[1]] {
+				t.Errorf("the page reads %s", m[1])
+			}
+			if m[1] == "forward_log_record_v" {
+				report++
+			}
+		}
+	}
+	if report != 1 {
+		t.Errorf("the record, which computes every score, is read %d times", report)
+	}
+}

@@ -1,0 +1,58 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_head_v
+name: forward_log_head_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "The forward log's entry count and its newest hash, one row."
+  usage: "The monthly page, to compare with the hash in the monthly message."
+  limitations: "None known: one row, also when the log is empty."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_head_v
+    physicalName: public.forward_log_head_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: entries, physicalType: int8, description: "how many entries the log holds, the funds' included" }
+      - { name: newest, physicalType: timestamptz, description: "when the newest was recorded; NULL when there is none" }
+      - { name: head, physicalType: text, description: "the chain's newest hash, 64 hex digits; NULL when there is none" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from the forward log
+  - property: producer
+    value: none # a view (migrations/052_monthly_page.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: none, receipt: "newest" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/052_monthly_page.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "every entry", timeliness: none, uniqueness: "one row", validity: "the same hash as monthly_report_v's head row (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.forward_log_head_v }
