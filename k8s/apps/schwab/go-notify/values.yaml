@@ -41,7 +41,7 @@ monthly:
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-notify
-  tag: v0.15.1
+  tag: v0.16.0
 
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
