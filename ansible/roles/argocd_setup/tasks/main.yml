@@ -72,6 +72,7 @@
 - name: Install ArgoCD via Helm
   ansible.builtin.command: >
     helm upgrade --install argocd argo/argo-cd
+    --version {{ argocd_setup_chart_version }}
     --namespace argocd
     -f /tmp/argocd-values.yaml
     --wait

@@ -1,3 +1,11 @@
+global:
+  # Every ArgoCD pod runs at site-dpi, with two of the three API servers (platform phase 142).
+  # At site-tpi deploys stopped whenever the cross-site link dropped, and on a lost node the
+  # application controller's pod would have stayed until deleted by hand.
+  # The chart adds this to its own kubernetes.io/os selector, and every component takes it.
+  nodeSelector:
+    topology.kubernetes.io/zone: site-dpi
+
 configs:
   cm:
     url: https://argocd.chalupatech.com
