@@ -17,7 +17,8 @@ image:
 # even with several pins cached; the ledger and state are kilobytes. 5Gi leaves
 # room for that several times over; the StorageClass can expand it.
 # StorageClass `longhorn`: two replicas within a site. backupGroup: Longhorn's
-# nightly backup to MinIO on fw1, 14 kept (platform phase 98b). Those backups are
+# nightly backup to MinIO on fw1, 14 kept (platform phase 98b), in the group the
+# weekly trim leaves out: it fails on a detached volume. Those backups are
 # not encrypted, which is allowed because this volume holds synthetic and free
 # data only: no Sharadar login here, and every Sharadar gate of the rig is
 # closed. Licensed rows on this volume would have to leave the group first.
@@ -25,7 +26,7 @@ image:
 storage:
   size: 5Gi
   storageClassName: longhorn
-  backupGroup: backup-14d
+  backupGroup: backup-14d-detached
   mountPath: /rig
   # Which counted chain the rig writes: its four roots are <mountPath>/eval<suffix>,
   # cache<suffix>, state<suffix> and files<suffix>. The first chain (no suffix;
