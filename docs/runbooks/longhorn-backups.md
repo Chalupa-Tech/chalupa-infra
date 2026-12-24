@@ -1,6 +1,6 @@
 # Runbook: Longhorn Backups
 
-Longhorn backs up every claim in the `backup-7d` and `backup-14d` groups (the table under "What runs") to MinIO on fw1 every night (platform phase-98).
+Longhorn backs up every claim in the `backup-7d`, `backup-14d` and `backup-14d-detached` groups (the table under "What runs") to MinIO on fw1 every night (platform phase-98).
 timescaledb is not in it: CloudNativePG backs it up to the `cnpg-backups` bucket (the timescaledb chart's `ScheduledBackup`, platform phase-93).
 The `longhorn-backups` bucket stays on fw1: the nightly B2 copy (`offsite-copy`, `k8s/platform/openbao/values.yaml`) copies the openbao, etcd and cnpg buckets only.
 Recurring jobs include detached volumes (`allowRecurringJobWhileVolumeDetached`, data-estate phase 1zy): Longhorn attaches one for its backup and detaches it after, which is how `ranking-rig/ranking-rig-data`, attached only while one of its Jobs runs, is backed up.
@@ -20,15 +20,17 @@ Jobs (UTC):
 
 | Job | Task | Cron | Keeps | Groups |
 |-----|------|------|-------|--------|
-| `snapshot-daily` | snapshot | 06:00 | 2 | `backup-7d`, `backup-14d` |
+| `snapshot-daily` | snapshot | 06:00 | 2 | `backup-7d`, `backup-14d`, `backup-14d-detached` |
 | `backup-daily-7d` | backup | 06:30 | 7 | `backup-7d` |
-| `backup-daily-14d` | backup | 07:30 | 14 | `backup-14d` |
+| `backup-daily-14d` | backup | 07:30 | 14 | `backup-14d`, `backup-14d-detached` |
 | `trim-weekly` | filesystem-trim | Sundays 10:00 | nothing | `backup-7d`, `backup-14d`, `trim-only` |
 
 `trim-weekly` gives the space of deleted files back to the disks.
 It also removes each volume's local snapshots, so after it runs the quick local revert is gone until the next 06:00 snapshot; the backups in MinIO stay.
-`trim-only` holds the `sharadar-db` claim, whose rows are licensed: the trim and nothing else, never a backup or a snapshot.
-The market database's volumes are in none of these groups, so nothing trims them.
+`trim-only` is the trim and nothing else, never a backup or a snapshot: the `sharadar-db` claim, whose rows are licensed, and the market database's claims (`timescaledb-1`, `-2`), which CloudNativePG backs up.
+`backup-14d-detached` is `backup-14d` without the trim, for a volume that is attached only while a Job runs.
+Longhorn 1.7.2 refuses to trim a detached volume, and one refusal fails the whole `trim-weekly` Job, though the other volumes are still trimmed (2026-12-24, `ranking-rig-data`).
+So a volume that is not always attached never goes in a group that `trim-weekly` names.
 
 ## Reading the two kinds of space
 
@@ -69,6 +71,24 @@ The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved
 Both are early warnings for the usual 5 to 10 GiB volume.
 A large one can be refused while they are quiet (a 50 GiB database volume does not fit a disk with 32 GiB to promise), so read the headroom before you create one.
 
+### A smaller volume for logs, traces or Grafana
+
+Longhorn grows a volume and never shrinks one, so a smaller one is a new one.
+Change the size in the store's chart, merge, wait until ArgoCD is at that commit, then run, for one store at a time and from an up-to-date checkout:
+
+```bash
+KUBECTL="sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config" scripts/longhorn/shrink-store.sh logs   # or traces, or grafana
+```
+
+Logs and Grafana are copied and compared by hash, and the old volume stays until you run the command it prints last; until then its size is still promised.
+The script takes that old volume out of its backup group, because the weekly trim fails on a detached volume; its backups stay.
+The new volume's first backup is that night's, so `LonghornBackupMissing` can fire for the claim until then.
+Traces start empty, and the old volume goes at once.
+The store is down for some minutes, and the log lines of those minutes are lost.
+Between the merge and the run, the logs and traces apps can read `Unknown` with the `ComparisonError` described below.
+The logs volume the script makes is `Retain`, though its class says `Delete`: when its claim is deleted one day, delete the volume too.
+Traces and logs have a space cap (`retentionDiskSpaceUsage`), which must stay below the volume's size.
+
 ## Which volumes, and how they join
 
 A volume joins a group through two labels on its **PVC**; Longhorn copies them to the volume:
@@ -85,7 +105,9 @@ recurring-job-group.longhorn.io/<group>: enabled
 | `observability/server-volume-victoria-traces-vt-single-server-0` | `backup-7d` | git: victoria-traces values, `persistentVolume.extraLabels` |
 | `observability/observability-grafana` | `backup-14d` | git: observability values, `grafana.persistence.extraPvcLabels` |
 | `nats/nats-js-nats-0`, `-1`, `-2` | `backup-14d` | git: nats values, `jetstream.fileStore.pvc.merge` |
-| `ranking-rig/ranking-rig-data` | `backup-14d` | git: ranking-rig values, `storage.backupGroup` (platform phase 98b): the rig's counted ledger |
+| `ranking-rig/ranking-rig-data` | `backup-14d-detached` | git: ranking-rig values, `storage.backupGroup` (platform phase 98b): the rig's counted ledger |
+| `sharadar/sharadar-db-1` | `trim-only` | git: sharadar db chart, `inheritedMetadata` on the Cluster |
+| `schwab-ddowell/timescaledb-1`, `-2` | `trim-only` | git: timescaledb chart, `inheritedMetadata` on the Cluster |
 | `sharadar/sharadar-data` | none, on purpose | its files are backed up encrypted by the CronJob `sharadar/backup`, not by Longhorn |
 
 For the three StatefulSets the labels are in their `volumeClaimTemplates`, which reach only claims created after the StatefulSet itself was created.
