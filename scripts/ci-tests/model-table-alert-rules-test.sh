@@ -87,6 +87,7 @@ assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", 
                  "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "InstrumentSnapshotMissed",
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
+                 "PriceFingerprintCheckFailed", "PriceFingerprintCheckMissed",
                  "MonthlyRankingNotRecorded", "MonthlyRankingCheckMissing"], names
 
 # A fixture must exist for every rule, firing and quiet.
@@ -129,6 +130,15 @@ pod = check["jobTemplate"]["spec"]["template"]["spec"]
 assert pod["containers"][0]["args"] == ["verify-log"], pod["containers"][0].get("args")
 assert not [v for v in pod["volumes"] if "persistentVolumeClaim" in v], "the check must not wait for the rig's volume"
 assert "PGPASSWORD" not in {e["name"] for e in pod["containers"][0]["env"]}, "the check needs one login, not the reader's too"
+assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] for v in pod["volumes"]}
+check = rig["rig-verify-prices"]
+assert not check.get("suspend"), "rig-verify-prices is suspended"
+assert (check["schedule"], check["timeZone"]) == ("0 14 * * 0", "America/New_York"), "PriceFingerprintCheckMissed allows for a weekly run"
+pod = check["jobTemplate"]["spec"]["template"]["spec"]
+assert pod["containers"][0]["args"] == ["verify-prices"], pod["containers"][0].get("args")
+assert not [v for v in pod["volumes"] if "persistentVolumeClaim" in v], "the check must not wait for the rig's volume"
+env = {e["name"] for e in pod["containers"][0]["env"]}
+assert "PGPASSWORD" in env and not [n for n in env if n.startswith("RIG_LOG_")], "the check needs the reader's login only"
 assert {m["name"] for m in pod["containers"][0]["volumeMounts"]} == {v["name"] for v in pod["volumes"]}
 
 # MonthlyRankingNotRecorded allows for these runs, and reads metrics the database's chart defines.

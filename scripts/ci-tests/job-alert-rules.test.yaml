@@ -311,6 +311,54 @@ tests:
         alertname: ForwardLogCheckFailed
         exp_alerts: []
 
+  - name: 'the scheduled price fingerprint check fails: its own alert only'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-prices-29965875", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-prices-29965875"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-prices-29965875"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-verify-prices-29965875", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceFingerprintCheckFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: ranking-rig
+              job_name: rig-verify-prices-29965875
+              severity: error
+
+  - name: 'a price fingerprint check started by hand fails: none'
+    interval: 1m
+    input_series:
+      - series: 'kube_job_owner{namespace="ranking-rig", job_name="rig-verify-prices-by-hand", owner_kind="CronJob"}'
+        values: '1x180'
+      - series: 'kube_job_created{namespace="ranking-rig", job_name="rig-verify-prices-by-hand"}'
+        values: '0x180'
+      - series: 'kube_job_status_failed{namespace="ranking-rig", job_name="rig-verify-prices-by-hand"}'
+        values: '1x180'
+      - series: 'kube_job_failed{namespace="ranking-rig", job_name="rig-verify-prices-by-hand", condition="true"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CronJobFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceLoadFailed
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PriceFingerprintCheckFailed
+        exp_alerts: []
+
   - name: 'a pod failed and the retry passed: none'
     interval: 1m
     input_series:

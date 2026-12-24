@@ -1406,6 +1406,44 @@ spec:
             summary: "The forward log has not been verified for two days"
             description: "CronJob rig-verify-log in namespace ranking-rig runs daily and has had no successful Job in two days: it fails, does not start, is suspended or is gone."
 
+        # Computes every stored price fingerprint again from the price rows,
+        # every Sunday (data-estate phase 3zn).
+        - alert: PriceFingerprintCheckFailed
+          expr: |
+            max by (namespace, job_name) (
+              kube_job_status_failed{namespace="ranking-rig",job_name=~"rig-verify-prices-.+"} > 0
+              or
+              kube_job_failed{namespace="ranking-rig",job_name=~"rig-verify-prices-.+",condition="true"} > 0
+            )
+            and on (namespace, job_name)
+            (time() - kube_job_created{namespace="ranking-rig"}) < 2 * 86400
+            and on (namespace, job_name)
+            kube_job_owner{namespace="ranking-rig",owner_kind="CronJob",job_name=~".+-(29|[3-9][0-9])[0-9]{6}"}
+          keep_firing_for: 1h
+          labels:
+            severity: error
+          annotations:
+            summary: "The stored price fingerprints did not verify ({{ "{{" }} $labels.job_name {{ "}}" }})"
+            description: "Read the Job's log (`kubectl -n ranking-rig logs job/{{ "{{" }} $labels.job_name {{ "}}" }}`). A line that names a fetch: a stored price row, or what the database computed from it, was changed, lost or added, or was never computed. Change nothing, and compare that fetch's rows with a backup; until it is settled, practice trials may read it unnoticed, and counted trials compute it from the rows. Anything else (a login, a connection, the deadline, a pod that did not start) means the prices were not checked."
+
+        - alert: PriceFingerprintCheckMissed
+          expr: |
+            (
+              time() - (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="ranking-rig",cronjob="rig-verify-prices"})
+                or
+                max by (namespace, cronjob) (kube_cronjob_created{namespace="ranking-rig",cronjob="rig-verify-prices"})
+              )
+            ) > 8 * 86400
+            or
+            absent(kube_cronjob_created{namespace="ranking-rig",cronjob="rig-verify-prices"})
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "The stored price fingerprints have not been verified for eight days"
+            description: "CronJob rig-verify-prices in namespace ranking-rig runs every Sunday and has had no successful Job in eight days: it fails, does not start, is suspended or is gone."
+
         # The month's ranking, judged by the forward log itself and not by
         # the CronJob: it fires too while rig-monthly is suspended, or when a
         # run recorded the comparator funds alone (market-data phase 45). The
@@ -1519,7 +1557,7 @@ spec:
             unless on (namespace, job_name) (
               kube_job_owner{namespace="schwab-ddowell",job_name=~"go-schwab-feed-(prices|raw-daily)-.+"}
               or
-              kube_job_owner{namespace="ranking-rig",job_name=~"rig-verify-log-.+"}
+              kube_job_owner{namespace="ranking-rig",job_name=~"rig-verify-(log|prices)-.+"}
             )
           keep_firing_for: 1h
           labels:

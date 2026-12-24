@@ -138,3 +138,23 @@ verifyLog:
       memory: 512Mi
     limits:
       memory: 2Gi
+
+# The weekly check of the stored price fingerprints (data-estate phase 3zn):
+# `rig verify-prices` computes each one again from the price rows, over one
+# connection. Alerts PriceFingerprintCheckFailed and
+# PriceFingerprintCheckMissed read its Jobs. Sunday afternoon is clear of the
+# price loads (Saturday 06:00, Tuesday to Saturday 00:05 and 06:05, month end
+# 00:15 and 04:15), of the monthly runs (01:30 to 08:30 on days 1 to 3) and of
+# the database's backup (04:00 UTC); all times New York but the last.
+verifyPrices:
+  schedule: "0 14 * * 0"
+  timeZone: America/New_York
+  # Started an hour late it still ends before 18:00.
+  activeDeadlineSeconds: 10800
+  # The database does the hashing; the pod holds the hashes only.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi

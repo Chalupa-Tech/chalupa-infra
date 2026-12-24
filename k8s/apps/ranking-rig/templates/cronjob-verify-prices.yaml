@@ -1,0 +1,41 @@
+---
+# The weekly check of the stored price fingerprints, `rig verify-prices`
+# (data-estate phase 3zn): it computes each one again from the price rows. A
+# practice trial takes them as stored, but for a sample of 50. It
+# reads the database only, so it runs without the rig's volume, as
+# rig-verify-log does.
+# Its name is in the alerts PriceFingerprintCheckFailed and
+# PriceFingerprintCheckMissed
+# (k8s/platform/observability/templates/alert-rules.yaml).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rig-verify-prices
+  labels:
+    {{- include "ranking-rig.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.verifyPrices.schedule | quote }}
+  timeZone: {{ .Values.verifyPrices.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      {{- $spec := include "ranking-rig.jobSpec" . | fromYaml }}
+      {{- $_ := set $spec "activeDeadlineSeconds" .Values.verifyPrices.activeDeadlineSeconds }}
+      {{- $pod := $spec.template.spec }}
+      {{- $rig := index $pod.containers 0 }}
+      {{- $_ := set $rig "args" (list "verify-prices") }}
+      {{- $_ := set $rig "resources" .Values.verifyPrices.resources }}
+      {{- /* It connects as the reader only: the forward log's login is not its business. */}}
+      {{- $env := list }}
+      {{- range $rig.env }}{{ if not (has .name (list "RIG_LOG_PGUSER" "RIG_LOG_PGPASSWORD")) }}{{ $env = append $env . }}{{ end }}{{ end }}
+      {{- $_ := set $rig "env" $env }}
+      {{- $mounts := list }}
+      {{- range $rig.volumeMounts }}{{ if ne .name "data" }}{{ $mounts = append $mounts . }}{{ end }}{{ end }}
+      {{- $_ := set $rig "volumeMounts" $mounts }}
+      {{- $volumes := list }}
+      {{- range $pod.volumes }}{{ if ne .name "data" }}{{ $volumes = append $volumes . }}{{ end }}{{ end }}
+      {{- $_ := set $pod "volumes" $volumes }}
+      {{- toYaml $spec | nindent 6 }}
