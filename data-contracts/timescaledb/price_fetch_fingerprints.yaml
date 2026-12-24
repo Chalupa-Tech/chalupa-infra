@@ -19,7 +19,7 @@ servers:
 schema:
   - name: price_fetch_fingerprints
     physicalName: public.price_fetch_fingerprints
-    physicalType: table # plain table: one row a fetch and rule, about 17,400 at first and 5,400 a trading day
+    physicalType: table # plain table: one row a fetch and rule, about 17,400 at first and 5,400 a price run (Saturdays and around a month's end)
     properties:
       - { name: fetch_id, physicalType: uuid, required: true, primaryKey: true, primaryKeyPosition: 1, description: "the fetch (price_fetches)" }
       - { name: rule, physicalType: text, required: true, primaryKey: true, primaryKeyPosition: 2, description: "the formula; price-row/1" }
