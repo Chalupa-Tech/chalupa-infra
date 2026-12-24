@@ -3495,6 +3495,13 @@ grep -q 'does not hold 2 of the 4 values' <<<"$out" || fail "051: $out"
 report051 65984 6598426000325 7
 if out="$(again051)"; then fail "051: deleted a report whose values its owner does not hold"; fi
 sql "UPDATE statement_values SET value = 6 WHERE cik = 65984 AND accession = 6598426000325"
+# The parent's copy withdrawn later, then one that was another value first: neither is what a reader had.
+sql "INSERT INTO statement_values SELECT cik, accession, concept_id, unit, period_start, period_end, seq, 2, NULL, fy, fp, form, filed, frame, true, true FROM statement_values WHERE cik = 65984 AND accession = 6598426000325"
+if out="$(again051)"; then fail "051: deleted a report its owner no longer holds"; fi
+sql "UPDATE statement_values SET value = 9 WHERE cik = 65984 AND accession = 6598426000325 AND fetch_no = 1;
+     UPDATE statement_values SET value = 6, removed = false WHERE cik = 65984 AND accession = 6598426000325 AND fetch_no = 2"
+if out="$(again051)"; then fail "051: deleted a report its owner first held with other values"; fi
+sql "DELETE FROM statement_values WHERE cik = 65984 AND accession = 6598426000325 AND fetch_no = 2; UPDATE statement_values SET value = 6 WHERE cik = 65984 AND accession = 6598426000325"
 report051 7323 732326000001 1
 if out="$(again051)"; then fail "051: deleted beside a report of the company's own"; fi
 grep -q 'holds other reports than the two' <<<"$out" || fail "051: $out"
