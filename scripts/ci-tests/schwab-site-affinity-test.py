@@ -63,6 +63,9 @@ def kept_at_site(spec):
     required = ((spec.get("affinity") or {}).get("nodeAffinity") or {}).get(
         "requiredDuringSchedulingIgnoredDuringExecution") or {}
     terms = required.get("nodeSelectorTerms") or []
+    # A pod that names its node is bound to it without the scheduler reading the affinity.
+    if spec.get("nodeName") and spec["nodeName"] not in SITE_NODES:
+        return False
 
     def inside(expr):
         values = set(expr.get("values") or [])

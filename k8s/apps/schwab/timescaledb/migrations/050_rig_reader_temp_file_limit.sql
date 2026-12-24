@@ -8,6 +8,8 @@
 -- times its processes: 4 connections (cluster.yaml), each a leader and 2 parallel workers at the server's
 -- max_parallel_workers_per_gather, 24 GB at most. A session can raise its parallel workers, not this limit:
 -- only a superuser may set it, and the migrate Job connects as postgres.
+-- It counts the files a query spills, not temporary tables, which the role's read-only default refuses
+-- and a session would have to turn that off to make.
 -- A statement that would pass it is cancelled. A role setting applies to connections opened after it:
 -- no restart or reload.
 ALTER ROLE rig_reader SET temp_file_limit = '2GB';
