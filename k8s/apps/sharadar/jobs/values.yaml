@@ -71,8 +71,8 @@ database:
 # The nightly update (data-estate phase 3fb, templates/update.yaml): 10:00 PM Mountain standard
 # time. It must be over before `backup` starts: started an hour late at most, it ends by 12:00 UTC.
 update:
-  # v0.19.1: the first whose loader gets past a nightly `metrics` pull.
-  tag: v0.19.1
+  # v0.20.1: a restated 13F table loads, and a failed download says why and is tried again.
+  tag: v0.20.1
   schedule: "0 5 * * *"
   deadline: 21600
   suspend: false
