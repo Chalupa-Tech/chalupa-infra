@@ -131,6 +131,7 @@ chmod +x "$work/kubectl"
 # t <name> <store> <exit> <steps> <store running> <auto-sync> <volume the claim has> <volumes there are>
 t() {
   local rc=0 got
+  rm -f "$work"/*-claim.*  # a file an earlier case left proves nothing
   STORE="$2" REV="${REV-$after}" BACKUP="${BACKUP:-$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc)-d.timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ"))')}" python3 - "$work/state" <<'P'
 import json, os, sys
 store = os.environ["STORE"]
@@ -187,6 +188,9 @@ FAIL="the answer to delete logs-shrink" t "logs: a copy whose claim went first l
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,release pv-new,release pv-old,resume" up true pv-old pv-old
 RESUMED=1 t "logs: no swap when somebody resumed the app during the copy" logs 1 \
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,release pv-new,release pv-old,resume" up true pv-old pv-old
+FAIL='"enabled":true' t "logs: a resume that fails after the swap leaves both volumes" logs 1 \
+  "pause,delete statefulset,copy,$swap,delete claim logs-shrink,delete claim old,reserve pv-new,create claim,ungroup pv-old" down false pv-new pv-new+pv-old
+grep -q "resume FAILED" "$work/out" || { echo "FAIL: the failed resume is not said" >&2; exit 1; }
 PHASE=Failed t "refuses after a failed sync, which ArgoCD does not retry" traces 1 "" up "" pv-old pv-old
 MOVED=x t "stops when the refresh moved ArgoCD to another commit" traces 1 "pause,resume" up true pv-old pv-old
 GOING=2026-12-24T00:00:00Z t "refuses a claim that is being deleted" logs 1 "" up "" pv-old pv-old

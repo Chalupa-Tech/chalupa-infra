@@ -114,11 +114,11 @@ paused="" between="" copy="" new_pv="" deleting="" old_policy=""
 # The half-made copy: it was never the store's data. Never the old volume.
 drop_copy() {
   local pv
-  kn delete job "$copy" --ignore-not-found || return 1
+  kn delete job "$copy" --ignore-not-found --timeout=5m || return 1
   # new_pv: known even when the copy's claim is gone and its volume is not.
   pv="${new_pv:-$(kn get pvc "$copy" --ignore-not-found -o jsonpath='{.spec.volumeName}')}" || return 1
   if [[ -n "$pv" && "$pv" != "$old_pv" ]]; then k patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' || return 1; fi
-  kn delete pvc "$copy" --ignore-not-found
+  kn delete pvc "$copy" --ignore-not-found --timeout=5m
 }
 resume() {
   # Joined: `set -e` does not hold inside a function called with `||`.
@@ -170,14 +170,14 @@ still_stopped() {
 }
 
 say "stopping the store"
-if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=0; else kn delete "$owner"; fi
+if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=0; else kn delete "$owner" --timeout=5m; fi
 wait_for "the store's pod to go" pods_gone
 still_stopped
 
 if [[ -z "$probe" ]]; then
   say "deleting the old claim, and its volume with it"
   deleting=1
-  kn delete pvc "$claim"
+  kn delete pvc "$claim" --timeout=5m
   wait_for "the old volume to go" gone get pv "$old_pv"
 else
   tmp="$store-shrink"
@@ -187,7 +187,7 @@ else
   image="$(kn get deployment/observability-grafana -o jsonpath='{.spec.template.spec.containers[?(@.name=="grafana")].image}')"
   [[ -n "$class" && -n "$image" ]]
   say "copying the files"
-  kn delete job "$tmp" --ignore-not-found
+  kn delete job "$tmp" --ignore-not-found --timeout=5m
   copy="$tmp"
   kn create -f - <<YAML
 apiVersion: v1
@@ -270,8 +270,8 @@ json.dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
   # Bound to this claim's name beforehand, so that no other claim can take it.
   ref="{\"spec\":{\"claimRef\":{\"apiVersion\":\"v1\",\"kind\":\"PersistentVolumeClaim\",\"namespace\":\"$ns\",\"name\":\"$claim\",\"uid\":null,\"resourceVersion\":null}}}"
   say "swapping the claims"
-  kn delete job "$tmp"
-  kn delete pvc "$tmp"
+  kn delete job "$tmp" --timeout=5m
+  kn delete pvc "$tmp" --timeout=5m
   start=""
   if [[ "$store" == grafana ]]; then start="
   ${KUBECTL_CMD[*]} -n $ns scale $owner --replicas=1"; fi
@@ -285,8 +285,8 @@ then resume $app: docs/runbooks/argocd-pause-app.md"
   # On disk before the claim goes: a killed script cannot write it.
   echo "$between" >"$manifest.finish"
   still_stopped || { between=""; exit 1; }
-  kn delete pvc "$claim"
-  copy=""
+  copy="" old_policy=""  # the old volume stays from here, whatever fails
+  kn delete pvc "$claim" --timeout=5m
   # Never again told to delete it: from here the name may be the new claim's.
   between="Finish with these, in order (if create says AlreadyExists, go on only if the claim's volume is $new_pv):$finish_with"
   echo "$between" >"$manifest.finish"
