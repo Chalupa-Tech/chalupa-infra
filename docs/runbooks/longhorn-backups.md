@@ -71,6 +71,22 @@ The reserve is 25% of each dpi disk, set by hand on 2026-12-19 (`storageReserved
 Both are early warnings for the usual 5 to 10 GiB volume.
 A large one can be refused while they are quiet (a 50 GiB database volume does not fit a disk with 32 GiB to promise), so read the headroom before you create one.
 
+### A smaller volume for logs, traces or Grafana
+
+Longhorn grows a volume and never shrinks one, so a smaller one is a new one.
+Change the size in the store's chart, merge, wait until ArgoCD is at that commit, then run, for one store at a time and from an up-to-date checkout:
+
+```bash
+KUBECTL="sudo -u k8sadmin kubectl --kubeconfig=/Users/k8sadmin/.kube/config" scripts/longhorn/shrink-store.sh logs   # or traces, or grafana
+```
+
+Logs and Grafana are copied and compared by hash, and the old volume stays until you run the command it prints last; until then its size is still promised.
+Traces start empty, and the old volume goes at once.
+The store is down for some minutes, and the log lines of those minutes are lost.
+Between the merge and the run, the logs and traces apps can read `Unknown` with the `ComparisonError` described below.
+The logs volume the script makes is `Retain`, though its class says `Delete`: when its claim is deleted one day, delete the volume too.
+Traces and logs have a space cap (`retentionDiskSpaceUsage`), which must stay below the volume's size.
+
 ## Which volumes, and how they join
 
 A volume joins a group through two labels on its **PVC**; Longhorn copies them to the volume:

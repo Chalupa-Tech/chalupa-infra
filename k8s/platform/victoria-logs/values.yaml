@@ -9,7 +9,9 @@ victoria-logs-single:
 
     persistentVolume:
       enabled: true
-      size: 10Gi
+      # The most it held in the 60 days to 2026-12-24 was 0.17 GiB. A smaller
+      # volume is a new one: scripts/longhorn/shrink-store.sh.
+      size: 3Gi
       # Must match the live StatefulSet: volumeClaimTemplates is immutable,
       # and a different class here (longhorn-single, 2026-04 to 2026-11)
       # makes every ArgoCD diff fail, so the app never syncs. Changing the
@@ -24,6 +26,8 @@ victoria-logs-single:
         recurring-job-group.longhorn.io/backup-7d: enabled
 
     retentionPeriod: 14d
+    # Below the volume's size: past it the oldest days go, not the newest writes.
+    retentionDiskSpaceUsage: 2GiB
 
     # Stateful: keep the pod and its Longhorn volume in site-dpi, never on tpi1.
     affinity:
