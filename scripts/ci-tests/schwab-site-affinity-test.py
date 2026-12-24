@@ -29,6 +29,12 @@ SWITCHED_ON = {
     "go-event-feed": ["statementsLive.enabled=true", "earningsHistory.run=ci"],
 }
 
+# Templates that render only while a file of the chart exists. Without the file there is no pod to
+# check: docs/deploy-needs.md removes needs.yaml to roll back while the database cannot be asked.
+ONLY_WITH = {
+    ("go-market-store", "wait-for-migrations.yaml"): "needs.yaml",
+}
+
 # Single workloads not held to the rule, and why. Anything else in their chart is.
 # A deliberate move, such as the feed's live poller to another site, takes an entry here.
 EXEMPT = {
@@ -103,6 +109,9 @@ def unrendered(chart, path):
     """Templates that name containers and render nothing with these values."""
     out = []
     for name in sorted(os.listdir(os.path.join(path, "templates"))):
+        needed = ONLY_WITH.get((chart, name))
+        if needed and not os.path.exists(os.path.join(path, needed)):
+            continue
         template = os.path.join(path, "templates", name)
         with open(template) as f:
             if "containers:" not in f.read():
