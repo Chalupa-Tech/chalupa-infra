@@ -115,6 +115,8 @@ def run(present=True, silent=None, status=200, errors=0, every_other=False, wait
         server.over.set()
         server.shutdown()
         server.server_close()
+    if done.returncode:  # expected for some cases; the only account of an unexpected one
+        print("-- sh exit %d: %s" % (done.returncode, done.stderr.strip()[-600:]), file=sys.stderr)
     assert not server.wrong, ("a request the API server would refuse", server.wrong)
     return done.returncode, done.stdout, [m for m, _ in server.seen]
 
