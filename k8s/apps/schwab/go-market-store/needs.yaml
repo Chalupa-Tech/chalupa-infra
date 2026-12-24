@@ -12,3 +12,5 @@ migrations:
   - "043_instrument_snapshots"
   # Every listing row is written with k1_status, k1_basis and k1_accession.
   - "045_k1_issuers"
+  # The tables that market-store-edgar writes.
+  - "047_statement_values"

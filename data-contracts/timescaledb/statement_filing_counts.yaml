@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.statement_filing_counts
+name: statement_filing_counts
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "What one fetch brought of one filing (facts listed, stored, unchanged, no longer listed), written in the transaction that stores them, so a message delivered twice adds nothing."
+  usage: "Read by go-market-store when it closes a filer."
+  limitations: "Created by migration 047_statement_values.sql. Counts only."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: statement_filing_counts
+    physicalName: public.statement_filing_counts
+    physicalType: table # one row per filing and fetch
+    properties:
+      - { name: fetch_no, physicalType: int4, required: true, primaryKey: true, description: "the fetch" }
+      - { name: cik, physicalType: int8, required: true, primaryKey: true, description: "the filer" }
+      - { name: accession, physicalType: int8, required: true, primaryKey: true, description: "the filing, without dashes" }
+      - { name: facts, physicalType: int4, required: true, description: "facts the fetch listed for the filing; 0 when it no longer listed the filing" }
+      - { name: stored, physicalType: int4, required: true, description: "facts stored as new versions" }
+      - { name: unchanged, physicalType: int4, required: true, description: "facts already stored as they are" }
+      - { name: removed, physicalType: int4, required: true, description: "facts stored earlier and no longer listed" }
+slaProperties:
+  - { property: retention, value: unlimited, description: no retention; append-only }
+customProperties:
+  - property: replaceability
+    value: irreplaceable # the SEC serves its files again, but not a value it has since changed or withdrawn
+  - property: producer
+    value: "go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed)"
+  - property: transport
+    value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
+  - property: readers
+    value:
+      - go-market-store itself (internal/store/edgar.go); no other
+  - property: clock
+    value: { event: "none", receipt: "the fetch's received_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/047_statement_values.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
+  - property: quality
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "(cik, accession, fetch_no)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report", alert: "the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage)" }
+  - property: alerts
+    value: "none of its own"
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: table, target: public.statement_filing_counts }

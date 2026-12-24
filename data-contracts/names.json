@@ -30,6 +30,7 @@
     "openbao/data-openbao-0",
     "openbao/data-openbao-1",
     "openbao/data-openbao-2",
+    "schwab-ddowell/go-event-feed-sec-files",
     "schwab-ddowell/timescaledb-1",
     "schwab-ddowell/timescaledb-2"
   ],
