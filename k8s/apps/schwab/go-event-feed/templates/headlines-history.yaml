@@ -11,7 +11,7 @@
 # would pass the key's limit. To run again, check that the last Job has ended, then delete it (its log is also in
 # VictoriaLogs).
 #
-# It needs go-event-feed v0.17.0. About 14,000 calls at perMin 8, about 30 hours, beside the feed's 50 of the
+# It needs go-event-feed v0.17.0. About 16,000 to 27,000 calls at perMin 8, 33 to 56 hours, beside the feed's 50 of the
 # key's 60 a minute. It stops, failed, on the first 429, since the live headlines come first; find what else used
 # the key, then start the next run, which goes on from the key-value bucket FINNHUB_NEWS_LOAD (keys
 # <load>.<symbol>). A new `load` name starts from nothing. Exit 0 means that nothing is left.
