@@ -33,13 +33,21 @@ data:
     sa=/var/run/secrets/kubernetes.io/serviceaccount
     ds=https://kubernetes.default.svc/apis/apps/v1/namespaces/longhorn-system/daemonsets/longhorn-csi-plugin
     auth="Authorization: Bearer $(cat $sa/token)"
-    if curl -sSf --cacert $sa/ca.crt -H "$auth" "$ds" | grep -q '"chalupa.tech/mkfs-guard": *"{{ $sum }}"'; then
+    body="${TMPDIR:-/tmp}/daemonset.json"
+    # kubernetes.default.svc is one of the API servers, picked per connection, and curl waits
+    # for an unanswered one without end. A try that times out closes its connection, so the
+    # next may reach another. Both calls at their worst take 70s, inside activeDeadlineSeconds.
+    api() {
+      curl -sSf --connect-timeout 4 --max-time 8 --retry 3 --retry-delay 1 --retry-all-errors \
+        --cacert $sa/ca.crt -H "$auth" -o "$body" "$@"
+    }
+    api "$ds"
+    if grep -q '"chalupa.tech/mkfs-guard": *"{{ $sum }}"' "$body"; then
       echo "mkfs guard {{ $sum }} present"
       exit 0
     fi
-    curl -sSf --cacert $sa/ca.crt -H "$auth" -X PATCH \
-      -H "Content-Type: application/strategic-merge-patch+json" \
-      --data-binary @/guard/patch.json "$ds" > /dev/null
+    api -X PATCH -H "Content-Type: application/strategic-merge-patch+json" \
+      --data-binary @/guard/patch.json "$ds"
     echo "mkfs guard {{ $sum }} patched into longhorn-csi-plugin"
 ---
 apiVersion: v1

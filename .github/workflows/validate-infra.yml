@@ -153,6 +153,7 @@ jobs:
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/longhorn-space-alert*'
+              - 'scripts/ci-tests/longhorn-mkfs-guard*'
               - 'k8s/platform/longhorn/**'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
@@ -570,6 +571,10 @@ jobs:
       # Same job (its name is a status check): platform phase-155.
       - name: Test the Longhorn space rules
         run: scripts/ci-tests/longhorn-space-alert-test.sh
+
+      # Same job (its name is a status check): the guard's API calls have time limits.
+      - name: Test the Longhorn mkfs guard's reconcile script
+        run: scripts/ci-tests/longhorn-mkfs-guard-reconcile-test.py
 
       # Same job (its name is a status check): alert-triage phase-26.
       - name: Test the replicas-unavailable rules
