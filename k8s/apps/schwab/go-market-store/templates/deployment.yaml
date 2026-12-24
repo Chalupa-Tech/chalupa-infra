@@ -21,6 +21,10 @@ spec:
       labels:
         app: go-market-store
     spec:
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       initContainers:
         - name: wait-for-db
           image: postgres:16-alpine

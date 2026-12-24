@@ -28,13 +28,6 @@ EXEMPT = {
     ("timescaledb", "Job", "timescaledb-migrate"): "a short hook Job that waits for the database",
 }
 
-# Charts not held to the rule yet.
-SKIP = {
-    "go-event-feed": "moves in the second pull request of phase 142",
-    "go-market-store": "moves in the second pull request of phase 142",
-    "go-schwab-feed": "moves in the second pull request of phase 142",
-}
-
 def pod_spec(doc):
     """The mapping whose `affinity` places this object's pods, or None."""
     kind = doc.get("kind")
@@ -84,7 +77,7 @@ def main():
     failures, checked = [], 0
     for chart in sorted(os.listdir(CHARTS)):
         path = os.path.join(CHARTS, chart)
-        if chart in SKIP or not os.path.exists(os.path.join(path, "Chart.yaml")):
+        if not os.path.exists(os.path.join(path, "Chart.yaml")):
             continue
         rendered = subprocess.run(["helm", "template", chart, path], check=True, capture_output=True, text=True).stdout
         for doc in yaml.safe_load_all(rendered):

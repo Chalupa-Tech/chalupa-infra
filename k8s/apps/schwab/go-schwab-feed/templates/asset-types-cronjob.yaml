@@ -45,6 +45,10 @@ spec:
           labels:
             app: go-schwab-feed-asset-types
         spec:
+          {{- with $.Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           restartPolicy: Never
           containers:
             - name: asset-types
