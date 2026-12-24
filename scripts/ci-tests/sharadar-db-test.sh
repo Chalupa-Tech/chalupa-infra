@@ -159,6 +159,15 @@ for s in "$(pull 2)" "$(load 1 funds)" "SELECT sharadar.verify_pull(1)"; do
   closed "BEGIN ISOLATION LEVEL REPEATABLE READ; $s" "READ COMMITTED only"
 done
 as sharadar_loader "$(pull 2)"
+# A pull with no table loaded can be taken out, and its number used again; a verified one cannot.
+closed "SELECT sharadar.drop_unloaded_pull('p1')" "no unloaded pull of that name"
+as sharadar_loader "SELECT sharadar.drop_unloaded_pull('p2')" >/dev/null
+[ "$(sql "SELECT string_agg(pull, ',') FROM sharadar.pulls")" = p1 ] || fail "p2 was not taken out, or more was"
+as sharadar_loader "$(pull 2)"
+# Every function that runs with its owner's rights is the loader's and its owner's to call: no reader, not PUBLIC.
+[ "$(sql "SELECT count(*) FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+          WHERE p.pronamespace = 'sharadar'::regnamespace AND p.prosecdef AND a.grantee NOT IN (p.proowner, 'sharadar_loader'::regrole)")" = 0 ] \
+  || fail "a security definer function is open to more than the loader"
 # A table a later migration adds is append-only too.
 sql "BEGIN; SET LOCAL ROLE sharadar_owner; CREATE TABLE sharadar.later (x int); COMMIT"
 as sharadar_loader "INSERT INTO sharadar.later VALUES (1)"
@@ -182,6 +191,7 @@ echo "== the readers read; nobody else does"
 for r in sharadar_checks sharadar_derived sharadar_rig; do
   [ "$(as "$r" "SELECT count(*) FROM sharadar.stocks WHERE sec_id = 1")" -gt 100 ] || fail "$r cannot read"
   refused "$r" "$(pull 3)"
+  refused "$r" "SELECT sharadar.drop_unloaded_pull('p2')"
   refused "$r" "SELECT lo_create(0)"
   for other in postgres template1; do
     [ "$(sql "SELECT has_database_privilege('$r', '$other', 'CONNECT') OR has_database_privilege('$r', '$other', 'TEMPORARY')")" = f ] || fail "$r reaches $other"

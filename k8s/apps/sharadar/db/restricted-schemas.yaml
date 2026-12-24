@@ -10,6 +10,7 @@ restricted_sets:
     owner: sharadar_findings_owner
     readers: []
     writers: [sharadar_checks]
-    # Runs as the database's owner and the loader may call it; it marks one row of sharadar.pulls and reads no finding.
-    released: [sharadar.verify_pull(integer)]
+    # Run as the database's owner and the loader may call them; one marks a row of sharadar.pulls and one removes a
+    # row with no table loaded, and neither reads a finding.
+    released: [sharadar.verify_pull(integer), sharadar.drop_unloaded_pull(text)]
     why: The stocks behind the weekly comparison's counts, each with how Sharadar differs; licensed as the tables are
