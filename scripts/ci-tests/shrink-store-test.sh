@@ -188,6 +188,7 @@ FAIL="the answer to delete logs-shrink" t "logs: a copy whose claim went first l
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,release pv-new,release pv-old,resume" up true pv-old pv-old
 RESUMED=1 t "logs: no swap when somebody resumed the app during the copy" logs 1 \
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,release pv-new,release pv-old,resume" up true pv-old pv-old
+! ls "$work"/*.finish >/dev/null 2>&1 || { echo "FAIL: the commands of a swap that was given up are left" >&2; exit 1; }
 FAIL='"enabled":true' t "logs: a resume that fails after the swap leaves both volumes" logs 1 \
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,delete claim old,reserve pv-new,create claim,ungroup pv-old" down false pv-new pv-new+pv-old
 grep -q "resume FAILED" "$work/out" || { echo "FAIL: the failed resume is not said" >&2; exit 1; }

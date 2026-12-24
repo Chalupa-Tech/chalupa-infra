@@ -280,16 +280,17 @@ json.dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
   ${KUBECTL_CMD[*]} create -f - <$manifest$start
   ${KUBECTL_CMD[*]} -n longhorn-system label volumes.longhorn.io $old_pv recurring-job-group.longhorn.io/$group-
 then resume $app: docs/runbooks/argocd-pause-app.md"
-  between="Finish with these, in order (the first may say NotFound):
+  plan="Finish with these, in order (the delete only if the claim is there and its volume is still $old_pv):
   ${KUBECTL_CMD[*]} -n $ns delete pvc $claim$finish_with"
   # On disk before the claim goes: a killed script cannot write it.
-  echo "$between" >"$manifest.finish"
-  still_stopped || { between=""; exit 1; }
+  echo "$plan" >"$manifest.finish"
+  still_stopped || { rm -f "$manifest.finish"; exit 1; }
+  between="$plan"
   copy="" old_policy=""  # the old volume stays from here, whatever fails
   kn delete pvc "$claim" --timeout=5m
   # Never again told to delete it: from here the name may be the new claim's.
   between="Finish with these, in order (if create says AlreadyExists, go on only if the claim's volume is $new_pv):$finish_with"
-  echo "$between" >"$manifest.finish"
+  echo "$between" >"$manifest.new" && mv "$manifest.new" "$manifest.finish"
   k patch pv "$new_pv" --type=merge -p "$ref"
   # On stdin: another user's kubectl (sudo) cannot read this user's files.
   k create -f - <"$manifest"
