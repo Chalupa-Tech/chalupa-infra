@@ -196,6 +196,7 @@ jobs:
               - 'k8s/apps/**'
               - 'scripts/chart-images/**'
               - 'scripts/ci-tests/chart-images-test.sh'
+              - 'scripts/ci-tests/schwab-site-affinity-test.py'
               - '.github/workflows/validate-infra.yml'
             deploydetect:
               - '.github/workflows/deploy-infra.yml'
@@ -486,6 +487,9 @@ jobs:
       - name: Check that each app chart runs only its release image
         run: |
           find k8s/apps -name Chart.yaml -printf '%h\0' | sort -z | xargs -0 python3 scripts/chart-images/check.py
+
+      - name: Test that the schwab workloads are kept at site-dpi
+        run: python3 scripts/ci-tests/schwab-site-affinity-test.py
 
   timescaledb-migrations-test:
     name: TimescaleDB Migrations Test
