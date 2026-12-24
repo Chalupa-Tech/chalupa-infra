@@ -38,16 +38,22 @@ job = next(d for d in docs if d["kind"] == "CronJob")["spec"]["jobTemplate"]["sp
 script = data["reconcile.sh"]
 stamp = re.search(r'"chalupa\.tech/mkfs-guard": "([0-9a-f]+)"', data["patch.json"]).group(1)
 
-# Every call goes through api(), so these limits are every call's.
-assert len(re.findall(r"(?m)^\s*curl ", script)) == 1, "a curl outside api() has no time limit"
+# Every call goes through api(), so these limits are every call's. Words anywhere outside
+# comments, so that an `if curl`, a pipe or a $(...) counts too.
+code_lines = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
+assert len(re.findall(r"\bcurl\b", code_lines)) == 1, "a curl outside api() has no time limit"
+# The server below speaks HTTP/1.1 only, so it cannot show what curl does over HTTP/2.
+assert re.search(r"\bcurl\b[^\n]*--http1\.1", code_lines), "over HTTP/2 a timed-out try can keep its connection"
 limit = {k: int(re.search(rf"--{k} (\d+)", script).group(1)) for k in ("connect-timeout", "max-time", "retry", "retry-delay")}
 call = (limit["retry"] + 1) * limit["max-time"] + limit["retry"] * limit["retry-delay"]
-calls = len(re.findall(r"(?m)^\s*api ", script))
+calls = len(re.findall(r'\bapi\s+["-]', code_lines))
 assert calls == 2 and calls * call <= job["activeDeadlineSeconds"] - 30, ("too long for the Job", calls, call)
 assert limit["connect-timeout"] < limit["max-time"] and limit["retry"] >= 2, limit
 
 
 class API(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # it would keep a connection open, as the API server does
+
     def log_message(self, *a):
         pass
 
@@ -56,6 +62,9 @@ class API(BaseHTTPRequestHandler):
         s = self.server
         with s.lock:
             s.seen.append((self.command, body.decode()))
+            s.ports.append(self.client_address[1])
+            failing = s.errors > 0
+            s.errors -= failing
             silent = self.command in s.silent and s.silent[self.command] > 0
             if silent:
                 s.silent[self.command] -= 1
@@ -63,7 +72,7 @@ class API(BaseHTTPRequestHandler):
             s.over.wait(30)  # never answers
             return
         reply = s.reply.encode()
-        self.send_response(s.status)
+        self.send_response(503 if failing else s.status)
         self.send_header("Content-Length", str(len(reply)))
         self.end_headers()
         self.wfile.write(reply)
@@ -71,12 +80,12 @@ class API(BaseHTTPRequestHandler):
     do_GET = do_PATCH = answer
 
 
-def run(present=True, silent=None, status=200):
+def run(present=True, silent=None, status=200, errors=0):
     server = ThreadingHTTPServer(("127.0.0.1", 0), API)
     server.daemon_threads = True
     server.block_on_close = False
     server.lock, server.over, server.seen = threading.Lock(), threading.Event(), []
-    server.silent, server.status = dict(silent or {}), status
+    server.silent, server.status, server.errors, server.ports = dict(silent or {}), status, errors, []
     server.reply = '{"metadata": {"annotations": {"chalupa.tech/mkfs-guard": "%s"}}}' % (stamp if present else "older")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
@@ -93,6 +102,7 @@ def run(present=True, silent=None, status=200):
         server.over.set()
         server.shutdown()
         server.server_close()
+    assert len(set(server.ports)) == len(server.ports), ("two tries shared a connection", server.ports)
     return done.returncode, done.stdout, [m for m, _ in server.seen], server.seen
 
 
@@ -112,6 +122,8 @@ assert seen[1][1] == data["patch.json"], "the PATCH sent something else"
 for n in (1, limit["retry"]):
     code, out, methods, _ = run(silent={"GET": n})
     assert code == 0 and "present" in out and methods == ["GET"] * (n + 1), ("unanswered tries", n, code, out, methods)
+code, out, methods, _ = run(errors=1)
+assert code == 0 and "present" in out and methods == ["GET", "GET"], ("a try answered with an error", code, out, methods)
 code, out, methods, _ = run(present=False, silent={"PATCH": 1})
 assert code == 0 and "patched" in out and methods == ["GET", "PATCH", "PATCH"], (code, out, methods)
 code, out, methods, _ = run(present=False, silent={"GET": 99})
