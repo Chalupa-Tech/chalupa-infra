@@ -2,7 +2,7 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-schwab-feed
-  tag: v0.31.0
+  tag: v0.31.1
 
 # Every pod of this chart runs at site-dpi, beside NATS and TimescaleDB (platform phase 142).
 # From site-tpi each round trip to them is about 21 ms, and the service stops when the cross-site link drops.
