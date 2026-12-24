@@ -2,6 +2,18 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "headlinesHistory": {
+      "type": "object",
+      "required": ["enabled", "load", "from", "to", "wideTo", "perMin"],
+      "properties": {
+        "enabled": { "type": "boolean", "description": "A string such as \"false\" would test true in the template, so it is refused." },
+        "load": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "from": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "to": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "wideTo": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "perMin": { "type": "integer", "minimum": 1, "maximum": 10 }
+      }
+    },
     "headlineTagger": {
       "type": "object",
       "required": [

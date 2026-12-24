@@ -1,0 +1,62 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: nats.nats.nats.kv_finnhub_news_load
+name: KV_FINNHUB_NEWS_LOAD
+version: 1.0.0
+status: proposed
+domain: market-data
+description:
+  purpose: "The key-value bucket FINNHUB_NEWS_LOAD, in which go-event-feed's one-time headline load records the days left to ask for of each symbol."
+  usage: "Written and read by headlines-history only: key <load>.<symbol>, value the first and last day left (nothing is left when the first is after the last). A run with the same load name goes on from it."
+  limitations: "It says what the stream took, not what the table holds; the headline_coverage events say that. Of no use once the load is done. History 1, file storage, no age limit."
+servers:
+  - server: nats
+    type: custom
+    host: nats.nats.svc
+    port: 4222
+    stream: KV_FINNHUB_NEWS_LOAD
+schema:
+  - name: <load>.<symbol>
+    physicalName: "*.>"
+    physicalType: subject # a key of the bucket; its subject on the stream is $KV.FINNHUB_NEWS_LOAD.<key>
+    description: "One key per symbol of a load, with the days left."
+slaProperties:
+  - { property: retention, value: unlimited, description: "no max_age; one small key per symbol" }
+customProperties:
+  - property: replaceability
+    value: derived # losing it only makes a load ask again; the store drops the rows it holds unchanged
+  - property: producer
+    value: "go-event-feed headlines-history, NewsLoadState (internal/publisher/history.go)"
+  - property: transport
+    value: "direct"
+  - property: readers
+    value:
+      - "go-event-feed headlines-history (cmd/headlines-history)"
+  - property: clock
+    value: { event: none, receipt: "the entry's own time" }
+  - property: policy
+    value:
+      retention: { declared: "history 1, file storage, replicas as NATS_REPLICAS (go-event-feed internal/publisher/history.go)", live: unknown }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: forever }]
+  - property: quality
+    value: { completeness: "written after the stream has taken the answers of those days", timeliness: none, uniqueness: "one value per key", validity: none }
+  - property: backup
+    value: none
+  - property: lossSignal
+    value: { signal: "none: a lost record is loaded again", alert: "none" }
+  - property: alerts
+    value: "none"
+  - property: sensitivity
+    value: operational
+  - property: measure
+    value: { kind: nats-stream, target: KV_FINNHUB_NEWS_LOAD }
+  - property: claims
+    value:
+      - { measure: stream.subjects.subjects, equals: ["$KV.FINNHUB_NEWS_LOAD.>"] }
+      - { measure: stream.config.retention, equals: limits }
+      - { measure: stream.config.maxAge, equals: unlimited }
+      - { measure: stream.config.maxBytes, equals: unlimited }
+      - { measure: stream.config.discard, equals: new }
+      - { measure: stream.config.replicas, equals: 3 }

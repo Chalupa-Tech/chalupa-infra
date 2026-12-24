@@ -20,6 +20,14 @@ schema:
     physicalName: events_history.sec_history.filing
     physicalType: subject
     description: One SEC filing per message, an event envelope with source sec_history; published by go-event-feed's filings-history (cmd/filings-history/main.go historySender, subject streams.EventsHistorySubject). Nats-Msg-Id is the event's own id (event.MsgID).
+  - name: events_history.finnhub_history.headline
+    physicalName: events_history.finnhub_history.headline
+    physicalType: subject
+    description: One company headline per message, source finnhub_history, with the live row's source_event_id and payload; published by go-event-feed's headlines-history (cmd/headlines-history, market-data phase 57), which waits while the consumer has more than 5,000 messages to settle.
+  - name: events_history.finnhub_history.headline_coverage
+    physicalName: events_history.finnhub_history.headline_coverage
+    physicalType: subject
+    description: One message per answer of that load, giving the symbol, the days asked, the row count, the first whole day and a day cut short.
 slaProperties:
   - { property: retention, value: unlimited, description: "no max_age; messages leave when acknowledged (work-queue); max_bytes 134217728 with discard new" }
 customProperties:
