@@ -89,6 +89,12 @@ func grid(id uint32, title, query string, y, h int) *table.PanelBuilder {
 		WithTarget(sql.Table("A", query))
 }
 
+// wide gives a column with long text its own width: a table shares its width
+// equally among the others, which cut "no ranking recorded for this month".
+func wide(p *table.PanelBuilder, column string, pixels int) *table.PanelBuilder {
+	return p.OverrideByName(column, []dashboard.DynamicConfigValue{{Id: "custom.width", Value: pixels}})
+}
+
 // ranking puts the models of one book side by side: a row per place, a column
 // per model, the symbol in the cell. The model's number keeps two models of
 // one kind and horizon apart.
@@ -105,12 +111,13 @@ func ranking(id uint32, title, book string, y int) *table.PanelBuilder {
 }
 
 func record(y int) *table.PanelBuilder {
-	return grid(301, "Record, after tax, against the same dollars in the S&P 500 fund (points)", recordQuery, y, 12).
+	p := grid(301, "Record, after tax, against the same dollars in the S&P 500 fund (points)", recordQuery, y, 12).
 		Description("Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. " +
 			"Gap names the ages at which a close, or what a stopped pick paid out, is missing. " +
 			"Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.").
 		Decimals(1).
 		NoValue("")
+	return wide(wide(p, "Model or fund", 200), "Months counted", 260)
 }
 
 func compose() (dashboard.Dashboard, error) {
@@ -126,7 +133,7 @@ func compose() (dashboard.Dashboard, error) {
 			GridPos(layout.Pos(0, 0, layout.GridWidth, 4)).
 			Mode(text.TextModeMarkdown).
 			Content(intro)).
-		WithPanel(grid(101, "Recorded for $period", modelsQuery, 4, 9)).
+		WithPanel(wide(wide(grid(101, "Recorded for $period", modelsQuery, 4, 9), "Model", 300), "Names", 240)).
 		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", 13)).
 		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", 29)).
 		WithPanel(record(45)).

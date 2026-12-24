@@ -2,6 +2,7 @@ package monthlyranking
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -86,5 +87,49 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	}
 	if report != 1 {
 		t.Errorf("the record, which computes every score, is read %d times", report)
+	}
+}
+
+// The sentence that says why a month is empty stands in the Model column, and
+// a column with no width of its own cut it.
+func TestLongTextHasRoom(t *testing.T) {
+	out, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Panels []struct {
+			ID          int
+			FieldConfig struct {
+				Overrides []struct {
+					Matcher    struct{ Options any }
+					Properties []struct {
+						ID    string
+						Value any
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		t.Fatal(err)
+	}
+	widths := map[string]float64{}
+	for _, p := range page.Panels {
+		for _, o := range p.FieldConfig.Overrides {
+			for _, prop := range o.Properties {
+				if w, ok := prop.Value.(float64); ok && prop.ID == "custom.width" {
+					widths[fmt.Sprint(p.ID, " ", o.Matcher.Options)] = w
+				}
+			}
+		}
+	}
+	for column, text := range map[string]string{
+		"101 Model": "no ranking recorded for this month", "101 Names": "withheld by the data's licence",
+		"301 Months counted": "1m: 12, 3m: 10, 6m: 7, 12m: 1",
+	} {
+		if need := float64(7*len(text) + 16); widths[column] < need {
+			t.Errorf("%s is %v pixels wide; %q needs about %v", column, widths[column], text, need)
+		}
 	}
 }
