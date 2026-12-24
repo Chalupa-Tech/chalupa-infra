@@ -3,11 +3,11 @@ kind: DataContract
 id: nats.nats.nats.edgar
 name: EDGAR
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The values reported in SEC filings, one filing a message, on their way from go-event-feed to the statement tables."
-  usage: "One durable consumer, market-store-edgar, writes the statement tables. Nothing else reads the stream; what reacts to a new filing reads EDGAR_LIVE."
+  usage: "One durable consumer, market-store-edgar, writes the statement tables. Nothing else reads the stream; what reacts to a new filing will read EDGAR_LIVE, a stream that exists once statements-live runs."
   limitations: "Declared by go-event-feed from go-platform's streams.EdgarConfig, and only when absent: an existing stream with other settings stops the load and is changed by hand. Work-queue retention with no age limit; the byte cap with discard new makes a publish fail, and the load stop, instead of dropping a filing. The bulk load waits while the store has more than 300 messages to settle."
 servers:
   - server: nats
@@ -30,7 +30,7 @@ customProperties:
   - property: replaceability
     value: buffer # the statement tables are the store
   - property: producer
-    value: "go-event-feed statements-history (a Job made from the suspended CronJob go-event-feed-statements-history) and the Deployment statements-live; both declare the stream (internal/publisher/history.go DeclareEdgar)"
+    value: "go-event-feed statements-history (a Job made from the suspended CronJob go-event-feed-statements-history) and, only while statementsLive.enabled is true in its chart (false at the collection of 2026-12-24), the Deployment statements-live; both declare the stream (internal/publisher/history.go DeclareEdgar)"
   - property: transport
     value: "stream EDGAR, subjects edgar.>, durable market-store-edgar (DeliverAll, explicit ack, batches; go-market-store internal/consumer/edgar.go); message ID dedup window 2 minutes"
   - property: readers
