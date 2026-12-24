@@ -2,7 +2,7 @@
 -- A later pull is loaded in one transaction, so one that stopped left only its record in `pulls`, and that record
 -- blocks every pull after it. This takes out such a record and nothing else: not a verified pull, not one with a
 -- table loaded. Its number is free again, since no row names it. No version, retirement or load record changes.
-SET LOCAL ROLE sharadar_owner;
+-- Owned by the migrating user, as `verify_pull` is (002): `pull_lock` is executable by that owner and the loader.
 
 CREATE FUNCTION sharadar.drop_unloaded_pull(p_pull text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
