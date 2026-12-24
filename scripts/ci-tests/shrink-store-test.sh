@@ -48,7 +48,10 @@ if verb == "get":
         if c is None: done(0 if "--ignore-not-found" in rest else 1)
         size, pv = c["size"], c["pv"]
         if "json" in rest: out(json.dumps({"metadata": {"name": name, "namespace": ns, "labels": c["labels"], "annotations": {"argocd.argoproj.io/tracking-id": "t", "pv.kubernetes.io/bind-completed": "yes"}}, "spec": {"storageClassName": c["class"]}}))
-        elif "requests" in line: out(f"{pv} {size} Bound")
+        elif "requests" in line:
+            s["looks"] = s.get("looks", 0) + 1
+            if s["looks"] == 2 and os.environ.get("SWAPPED"): pv = "pv-another"
+            out(f"{pv} {size} Bound")
         elif "capacity" in line: out(f"Bound {size}")
         elif "storageClassName" in line: out(c["class"])
         elif "volumeName" in line: out(pv)
@@ -60,6 +63,9 @@ if verb == "get":
     elif kind == "volumes.longhorn.io":
         if "range" in line: out(os.environ.get("VOLUMES", "attached healthy v1\ndetached unknown v2\n"))
         elif "lastBackupAt" in line: out(s["backup"])
+        elif "labels" in line:
+            c = [c for c in claims.values() if c["pv"] == name][0]["labels"]
+            out("enabled" if c.get("recurring-job.longhorn.io/source") and any(k.replace(".", "\\.") in line for k in c) else "")
         else: out("attached healthy")
     elif kind == "application":
         if "sync.revision" in line: out(f"{s['rev']} operation= phase=Succeeded enabled={s['auto']}")
@@ -78,10 +84,12 @@ elif verb == "patch" and rest[0] == "application":
         s["running"] = True
         if s["claim"] not in claims:
             pvs["pv-empty"] = {"policy": "Delete", "ref": s["claim"]}
-            claims[s["claim"]] = {"pv": "pv-empty", "size": "3Gi", "class": "longhorn", "labels": {"recurring-job-group.longhorn.io/backup-7d": "enabled"}}
+            claims[s["claim"]] = {"pv": "pv-empty", "size": "3Gi", "class": "longhorn", "labels": {"recurring-job.longhorn.io/source": "enabled", "recurring-job-group.longhorn.io/backup-7d": "enabled"}}
 elif verb == "patch" and rest[0] == "pv":
     if "Retain" in line: pvs[rest[1]]["policy"] = "Retain"; log("keep " + rest[1])
-    elif '"Delete"' in line: pvs[rest[1]]["policy"] = "Delete"; log("release " + rest[1])
+    elif '"Delete"' in line:
+        pvs[rest[1]]["policy"] = "Delete"; log("release " + rest[1])
+        if pvs[rest[1]]["ref"] == "released": del pvs[rest[1]]
     else:
         assert '"name":"%s"' % s["claim"] in line and '"uid":null' in line, line
         pvs[rest[1]]["ref"] = "reserved"; log("reserve " + rest[1])
@@ -92,6 +100,7 @@ elif verb == "delete":
         if rest[1] not in claims: done(0 if "--ignore-not-found" in rest else 1)
         assert not s["running"], "a claim deleted under a running store"
         drop(rest[1]); log("delete claim " + ("old" if rest[1] == s["claim"] else rest[1]))
+        if fail == "the answer to delete " + rest[1]: done(1)
     elif rest[0] == "job": pass
     else: done(9)
 elif verb == "create" and rest[1] == "-" and s["store"] + "-shrink" not in claims and not s["log"][-1].startswith("reserve"):
@@ -144,7 +153,12 @@ P
 swap="keep pv-old,keep pv-new"
 t "logs: copied, both volumes kept, the claim on the new one" logs 0 \
   "pause,delete statefulset,copy,$swap,delete claim logs-shrink,delete claim old,reserve pv-new,create claim,ungroup pv-old,resume" up true pv-new pv-new+pv-old
-grep -q "patch pv pv-old .*Delete" "$work/out" || { echo "FAIL: the command that deletes the old volume is not printed" >&2; exit 1; }
+# As a shell reads it, the printed patch is JSON that deletes the old volume.
+python3 - "$work/out" <<'P' || { echo "FAIL: the command that deletes the old volume" >&2; exit 1; }
+import json, shlex, sys
+words = shlex.split([l for l in open(sys.argv[1]) if "patch pv pv-old" in l and "Delete" in l][-1])
+assert json.loads(words[words.index("-p") + 1]) == {"spec": {"persistentVolumeReclaimPolicy": "Delete"}}, words
+P
 t "grafana: the same, by scaling" grafana 0 \
   "pause,scale 0,copy,$swap,delete claim grafana-shrink,delete claim old,reserve pv-new,create claim,ungroup pv-old,scale 1,resume" up true pv-new pv-new+pv-old
 t "traces: starts empty, the old volume goes" traces 0 \
@@ -164,6 +178,11 @@ grep -q "resume FAILED" "$work/out" || { echo "FAIL: the failed resume is not sa
 FAIL="patch pv pv-old" t "logs: the old claim stays when its volume cannot be kept" logs 1 "pause,delete statefulset,copy,release pv-new,delete claim logs-shrink,resume" up true pv-old pv-old
 FAIL="get pv pv-old --ignore" t "traces: a stop after the claim went comes back empty, and says so" traces 1 "pause,delete statefulset,delete claim old,resume" up true pv-empty pv-empty
 grep -q "comes back EMPTY" "$work/out" || { echo "FAIL: it does not say that the store is empty" >&2; exit 1; }
+FAIL="the answer to delete server-volume-victoria-traces-vt-single-server-0" t "traces: so does a delete that was done and reported an error" traces 1 "pause,delete statefulset,delete claim old,resume" up true pv-empty pv-empty
+grep -q "comes back EMPTY" "$work/out" || { echo "FAIL: it does not say that the store is empty" >&2; exit 1; }
+FAIL="the answer to delete logs-shrink" t "logs: a copy whose claim went first leaves no volume behind" logs 1 \
+  "pause,delete statefulset,copy,$swap,delete claim logs-shrink,release pv-new,resume" up true pv-old pv-old
+SWAPPED=1 t "refuses a claim that changed while it asked" traces 1 "" up "" pv-old pv-old
 FAIL="delete pvc" t "traces: a claim that will not go comes back as it was" traces 1 "pause,delete statefulset,resume" up true pv-old pv-old
 for store in logs traces grafana; do
   ANSWER=yes t "$store: refuses without its name typed" "$store" 1 "" up "" pv-old pv-old

@@ -55,7 +55,8 @@ volume_healthy() {
 }
 
 # --- before anything changes -------------------------------------------------
-old="$(kn get pvc "$claim" -o jsonpath='{.spec.volumeName} {.spec.resources.requests.storage} {.status.phase}')" || refuse "cannot read the claim $claim"
+read_claim() { kn get pvc "$claim" -o jsonpath='{.spec.volumeName} {.spec.resources.requests.storage} {.status.phase}'; }
+old="$(read_claim)" || refuse "cannot read the claim $claim"
 read -r old_pv old_size phase <<<"$old"
 [[ "$phase" == Bound ]] || refuse "the claim $claim is $phase"
 [[ "$old_size" != "$size" ]] || refuse "$claim is $size already"
@@ -71,7 +72,8 @@ at = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
 sys.exit(datetime.datetime.now(datetime.timezone.utc) - at > datetime.timedelta(hours=30))' "$last" 2>/dev/null \
   || refuse "no backup of $claim in the last 30 hours (last: ${last:-none})"
 
-app_state="$(k -n argocd get application "$app" -o jsonpath='{.status.sync.revision} operation={.operation} phase={.status.operationState.phase} enabled={.spec.syncPolicy.automated.enabled}')" || refuse "cannot read the app $app"
+read_app() { k -n argocd get application "$app" -o jsonpath='{.status.sync.revision} operation={.operation} phase={.status.operationState.phase} enabled={.spec.syncPolicy.automated.enabled}'; }
+app_state="$(read_app)" || refuse "cannot read the app $app"
 rev="${app_state%% *}"
 [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || refuse "ArgoCD names no commit for $app (${rev:-none})"
 [[ "$app_state" != *"enabled=false"* ]] || refuse "$app is paused already; somebody is working on it"
@@ -97,14 +99,17 @@ if [[ -n "$probe" ]]; then what="its files are copied, and the old volume $old_p
 echo "$claim goes from $old_size to $size: $what."
 read -r -p "Type $store to go on: " answer || true
 [[ "${answer:-}" == "$store" ]] || refuse "not confirmed"
+# The question can stand for hours: what was checked must still be what is there.
+[[ "$(read_claim)" == "$old" && "$(read_app)" == "$app_state" ]] || refuse "the claim or the app changed while this waited; run it again"
 
 # --- pause, and always resume unless it would make an empty claim ------------
-paused="" between="" copy="" emptied=""
+paused="" between="" copy="" new_pv="" deleting=""
 # The half-made copy: it was never the store's data. Never the old volume.
 drop_copy() {
   local pv
   kn delete job "$copy" --ignore-not-found || return 1
-  pv="$(kn get pvc "$copy" --ignore-not-found -o jsonpath='{.spec.volumeName}')" || return 1
+  # new_pv: known even when the copy's claim is gone and its volume is not.
+  pv="${new_pv:-$(kn get pvc "$copy" --ignore-not-found -o jsonpath='{.spec.volumeName}')}" || return 1
   if [[ -n "$pv" && "$pv" != "$old_pv" ]]; then k patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' || return 1; fi
   kn delete pvc "$copy" --ignore-not-found
 }
@@ -120,7 +125,9 @@ finish() {
     echo "STOPPED between the two claims; $app stays paused so that no empty claim is made. Both volumes still exist." >&2
     echo "$between" >&2
   elif [[ -n "$paused" ]]; then
-    if [[ -n "$emptied" ]]; then echo "STOPPED after the old claim was deleted: resuming $app; the store comes back EMPTY" >&2
+    # A delete that reported an error may have been done all the same: look.
+    if [[ -n "$deleting" && "$(kn get pvc "$claim" -o jsonpath='{.spec.volumeName}{.metadata.deletionTimestamp}')" != "$old_pv" ]]; then
+      echo "STOPPED after the old claim was deleted: resuming $app; the store comes back EMPTY" >&2
     else echo "STOPPED: resuming $app; the store comes back on the claim it has" >&2; fi
     if [[ -n "$copy" ]]; then drop_copy || echo "the claim $copy and its volume are left: delete both" >&2; fi
     if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=1 || true; fi
@@ -144,8 +151,8 @@ wait_for "the store's pod to go" pods_gone
 
 if [[ -z "$probe" ]]; then
   say "deleting the old claim, and its volume with it"
+  deleting=1
   kn delete pvc "$claim"
-  emptied=1
   wait_for "the old volume to go" gone get pv "$old_pv"
 else
   tmp="$store-shrink"
@@ -230,9 +237,10 @@ old, pv, size = json.load(sys.stdin), sys.argv[1], sys.argv[2]
 m = old["metadata"]
 keep = {a: v for a, v in m.get("annotations", {}).items() if a.startswith("argocd.argoproj.io/")}
 json.dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-  "metadata": {"name": m["name"], "namespace": m["namespace"], "labels": m["labels"], "annotations": keep},
+  "metadata": {"name": m["name"], "namespace": m["namespace"], "annotations": keep,
+    "labels": {**m["labels"], "recurring-job.longhorn.io/source": "enabled", "recurring-job-group.longhorn.io/" + sys.argv[3]: "enabled"}},
   "spec": {"accessModes": ["ReadWriteOnce"], "storageClassName": old["spec"]["storageClassName"], "volumeName": pv,
-           "resources": {"requests": {"storage": size}}}}, sys.stdout)' "$new_pv" "$size" >"$manifest"
+           "resources": {"requests": {"storage": size}}}}, sys.stdout)' "$new_pv" "$size" "$group" >"$manifest"
   # Bound to this claim's name beforehand, so that no other claim can take it.
   ref="{\"spec\":{\"claimRef\":{\"apiVersion\":\"v1\",\"kind\":\"PersistentVolumeClaim\",\"namespace\":\"$ns\",\"name\":\"$claim\",\"uid\":null,\"resourceVersion\":null}}}"
   say "swapping the claims"
@@ -245,6 +253,7 @@ json.dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
   finish_with="
   ${KUBECTL_CMD[*]} patch pv $new_pv --type=merge -p '$ref'
   ${KUBECTL_CMD[*]} create -f - <$manifest$start
+  ${KUBECTL_CMD[*]} -n longhorn-system label volumes.longhorn.io $old_pv recurring-job-group.longhorn.io/$group-
 then resume $app: docs/runbooks/argocd-pause-app.md"
   between="Finish with these, in order (the first may say NotFound):
   ${KUBECTL_CMD[*]} -n $ns delete pvc $claim$finish_with"
@@ -269,7 +278,9 @@ wait_for "$owner to be there" kn get "$owner"
 wait_for "$claim to be bound at $size" claim_is
 kn rollout status "$owner" --timeout=10m
 wait_for "the new volume to be healthy" volume_healthy
-[[ "$(kn get pvc "$claim" -o jsonpath="{.metadata.labels.recurring-job-group\.longhorn\.io/$group}")" == enabled ]] \
+# On Longhorn's volume, not the claim: that is what the backup job selects by.
+in_group() { [[ "$(k -n longhorn-system get volumes.longhorn.io "$(kn get pvc "$claim" -o jsonpath='{.spec.volumeName}')" -o jsonpath="{.metadata.labels.recurring-job-group\.longhorn\.io/$group}")" == enabled ]]; }
+wait_for "the volume to join $group" in_group \
   || { echo "$claim is not in $group: see docs/runbooks/longhorn-backups.md" >&2; exit 1; }
 # No backup now: the Job takes the whole group, and each run drops the oldest
 # backup of every other volume in it.
