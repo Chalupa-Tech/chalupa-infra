@@ -58,7 +58,7 @@ The alerts `PriceFingerprintCheckFailed` and `PriceFingerprintCheckMissed` read 
 Run it after a restore or a purge of the market database, before the next trial:
 
 ```
-kubectl -n ranking-rig create job --from=cronjob/rig-verify-prices rig-verify-prices-by-hand
+kubectl -n ranking-rig create job --from=cronjob/rig-verify-prices "rig-verify-prices-$(date +%m%d-%H%M%S)-by-hand"
 ```
 
 A Job started by hand raises no alert: read its log.
