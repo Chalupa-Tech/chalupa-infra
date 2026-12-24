@@ -3,12 +3,12 @@ kind: DataContract
 id: timescaledb.market.public.statement_fetches
 name: statement_fetches
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "One read of the SEC's companyfacts and submissions files, with each file's address, size and digest, so that a stored value leads back to the file it came from."
   usage: "Join on fetch_no. A reader of values needs it only through statement_facts, whose known_at uses received_at for a version first seen after its filing."
-  limitations: "Created by migration 047_statement_values.sql. Files with the same contents, read for the same source and scope (every filer, or one filing), are the same fetch, whenever they are read. received_at, not fetch_no, says which fetch is newer. A live filing is a fetch of its own (source filer)."
+  limitations: "Created by migration 047_statement_values.sql. Files with the same contents, read for the same source and scope (every filer, or one filing), are the same fetch, whenever they are read. received_at, not fetch_no, says which fetch is newer. A filing statements-live reads is a fetch of its own (source filer); there is none until it runs."
 servers:
   - server: timescaledb
     type: postgresql
@@ -19,11 +19,11 @@ servers:
 schema:
   - name: statement_fetches
     physicalName: public.statement_fetches
-    physicalType: table # one row per bulk load and one per annual or quarterly report statements-live read
+    physicalType: table # one row per bulk load and, while statements-live runs, one per annual or quarterly report it reads
     properties:
       - { name: fetch_no, physicalType: int4, required: true, primaryKey: true, description: "stands for the fetch in the other statement tables; received_at, not this number, says which fetch is newer" }
       - { name: fetch_id, physicalType: uuid, required: true, description: "made by go-event-feed from the files' digests" }
-      - { name: source, physicalType: text, required: true, description: "bulk: the nightly files of every filer; filer: one filer's own files, read when it filed" }
+      - { name: source, physicalType: text, required: true, description: "bulk: the nightly files of every filer; filer: one filer's own files, read by statements-live when it filed" }
       - { name: files, physicalType: jsonb, required: true, description: "each file's address, bytes, sha256 and Last-Modified" }
       - { name: received_at, physicalType: timestamptz, required: true, description: "when the companyfacts file had arrived; it orders the versions of a value" }
 slaProperties:
@@ -32,7 +32,7 @@ customProperties:
   - property: replaceability
     value: irreplaceable # the SEC serves its files again, but not a value it has since changed or withdrawn
   - property: producer
-    value: "go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load) and statements-live (each report as it is filed)"
+    value: "go-market-store, consumer market-store-edgar (internal/store/edgar.go), from go-event-feed's statements-history (the bulk load, started by hand) and, only while statementsLive.enabled is true in its chart (false at the collection of 2026-12-24), statements-live (each report as it is filed)"
   - property: transport
     value: "stream EDGAR, subjects edgar.statements.filing and edgar.statements.filer, durable market-store-edgar"
   - property: readers
@@ -48,11 +48,11 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live reads a report within an hour of the SEC listing its values; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "fetch_id", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "no deadline. Each filer is as of the last bulk load that took it whole (statement_fetch_counts, dated by statement_fetches.received_at); rows of a later, unfinished load show too. Bulk loads are started by hand and take the filers with a security id. While statementsLive.enabled is true in the go-event-feed chart (false at the collection of 2026-12-24), new reports are also read as nats/edgar_live.yaml says", uniqueness: "fetch_id", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
-    value: { signal: "statements-history exits 1 naming the filers that are not whole; statements_live_filings_total and natsconn_messages_settled_total for a live report", alert: "the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage)" }
+    value: { signal: "statements-history exits 1 naming the filers that are not whole; natsconn_messages_settled_total for what the store took; statements_live_filings_total only while statements-live runs", alert: "the generic NATS consumer rules (NatsConsumerNotPulling, NatsConsumerBacklog, NatsConsumerTerminatedMessage)" }
   - property: alerts
     value: "none of its own"
   - property: sensitivity
