@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.kv_edgar_state
 name: KV_EDGAR_STATE
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The key-value bucket EDGAR_STATE, in which go-event-feed's SEC loads record what the store has counted whole."

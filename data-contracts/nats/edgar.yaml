@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.edgar
 name: EDGAR
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The values reported in SEC filings, one filing a message, on their way from go-event-feed to the statement tables."
