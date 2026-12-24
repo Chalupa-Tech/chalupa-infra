@@ -106,6 +106,19 @@ assert seconds(retention) > repeat, "Alertmanager forgets the sent message after
 receivers = {r["name"]: r for r in am["receivers"]}
 for name in [route["receiver"]] + [r["receiver"] for r in route["routes"]]:
     assert receivers[name]["webhook_configs"][0]["send_resolved"] is False, name
+# Warnings sent once a day. They are warnings only, or this route would take a louder one too.
+daily = ["LonghornRoomLow", "SharadarUpdateMissing"]
+def first_route(labels):
+    for r in routes:
+        parts = [re.match(r'\s*(\w+)\s*(=~|!=|=)\s*"?(.*?)"?\s*$', m).groups() for m in r["matchers"]]
+        if all(bool(re.fullmatch(v, labels.get(k, ""))) if o == "=~" else (labels.get(k, "") == v) == (o == "=") for k, o, v in parts):
+            return r
+for name in daily:
+    got = first_route({"alertname": name, "severity": "warning"})
+    assert got and got["receiver"] == "discord-warning" and seconds(got.get("repeat_interval", "0s")) == 86400, (name, got)
+    assert seconds(retention) > 86400, retention
+    declared = re.findall(r"(?m)^( +)- alert: %s\n((?:\1 .*\n|\s*\n)+)" % name, (root / "k8s/platform/observability/templates/alert-rules.yaml").read_text())
+    assert declared and all(re.findall(r"severity: (\w+)", body) == ["warning"] for _, body in declared), (name, "not a warning only")
 for stock in ["KubeJobFailed", "KubeJobNotCompleted", "KubeStatefulSetUpdateNotRolledOut"]:
     assert values["defaultRules"]["rules"][stock]["create"] is False, stock + " is on: it would alert twice"
 PY
