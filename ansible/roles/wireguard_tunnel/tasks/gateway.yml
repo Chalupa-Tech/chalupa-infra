@@ -11,14 +11,21 @@
 # killed, or the host dropped before handlers ran) looks unchanged to every
 # later run; the live interface is the other half of the comparison. Run
 # before the template tasks, so this run's own write is not counted.
-- name: Check wg0 was restarted after its config was last written
+# A reload leaves ActiveEnterTimestamp alone, and a failed one still moves
+# systemd's other timestamps, so the handler leaves a file behind instead; /run
+# is empty after a reboot, which starts wg0. Its time is that of the config wg0
+# took, so one written since is still seen. wg-tunnel-check asks the same.
+- name: Check wg0 took its config after it was last written
   ansible.builtin.shell: |
     set -eu
     conf=/etc/wireguard/{{ wg_interface }}.conf
     [ -f "$conf" ] || { echo absent; exit 0; }
     systemctl is-active --quiet "wg-quick@{{ wg_interface }}" || { echo inactive; exit 0; }
     started=$(systemctl show -p ActiveEnterTimestamp --value "wg-quick@{{ wg_interface }}")
-    if [ "$(stat -c %Y "$conf")" -gt "$(date -d "$started" +%s)" ]; then echo stale; else echo current; fi
+    started=$(date -d "$started" +%s)
+    applied=$(stat -c %Y "/run/{{ wg_interface }}-applied" 2>/dev/null || echo 0)
+    [ "$applied" -le "$started" ] || started=$applied
+    if [ "$(stat -c %Y "$conf")" -gt "$started" ]; then echo stale; else echo current; fi
   register: wireguard_tunnel_wg_live
   changed_when: false
   check_mode: false
@@ -29,6 +36,22 @@
 
 - name: Check this node is ready for its tunnel address
   ansible.builtin.include_tasks: preflight.yml
+  when: wg_gateway_apply | bool
+
+# What `wg syncconf` can change under a running tunnel is left out; a change of
+# anything else (address, MTU, keys, peers, their prefixes) needs a restart. The
+# names stay: syncconf does not take away an endpoint whose line is gone.
+- name: Read the settings only a restart applies, before the change
+  ansible.builtin.shell: &wg_restart_settings |
+    set -euo pipefail
+    conf=/etc/wireguard/{{ wg_interface }}.conf
+    [ -f "$conf" ] || { echo absent; exit 0; }
+    sed -E 's/^(ListenPort|Endpoint|PersistentKeepalive) = .*/\1/' "$conf" | sha256sum
+  args: &wg_bash
+    executable: /bin/bash
+  register: wireguard_tunnel_wg_before
+  changed_when: false
+  check_mode: false
   when: wg_gateway_apply | bool
 
 # Two tasks, never both: a task forced into check mode still notifies its
@@ -55,14 +78,30 @@
     group: root
     mode: "0600"
   diff: false
-  notify: Restart wg-quick
+  notify: Apply the wg0 config
+  when: wg_gateway_apply | bool
+
+- name: Read the settings only a restart applies, after the change
+  ansible.builtin.shell: *wg_restart_settings
+  args: *wg_bash
+  register: wireguard_tunnel_wg_after
+  changed_when: false
+  check_mode: false
+  when: wg_gateway_apply | bool
+
+- name: Choose between a reload and a restart
+  ansible.builtin.set_fact:
+    wireguard_tunnel_wg_how: >-
+      {{ 'reloaded' if wireguard_tunnel_wg_live.stdout == 'current'
+         and wireguard_tunnel_wg_before.stdout == wireguard_tunnel_wg_after.stdout
+         else 'restarted' }}
   when: wg_gateway_apply | bool
 
 - name: Start wg0 on a config written but never applied
   ansible.builtin.debug:
     msg: "{{ wg_interface }} is not running its config file ({{ wireguard_tunnel_wg_live.stdout }}): starting it again"
   changed_when: true
-  notify: Restart wg-quick
+  notify: Apply the wg0 config
   when:
     - wg_gateway_apply | bool
     - wireguard_tunnel_wg_live.stdout in ['stale', 'inactive']
@@ -74,7 +113,7 @@
       ({{ 'the file differs from the repo' if wireguard_tunnel_wg_conf is changed
           else wg_interface ~ ' is not running' if wireguard_tunnel_wg_live.stdout == 'inactive'
           else 'the file was written after ' ~ wg_interface ~ ' started' }}):
-      applying it restarts {{ wg_interface }}, a few seconds without cross-site
+      applying it can restart {{ wg_interface }}, a few seconds without cross-site
       traffic for the site. Apply it on purpose with
       `gh workflow run deploy-infra.yml -f playbook=wireguard -f limit={{ inventory_hostname }} -f gateways=true`,
       which refuses if another gateway must change with it
