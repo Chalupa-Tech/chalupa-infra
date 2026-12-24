@@ -17,7 +17,7 @@ wg_peers:
 
   - name: dpi3
     public_key: "iAowZlMzCBefvJkWiJGrH3huxkUGEs25kTY18Wgmtxs="
-    endpoint: "73.95.229.48:51822"
+    endpoint: "73.95.229.48:51823"
     allowed_ips:
       - "10.100.0.4/32"
       - "192.168.2.250/32"

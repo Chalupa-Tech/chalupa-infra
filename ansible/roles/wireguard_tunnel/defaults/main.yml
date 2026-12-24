@@ -2,12 +2,15 @@
 wg_interface: wg0
 wg_listen_port: 51821
 wg_verify: true
-# A changed wg0.conf on a gateway is written (and wg0 restarted) only when this
-# is true. Restarting wg0 cuts the site's cross-site traffic for a few seconds,
+# A changed wg0.conf on a gateway is written (and wg0 reloaded or restarted, see
+# tasks/gateway.yml) only when this is true. Restarting wg0 cuts the site's cross-site traffic for a few seconds,
 # so CI never does it as a side effect: deploy-infra passes it only on a
 # dispatch with gateways=true. Otherwise the change is reported and the run
 # fails (also in check mode), naming that dispatch.
 wg_gateway_apply: false
+# Apply a config also when that pulls a working tunnel off the address it has
+# learned (tasks/preflight.yml).
+wg_reset_endpoints: false
 # Client routes only: no packages, gateway tasks or tunnel checks. The nightly
 # deploy-infra run sets it.
 wg_routes_only: false

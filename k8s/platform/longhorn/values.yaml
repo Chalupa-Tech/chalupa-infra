@@ -93,13 +93,20 @@ backup:
 # Group members (PVC labels, all in git; see docs/runbooks/longhorn-backups.md):
 #   backup-7d:  vmsingle (observability values), VictoriaLogs and VictoriaTraces
 #               server volumes (their values, persistentVolume.extraLabels)
-#   backup-14d: Grafana (observability values), NATS x3 (nats values, pvc.merge);
-#               ranking-rig/ranking-rig-data (its chart's storage.backupGroup).
+#   backup-14d: Grafana (observability values), NATS x3 (nats values, pvc.merge)
+#   backup-14d-detached: ranking-rig/ranking-rig-data (its chart's
+#               storage.backupGroup): the same snapshots and backups, no trim. Only
+#               a running Job attaches it. Longhorn 1.7.2 attaches a detached
+#               volume for a snapshot or a backup but refuses to trim it ("volume
+#               is not attached"), and one refusal fails the whole trim Job
+#               (platform phase 191).
 # Not sharadar/sharadar-data, nor any volume with licensed rows: these backups
 # are not encrypted. The sharadar chart's `backup` job encrypts those files.
-#   trim-only:  the sharadar database's claim (k8s/apps/sharadar/db). Trimmed,
-#               never backed up or snapshotted: a backup group's label there
-#               would copy licensed rows to MinIO. Not sharadar-data: a trim
+#   trim-only:  the claims of the sharadar database (k8s/apps/sharadar/db) and the
+#               market database (k8s/apps/schwab/timescaledb). Trimmed, never
+#               backed up or snapshotted: a backup group's label on the first
+#               would copy licensed rows to MinIO, and CloudNativePG backs up
+#               the second. Not sharadar-data: a trim
 #               needs the filesystem mounted, and on Sunday no pod holds it.
 # A StatefulSet's claim template reaches only claims created after the
 # StatefulSet itself; LonghornBackupMissing fires for any listed PVC that
@@ -111,7 +118,7 @@ recurringJobs:
     task: snapshot
     cron: "0 6 * * *"
     retain: 2
-    groups: [backup-7d, backup-14d]
+    groups: [backup-7d, backup-14d, backup-14d-detached]
   - name: backup-daily-7d
     task: backup
     cron: "30 6 * * *"
@@ -121,7 +128,7 @@ recurringJobs:
     task: backup
     cron: "30 7 * * *"
     retain: 14
-    groups: [backup-14d]
+    groups: [backup-14d, backup-14d-detached]
   # Gives the space of deleted files back to the disks (platform phase 155).
   # A trim also removes the volume's local snapshots, so it can break off a
   # backup that still reads one. Nothing locks the two against each other: the
@@ -129,7 +136,8 @@ recurringJobs:
   # under 3 minutes each on 2026-12-19; 10:00 leaves over two hours. A backup
   # broken off fires LonghornBackupMissing. A trim during a replica rebuild
   # frees nothing, and the Job still succeeds: check the size (the runbook,
-  # docs/runbooks/longhorn-backups.md). The market database is in neither group.
+  # docs/runbooks/longhorn-backups.md). Only volumes that are always
+  # attached belong in these groups: one detached volume fails the Job.
   # A trim keeps nothing, so retain is 0.
   - name: trim-weekly
     task: filesystem-trim

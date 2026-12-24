@@ -21,6 +21,10 @@ spec:
       labels:
         app: go-market-store
     spec:
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       initContainers:
         - name: wait-for-db
           image: postgres:16-alpine
@@ -66,6 +70,9 @@ spec:
               value: {{ .Values.nats.url | quote }}
             - name: DATABASE_URL
               value: "postgresql://{{ .Values.database.user }}:$(DB_PASSWORD)@{{ .Values.database.host }}:{{ .Values.database.port }}/{{ .Values.database.name }}?sslmode=disable"
+            # The service takes true or false and exits on anything else.
+            - name: LISTING_TYPES_FROM_SOURCES
+              value: {{ .Values.listings.typesFromSources | quote }}
           ports:
             - containerPort: {{ .Values.metrics.port }}
               name: metrics

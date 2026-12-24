@@ -7,10 +7,11 @@ that link drops, and its tiny requests make any node look free to the
 scheduler. So each pod template the charts render must carry a required node
 affinity that only site-dpi nodes can satisfy.
 
-This renders each chart and checks every object that places pods: the
-workload kinds and the CloudNativePG Cluster. A workload added later without
-the affinity fails here, and so does an object of another kind that names
-containers, which this test would otherwise pass over.
+This renders each chart, with its switched-off workloads on, reads the Jobs
+applied by hand from its jobs/ folder, and checks every object that places
+pods: the workload kinds and the CloudNativePG Cluster. An object of another
+kind that names containers fails too, and so does a template that names
+containers and renders nothing here, which would otherwise go unchecked.
 Needs helm and python3 with PyYAML. No cluster.
 """
 import os
@@ -23,16 +24,21 @@ ROOT = os.path.abspath(os.environ.get("REPO_ROOT") or os.path.join(os.path.dirna
 CHARTS = os.path.join(ROOT, "k8s", "apps", "schwab")
 SITE_NODES = {"dpi1", "dpi2", "dpi3"}
 
-# Single workloads not held to the rule, and why. Anything else in their chart is.
-EXEMPT = {
-    ("timescaledb", "Job", "timescaledb-migrate"): "a short hook Job that waits for the database",
+# Values that switch on the workloads a chart ships switched off.
+SWITCHED_ON = {
+    "go-event-feed": ["statementsLive.enabled=true", "earningsHistory.run=ci"],
 }
 
-# Charts not held to the rule yet.
-SKIP = {
-    "go-event-feed": "moves in the second pull request of phase 142",
-    "go-market-store": "moves in the second pull request of phase 142",
-    "go-schwab-feed": "moves in the second pull request of phase 142",
+# Templates that render only while a file of the chart exists. Without the file there is no pod to
+# check: docs/deploy-needs.md removes needs.yaml to roll back while the database cannot be asked.
+ONLY_WITH = {
+    ("go-market-store", "wait-for-migrations.yaml"): "needs.yaml",
+}
+
+# Single workloads not held to the rule, and why. Anything else in their chart is.
+# A deliberate move, such as the feed's live poller to another site, takes an entry here.
+EXEMPT = {
+    ("timescaledb", "Job", "timescaledb-migrate"): "a short hook Job that waits for the database",
 }
 
 def pod_spec(doc):
@@ -80,15 +86,52 @@ def kept_at_site(spec):
     return bool(terms) and all(any(inside(e) for e in t.get("matchExpressions") or []) for t in terms)
 
 
+def render(chart, path, *extra):
+    sets = [arg for value in SWITCHED_ON.get(chart, []) for arg in ("--set", value)]
+    return subprocess.run(["helm", "template", chart, path, *sets, *extra], capture_output=True, text=True)
+
+
+def documents(chart, path):
+    """Every object of the chart, and of its hand-applied jobs/."""
+    rendered = render(chart, path)
+    if rendered.returncode:
+        sys.exit(f"helm template {chart} failed:\n{rendered.stderr}")
+    texts = [rendered.stdout]
+    jobs = os.path.join(path, "jobs")
+    if os.path.isdir(jobs):
+        for name in sorted(os.listdir(jobs)):
+            with open(os.path.join(jobs, name)) as f:
+                texts.append(f.read())
+    return [doc for text in texts for doc in yaml.safe_load_all(text) if doc]
+
+
+def unrendered(chart, path):
+    """Templates that name containers and render nothing with these values."""
+    out = []
+    for name in sorted(os.listdir(os.path.join(path, "templates"))):
+        needed = ONLY_WITH.get((chart, name))
+        if needed and not os.path.exists(os.path.join(path, needed)):
+            continue
+        template = os.path.join(path, "templates", name)
+        with open(template) as f:
+            if "containers:" not in f.read():
+                continue
+        # --show-only fails for a template that renders to nothing.
+        if render(chart, path, "--show-only", f"templates/{name}").returncode:
+            out.append(f"{chart}: templates/{name} renders nothing (name its switch in SWITCHED_ON)")
+    return out
+
+
 def main():
     failures, checked = [], 0
     for chart in sorted(os.listdir(CHARTS)):
         path = os.path.join(CHARTS, chart)
-        if chart in SKIP or not os.path.exists(os.path.join(path, "Chart.yaml")):
+        if not os.path.exists(os.path.join(path, "Chart.yaml")):
             continue
-        rendered = subprocess.run(["helm", "template", chart, path], check=True, capture_output=True, text=True).stdout
-        for doc in yaml.safe_load_all(rendered):
-            if not doc or (chart, doc["kind"], doc["metadata"]["name"]) in EXEMPT:
+        if os.path.isdir(os.path.join(path, "templates")):
+            failures += unrendered(chart, path)
+        for doc in documents(chart, path):
+            if (chart, doc["kind"], doc["metadata"]["name"]) in EXEMPT:
                 continue
             spec = pod_spec(doc)
             if spec is None:
@@ -99,7 +142,7 @@ def main():
             if not kept_at_site(spec):
                 failures.append(f"{chart}: {doc['kind']} {doc['metadata']['name']}")
     if failures:
-        sys.exit("No required affinity to site-dpi (add the chart's `affinity` value to the pod spec):\n  "
+        sys.exit("Not kept at site-dpi (add the chart's `affinity` value to the pod spec):\n  "
                  + "\n  ".join(failures))
     if not checked:
         sys.exit("no workload was rendered: the test checked nothing")

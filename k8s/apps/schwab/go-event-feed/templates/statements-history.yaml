@@ -53,7 +53,7 @@ spec:
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
-          # Beside the database and NATS, and off tpi1, whose internet link the live Schwab feed uses.
+          # Beside the database and NATS. The live feed is at the same site, so a download shares its internet link.
           affinity:
             nodeAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
@@ -138,7 +138,7 @@ spec:
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
-          # Beside the database and NATS, and off tpi1, whose internet link the live Schwab feed uses.
+          # Beside the database and NATS. The live feed is at the same site, so a download shares its internet link.
           affinity:
             nodeAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:

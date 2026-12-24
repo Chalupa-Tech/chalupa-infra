@@ -115,7 +115,9 @@ victoria-metrics-k8s-stack:
     persistence:
       enabled: true
       type: pvc
-      size: 10Gi
+      # It held 0.53 GiB on 2026-12-24. A smaller volume is a new one with the
+      # files copied: scripts/longhorn/shrink-store.sh.
+      size: 2Gi
       storageClassName: longhorn-single
       accessModes:
         - ReadWriteOnce
@@ -289,6 +291,9 @@ victoria-metrics-k8s-stack:
   # (scheduler_). The two K3s VMNodeScrapes are in
   # templates/k3s-component-scrapes.yaml. Shared families (go_, process_,
   # rest_client_, workqueue_) stay: the component dashboards read them by job.
+  # `apiserver` finds its targets in the `kubernetes` endpoints, which leave out
+  # oracle1 (`k3s_api_advertised`), so its API requests are not
+  # measured; its etcd member still is, by k3s-etcd.
   kubelet:
     enabled: true
     vmScrape:

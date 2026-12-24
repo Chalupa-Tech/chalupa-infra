@@ -153,6 +153,7 @@ jobs:
               - 'scripts/ci-tests/paper-reconcile-alert-rules*'
               - 'scripts/ci-tests/longhorn-backup-alert*'
               - 'scripts/ci-tests/longhorn-space-alert*'
+              - 'scripts/ci-tests/longhorn-mkfs-guard*'
               - 'k8s/platform/longhorn/**'
               - 'scripts/ci-tests/argocd-pause-alert*'
               - 'scripts/ci-tests/mesh-path-alert*'
@@ -168,6 +169,8 @@ jobs:
               - 'k8s/apps/sharadar/db/**'
               - 'scripts/ci-tests/replace-replica-test.sh'
               - 'scripts/timescaledb/replace-replica.sh'
+              - 'scripts/ci-tests/shrink-store-test.sh'
+              - 'scripts/longhorn/shrink-store.sh'
               # The replica-lag alert's threshold is checked against this chart.
               - 'k8s/apps/schwab/timescaledb/**'
               - 'scripts/ci-tests/placement-test.py'
@@ -571,6 +574,10 @@ jobs:
       - name: Test the Longhorn space rules
         run: scripts/ci-tests/longhorn-space-alert-test.sh
 
+      # Same job (its name is a status check): the guard's API calls have time limits.
+      - name: Test the Longhorn mkfs guard's reconcile script
+        run: scripts/ci-tests/longhorn-mkfs-guard-reconcile-test.py
+
       # Same job (its name is a status check): alert-triage phase-26.
       - name: Test the replicas-unavailable rules
         run: |
@@ -595,6 +602,10 @@ jobs:
           python3 -c 'import yaml' || pip install pyyaml
           scripts/ci-tests/market-database-alert-test.sh
           scripts/ci-tests/replace-replica-test.sh
+
+      # Same job (its name is a status check): platform phase 191.
+      - name: Test the script that puts a store on a smaller volume
+        run: scripts/ci-tests/shrink-store-test.sh
 
       # Same job (its name is a status check): data-estate phase 3fb.
       - name: Test the Sharadar update's alert

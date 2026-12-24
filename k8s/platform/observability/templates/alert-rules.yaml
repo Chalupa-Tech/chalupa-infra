@@ -638,8 +638,9 @@ spec:
         #      archived. WAL that cannot reach MinIO piles up on the 10Gi
         #      data volume and stops Postgres when it fills, well inside 48h;
         #   3. etcd: fewer than all 3 servers uploaded a snapshot to MinIO
-        #      in 48h (k3s snapshots every 12h; job="apiserver" has one
-        #      series per server). A failed upload alone is not an alert:
+        #      in 48h (k3s snapshots every 12h; job="kubelet" has one
+        #      series per server; "apiserver" misses oracle1, which is not
+        #      advertised). A failed upload alone is not an alert:
         #      the next one may succeed.
         #      The success series exists only after a k3s process's first
         #      upload, so "never" is absent_over_time over 48h; a plain
@@ -655,8 +656,8 @@ spec:
             (time() - max(cnpg_collector_last_available_backup_timestamp{namespace="schwab-ddowell"}) > 48 * 3600)
             or absent(cnpg_collector_last_available_backup_timestamp{namespace="schwab-ddowell"})
             or (max(cnpg_collector_pg_wal_archive_status{namespace="schwab-ddowell",value="ready"}) > 64)
-            or ((count(increase(k3s_etcd_snapshot_save_s3_duration_seconds_count{job="apiserver",status="success"}[48h]) > 0) or vector(0)) < 3)
-            or absent_over_time(k3s_etcd_snapshot_save_s3_duration_seconds_count{job="apiserver",status="success"}[48h])
+            or ((count(increase(k3s_etcd_snapshot_save_s3_duration_seconds_count{job="kubelet",status="success"}[48h]) > 0) or vector(0)) < 3)
+            or absent_over_time(k3s_etcd_snapshot_save_s3_duration_seconds_count{job="kubelet",status="success"}[48h])
             or (time() - max(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="openbao-snapshot"}) > 48 * 3600)
             or absent(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="openbao-snapshot"})
             or (time() - max(kube_cronjob_status_last_successful_time{namespace="openbao",cronjob="offsite-copy"}) > 48 * 3600)
@@ -1213,6 +1214,27 @@ spec:
           annotations:
             summary: "No complete listing snapshot for today: it is lost at midnight New York"
             description: "Since 9:00 PM New York either go-event-feed has finished no listing run or go-market-store has completed none, and the files of a past day cannot be fetched again. Before midnight New York: check the go-event-feed log for 'listing snapshot', then restart go-event-feed, which takes a day that is due and not recorded as soon as it starts. If the log says 'listing snapshot already published', go-event-feed sent the day and go-market-store did not complete it: check go-market-store and the market-store-listings consumer first; a fresh run needs the day's key deleted from bucket LISTINGS_STATE before the restart."
+
+        # Schwab's asset types come every night at 8:15 PM New York and type the
+        # listing snapshot; the store reads none older than 7 days. A run
+        # Kubernetes skips leaves no Job, so CronJobFailed says nothing. 50
+        # hours is two nights missed. max_over_time keeps the time across a
+        # restart of the store, which drops the series until the next message.
+        # It is when a message was last handled: one that stores few or no rows
+        # fails the feed's Job instead, or counts as skipped.
+        - alert: AssetTypesStale
+          expr: |
+            (
+              time() - max by (namespace) (max_over_time(marketstore_last_event_timestamp{namespace="schwab-ddowell",type="asset_types"}[3d]))
+            ) > 50 * 3600
+            or
+            max by (namespace) (absent_over_time(marketstore_last_event_timestamp{namespace="schwab-ddowell",type="asset_types"}[3d]))
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No asset types from Schwab for two nights"
+            description: "go-market-store has handled no market.asset_types message for over 50 hours, or its metric shows none in the last 3 days. After 7 days without one, the listing is typed without Schwab: by the name, the SEC's filings and the type a security had. `kubectl -n schwab-ddowell get cronjob,jobs | grep asset-types` (daily, 8:15 PM New York): it failed, missed its slot or is suspended: fix that and start a Job from the CronJob, at any hour, and see that it ends Complete: one started by hand fires no alert when it fails, and part of its symbols is enough to end this one. If it is gone, go-schwab-feed was rolled back below v0.28.0 and has to go forward again. If its last Job succeeded, look at go-market-store and its consumer market-store."
 
         - alert: PriceFetchFailed
           expr: |

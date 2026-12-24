@@ -59,6 +59,13 @@ done
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.26.0 >"$work/feed-new.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.29.0 >"$work/feed-29.yaml"
 helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set image.tag=v0.30.0 >"$work/feed-30.yaml"
+# A switch that is no boolean is refused: the string "false" would render the CronJob.
+for switch in enabled suspend; do
+  if helm template feed "$root/k8s/apps/schwab/go-schwab-feed" --set-string instruments."$switch"=false >/dev/null 2>"$work/refused.txt"; then
+    fail "instruments.$switch as a string renders"
+  fi
+  grep -q "instruments.$switch must be true or false" "$work/refused.txt" || fail "instruments.$switch refused for another reason: $(cat "$work/refused.txt")"
+done
 helm template db "$root/k8s/apps/schwab/timescaledb" >"$work/db.yaml"
 # The monthly ranking is refused on a rig before v0.12.0 and rendered from it.
 for tag in v0.11.0 v0.9.1 0.11.9; do
@@ -83,7 +90,7 @@ groups = [g for g in rule["spec"]["groups"] if g["name"] == "model-tables"]
 assert len(groups) == 1, "model-tables group missing"
 rules = groups[0]["rules"]
 names = [r["alert"] for r in rules]
-assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "PriceFetchFailed", "PriceRowsSkipped",
+assert names == ["ListingRunFailed", "ListingRowsSkipped", "ListingDayMissing", "AssetTypesStale", "PriceFetchFailed", "PriceRowsSkipped",
                  "PriceLoadFailed", "PriceLoadMissed", "RawDailyPricesMissed", "InstrumentSnapshotMissed",
                  "FinraDateIncomplete", "FinraRowsSkipped",
                  "ForwardLogCheckFailed", "ForwardLogCheckMissed",
@@ -113,7 +120,7 @@ assert feed["go-schwab-feed-prices"]["schedule"] == "0 6 * * 6", "PriceLoadMisse
 raw = feed["go-schwab-feed-raw-daily"]
 assert (raw["schedule"], raw["timeZone"]) == ("5 0,6 * * 2-6", "America/New_York"), "RawDailyPricesMissed rests on these slots"
 assert not raw.get("suspend"), "go-schwab-feed-raw-daily is suspended"
-assert "go-schwab-feed-instruments" not in cronjobs("feed-29.yaml"), "a feed that does not know instruments has its CronJob"
+assert "go-schwab-feed-instruments" in cronjobs("feed-29.yaml"), "a feed rolled back below v0.30.0 loses the CronJob, and InstrumentSnapshotMissed with it"
 inst = cronjobs("feed-30.yaml")["go-schwab-feed-instruments"]
 assert (inst["schedule"], inst["timeZone"]) == ("45 18,20 * * 1-5", "America/New_York"), "InstrumentSnapshotMissed rests on these slots"
 assert inst["suspend"] is False, "go-schwab-feed-instruments is suspended"
@@ -136,7 +143,9 @@ monthly = rig["rig-monthly"]
 assert (monthly["schedule"], monthly["timeZone"]) == ("30 1,6,8 1-3 * *", "America/New_York"), monthly["schedule"]
 assert "go-schwab-feed-prices-month-end" not in cronjobs("feed-old.yaml"), "a feed that does not know PRICES_MONTH_END has the month-end CronJob"
 assert "go-schwab-feed-asset-types" not in cronjobs("feed-new.yaml"), "a feed that does not know asset-types has its CronJob"
-assert not feed["go-schwab-feed-asset-types"].get("suspend"), "go-schwab-feed-asset-types is suspended"
+types = feed["go-schwab-feed-asset-types"]
+assert not types.get("suspend"), "go-schwab-feed-asset-types is suspended"
+assert (types["schedule"], types["timeZone"]) == ("15 20 * * *", "America/New_York"), "AssetTypesStale allows for a nightly run"
 load = cronjobs("feed-new.yaml")["go-schwab-feed-prices-month-end"]
 assert feed["go-schwab-feed-prices-month-end"]["suspend"] is False, "the month-end load is suspended"
 # A run that starts as late as it may and then hangs must be gone, with its
@@ -162,10 +171,12 @@ assert values["listings"]["at"] == "21:00", "ListingDayMissing asks at 10 PM for
 
 am = yaml.safe_load(open(os.path.join(root, "k8s/platform/observability/templates/alertmanager-config.yaml")))
 cfg = yaml.safe_load(am["stringData"]["alertmanager.yaml"])
-muted = [m for i in cfg["inhibit_rules"] if "alertname = MetricsPipelineStale" in i["source_matchers"] for m in i["target_matchers"]]
+muted = [m for i in cfg["inhibit_rules"] if {"alertname = MetricsPipelineStale", "cause = no-current-samples"} <= set(i["source_matchers"]) for m in i["target_matchers"]]
 for r in rules:
-    if "absent(" in r["expr"] or "vector(0)" in r["expr"]:
-        assert any(re.search(r"\b" + r["alert"] + r"\b", m) for m in muted), r["alert"] + " is not muted by MetricsPipelineStale"
+    if re.search(r"\babsent(_over_time)?\(", r["expr"]) or "vector(0)" in r["expr"]:
+        # As Alertmanager matches: the whole name, and only by =~.
+        names = [m.group(1) for m in (re.fullmatch(r'alertname =~ "(.*)"', t) for t in muted) if m]
+        assert any(re.fullmatch(n, r["alert"]) for n in names), r["alert"] + " is not muted by MetricsPipelineStale"
 yaml.safe_dump({"groups": groups}, open(os.path.join(work, "rules.yaml"), "w"), width=1000)
 PY
 

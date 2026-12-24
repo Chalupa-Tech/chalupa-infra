@@ -59,6 +59,10 @@ spec:
         app: go-event-feed
         component: earnings-history
     spec:
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       restartPolicy: Never
       containers:
         - name: earnings-history

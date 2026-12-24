@@ -41,7 +41,7 @@ on:
         required: false
         default: false
       gateways:
-        description: 'wireguard only: write a changed wg0.conf on gateways and restart wg0 (seconds without cross-site traffic)'
+        description: 'wireguard only: write a changed wg0.conf on gateways and reload or restart wg0 (a restart is seconds without cross-site traffic)'
         type: boolean
         required: false
         default: false

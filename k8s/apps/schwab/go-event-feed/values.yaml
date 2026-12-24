@@ -2,10 +2,22 @@
 image:
   registry: gitea.tailbecff0.ts.net
   repository: chalupa-tech/go-event-feed
-  tag: v0.15.1
+  tag: v0.17.3
 
 metrics:
   port: 9090
+
+# Every pod of this chart runs at site-dpi, beside NATS and TimescaleDB (platform phase 142).
+# From site-tpi each round trip to them is about 21 ms, and the service stops when the cross-site link drops.
+# Required, not preferred: with no site-dpi node that fits it, the pod waits as Pending.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: In
+              values: [site-dpi]
 
 nats:
   url: "nats://nats.nats.svc.cluster.local:4222"
@@ -95,18 +107,8 @@ headlineTagger:
     secretPath: "secret/data/schwab-ddowell/timescaledb/headline_tagger"
   # It holds one name per listed symbol (about 17,000) and ten messages at a time.
   goMemLimit: 100MiB
-  # The tagger saves one headline at a time, so each save costs a round trip to the database.
-  # From site-tpi that is about 21 ms (about 45 headlines a second); beside the database it is under 1 ms.
-  # Preferred, not required: with site-dpi full the tagger still runs, only slower to catch up.
-  affinity:
-    nodeAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          preference:
-            matchExpressions:
-              - key: topology.kubernetes.io/zone
-                operator: In
-                values: [site-dpi]
+  # The tagger saves one headline at a time, so each save costs a round trip to the database:
+  # it is kept beside it by the chart's `affinity`.
   resources:
     requests:
       cpu: 10m
@@ -142,6 +144,22 @@ earningsHistory:
   # Empty loads the universe and the account's holdings; a comma-separated list loads only those.
   symbols: ""
 
+# The one-time load of the headlines Finnhub still serves (templates/headlines-history.yaml, market-data
+# phase 57): a suspended CronJob. Nothing runs until a Job is made from it. Remove the block once the load is done.
+headlinesHistory:
+  enabled: true
+  # A run with the same name, days and lists goes on where the last one stopped.
+  load: "y1"
+  # Finnhub served from this day on 2026-12-23; the load finds the first day itself and records it.
+  from: "2025-12-29"
+  # The last days not recorded live: the S&P 500 and the watchlist from 2026-12-02, the wide list from 2026-12-11.
+  # Those first days were recorded in part, so they are asked for too: a headline of theirs can be in the table
+  # under both sources, with one source_event_id.
+  to: "2026-12-02"
+  wideTo: "2026-12-11"
+  # Calls a minute, at most 10: the feed takes up to 50 of the key's 60.
+  perMin: 8
+
 # The load of statement values from the SEC's bulk files (templates/statements-history.yaml, market-data
 # phase 42a): a suspended CronJob and the volume its files stay on. Nothing runs until a Job is made from it.
 statementsHistory:
@@ -176,7 +194,6 @@ statementsHistory:
 statementsLive:
   enabled: false
   goMemLimit: 400MiB
-  affinity: {}
   resources:
     requests:
       cpu: 10m

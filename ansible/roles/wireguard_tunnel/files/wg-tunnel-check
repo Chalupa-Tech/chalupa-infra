@@ -22,9 +22,11 @@ iface=${1:-wg0}
 conf=${WG_CHECK_CONF:-/etc/wireguard/$iface.conf}
 state=${WG_CHECK_STATE:-/var/lib/wg-tunnel-check}
 metrics=${WG_CHECK_METRICS:-/var/lib/node_exporter/textfile}
+applied=${WG_CHECK_APPLIED:-/run/$iface-applied}
 dead_after=${WG_CHECK_DEAD_AFTER:-180}
 gateway=$(hostname -s)
 
+written=$(stat -c %Y "$conf")
 # Endpoints are compared as text: tests/test_mesh.py admits only IPv4:port.
 # wg0.conf.j2 writes each peer as [Peer], "# name", PublicKey, maybe Endpoint.
 peers=$(awk '
@@ -40,12 +42,15 @@ peers=$(awk '
 # dump holds the private key and goes no further than awk.
 live() { wg show "$iface" dump | awk -v key="$1" 'NR > 1 && $1 == key { print $3, $5 }'; }
 
-# A config written after wg0 last started or reloaded is not in force yet
-# (gateway.yml asks the same), so its endpoints are not where to go back to.
-started=$(systemctl show --timestamp=unix -p StateChangeTimestamp --value "wg-quick@$iface")
+# A config written after wg0 last started, or was last reloaded by the role, is
+# not in force yet (gateway.yml asks the same), so its endpoints are not where
+# to go back to.
+started=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value "wg-quick@$iface")
 started=${started#@}
+reloaded=$(stat -c %Y "$applied" 2>/dev/null || echo 0)
+[ "$reloaded" -le "${started:-0}" ] || started=$reloaded
 staged=""
-if [ "$(stat -c %Y "$conf")" -gt "${started:-0}" ]; then
+if [ "$written" -gt "${started:-0}" ]; then
   staged=yes
   echo "<4>$conf is newer than the running $iface: no endpoint is set"
 fi
@@ -63,7 +68,9 @@ while read -r name key want; do
   now=$(date +%s)
   labels="{gateway=\"$gateway\",peer=\"$name\"}"
   if [ "$want" != - ]; then
-    if [ -n "$have" ] && [ "$have" != "$want" ] && [ -z "$staged" ] && [ $((now - handshake)) -gt "$dead_after" ]; then
+    # The last test: the role has not written the file since it was read above.
+    if [ -n "$have" ] && [ "$have" != "$want" ] && [ -z "$staged" ] && [ $((now - handshake)) -gt "$dead_after" ] &&
+      [ "$(stat -c %Y "$conf")" = "$written" ]; then
       if wg set "$iface" peer "$key" endpoint "$want"; then
         echo "<4>$name: no handshake for $((now - handshake)) s at $have; endpoint set back to $want"
         echo "$now" >"$state/$name" || echo "<3>cannot write $state/$name"
