@@ -3,7 +3,7 @@ kind: DataContract
 id: nats.nats.nats.kv_finnhub_news_load
 name: KV_FINNHUB_NEWS_LOAD
 version: 1.0.0
-status: proposed
+status: active
 domain: market-data
 description:
   purpose: "The key-value bucket FINNHUB_NEWS_LOAD, in which go-event-feed's one-time headline load records the days left to ask for of each symbol."
