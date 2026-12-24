@@ -31,7 +31,7 @@ No gateway, no double encapsulation, no additional software.
 
 ### Temporary workaround (current)
 
-**wg0 site-to-site tunnels** between the gateway nodes, on port 51821.
+**wg0 site-to-site tunnels** between the gateway nodes, on port 51821 (dpi3: 51823).
 
 **Topology: one direct tunnel per pair of sites, and dpi3 with its own (fw-infra phase 13)**
 
@@ -56,7 +56,8 @@ No gateway, no double encapsulation, no additional software.
   With every tunnel on dpi2, losing that one machine also cut dpi3 off from the third vote, so both lost quorum.
 - **How.** WireGuard picks the peer with the longest matching AllowedIPs, so dpi3's `/32`s win over dpi2's `/24` on oracle1 and tpi1.
   On dpi3, wg0's routes (metric 0) win over the ones via dpi2 (metric 100).
-- **Endpoints.** The Dustin router forwards UDP 51821 to dpi2 and UDP 51822 to dpi3 (port 51821 there).
+- **Endpoints.** The Dustin router forwards UDP 51821 to dpi2 and UDP 51823 to dpi3, each to the same port on the node.
+  The numbers must match (`tests/test_mesh.py` checks it): with both gateways listening on 51821, the router rewrote the port of one of them, and the far end followed to a port that leads nowhere (2026-12-21 and 2026-12-23).
   oracle1 has a public address, and the security list of its subnet (`Default Security List for oracle_vcn_1`) admits UDP 51821 from any source.
   Any source, because the tayven address changes; WireGuard answers no one without a listed key.
   tpi1 is behind the tayven router, which forwards no port to wg0, so it initiates all three of its tunnels; PersistentKeepalive keeps the NAT mappings open.
@@ -89,11 +90,63 @@ Run these in `ansible/`, over Tailscale, with every node Ready and etcd healthy.
    Then revert the change in the repo. Until that merges, a deploy stops at the gateway whose wg0 is down and does not start it.
    The old playbook also reported failed pings without failing, so check by hand: from dpi3, oracle1 and tpi1, `ping` the others' node addresses, and `kubectl get --raw /readyz/etcd` on each server.
 
+**Changing a gateway's port or an endpoint**
+
+`wg0` is reloaded, not restarted, when nothing but a `ListenPort`, an `Endpoint` or a `PersistentKeepalive` changed, so the tunnels keep running.
+The other ends learn a new port from the gateway's next packet, 25 seconds at the latest.
+For dpi3's move from 51821 behind forward 51822 to 51823:
+
+1. On the router, add the forward UDP 51823 to 192.168.2.250 port 51823. Keep the old one.
+   Check that it works before anything moves: `sudo tcpdump -ni any -c 1 udp dst port 51823` on dpi3 while oracle1 sends `echo x | nc -u -w1 73.95.229.48 51823`.
+2. No other tunnel may be away from its endpoint: `wireguard_peer_endpoint_as_configured` is 1 everywhere but on the pair that moves, and `wireguard_check_last_run_timestamp_seconds` is under a minute old, or the first says nothing.
+   A reload sets every endpoint of the file again, so on a gateway where a second tunnel has drifted it moves that one too.
+3. dpi3 and tpi1 in one batch: `ansible-playbook playbooks/wireguard.yml --limit dpi3,tpi1 -e wg_gateway_apply=true -e wg_serial=2`.
+   tpi1 is behind a NAT that lets in only the port it has sent to, so from dpi3's reload until tpi1's own the tunnel between them is dead; a run with one of them alone is refused.
+   Before going on, `sudo wg show wg0` on dpi3 must show oracle1 and tpi1 with a handshake under two minutes old.
+4. oracle1, which has a public address and follows dpi3 by itself: the same with `--limit oracle1` and no `wg_serial`.
+   Right before it, `sudo wg show wg0 endpoints` on oracle1 must show dpi2 at 73.95.229.48:51821 and dpi3 at 73.95.229.48:51823.
+   If either is at another address (the site is on its backup line), the run refuses: the reload would set both back at once, and oracle1 would lose both servers until their next packets.
+   Wait until it is back, which is safe, since step 3 leaves every tunnel working.
+5. A day later, remove the forward for 51822.
+
+To go back at any step, put the old values back in the checkout (`git checkout <commit before the change> -- ansible/inventory/host_vars`) and run the same commands: a reload again, and the old forward still works.
+oracle1 then sees dpi3 at port 51822 again before its own turn.
+After step 5, first put that forward back (UDP 51822 to 192.168.2.250 port 51821).
+This also brings back the port that two gateways share, so a tunnel can drift again until dpi3 moves; `wg-tunnel-check` repairs one that dies of it.
+Going back is done when `wg show wg0` on tpi1 and oracle1 shows a handshake with dpi3 under two minutes old.
+Do not run the whole commit from before the change: its role knows no reload and restarts wg0.
+
+If only one of dpi3 and tpi1 took the change, run step 3 again with both: the one that is already right is left alone.
+If the run ends with an address that "does not leave through wg0", a route is missing, which a reload does not put back: `sudo systemctl restart wg-quick@wg0` on that gateway.
+
+**A server that is not advertised**
+
+oracle1 votes in etcd but is not in the `kubernetes` endpoints (`k3s_api_advertised: false`), so no agent uses its API server.
+When oracle1 loses the other two, its API server stays up and answers nothing, and K3s's agents only leave a server whose connection closes: on 2026-12-21 tpi1 stayed with it for 8 minutes and dropped out of the cluster.
+`kubectl logs` and `exec` through `chalupa-oracle1` reach only oracle1's own pods; every other address leads to dpi2 or dpi3.
+It takes effect when K3s restarts there: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit oracle1 -e k3s_restart_drain=false -e k3s_restart_reboot=false`.
+
+**A tunnel that repairs itself (fw-infra phase 19)**
+
+WireGuard sends to the address a peer's last valid packet came from, so a port rewritten by the router between them sticks.
+On 2026-12-21 `dpi2` ended up sending to `oracle1` at port 2451, and on 2026-12-23 `tpi1` to `dpi3` at `dpi2`'s port; both stayed dead until someone ran `wg set` by hand.
+
+`wg-tunnel-check` runs on every gateway every 30 seconds.
+When a peer with an `Endpoint` in `/etc/wireguard/wg0.conf` has had no handshake for 180 seconds, it sets that endpoint again.
+180 seconds is WireGuard's own limit for using a session, so a tunnel that still works is never touched, whatever address it runs at.
+It reads the file on the host, not the repo, sets nothing while that file is newer than the running `wg0`, and never starts an interface.
+`journalctl -u wg-tunnel-check` shows each repair; the alerts are `WireGuardTunnelDown`, `WireGuardTunnelRepaired`, `WireGuardTunnelElsewhere` and `WireGuardCheckStopped`.
+To stop it while working on a tunnel by hand: `sudo systemctl stop wg-tunnel-check.timer wg-tunnel-check.service`, and `start` the timer afterwards.
+
+CI cannot reach `tpi1`, so a change to the check needs a run by hand there: `ansible-playbook playbooks/wireguard.yml --limit tpi1`.
+
 **A tunnel stuck on a site's backup internet line**
 
 The Dustin router fails over to a second line, and a tunnel that moved there does not come back by itself: its keepalive every 25 s keeps the router's record of the connection alive (seen 2026-12-18, unplugging the second line for two minutes did not clear it).
+`WireGuardTunnelElsewhere` fires after 30 minutes there.
 On oracle1, `sudo wg show wg0 endpoints` shows which address each peer comes from.
-To move it back, let oracle1 call the main address from another port, wait ten minutes for the router to forget the old record, and return; nothing is written to disk:
+To move it back, let oracle1 call the main address from another port, wait ten minutes for the router to forget the old record, and return; nothing is written to disk.
+For those ten minutes oracle1 has no tunnel to tpi1, which dials the usual port from behind a NAT:
 
 ```bash
 sudo wg set wg0 listen-port 51831 && sudo wg set wg0 peer '<dpi2 public key>' endpoint 73.95.229.48:51821
@@ -113,7 +166,7 @@ Stopping wg0 before oracle1 has rejoined under another address takes it out of t
 
 1. Stop wg0: `ansible wg_gateways -m systemd -a "name=wg-quick@wg0 state=stopped enabled=false"`
 2. Remove the cross-site routes that `client.yml` put in NetworkManager or systemd-networkd on every node that is not its site's gateway
-3. Remove the dustin router forwards for UDP 51821 and 51822
+3. Remove the dustin router forwards for UDP 51821 and 51823
 4. Restart K3s on the servers, one at a time, to reset flannel-wg peer endpoints: `ansible-playbook playbooks/k3s-rolling-restart.yml --limit <node> -e k3s_restart_drain=false -e k3s_restart_reboot=false`, and the next only when etcd has all three members again
 
 ## Alternatives considered

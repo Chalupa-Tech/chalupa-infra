@@ -289,6 +289,9 @@ victoria-metrics-k8s-stack:
   # (scheduler_). The two K3s VMNodeScrapes are in
   # templates/k3s-component-scrapes.yaml. Shared families (go_, process_,
   # rest_client_, workqueue_) stay: the component dashboards read them by job.
+  # `apiserver` finds its targets in the `kubernetes` endpoints, which leave out
+  # oracle1 (`k3s_api_advertised`), so its API requests are not
+  # measured; its etcd member still is, by k3s-etcd.
   kubelet:
     enabled: true
     vmScrape:
@@ -365,6 +368,17 @@ victoria-metrics-k8s-stack:
     spec:
       configSecret: vmalertmanager-config
       replicaCount: 1
+      # The whole alert path at one site, with vmagent, vmalert and the Discord
+      # relay: on 2026-12-23 Alertmanager was on tpi1 and the relay on dpi3, and
+      # the tunnel that failed was the one between them, so nothing was sent.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: [site-dpi]
       # A sent notification is remembered this long at most (default 120h),
       # so it must not be shorter than the failed-Job route's repeat_interval.
       retention: 8784h
@@ -399,6 +413,15 @@ victoria-metrics-k8s-stack:
   ## VMAlert — evaluates alert rules and sends to Alertmanager
   vmalert:
     spec:
+      # Beside Alertmanager and vmsingle.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: [site-dpi]
       extraArgs:
         external.url: "https://grafana.chalupatech.com"
         # The link on an alert. Discord refuses a message whose link is over
@@ -464,6 +487,9 @@ victoria-metrics-k8s-stack:
       - --collector.filesystem.ignored-mount-points=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
       - --collector.filesystem.ignored-fs-types=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|erofs|sysfs|tracefs)$
       - --collector.network_route
+      # wg-tunnel-check's metrics. The wireguard_tunnel role makes the folder on
+      # every node; one without it raises NodeTextFileCollectorScrapeError.
+      - --collector.textfile.directory=/host/root/var/lib/node_exporter/textfile
     vmScrape:
       spec:
         endpoints:

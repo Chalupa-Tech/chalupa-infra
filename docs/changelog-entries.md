@@ -3,6 +3,7 @@
 In a repository that has moved, a pull request does not edit `CHANGELOG.md`.
 It adds one file named after its branch, `changes/<branch>.md`: each `/`, and any run of characters other than letters, digits, `.`, `_` and `-`, is written as `-`.
 `Enforce Changelog` prints the name it expects when the file is missing.
+The check itself runs in the `Change Scope` job; `Enforce Changelog` runs only when it failed, so `skipped` means it passed.
 Two pull requests that each add a file never conflict; two that each add lines under `## [Unreleased]` always did (platform phase 174).
 
 ## An entry
@@ -57,4 +58,4 @@ Until a repository sets the input, `Enforce Changelog` asks for a change to `CHA
 |---|---|---|
 | py-ranking-rig | go-event-feed, go-market-store, go-notify, go-repo-template, go-schwab-accounts-and-trading, go-schwab-auth, go-schwab-feed, go-telemetry-mesh | go-platform, go-schwab-api-individual |
 
-The code is `scripts/ci/changelog.py`; its tests are `scripts/ci-tests/changelog_test.py` and the cases `files-*` of `scripts/ci-tests/release-detect-version-test.sh`.
+The code is `scripts/ci/changelog.py`, which the pull request check calls through `scripts/ci/pr_checks.py`; its tests are `scripts/ci-tests/changelog_test.py` and the cases `files-*` of `scripts/ci-tests/release-detect-version-test.sh`.

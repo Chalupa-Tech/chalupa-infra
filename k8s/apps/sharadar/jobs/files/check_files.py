@@ -9,6 +9,10 @@ checked by the loader's own rule (common.complete_problem: each table on disk wi
 hash), each diff against the hash in its name, and each index as the loader reads it (load.py
 find_index). FILE is the only answer to what a backup holds: backup.sh copies, compares and stores
 it. It leaves out unfinished pulls and files still being written. Prints names and counts, never a row.
+
+The nightly and weekly pulls (`d...` and `w...`, data-estate phase 3fb) are neither checked nor
+listed: the update deletes them after a week, and nothing may leave the volume once a list names it.
+The pulls named and every diff rebuild the database.
 """
 import hashlib
 import json
@@ -22,6 +26,7 @@ import common
 DIFF = re.compile(r"([a-z0-9_]+)\.([0-9a-f]{64})\.gz")
 INDEX = re.compile(r"index\.([0-9a-f]{64})\.json")
 WRITING = (".tmp", ".part", ".writing", ".pending")
+NIGHTLY = re.compile(r"[dw][0-9]{8}")
 
 
 def sha256(path) -> str:
@@ -77,7 +82,7 @@ def stored_lists(root) -> tuple[dict[str, str], int]:
 def main(mode: str, *args: str) -> int:
     root, bad, files = common.data_dir(), 0, {}
     out, expected = (args[0], args[1:]) if mode == "list" else (None, args)
-    found = {p.name for p in (root / "pulls").iterdir()} if (root / "pulls").is_dir() else set()
+    found = {p.name for p in (root / "pulls").iterdir() if not NIGHTLY.fullmatch(p.name)} if (root / "pulls").is_dir() else set()
 
     def add(path) -> str:
         sha = files[path.relative_to(root).as_posix()] = sha256(path)

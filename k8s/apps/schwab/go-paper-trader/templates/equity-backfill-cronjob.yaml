@@ -35,6 +35,10 @@ spec:
           labels:
             app: go-paper-trader-equity-backfill
         spec:
+          {{- with $.Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           restartPolicy: Never
           containers:
             - name: backfill

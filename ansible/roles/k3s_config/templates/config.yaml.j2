@@ -8,6 +8,10 @@ disable-network-policy: true
 etcd-expose-metrics: true
 kube-controller-manager-arg:
   - "bind-address=0.0.0.0"
+{% if not (k3s_api_advertised | default(true)) %}
+kube-apiserver-arg:
+  - "endpoint-reconciler-type=none"
+{% endif %}
 kube-scheduler-arg:
   - "bind-address=0.0.0.0"
 {% if k3s_install_role == 'server' %}

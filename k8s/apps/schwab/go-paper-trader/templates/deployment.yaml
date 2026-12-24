@@ -32,6 +32,10 @@ spec:
       labels:
         app: go-paper-trader
     spec:
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       initContainers:
         - name: wait-for-db
           image: postgres:16-alpine

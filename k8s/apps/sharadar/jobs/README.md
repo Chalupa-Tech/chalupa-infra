@@ -1,6 +1,14 @@
 # sharadar-jobs
 
-The Jobs over the licensed Sharadar data. Nothing here starts by itself except `backup`, every night, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+The Jobs over the licensed Sharadar data. Nothing here starts by itself except `update` and `backup`, every night, and `reconcile`, on Sundays; the operator starts the rest with `kubectl -n sharadar create job --from=cronjob/<template> <name>`. No session may create a Job, read a log or open a volume in this namespace.
+
+## update: the nightly pull
+
+`update` (py-ranking-rig `scripts/sharadar_load/daily.py`), at 05:00 UTC: downloads tonight's full pull as `dYYYYMMDD` (and, once a week, the three 13F tables as `wYYYYMMDD`), loads every unfinished pull oldest first, then deletes verified pulls past the newest seven nightly and two weekly. `p1`, `x1`, `p2` and every diff stay for good.
+
+It fails when a download or a load fails. After a failed **load** the next night's run downloads its own pull and then loads the waiting one first, so no day is lost while someone looks. A **download** that did not finish is not resumed: the next night deletes it, and the revisions the vendor made that day are gone. To keep them, start the Job again before midnight UTC (5:00 PM Mountain standard time): `kubectl -n sharadar create job --from=cronjob/update update-retry`.
+A table that would retire more than 1% of its rows stops the pull (the log says which table, with counts). After finding out why, run that pull's load by hand with `load.py load --pull <name> --allow-retired <table>` (a `w` pull also takes `--tickers-pull <the d pull of that day>`), from a Job made of the `load-p2` template with its arguments changed and its image set to `update.tag` (`image.tag`'s loader has no `--allow-retired`).
+`SharadarUpdateMissing` fires when no run has succeeded since 05:00 UTC by 08:00.
 
 ## reconcile: the weekly comparison with our own data
 
@@ -29,14 +37,14 @@ WHERE run_id = '<the run in the Job's log>' ORDER BY finding, symbol;
 
 ## backup: the encrypted copy of the files
 
-`backup` (`files/backup.sh`, platform phase 98b) copies every finished pull and every diff to the bucket `sharadar-backup` on MinIO (fw1, whose disk is the NAS), every night at 08:00 UTC.
+`backup` (`files/backup.sh`, platform phase 98b) copies every finished pull but the nightly and weekly ones (the first pulls, `backup.expectPulls`) and every diff to the bucket `sharadar-backup` on MinIO (fw1, whose disk is the NAS), every night at 12:30 UTC. The nightly and weekly pulls are not in it: the diffs rebuild what they brought.
 rclone encrypts names and contents in the pod, so neither MinIO nor the NAS holds anything readable.
 Sharadar's written yes is for encrypted backups on our own servers, so the bucket is not in the off-site copy.
 
 - `files/check_files.py` first reads every file against its recorded hash (tables by their pull's manifest, diffs by their names) and lists them; if one is damaged, nothing is copied.
 - `files/backup.sh` copies what the list names, reads all of it back from MinIO and compares it with the hashes on the list, then stores the list beside the files and reads that back too. A restore fetches what the lists name, so an upload that was stopped halfway cannot spoil it. It never overwrites, and it fails when a file in the backup is gone from the volume or was written with another password.
 - `SharadarBackupMissing` fires 50 hours after the last success.
-- `backup.expectPulls` in `values.yaml` names the pulls that must be there: add each new one.
+- `backup.expectPulls` in `values.yaml` names the pulls that must be there.
 - The digests and results are not in it; they are made again from the pulls.
 - The keys are at `secret/sharadar/backup` in OpenBao, seeded from Ansible Vault (`vault_minio_sharadar_backup_secret_key`, `vault_sharadar_backup_crypt_password`, `vault_sharadar_backup_crypt_salt`). A restore after losing OpenBao takes them from Ansible Vault; after losing fw1, any MinIO over the same NAS directory serves the bucket. Losing the volume and the NAS together loses the pulls.
 

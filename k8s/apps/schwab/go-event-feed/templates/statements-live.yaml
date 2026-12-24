@@ -24,7 +24,7 @@ spec:
     spec:
       # No token: the namespace's default one logs in to OpenBao and reads every secret of the tenant.
       automountServiceAccountToken: false
-      {{- with .Values.statementsLive.affinity }}
+      {{- with $.Values.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}

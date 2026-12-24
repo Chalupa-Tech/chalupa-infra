@@ -32,6 +32,10 @@ spec:
       labels:
         app: go-schwab-auth
     spec:
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       serviceAccountName: go-schwab-auth
       containers:
         - name: go-schwab-auth

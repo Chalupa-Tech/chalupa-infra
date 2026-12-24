@@ -1,0 +1,65 @@
+# SharadarUpdateMissing. Time 0 is 00:00 UTC on day 0 and the cases run on day 1, so a value of 108000 is 06:00 that day.
+rule_files: [rules.yaml]
+evaluation_interval: 5m
+tests:
+  - name: a success this morning is quiet all day
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}'
+        values: '108000x864'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="update"}'
+        values: '-777600x864'
+    alert_rule_test:
+      - {eval_time: 33h, alertname: SharadarUpdateMissing, exp_alerts: []}
+      - {eval_time: 47h, alertname: SharadarUpdateMissing, exp_alerts: []}
+  - name: the last success is yesterday's
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}'
+        values: '21600x864'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="update"}'
+        values: '-777600x864'
+    alert_rule_test:
+      - {eval_time: 31h, alertname: SharadarUpdateMissing, exp_alerts: []}
+      - eval_time: 32h30m
+        alertname: SharadarUpdateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
+  # A missed night keeps firing over midnight and past the next checkpoint.
+  - name: the alert holds over midnight
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="sharadar",cronjob="update"}'
+        values: '21600x864'
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="update"}'
+        values: '-777600x864'
+    alert_rule_test:
+      - eval_time: 48h30m
+        alertname: SharadarUpdateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
+      - eval_time: 57h
+        alertname: SharadarUpdateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
+  - name: a new CronJob is quiet until its first run is due, then fires with no success
+    interval: 5m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="sharadar",cronjob="update"}'
+        values: '108000x864'
+    alert_rule_test:
+      - {eval_time: 44h, alertname: SharadarUpdateMissing, exp_alerts: []}
+      - eval_time: 56h30m
+        alertname: SharadarUpdateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}
+  - name: there is no CronJob
+    interval: 5m
+    input_series:
+      - series: 'up'
+        values: '1x864'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: SharadarUpdateMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: sharadar, cronjob: update}

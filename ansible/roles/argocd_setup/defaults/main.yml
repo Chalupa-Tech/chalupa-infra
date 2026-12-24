@@ -1,0 +1,4 @@
+---
+# The argo/argo-cd chart version the role installs. Without one, any run of the role upgrades ArgoCD to
+# the newest chart, whatever the run was for. 10.20.13 is what ran on 2026-12-23; raise it on purpose.
+argocd_setup_chart_version: "10.20.13"

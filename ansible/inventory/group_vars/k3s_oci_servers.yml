@@ -4,3 +4,9 @@ k3s_compute_class: oci-arm
 k3s_node_taints:
   - "node-role.kubernetes.io/control-plane:NoSchedule"
   - "node-role.kubernetes.io/tiebreaker=true:NoExecute"
+# Votes in etcd, but takes no node's API traffic. When it loses etcd's majority
+# its API server stays connected and answers nothing, and an agent that uses it
+# has no reason to change: tpi1 dropped out for 8 minutes on 2026-12-21. Left out
+# of the `kubernetes` endpoints, no agent connects to it. The price: `kubectl
+# logs` and `exec` through this server reach only its own pods.
+k3s_api_advertised: false
