@@ -91,7 +91,9 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 }
 
 // The sentence that says why a month is empty stands in the Model column, and
-// a column with no width of its own cut it.
+// a column with no width of its own cut it. Each long text has a column wide
+// enough for it on one line, or on two when it can break at a space; every
+// width names a column its panel's query returns.
 func TestLongTextHasRoom(t *testing.T) {
 	out, err := Render()
 	if err != nil {
@@ -100,9 +102,13 @@ func TestLongTextHasRoom(t *testing.T) {
 	var page struct {
 		Panels []struct {
 			ID          int
+			Targets     []struct{ RawSQL string }
 			FieldConfig struct {
 				Overrides []struct {
-					Matcher    struct{ Options any }
+					Matcher struct {
+						ID      string
+						Options any
+					}
 					Properties []struct {
 						ID    string
 						Value any
@@ -116,20 +122,43 @@ func TestLongTextHasRoom(t *testing.T) {
 	}
 	widths := map[string]float64{}
 	for _, p := range page.Panels {
+		if p.ID != 101 && p.ID != 301 { // the rankings' columns are named by the models
+			continue
+		}
 		for _, o := range p.FieldConfig.Overrides {
+			column := fmt.Sprint(o.Matcher.Options)
+			if o.Matcher.ID != "byName" || strings.Count(p.Targets[0].RawSQL, fmt.Sprintf("AS %q", column)) != 1 {
+				t.Errorf("panel %d: the override %s %q names no column of its query", p.ID, o.Matcher.ID, column)
+			}
+			width, wraps := 0.0, false
 			for _, prop := range o.Properties {
-				if w, ok := prop.Value.(float64); ok && prop.ID == "custom.width" {
-					widths[fmt.Sprint(p.ID, " ", o.Matcher.Options)] = w
+				switch v := prop.Value.(type) {
+				case float64:
+					width = v
+				case map[string]any:
+					wraps = v["wrapText"] == true
 				}
 			}
+			if !wraps {
+				t.Errorf("panel %d: %s does not wrap", p.ID, column)
+			}
+			widths[fmt.Sprint(p.ID, " ", column)] = width
 		}
 	}
-	for column, text := range map[string]string{
-		"101 Model": "no ranking recorded for this month", "101 Names": "withheld by the data's licence",
-		"301 Months counted": "1m: 12, 3m: 10, 6m: 7, 12m: 1",
+	mix := "equal_weight_mix:0123456789abcdef"
+	for column, c := range map[string]struct {
+		text  string
+		lines int
+	}{
+		"101 Model":          {"no ranking recorded for this month", 1},
+		"101 Names":          {"withheld by the data's licence", 1},
+		"101 Model id":       {mix, 1},
+		"301 Model id":       {mix, 1},
+		"301 Model or fund":  {"4: 12m equal weight mix", 1},
+		"301 Months counted": {"1m: 47, 3m: 45, 6m: 42, 12m: 36, 24m: 24, 36m: 12", 2},
 	} {
-		if need := float64(7*len(text) + 16); widths[column] < need {
-			t.Errorf("%s is %v pixels wide; %q needs about %v", column, widths[column], text, need)
+		if need := float64(8*len(c.text)/c.lines + 16); widths[column] < need {
+			t.Errorf("%s is %v pixels wide; %q needs about %v", column, widths[column], c.text, need)
 		}
 	}
 }

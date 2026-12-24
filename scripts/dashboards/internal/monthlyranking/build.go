@@ -13,6 +13,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/grafana/grafana-foundation-sdk/go/dashboard"
 	"github.com/grafana/grafana-foundation-sdk/go/table"
@@ -89,10 +91,17 @@ func grid(id uint32, title, query string, y, h int) *table.PanelBuilder {
 		WithTarget(sql.Table("A", query))
 }
 
-// wide gives a column with long text its own width: a table shares its width
-// equally among the others, which cut "no ranking recorded for this month".
-func wide(p *table.PanelBuilder, column string, pixels int) *table.PanelBuilder {
-	return p.OverrideByName(column, []dashboard.DynamicConfigValue{{Id: "custom.width", Value: pixels}})
+// wide gives each named column its own width and wraps its text: a table shares
+// its width equally among the others, which cut "no ranking recorded for this
+// month".
+func wide(p *table.PanelBuilder, columns map[string]int) *table.PanelBuilder {
+	for _, column := range slices.Sorted(maps.Keys(columns)) {
+		p = p.OverrideByName(column, []dashboard.DynamicConfigValue{
+			{Id: "custom.width", Value: columns[column]},
+			{Id: "custom.cellOptions", Value: map[string]any{"type": "auto", "wrapText": true}},
+		})
+	}
+	return p
 }
 
 // ranking puts the models of one book side by side: a row per place, a column
@@ -117,7 +126,7 @@ func record(y int) *table.PanelBuilder {
 			"Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.").
 		Decimals(1).
 		NoValue("")
-	return wide(wide(p, "Model or fund", 200), "Months counted", 260)
+	return wide(p, map[string]int{"Model or fund": 200, "Months counted": 260, "Model id": 290})
 }
 
 func compose() (dashboard.Dashboard, error) {
@@ -133,7 +142,7 @@ func compose() (dashboard.Dashboard, error) {
 			GridPos(layout.Pos(0, 0, layout.GridWidth, 4)).
 			Mode(text.TextModeMarkdown).
 			Content(intro)).
-		WithPanel(wide(wide(grid(101, "Recorded for $period", modelsQuery, 4, 9), "Model", 300), "Names", 240)).
+		WithPanel(wide(grid(101, "Recorded for $period", modelsQuery, 4, 9), map[string]int{"Model": 300, "Names": 260, "Model id": 290})).
 		WithPanel(ranking(201, "New money: whole ranking, $period", "contribution", 13)).
 		WithPanel(ranking(202, "Roth: whole ranking, $period", "roth_monthly", 29)).
 		WithPanel(record(45)).
