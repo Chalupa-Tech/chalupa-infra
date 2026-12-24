@@ -51,7 +51,7 @@ customProperties:
     value: direct # SQL insert by the writer role
   - property: readers
     value:
-      - the private Grafana's Monthly Ranking dashboard, through the three forward_log_*_v views (migrations/052_monthly_page.sql)
+      - the private Grafana's Monthly Ranking dashboard, through the four forward_log_*_v views (migrations/052_monthly_page.sql)
       - the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql, 035_forward_log_models.sql)
       - go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go)
       - rig verify-log and rig record (the chain head), as forward_log_writer

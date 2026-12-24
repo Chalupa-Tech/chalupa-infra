@@ -2,15 +2,16 @@
 -- organization's login reads a month's rankings and record, and the main organization's login stops reading the
 -- forward log, which 020 gave it with every other table in public.
 --
--- Three views, each only what the page shows, and the report the message itself is made from:
+-- Four views, each only what the page shows:
 --   forward_log_models_v   what each month recorded: one row per model or mix
 --   forward_log_ranking_v  every name a model ranked that month
 --   forward_log_head_v     the number of entries and the chain's newest hash
---   monthly_report_v (018) the record. It computes every score on each read, so the page reads it once.
+--   forward_log_record_v   the record of each model, mix and fund: monthly_report_v's without the operator's picks.
+--                          It computes every score on each read, so the page reads it once.
 -- A view reads its tables with its owner's rights, so the login gets no right on the tables. As in 018's report,
 -- an entry with a tag that is not free shows as recorded and gives no name.
--- The operator's trades (kalshi_trade_log) and picks (operator_pick_*) stay closed to both logins; the record's
--- one line on the operator's picks comes through the report.
+-- The operator's trades (kalshi_trade_log) and picks (operator_pick_*) stay closed to both logins, and so
+-- do the picks' scores: the page's login may run neither the report nor its view, only the record's own function.
 
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '10s';
@@ -40,6 +41,33 @@ SELECT (SELECT count(*) FROM public.forward_log_entries) AS entries,
          WHERE NOT EXISTS (SELECT 1 FROM public.forward_log_entries x WHERE x.prev_hash = e.entry_hash)
          ORDER BY e.recorded_at DESC LIMIT 1) AS head;
 
+-- Runs as forward_log_scorer, as the report does: a view's functions run with the rights of whoever reads it, and
+-- the right to run the report would give the picks' scores.
+CREATE OR REPLACE FUNCTION public.forward_log_record()
+RETURNS TABLE (book text, label text, stage text, horizon_months integer, points numeric, entries integer, status text, note text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT r.book, r.label, r.stage, r.horizon_months, r.points, r.entries, r.status, r.note
+    FROM public.forward_log_report() r
+   WHERE r.section = 'record' AND r.book IN ('contribution', 'roth_monthly', 'comparator');
+$$;
+REVOKE ALL ON FUNCTION public.forward_log_record() FROM PUBLIC;
+ALTER FUNCTION public.forward_log_record() OWNER TO forward_log_scorer;
+
+CREATE OR REPLACE VIEW public.forward_log_record_v AS
+SELECT book, label, stage, horizon_months, points, entries, status, note FROM public.forward_log_record();
+
+COMMENT ON VIEW public.forward_log_record_v IS
+'Used for: the record of each model, mix and fund after tax against the S&P 500 fund, on the private monthly page. The operator''s picks are left out.';
+COMMENT ON COLUMN public.forward_log_record_v.book IS 'contribution, roth_monthly or comparator';
+COMMENT ON COLUMN public.forward_log_record_v.label IS 'the model id, or the fund''s symbol';
+COMMENT ON COLUMN public.forward_log_record_v.stage IS 'untested until a stage has passed; NULL for a fund';
+COMMENT ON COLUMN public.forward_log_record_v.horizon_months IS 'the age scored: 1, 3, 6, 12, 24 or 36 months';
+COMMENT ON COLUMN public.forward_log_record_v.points IS 'the average over the entries that have reached that age; NULL when none has, or when one cannot be scored';
+COMMENT ON COLUMN public.forward_log_record_v.entries IS 'how many entries have reached that age';
+COMMENT ON COLUMN public.forward_log_record_v.status IS 'ok, pending (no entry has reached that age) or incomplete (a close, or what a stopped pick paid out, is missing)';
+COMMENT ON COLUMN public.forward_log_record_v.note IS 'when the record starts, or when the fund closed';
 COMMENT ON VIEW public.forward_log_models_v IS
 'Used for: which models recorded a ranking in a month, on the private monthly page. One row per model or mix; the comparator funds are left out.';
 COMMENT ON COLUMN public.forward_log_models_v.period IS 'the month, YYYY-MM';
@@ -70,12 +98,11 @@ COMMENT ON COLUMN public.forward_log_head_v.newest IS 'when the newest was recor
 COMMENT ON COLUMN public.forward_log_head_v.head IS 'the chain''s newest hash, 64 hex digits; NULL when there is none';
 
 -- 020's default privileges give each new view to the store and to the main Grafana's login.
-REVOKE ALL ON public.forward_log_models_v, public.forward_log_ranking_v, public.forward_log_head_v
-  FROM marketstore, grafana;
+REVOKE ALL ON public.forward_log_models_v, public.forward_log_ranking_v, public.forward_log_head_v,
+  public.forward_log_record_v FROM marketstore, grafana;
 REVOKE ALL ON public.forward_log_entries, public.forward_log_lines, public.forward_log_rankings,
   public.forward_log_message_lines, public.forward_log_events, public.monthly_report_v FROM grafana;
 
 GRANT SELECT ON public.forward_log_models_v, public.forward_log_ranking_v, public.forward_log_head_v,
-  public.monthly_report_v TO grafana_schwab_ddowell;
--- A view's functions run with the rights of whoever reads it.
-GRANT EXECUTE ON FUNCTION public.forward_log_report() TO grafana_schwab_ddowell;
+  public.forward_log_record_v TO grafana_schwab_ddowell;
+GRANT EXECUTE ON FUNCTION public.forward_log_record() TO grafana_schwab_ddowell;

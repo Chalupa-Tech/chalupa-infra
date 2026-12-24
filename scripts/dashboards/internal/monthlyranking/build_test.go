@@ -52,7 +52,7 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 	if page.UID != "monthly-ranking" || len(page.Templating.List) != 1 || page.Templating.List[0].Name != "period" {
 		t.Errorf("go-notify's link names the page and its month: uid %q, variables %v", page.UID, page.Templating.List)
 	}
-	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "monthly_report_v": true}
+	allowed := map[string]bool{"forward_log_models_v": true, "forward_log_ranking_v": true, "forward_log_head_v": true, "forward_log_record_v": true}
 	relation := regexp.MustCompile(`(?i)\b(?:FROM|JOIN) ([a-z_]+)`)
 	queries := []string{page.Templating.List[0].Query}
 	for _, p := range page.Panels {
@@ -78,12 +78,12 @@ func TestReadsOnlyTheForwardLog(t *testing.T) {
 			if !allowed[m[1]] {
 				t.Errorf("the page reads %s", m[1])
 			}
-			if m[1] == "monthly_report_v" {
+			if m[1] == "forward_log_record_v" {
 				report++
 			}
 		}
 	}
 	if report != 1 {
-		t.Errorf("the report, which computes every score, is read %d times", report)
+		t.Errorf("the record, which computes every score, is read %d times", report)
 	}
 }

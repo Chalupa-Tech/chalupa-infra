@@ -2,8 +2,8 @@
 // month's whole ranking per model, every model's record against the S&P 500
 // fund, and the forward log's newest hash. It is served only in the tenant's
 // private Grafana organization (docs/runbooks/grafana-private-organization.md)
-// and reads the forward log's page views (migration 052) and monthly_report_v,
-// nothing of the account.
+// and reads the forward log's page views (migration 052),
+// nothing of the account and nothing of the operator's own picks.
 //
 // The page follows the message's wording rules: it says what was recorded and
 // never tells anyone to trade.
@@ -47,12 +47,12 @@ const (
 		" FROM (VALUES (1, 'contribution', 'New money'), (2, 'roth_monthly', 'Roth')) AS b(sort, book, title)" +
 		" LEFT JOIN forward_log_models_v m ON m.book = b.book AND m.period = '$period' ORDER BY b.sort, m.number"
 
-	// recordQuery reads the report once: it works out every score each time.
+	// recordQuery reads the record once: it works out every score each time.
 	// A model is named as in its newest month. A horizon with a close missing
 	// has no figure and is named under Gap. A model replaced by another of its
 	// kind can share its name: the newest month and the id tell them apart.
-	recordQuery = "SELECT CASE r.book WHEN 'contribution' THEN 'New money' WHEN 'roth_monthly' THEN 'Roth' WHEN 'operator' THEN 'Yours' ELSE 'Fund' END AS \"Book\"," +
-		" CASE WHEN r.book = 'operator' THEN 'Your picks' ELSE coalesce(m.name, r.label) END AS \"Model or fund\", r.stage AS \"Stage\"," +
+	recordQuery = "SELECT CASE r.book WHEN 'contribution' THEN 'New money' WHEN 'roth_monthly' THEN 'Roth' ELSE 'Fund' END AS \"Book\"," +
+		" coalesce(m.name, r.label) AS \"Model or fund\", r.stage AS \"Stage\"," +
 		" max(r.points) FILTER (WHERE r.horizon_months = 1) AS \"1m\"," +
 		" max(r.points) FILTER (WHERE r.horizon_months = 3) AS \"3m\"," +
 		" max(r.points) FILTER (WHERE r.horizon_months = 6) AS \"6m\"," +
@@ -60,12 +60,13 @@ const (
 		" max(r.points) FILTER (WHERE r.horizon_months = 24) AS \"24m\"," +
 		" max(r.points) FILTER (WHERE r.horizon_months = 36) AS \"36m\"," +
 		" string_agg(r.horizon_months || 'm', ', ' ORDER BY r.horizon_months) FILTER (WHERE r.status = 'incomplete') AS \"Gap\"," +
+		" string_agg(r.horizon_months || 'm: ' || r.entries, ', ' ORDER BY r.horizon_months) FILTER (WHERE r.entries > 0) AS \"Months counted\"," +
 		" max(r.note) AS \"Note\", m.period AS \"Newest month\", m.model_id AS \"Model id\"" +
-		" FROM monthly_report_v r" +
+		" FROM forward_log_record_v r" +
 		" LEFT JOIN (SELECT DISTINCT ON (book, model_id) book, model_id, name, period FROM forward_log_models_v ORDER BY book, model_id, period DESC) m" +
 		" ON m.book = r.book AND m.model_id = r.label" +
-		" WHERE r.section = 'record' GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id" +
-		" ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'operator', 'comparator'], r.book), 2"
+		" GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id" +
+		" ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'comparator'], r.book), 2"
 
 	headQuery = "SELECT entries AS \"Entries\", newest AS \"Newest\", coalesce(head, 'no entries yet') AS \"Log head\" FROM forward_log_head_v"
 )
@@ -105,7 +106,7 @@ func ranking(id uint32, title, book string, y int) *table.PanelBuilder {
 
 func record(y int) *table.PanelBuilder {
 	return grid(301, "Record, after tax, against the same dollars in the S&P 500 fund (points)", recordQuery, y, 12).
-		Description("The average of every month recorded so far, whatever month is selected. Blank until the first month reaches that age. " +
+		Description("Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. " +
 			"Gap names the ages at which a close, or what a stopped pick paid out, is missing.").
 		Decimals(1).
 		NoValue("")

@@ -5,7 +5,7 @@ So the account's dashboard and the datasource behind it are in an organization o
 
 ## What is there
 
-- Database login `grafana_schwab_ddowell` (timescaledb chart, `database.grafanaAccountUser`; migration 028): SELECT on `account_snapshots`, `position_snapshots`, `order_status_history`, `account_message_rejects`, `orders` and `transactions`, and (migration 032) on `candles` and `movers`, so that the account can be seen beside its market data, and (migration 052) on the monthly page's views `forward_log_models_v`, `forward_log_ranking_v`, `forward_log_head_v` and `monthly_report_v`. Nothing else.
+- Database login `grafana_schwab_ddowell` (timescaledb chart, `database.grafanaAccountUser`; migration 028): SELECT on `account_snapshots`, `position_snapshots`, `order_status_history`, `account_message_rejects`, `orders` and `transactions`, and (migration 032) on `candles` and `movers`, so that the account can be seen beside its market data, and (migration 052) on the monthly page's views `forward_log_models_v`, `forward_log_ranking_v`, `forward_log_head_v` and `forward_log_record_v`, which leaves the operator's picks out. Nothing else.
 - Its password: OpenBao `secret/data/schwab-ddowell/timescaledb/grafana_schwab_ddowell`, property `password`.
   Two readers: ExternalSecret `timescaledb-grafana-account-secret` in `schwab-ddowell` (CloudNativePG's managed role), and the Job below through `grafana-private-org-role` (Ansible, `openbao_setup`).
 - Job `grafana-private-org-schwab-ddowell` in `observability`, after each Argo CD sync (`templates/grafana-private-org.yaml`, script `files/grafana-private-org.sh`).

@@ -7,7 +7,7 @@ status: active
 domain: data-estate
 description:
   purpose: "Exactly what the monthly message shows: free entries' gate-passed lines, the holding scores of each model, mix and fund in points after tax against the S&P 500 fund, and the chain head."
-  usage: "Read by go-notify's monthly CronJob as monthly_report, and by the private Grafana's Monthly Ranking dashboard for the record, as grafana_schwab_ddowell (migrations/052_monthly_page.sql)."
+  usage: "Read by go-notify's monthly CronJob as monthly_report, the one login granted it (design section 4.7)."
   limitations: "Computes every holding score on each read (price_series once per symbol, its whole history read and then cut to the first reference date on); the account lines wait for market-data phase 26."
 servers:
   - server: timescaledb
@@ -32,7 +32,6 @@ customProperties:
   - property: readers
     value:
       - go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go)
-      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
   - property: clock
     value: { event: "period", receipt: none }
   - property: policy

@@ -1459,9 +1459,17 @@ grep -q "^$(sql "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM'
 grep -q '^New money|[0-9]*: 12m elastic net|untested|12.89|' "$work/page052.2099-04" \
   || fail "052: the record: $(cat "$work/page052.2099-04")"
 grep -q '|2099-01|m1$' "$work/page052.2099-04" || fail "052: the record does not say which model and month a line is: $(cat "$work/page052.2099-04")"
-grep -q '^Yours|Your picks|' "$work/page052.2099-04" || fail "052: the operator's line is missing from the record"
+grep -q '^New money|[0-9]*: 12m elastic net|.*|1m: 1|' "$work/page052.2099-04" || fail "052: the record does not count its months: $(cat "$work/page052.2099-04")"
+# The operator's picks are scored in the report (above) and nowhere in what this login can read.
+[ "$(page "SELECT string_agg(DISTINCT book, ',' ORDER BY book) FROM forward_log_record_v")" = "contribution,roth_monthly" ] || fail "052: the record's books: $(page "SELECT string_agg(DISTINCT book, ',') FROM forward_log_record_v")"
+[ "$(sql "SELECT count(*) FROM (SELECT book, label, horizon_months, points, entries, status FROM forward_log_report() WHERE section = 'record' AND book <> 'operator' EXCEPT ALL SELECT book, label, horizon_months, points, entries, status FROM forward_log_record_v) d")" = 0 ] || fail "052: the record differs from the report"
+for q in "SELECT count(*) FROM monthly_report_v" "SELECT count(*) FROM forward_log_report()"; do
+  if out="$(page "$q" 2>&1)"; then fail "052: the private Grafana can run: $q"; fi
+  grep -q "permission denied" <<<"$out" || fail "052: $q failed otherwise: $out"
+done
+if out="$(sql "SET ROLE grafana; SELECT count(*) FROM forward_log_record()" 2>&1)"; then fail "052: the main Grafana runs the record"; fi
 for t in forward_log_entries forward_log_lines forward_log_rankings forward_log_message_lines forward_log_events monthly_report_v \
-         forward_log_models_v forward_log_ranking_v forward_log_head_v; do
+         forward_log_models_v forward_log_ranking_v forward_log_head_v forward_log_record_v; do
   if out="$(sql "SET ROLE grafana; SELECT count(*) FROM $t" 2>&1)"; then fail "052: the main Grafana reads $t"; fi
   grep -q "permission denied" <<<"$out" || fail "052: reading $t failed otherwise: $out"
 done
@@ -1612,8 +1620,8 @@ m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(statement_(fetches|submis
 # 049 takes the price fingerprints away from the store, reading included.
 m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^(price_fetch_fingerprints|price_superseded_days):' | paste -sd ' ' -)"
 # 052 takes the forward log away from the main grafana, and its page's views from both (checked in its own section).
-m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_(models|ranking|head)_v:' | paste -sd ' ' -)"
-g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|lines|rankings|message_lines|events|models_v|ranking_v|head_v)|monthly_report_v):' | paste -sd ' ' -)"
+m_before="$(tr ' ' '\n' <<<"$m_before" | grep -v -E '^forward_log_(models|ranking|head|record)_v:' | paste -sd ' ' -)"
+g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(forward_log_(entries|lines|rankings|message_lines|events|models_v|ranking_v|head_v|record_v)|monthly_report_v):' | paste -sd ' ' -)"
 # 033 takes the live account's tables away from grafana (checked in its own section).
 g_before="$(tr ' ' '\n' <<<"$g_before" | grep -v -E '^(account_snapshots|position_snapshots|order_status_history|account_message_rejects|orders|transactions):SELECT$' | paste -sd ' ' -)"
 counts020() { sql "SELECT (SELECT count(*) FROM price_daily) || ' ' || (SELECT count(*) FROM quotes) || ' ' || (SELECT count(*) FROM candles)"; }
@@ -2292,7 +2300,7 @@ holds028() { sql "SELECT coalesce(string_agg(n.nspname || '.' || c.relname || ':
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE '\\_timescaledb%' AND n.nspname NOT LIKE 'timescaledb%'
     AND n.nspname NOT LIKE 'pg\\_%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND has_table_privilege('grafana_schwab_ddowell', c.oid, p.priv)"; }
-want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_ranking_v:SELECT public.monthly_report_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
+want028="public.account_message_rejects:SELECT public.account_snapshots:SELECT public.candles:SELECT public.forward_log_head_v:SELECT public.forward_log_models_v:SELECT public.forward_log_ranking_v:SELECT public.forward_log_record_v:SELECT public.movers:SELECT public.order_status_history:SELECT public.orders:SELECT public.position_snapshots:SELECT public.transactions:SELECT"
 [ "$(holds028)" = "$want028" ] || fail "028: the login holds: $(holds028)"
 [ "$(sql "SELECT concat_ws(' ', rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, (SELECT string_agg(s, ',' ORDER BY s) FROM unnest(rolconfig) s),
      (SELECT count(*) FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))) FROM pg_roles r WHERE rolname = 'grafana_schwab_ddowell'")" \

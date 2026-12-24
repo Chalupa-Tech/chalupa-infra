@@ -179,7 +179,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "schwab-account"
       },
-      "description": "The average of every month recorded so far, whatever month is selected. Blank until the first month reaches that age. Gap names the ages at which a close, or what a stopped pick paid out, is missing.",
+      "description": "Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. Gap names the ages at which a close, or what a stopped pick paid out, is missing.",
       "fieldConfig": {
         "defaults": {
           "decimals": 1,
@@ -198,7 +198,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE r.book WHEN 'contribution' THEN 'New money' WHEN 'roth_monthly' THEN 'Roth' WHEN 'operator' THEN 'Yours' ELSE 'Fund' END AS \"Book\", CASE WHEN r.book = 'operator' THEN 'Your picks' ELSE coalesce(m.name, r.label) END AS \"Model or fund\", r.stage AS \"Stage\", max(r.points) FILTER (WHERE r.horizon_months = 1) AS \"1m\", max(r.points) FILTER (WHERE r.horizon_months = 3) AS \"3m\", max(r.points) FILTER (WHERE r.horizon_months = 6) AS \"6m\", max(r.points) FILTER (WHERE r.horizon_months = 12) AS \"12m\", max(r.points) FILTER (WHERE r.horizon_months = 24) AS \"24m\", max(r.points) FILTER (WHERE r.horizon_months = 36) AS \"36m\", string_agg(r.horizon_months || 'm', ', ' ORDER BY r.horizon_months) FILTER (WHERE r.status = 'incomplete') AS \"Gap\", max(r.note) AS \"Note\", m.period AS \"Newest month\", m.model_id AS \"Model id\" FROM monthly_report_v r LEFT JOIN (SELECT DISTINCT ON (book, model_id) book, model_id, name, period FROM forward_log_models_v ORDER BY book, model_id, period DESC) m ON m.book = r.book AND m.model_id = r.label WHERE r.section = 'record' GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'operator', 'comparator'], r.book), 2",
+          "rawSql": "SELECT CASE r.book WHEN 'contribution' THEN 'New money' WHEN 'roth_monthly' THEN 'Roth' ELSE 'Fund' END AS \"Book\", coalesce(m.name, r.label) AS \"Model or fund\", r.stage AS \"Stage\", max(r.points) FILTER (WHERE r.horizon_months = 1) AS \"1m\", max(r.points) FILTER (WHERE r.horizon_months = 3) AS \"3m\", max(r.points) FILTER (WHERE r.horizon_months = 6) AS \"6m\", max(r.points) FILTER (WHERE r.horizon_months = 12) AS \"12m\", max(r.points) FILTER (WHERE r.horizon_months = 24) AS \"24m\", max(r.points) FILTER (WHERE r.horizon_months = 36) AS \"36m\", string_agg(r.horizon_months || 'm', ', ' ORDER BY r.horizon_months) FILTER (WHERE r.status = 'incomplete') AS \"Gap\", string_agg(r.horizon_months || 'm: ' || r.entries, ', ' ORDER BY r.horizon_months) FILTER (WHERE r.entries \u003e 0) AS \"Months counted\", max(r.note) AS \"Note\", m.period AS \"Newest month\", m.model_id AS \"Model id\" FROM forward_log_record_v r LEFT JOIN (SELECT DISTINCT ON (book, model_id) book, model_id, name, period FROM forward_log_models_v ORDER BY book, model_id, period DESC) m ON m.book = r.book AND m.model_id = r.label GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'comparator'], r.book), 2",
           "refId": "A"
         }
       ],

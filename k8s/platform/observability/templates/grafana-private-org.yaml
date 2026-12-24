@@ -69,7 +69,7 @@ spec:
             - name: DB_USER
               value: "grafana_schwab_ddowell"
             - name: DB_TABLES
-              value: "account_snapshots position_snapshots order_status_history account_message_rejects orders transactions candles movers forward_log_models_v forward_log_ranking_v forward_log_head_v monthly_report_v"
+              value: "account_snapshots position_snapshots order_status_history account_message_rejects orders transactions candles movers forward_log_models_v forward_log_ranking_v forward_log_head_v forward_log_record_v"
             - name: METRICS_UID
               value: "VictoriaMetrics"
             - name: METRICS_URL

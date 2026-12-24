@@ -211,6 +211,10 @@
     },
     {
       "kind": "view",
+      "name": "public.forward_log_record_v"
+    },
+    {
+      "kind": "view",
       "name": "public.headline_tagger_names"
     },
     {
