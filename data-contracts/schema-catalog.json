@@ -186,12 +186,24 @@
       "name": "public.forward_log_events"
     },
     {
+      "kind": "view",
+      "name": "public.forward_log_head_v"
+    },
+    {
       "kind": "table",
       "name": "public.forward_log_lines"
     },
     {
       "kind": "table",
       "name": "public.forward_log_message_lines"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_models_v"
+    },
+    {
+      "kind": "view",
+      "name": "public.forward_log_ranking_v"
     },
     {
       "kind": "table",
