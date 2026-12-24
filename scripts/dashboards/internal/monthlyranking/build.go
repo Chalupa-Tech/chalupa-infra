@@ -107,7 +107,8 @@ func ranking(id uint32, title, book string, y int) *table.PanelBuilder {
 func record(y int) *table.PanelBuilder {
 	return grid(301, "Record, after tax, against the same dollars in the S&P 500 fund (points)", recordQuery, y, 12).
 		Description("Each figure averages the recorded months that have reached that age, whatever month is selected; Months counted says how many. " +
-			"Gap names the ages at which a close, or what a stopped pick paid out, is missing.").
+			"Gap names the ages at which a close, or what a stopped pick paid out, is missing. " +
+			"Every line, a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on.").
 		Decimals(1).
 		NoValue("")
 }

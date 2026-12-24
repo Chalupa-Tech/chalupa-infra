@@ -18,7 +18,8 @@ func TestWording(t *testing.T) {
 	if w := advice.Find(out); w != nil {
 		t.Errorf("the page says %q", w)
 	}
-	for _, want := range []string{"**Untested**", "The app places no orders.", "about 1 chance in 10 to 1 in 5"} {
+	for _, want := range []string{"**Untested**", "The app places no orders.", "about 1 chance in 10 to 1 in 5",
+		"a Roth model's included, is taxed as in a taxable account: 28.4% of a gain under 12 months, 19.4% from 12 months on"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the page does not say %q", want)
 		}
