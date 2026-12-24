@@ -1,6 +1,6 @@
 #!/bin/sh
 # Creates or updates one private Grafana organization: the organization, its
-# PostgreSQL datasource, its dashboard and its home page. Run by the
+# PostgreSQL datasource, its dashboards and its home page. Run by the
 # grafana-private-org Job after each sync; a second run changes nothing.
 #
 # Not file provisioning: Grafana does not start when a provisioning file names
@@ -13,12 +13,13 @@
 # datasource or the dashboard is written),
 # DS_UID, DS_NAME, DB_URL, DB_NAME, DB_USER, DB_KV_PATH,
 # DB_TABLES (the tables it must be able to read), METRICS_UID, METRICS_URL,
-# DASHBOARD_FILE,
+# DASHBOARD_FILES (separated by spaces; the first is the home page),
 # WAIT_TRIES and WAIT_SECONDS (how long to wait for each dependency).
 # No secret is printed or passed as an argument.
 set -eu
 : "${ORG_ID:?set grafanaPrivateOrg.id in values.yaml}"
 : "${DB_TABLES:?name the tables the login must read}"
+: "${DASHBOARD_FILES:?name the dashboards}"
 
 GRAFANA_URL="${GRAFANA_URL:-http://observability-grafana.observability.svc.cluster.local}"
 BAO_ADDR="${BAO_ADDR:-http://openbao.openbao.svc.cluster.local:8200}"
@@ -161,16 +162,20 @@ metrics_answer() {
 wait_for "the metrics store behind $METRICS_UID" metrics_answer
 echo "datasource $METRICS_UID: has metrics"
 
-# ----- The dashboard and the home page -----
-jq '{dashboard: (. + {id: null}), overwrite: true, message: "grafana-private-org Job"}' "$DASHBOARD_FILE" >"$work/dash.json"
-call "$work/org" POST "$GRAFANA_URL/api/dashboards/db" "$work/dash.json"
-[ "$status" = 200 ] || refused "writing the dashboard"
-dash_uid="$(jq -r '.uid // empty' "$work/body")"
-[ -n "$dash_uid" ] || fail "Grafana gave no uid for the dashboard"
-echo "dashboard $dash_uid: written"
+# ----- The dashboards and the home page -----
+home=""
+for file in $DASHBOARD_FILES; do
+  jq '{dashboard: (. + {id: null}), overwrite: true, message: "grafana-private-org Job"}' "$file" >"$work/dash.json"
+  call "$work/org" POST "$GRAFANA_URL/api/dashboards/db" "$work/dash.json"
+  [ "$status" = 200 ] || refused "writing the dashboard in $file"
+  dash_uid="$(jq -r '.uid // empty' "$work/body")"
+  [ -n "$dash_uid" ] || fail "Grafana gave no uid for the dashboard in $file"
+  echo "dashboard $dash_uid: written"
+  home="${home:-$dash_uid}"
+done
 
 # Without it the organization opens on the main organization's home dashboard, whose datasources it does not have.
-jq -n --arg uid "$dash_uid" '{homeDashboardUID: $uid}' >"$work/prefs.json"
+jq -n --arg uid "$home" '{homeDashboardUID: $uid}' >"$work/prefs.json"
 call "$work/org" PATCH "$GRAFANA_URL/api/org/preferences" "$work/prefs.json"
 [ "$status" = 200 ] || refused "setting the home dashboard"
 echo "ok"

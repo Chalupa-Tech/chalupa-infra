@@ -5,12 +5,14 @@ So the account's dashboard and the datasource behind it are in an organization o
 
 ## What is there
 
-- Database login `grafana_schwab_ddowell` (timescaledb chart, `database.grafanaAccountUser`; migration 028): SELECT on `account_snapshots`, `position_snapshots`, `order_status_history`, `account_message_rejects`, `orders` and `transactions`, and (migration 032) on `candles` and `movers`, so that the account can be seen beside its market data. Nothing else.
+- Database login `grafana_schwab_ddowell` (timescaledb chart, `database.grafanaAccountUser`; migration 028): SELECT on `account_snapshots`, `position_snapshots`, `order_status_history`, `account_message_rejects`, `orders` and `transactions`, and (migration 032) on `candles` and `movers`, so that the account can be seen beside its market data, and (migration 052) on the monthly page's views `forward_log_models_v`, `forward_log_ranking_v`, `forward_log_head_v` and `monthly_report_v`. Nothing else.
 - Its password: OpenBao `secret/data/schwab-ddowell/timescaledb/grafana_schwab_ddowell`, property `password`.
   Two readers: ExternalSecret `timescaledb-grafana-account-secret` in `schwab-ddowell` (CloudNativePG's managed role), and the Job below through `grafana-private-org-role` (Ansible, `openbao_setup`).
 - Job `grafana-private-org-schwab-ddowell` in `observability`, after each Argo CD sync (`templates/grafana-private-org.yaml`, script `files/grafana-private-org.sh`).
-  It creates or updates the organization, its two datasources (`schwab-account`, and the metrics store as `VictoriaMetrics`), its dashboard and its home page through Grafana's API, and fails if the datasource cannot read the account tables.
-- The dashboard is generated: `scripts/dashboards/internal/schwabaccount` to `files/private-orgs/schwab-account.json`.
+  It creates or updates the organization, its two datasources (`schwab-account`, and the metrics store as `VictoriaMetrics`), its dashboards and its home page through Grafana's API, and fails if the datasource cannot read what they show.
+- The dashboards are generated: `scripts/dashboards/internal/schwabaccount` to `files/private-orgs/schwab-account.json` (the home page), and `scripts/dashboards/internal/monthlyranking` to `files/private-orgs/monthly-ranking.json`.
+  The second is the page go-notify's monthly message links to (`monthly.pageUrl` in its chart, which names this organization's id): the month's whole ranking and the record, from the forward log.
+  The main organization's login lost the forward log in migration 052.
   A change made in Grafana is overwritten by the next sync.
 
 The Job exists because the organization cannot be provisioned from files: Grafana's provisioning returns an error when a file names an organization that does not exist, so a Grafana that lost its volume could not start.

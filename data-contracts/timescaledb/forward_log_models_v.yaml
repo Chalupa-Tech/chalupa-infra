@@ -1,0 +1,67 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: timescaledb.market.public.forward_log_models_v
+name: forward_log_models_v
+version: 1.0.0
+status: proposed
+domain: data-estate
+description:
+  purpose: "What each month of the forward log recorded: one row per model or mix, with its stage and how many names it ranked and would hold."
+  usage: "The monthly page's table of recorded models and its list of months."
+  limitations: "The comparator funds are left out; an entry with a tag that is not free is listed with names_shown false."
+servers:
+  - server: timescaledb
+    type: postgresql
+    host: timescaledb-rw.schwab-ddowell.svc
+    port: 5432
+    database: market
+    schema: public
+schema:
+  - name: forward_log_models_v
+    physicalName: public.forward_log_models_v
+    physicalType: view # a definition, no rows of its own
+    properties:
+      - { name: period, physicalType: text, description: "the month, YYYY-MM" }
+      - { name: book, physicalType: text, description: "contribution or roth_monthly" }
+      - { name: number, physicalType: int8, description: "its number in the book that month, from 1: by place, then model id" }
+      - { name: model_id, physicalType: text, description: "the trial id, or equal_weight_mix:<hash of its definition>" }
+      - { name: name, physicalType: text, description: "number, months ahead and kind of model; unique in a book and month" }
+      - { name: stage, physicalType: text, description: "untested until a stage has passed" }
+      - { name: counted, physicalType: bool, description: "whether the model is a counted trial" }
+      - { name: recorded_at, physicalType: timestamptz, description: "when the entry was recorded" }
+      - { name: names_shown, physicalType: bool, description: "whether its names may be shown: every data tag is free" }
+      - { name: picks, physicalType: int8, description: "how many names it would hold" }
+      - { name: ranked, physicalType: int8, description: "how many names it ranked" }
+      - { name: entry_id, physicalType: uuid, description: "its forward_log_entries row" }
+slaProperties:
+  - { property: retention, value: unlimited, description: a view; it follows its tables }
+customProperties:
+  - property: replaceability
+    value: derived # from the forward log
+  - property: producer
+    value: none # a view (migrations/052_monthly_page.sql)
+  - property: transport
+    value: direct # SQL view, no transport
+  - property: readers
+    value:
+      - the private Grafana organization's Monthly Ranking dashboard, as grafana_schwab_ddowell (scripts/dashboards/internal/monthlyranking)
+  - property: clock
+    value: { event: "period", receipt: "recorded_at" }
+  - property: policy
+    value:
+      retention: { declared: none (migrations/052_monthly_page.sql), live: none }
+      compression: none
+  - property: aging
+    value: [{ tier: hot, until: "follows its tables" }]
+  - property: quality
+    value: { completeness: "every entry but the funds'", timeliness: none, uniqueness: "(period, book, number), and so (period, book, name)", validity: "a view over insert-only tables (migrations DB test)" }
+  - property: backup
+    value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
+  - property: lossSignal
+    value: { signal: "none", alert: "none" }
+  - property: alerts
+    value: none
+  - property: sensitivity
+    value: public market data
+  - property: measure
+    value: { kind: view, target: public.forward_log_models_v }

@@ -44,6 +44,8 @@ env:
     value: {{ .Values.notifications.monthly.threadId | quote }}
   - name: NOTIFY_MONTHLY_ENABLED
     value: {{ .Values.monthly.enabled | quote }}
+  - name: NOTIFY_MONTHLY_PAGE_URL
+    value: {{ .Values.monthly.pageUrl | quote }}
   # pgx reads the PG* variables, so the password is never part of a URL.
   - name: PGHOST
     value: {{ .Values.database.host | quote }}

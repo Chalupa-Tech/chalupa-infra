@@ -26,6 +26,10 @@ morning:
 # seen the layout and a production model is recorded (data-estate phase 1u).
 monthly:
   enabled: false
+  # The month's whole ranking, in the private Grafana organization (orgId is
+  # grafanaPrivateOrg.id in the observability chart). The message's title links
+  # to it; go-notify adds the month. Read from the release after v0.15.1 on.
+  pageUrl: "https://grafana.chalupatech.com/d/monthly-ranking?orgId=2"
   # 09:45 New York: after the first open, when no entry for the month can
   # be written any more (the app also refuses to send before 09:30).
   schedule: "45 9 1-7 * *"
