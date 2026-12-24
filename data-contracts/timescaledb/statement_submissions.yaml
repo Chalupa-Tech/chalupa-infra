@@ -6,7 +6,7 @@ version: 1.0.0
 status: active
 domain: market-data
 description:
-  purpose: "Each filing that has statement values: its form, dates and when the SEC accepted it (acceptanceDateTime). That is not when a reader could have had its values: statement_facts.known_at is."
+  purpose: "Each filing that has statement values: its form, dates and when the SEC accepted it (acceptanceDateTime). That is not when a reader could have had its values: statement_facts.known_at estimates that, within the limits its contract gives."
   usage: "Read through statement_facts (accepted_at, known_at)."
   limitations: "Created by migration 047_statement_values.sql. Only filings that companyfacts lists values for. The first reading of a row is kept. accession is the number without its dashes. A filing of several filers has a row for each."
 servers:
@@ -50,7 +50,7 @@ customProperties:
   - property: aging
     value: [{ tier: hot, until: forever }, { tier: deleted, after: never }]
   - property: quality
-    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "as of the last bulk load while statementsLive.enabled is false in the go-event-feed chart, as it was at the collection of 2026-12-24; when it is true, for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live asks for a report again until the SEC lists its values, an hour apart at most unless the SEC blocks or throttles us, with no deadline; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "(cik, accession)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
+    value: { completeness: "a filer is whole only when stored plus unchanged equals the facts a separate counter found in the source file (statement_fetch_counts, a row with whole = true); a filer without that row is not", timeliness: "each filer as of the last bulk load that took it (its newest whole row in statement_fetch_counts, dated by statement_fetches.received_at; a load can be of a few filers) while statementsLive.enabled is false in the go-event-feed chart, as it was at the collection of 2026-12-24; when it is true, for the filings the pollers watch (S&P 500, watchlist, holdings) statements-live asks for a report again until the SEC lists its values, an hour apart at most unless the SEC blocks or throttles us, with no deadline; any other filer's new reports come with the next bulk load, which is started by hand and takes the filers with a security id", uniqueness: "(cik, accession)", validity: "the consumer refuses a message whose fields do not parse (marketstore_edgar_messages_skipped_total)" }
   - property: backup
     value: "timescaledb-daily CNPG ScheduledBackup to MinIO s3://cnpg-backups, 14-day retention, and its nightly off-site copy to B2"
   - property: lossSignal
