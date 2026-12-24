@@ -133,7 +133,7 @@ put_datasource() { # uid, body file
 put_datasource "$DS_UID" "$work/ds.json"
 
 # Grafana's own health check only connects. This asks, through the datasource, who it is and what it can read: the
-# login and its grants arrive separately (CloudNativePG and migrations 028 and 032).
+# login and its grants arrive separately (CloudNativePG and migrations 028, 032 and 052).
 jq -n --arg uid "$DS_UID" --arg tables "$DB_TABLES" '{from: "now-1h", to: "now", queries: [{
     refId: "A", datasource: {uid: $uid, type: "grafana-postgresql-datasource"}, format: "table",
     rawSql: "SELECT current_user::text AS login, count(*) FILTER (WHERE has_table_privilege(t, \u0027SELECT\u0027)) = count(*) AS reads FROM unnest(string_to_array(\u0027\($tables)\u0027, \u0027 \u0027)) t"}]}' \

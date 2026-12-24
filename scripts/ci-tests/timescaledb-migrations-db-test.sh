@@ -1458,6 +1458,7 @@ grep -q "^$(sql "SELECT to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM'
 [ "$(grep -c 'no ranking recorded for this month' "$work/page052.2099-04")" = 1 ] || fail "052: the Roth book without a ranking does not say so"
 grep -q '^New money|[0-9]*: 12m elastic net|untested|12.89|' "$work/page052.2099-04" \
   || fail "052: the record: $(cat "$work/page052.2099-04")"
+grep -q '|2099-01|m1$' "$work/page052.2099-04" || fail "052: the record does not say which model and month a line is: $(cat "$work/page052.2099-04")"
 grep -q '^Yours|Your picks|' "$work/page052.2099-04" || fail "052: the operator's line is missing from the record"
 for t in forward_log_entries forward_log_lines forward_log_rankings forward_log_message_lines forward_log_events monthly_report_v \
          forward_log_models_v forward_log_ranking_v forward_log_head_v; do

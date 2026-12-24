@@ -49,7 +49,8 @@ const (
 
 	// recordQuery reads the report once: it works out every score each time.
 	// A model is named as in its newest month. A horizon with a close missing
-	// has no figure and is named under Gap.
+	// has no figure and is named under Gap. A model replaced by another of its
+	// kind can share its name: the newest month and the id tell them apart.
 	recordQuery = "SELECT CASE r.book WHEN 'contribution' THEN 'New money' WHEN 'roth_monthly' THEN 'Roth' WHEN 'operator' THEN 'Yours' ELSE 'Fund' END AS \"Book\"," +
 		" CASE WHEN r.book = 'operator' THEN 'Your picks' ELSE coalesce(m.name, r.label) END AS \"Model or fund\", r.stage AS \"Stage\"," +
 		" max(r.points) FILTER (WHERE r.horizon_months = 1) AS \"1m\"," +
@@ -59,11 +60,11 @@ const (
 		" max(r.points) FILTER (WHERE r.horizon_months = 24) AS \"24m\"," +
 		" max(r.points) FILTER (WHERE r.horizon_months = 36) AS \"36m\"," +
 		" string_agg(r.horizon_months || 'm', ', ' ORDER BY r.horizon_months) FILTER (WHERE r.status = 'incomplete') AS \"Gap\"," +
-		" max(r.note) AS \"Note\"" +
+		" max(r.note) AS \"Note\", m.period AS \"Newest month\", m.model_id AS \"Model id\"" +
 		" FROM monthly_report_v r" +
-		" LEFT JOIN (SELECT DISTINCT ON (book, model_id) book, model_id, name FROM forward_log_models_v ORDER BY book, model_id, period DESC) m" +
+		" LEFT JOIN (SELECT DISTINCT ON (book, model_id) book, model_id, name, period FROM forward_log_models_v ORDER BY book, model_id, period DESC) m" +
 		" ON m.book = r.book AND m.model_id = r.label" +
-		" WHERE r.section = 'record' GROUP BY r.book, r.label, r.stage, m.name" +
+		" WHERE r.section = 'record' GROUP BY r.book, r.label, r.stage, m.name, m.period, m.model_id" +
 		" ORDER BY array_position(ARRAY['contribution', 'roth_monthly', 'operator', 'comparator'], r.book), 2"
 
 	headQuery = "SELECT entries AS \"Entries\", newest AS \"Newest\", coalesce(head, 'no entries yet') AS \"Log head\" FROM forward_log_head_v"

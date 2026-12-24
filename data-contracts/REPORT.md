@@ -44,14 +44,14 @@ A column or list marked *claimed* is what the contracts say, and is checked agai
 | [finra_short_interest_latest](#timescaledb-market-public-finra-short-interest-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
 | [finra_short_volume](#timescaledb-market-public-finra-short-volume) | timescaledb | refetchable-until FINRA's rolling one-year API window ends | ~7,102,299 | - | 1.7 GiB | - | unlimited | - | - | **none** | alerted |
 | [finra_short_volume_latest](#timescaledb-market-public-finra-short-volume-latest) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | alerted |
-| [forward_log_entries](#timescaledb-market-public-forward-log-entries) | timescaledb | irreplaceable | 0 | - | 40 KiB | - | unlimited | - | - | 3 | alerted |
+| [forward_log_entries](#timescaledb-market-public-forward-log-entries) | timescaledb | irreplaceable | 0 | - | 40 KiB | - | unlimited | - | - | 4 | alerted |
 | [forward_log_events](#timescaledb-market-public-forward-log-events) | timescaledb | derived | 2 | - | 48 KiB | - | unlimited | - | - | 1 | **none** |
 | [forward_log_head_v](#timescaledb-market-public-forward-log-head-v) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 1 | **none** |
-| [forward_log_lines](#timescaledb-market-public-forward-log-lines) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 2 | alerted |
+| [forward_log_lines](#timescaledb-market-public-forward-log-lines) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 3 | alerted |
 | [forward_log_message_lines](#timescaledb-market-public-forward-log-message-lines) | timescaledb | irreplaceable | 0 | - | 16 KiB | - | unlimited | - | - | 2 | alerted |
 | [forward_log_models_v](#timescaledb-market-public-forward-log-models-v) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 1 | **none** |
 | [forward_log_ranking_v](#timescaledb-market-public-forward-log-ranking-v) | timescaledb | derived | not read | not read | not read | not read | unlimited | - | - | 1 | **none** |
-| [forward_log_rankings](#timescaledb-market-public-forward-log-rankings) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 2 | alerted |
+| [forward_log_rankings](#timescaledb-market-public-forward-log-rankings) | timescaledb | irreplaceable | 0 | - | 24 KiB | - | unlimited | - | - | 3 | alerted |
 | [headline_tagger_names](#timescaledb-market-public-headline-tagger-names) | timescaledb | derived | - | - | - | - | unlimited | - | - | 1 | **none** |
 | [headline_tags](#timescaledb-market-public-headline-tags) | timescaledb | derived | 158,311 | 7,567 | 48 MiB | ~2.3 MiB | unlimited | - | - | 1 | alerted |
 | [headlines_tagged](#timescaledb-market-public-headlines-tagged) | timescaledb | derived | - | - | - | - | unlimited | - | - | **none** | **none** |
@@ -1906,7 +1906,7 @@ Limitations: entry_hash is computed and checked by the rig, not the database; th
 | Replaceability | irreplaceable |
 | Producer | Chalupa-Tech/py-ranking-rig rig/forwardlog.py (rig record, rig verify-log), as forward_log_writer |
 | Transport | direct |
-| Readers | the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql, 035_forward_log_models.sql); go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go); rig verify-log and rig record (the chain head), as forward_log_writer |
+| Readers | the private Grafana's Monthly Ranking dashboard, through the three forward_log_*_v views (migrations/052_monthly_page.sql); the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql, 035_forward_log_models.sql); go-notify RUN_MODE=monthly, as monthly_report through monthly_report_v (internal/store/monthly.go); rig verify-log and rig record (the chain head), as forward_log_writer |
 | Clock | event: period, receipt: recorded_at (the inserting transaction's time, enforced) |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -2018,7 +2018,7 @@ Limitations: Written only with their entry; a row for an existing entry is refus
 | Replaceability | irreplaceable |
 | Producer | Chalupa-Tech/py-ranking-rig rig/forwardlog.py (rig record, rig verify-log), as forward_log_writer |
 | Transport | direct |
-| Readers | the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql); rig verify-log, as forward_log_writer |
+| Readers | the private Grafana's Monthly Ranking dashboard, through forward_log_models_v, which counts them (migrations/052_monthly_page.sql); the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql); rig verify-log, as forward_log_writer |
 | Clock | event: the entry's period, receipt: the entry's recorded_at |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
@@ -2166,7 +2166,7 @@ Limitations: Written only with their entry; a row for an existing entry is refus
 | Replaceability | irreplaceable |
 | Producer | Chalupa-Tech/py-ranking-rig rig/forwardlog.py (rig record, rig verify-log), as forward_log_writer |
 | Transport | direct |
-| Readers | the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql); rig verify-log, as forward_log_writer |
+| Readers | the private Grafana's Monthly Ranking dashboard, through forward_log_ranking_v, and counted in forward_log_models_v (migrations/052_monthly_page.sql); the holding scores and the monthly message, through forward_log_report() as forward_log_scorer (migrations/018_forward_log.sql); rig verify-log, as forward_log_writer |
 | Clock | event: the entry's period, receipt: the entry's recorded_at |
 | Policy | retention: (declared: none (migrations/018_forward_log.sql), live: none), compression: none |
 | Aging | tier: hot, until: forever; tier: deleted, after: never |
