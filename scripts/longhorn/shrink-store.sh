@@ -12,9 +12,10 @@
 #                  its nightly backups in MinIO stay.
 #
 # The app's auto-sync is paused meanwhile. If a step fails, it is resumed and the
-# store comes back on the claim it has, except between the old claim and the new
-# one: there ArgoCD would make an empty one, so the script leaves the pause on
-# and prints the commands that finish.
+# store comes back on the claim it has. Two exceptions: between the old claim and
+# the new one ArgoCD would make an empty one, so the script leaves the pause on
+# and prints the commands that finish; and traces, once their claim is deleted,
+# come back empty, as they would have.
 #
 # Usage, from an up-to-date checkout:
 #   [KUBECTL="sudo -u <admin> kubectl --kubeconfig=<file>"] \
@@ -27,10 +28,10 @@ TRIES="${TRIES:-120}"
 ns=observability
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 case "${1:-}" in
-  logs)    app=victoria-logs   claim=server-volume-victoria-logs-victoria-logs-single-server-0 owner=statefulset/victoria-logs-victoria-logs-single-server pods=app.kubernetes.io/name=victoria-logs-single group=backup-7d size=3Gi
+  logs)    app=victoria-logs at=victoria-logs-single.server.persistentVolume.size claim=server-volume-victoria-logs-victoria-logs-single-server-0 owner=statefulset/victoria-logs-victoria-logs-single-server pods=app.kubernetes.io/name=victoria-logs-single group=backup-7d size=3Gi
            probe='test -d partitions' as='runAsUser: 1000, fsGroup: 2000' ;;
-  traces)  app=victoria-traces claim=server-volume-victoria-traces-vt-single-server-0 owner=statefulset/victoria-traces-vt-single-server pods=app.kubernetes.io/name=vt-single group=backup-7d size=3Gi probe='' as='' ;;
-  grafana) app=observability   claim=observability-grafana owner=deployment/observability-grafana pods=app.kubernetes.io/name=grafana group=backup-14d size=2Gi
+  traces)  app=victoria-traces at=victoria-traces-single.server.persistentVolume.size claim=server-volume-victoria-traces-vt-single-server-0 owner=statefulset/victoria-traces-vt-single-server pods=app.kubernetes.io/name=vt-single group=backup-7d size=3Gi probe='' as='' ;;
+  grafana) app=observability at=victoria-metrics-k8s-stack.grafana.persistence.size claim=observability-grafana owner=deployment/observability-grafana pods=app.kubernetes.io/name=grafana group=backup-14d size=2Gi
            probe='test -s grafana.db' as='runAsUser: 472, runAsGroup: 472, fsGroup: 472' ;;
   *) echo "usage: $0 logs|traces|grafana" >&2; exit 2 ;;
 esac
@@ -72,22 +73,46 @@ sys.exit(datetime.datetime.now(datetime.timezone.utc) - at > datetime.timedelta(
 
 app_state="$(k -n argocd get application "$app" -o jsonpath='{.status.sync.revision} operation={.operation} phase={.status.operationState.phase} enabled={.spec.syncPolicy.automated.enabled}')" || refuse "cannot read the app $app"
 rev="${app_state%% *}"
+[[ "$rev" =~ ^[0-9a-f]{40}$ ]] || refuse "ArgoCD names no commit for $app (${rev:-none})"
 [[ "$app_state" != *"enabled=false"* ]] || refuse "$app is paused already; somebody is working on it"
 [[ "$app_state" == *" operation= "* && "$app_state" != *"phase=Running"* ]] || refuse "$app is syncing; try again in a minute"
 in_git="$(git -C "$root" show "$rev:k8s/platform/$app/values.yaml" 2>/dev/null)" || refuse "this checkout does not have the commit ArgoCD is at ($rev): git fetch"
-grep -qE "^ +size: $size\$" <<<"$in_git" || refuse "ArgoCD is at $rev, which does not have size: $size for $app yet"
+# The value at that one path: another `size:` in the file is not the claim's.
+git_size="$(python3 -I -c '
+import re, sys
+path, want = [], sys.argv[1].split(".")
+for line in sys.stdin:
+    m = re.match(r"( *)([\w.-]+):(?:\s+([^#\s]+))?", line)
+    if not m: continue
+    while path and path[-1][0] >= len(m[1]): path.pop()
+    path.append((len(m[1]), m[2]))
+    if [k for _, k in path] == want: print(m[3] or "")' "$at" <<<"$in_git")" || refuse "cannot read $at in the values of $app"
+[[ "$git_size" == "$size" ]] || refuse "ArgoCD is at $rev, where $at is ${git_size:-not set}, not $size"
 
+if [[ -z "$probe" ]]; then
+  policy="$(k get pv "$old_pv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')" || refuse "cannot read the volume $old_pv"
+  [[ "$policy" == Delete ]] || refuse "the volume $old_pv would stay when its claim goes ($policy, not Delete)"
+fi
 if [[ -n "$probe" ]]; then what="its files are copied, and the old volume $old_pv is kept"; else what="it starts EMPTY, and the old volume $old_pv is DELETED (last backup $last)"; fi
 echo "$claim goes from $old_size to $size: $what."
 read -r -p "Type $store to go on: " answer || true
 [[ "${answer:-}" == "$store" ]] || refuse "not confirmed"
 
 # --- pause, and always resume unless it would make an empty claim ------------
-paused="" between=""
+paused="" between="" copy="" emptied=""
+# The half-made copy: it was never the store's data. Never the old volume.
+drop_copy() {
+  local pv
+  kn delete job "$copy" --ignore-not-found || return 1
+  pv="$(kn get pvc "$copy" --ignore-not-found -o jsonpath='{.spec.volumeName}')" || return 1
+  if [[ -n "$pv" && "$pv" != "$old_pv" ]]; then k patch pv "$pv" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' || return 1; fi
+  kn delete pvc "$copy" --ignore-not-found
+}
 resume() {
-  k -n argocd patch application "$app" --type merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":true}}}}'
-  k -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite
-  paused=""
+  # Joined: `set -e` does not hold inside a function called with `||`.
+  k -n argocd patch application "$app" --type merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":true}}}}' \
+    && k -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite \
+    && paused=""
 }
 finish() {
   local code=$?
@@ -95,10 +120,11 @@ finish() {
     echo "STOPPED between the two claims; $app stays paused so that no empty claim is made. Both volumes still exist." >&2
     echo "$between" >&2
   elif [[ -n "$paused" ]]; then
-    echo "STOPPED: resuming $app; the store comes back on the claim it has" >&2
-    if [[ -n "$probe" ]]; then kn delete job "$store-shrink" --ignore-not-found || true; fi
+    if [[ -n "$emptied" ]]; then echo "STOPPED after the old claim was deleted: resuming $app; the store comes back EMPTY" >&2
+    else echo "STOPPED: resuming $app; the store comes back on the claim it has" >&2; fi
+    if [[ -n "$copy" ]]; then drop_copy || echo "the claim $copy and its volume are left: delete both" >&2; fi
     if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=1 || true; fi
-    resume || echo "resume FAILED: see docs/runbooks/argocd-pause-app.md" >&2
+    resume || echo "resume FAILED, $app may still be paused and the store down: see docs/runbooks/argocd-pause-app.md" >&2
   fi
   exit "$code"
 }
@@ -119,6 +145,7 @@ wait_for "the store's pod to go" pods_gone
 if [[ -z "$probe" ]]; then
   say "deleting the old claim, and its volume with it"
   kn delete pvc "$claim"
+  emptied=1
   wait_for "the old volume to go" gone get pv "$old_pv"
 else
   tmp="$store-shrink"
@@ -129,6 +156,7 @@ else
   [[ -n "$class" && -n "$image" ]]
   say "copying the files"
   kn delete job "$tmp" --ignore-not-found
+  copy="$tmp"
   kn create -f - <<YAML
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -158,18 +186,19 @@ spec:
             - |
               list() {
                 cd "\$1"
-                find . -path ./lost+found -prune -o -print | sort
-                find . -path ./lost+found -prune -o -type f -exec sha256sum {} + | sort -k2
+                # No pipes: the shell would not see find or sha256sum fail.
+                find . -path ./lost+found -prune -o -print >/tmp/names
+                find . -path ./lost+found -prune -o -type f -print >/tmp/files
+                find . -path ./lost+found -prune -o -type f -exec sha256sum {} + >/tmp/sums
+                test "\$(wc -l </tmp/files)" -eq "\$(wc -l </tmp/sums)"
+                sort /tmp/names >"\$2"; sort -k2 /tmp/sums >>"\$2"
               }
               cd /old
               $probe
-              for f in * .[!.]*; do
-                if [ "\$f" = lost+found ] || [ ! -e "\$f" ]; then continue; fi
-                cp -a "\$f" /new/
-              done
-              list /old >/tmp/old; list /new >/tmp/new
+              find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec cp -a {} /new/ \;
+              list /old /tmp/old; list /new /tmp/new
               cmp /tmp/old /tmp/new
-              echo "copied and compared: \$(grep -c "^[0-9a-f]\{64\} " /tmp/old) files"
+              echo "copied and compared: \$(wc -l </tmp/sums) files"
           resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 256Mi}}
           volumeMounts:
             - {name: old, mountPath: /old, readOnly: true}
@@ -184,7 +213,7 @@ YAML
   wait_for "the copy to end" job_over
   kn logs "job/$tmp" --tail=20 || true
   if [[ "$(kn get job "$tmp" -o jsonpath='{.status.succeeded}')" != 1 ]]; then
-    echo "the copy FAILED; the store goes back to its old volume. Then delete the claim $tmp." >&2
+    echo "the copy FAILED; the store goes back to its old volume." >&2
     exit 1
   fi
   new_pv="$(kn get pvc "$tmp" -o jsonpath='{.spec.volumeName}')"
@@ -204,25 +233,32 @@ json.dump({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
   "metadata": {"name": m["name"], "namespace": m["namespace"], "labels": m["labels"], "annotations": keep},
   "spec": {"accessModes": ["ReadWriteOnce"], "storageClassName": old["spec"]["storageClassName"], "volumeName": pv,
            "resources": {"requests": {"storage": size}}}}, sys.stdout)' "$new_pv" "$size" >"$manifest"
-  chmod 644 "$manifest"
   # Bound to this claim's name beforehand, so that no other claim can take it.
   ref="{\"spec\":{\"claimRef\":{\"apiVersion\":\"v1\",\"kind\":\"PersistentVolumeClaim\",\"namespace\":\"$ns\",\"name\":\"$claim\",\"uid\":null,\"resourceVersion\":null}}}"
   say "swapping the claims"
   kn delete job "$tmp"
   kn delete pvc "$tmp"
+  copy=""
   start=""
   if [[ "$store" == grafana ]]; then start="
   ${KUBECTL_CMD[*]} -n $ns scale $owner --replicas=1"; fi
-  between="Finish with these, in order (the first may say NotFound):
-  ${KUBECTL_CMD[*]} -n $ns delete pvc $claim
+  finish_with="
   ${KUBECTL_CMD[*]} patch pv $new_pv --type=merge -p '$ref'
-  ${KUBECTL_CMD[*]} create -f $manifest$start
+  ${KUBECTL_CMD[*]} create -f - <$manifest$start
 then resume $app: docs/runbooks/argocd-pause-app.md"
+  between="Finish with these, in order (the first may say NotFound):
+  ${KUBECTL_CMD[*]} -n $ns delete pvc $claim$finish_with"
   kn delete pvc "$claim"
+  # Never again told to delete it: from here the name may be the new claim's.
+  between="Finish with these, in order (AlreadyExists from create is fine):$finish_with"
   k patch pv "$new_pv" --type=merge -p "$ref"
-  k create -f "$manifest"
-  wait_for "the new claim to be bound" claim_is
+  # On stdin: another user's kubectl (sudo) cannot read this user's files.
+  k create -f - <"$manifest"
   between=""
+  # The old volume stays, detached: out of its groups, or the weekly trim fails
+  # on it and the nightly backup goes on copying it. Its backups stay.
+  k -n longhorn-system label volumes.longhorn.io "$old_pv" "recurring-job-group.longhorn.io/$group-" \
+    || echo "WARNING: take the label recurring-job-group.longhorn.io/$group off the volume $old_pv before Sunday's trim" >&2
 fi
 say "starting the store and resuming $app"
 if [[ "$store" == grafana ]]; then kn scale "$owner" --replicas=1; fi
@@ -235,9 +271,9 @@ kn rollout status "$owner" --timeout=10m
 wait_for "the new volume to be healthy" volume_healthy
 [[ "$(kn get pvc "$claim" -o jsonpath="{.metadata.labels.recurring-job-group\.longhorn\.io/$group}")" == enabled ]] \
   || { echo "$claim is not in $group: see docs/runbooks/longhorn-backups.md" >&2; exit 1; }
-say "a first backup of the new volume, so that LonghornBackupMissing stays quiet"
-k -n longhorn-system create job "shrink-$store-$(date +%s)" --from="cronjob/backup-daily-${group#backup-}"
-echo "DONE: $claim is $size, bound and healthy."
+# No backup now: the Job takes the whole group, and each run drops the oldest
+# backup of every other volume in it.
+echo "DONE: $claim is $size, bound and healthy. Its first backup is tonight's; LonghornBackupMissing can fire for it until then."
 if [[ -n "$probe" ]]; then
   echo "Look at the store in Grafana. The old volume still holds its promised space; this deletes it for good:"
   echo "  ${KUBECTL_CMD[*]} patch pv $old_pv --type=merge -p '{\"spec\":{\"persistentVolumeReclaimPolicy\":\"Delete\"}}'"
