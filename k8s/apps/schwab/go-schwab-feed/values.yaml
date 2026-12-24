@@ -16,6 +16,7 @@ affinity:
               operator: In
               values: [site-dpi]
 # The live poller alone (the Rollout). Empty: it takes `affinity` above, as the CronJobs do.
+# Moving it off site-dpi also takes an EXEMPT entry in scripts/ci-tests/schwab-site-affinity-test.py.
 liveAffinity: {}
 
 nats:
