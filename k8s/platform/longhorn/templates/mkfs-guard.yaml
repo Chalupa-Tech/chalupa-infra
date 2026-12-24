@@ -87,10 +87,6 @@ spec:
     spec:
       backoffLimit: 1
       activeDeadlineSeconds: 120
-      # One failed run must not stay on as a firing CronJobFailed: the history limit keeps a
-      # failed Job until three newer ones have failed. A guard that stops working is still
-      # told by LonghornMkfsGuardNotApplied, which reads the CronJob's last success, not its Jobs.
-      ttlSecondsAfterFinished: 86400
       template:
         metadata:
           annotations:

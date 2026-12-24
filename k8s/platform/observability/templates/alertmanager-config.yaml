@@ -55,12 +55,6 @@ stringData:
             - matchers:
                 - severity = error
               receiver: discord-job-error
-        # Warnings that wait on a person or on the next day's run: once a day
-        # says as much as every 4 hours. Both rules are severity warning only.
-        - matchers:
-            - alertname =~ "LonghornRoomLow|SharadarUpdateMissing"
-          receiver: discord-warning
-          repeat_interval: 24h
         - matchers:
             - severity = critical
           receiver: discord-critical
