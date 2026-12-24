@@ -79,6 +79,11 @@ def problems(inv):
                 # One spelling per address, so the comparisons below hold.
                 if not re.fullmatch(r"(\d+\.){3}\d+:[1-9]\d*", peer["endpoint"]):
                     found.append(f"{host}: {peer['name']} needs an IPv4:port endpoint")
+                # A router that forwards one port to another rewrites the answers'
+                # port when two gateways share it, and the far end follows.
+                far = gateways.get(peer["name"], {}).get("wg_listen_port")
+                if far and peer["endpoint"].rsplit(":", 1)[1] != str(far):
+                    found.append(f"{host}: {peer['name']} listens on {far}, not on the port of {peer['endpoint']}")
     for name, used in endpoints.items():
         if len(used) > 1:
             found.append(f"{name} is dialled at different endpoints: {sorted(used)}")
@@ -191,6 +196,7 @@ def self_test(inv):
             endpoint=peer(g, "tpi1", "dpi2")["endpoint"])),
         ("have the same endpoint", lambda g, n: [peer(g, h, "dpi3").update(
             endpoint=peer(g, h, "dpi2")["endpoint"]) for h in ("oracle1", "tpi1")]),
+        ("listens on 51821, not on", lambda g, n: g["dpi3"].update(wg_listen_port=51821)),
         ("needs an IPv4:port", lambda g, n: [peer(g, h, "dpi3").update(
             endpoint="73.95.229.48:051821") for h in ("oracle1", "tpi1")]),
         ("is listed for both", lambda g, n: peer(g, "tpi1", "dpi3")["allowed_ips"].append("192.168.2.0/24")),

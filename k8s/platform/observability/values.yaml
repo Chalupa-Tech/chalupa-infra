@@ -289,6 +289,9 @@ victoria-metrics-k8s-stack:
   # (scheduler_). The two K3s VMNodeScrapes are in
   # templates/k3s-component-scrapes.yaml. Shared families (go_, process_,
   # rest_client_, workqueue_) stay: the component dashboards read them by job.
+  # `apiserver` finds its targets in the `kubernetes` endpoints, which leave out
+  # oracle1 (`k3s_api_advertised`), so its API requests are not
+  # measured; its etcd member still is, by k3s-etcd.
   kubelet:
     enabled: true
     vmScrape:
